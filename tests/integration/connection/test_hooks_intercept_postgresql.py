@@ -22,8 +22,7 @@ from tests.support.hooks.postgres_intercept import (
 
 pytestmark = pytest.mark.skipif(
     VENDOR != "postgresql",
-    reason="the executors run on asyncmy with issue #7b; the interceptor integration tests run on "
-    "PostgreSQL only until then",
+    reason="these cases run PostgreSQL SQL against psycopg; the MySQL/MariaDB versions are #7b",
 )
 
 PINNED = pytest.mark.parametrize("pinned", [False, True], ids=["borrowed", "pinned"])

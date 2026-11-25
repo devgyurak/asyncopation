@@ -2,11 +2,8 @@
 pinned executor), `on_commit(using=...)` included: a block on `other` inside a `default` block is
 the outermost block of its own transaction."""
 
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.transaction.live_aliases import other_alias_inside_a_failing_default_block
 from tests.support.transaction.live_sql import ScenarioError
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 async def test_a_block_on_another_alias_commits_at_its_own_exit_inside_a_default_block(

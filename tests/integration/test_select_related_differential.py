@@ -26,7 +26,6 @@ from harness.catalog.models import (
     Restaurant,
 )
 from harness.seed import N_RESTAURANTS
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.deprecations import NO_ARGUMENTS, differential_allowing_warnings
 from tests.support.select_related_cases import (
     annotation_set_flags,
@@ -38,8 +37,6 @@ from tests.support.strategies import (
     build_rooted_queryset,
     rooted_select_related_specs,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 def _union_with_select_related():

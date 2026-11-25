@@ -7,7 +7,6 @@ still raises `FieldFetchBlocked` without any statement.
 
 import pytest
 
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.peers import (
     PEERS_CASES,
     UNLOADED_ACCESSES,
@@ -17,8 +16,6 @@ from tests.support.peers import (
     shared_levels,
     sync_fetch_peers,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 @pytest.mark.parametrize(("build", "paths"), PEERS_CASES)

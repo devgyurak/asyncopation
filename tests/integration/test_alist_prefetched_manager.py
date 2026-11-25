@@ -1,9 +1,8 @@
 """`aq(related_manager)` after `prefetch_related` reads the prefetched rows (ADR-0006 Validation).
 
 Kept apart from the differential module: reads that use the prefetched cache run no statement, so
-they need no async driver and are not expected to fail on MySQL/MariaDB. Every case that queries
-(`all().all()`, `aget`, `aget` of a missing pk, an unordered or empty manager's `afirst`) needs the
-driver and xfails there until the asyncmy driver (#7).
+they need no async driver. Every case that queries (`all().all()`, `aget`, `aget` of a missing pk,
+an unordered or empty manager's `afirst`) runs on the asyncmy driver on MySQL/MariaDB as well.
 """
 
 import pytest
@@ -18,7 +17,6 @@ from tests.support.alist_cases import (
     read_of_a_prefetched_manager,
     relation_access_after_a_read_over_a_shared_cache,
 )
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 
 
 async def test_alist_of_a_prefetched_related_manager_issues_no_statement(async_env):
@@ -47,7 +45,6 @@ async def test_alist_of_all_of_a_prefetched_related_manager_returns_the_prefetch
     assert outcome.same_objects == [True] * outcome.expected_count
 
 
-@XFAIL_UNTIL_ASYNCMY
 async def test_alist_of_all_of_all_of_a_prefetched_related_manager_queries_as_django_does(
     async_env,
 ):
@@ -111,7 +108,6 @@ async def test_read_of_a_prefetched_orders_manager_matches_django_from_the_cache
     assert outcome.async_result == outcome.sync_result
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "name", "statements"), _QUERIED_READ)
 async def test_read_of_a_prefetched_related_manager_matches_django_when_it_queries(
     async_env, readonly_db, subject, name, statements
@@ -124,7 +120,6 @@ async def test_read_of_a_prefetched_related_manager_matches_django_when_it_queri
     assert outcome.async_result == outcome.sync_result
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "name", "statements"), _QUERIED_WRITE)
 async def test_read_of_a_prefetched_orders_manager_matches_django_when_it_queries(
     async_env, writable_db, subject, name, statements
@@ -157,7 +152,6 @@ _CACHE_READS = [
 ]
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "read"), _ENGINE_CLONES)
 async def test_a_relation_of_an_instance_an_engine_built_clone_loads_is_blocked(
     async_env, writable_db, subject, read
@@ -168,7 +162,6 @@ async def test_a_relation_of_an_instance_an_engine_built_clone_loads_is_blocked(
     assert access == "FieldFetchBlocked"
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "read"), _ENGINE_CLONES)
 async def test_an_instance_an_engine_built_clone_loads_raises_on_fetch(
     async_env, writable_db, subject, read

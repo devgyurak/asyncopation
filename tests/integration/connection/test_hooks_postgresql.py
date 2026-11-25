@@ -1,13 +1,9 @@
 """ADR-0005 observers on a real PostgreSQL connection (issue #4): events of a real statement and
-stream, and the SQL of a live `alist()`."""
-
-from functools import partial
+stream (the SQL of a live `alist()` is checked on every backend in `test_hooks_live_alist.py`)."""
 
 import pytest
 
-from harness.catalog.models import Book
 from harness.settings import VENDOR
-from tests.support.hooks.alist import observed_live_alist
 from tests.support.hooks.events import BOTH
 from tests.support.hooks.postgres import (
     observed_real_fetch_all,
@@ -19,8 +15,8 @@ from tests.support.hooks.streams import ConsumerError
 
 pytestmark = pytest.mark.skipif(
     VENDOR != "postgresql",
-    reason="the executors run on asyncmy with issue #7b; the observer integration tests run on "
-    "PostgreSQL only until then",
+    reason="these cases run PostgreSQL SQL against psycopg; the MySQL/MariaDB versions are #7b "
+    "(the live alist observer test runs everywhere: test_hooks_live_alist.py)",
 )
 
 PINNED = pytest.mark.parametrize("pinned", [False, True], ids=["borrowed", "pinned"])
@@ -84,20 +80,3 @@ async def test_a_consumer_error_in_a_real_stream_is_not_the_stream_error(spy, pi
     # then
     assert isinstance(observed.error, ConsumerError)
     assert observed.finished.error is None
-
-
-@pytest.mark.parametrize(
-    "build",
-    [
-        pytest.param(Book.objects.all, id="all"),
-        pytest.param(partial(Book.objects.filter, published=True), id="filter"),
-        pytest.param(lambda: Book.objects.select_related("author"), id="select-related"),
-        pytest.param(lambda: Book.objects.order_by("pk")[2:5], id="slice"),
-    ],
-)
-async def test_a_live_alist_is_observed_with_the_sql_django_compiles(async_env, build):
-    # when
-    live = await observed_live_alist(build)
-    # then
-    assert live.rows > 0
-    assert live.observed == live.compiled

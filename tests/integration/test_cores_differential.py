@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.support.backends import POSTGRESQL_ONLY, XFAIL_UNTIL_ASYNCMY
+from tests.support.backends import POSTGRESQL_ONLY
 from tests.support.core_cases import (
     AGGREGATES,
     ANNOTATION_AGGREGATES,
@@ -26,8 +26,6 @@ from tests.support.core_trio import (
     postgresql_exists_trio,
     zoo_aggregation_trio,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 @pytest.mark.parametrize("name", sorted(QUERIES))

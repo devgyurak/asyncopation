@@ -1,8 +1,7 @@
 """select_related errors Django raises while the QuerySet is built (issue #12).
 
-No module-wide `XFAIL_UNTIL_ASYNCMY` here: the error happens in `build()`, before `aq()` or any
-driver, so these pass on every backend (including MySQL and MariaDB before #7); a strict xfail
-would turn them red there. Invalid names are not here: Django only checks them while compiling,
+The error happens in `build()`, before `aq()` or any driver opens, so these cases need no
+database I/O. Invalid names are not here: Django only checks them while compiling,
 after the driver opened (`test_select_related_differential.py`).
 """
 

@@ -8,7 +8,6 @@ import pytest
 
 from asyncopation import aq
 from harness.catalog.models import FieldZoo
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.deprecations import evaluation_locations, sync_evaluation_locations
 from tests.support.legacy_models import BookOfLegacyAuthor, LegacyFromDbBook
 
@@ -17,7 +16,6 @@ FROM_DB_BINDING = "src/asyncopation/_django/query.py"
 HERE = "tests/integration/test_warning_location.py"
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(
     "evaluate",
     [
@@ -35,7 +33,6 @@ async def test_json_exact_none_points_at_the_compile_step(async_env, evaluate):
     assert located == ((DEPRECATED, "src/asyncopation/engine/compiled.py"),)
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(
     "evaluate",
     [
@@ -50,7 +47,6 @@ async def test_from_db_without_fetch_mode_points_at_the_from_db_binding(async_en
     assert located == ((DEPRECATED, FROM_DB_BINDING),)
 
 
-@XFAIL_UNTIL_ASYNCMY
 async def test_from_db_without_fetch_mode_of_a_related_model_points_at_the_from_db_binding(
     async_env,
 ):

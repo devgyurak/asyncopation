@@ -21,7 +21,7 @@ from typing import Any
 from django.db import connections
 
 from harness.settings import VENDOR
-from tests.support.aio import wait_until
+from tests.support.aio import gather_or_stop_all, wait_until
 from tests.support.seeded import in_sync
 
 ALIAS = "default"
@@ -38,7 +38,9 @@ _BACKEND_PID = {
     "mariadb": "SELECT CONNECTION_ID()",
 }
 # True when the session is inside a transaction that already ran an earlier statement (in
-# autocommit every statement is its own transaction, so this is false).
+# autocommit every statement is its own transaction, so this is false). On MySQL / MariaDB
+# `innodb_trx` lists a transaction only once it touched InnoDB (a `BEGIN; SELECT 1` reads false);
+# every expectation here follows an InnoDB write.
 _IN_TRANSACTION = {
     "postgresql": (
         "SELECT xact_start < query_start FROM pg_stat_activity WHERE pid = pg_backend_pid()"
@@ -128,7 +130,14 @@ async def in_transaction() -> bool:
     return bool((await current().fetch_all(IN_TRANSACTION_SQL, None))[0][0])
 
 
-async def sleep_statement(seconds: float = 30) -> None:
+# Long enough that a cancellation (or a 0.3 s timeout) lands while the statement runs. psycopg
+# cancels it on the server; asyncmy does not (ADR-0003 Decision 7), so on MySQL / MariaDB the
+# server runs it to its end inside the block's transaction, holding the scratch table's metadata
+# lock that the teardown's DROP TABLE waits for: keep it short there.
+CANCELLED_SLEEP_SECONDS = 30 if VENDOR == "postgresql" else 2
+
+
+async def sleep_statement(seconds: float = CANCELLED_SLEEP_SECONDS) -> None:
     await current().fetch_all(SLEEP_SQL, (seconds,))
 
 
@@ -136,7 +145,8 @@ async def warm_up() -> None:
     """Open the driver (lazily, by one borrowed statement) so that pool statistics exist."""
     from asyncopation.connection.executor import BorrowedExecutor
 
-    await BorrowedExecutor(ALIAS).fetch_all("SELECT 1", None)
+    rows = await BorrowedExecutor(ALIAS).fetch_all("SELECT 1", None)
+    assert rows == [(1,)], rows  # a desynced connection would hand back a stale reply
 
 
 # --------------------------------------------------------------------------- pool snapshots
@@ -162,8 +172,16 @@ async def settled_snapshot(
 ) -> PoolSnapshot:
     """The snapshot once nothing is in use, waiting or in flight (and, given a baseline, once the
     pool has replaced discarded connections up to the baseline's idle count). Returns the current
-    snapshot when that does not happen within ``within`` seconds."""
-    wanted_idle = 0 if baseline is None else baseline.idle
+    snapshot when that does not happen within ``within`` seconds.
+
+    psycopg's pool replaces a discarded connection in the background; asyncmy's pool only on the
+    next acquire (ADR-0001 Decision 8, ADR-0003 Decision 7). So on MySQL / MariaDB, given a
+    baseline, one statement is borrowed once nothing is in use and the snapshot is taken after it:
+    a connection still in use or in flight shows the same as on PostgreSQL. On MySQL / MariaDB the
+    snapshot therefore cannot tell a kept connection from a discarded one (the borrow replaces it);
+    `tests/integration/mysql/test_transactions.py` checks keep and discard there."""
+    refills_in_background = VENDOR == "postgresql"
+    wanted_idle = 0 if baseline is None or not refills_in_background else baseline.idle
 
     async def settled() -> bool:
         snap = pool_snapshot()
@@ -171,7 +189,16 @@ async def settled_snapshot(
 
     with suppress(TimeoutError):
         await wait_until(settled, within=within)
+    if baseline is not None and not refills_in_background and settled_now():
+        await warm_up()  # asyncmy reopens up to its minimum on this acquire
+        with suppress(TimeoutError):
+            await wait_until(settled, within=within)
     return pool_snapshot()
+
+
+def settled_now() -> bool:
+    snap = pool_snapshot()
+    return (snap.in_use, snap.waiting, snap.in_flight) == (0, 0, 0)
 
 
 async def baseline_snapshot() -> PoolSnapshot:
@@ -243,3 +270,61 @@ async def first_of(event: asyncio.Event, task: asyncio.Task[Any], within: float 
         waiter.cancel()
         await asyncio.gather(waiter, return_exceptions=True)
     return event.is_set()
+
+
+@dataclass(frozen=True)
+class OverlappingBlocks:
+    """A second block started while the first holds its connection."""
+
+    second_waited: bool  # the second block was seen waiting for a connection (it overlapped)
+    same_connection: bool  # it got the first block's connection
+
+
+async def overlapping_blocks(within: float = 2.0) -> OverlappingBlocks:
+    """Two ``async_atomic`` blocks on ``default`` in two tasks, the second started while the first
+    holds its connection: on a pool of one connection the second waits until the first ends and
+    gets the same connection; on a larger pool it gets another one (it may be seen waiting while
+    that one opens, so ``same_connection`` is what tells the two apart)."""
+    from asyncopation import async_atomic
+
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def first() -> int:
+        async with async_atomic():
+            pid = await backend_pid()
+            entered.set()
+            await release.wait()
+            return pid
+
+    async def second() -> int:
+        async with async_atomic():
+            return await backend_pid()
+
+    holder = asyncio.create_task(first())
+    await first_of(entered, holder)
+    follower = asyncio.create_task(second())
+
+    async def follower_waits() -> bool:
+        return pool_snapshot().waiting == 1
+
+    waited = False
+    try:
+        await wait_until(follower_waits, within=within)
+        waited = True
+    except TimeoutError:
+        pass
+    finally:
+        release.set()
+    first_pid, second_pid = await gather_or_stop_all([holder, follower], within=10.0)
+    return OverlappingBlocks(waited, first_pid == second_pid)
+
+
+def single_pool_settings() -> dict[str, Any]:
+    """Settings overrides for a pool of exactly one connection on `default`: psycopg reads its pool
+    from `OPTIONS["pool"]`, the asyncmy driver from `ASYNCOPATION["pool"]` (Django's MySQL backend
+    forwards every `OPTIONS` key to `MySQLdb.connect`, ADR-0001 Decision 8)."""
+    pool = {"min_size": 1, "max_size": 1, "timeout": 5}
+    settings = connections.settings["default"]
+    if VENDOR == "postgresql":
+        return {"OPTIONS": {**settings.get("OPTIONS", {}), "pool": pool}}
+    return {"ASYNCOPATION": {**settings.get("ASYNCOPATION", {}), "pool": pool}}

@@ -1,7 +1,9 @@
 """Test model set covering every relation kind and the field types that differ between drivers.
 
 Relations: FK (Book.author, Author.publisher), O2O (AuthorProfile.author), M2M (Book.tags),
-reverse FK (Author.books), GenericForeignKey (Comment.target).
+reverse FK (Author.books), GenericForeignKey (Comment.target), self-referential FK
+(Category.parent), multi-table inheritance (Restaurant extends Place, whose FK Place.owner the
+child inherits).
 Composite primary key: BookEdition (book FK + number).
 FieldZoo exists to catch per-driver type conversion differences (datetime/Decimal/JSON/UUID/bytes).
 """
@@ -155,3 +157,38 @@ class FieldZoo(models.Model):
 
     class Meta:
         ordering = ["pk"]
+
+
+class Category(models.Model):
+    """Self-referential FK: a root has no parent and a child of a root no grandparent, so
+    `select_related("parent__parent")` meets NULL at the first or at the second level."""
+
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+    parent = models.ForeignKey("self", null=True, on_delete=models.CASCADE, related_name="children")
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Place(models.Model):
+    """Multi-table inheritance parent. Some places have no `Restaurant` row, so the reverse
+    one-to-one `place.restaurant` is loaded as None for them; `owner` is NULL for some rows."""
+
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+    owner = models.ForeignKey(Author, null=True, on_delete=models.SET_NULL, related_name="places")
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Restaurant(Place):
+    """Multi-table inheritance child (implicit `place_ptr` parent link); inherits `owner`."""
+
+    aobjects = AsyncObjects()
+
+    serves_pizza = models.BooleanField()
+    seats = models.PositiveSmallIntegerField(null=True)

@@ -50,6 +50,10 @@ Asyncopation must give identical snapshots on every backend.
   a join - and a JSON key as text) and
   `zoo_projection_specs()` every FieldZoo column type and two JSON key transforms (their own spec
   types, `build_expression_projection` / `build_zoo_queryset`, so `QuerySetSpec` keeps its shape).
+  `rooted_select_related_specs()` draws select_related over the other root models (`ROOTS`:
+  reverse one-to-ones, the self-referential `Category.parent` chain, the multi-table
+  `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`), with
+  `build_rooted_queryset`.
   `tests/support/deprecations.py` (`differential_allowing_warnings`) builds each side with its
   warnings recorded instead of raised, for deprecated QuerySet calls.
   Invalid deferrals (defer() of a select_related-traversed FK, or only() that never reaches one)

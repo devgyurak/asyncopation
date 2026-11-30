@@ -32,6 +32,13 @@ FLAT_WITHOUT_FIELD = (
     "Calling values_list() with no field name and flat=True is deprecated. Pass an explicit "
     "field name instead, like 'pk'.",
 )
+NO_ARGUMENTS = (
+    "RemovedInDjango2028Warning",
+    "Calling select_related() with no arguments is deprecated. Specify the fields to fetch "
+    "instead.",
+)
+# The error name a differential outcome carries when a deprecated call fails (warnings are errors).
+DEPRECATION = "django.utils.deprecation.RemovedInDjango2028Warning"
 _DEPRECATIONS = (DeprecationWarning, PendingDeprecationWarning)
 
 

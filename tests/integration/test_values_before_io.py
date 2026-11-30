@@ -10,8 +10,7 @@ from functools import partial
 import pytest
 
 from harness.catalog.models import Book
-
-DEPRECATION = "django.utils.deprecation.RemovedInDjango2028Warning"
+from tests.support.deprecations import DEPRECATION
 
 
 @pytest.mark.parametrize(

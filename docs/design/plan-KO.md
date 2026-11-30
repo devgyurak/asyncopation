@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=df8c9b442bbc -->
+<!-- i18n: source=docs/design/plan.md source-sha256=ed3365432429 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -274,7 +274,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 ### Phase 0 체크리스트 (테스트 하네스)
 
-- [x] 테스트용 모델 세트 (FK, O2O, M2M, reverse FK, GenericForeignKey, composite pk, 다양한 필드 타입) - `harness/catalog`
+- [x] 테스트용 모델 세트 (FK, O2O, M2M, reverse FK, GenericForeignKey, composite pk, 자기 참조 FK, 다중 테이블 상속, 다양한 필드 타입) - `harness/catalog`
 - [x] 차등 테스트 러너: 같은 QuerySet을 sync / async로 실행하고 결과(인스턴스 필드, 순서, 타입)를 비교 - `tests/support/differential.py`
 - [x] Hypothesis 쿼리셋 생성 전략 (filter / exclude / order_by / select_related / slicing / annotate / 역방향 FK editions / only()와 defer() 조합 / Book, FieldZoo, 표현식에 대한 values()와 values_list() 투영) - `tests/support/strategies.py`
 - [ ] async 쪽 쿼리 캡처 유틸 (`assertNumQueries`의 async 버전, 실행 SQL 기록) - Phase 1의 드라이버 계측 훅 위에 구축 (#9; 훅은 #4, PR #74 / #76)
@@ -299,7 +299,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 ### Phase 2 체크리스트 (select_related와 values)
 
 - [x] `values()` / `values_list()` / `flat` / `named` 행이 PostgreSQL에서 sync ORM과 일치 (MySQL/MariaDB는 #7과 함께; 이터러블은 #6, PR #65에서 이식): 모든 FieldZoo 열(PostgreSQL에서는 PgFieldZoo의 hstore / citext 포함), JSON 키 변환, 표현식(산술, `Cast`, `TruncDate` / `TruncMonth`, 그룹별 집계), nullable 조인 경로, 다시 체이닝한 투영, 빈 결과, 인자 `TypeError`, Django 6.1의 필드 없는 `values_list(flat=True)` deprecation에 대한 차등 테스트; 스냅샷은 이제 같다고 비교되지만 다르게 읽히는 값(Decimal 지수, float 부호, tzinfo, dict 키 순서)을 구별한다; Hypothesis `zoo_projection_specs()` / `expression_projection_specs()` (#13) - `tests/integration/test_values_differential.py`, `test_values_before_io.py`
-- [ ] `RelatedPopulator`를 통한 `select_related` (#12)
+- [x] `select_related` 인스턴스가 PostgreSQL에서 sync ORM과 일치 (MySQL/MariaDB는 #7과 함께; `RelatedPopulator`는 #6, PR #65부터 재사용): 다른 루트 모델, 역방향 일대일, NULL FK, 두 갈래, composite pk `BookEdition`에서 세 단계, `Comment.content_type`, `FilteredRelation`, annotate / distinct / union 조합, `select_related(None)`, 알 수 없는 이름·다대다·역방향 FK 이름의 `FieldError`, Django 6.1의 인자 없는 `select_related()` deprecation에 대한 차등 테스트; 새 하네스 모델 `Category`(자기 참조 FK, 첫째 또는 둘째 단계에서 NULL)와 `Place` -> `Restaurant`(다중 테이블 상속: 자식, 부모에서 자식, 자식에서 부모의 FK); 다중 테이블 자식의 `aobjects`, union / `values()` 뒤 select_related의 `NotSupportedError` / `TypeError`; Hypothesis `rooted_select_related_specs()` (#12) - `tests/integration/test_select_related_differential.py`, `test_select_related_before_io.py`
 
 ### Phase 3 체크리스트 (async fetch modes)
 

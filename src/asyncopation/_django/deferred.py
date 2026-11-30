@@ -47,6 +47,7 @@ from typing import Any
 from django.db.models.constants import LOOKUP_SEP
 from django.db.models.query import FlatValuesListIterable
 
+from asyncopation._django import query as dq
 from asyncopation._django.fetch import FETCH, Fetcher, LoadAttname
 
 __all__ = [
@@ -114,7 +115,7 @@ def field_after_fetch(fetcher: Fetcher, instance: Any) -> Any:
 
 def _refuse_base_manager(queryset: Any, model: Any, attname: str) -> None:
     """The base manager QuerySets the port cannot evaluate, refused before any I/O."""
-    if queryset.query.select_for_update:
+    if dq.select_for_update(queryset):
         raise NotImplementedError(
             f"afetch() cannot load {model.__name__}.{attname} through a base manager whose"
             " QuerySet selects for update (select_for_update()): not supported"

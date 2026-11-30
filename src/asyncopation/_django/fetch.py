@@ -68,11 +68,11 @@ __all__ = [
     "forward_after_fetch_614",
     "forward_before_fetch",
     "forward_fetch_one_assign",
+    "key_fields",
     "key_load",
     "live_peers",
     "missing_instances",
     "parent_from_columns",
-    "read_attnames",
     "refuse_image_field",
     "refuse_overrides",
     "release",
@@ -169,8 +169,8 @@ def resolve(instance: Any, name: str) -> Fetcher:
     """The fetcher of ``type(instance).<name>`` (ADR-0010 Decision 2), looked up without running a
     class-level ``__get__``. Many-valued relations raise ``TypeError`` pointing to ``aq()``, other
     attributes ``TypeError``, an unknown name ``AttributeError`` as ``getattr`` does; generic foreign
-    keys are not supported yet (#15). A field (a ``DeferredAttribute``) is loaded as Decision 4 says,
-    except an ``ImageField`` with dimension fields (see :func:`refuse_image_field`)."""
+    keys are not supported yet (#15). A field (a ``DeferredAttribute``) is loaded as Decision 4 says
+    (``afetch`` refuses the load of an ``ImageField`` with dimension fields, :func:`refuse_image_field`)."""
     cls = type(instance)
     descriptor = inspect.getattr_static(cls, name, _MISSING)
     if descriptor is _MISSING:
@@ -195,7 +195,6 @@ def resolve(instance: Any, name: str) -> Fetcher:
         )
     if isinstance(descriptor, DeferredAttribute):
         refuse_overrides(descriptor)
-        refuse_image_field(descriptor)
         return Fetcher(Kind.FIELD, descriptor, name)
     if _is_generic_foreign_key(descriptor):
         raise NotImplementedError(
@@ -248,7 +247,8 @@ def refuse_overrides(descriptor: Any) -> None:
 
 
 def refuse_image_field(descriptor: Any) -> None:
-    """``NotImplementedError`` for an ``ImageField`` with ``width_field`` / ``height_field``: its
+    """``NotImplementedError`` for loading an ``ImageField`` with ``width_field`` / ``height_field``
+    (called before either path's load; a loaded value is read without one): its
     ``post_init`` handler (``update_dimension_fields``) reads the deferred dimension fields of the
     instance Django's ``refresh_from_db`` builds (nested loads, or the image file from storage when
     they are empty) and the write-back copies them; none of that can run without sync I/O. Refused
@@ -291,15 +291,13 @@ def missing_instances(fetcher: Fetcher, instances: Sequence[Any]) -> list[Any]:
     return [i for i in instances if not is_cached(i)]
 
 
-def read_attnames(descriptor: Any) -> frozenset[str]:
-    """The attnames a fetcher reads from an instance before its query (and the prefetch reads from
-    each instance): the local FK columns of a forward relation, the parent's target columns of a
-    reverse one-to-one."""
+def key_fields(descriptor: Any) -> tuple[Any, ...]:
+    """The fields whose values a fetcher's query is built from (and the prefetch reads from each
+    instance, ``instance_attr``): the local FK fields of a forward relation, the parent's target
+    fields of a reverse one-to-one. Which attname each one reads is :func:`deferred_read`'s rule."""
     if isinstance(descriptor, ReverseOneToOneDescriptor):
-        fields = descriptor.related.field.foreign_related_fields
-    else:
-        fields = descriptor.field.local_related_fields
-    return frozenset(field.attname for field in fields)
+        return tuple(descriptor.related.field.foreign_related_fields)
+    return tuple(descriptor.field.local_related_fields)
 
 
 def deferred_read(fields: Sequence[Any], instance: Any) -> str | None:
@@ -331,11 +329,7 @@ def key_load(fetcher: Fetcher, instance: Any) -> LoadAttname | None:
     """The nested load of the first deferred attname ``fetcher``'s query is built from on
     ``instance`` (``instance_attr`` of ``get_prefetch_querysets``, the filter of ``fetch_one``), or
     None when they are loaded."""
-    if fetcher.kind is Kind.FORWARD:
-        fields = fetcher.descriptor.field.local_related_fields
-    else:
-        fields = fetcher.descriptor.related.field.foreign_related_fields
-    attname = deferred_read(fields, instance)
+    attname = deferred_read(key_fields(fetcher.descriptor), instance)
     return None if attname is None else LoadAttname(instance, attname)
 
 

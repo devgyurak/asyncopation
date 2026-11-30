@@ -821,7 +821,21 @@ ported = true
 owner = "django.db.models.fields.files.ImageField"
 names = ["width_field", "height_field"]
 used_by = ["src/asyncopation/_django/fetch.py"]
-reason = "`_django.fetch.refuse_image_field` refuses `afetch()` of an `ImageField` with dimension fields on both paths (ADR-0010 Decision 2): `contribute_to_class` connects `update_dimension_fields` to `post_init` only then, and that handler reads the deferred dimension fields of `refresh_from_db`'s instance (nested sync loads, or the image file). `ImageField.contribute_to_class` is AST pinned in `REUSED`"
+reason = "`_django.fetch.refuse_image_field` refuses `afetch()` of an `ImageField` with dimension fields on both paths (ADR-0010 Decision 2): `contribute_to_class` connects `update_dimension_fields` to `post_init` only then, and that handler reads the deferred dimension fields of `refresh_from_db`'s instance (nested sync loads, or the image file); without dimension fields it returns before any read (its `has_dimension_fields` early return, which `refuse_image_field`'s condition mirrors). `contribute_to_class` and `update_dimension_fields` are AST pinned in `REUSED`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.files.FileDescriptor"
+names = ["field"]
+used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/fetch.py"]
+reason = "A `FileField`'s `DeferredAttribute` subclass, whose `field` the deferred-field fetcher reads like any `DeferredAttribute`'s; its `__get__` (the `FieldFile` wrapping, no I/O: it builds the file object, never opens it) runs through `getattr` once the value is loaded, and `ImageFileDescriptor.__set__` (the `update_dimension_fields(force=True)` call only when a previous value was in `__dict__`, never for a deferred load; refused `ImageField`s aside) through the write-back's `setattr`. Both AST pinned in `REUSED`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.files.ImageFileDescriptor"
+names = ["field"]
+used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/fetch.py"]
+reason = "An `ImageField`'s descriptor (a `FileDescriptor` subclass), read like any `DeferredAttribute`'s by the deferred-field fetcher when the field has no dimension fields (with them it is refused); its `__set__`, run by the write-back's `setattr`, is AST pinned in `REUSED` (see the `FileDescriptor` entry)"
 verified_against = "6.1.3"
 
 [[internal]]
@@ -856,8 +870,8 @@ ported = true
 [[attribute]]
 owner = "django.db.models.base.Model"
 names = ["_prefetched_objects_cache"]
-used_by = ["src/asyncopation/_django/prefetch.py"]
-reason = "Set to `{}` on every instance the single-level prefetch prepares, as Django's `prefetch_related_objects` does"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
+reason = "Set to `{}` on every instance the single-level prefetch prepares, as Django's `prefetch_related_objects` does (`prepare_objects`, which `afetch()` also runs before a missing peer's nested key load, ADR-0010 Decision 2); read, and the entry named like the field deleted, by the ported `refresh_from_db(fields=[attname])` subset (its prefetched-objects early return, `_django.deferred.refresh_queryset`)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -887,7 +901,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.fields.related.ForeignObject"
 names = ["local_related_fields", "foreign_related_fields", "get_local_related_value", "get_foreign_related_value"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py"]
-reason = "The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `read_attnames`: the single-level prefetch core refuses instances where one is deferred, a backstop `afetch()` never reaches) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
+reason = "The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `key_fields`; the single-level prefetch core refuses instances where `deferred_read` finds one deferred, a backstop `afetch()` never reaches, as it follows the same rule) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
 signatures = { get_local_related_value = "(self, instance)", get_foreign_related_value = "(self, instance)" }
 verified_against = "6.1.3"
 

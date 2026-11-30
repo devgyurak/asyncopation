@@ -32,9 +32,13 @@ async def test_afetch_of_a_field_inside_a_block_runs_on_the_pinned_connection(ow
     assert outcome.title_after == "unchanged"
 
 
-@pytest.mark.parametrize("name", ["author", "title"])
-async def test_afetch_from_a_gather_child_of_a_block_raises_concurrent_query_error(async_env, name):
-    # when: the relation's deferred key, or the field, is the first statement
-    error = await afetch_in_a_gather_child_of_the_block(name)
+@pytest.mark.parametrize(
+    ("name", "deferred"), [("author", False), ("author", True), ("title", True)]
+)
+async def test_afetch_from_a_gather_child_of_a_block_raises_concurrent_query_error(
+    async_env, name, deferred
+):
+    # when: the relation's query, its deferred key's, or the field's is the first statement
+    error = await afetch_in_a_gather_child_of_the_block(name, deferred=deferred)
     # then
     assert isinstance(error, ConcurrentQueryError)

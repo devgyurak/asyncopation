@@ -56,17 +56,20 @@ async def afetch_sees_the_block_s_own_write() -> InsideBlock:
     return InsideBlock(seen["bio"], block_error, await in_sync(lambda: _profiles_of(pk)))
 
 
-async def afetch_in_a_gather_child_of_the_block(name: str = "author") -> BaseException | None:
-    """Inside a block, a ``gather`` child of the block's task calls ``afetch(book, name)`` (books
-    loaded with only their pk: a relation's key and a field are loaded the same way): what it
-    raised."""
+async def afetch_in_a_gather_child_of_the_block(
+    name: str = "author", *, deferred: bool = False
+) -> BaseException | None:
+    """Inside a block, a ``gather`` child of the block's task calls ``afetch(book, name)`` (on books
+    loaded with only their pk when ``deferred``: the first statement is then a relation's key load,
+    or the field's): what it raised."""
     from asyncopation import afetch, async_atomic
 
     seen: dict[str, Any] = {"child_error": None}
 
     async def run() -> None:
         async with async_atomic():
-            books = await Book.aobjects.only("id").order_by("pk")[:3].alist()
+            books_qs = Book.aobjects.only("id") if deferred else Book.aobjects.all()
+            books = await books_qs.order_by("pk")[:3].alist()
             seen["child_error"] = await raised_by(in_gather_child(afetch(books[0], name)))
 
     await raised_by(run())

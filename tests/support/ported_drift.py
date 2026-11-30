@@ -147,6 +147,14 @@ REUSED: Pins = {
     # `_django.fetch.refuse_image_field` refuses only with dimension fields (a behaviour pin).
     ("db/models/base.py", "Model.get_deferred_fields"): ("e675e19189791431",),
     ("db/models/fields/files.py", "ImageField.contribute_to_class"): ("a59a1577f27de1aa",),
+    # Run through `getattr` / `setattr` on a loaded `FileField` / `ImageField` value, no I/O:
+    # `FileDescriptor.__get__` builds the `FieldFile`, never opens it; `ImageFileDescriptor.__set__`
+    # updates the dimensions only when a previous value was in `__dict__` (never for a deferred
+    # load); `update_dimension_fields` returns at once without dimension fields (the condition
+    # `refuse_image_field` mirrors). The same digests on 6.1.3, stable/6.1.x and main (2026-12-01).
+    ("db/models/fields/files.py", "ImageField.update_dimension_fields"): ("9695b06b8fa3b366",),
+    ("db/models/fields/files.py", "ImageFileDescriptor.__set__"): ("dc3a12cc840f6a6e",),
+    ("db/models/fields/files.py", "FileDescriptor.__get__"): ("d2c9a84028dfc594",),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.

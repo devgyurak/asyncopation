@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=8b9e712e3e39 -->
+<!-- i18n: source=README.md source-sha256=288eed2a4994 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -226,8 +226,8 @@ author = await afetch(books[0], "author")  # 지연된 `author_id`를 먼저 로
   필드의 경우: 기본 매니저가 select for update를 하거나 자체 `prefetch_related()` lookup을 가진 모델,
   `fetch_one`, `fetch_many`, `_check_parent_chain`을 재정의한 `DeferredAttribute`의 서브클래스
   (`FileDescriptor`처럼 `__get__`이나 `__set__`을 재정의한 서브클래스는 그대로 사용된다),
-  `width_field` / `height_field`가 있는 `ImageField`(그 `post_init` 핸들러가 지연된 크기 필드를
-  동기로 읽는다)는 `NotImplementedError`가 발생한다. 모델이 재정의한 `refresh_from_db()`는 호출되지
+  `width_field` / `height_field`가 있는 `ImageField`의 로드(그 `post_init` 핸들러가 지연된 크기
+  필드를 동기로 읽는다. 이미 로드된 값은 그대로 반환된다)는 `NotImplementedError`가 발생한다. 모델이 재정의한 `refresh_from_db()`는 호출되지
   않는다. Django는 인스턴스 하나 경로에서 그것을 호출한다. 행을 인스턴스로 바꾸는 동안 실행되는 코드
   (`__init__`, `post_init`, `from_db()`)가 다른 지연된 필드를 읽으면 `FieldFetchBlocked`가 발생한다.
 

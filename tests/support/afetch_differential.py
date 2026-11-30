@@ -20,6 +20,7 @@ import pickle
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any
+from unittest import mock
 
 import pytest
 from django.db import connections
@@ -83,6 +84,8 @@ class Case:
     # read on the target before the compared read, in `FETCH_ONE` / `AFETCH_ONE` (its statements are
     # not compared): a field loaded on the target only
     preload: str | None = None
+    # `bulk_batch_size` answered with this on both sides (Django's `ops`, our `BatchSize`)
+    batch_size: int | None = None
 
 
 def _dangling_reviews() -> Any:
@@ -140,8 +143,26 @@ def _bare_zoo() -> Any:
 
 
 # The FieldZoo columns whose values differ in type per driver, read as deferred fields (the many-path
-# reads them as `values_list()` rows, the one-path as a model instance).
-ZOO_FIELDS = ("decimal", "json", "binary", "uuid", "datetime", "duration", "time", "floating")
+# reads them as `values_list()` rows, the one-path as a model instance): on the row of extreme
+# values, and the nullable ones on the row of zeros and NULLs too.
+ZOO_FIELDS = (
+    "decimal",
+    "json",
+    "binary",
+    "uuid",
+    "datetime",
+    "duration",
+    "time",
+    "floating",
+    "boolean",
+    "nullable_boolean",
+    "date",
+    "small",
+    "big",
+    "ip",
+    "nullable_char",
+)
+ZOO_NULL_FIELDS = ("json", "nullable_boolean", "nullable_char")
 
 
 CASES: dict[str, Case] = {
@@ -240,6 +261,10 @@ CASES: dict[str, Case] = {
         f"zoo-{name}": Case(_bare_zoo, name, index=1)  # the row of extreme values
         for name in ZOO_FIELDS
     },
+    **{f"zoo-null-{name}": Case(_bare_zoo, name) for name in ZOO_NULL_FIELDS},
+    # a batch size smaller than the peers (backends that limit query parameters): one statement per
+    # batch on the many-path
+    "batched-book-title": Case(_untitled_books, "title", batch_size=2),
     # nested attname loads (Decision 2): the key a relation reads is loaded first
     "book-deferred-author-id-author": Case(_deferred_books, "author"),
     "book-deferred-author-id-vanished-author": Case(
@@ -258,6 +283,9 @@ CASES: dict[str, Case] = {
     "restaurant-deferred-owner-id-owner": Case(_pizza_restaurants, "owner"),
     # the loaded key is null: no relation query after the key's
     "restaurant-deferred-owner-id-null-owner": Case(_pizza_restaurants, "owner", index=1),
+    # the parent's pk (`id`) is deferred, but the reverse one-to-one reads `instance.pk` (the loaded
+    # `place_ptr_id`), and the filter reads `id` through the parent chain: no key load
+    "restaurant-deferred-parent-id-restaurant": Case(_pizza_restaurants, "restaurant"),
 }
 
 _NO_QUERY_IN_BOTH_MODES = (
@@ -296,16 +324,23 @@ _TWO_STATEMENTS = frozenset(
         )
         for mode in MODES
     }
-    | {
-        ("book-deferred-author-id-vanished-peer-author", "peers"),
-        ("book-deferred-author-id-vanished-peer-author", "one"),
-        ("book-partly-deferred-author-id-author", "peers"),
-    }
+    | {(name, mode) for name in ("book-deferred-author-id-vanished-peer-author",) for mode in MODES}
+    | {("book-partly-deferred-author-id-author", "peers")}
 )
+# Three statements: six peers in batches of two.
+_THREE_STATEMENTS = frozenset({("batched-book-title", "peers")})
 # Statements Django runs for each (case, mode): none for the pairs above, two for the nested loads,
 # one query otherwise, so a run where both sides queried nothing cannot pass as equal.
 EXPECTED_STATEMENTS = {
-    (name, mode): 0 if (name, mode) in _NO_QUERY else 2 if (name, mode) in _TWO_STATEMENTS else 1
+    (name, mode): (
+        0
+        if (name, mode) in _NO_QUERY
+        else 2
+        if (name, mode) in _TWO_STATEMENTS
+        else 3
+        if (name, mode) in _THREE_STATEMENTS
+        else 1
+    )
     for name in CASES
     for mode in MODES
 }
@@ -462,8 +497,22 @@ def _django_preload(case: Case, objects: list[Any]) -> None:
     target = objects[case.index]
     mode = target._state.fetch_mode
     target._state.fetch_mode = FETCH_ONE
-    getattr(target, case.preload)
-    target._state.fetch_mode = mode
+    try:
+        getattr(target, case.preload)
+    finally:
+        target._state.fetch_mode = mode
+
+
+def _batch_size(case: Case, *, django: bool) -> contextlib.AbstractContextManager[Any]:
+    """``bulk_batch_size`` answering ``case.batch_size`` on one side, or nothing changed."""
+    if case.batch_size is None:
+        return contextlib.nullcontext()
+    size = case.batch_size
+    if django:
+        return mock.patch.object(connections[ALIAS].ops, "bulk_batch_size", return_value=size)
+    from asyncopation._django import query as dq
+
+    return mock.patch.object(dq, "bulk_batch_size", return_value=size)
 
 
 def _django_side(case: Case, mode: Any) -> Side:
@@ -472,7 +521,7 @@ def _django_side(case: Case, mode: Any) -> Side:
     if case.prepare is not None:
         case.prepare(objects)
     _django_preload(case, objects)
-    with sync_statements() as log:
+    with _batch_size(case, django=True), sync_statements() as log:
         try:
             outcome = outcome_of(getattr(objects[case.index], case.name))
         except Exception as exc:
@@ -508,7 +557,7 @@ async def _afetch_side(case: Case, mode: Any) -> Side:
         case.prepare(objects)
     if case.preload is not None:
         await afetch(objects[case.index], case.preload, mode=AFETCH_ONE)
-    with async_statements() as log:
+    with _batch_size(case, django=False), async_statements() as log:
         try:
             outcome = outcome_of(await afetch(objects[case.index], case.name, mode=mode))
         except Exception as exc:

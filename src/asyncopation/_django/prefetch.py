@@ -63,7 +63,7 @@ from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-n
 from django.db.models.query import get_prefetcher, normalize_prefetch_lookups  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
 
-from asyncopation._django.fetch import read_attnames, refuse_overrides
+from asyncopation._django.fetch import deferred_read, key_fields, refuse_overrides
 from asyncopation._django.query import select_for_update
 
 __all__ = ["Level", "assign_level", "prepare_level", "prepare_objects"]
@@ -102,11 +102,14 @@ def _refuse_unsupported(prefetcher: Any, lookup: Any, instances: list[Any]) -> N
             " key or one-to-one and a reverse one-to-one are supported (issues #15, #17)"
         )
     refuse_overrides(prefetcher)
-    attnames = read_attnames(prefetcher)
-    if any(attnames & instance.get_deferred_fields() for instance in instances):
+    # The attname `instance_attr` reads (`get_instance_value_for_fields`' rule: an MTI parent's pk is
+    # read as `instance.pk`, the loaded link), the same rule `afetch()`'s nested loads follow.
+    fields = key_fields(prefetcher)
+    deferred = [a for instance in instances if (a := deferred_read(fields, instance)) is not None]
+    if deferred:
         raise NotImplementedError(
             f"asyncopation cannot prefetch {lookup.prefetch_through!r} of instances whose"
-            f" {sorted(attnames)} is deferred: load it first (await afetch(instance, attname))"
+            f" {deferred[0]!r} is deferred: load it first (await afetch(instance, {deferred[0]!r}))"
         )
 
 

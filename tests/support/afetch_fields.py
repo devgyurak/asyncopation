@@ -15,7 +15,7 @@ from django.db import models
 from django.db.models.fields.related_descriptors import ForeignKeyDeferredAttribute  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
 
-from asyncopation import AFETCH_ONE, AFETCH_PEERS, afetch
+from asyncopation import AFETCH_PEERS, afetch
 from asyncopation._django import fetch
 from asyncopation._django import query as dq
 from asyncopation.engine.runner import BatchSize, Core, Evaluate
@@ -28,24 +28,24 @@ from tests.support.afetch_unit import (
     Writer,
     authors,
     books,
-    cached,
     deferring,
     outside_its_own_peers,
     peered,
     restaurants,
     run,
+    run_on,
     saved,
 )
 from tests.support.engine.evaluate import CompileEnv
 
-__all__ = ["AFETCH_ONE", "AFETCH_PEERS", "Run", "run"]
+__all__ = ["Run", "run", "run_on"]
 
 # -- instances --------------------------------------------------------------------------------
 
 
-def untitled_books(count: int, *, author_ids: tuple[int, ...] = ()) -> list[Book]:
-    """Peered books 1, 2, ... (by authors 10, ...) whose ``title`` is deferred."""
-    peers = books(*(author_ids or (10,) * count))
+def untitled_books(count: int, *, alias: str = "default") -> list[Book]:
+    """Peered books 1, 2, ... (by author 10), loaded from ``alias``, whose ``title`` is deferred."""
+    peers = books(*(10,) * count, alias=alias)
     return deferring(peers, "title", *range(count))
 
 
@@ -123,11 +123,6 @@ def with_prefetched_entry(instance: Any, name: str) -> dict[str, Any]:
     cache: dict[str, Any] = {name: []}
     instance._prefetched_objects_cache = cache
     return cache
-
-
-def title_row(pk: int) -> list[tuple[int, str]]:
-    """The one row of ``Book.objects.filter(pk=pk).only("title")`` (``id``, ``title``)."""
-    return [(pk, f"title-{pk}")]
 
 
 # -- requests a core yields -------------------------------------------------------------------
@@ -389,6 +384,68 @@ class TwoParents(FirstParent, SecondParent):
     Meta = _meta()
 
 
+class Owner(models.Model):
+    name = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class SelectingManager(models.Manager):
+    """A base manager whose QuerySets follow `owner` (`select_related`)."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().select_related("owner")
+
+
+class Ledger(models.Model):
+    """`refresh_from_db(fields=["owner_id"])` gets the owner cached on its temporary instance (the
+    base manager's `select_related`), which the write-back copies."""
+
+    owner = models.ForeignKey(Owner, on_delete=models.CASCADE, related_name="+")
+    note = models.CharField(max_length=20)
+
+    objects = SelectingManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return self.note
+
+
+class Fussy(models.Model):
+    """A `from_db()` that reads another field: deferred on `refresh_from_db`'s instance."""
+
+    note = models.CharField(max_length=20)
+    extra = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.note
+
+    @classmethod
+    def from_db(cls, db: Any, field_names: Any, values: Any, **kwargs: Any) -> Any:
+        instance = super().from_db(db, field_names, values, **kwargs)
+        instance.extra  # noqa: B018 - user code reading another field
+        return instance
+
+
+def ledger_without_owner_id() -> Ledger:
+    return deferring([saved(Ledger(pk=1, owner_id=7, note="n"))], "owner_id", 0)[0]
+
+
+def fussy_without_note() -> Fussy:
+    return deferring([saved(Fussy(pk=1, note="n", extra="e"))], "note", 0)[0]
+
+
+def mode_and_peers(obj: Any) -> tuple[str, int]:
+    """The fetch mode of ``obj`` and the length of its peers list."""
+    return type(obj._state.fetch_mode).__name__, len(obj._state.peers)
+
+
 def two_parents_without_second_link() -> TwoParents:
     """A `TwoParents` whose second parent's pk (``second_id``) and the link to it are deferred:
     ``second_id`` is answered by the parent chain once the link is loaded."""
@@ -406,6 +463,10 @@ def sheets(*pks: int) -> list[Sheet]:
 
 def loaded_sheet() -> Sheet:
     return saved(Sheet(pk=1, doc="sheets/1.txt", caption="s1"))
+
+
+def loaded_photo() -> Photo:
+    return saved(Photo(pk=1, image="p1.png", width=1, height=1, caption="p1"))
 
 
 def photos(count: int) -> list[Photo]:
@@ -459,7 +520,3 @@ def outside_its_own_peers_with_email_deferred() -> tuple[Author, list[Author]]:
 
 def author_rows(*pks: int) -> list[tuple[Any, ...]]:
     return [AUTHOR_ROWS[pk] for pk in pks]
-
-
-def cached_entry(instance: Any, name: str) -> Any:
-    return cached(instance, name)

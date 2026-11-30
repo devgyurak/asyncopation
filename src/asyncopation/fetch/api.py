@@ -108,6 +108,7 @@ async def _load(
     cores = _CORES[fetcher.kind]
     instances = fetch.live_peers(instance) if mode is AFETCH_PEERS else []
     if fetcher.kind is Kind.FIELD:
+        fetch.refuse_image_field(fetcher.descriptor)  # on both paths, before any request
         if len(instances) > 1:
             await run_scopeless_core(field.fetch_many_core(fetcher, instances))
             return None

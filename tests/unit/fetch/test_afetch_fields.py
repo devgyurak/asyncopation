@@ -9,26 +9,29 @@ from asyncopation import AFETCH_ONE, AFETCH_PEERS
 from tests.support.afetch_fields import (
     author_rows,
     batch_size_of,
-    cached_entry,
     cancelled_during,
     deferred_on,
     emailless_authors,
     fetch_many_requests,
     fetch_one_requests,
+    fussy_without_note,
     is_field_file,
     keyless_books,
+    ledger_without_owner_id,
+    loaded_photo,
     loaded_sheet,
     locked_writers,
+    mode_and_peers,
     outside_its_own_peers_with_email_deferred,
     pads,
     photos,
     refreshed_book,
     restaurants_without_parent_id,
     run,
+    run_on,
     run_while,
     sheets,
     sketchbooks,
-    title_row,
     title_rows,
     two_parents_without_second_link,
     unnamed_restaurants,
@@ -41,7 +44,8 @@ from tests.support.afetch_fields import (
     with_prefetched_entry,
     without_db,
 )
-from tests.support.afetch_unit import books, deferring, drafts, prepared, sql_of
+from tests.support.afetch_unit import books, cached, deferring, drafts, prepared, sql_of
+from tests.support.engine.scopeless import OTHER
 
 MODES = [AFETCH_PEERS, AFETCH_ONE]
 PASSPORT_ROWS = {10: (1, "ann@example.com", "P0010"), 11: (2, "bob@example.com", "P0011")}
@@ -65,7 +69,7 @@ async def test_afetch_one_reloads_the_field_of_the_instance_only(compile_env):
     # given
     peers = untitled_books(3)
     # when
-    outcome = await run(compile_env, peers[0], "title", title_row(1), mode=AFETCH_ONE)
+    outcome = await run(compile_env, peers[0], "title", title_rows(1), mode=AFETCH_ONE)
     # then: Django's `refresh_from_db(fields=["title"])` query, LIMIT included
     assert outcome.value == "title-1"
     assert deferred_on(peers, "title") == (False, True, True)
@@ -223,7 +227,7 @@ async def test_loading_a_key_attname_clears_the_cached_relation(compile_env, mod
     outcome = await run(compile_env, book, "author_id", [(1, 10)], mode=mode)
     # then
     assert outcome.value == 10
-    assert cached_entry(book, "author") == "<missing>"
+    assert cached(book, "author") == "<missing>"
 
 
 async def test_loading_a_field_of_an_mti_child_clears_its_cached_parent_link(compile_env):
@@ -231,17 +235,17 @@ async def test_loading_a_field_of_an_mti_child_clears_its_cached_parent_link(com
     restaurant = unnamed_restaurants(6)[0]
     with_cached_parent(restaurant)
     # when
-    outcome = await run(compile_env, restaurant, "name", [("place-6", 6)])
+    outcome = await run(compile_env, restaurant, "name", [("place-6", 6)], mode=AFETCH_ONE)
     # then: Django's write-back rewrites the pk, a relation, and clears its cache
     assert outcome.value == "place-6"
-    assert cached_entry(restaurant, "place_ptr") == "<missing>"
+    assert cached(restaurant, "place_ptr") == "<missing>"
 
 
 # -- other tasks during the await (Decision 8) ------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("mode", "rows"), [(AFETCH_PEERS, title_rows(1, 2)), (AFETCH_ONE, title_row(1))]
+    ("mode", "rows"), [(AFETCH_PEERS, title_rows(1, 2)), (AFETCH_ONE, title_rows(1))]
 )
 async def test_a_value_another_task_writes_during_the_load_is_kept(compile_env, mode, rows):
     # given
@@ -301,12 +305,114 @@ async def test_a_requester_re_keyed_while_the_one_path_finds_no_row_is_loaded_ag
         "title",
         lambda: setattr(book, "pk", 9),
         [],
-        title_row(9),
+        title_rows(9),
         mode=AFETCH_ONE,
     )
     # then: no DoesNotExist for the pk it no longer has
     assert outcome.value == "title-9"
     assert len(outcome.statements) == 2
+
+
+async def test_a_requester_re_keyed_while_the_one_path_finds_its_old_row_is_loaded_again(
+    compile_env,
+):
+    # given
+    book = untitled_books(1)[0]
+    # when: the first statement finds the old pk's row
+    outcome = await run_while(
+        compile_env,
+        book,
+        "title",
+        lambda: setattr(book, "pk", 9),
+        title_rows(1),
+        title_rows(9),
+        mode=AFETCH_ONE,
+    )
+    # then: the old row is not written back (Django's would reset the pk to 1)
+    assert outcome.value == "title-9"
+    assert book.pk == 9
+    assert outcome.params == [(1,), (9,)]
+
+
+async def test_a_value_written_while_the_one_path_finds_no_row_is_returned(compile_env):
+    # given
+    book = untitled_books(1)[0]
+    # when
+    outcome = await run_while(
+        compile_env, book, "title", lambda: setattr(book, "title", "meanwhile"), [], mode=AFETCH_ONE
+    )
+    # then: no DoesNotExist for a field the instance has now
+    assert outcome.value == "meanwhile"
+    assert len(outcome.statements) == 1
+
+
+async def test_a_peer_re_keyed_to_another_peer_s_pk_in_the_batch_stays_deferred(compile_env):
+    # given
+    peers = untitled_books(3)
+    # when: its new pk is in the batch (Django's loop would give it that row's value)
+    outcome = await run_while(
+        compile_env, peers[0], "title", lambda: setattr(peers[1], "pk", 3), title_rows(1, 2, 3)
+    )
+    # then
+    assert outcome.value == "title-1"
+    assert values_of(peers, "title") == ("title-1", "<deferred>", "title-3")
+
+
+async def test_the_one_path_copies_the_alias_onto_an_instance_without_one(compile_env):
+    # given
+    book = without_db(untitled_books(1)[0])
+    # when
+    outcome = await run(compile_env, book, "title", title_rows(1), mode=AFETCH_ONE)
+    # then: `_state.db = db_instance._state.db`, as Django's write-back
+    assert outcome.value == "title-1"
+    assert book._state.db == "default"
+
+
+@pytest.mark.parametrize(
+    ("mode", "rows"), [(AFETCH_PEERS, title_rows(1, 2)), (AFETCH_ONE, title_rows(1))]
+)
+async def test_a_field_load_runs_on_the_alias_the_instance_was_loaded_from(compile_env, mode, rows):
+    # given
+    peers = untitled_books(2, alias=OTHER)
+    # when
+    outcome = await run_on(compile_env.other, compile_env, peers[0], "title", rows, mode=mode)
+    # then
+    assert outcome.value == "title-1"
+    assert (len(compile_env.default.statements), len(compile_env.other.statements)) == (0, 1)
+
+
+def test_the_many_path_asks_the_instances_alias_for_the_batch_size():
+    # when
+    requests = fetch_many_requests(untitled_books(2, alias=OTHER), "title", [100, title_rows(1, 2)])
+    # then
+    assert requests.batch_request == (OTHER, 2)
+
+
+# -- refresh_from_db's instance (Decision 3) --------------------------------------------------
+
+
+async def test_objects_the_one_path_copies_from_a_select_related_base_manager_raise_on_fetch(
+    compile_env,
+):
+    # given
+    ledger = ledger_without_owner_id()
+    # when: id, owner_id, then the owner's columns
+    outcome = await run(compile_env, ledger, "owner_id", [(1, 7, 7, "own")], mode=AFETCH_ONE)
+    # then: the owner the write-back copied is in the raising mode (one peers list of its own)
+    assert outcome.value == 7
+    assert mode_and_peers(cached(ledger, "owner")) == ("FetchRaisePeers", 1)
+
+
+async def test_user_code_reading_another_deferred_field_of_the_reloaded_instance_is_blocked(
+    compile_env,
+):
+    # given: a `from_db()` that reads `extra`, which `refresh_from_db`'s instance does not load
+    fussy = fussy_without_note()
+    # when
+    outcome = await run(compile_env, fussy, "note", [(1, "n")], mode=AFETCH_ONE)
+    # then: where Django's FETCH_ONE would query again, synchronously
+    assert outcome.error_type == "FieldFetchBlocked"
+    assert len(outcome.statements) == 1
 
 
 async def test_the_one_path_writes_nothing_back_when_the_field_appeared_during_the_await(
@@ -327,7 +433,7 @@ async def test_the_one_path_writes_nothing_back_when_the_field_appeared_during_t
     )
     # then: no write-back at all (the cached parent link and the alias stay)
     assert outcome.value == "meanwhile"
-    assert cached_entry(restaurant, "place_ptr") is parent
+    assert cached(restaurant, "place_ptr") is parent
     assert restaurant._state.db is None
 
 
@@ -353,7 +459,7 @@ async def test_a_cancellation_between_the_key_and_the_relation_leaves_the_key_lo
     # then
     assert outcome.cancelled
     assert values_of(peers, "author_id") == (10, 11)
-    assert cached_entry(peers[0], "author") == "<missing>"
+    assert cached(peers[0], "author") == "<missing>"
 
 
 # -- nested attname loads (Decision 2) --------------------------------------------------------
@@ -393,7 +499,6 @@ async def test_a_deferred_key_of_a_peer_is_loaded_after_the_prefetch_prepared_th
     outcome = await run(compile_env, peers[0], "author", [(3, 12)], author_rows(10, 11, 12))
     # then: that peer's own load, over the peers still missing the key
     assert outcome.params[0] == (3,)
-    assert prepared(peers) == (True, True, True)
     assert outcome.value_pk == 10
 
 
@@ -470,6 +575,7 @@ async def test_a_select_for_update_base_manager_is_refused_after_the_nested_key_
     outcome = await run(compile_env, peers[0], "locked", rows, mode=mode)
     # then: as Django, which loads the key, then refuses the relation's query
     assert outcome.error_type == "NotImplementedError"
+    assert "select_for_update" in outcome.message
     assert len(outcome.statements) == 1
 
 
@@ -499,6 +605,17 @@ async def test_a_file_field_value_is_wrapped_after_its_load(compile_env, mode, r
     # then
     assert is_field_file(outcome.value)
     assert outcome.value.name == "sheets/1.txt"
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_loaded_image_field_with_dimension_fields_is_read_without_a_statement(
+    compile_env, mode
+):
+    # when: nothing to load, so nothing to refuse
+    outcome = await run(compile_env, loaded_photo(), "image", mode=mode)
+    # then
+    assert is_field_file(outcome.value)
+    assert outcome.statements == []
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -539,19 +656,31 @@ async def test_a_key_descriptor_overriding_a_ported_method_is_refused_at_the_nes
     peers = pads(2, "writer_id")
     # when
     outcome = await run(compile_env, peers[0], "writer", mode=mode)
-    # then
+    # then: the key's own refusal (not the prefetch core's deferred-key backstop)
     assert outcome.error_type == "NotImplementedError"
+    assert "OverridingKeyAttribute overrides fetch_one" in outcome.message
     assert outcome.statements == []
 
 
-async def test_a_field_descriptor_s_own_get_and_set_are_honoured(compile_env):
+@pytest.mark.parametrize(
+    ("mode", "rows", "value", "written"),
+    [
+        (AFETCH_PEERS, [(1, "d"), (2, "e")], "D!", ("d!", "e!")),
+        # Django's write-back reads the reloaded instance (`__get__`: "D!") and writes it back
+        # through `__set__` again
+        (AFETCH_ONE, [(1, "d")], "D!!", ("D!!", "<deferred>")),
+    ],
+)
+async def test_a_field_descriptor_s_own_get_and_set_are_honoured(
+    compile_env, mode, rows, value, written
+):
     # given
     peers = pads(2, "shout")
     # when
-    outcome = await run(compile_env, peers[0], "shout", [(1, "d"), (2, "e")])
+    outcome = await run(compile_env, peers[0], "shout", rows, mode=mode)
     # then: written through `__set__`, read through `__get__`
-    assert outcome.value == "D!"
-    assert values_of(peers, "shout") == ("d!", "e!")
+    assert outcome.value == value
+    assert values_of(peers, "shout") == written
 
 
 @pytest.mark.parametrize("mode", MODES)

@@ -246,9 +246,9 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   other subclass is dispatched like its base class; its own `__get__` is not called. For fields: a
   model whose base manager selects for update or has its own `prefetch_related()` lookups, a
   subclass of `DeferredAttribute` that overrides `fetch_one`, `fetch_many` or `_check_parent_chain`
-  (one that overrides `__get__` or `__set__`, as `FileDescriptor` does, is used as it is), and an
-  `ImageField` with `width_field` / `height_field` (its `post_init` handler reads the deferred
-  dimension fields synchronously) raise `NotImplementedError`. A model's own `refresh_from_db()`
+  (one that overrides `__get__` or `__set__`, as `FileDescriptor` does, is used as it is), and
+  loading an `ImageField` with `width_field` / `height_field` (its `post_init` handler reads the
+  deferred dimension fields synchronously; a loaded one is returned) raise `NotImplementedError`. A model's own `refresh_from_db()`
   override is not called; Django calls it on the one-instance path. Code that runs while the row is
   turned into an instance (`__init__`, `post_init`, `from_db()`) and reads another deferred field
   gets `FieldFetchBlocked`.

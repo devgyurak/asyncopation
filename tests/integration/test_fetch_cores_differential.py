@@ -1,0 +1,40 @@
+"""The fetch cores of `afetch()` against Django's `fetch_one` / `fetch_many` (ADR-0007 and
+ADR-0010 Validation): forward foreign key, forward one-to-one (the MTI parent link, built from the
+child's columns or queried when a parent field is deferred) and reverse one-to-one, on the sync
+runner and on `run_scopeless_core`: the same caches, modes and peers of the loaded objects (named
+`FETCH_RAISE_PEERS` on Django's side, Decision 3), errors (with the caches they leave) and
+statements."""
+
+import pytest
+
+from tests.support.fetch_trio import (
+    CASE_NAMES,
+    CASE_RUNNERS,
+    EXPECTED_STATEMENTS,
+    fetch_trio,
+    runner_side,
+)
+
+
+@pytest.mark.parametrize(("name", "runner"), CASE_RUNNERS)
+async def test_the_fetch_cores_match_django(async_env, name, runner):
+    # when
+    trio = await fetch_trio(name)
+    # then
+    assert runner_side(trio, runner)[0] == trio.django
+
+
+@pytest.mark.parametrize(("name", "runner"), CASE_RUNNERS)
+async def test_the_fetch_cores_run_django_s_statements(async_env, name, runner):
+    # when
+    trio = await fetch_trio(name)
+    # then
+    assert runner_side(trio, runner)[1] == trio.django_statements
+
+
+@pytest.mark.parametrize("name", CASE_NAMES)
+async def test_django_runs_the_expected_statements_in_each_case(async_env, name):
+    # when
+    trio = await fetch_trio(name)
+    # then: one query for a relation to load, none for an MTI parent built from columns
+    assert len(trio.django_statements) == EXPECTED_STATEMENTS[name]

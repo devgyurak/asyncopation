@@ -4,21 +4,32 @@
 ``exists_core`` is ``Query.has_results``; the Django-side logic lives in
 ``asyncopation._django.aggregation`` (ported without its I/O). Each core yields ``Compile`` /
 ``Execute`` / ``Convert`` requests, so a runner decides how they run.
+
+``get_core`` is ``QuerySet.get`` as a scopeless core (one ``Evaluate``, driven by
+``run_scopeless_core``), for the ``fetch_one`` of the ``afetch()`` fetchers (ADR-0010 Decision 8);
+its pure halves are ``_django.query.get_clone`` / ``get_limit`` / ``get_result``.
 """
 
 # Ported from django/db/models/sql/query.py::Query.get_aggregation, Query.get_count, Query.has_results @ 6.1.3
 # Changes: the I/O of each is a request (`Execute`, and `Convert` for the row conversion, which must
 # run outside `compile_scope`); the query rewrite and the conversion live in `_django/aggregation.py`.
+# Ported from django/db/models/query.py::QuerySet.get @ 6.1.3
+# Changes: `len(clone)` is an `Evaluate` request; a select-for-update QuerySet is refused before it
+# (Django reads `connections[alias].features` for it, which a scopeless core cannot reach). With
+# `missing`, no row returns that sentinel instead of raising `DoesNotExist`, so the forward
+# `fetch_one` core can tell Django's no-row outcome from one raised while materializing (ADR-0010
+# Decision 8).
 
 from __future__ import annotations
 
 from typing import Any
 
 from asyncopation._django import aggregation
+from asyncopation._django import query as dq
 from asyncopation.engine.compiled import ResultKind
-from asyncopation.engine.runner import Compile, Convert, Core, Execute
+from asyncopation.engine.runner import Compile, Convert, Core, Evaluate, Execute
 
-__all__ = ["aggregation_core", "count_core", "exists_core"]
+__all__ = ["aggregation_core", "count_core", "exists_core", "get_core"]
 
 
 def aggregation_core(query: Any, aggregate_exprs: dict[str, Any]) -> Core[dict[str, Any]]:
@@ -51,3 +62,25 @@ def exists_core(query: Any) -> Core[bool]:
     compiled = yield Compile(aggregation.exists_query(query), ResultKind.SINGLE)
     row = yield Execute(compiled)
     return bool(row)
+
+
+def get_core(
+    queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any], *, missing: object = None
+) -> Core[Any]:
+    """``QuerySet.get(*args, **kwargs)``: the one matching object, or Django's ``DoesNotExist`` /
+    ``MultipleObjectsReturned``. With ``missing`` (a sentinel), no row returns it instead of
+    raising, so a caller can tell the no-row outcome from a ``DoesNotExist`` raised while the rows
+    were materialized. A select-for-update QuerySet raises ``NotImplementedError`` before any
+    request."""
+    clone = dq.get_clone(queryset, args, kwargs)
+    if dq.select_for_update(clone):
+        raise NotImplementedError(
+            "get() of a select_for_update() QuerySet is not supported here: Django reads the"
+            " connection's features for it (a base manager that selects for update cannot be"
+            " used by afetch())"
+        )
+    limit = dq.get_limit(clone, supports_limit=None)
+    rows = yield Evaluate(clone)
+    if not rows and missing is not None:
+        return missing
+    return dq.get_result(queryset.model, rows, limit)

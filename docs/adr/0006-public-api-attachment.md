@@ -9,6 +9,7 @@
 - Amended: 2026-11-26 (#6, PR #65) - Decisions 2, 4 and 6 (the sync-evaluator list is the full `_SYNC_EVALUATORS` table and `__reduce__` raises `SyncEvaluationError`; wrapper arguments are unwrapped before Django sees them, nested ones are not; a result of a proxied method or operator that is an operand is cloned, and so is every result of a user-defined method, unless its result cache is filled; operators, `all()` and slicing skip the clone only when the method is Django's own; a result whose cache is filled is shared whatever its fetch mode (an unfilled operand or user-method result is still cloned, `FETCH_RAISE` or not), as Django returns it, whether or not it is an operand, and the wrapper it gets is ordinary, so its own `all()` re-queries; `all()` shares only a cache that was filled when the manager was wrapped; copies keep the sticky filter but not the cache; reflected operators: `QuerySet | aq(...)` returns a plain QuerySet, keep the wrapper on the left; `aq()` wraps as it is only a QuerySet whose result cache is filled, which corrects the 2026-11-25 Decision 6 note that an already-`FETCH_RAISE` QuerySet is wrapped uncloned; slicing a filled-cache QuerySet returns a plain list that the wrapper passes through, and a slice with a step is refused unconditionally, a deliberate divergence), new Validation items; approved by: maintainer (@devgyurak), 2026-11-26 in the PR #65 review; architect verdict: APPROVE (architect review 2026-11-26 of the final wording at 867ac9f)
 - Amended: 2026-11-26 (#6, PR #67; covers the 2026-11-25 and 2026-11-26 marks in the body) - Decisions 2, 3 and 4 (`aget` / `afirst` / `acount` / `aexists` / `async for` semantics; `AsyncObjects` exported lazily from the root; `AsyncObjects` does not refuse a swapped-out model, unlike Django's manager descriptor, because guard A102 reserves the `swapped` name for `compile/scope.py`; deviation: for a `select_for_update()` QuerySet `aget` asks the database router once where Django's `get()` asks it twice, described under Decision 2; second deviation: Django's `get()` clones with `filter()` and the clone inherits the receiver's fetch mode, whereas the engine-built clones (`aget`, a querying `afirst`) are `FETCH_RAISE` even when the wrapper shares a filled cache (intentional: no sync lazy load); instances read from the cache keep their mode), new Validation items; approved by: maintainer (@devgyurak), 2026-11-26 in the PR #67 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-26, changes applied at 4870c5d)
 - Partially superseded: 2026-11-26 (#69, PR #73) - Decision 3 (the `aobjects` shape), the Consequences bullet on manager-only methods (its first half) and the last Validation item (the `AsyncQuerySet` return type pinned by `test_aobjects_of_a_swapped_out_model_still_returns_an_async_queryset`) are superseded by [ADR-0009](0009-async-manager-level-aobjects.md); Decisions 1, 2, 4, 5 and 6 and every other Validation item stay Accepted (Decision 4 carries a clarifying mark)
+- Partially superseded: 2026-11-30 (#14, PR #77) - Decision 4 and the PR #67 mark of Decision 2 in so far as they name the mode object `FETCH_RAISE` that `aq()`, `aobjects` and the engine-built clones apply (it becomes `FETCH_RAISE_PEERS`, a `FetchRaise` subclass that tracks peers; the raising behaviour stays, and the Decision 4 rule that a shared QuerySet a Manager returns is cloned now covers both raising modes), and the Validation items "copies keep `FETCH_RAISE`" (2026-11-25), "a plain QuerySet that is not in `FETCH_RAISE`" (2026-11-26, PR #65), the `get_clone` / `first_queryset` clones being `FETCH_RAISE` and `test_an_instance_an_engine_built_clone_loads_is_fetch_raise` (2026-11-26, PR #67) are superseded by [ADR-0010](0010-async-fetch-modes-afetch.md); Decisions 1, 3 (as ADR-0009 leaves it), 5 and 6, the rest of Decisions 2 and 4 and every other Validation item stay Accepted
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -90,6 +91,8 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    unfilled wrapper QuerySet is always `FETCH_RAISE`), not through a clone of its own. Django's
    `get()` clones with `filter()` and the clone keeps the receiver's fetch mode; `aget`
    deliberately returns `FETCH_RAISE` instances (see Decision 4).*
+   *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): these clones, and so the instances `aget` and a
+   querying `afirst` return, are `FETCH_RAISE_PEERS`; the rest of this mark stands.*
 3. *Superseded 2026-11-26 by [ADR-0009](0009-async-manager-level-aobjects.md) (#69, PR #73):
    `Model.aobjects` is a bound instance of the declared `AsyncObjects` (sub)class, a manager-level object over the
    default manager, not an `AsyncQuerySet`; the text below records the original decision.*
@@ -106,6 +109,16 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    use.*
 4. **Fetch mode.** Both `aobjects` and `aq()` apply `FETCH_RAISE` (any other sync fetch mode would
    do sync I/O on attribute access).
+   *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): the mode that `aq()`, every QuerySet `aobjects`
+   returns, the wrapper's re-wrapping and copies apply - every `FETCH_RAISE` of this Decision and its
+   marks below that names that applied mode - is `FETCH_RAISE_PEERS`
+   (`asyncopation._django.fetch_modes`), a `FetchRaise` subclass with `track_peers = True`, so
+   instances share a peers list that `afetch()` batches over; access raises the same
+   `FieldFetchBlocked`. Where this Decision speaks of a QuerySet the caller or a manager holds that
+   is "already `FETCH_RAISE`" (shared, so cloned), the test becomes `isinstance(mode, FetchRaise)`:
+   a Manager's QuerySet in Django's `FETCH_RAISE` or in `FETCH_RAISE_PEERS` is cloned, never switched
+   in place. A re-wrapped result in Django's `FETCH_RAISE` is cloned like any other mode. Implemented
+   in #15.*
    *Clarified 2026-11-26 by [ADR-0009](0009-async-manager-level-aobjects.md) (#69, PR #73): for
    `aobjects` this means every QuerySet it returns; the manager-level object itself has no fetch
    mode, and its default-manager path follows `aq(manager)` (in-place switch of the manager's fresh
@@ -166,6 +179,10 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    Unloaded forward/one-to-one relations and deferred fields raise `FieldFetchBlocked`; reverse FK
    / M2M managers are evaluated through `aq()`. `afetch()` is explicit and non-recursive; batched
    peer loading returns results aligned with the parents.
+   *Clarified 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): `afetch()`
+   is `afetch(instance, name, /, *, mode=AFETCH_PEERS)` (also bound as `instance.afetch(...)` through an
+   `AsyncFetch` descriptor); it loads one name, one level, returns what the attribute access returns
+   under the matching Django mode, and the peers path assigns each parent its own related object.*
 
    *Amended 2026-11-26 (#6, PR #67): the clones `aget` and a querying `afirst` build are
    `FETCH_RAISE` too, even when the wrapper shares a filled cache (see Decision 2).*
@@ -227,6 +244,7 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   a thread hop (it is an async generator, so a coroutine-only scan would miss it); `aq(qs)[::2]`
   raises `SyncEvaluationError`; `aq(qs).raw(...)` raises `NotImplementedError`; copies keep
   `FETCH_RAISE`.
+  *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): copies keep `FETCH_RAISE_PEERS`; the rest of this item stands.*
 - *Amended 2026-11-26 (#6, PR #65):* unit (`tests/unit/query/test_chaining.py`): a combination or
   proxied call never wraps a QuerySet one of its operands holds, for `|`, `&`, `^`, `union()`,
   `intersection()` and `difference()` with an empty receiver or argument, the second argument
@@ -245,6 +263,8 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   side return a plain QuerySet that is not in `FETCH_RAISE`; with an empty left side `&` returns
   a plain QuerySet and `|` and `^` return the wrapper. Nested wrappers in arguments stay an
   undefined-behaviour limit and are not pinned by a test.
+  *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): the plain QuerySet is not in `FETCH_RAISE_PEERS`
+  (the mode the wrapper applies); the rest of this item stands.*
 - *Amended 2026-11-26 (#6, PR #67):* differential
   (`tests/integration/test_read_api_differential.py`): `aget`, `afirst`, `acount` and `aexists`
   match the sync ORM, for example `test_aget_by_pk_matches_sync`,
@@ -266,6 +286,10 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   two), and
   `test_an_instance_read_from_the_shared_cache_keeps_its_fetch_mode` (`alist`, `async for`, an
   ordered `afirst`).
+  *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): the `get_clone` / `first_queryset` clones are `FETCH_RAISE_PEERS`, and
+  `test_an_instance_an_engine_built_clone_loads_is_fetch_raise` becomes
+  `test_an_instance_an_engine_built_clone_loads_raises_on_fetch` (`FETCH_RAISE_PEERS`); the rest of
+  this item stands.*
 - *Amended 2026-11-26 (#6, PR #67):* integration
   (`tests/integration/test_alist_combination_caches.py`):
   `test_a_read_of_a_combination_with_a_filled_operand_runs_no_statement` and

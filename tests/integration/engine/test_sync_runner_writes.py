@@ -27,7 +27,8 @@ async def test_the_sync_runner_answers_an_empty_rowcount_execute_with_none(writa
 async def test_the_sync_runner_serves_atomic_with_django_s_atomic(writable_db):
     # when
     served = await sync_served("atomic-failure")
-    # then: the error reached the core after Django's block rolled back
+    # then: the error of the second statement reached the core after Django's block rolled the
+    # first one (a DELETE that succeeded) back
     assert served.result == "IntegrityError"
     assert (served.in_atomic_block, served.needs_rollback, served.rows_unchanged) == (
         False,

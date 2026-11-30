@@ -1,7 +1,7 @@
 """The sans-I/O protocol and its async runner (ADR-0007 Decision 1).
 
 A core is a generator that yields requests and receives their results; it contains no ``await`` and
-no I/O, so a recording driver or a sync runner can drive it. Three requests exist so far:
+no I/O, so a recording driver or a sync runner can drive it. The first three requests are
 ``Compile`` (a Django ``Query`` becomes a ``CompiledQuery``, synchronously inside ``compile_scope``),
 ``Execute`` (a ``CompiledQuery`` runs on the current executor) and ``Convert`` (the row of an
 aggregation goes through the compiler's converters, which run user ``from_db_value`` code, so it is
@@ -154,7 +154,8 @@ type Request = (
     | Evaluate
     | BatchSize
 )
-_SCOPED = (Compile, Execute, Convert, Atomic, MarkForRollbackOnError, SendSignal)
+# Served by run_core (`Convert`, `Atomic`, `MarkForRollbackOnError` and `SendSignal` outside any scope).
+_RUN_CORE = (Compile, Execute, Convert, Atomic, MarkForRollbackOnError, SendSignal)
 _SCOPELESS = (Evaluate, BatchSize)
 type Core[T] = Generator[Request, Any, T]
 
@@ -196,7 +197,7 @@ async def run_core[T](core: Core[T], alias: str) -> T:
     try:
         request = step(next, core)
         while not isinstance(request, _Done):
-            _require(request, _SCOPED, "run_core", "run_scopeless_core")
+            _require(request, _RUN_CORE, "run_core", "run_scopeless_core")
             try:
                 answer: Any
                 if isinstance(request, Compile):
@@ -264,7 +265,7 @@ def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> 
     thrown into the core."""
     if isinstance(request, kinds):
         return
-    if isinstance(request, (*_SCOPED, *_SCOPELESS)):
+    if isinstance(request, (*_RUN_CORE, *_SCOPELESS)):
         raise TypeError(
             f"{runner}() cannot serve a {type(request).__name__} request"
             f" (a core yielding it is driven by {other}())"

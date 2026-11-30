@@ -1,5 +1,5 @@
-"""AST pins of the Django functions the `afetch()` work (ADR-0010 Decision 9) and the engine write
-path (ADR-0013 Decisions 7 and 8) port or rely on.
+"""AST pins of the Django functions the `afetch()` work (ADR-0010 Decision 9), `async_atomic`
+(ADR-0011) and the engine write path (ADR-0013 Decisions 7 and 8) port or rely on.
 
 A ported function is split at its I/O seam, so its AST cannot be compared with ours (the MySQL
 wrapper's ports can, ``mysql_source_drift``). Instead each Django function's AST (no line numbers,
@@ -29,9 +29,7 @@ the Django ``uv.lock`` pins (so a lock bump fails until the ledger and the pins 
   against the diff, then keep only the new version's digest in each set (reviewed main digests go
   too; the canary reports main again and it is reviewed against the new base).
 - Port or rely on another function: add its pin here, list the module that carries its
-  ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger. A header name of a
-  ``PORT_FILES`` module that is deliberately covered by another drift test instead goes in
-  ``UNPINNED_HEADER_NAMES``.
+  ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger.
 
 Known gap: a digest covers the function's own AST, not the module-level names it uses (an upstream
 change that only rebinds an imported name, as 816ea69cb8d2 rebound ``cached_property``, would not
@@ -80,6 +78,13 @@ PORTED: Pins = {
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"): ("4514db359f38d2b7",),
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.execute_sql"): ("e7866e42f4c6657b",),
     ("db/transaction.py", "mark_for_rollback_on_error"): ("97fafcb60e9d6bdf",),
+    # The ADR-0011 ports in `transaction/atomic.py` (#19), named by its headers.
+    ("db/transaction.py", "atomic"): ("5de3dcc9cb68e09e",),
+    ("db/transaction.py", "Atomic"): ("24571586fe91b3b0",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.on_commit"): ("2817346f60fbe424",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.run_and_clear_commit_hooks"): (
+        "4fd8ba344ddd4034",
+    ),
 }
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
@@ -112,19 +117,6 @@ PORT_FILES = (
     "_django/deletion.py",
     "engine/write.py",
     "transaction/atomic.py",
-)
-
-# Named by a `# Ported from` header of a `PORT_FILES` module but not pinned here: the `async_atomic`
-# ports of ADR-0011 that share `transaction/atomic.py` with `mark_for_rollback_on_error`. Their
-# drift is checked by `tests/unit/django_drift/test_transaction_drift.py` (Django's messages) and
-# by the step-by-step differential of `tests/integration/transaction/test_cores_sync_runner.py`.
-UNPINNED_HEADER_NAMES = frozenset(
-    {
-        ("db/transaction.py", "atomic"),
-        ("db/transaction.py", "Atomic"),
-        ("db/backends/base/base.py", "BaseDatabaseWrapper.on_commit"),
-        ("db/backends/base/base.py", "run_and_clear_commit_hooks"),
-    }
 )
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)

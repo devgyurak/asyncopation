@@ -10,6 +10,7 @@ from typing import Any
 from asyncopation.connection import lifecycle
 from asyncopation.connection.executor import current_executor
 from asyncopation.engine.compiled import CompiledQuery, ResultKind, compile_statement
+from asyncopation.engine.execute import execute_rowcount
 from tests.support.compile_wrappers import make_wrapper
 from tests.support.engine.evaluate import ALIAS, CompileEnv
 from tests.support.engine.writes import (
@@ -63,8 +64,6 @@ class RowcountExecuted:
 async def execute_rowcount_case(env: CompileEnv, name: str, *queued: Any) -> RowcountExecuted:
     """Compile the case for ``default`` and run ``execute_rowcount`` on its current executor, with
     ``queued`` driver results, under an observer."""
-    from asyncopation.engine.execute import execute_rowcount
-
     env.default.queue(*queued)
     compiled = compile_rowcount(name, ALIAS)
     await lifecycle.ensure_driver(ALIAS)

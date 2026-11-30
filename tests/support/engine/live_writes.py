@@ -24,16 +24,25 @@ from django.dispatch import Signal
 
 from asyncopation.engine.compiled import ResultKind
 from asyncopation.engine.cores import count_core
-from asyncopation.engine.runner import Compile, Core, Execute, run_core
-from asyncopation.transaction import async_atomic
-from harness.catalog.models import Book, Category, Comment, Place, Restaurant
-from tests.support.engine.write_runs import (
-    atomic,
-    block_state,
-    mark_on_error,
-    send_signal_request,
+from asyncopation.engine.runner import (
+    Atomic,
+    Compile,
+    Core,
+    Execute,
+    MarkForRollbackOnError,
+    SendSignal,
+    run_core,
 )
-from tests.support.engine.writes import delete_query
+from asyncopation.engine.write import (
+    delete_batch_core,
+    raw_delete_core,
+    update_batch_core,
+    update_queryset_core,
+)
+from asyncopation.transaction import async_atomic
+from harness.catalog.models import Book, BookEdition, Category, Comment, Place, Restaurant
+from tests.support.engine.write_runs import block_state
+from tests.support.engine.writes import delete_query, update_query
 from tests.support.executors.ops import raised_by
 from tests.support.seeded import in_sync
 from tests.support.sync_runner import run_core_sync
@@ -74,6 +83,15 @@ UPDATES: dict[str, tuple[Callable[[], QuerySet[Any]], Callable[[], dict[str, Any
         lambda: Restaurant.objects.filter(seats__isnull=False),
         lambda: {"name": "renamed", "seats": 9},
     ),
+    "mti-empty": (lambda: Restaurant.objects.filter(pk__in=[]), lambda: {"name": "renamed"}),
+    "mti-no-match": (
+        lambda: Restaurant.objects.filter(seats__gt=10**6),
+        lambda: {"name": "renamed", "seats": 9},
+    ),
+    "composite-pk-through-a-join": (
+        lambda: BookEdition.objects.filter(book__author__name__startswith="author-1"),
+        lambda: {"released": None, "isbn": F("isbn")},
+    ),
     "ordered-by-an-annotation": (
         lambda: Book.objects.annotate(p=F("pages")).order_by("-p").filter(pages__gt=300),
         lambda: {"pages": 1},
@@ -88,10 +106,15 @@ subquery path; an MTI update of a parent field runs an ancestor UPDATE."""
 UPDATE_BATCHES: dict[str, tuple[type[Model], Callable[[], dict[str, Any]]]] = {
     "one-table": (Book, lambda: {"pages": 11}),
     "mti-ancestor-field": (Restaurant, lambda: {"name": "batched"}),
+    "composite-pk": (BookEdition, lambda: {"released": None}),
 }
-DELETE_BATCHES: dict[str, type[Model]] = {"comments": Comment, "leaf-categories": Category}
+DELETE_BATCHES: dict[str, type[Model]] = {
+    "comments": Comment,
+    "leaf-categories": Category,
+    "composite-pk": BookEdition,
+}
 
-TABLES: tuple[type[Model], ...] = (Book, Comment, Category, Place, Restaurant)
+TABLES: tuple[type[Model], ...] = (Book, BookEdition, Comment, Category, Place, Restaurant)
 
 
 def table_rows() -> dict[str, list[tuple[Any, ...]]]:
@@ -113,6 +136,8 @@ def _pks(model: type[Model]) -> list[Any]:
     if model is Category:
         queryset = queryset.filter(children__isnull=True)
     real = list(queryset.values_list("pk", flat=True))
+    if model is BookEdition:  # composite pks: `(book_id, number)` tuples
+        return real + [(FAKE_PK_BASE + offset, 1) for offset in range(60)]
     return real + list(range(FAKE_PK_BASE, FAKE_PK_BASE + 60))
 
 
@@ -158,12 +183,6 @@ def _sync_operation(kind: str, name: str, pk_list: list[Any]) -> Callable[[], An
 
 
 def _core(kind: str, name: str, pk_list: list[Any]) -> Core[Any]:
-    from asyncopation.engine.write import (
-        delete_batch_core,
-        raw_delete_core,
-        update_batch_core,
-        update_queryset_core,
-    )
 
     if kind == "raw-delete":
         return raw_delete_core(RAW_DELETES[name]())
@@ -203,15 +222,24 @@ async def compare(kind: str, name: str, mode: str = "autocommit") -> Pair:
 @dataclass(frozen=True)
 class RolledBack:
     result: tuple[str, Any] | None
+    django: Side
+    """Django's operation on the same seed (rolled back too)."""
     rows_before: dict[str, list[tuple[Any, ...]]]
     rows_after: dict[str, list[tuple[Any, ...]]]
     error: str | None
 
+    @property
+    def wrote(self) -> bool:
+        """The operation changes rows (Django's side saw them changed before its rollback)."""
+        return self.django.rows != self.rows_before
+
 
 async def rolled_back(kind: str, name: str) -> RolledBack:
-    """Our core inside an ``async_atomic`` block that is then rolled back."""
+    """Our core inside an ``async_atomic`` block that is then rolled back, beside Django's
+    operation (rolled back too)."""
     before = await in_sync(table_rows)
     pk_list = await in_sync(lambda: _batch_pks(kind, name))
+    django = await in_sync(lambda: _django_side(_sync_operation(kind, name, pk_list)))
     result: tuple[str, Any] | None = None
     error: str | None = None
     try:
@@ -222,7 +250,7 @@ async def rolled_back(kind: str, name: str) -> RolledBack:
         pass
     except Exception as exc:
         error = type(exc).__name__
-    return RolledBack(result, before, await in_sync(table_rows), error)
+    return RolledBack(result, django, before, await in_sync(table_rows), error)
 
 
 # -- the rollback mark ---------------------------------------------------------------------------
@@ -290,7 +318,6 @@ def _async_inner(shape: str) -> Any:
 
 
 async def _our_mark(shape: str) -> MarkSide:
-    from asyncopation.engine.write import update_queryset_core
 
     before = await in_sync(table_rows)
     caught: BaseException | None = None
@@ -336,7 +363,7 @@ async def compare_marks(shape: str) -> MarkPair:
 # -- gather inside a block ----------------------------------------------------------------------
 def marked(core: Core[Any]) -> Core[Any]:
     """``core`` under ``MarkForRollbackOnError`` (as the Collector's fast path runs a delete)."""
-    return (yield mark_on_error(core))
+    return (yield MarkForRollbackOnError(core))
 
 
 @dataclass(frozen=True)
@@ -351,7 +378,6 @@ class Gathered:
 async def gathered_in_a_block() -> Gathered:
     """Two marked deletes (``_raw_delete`` and ``delete_batch`` of comments) and an ``update()`` in
     ``gather`` children of the task that owns an ``async_atomic`` block."""
-    from asyncopation.engine.write import delete_batch_core, raw_delete_core, update_queryset_core
 
     before = await in_sync(table_rows)
     pk_list = await in_sync(lambda: _pks(Comment))
@@ -389,10 +415,11 @@ def _comment_delete(queryset: QuerySet[Any]) -> Core[Any]:
 
 
 def _failing_update() -> Core[Any]:
-    from asyncopation.engine.write import update_core
-    from tests.support.engine.writes import update_query
-
-    return (yield from update_core(update_query(Book.objects.all(), FAILING_UPDATE), ALIAS))
+    """One ROWCOUNT UPDATE that violates NOT NULL (compiled directly: ``update_core`` runs only in
+    a compile scope, ``run_core``'s)."""
+    query = update_query(Book.objects.all(), FAILING_UPDATE)
+    compiled = yield Compile(query, ResultKind.ROWCOUNT)
+    return (yield Execute(compiled))
 
 
 def _catching(request: Any) -> Core[Any]:
@@ -425,9 +452,15 @@ def _sync_empty() -> SyncServed:
     return SyncServed(run_core_sync(_comment_delete(Comment.objects.filter(pk__in=[])), ALIAS))
 
 
+def _delete_then_fail() -> Core[Any]:
+    """Two statements: a DELETE that succeeds, then the failing UPDATE."""
+    yield from _comment_delete(Comment.objects.filter(body__startswith="on book-1"))
+    return (yield from _failing_update())
+
+
 def _sync_atomic_failure() -> SyncServed:
     before = table_rows()
-    result = run_core_sync(_catching(atomic(_failing_update(), False)), ALIAS)
+    result = run_core_sync(_catching(Atomic(_delete_then_fail(), False)), ALIAS)
     connection = connections[ALIAS]
     return SyncServed(
         result, None, connection.in_atomic_block, connection.needs_rollback, table_rows() == before
@@ -436,7 +469,7 @@ def _sync_atomic_failure() -> SyncServed:
 
 def _sync_mark_failure() -> SyncServed:
     with transaction.atomic(using=ALIAS):
-        result = run_core_sync(_catching(mark_on_error(_failing_update())), ALIAS)
+        result = run_core_sync(_catching(MarkForRollbackOnError(_failing_update())), ALIAS)
         connection = connections[ALIAS]
         served = SyncServed(result, None, connection.in_atomic_block, connection.needs_rollback)
     return served
@@ -451,7 +484,7 @@ def _sync_signal() -> SyncServed:
         return "pong"
 
     signal.connect(receiver, weak=False)
-    answer = run_core_sync(_catching(send_signal_request(signal, Book, {"using": ALIAS})), ALIAS)
+    answer = run_core_sync(_catching(SendSignal(signal, Book, {"using": ALIAS})), ALIAS)
     return SyncServed(
         (answer == [(receiver, "pong")], [(call["sender"], call["using"]) for call in calls]),
         (True, [(Book, ALIAS)]),

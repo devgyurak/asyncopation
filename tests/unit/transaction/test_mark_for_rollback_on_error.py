@@ -5,6 +5,7 @@ propagates; a `BaseException` passes through unmarked; it is internal (not expor
 
 import pytest
 
+import asyncopation.transaction
 from asyncopation import ConcurrentQueryError
 from tests.support.transaction.unit_mark import (
     base_exception_inside_a_block,
@@ -31,6 +32,7 @@ def test_mark_for_rollback_on_error_is_not_exported_by_the_transaction_package()
     names = exported_names()
     # then
     assert "mark_for_rollback_on_error" not in names
+    assert not hasattr(asyncopation.transaction, "mark_for_rollback_on_error")
 
 
 async def test_an_error_inside_a_block_marks_the_block_with_that_error(execenv):
@@ -115,3 +117,13 @@ async def test_a_base_exception_passes_through_unmarked(execenv, name, expected)
     # then: read before the block's own exit handles it
     assert type(outcome.propagated).__name__ == expected
     assert (outcome.needs_rollback, outcome.rollback_exc) == (False, None)
+
+
+async def test_an_error_in_the_mark_of_another_alias_leaves_the_block_unmarked(execenv):
+    # given
+    error = ValueError("boom")
+    # when: the block is on `default`, the mark on `other` (not pinned)
+    outcome = await inside_a_block(execenv, error, mark_alias="other")
+    # then
+    assert outcome.propagated is error
+    assert (outcome.needs_rollback, outcome.rollback_exc, outcome.exit_error) == (False, None, None)

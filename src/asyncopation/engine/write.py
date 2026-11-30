@@ -24,7 +24,9 @@ from collections.abc import Sequence
 from typing import Any
 
 from asyncopation._django import deletion as ddel
+from asyncopation._django import query as dq
 from asyncopation._django import update as dupdate
+from asyncopation.compile.wrapper import CompileOnlyMixin
 from asyncopation.engine.compiled import ResultKind
 from asyncopation.engine.runner import Compile, Core, Execute, MarkForRollbackOnError
 
@@ -51,7 +53,7 @@ def delete_batch_core(model: Any, pk_list: Sequence[Any]) -> Core[int]:
     query = ddel.delete_query(model)
     # number of objects deleted
     num_deleted = 0
-    for chunk in dupdate.chunks(pk_list):
+    for chunk in dq.chunks(pk_list):
         ddel.filter_delete_chunk(query, chunk)
         compiled = yield Compile(query, ResultKind.ROWCOUNT)
         num_deleted += yield Execute(compiled)
@@ -59,14 +61,15 @@ def delete_batch_core(model: Any, pk_list: Sequence[Any]) -> Core[int]:
 
 
 def update_core(query: Any, using: str) -> Core[int]:
-    """``query.get_compiler(using).execute_sql(ROW_COUNT)`` for an ``UpdateQuery``.
+    """``query.get_compiler(using).execute_sql(ROW_COUNT)`` for an ``UpdateQuery``, driven by
+    ``run_core`` on ``using`` (another alias raises ``RuntimeError`` before any request).
 
     The pk ``SELECT`` of ``pre_sql_setup`` is yielded only when it does I/O (related updates, or
     several tables without ``update_can_self_select``); then the UPDATE (compiled from a copy on
     which ``pre_sql_setup`` does nothing more) and each ancestor update. Returns the row count of
     the first non-empty statement, as Django (never ``None``). ``query`` is not mutated.
     """
-    pre = dupdate.pre_select(query, using)
+    pre = dupdate.pre_select(query, using, _require_compile_scope)
     if pre is None:
         statement, related = query.clone(), []
     else:
@@ -88,20 +91,32 @@ def update_core(query: Any, using: str) -> Core[int]:
     return row_count
 
 
+def _require_compile_scope(connection: Any) -> None:
+    """Refuse a ``using`` that is not the alias the core runs on: ``connections[using]`` would be
+    Django's real wrapper (whose MySQL features may query the server), not the compile-only one."""
+    if not isinstance(connection, CompileOnlyMixin):
+        raise RuntimeError(
+            f"an update core given using={connection.alias!r} must be driven by run_core() on "
+            "that alias (its compile scope)"
+        )
+
+
 def update_batch_core(
     model: Any, pk_list: Sequence[Any], values: dict[str, Any], using: str
 ) -> Core[None]:
     """``sql.UpdateQuery(model).update_batch(pk_list, values, using)``: one ``update_core`` run per
     ``GET_ITERATOR_CHUNK_SIZE`` pks (the count is discarded)."""
     query = dupdate.batch_query(model, values)
-    for chunk in dupdate.chunks(pk_list):
+    for chunk in dq.chunks(pk_list):
         dupdate.filter_chunk(query, chunk)
         yield from update_core(query, using)
 
 
 def update_queryset_core(queryset: Any, values: dict[str, Any], using: str) -> Core[int]:
-    """``queryset.update(**values)`` on ``using`` (the caller resolves ``queryset.db``): the update
-    query as Django builds it, run inside ``MarkForRollbackOnError``; the result cache is reset."""
+    """``queryset.update(**values)`` on ``using``: the update query as Django builds it, run inside
+    ``MarkForRollbackOnError``; the result cache is reset. ``using`` is
+    ``_django.update.update_alias(queryset)`` (the write router, read outside ``compile_scope``)
+    and the core is driven by ``run_core`` on it."""
     query = dupdate.update_query(queryset, values)
     rows = yield MarkForRollbackOnError(update_core(query, using))
     dupdate.clear_result_cache(queryset)

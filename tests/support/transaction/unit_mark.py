@@ -1,7 +1,6 @@
 """Scenarios of ``transaction.atomic.mark_for_rollback_on_error`` (ADR-0013 Decision 7, ADR-0011
 Decision 1 amendment) over the gated recording drivers of ``execenv``. Every function only
-observes and returns an outcome; the tests assert. The function is imported lazily, so each test
-fails on its own until it exists."""
+observes and returns an outcome; the tests assert."""
 
 from __future__ import annotations
 
@@ -12,6 +11,7 @@ from typing import Any, cast
 
 from asyncopation.connection.executor import current_executor, pin
 from asyncopation.transaction import async_atomic
+from asyncopation.transaction.atomic import mark_for_rollback_on_error
 from tests.support.engine.runs import Interrupt
 from tests.support.executors.fakes import ExecEnv
 from tests.support.executors.ops import in_gather_child, raised_by
@@ -26,8 +26,6 @@ def _state() -> Any:
 
 
 def mark(using: str = ALIAS) -> Any:
-    from asyncopation.transaction.atomic import mark_for_rollback_on_error
-
     return mark_for_rollback_on_error(using)
 
 
@@ -42,10 +40,10 @@ class MarkOutcome:
     """What leaving the ``async_atomic`` block raised (ADR-0011 D3 after a mark)."""
 
 
-def _raise_inside(error: BaseException | None) -> BaseException | None:
-    """``with mark(): raise error`` (``None``: the body succeeds); what propagated."""
+def _raise_inside(error: BaseException | None, using: str = ALIAS) -> BaseException | None:
+    """``with mark(using): raise error`` (``None``: the body succeeds); what propagated."""
     try:
-        with mark():
+        with mark(using):
             if error is not None:
                 raise error
     except BaseException as exc:
@@ -53,14 +51,17 @@ def _raise_inside(error: BaseException | None) -> BaseException | None:
     return None
 
 
-async def inside_a_block(env: ExecEnv, error: BaseException | None) -> MarkOutcome:
-    """Raise ``error`` in the mark inside ``async_atomic``; the state, then leave the block."""
+async def inside_a_block(
+    env: ExecEnv, error: BaseException | None, mark_alias: str = ALIAS
+) -> MarkOutcome:
+    """Raise ``error`` in the mark of ``mark_alias`` inside ``async_atomic(ALIAS)``; the block's
+    state, then leave the block."""
     exit_error: str | None = None
     propagated: BaseException | None = None
     needs_rollback = rollback_exc = None
     try:
         async with async_atomic(ALIAS):
-            propagated = _raise_inside(error)
+            propagated = _raise_inside(error, mark_alias)
             state = _state()
             needs_rollback, rollback_exc = state.needs_rollback, state.rollback_exc
     except Exception as exc:

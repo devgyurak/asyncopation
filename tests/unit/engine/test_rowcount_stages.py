@@ -25,13 +25,22 @@ def test_a_rowcount_statement_has_no_columns_and_no_extra_select(alias, name):
     assert fields_of(compiled) == (ResultKind.ROWCOUNT, ResultKind.ROWCOUNT, 0, False, ())
 
 
-@pytest.mark.parametrize("name", ["delete", "update"])
-def test_a_rowcount_statement_carries_its_sql_and_params(alias, name):
+@pytest.mark.parametrize(
+    ("name", "sql", "params"),
+    [
+        ("delete", 'DELETE FROM "catalog_book" WHERE "catalog_book"."pages" > %s', (100,)),
+        (
+            "update",
+            'UPDATE "catalog_book" SET "pages" = %s WHERE "catalog_book"."pages" > %s',
+            (5, 100),
+        ),
+    ],
+)
+def test_a_rowcount_statement_carries_its_sql_and_params(alias, name, sql, params):
     # when
     compiled = compile_rowcount(name, alias)
     # then
-    assert compiled.sql.startswith(("DELETE FROM", "UPDATE"))
-    assert len(compiled.params) >= 1
+    assert (compiled.sql, compiled.params) == (sql, params)
 
 
 @pytest.mark.parametrize("name", ["delete-of-nothing", "update-without-values"])

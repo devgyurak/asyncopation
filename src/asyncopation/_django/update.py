@@ -24,26 +24,33 @@ returns early, so compiling it does no I/O). No request, no ``await``.
 from __future__ import annotations
 
 import collections
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from django.core import exceptions
 from django.db.models.sql.compiler import SQLUpdateCompiler
-from django.db.models.sql.constants import GET_ITERATOR_CHUNK_SIZE
 from django.db.models.sql.query import Query
 from django.db.models.sql.subqueries import UpdateQuery
 
 __all__ = [
     "PreSelect",
     "batch_query",
-    "chunks",
     "clear_result_cache",
     "filter_chunk",
     "pre_select",
     "prepared_update",
+    "update_alias",
     "update_query",
 ]
+
+
+def update_alias(queryset: Any) -> str:
+    """The alias ``queryset.update()`` writes to: Django sets ``_for_write = True`` before it reads
+    ``self.db``, so the write router answers. The caller of ``update_queryset_core`` reads it with
+    this, outside ``compile_scope`` (routers are user code), and drives the core on it."""
+    queryset._for_write = True
+    return queryset.db
 
 
 def update_query(queryset: Any, values: dict[str, Any]) -> Any:
@@ -102,15 +109,21 @@ class PreSelect:
     is_composite_pk: bool
 
 
-def pre_select(query: Any, using: str) -> PreSelect | None:
+def pre_select(query: Any, using: str, check_connection: Callable[[Any], None]) -> PreSelect | None:
     """The pk ``SELECT`` that ``pre_sql_setup`` of ``query``'s compiler would execute, or ``None``
     when it executes none (no related updates and one table, or the subquery path); ``query`` is
-    not touched. Runs inside ``compile_scope``: the compiler's ``connection`` is the compile-only
-    wrapper, whose features carry the server's (``update_can_self_select``)."""
+    not touched. Runs inside ``compile_scope`` of ``using``: ``check_connection`` is given the
+    compiler's ``connection`` before anything reads it and must raise unless it is that scope's
+    compile-only wrapper, whose features carry the server's (``update_can_self_select``)."""
     self = query.clone().get_compiler(using)
+    check_connection(self.connection)
     self.query.get_initial_alias()
     count = self.query.count_active_tables()
     if not self.query.related_updates and count == 1:
+        return None
+    if not self.query.related_updates and self.connection.features.update_can_self_select:
+        # The fast path (filters and updates in one query, a subquery): Django's own
+        # pre_sql_setup does it at compile time, without I/O (must_pre_select is False).
         return None
     query = self.query.chain(klass=Query)
     query.select_related = False
@@ -138,9 +151,7 @@ def pre_select(query: Any, using: str) -> PreSelect | None:
     must_pre_select = count > 1 and not self.connection.features.update_can_self_select
     if self.query.related_updates or must_pre_select:
         return PreSelect(query, tuple(related_ids_index), is_composite_pk)
-    # The fast path (filters and updates in one query, a subquery): Django's own pre_sql_setup
-    # does it at compile time, without I/O.
-    return None
+    return None  # unreachable: the subquery path returned above
 
 
 def prepared_update(query: Any, pre: PreSelect, rows: Sequence[Any]) -> tuple[Any, list[Any]]:
@@ -179,13 +190,6 @@ def batch_query(model: Any, values: dict[str, Any]) -> Any:
     query = UpdateQuery(model)
     query.add_update_values(values)
     return query
-
-
-def chunks(pk_list: Sequence[Any]) -> Iterator[Sequence[Any]]:
-    """``pk_list`` in slices of ``GET_ITERATOR_CHUNK_SIZE``, as ``update_batch`` / ``delete_batch``
-    iterate it (none for an empty list)."""
-    for offset in range(0, len(pk_list), GET_ITERATOR_CHUNK_SIZE):
-        yield pk_list[offset : offset + GET_ITERATOR_CHUNK_SIZE]
 
 
 def filter_chunk(query: Any, chunk: Sequence[Any]) -> None:

@@ -26,3 +26,17 @@ class ScriptedRouter:
 def script(answers: list[str]) -> None:
     ScriptedRouter.reads = []
     ScriptedRouter.answers = answers
+
+
+SPLIT_PATH = "tests.support.engine.routers.SplitRouter"
+
+
+class SplitRouter:
+    """Reads go to ``replica``, writes to ``primary`` (the aliases need not exist: ``QuerySet.db``
+    only asks the router)."""
+
+    def db_for_read(self, model: Any, **hints: Any) -> str:
+        return "replica"
+
+    def db_for_write(self, model: Any, **hints: Any) -> str:
+        return "primary"

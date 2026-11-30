@@ -119,6 +119,22 @@ async def test_an_mti_update_of_a_parent_field_counts_the_ancestor_rows(write_en
     assert pair.ours.result == pair.django.result == ("int", 3)
 
 
+@pytest.mark.parametrize("name", ["mti-empty", "mti-no-match", "no-match", "empty"])
+async def test_an_update_of_nothing_counts_zero_like_django(write_env, name):
+    # when
+    pair = await compare("update", name)
+    # then
+    assert pair.ours.result == pair.django.result == ("int", 0)
+
+
+async def test_a_composite_pk_update_through_a_join_changes_rows(write_env):
+    # when: MySQL pre-selects the `(book, number)` tuples; PostgreSQL uses a subquery
+    pair = await compare("update", "composite-pk-through-a-join")
+    # then
+    assert (pair.ours.result, pair.ours.rows) == (pair.django.result, pair.django.rows)
+    assert pair.changed is True
+
+
 # --------------------------------------------------------------------------- batches
 @pytest.mark.parametrize("name", UPDATE_BATCH_NAMES)
 async def test_update_batch_core_leaves_the_rows_django_s_update_batch_leaves(write_env, name):
@@ -176,6 +192,8 @@ async def test_delete_batch_core_inside_async_atomic_matches_django(write_env, n
 async def test_a_rolled_back_block_leaves_the_data_unchanged(write_env, kind, name):
     # when
     outcome = await rolled_back(kind, name)
-    # then
-    assert outcome.error is None
+    # then: the core returned Django's answer inside the block, the write was real (Django's side
+    # changed rows), and nothing of it is left
+    assert (outcome.error, outcome.result) == (None, outcome.django.result)
+    assert outcome.wrote is True
     assert outcome.rows_after == outcome.rows_before

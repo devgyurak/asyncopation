@@ -14,7 +14,6 @@ import django
 from tests.support.ported_drift import (
     PORTED,
     REUSED,
-    UNPINNED_HEADER_NAMES,
     copy_with_one_change,
     function_digest,
     header_names,
@@ -105,14 +104,7 @@ def test_function_digest_reads_the_django_package_it_is_given(tmp_path):
 
 
 def test_every_function_named_in_a_port_header_is_pinned():
-    # when: the ADR-0010 and ADR-0013 port modules (`PORT_FILES`)
+    # when: the ADR-0010, ADR-0011 and ADR-0013 port modules (`PORT_FILES`)
     named = header_names()
     # then
-    assert named - UNPINNED_HEADER_NAMES == set(PORTED)
-
-
-def test_every_unpinned_header_name_is_named_by_a_port_header():
-    # when
-    named = header_names()
-    # then: the exemption names only what a header names (it cannot hide a typo)
-    assert named >= UNPINNED_HEADER_NAMES
+    assert named == set(PORTED)

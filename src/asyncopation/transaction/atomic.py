@@ -8,7 +8,7 @@ below ``engine``) and runs the commit hooks after the outermost block returned i
 """
 
 # Ported from django/db/transaction.py::atomic, Atomic, mark_for_rollback_on_error @ 6.1.3
-# Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.on_commit, run_and_clear_commit_hooks @ 6.1.3
+# Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.on_commit, BaseDatabaseWrapper.run_and_clear_commit_hooks @ 6.1.3
 # Changes: async; `atomic()`'s callable `using` form kept, a non-coroutine function raises
 # `TypeError`; each decorated call enters a fresh block; `on_commit` is awaitable and awaits an
 # awaitable result; the hooks run after the pin has exited, only when the COMMIT returned; Django's

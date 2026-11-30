@@ -4,13 +4,14 @@
 stretch of the core runs inside ``compile_scope`` on a compile-only wrapper (so a core that reads
 ``connections[alias].features`` sees the wrapper's server, and anything that tries a cursor fails
 with ``CompileOnlyConnectionError``), ``Compile`` is answered by the real compile stage, ``Execute``
-by the next scripted answer (``None`` for an EMPTY statement, without taking one, as
-``execute_rowcount`` does), ``MarkForRollbackOnError`` / ``Atomic`` by driving their nested core
-the same way (its requests are recorded in the same trace, after the wrapping request), and
-``SendSignal`` by ``[]``. An ``Exception`` raised while serving is thrown into the core.
-
-The write cores are imported lazily: until ``engine.write`` exists, each test fails on its own
-``ImportError`` instead of breaking the collection of the module.
+by the next scripted answer (an EMPTY statement takes none: ``[]`` for MULTI, ``None`` for SINGLE
+and ROWCOUNT, as ``execute_multi`` / ``execute_single`` / ``execute_rowcount`` answer it),
+``MarkForRollbackOnError`` / ``Atomic`` by driving their nested core the same way (its requests are
+recorded in the same trace, after the wrapping request), and ``SendSignal`` by ``[]``. An
+``Exception`` raised while serving is thrown into the core. Scripted answers left over when the core
+returned are a broken script: ``drive_scripted`` raises ``UnusedAnswers`` (when the core raised,
+they are only recorded in ``WriteTrace.unused``). ``test_write_cores_against_run_core.py`` checks
+the driver against ``run_core`` over the recording driver.
 """
 
 from __future__ import annotations
@@ -20,11 +21,22 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django.db.models import Count, F, QuerySet, sql
+from django.test import override_settings
 
+from asyncopation._django.update import update_alias
 from asyncopation.compile.scope import compile_scope
 from asyncopation.engine.compiled import CompiledQuery, ResultKind, compile_statement
-from harness.catalog.models import Book, Category, Restaurant
+from asyncopation.engine.runner import (
+    Atomic,
+    Compile,
+    Execute,
+    MarkForRollbackOnError,
+    SendSignal,
+)
+from asyncopation.engine.write import update_queryset_core
+from harness.catalog.models import Book, BookEdition, Category, Restaurant
 from tests.support.compile_wrappers import make_wrapper
+from tests.support.engine import routers
 from tests.support.mysql_wrappers import VERSIONS, make_mysql_wrapper
 
 CHUNK = 100
@@ -35,6 +47,10 @@ class NoScriptedAnswer(LookupError):
     """An ``Execute`` arrived after the scripted answers ran out."""
 
 
+class UnusedAnswers(AssertionError):
+    """The core returned with scripted answers left over: the script does not fit the core."""
+
+
 @dataclass
 class WriteTrace:
     """What a write core asked for, what it was answered and how it ended."""
@@ -43,6 +59,8 @@ class WriteTrace:
     compiled: list[CompiledQuery] = field(default_factory=list)
     result: Any = None
     error: BaseException | None = None
+    unused: list[Any] = field(default_factory=list)
+    """Scripted answers no ``Execute`` took (only when the core raised)."""
 
     @property
     def request_names(self) -> list[str]:
@@ -51,8 +69,6 @@ class WriteTrace:
     @property
     def compile_kinds(self) -> list[ResultKind]:
         """The ``kind`` of every ``Compile`` request, in order."""
-        from asyncopation.engine.runner import Compile
-
         return [request.kind for request in self.requests if isinstance(request, Compile)]
 
     @property
@@ -63,8 +79,6 @@ class WriteTrace:
     @property
     def statements(self) -> list[CompiledQuery]:
         """Every non-EMPTY statement the core executed, in order."""
-        from asyncopation.engine.runner import Execute
-
         return [
             request.compiled
             for request in self.requests
@@ -80,8 +94,9 @@ class WriteTrace:
         return [len(statement.params) for statement in self.statements]
 
     @property
-    def aliases(self) -> set[str]:
-        return {compiled.alias for compiled in self.compiled}
+    def executed(self) -> list[tuple[str, tuple[Any, ...]]]:
+        """``(sql, params)`` of every non-EMPTY statement, as a driver receives them."""
+        return [(statement.sql, statement.params) for statement in self.statements]
 
     @property
     def error_shape(self) -> tuple[str, str] | None:
@@ -100,7 +115,8 @@ class _Done:
 def drive_scripted(
     core: Any, alias: str, answers: list[Any] | tuple[Any, ...] = (), *, wrapper: Any = None
 ) -> WriteTrace:
-    """Run ``core`` to its end (see the module docstring); never raises, the error is recorded."""
+    """Run ``core`` to its end (see the module docstring); the core's error is recorded, leftover
+    answers of a core that returned raise ``UnusedAnswers``."""
     trace = WriteTrace()
     queue = list(answers)
     used = make_wrapper(alias) if wrapper is None else wrapper
@@ -108,6 +124,10 @@ def drive_scripted(
         trace.result = _drive(core, alias, used, queue, trace)
     except Exception as exc:
         trace.error = exc
+        trace.unused = queue
+        return trace
+    if queue:
+        raise UnusedAnswers(f"the core returned {trace.result!r} with answers left over: {queue}")
     return trace
 
 
@@ -132,14 +152,6 @@ def _drive(core: Any, alias: str, wrapper: Any, queue: list[Any], trace: WriteTr
 
 
 def _serve(request: Any, alias: str, wrapper: Any, queue: list[Any], trace: WriteTrace) -> Any:
-    from asyncopation.engine.runner import (
-        Atomic,
-        Compile,
-        Execute,
-        MarkForRollbackOnError,
-        SendSignal,
-    )
-
     if isinstance(request, Compile):
         compiled = compile_statement(
             request.query,
@@ -153,7 +165,7 @@ def _serve(request: Any, alias: str, wrapper: Any, queue: list[Any], trace: Writ
         return compiled
     if isinstance(request, Execute):
         if request.compiled.kind is ResultKind.EMPTY:
-            return None
+            return [] if request.compiled.requested is ResultKind.MULTI else None
         if not queue:
             raise NoScriptedAnswer(f"no scripted answer for {request.compiled.sql}")
         return queue.pop(0)
@@ -191,6 +203,16 @@ def books_by_author_name(alias: str) -> QuerySet[Book]:
 
 def restaurants(alias: str) -> QuerySet[Restaurant]:
     return Restaurant.objects.using(alias).filter(seats__gte=0)
+
+
+def no_restaurants(alias: str) -> QuerySet[Restaurant]:
+    """An MTI QuerySet that matches nothing (``pk__in=[]``): the pk SELECT is EMPTY."""
+    return Restaurant.objects.using(alias).filter(pk__in=[])
+
+
+def editions_by_author_name(alias: str) -> QuerySet[BookEdition]:
+    """A join over a model with a composite primary key ``(book, number)``."""
+    return BookEdition.objects.using(alias).filter(book__author__name="author-1")
 
 
 def leaf_categories(alias: str) -> QuerySet[Category]:
@@ -259,37 +281,6 @@ def related_update_answers(chunk: list[int]) -> list[Any]:
     return [pk_rows(chunk), len(chunk)]
 
 
-# -- the cores (imported lazily) -----------------------------------------------------------------
-def raw_delete(queryset: QuerySet[Any]) -> Any:
-    from asyncopation.engine.write import raw_delete_core
-
-    return raw_delete_core(queryset)
-
-
-def delete_batch(model: Any, pk_list: list[Any]) -> Any:
-    from asyncopation.engine.write import delete_batch_core
-
-    return delete_batch_core(model, pk_list)
-
-
-def update(query: Any, using: str) -> Any:
-    from asyncopation.engine.write import update_core
-
-    return update_core(query, using)
-
-
-def update_batch(model: Any, pk_list: list[Any], values: dict[str, Any], using: str) -> Any:
-    from asyncopation.engine.write import update_batch_core
-
-    return update_batch_core(model, pk_list, values, using)
-
-
-def update_queryset(queryset: QuerySet[Any], values: dict[str, Any], using: str) -> Any:
-    from asyncopation.engine.write import update_queryset_core
-
-    return update_queryset_core(queryset, values, using)
-
-
 # -- QuerySet.update()'s checks, beside Django's own -------------------------------------------
 REFUSED_UPDATES: dict[str, Callable[[str], QuerySet[Any]]] = {
     "combined": lambda alias: Book.objects.using(alias).union(Book.objects.using(alias)),
@@ -313,7 +304,7 @@ def django_update_error(name: str, alias: str, values: dict[str, Any]) -> tuple[
 
 def core_update_trace(name: str, alias: str, values: dict[str, Any]) -> WriteTrace:
     """``update_queryset_core`` over ``REFUSED_UPDATES[name]``."""
-    return drive_scripted(update_queryset(REFUSED_UPDATES[name](alias), values, alias), alias)
+    return drive_scripted(update_queryset_core(REFUSED_UPDATES[name](alias), values, alias), alias)
 
 
 def ordered_by_annotation(alias: str) -> QuerySet[Book]:
@@ -326,3 +317,22 @@ def evaluated_books(alias: str) -> QuerySet[Book]:
     queryset = Book.objects.using(alias).all()
     queryset._result_cache = []
     return queryset
+
+
+# -- the alias of an update (the write router) --------------------------------------------------
+@dataclass(frozen=True)
+class RoutedUpdate:
+    alias: str
+    for_write: bool
+    read_alias: str
+    """What the QuerySet's ``db`` answered before (the read router)."""
+
+
+def routed_update_alias() -> RoutedUpdate:
+    """``update_alias`` of ``Book.objects.all()`` under a router whose read and write answers
+    differ."""
+    with override_settings(DATABASE_ROUTERS=[routers.SPLIT_PATH]):
+        queryset = Book.objects.all()
+        read_alias = queryset.db
+        alias = update_alias(queryset)
+        return RoutedUpdate(alias, queryset._for_write, read_alias)

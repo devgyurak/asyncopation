@@ -5,11 +5,11 @@ the block), and `SendSignal` (outside `compile_scope`)."""
 import pytest
 
 from asyncopation import ConcurrentQueryError
+from asyncopation.engine.runner import Atomic, MarkForRollbackOnError
 from asyncopation.testing import ExecResult
 from harness.catalog.models import Book
 from tests.support.engine.write_runs import (
     asking,
-    atomic,
     atomic_cancelled_in_flight,
     catching,
     catching_delete,
@@ -18,17 +18,27 @@ from tests.support.engine.write_runs import (
     evaluating,
     kinds_probe,
     mark_cancelled_in_flight,
-    mark_on_error,
     marked_from_gather_child,
     marked_in_block,
+    needs_rollback_probe,
     outer_viewing,
     receiver_pairs,
     run,
     run_in_block,
     send_signal,
+    signal_cancelled_while_a_receiver_waits,
     swallowing_marked,
     viewing,
 )
+
+SAVEPOINT_ROLLED_BACK = [
+    "begin",
+    "savepoint",
+    "execute",
+    "rollback_to_savepoint",
+    "release_savepoint",
+    "commit",
+]
 
 
 # --------------------------------------------------------------------------- ROWCOUNT
@@ -58,7 +68,7 @@ async def test_run_core_throws_a_failed_rowcount_statement_into_the_core(compile
 async def test_an_outermost_atomic_request_runs_its_core_in_one_transaction(compile_env, savepoint):
     # when
     outcome = await run(
-        compile_env, asking(atomic(delete_books(), savepoint)), ExecResult(rowcount=2)
+        compile_env, asking(Atomic(delete_books(), savepoint)), ExecResult(rowcount=2)
     )
     # then
     assert (outcome.result, outcome.kinds) == (2, ["begin", "execute", "commit"])
@@ -67,7 +77,7 @@ async def test_an_outermost_atomic_request_runs_its_core_in_one_transaction(comp
 async def test_a_nested_atomic_request_runs_its_core_in_a_savepoint(compile_env):
     # when
     outcome = await run_in_block(
-        compile_env, asking(atomic(delete_books(), True)), ExecResult(rowcount=2)
+        compile_env, asking(Atomic(delete_books(), True)), ExecResult(rowcount=2)
     )
     # then
     assert outcome.result == 2
@@ -77,7 +87,7 @@ async def test_a_nested_atomic_request_runs_its_core_in_a_savepoint(compile_env)
 async def test_a_nested_atomic_request_without_savepoint_merges_into_the_outer_block(compile_env):
     # when
     outcome = await run_in_block(
-        compile_env, asking(atomic(delete_books(), False)), ExecResult(rowcount=2)
+        compile_env, asking(Atomic(delete_books(), False)), ExecResult(rowcount=2)
     )
     # then
     assert (outcome.result, outcome.kinds) == (2, ["begin", "execute", "commit"])
@@ -87,7 +97,7 @@ async def test_the_nested_run_of_an_atomic_request_sees_the_pinned_executor_and_
     compile_env,
 ):
     # when
-    outcome = await run(compile_env, outer_viewing(atomic(viewing())))
+    outcome = await run(compile_env, outer_viewing(Atomic(viewing())))
     # then: (pinned, autocommit) inside the block; the outer run compiles in autocommit again
     assert outcome.result == ((True, False), True)
 
@@ -95,7 +105,7 @@ async def test_the_nested_run_of_an_atomic_request_sees_the_pinned_executor_and_
 async def test_an_atomic_failure_is_thrown_into_the_core_after_the_block_rolled_back(compile_env):
     # when
     outcome = await run(
-        compile_env, catching(atomic(delete_books()), kinds_probe(compile_env)), ValueError("boom")
+        compile_env, catching(Atomic(delete_books()), kinds_probe(compile_env)), ValueError("boom")
     )
     # then: the block is gone (not pinned) and its ROLLBACK was sent before the core saw the error
     assert outcome.result == ("ValueError", (False, ["begin", "execute", "rollback"]))
@@ -103,7 +113,7 @@ async def test_an_atomic_failure_is_thrown_into_the_core_after_the_block_rolled_
 
 async def test_an_atomic_failure_the_core_does_not_handle_propagates(compile_env):
     # when
-    outcome = await run(compile_env, asking(atomic(delete_books())), ValueError("boom"))
+    outcome = await run(compile_env, asking(Atomic(delete_books())), ValueError("boom"))
     # then
     assert (outcome.error_type, str(outcome.error)) == ("ValueError", "boom")
     assert outcome.kinds == ["begin", "execute", "rollback"]
@@ -112,7 +122,7 @@ async def test_an_atomic_failure_the_core_does_not_handle_propagates(compile_env
 async def test_a_failed_atomic_request_without_savepoint_marks_the_outer_block(compile_env):
     # when
     marked = await marked_in_block(
-        compile_env, asking(atomic(delete_books(), False)), ValueError("boom")
+        compile_env, asking(Atomic(delete_books(), False)), ValueError("boom")
     )
     # then
     assert (marked.needs_rollback, marked.rollback_exc_is_the_error) == (True, True)
@@ -122,18 +132,19 @@ async def test_a_failed_atomic_request_without_savepoint_marks_the_outer_block(c
 async def test_a_failed_atomic_request_with_savepoint_leaves_the_outer_block_unmarked(compile_env):
     # when
     marked = await marked_in_block(
-        compile_env, asking(atomic(delete_books(), True)), ValueError("boom")
+        compile_env, asking(Atomic(delete_books(), True)), ValueError("boom")
     )
-    # then
+    # then: the savepoint was rolled back (and released, as Django does), the outer block commits
     assert (type(marked.error).__name__, marked.needs_rollback) == ("ValueError", False)
     assert marked.exit_error is None
+    assert marked.kinds == SAVEPOINT_ROLLED_BACK
 
 
 async def test_a_type_error_of_the_nested_runner_is_thrown_into_the_core_after_the_rollback(
     compile_env,
 ):
     # when: the nested core yields a request `run_core` refuses
-    outcome = await run(compile_env, catching(atomic(evaluating()), kinds_probe(compile_env)))
+    outcome = await run(compile_env, catching(Atomic(evaluating()), kinds_probe(compile_env)))
     # then
     assert outcome.result == ("TypeError", (False, ["begin", "rollback"]))
 
@@ -143,7 +154,7 @@ async def test_a_nested_core_that_swallows_a_marked_error_gets_the_block_s_exit_
 ):
     # when: the block is left marked without an exception (ADR-0011 Decision 7)
     outcome = await run(
-        compile_env, catching(atomic(swallowing_marked()), kinds_probe(compile_env)), ValueError()
+        compile_env, catching(Atomic(swallowing_marked()), kinds_probe(compile_env)), ValueError()
     )
     # then
     assert outcome.result == (
@@ -166,7 +177,9 @@ async def test_a_cancelled_atomic_request_closes_both_cores_and_rolls_back(compi
 # --------------------------------------------------------------------------- MarkForRollbackOnError
 async def test_a_mark_request_answers_the_result_of_its_core(compile_env):
     # when
-    outcome = await run(compile_env, asking(mark_on_error(delete_books())), ExecResult(rowcount=3))
+    outcome = await run(
+        compile_env, asking(MarkForRollbackOnError(delete_books())), ExecResult(rowcount=3)
+    )
     # then
     assert (outcome.result, outcome.kinds) == (3, ["execute"])
 
@@ -174,7 +187,7 @@ async def test_a_mark_request_answers_the_result_of_its_core(compile_env):
 async def test_a_failed_mark_request_marks_the_block_with_the_error(compile_env):
     # when
     marked = await marked_in_block(
-        compile_env, asking(mark_on_error(delete_books())), ValueError("boom")
+        compile_env, asking(MarkForRollbackOnError(delete_books())), ValueError("boom")
     )
     # then
     assert type(marked.error) is ValueError
@@ -185,18 +198,18 @@ async def test_a_failed_mark_request_is_thrown_into_the_core(compile_env):
     # when
     marked = await marked_in_block(
         compile_env,
-        catching(mark_on_error(delete_books()), lambda: None),
+        catching(MarkForRollbackOnError(delete_books()), needs_rollback_probe()),
         ValueError("boom"),
     )
-    # then: caught by the core, the block is marked all the same and its exit raises (D3)
-    assert marked.result == ("ValueError", None)
+    # then: the block was marked before the core saw the error; its exit raises (D3)
+    assert marked.result == ("ValueError", True)
     assert (marked.needs_rollback, marked.exit_error) == (True, "TransactionManagementError")
 
 
 async def test_a_successful_mark_request_leaves_the_block_unmarked(compile_env):
     # when
     marked = await marked_in_block(
-        compile_env, asking(mark_on_error(delete_books())), ExecResult(rowcount=3)
+        compile_env, asking(MarkForRollbackOnError(delete_books())), ExecResult(rowcount=3)
     )
     # then
     assert (marked.result, marked.needs_rollback, marked.exit_error) == (3, False, None)
@@ -204,14 +217,18 @@ async def test_a_successful_mark_request_leaves_the_block_unmarked(compile_env):
 
 async def test_a_failed_mark_request_outside_a_block_only_propagates(compile_env):
     # when
-    outcome = await run(compile_env, asking(mark_on_error(delete_books())), ValueError("boom"))
+    outcome = await run(
+        compile_env, asking(MarkForRollbackOnError(delete_books())), ValueError("boom")
+    )
     # then
     assert (outcome.error_type, outcome.kinds) == ("ValueError", ["execute"])
 
 
 async def test_a_mark_request_in_a_gather_child_never_marks_the_parent(compile_env):
     # when
-    marked = await marked_from_gather_child(compile_env, asking(mark_on_error(delete_books())))
+    marked = await marked_from_gather_child(
+        compile_env, asking(MarkForRollbackOnError(delete_books()))
+    )
     # then
     assert type(marked.error) is ConcurrentQueryError
     assert (marked.needs_rollback, marked.exit_error) == (False, None)
@@ -224,6 +241,15 @@ async def test_a_cancelled_mark_request_closes_both_cores_and_marks_nothing(comp
     assert cancelled.cancelled is True
     assert cancelled.log == ["inner closed", "outer closed"]
     assert marked is False
+
+
+async def test_a_cancelled_mark_request_rolls_the_block_back_and_leaves_nothing_in_flight(
+    compile_env,
+):
+    # when
+    cancelled, _marked = await mark_cancelled_in_flight(compile_env)
+    # then
+    assert (cancelled.kinds, cancelled.in_flight) == (["begin", "rollback"], 0)
 
 
 # --------------------------------------------------------------------------- SendSignal
@@ -258,8 +284,9 @@ async def test_a_send_signal_request_runs_its_receivers_outside_the_compile_scop
 ):
     # when
     record = await send_signal(compile_env, kind)
-    # then: receivers are user code: they see Django's real connection registry
-    assert record.in_scope == [False]
+    # then: receivers are user code: no compile-scope connection entry, and the compile scope's
+    # AUTOCOMMIT (False in this pinned run) is not set around them
+    assert record.in_scope == [(False, True)]
 
 
 async def test_a_receiver_s_error_is_thrown_into_the_core(compile_env):
@@ -274,3 +301,11 @@ async def test_a_receiver_s_error_the_core_does_not_handle_propagates(compile_en
     record = await send_signal(compile_env, "failing")
     # then
     assert (type(record.error), str(record.error)) == (ValueError, "receiver failed")
+
+
+async def test_a_run_cancelled_while_a_real_receiver_waits_closes_the_core(compile_env):
+    # when: Signal.asend runs the async receiver in a TaskGroup child
+    cancelled = await signal_cancelled_while_a_receiver_waits(compile_env)
+    # then
+    assert (cancelled.cancelled, cancelled.log) == (True, ["closed"])
+    assert (cancelled.receiver_cancelled, cancelled.in_flight) == (True, 0)

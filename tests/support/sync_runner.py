@@ -1,10 +1,15 @@
 """Synchronous runners for the sans-I/O cores (ADR-0007 Validation, ADR-0011 Validation).
 
 `run_core_sync` answers `Compile` with Django's own compiler and `Execute` with a cursor of
-Django's real connection, `Evaluate` with Django's own evaluation (`list(queryset)`, as
-`prefetch_one_level` does) and `BatchSize` with `connections[alias].ops.bulk_batch_size`, so the
-same core can run beside the async runners and beside Django's own `Query.get_count` /
-`has_results` / `get_aggregation` / `prefetch_related_objects`. `run_control_sync` serves the six
+Django's real connection (every row for MULTI, the first row for SINGLE, `cursor.rowcount` for
+ROWCOUNT, `None` for an EMPTY statement), `Evaluate` with Django's own evaluation
+(`list(queryset)`, as `prefetch_one_level` does) and `BatchSize` with
+`connections[alias].ops.bulk_batch_size`, so the same core can run beside the async runners and
+beside Django's own `Query.get_count` / `has_results` / `get_aggregation` /
+`prefetch_related_objects`. The write requests of ADR-0013 Decision 7 are served with Django's sync
+API: `Atomic` by `transaction.atomic(using=alias, savepoint=...)` around a nested `run_core_sync`,
+`MarkForRollbackOnError` by `transaction.mark_for_rollback_on_error(alias)` around one, and
+`SendSignal` by `signal.send(sender, **named)`. `run_control_sync` serves the six
 transaction-control requests of the `async_atomic` cores (`transaction.core`) on the same
 connection, so those cores can run beside Django's own `transaction.atomic`. Tests only: they use
 Django's sync connection, which `src/` never does.
@@ -15,9 +20,10 @@ from __future__ import annotations
 from typing import Any
 
 from django.core.exceptions import EmptyResultSet
-from django.db import connections
+from django.db import connections, transaction
 
 from asyncopation._django import aggregation
+from asyncopation.engine import runner
 from asyncopation.engine.compiled import CompiledQuery, ResultKind
 from asyncopation.engine.runner import BatchSize, Compile, Convert, Core, Evaluate
 from asyncopation.transaction.core import (
@@ -31,6 +37,12 @@ from asyncopation.transaction.core import (
 )
 
 
+def _rowcount(kind: ResultKind) -> bool:
+    """``kind`` is ``ResultKind.ROWCOUNT`` (by value: the member arrives with #22, and the read
+    cores' runs must not depend on it)."""
+    return kind.value == "rowcount"
+
+
 def _compile(request: Compile, alias: str) -> CompiledQuery:
     compiler = request.query.get_compiler(using=alias, elide_empty=request.elide_empty)
     try:
@@ -38,7 +50,12 @@ def _compile(request: Compile, alias: str) -> CompiledQuery:
         if not sql:
             raise EmptyResultSet
     except EmptyResultSet:
-        return CompiledQuery(alias, compiler, "", (), ResultKind.EMPTY, 0, False)
+        return CompiledQuery(alias, compiler, "", (), ResultKind.EMPTY, 0, False, (), request.kind)
+    if _rowcount(request.kind):
+        # Write compilers do not reliably set `col_count` / `has_extra_select` (ADR-0013 D7).
+        return CompiledQuery(
+            alias, compiler, sql, tuple(params), request.kind, 0, False, (), request.kind
+        )
     return CompiledQuery(
         alias,
         compiler,
@@ -47,14 +64,23 @@ def _compile(request: Compile, alias: str) -> CompiledQuery:
         request.kind,
         compiler.col_count,
         bool(getattr(compiler, "has_extra_select", False)),
+        (),
+        request.kind,
     )
 
 
 def _execute(compiled: CompiledQuery) -> Any:
     if compiled.kind is ResultKind.EMPTY:
-        return None
+        return [] if compiled.requested is ResultKind.MULTI else None
     with connections[compiled.alias].cursor() as cursor:
         cursor.execute(compiled.sql, compiled.params)
+        if _rowcount(compiled.requested):
+            return cursor.rowcount
+        if compiled.requested is ResultKind.MULTI:
+            rows = cursor.fetchall()
+            if compiled.has_extra_select:
+                return [row[: compiled.col_count] for row in rows]
+            return list(rows)
         row = cursor.fetchone()
     return row[: compiled.col_count] if row else row
 
@@ -65,7 +91,22 @@ def _convert(request: Convert) -> Any:
     )
 
 
+def _is(request: Any, name: str) -> bool:
+    """``request`` is the ``engine.runner`` request ``name``, looked up at call time: the write
+    requests of #22 may not exist yet, and the read cores' runs must not depend on them."""
+    kind = getattr(runner, name, None)
+    return kind is not None and isinstance(request, kind)
+
+
 def _serve(request: Any, alias: str) -> Any:
+    if _is(request, "Atomic"):
+        with transaction.atomic(using=alias, savepoint=request.savepoint):
+            return run_core_sync(request.core, alias)
+    if _is(request, "MarkForRollbackOnError"):
+        with transaction.mark_for_rollback_on_error(alias):
+            return run_core_sync(request.core, alias)
+    if _is(request, "SendSignal"):
+        return request.signal.send(request.sender, **request.named)
     if isinstance(request, Evaluate):
         return list(request.queryset)
     if isinstance(request, BatchSize):

@@ -19,13 +19,21 @@ materialized result list on its own alias, as ``alist()`` builds it) and ``Batch
 :func:`run_scopeless_core`, which takes no alias and runs the core's synchronous stretches, which
 call user managers, routers and model code, outside ``compile_scope``; it rejects the three
 compile-scope requests, and ``run_core`` rejects these two, so the two kinds of core cannot be
-mixed unnoticed. ``Batch``, ``Savepoint`` and ``SendSignal`` arrive with the ported cores that
-need them.
+mixed unnoticed.
+
+The write requests of #22 (ADR-0013 Decision 7) are served by ``run_core`` only: ``Execute`` of a
+``ROWCOUNT`` statement is answered by its row count (``None`` for an EMPTY one); ``Atomic`` and
+``MarkForRollbackOnError`` carry a nested core, which a nested ``run_core`` drives inside
+``async_atomic`` or ``mark_for_rollback_on_error`` on the run's alias (so the nested run resolves
+the pinned executor and the compile ``autocommit`` flag inside the block; any ``Exception``
+leaving it leaves the block first and is then thrown into the outer core); ``SendSignal`` is
+answered by ``Signal.asend`` outside any ``compile_scope`` (receivers are user code). ``Batch``
+and ``Savepoint`` arrive with the cores that need them.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,16 +44,20 @@ from asyncopation.connection import lifecycle
 from asyncopation.connection.executor import current_executor
 from asyncopation.engine.compiled import CompiledQuery, ResultKind, compile_statement
 from asyncopation.engine.evaluate import evaluate_list, require_alias
-from asyncopation.engine.execute import execute_multi, execute_single
+from asyncopation.engine.execute import execute_multi, execute_rowcount, execute_single
+from asyncopation.transaction.atomic import async_atomic, mark_for_rollback_on_error
 
 __all__ = [
+    "Atomic",
     "BatchSize",
     "Compile",
     "Convert",
     "Core",
     "Evaluate",
     "Execute",
+    "MarkForRollbackOnError",
     "Request",
+    "SendSignal",
     "run_core",
     "run_scopeless_core",
 ]
@@ -62,7 +74,8 @@ class Compile:
 
 @dataclass(frozen=True, slots=True)
 class Execute:
-    """Run ``compiled``; the answer is the rows (MULTI) or the first row or ``None`` (SINGLE)."""
+    """Run ``compiled``; the answer is the rows (MULTI), the first row or ``None`` (SINGLE), or the
+    row count, ``None`` for an EMPTY statement (ROWCOUNT)."""
 
     compiled: CompiledQuery
 
@@ -98,14 +111,50 @@ class BatchSize:
 
 
 @dataclass(frozen=True, slots=True)
+class Atomic:
+    """Run the nested ``core`` inside ``async_atomic(alias, savepoint=savepoint)`` on the run's alias;
+    the answer is the nested core's result (Django's ``with transaction.atomic(using, savepoint)``)."""
+
+    core: Generator[Any, Any, Any]
+    savepoint: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class MarkForRollbackOnError:
+    """Run the nested ``core`` inside ``mark_for_rollback_on_error(alias)``; the answer is its result
+    (Django's ``with transaction.mark_for_rollback_on_error(using)``)."""
+
+    core: Generator[Any, Any, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class SendSignal:
+    """``await signal.asend(sender=sender, **named)``, served outside ``compile_scope``; the answer
+    is the list of ``(receiver, response)`` pairs."""
+
+    signal: Any
+    sender: Any
+    named: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
 class _Done:
     """The core returned ``value``: a ``StopIteration`` never crosses the ``compile_scope`` exit."""
 
     value: Any
 
 
-type Request = Compile | Execute | Convert | Evaluate | BatchSize
-_SCOPED = (Compile, Execute, Convert)
+type Request = (
+    Compile
+    | Execute
+    | Convert
+    | Atomic
+    | MarkForRollbackOnError
+    | SendSignal
+    | Evaluate
+    | BatchSize
+)
+_SCOPED = (Compile, Execute, Convert, Atomic, MarkForRollbackOnError, SendSignal)
 _SCOPELESS = (Evaluate, BatchSize)
 type Core[T] = Generator[Request, Any, T]
 
@@ -128,7 +177,9 @@ async def run_core[T](core: Core[T], alias: str) -> T:
     final ``close()`` runs inside the scope for failed or cancelled runs only (a core that
     returned or raised is finished); an error it raises is attached to the original exception as a note
     and never replaces it. ``Convert`` runs outside any scope: converters and user
-    ``from_db_value`` code see the real connection registry, as in ``materialize``.
+    ``from_db_value`` code see the real connection registry, as in ``materialize``; so does
+    ``SendSignal`` (receivers). ``Atomic`` / ``MarkForRollbackOnError`` run their nested core with a
+    nested ``run_core`` on ``alias`` inside the block, so it resolves the executor of the block.
     """
     await lifecycle.ensure_driver(alias)  # the compile-only wrapper needs the alias's server info
     executor = current_executor(alias)
@@ -157,6 +208,14 @@ async def run_core[T](core: Core[T], alias: str) -> T:
                         kind=request.kind,
                         elide_empty=request.elide_empty,
                     )
+                elif isinstance(request, Execute):
+                    requested = request.compiled.requested
+                    if requested is ResultKind.MULTI:
+                        answer = await execute_multi(request.compiled, executor)
+                    elif requested is ResultKind.SINGLE:
+                        answer = await execute_single(request.compiled, executor)
+                    else:
+                        answer = await execute_rowcount(request.compiled, executor)
                 elif isinstance(request, Convert):
                     answer = aggregation.finish_aggregation(
                         request.compiled.compiler,
@@ -165,11 +224,7 @@ async def run_core[T](core: Core[T], alias: str) -> T:
                         request.empty_set_result,
                     )
                 else:
-                    assert isinstance(request, Execute)  # `_require` refused the others
-                    if request.compiled.requested is ResultKind.SINGLE:
-                        answer = await execute_single(request.compiled, executor)
-                    else:
-                        answer = await execute_multi(request.compiled, executor)
+                    answer = await _serve_write(request, alias)
             except Exception as exc:
                 request = step(core.throw, exc)
             else:
@@ -189,6 +244,18 @@ async def run_core[T](core: Core[T], alias: str) -> T:
             except Exception as close_error:
                 original.add_note(f"closing the core also raised {_describe(close_error)}")
         raise
+
+
+async def _serve_write(request: Request, alias: str) -> Any:
+    """Serve ``Atomic``, ``MarkForRollbackOnError`` and ``SendSignal`` (none inside a scope)."""
+    if isinstance(request, Atomic):
+        async with async_atomic(alias, savepoint=request.savepoint):
+            return await run_core(request.core, alias)
+    if isinstance(request, MarkForRollbackOnError):
+        with mark_for_rollback_on_error(alias):
+            return await run_core(request.core, alias)
+    assert isinstance(request, SendSignal)  # `_require` refused the others
+    return await request.signal.asend(sender=request.sender, **request.named)
 
 
 def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> None:

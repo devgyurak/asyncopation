@@ -26,6 +26,7 @@ from tests.support.engine.scopeless import (
     scopeless_requests,
     stubborn_core,
 )
+from tests.support.engine.write_runs import WRITE_REQUEST_NAMES, write_requests
 
 
 async def test_an_evaluate_request_is_answered_with_the_result_list(compile_env):
@@ -206,6 +207,19 @@ async def test_a_core_that_ignores_the_close_keeps_the_cancellation_with_a_note(
     assert outcome.cancelled is True
     assert log == ["ignored GeneratorExit"]
     assert outcome.notes[0].startswith("closing the core also raised RuntimeError(")
+
+
+@pytest.mark.parametrize("name", sorted(WRITE_REQUEST_NAMES))
+async def test_a_write_request_is_refused_with_a_type_error_naming_run_core(compile_env, name):
+    # given: the write requests of ADR-0013 Decision 7 are served by run_core only
+    log = []
+    # when
+    outcome = await scopeless(mixing_core(write_requests()[name], log), log)
+    # then: raised to the caller (not thrown into the core), and the core is closed
+    assert outcome.error_type == "TypeError"
+    assert f"a {WRITE_REQUEST_NAMES[name]} request" in str(outcome.error)
+    assert "run_core()" in str(outcome.error)
+    assert log == ["GeneratorExit"]
 
 
 @pytest.mark.parametrize("value", [None, BrokenRepr()], ids=["none", "broken-repr"])

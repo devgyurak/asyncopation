@@ -50,8 +50,8 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)) | fall through to Django's `sync_to_async` methods |
 | 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), Proposed, #22); async `prefetch_related` as sans-I/O cores | import each other |
 | 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`), the per-fetcher sans-I/O cores (forward FK / O2O, reverse O2O, GenericForeignKey, deferred fields); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes` (implemented), because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md); the rest is planned, #15) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
-| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` requests and the single-level prefetch core (`engine.prefetch_level`, plain forward foreign key so far) that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15) | import the public facade |
-| 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)) | - |
+| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` requests and the single-level prefetch core (`engine.prefetch_level`, plain forward foreign key so far) that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` uses and #21 reuses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | import the public facade |
+| 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)); the internal `mark_for_rollback_on_error` that the engine's `MarkForRollbackOnError` request uses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
 | 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
@@ -108,6 +108,24 @@ FK attname is deferred (`afetch()` loads it first) and a `_base_manager` whose Q
 `prefetch_related` lookups raise `NotImplementedError` before any I/O, and a concrete field named as
 the lookup raises Django's `ValueError` without being loaded. The Django functions it ports or calls
 as they are are pinned by their AST (`tests/support/ported_drift.py`).
+The write requests (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md) Decision 7) are
+served by `run_core` only (`run_scopeless_core` refuses them): `Execute` of a `ROWCOUNT` statement
+(`ResultKind.ROWCOUNT`, a `DeleteQuery` or `UpdateQuery`; the compile stage reads no `col_count` /
+`has_extra_select` for it) is answered by `ExecResult.rowcount`, `None` for an EMPTY statement;
+`Atomic(core, savepoint)` and `MarkForRollbackOnError(core)` carry a nested core, which a nested
+`run_core` on the same alias drives inside `async_atomic` or the transaction layer's
+`mark_for_rollback_on_error` (it marks the pinned `async_atomic` state only for the task that owns
+the pin), so the nested run sees the block's pinned executor and compiles with
+`autocommit=False`, and an exception leaving it leaves the block before it is thrown into the
+outer core; `SendSignal(signal, sender, named)` is answered by `Signal.asend` outside
+`compile_scope`, like `Convert`. `engine.write` holds the write cores: `raw_delete_core`
+(`QuerySet._raw_delete`), `delete_batch_core` (`DeleteQuery.delete_batch`, 100 pks per
+statement), `update_core` (`SQLUpdateCompiler.execute_sql(ROW_COUNT)`: the pk `SELECT` of
+`pre_sql_setup` is a request only when it does I/O - MTI ancestor updates, or several tables on
+MySQL - and the UPDATE is then compiled from a copy on which Django's `pre_sql_setup` returns
+early; the ancestor UPDATEs follow), `update_batch_core` and `update_queryset_core` (the execution
+part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves are in
+`_django.update` and `_django.deletion`.
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
 ADR-0007 Decision 5); `engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache

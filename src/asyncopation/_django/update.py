@@ -1,0 +1,194 @@
+"""The pure halves of Django's UPDATE path, split at its I/O (ADR-0013 Decision 8).
+
+``QuerySet.update`` builds an ``UpdateQuery`` and runs ``execute_sql(ROW_COUNT)``;
+``SQLUpdateCompiler.as_sql`` starts with ``pre_sql_setup``, which runs a ``SELECT`` of the pks
+(``execute_sql(MULTI)``) when the update has related (MTI ancestor) updates or spans more than one
+table on a backend without ``update_can_self_select`` (MySQL), and ``execute_sql`` then runs one
+UPDATE per ancestor. The generator in ``engine/write.py`` yields those statements as requests;
+this module holds everything around them: the query preparation, the decision whether the pk
+``SELECT`` does I/O, and the UPDATE that is compiled after it (a copy on which ``pre_sql_setup``
+returns early, so compiling it does no I/O). No request, no ``await``.
+"""
+
+# Ported from django/db/models/query.py::QuerySet.update @ 6.1.3
+# Ported from django/db/models/sql/compiler.py::SQLUpdateCompiler.pre_sql_setup, SQLUpdateCompiler.execute_sql @ 6.1.3
+# Ported from django/db/models/sql/subqueries.py::UpdateQuery.update_batch @ 6.1.3
+# Changes: `QuerySet.update` stops before `mark_for_rollback_on_error` / `execute_sql` (the core
+# yields them; the caller resolves the alias, `self.db`); `pre_sql_setup` runs on a probe clone up
+# to the point where it would execute the pk SELECT, which the core yields as `Compile` + `Execute`
+# (its rows are one chunk); the rest is applied to a copy of the query that is compiled for the
+# UPDATE, with the related updates taken out and only the base alias referenced, so that Django's
+# own `pre_sql_setup` returns early at compile time; `execute_sql`'s related-update loop and count
+# rule live in the core; `update_batch`'s chunk loop lives in the core.
+
+from __future__ import annotations
+
+import collections
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from django.core import exceptions
+from django.db.models.sql.compiler import SQLUpdateCompiler
+from django.db.models.sql.constants import GET_ITERATOR_CHUNK_SIZE
+from django.db.models.sql.query import Query
+from django.db.models.sql.subqueries import UpdateQuery
+
+__all__ = [
+    "PreSelect",
+    "batch_query",
+    "chunks",
+    "clear_result_cache",
+    "filter_chunk",
+    "pre_select",
+    "prepared_update",
+    "update_query",
+]
+
+
+def update_query(queryset: Any, values: dict[str, Any]) -> Any:
+    """The ``UpdateQuery`` that ``queryset.update(**values)`` executes, built as Django builds it
+    (the combined / slice / ``distinct(*fields)`` checks first, then ``_for_write``)."""
+    self = queryset
+    kwargs = values
+    self._not_support_combined_queries("update")
+    if self.query.is_sliced:
+        raise TypeError("Cannot update a query once a slice has been taken.")
+    if self.query.distinct_fields:
+        raise TypeError("Cannot call update() after .distinct(*fields).")
+    self._for_write = True
+    query = self.query.chain(UpdateQuery)
+    query.add_update_values(kwargs)
+
+    # Inline annotations in order_by(), if possible.
+    new_order_by = []
+    for col in query.order_by:
+        alias = col
+        descending = False
+        if isinstance(alias, str) and alias.startswith("-"):
+            alias = alias.removeprefix("-")
+            descending = True
+        if annotation := query.annotations.get(alias):
+            if getattr(annotation, "contains_aggregate", False):
+                raise exceptions.FieldError(
+                    f"Cannot update when ordering by an aggregate: {annotation}"
+                )
+            if descending:
+                annotation = annotation.desc()
+            new_order_by.append(annotation)
+        else:
+            new_order_by.append(col)
+    query.order_by = tuple(new_order_by)
+
+    # Clear SELECT clause as all annotation references were inlined by
+    # add_update_values() already.
+    query.clear_select_clause()
+    return query
+
+
+def clear_result_cache(queryset: Any) -> None:
+    """``self._result_cache = None`` at the end of ``QuerySet.update`` / ``delete``."""
+    queryset._result_cache = None
+
+
+@dataclass(frozen=True, slots=True)
+class PreSelect:
+    """The pk ``SELECT`` of ``SQLUpdateCompiler.pre_sql_setup`` that does I/O, with what applying
+    its rows needs."""
+
+    query: Any
+    """A plain ``Query`` selecting the pk (and the ancestor pks off the pk chain)."""
+    related_ids_index: tuple[tuple[Any, int], ...]
+    is_composite_pk: bool
+
+
+def pre_select(query: Any, using: str) -> PreSelect | None:
+    """The pk ``SELECT`` that ``pre_sql_setup`` of ``query``'s compiler would execute, or ``None``
+    when it executes none (no related updates and one table, or the subquery path); ``query`` is
+    not touched. Runs inside ``compile_scope``: the compiler's ``connection`` is the compile-only
+    wrapper, whose features carry the server's (``update_can_self_select``)."""
+    self = query.clone().get_compiler(using)
+    self.query.get_initial_alias()
+    count = self.query.count_active_tables()
+    if not self.query.related_updates and count == 1:
+        return None
+    query = self.query.chain(klass=Query)
+    query.select_related = False
+    query.clear_ordering(force=True)
+    query.extra = {}
+    query.select = []
+    meta = query.get_meta()
+    fields = [meta.pk.name]
+    related_ids_index = []
+    for related in self.query.related_updates:
+        if all(path.join_field.primary_key for path in meta.get_path_to_parent(related)):
+            # If a primary key chain exists to the targeted related update,
+            # then the meta.pk value can be used for it.
+            related_ids_index.append((related, 0))
+        else:
+            # This branch will only be reached when updating a field of an
+            # ancestor that is not part of the primary key chain of a MTI
+            # tree.
+            related_ids_index.append((related, len(fields)))
+            fields.append(related._meta.pk.name)
+    query.add_fields(fields)
+    super(SQLUpdateCompiler, self).pre_sql_setup()
+
+    is_composite_pk = meta.is_composite_pk
+    must_pre_select = count > 1 and not self.connection.features.update_can_self_select
+    if self.query.related_updates or must_pre_select:
+        return PreSelect(query, tuple(related_ids_index), is_composite_pk)
+    # The fast path (filters and updates in one query, a subquery): Django's own pre_sql_setup
+    # does it at compile time, without I/O.
+    return None
+
+
+def prepared_update(query: Any, pre: PreSelect, rows: Sequence[Any]) -> tuple[Any, list[Any]]:
+    """``pre_sql_setup`` after its pk ``SELECT`` returned ``rows``, applied to a copy of ``query``:
+    the UPDATE to compile (``pk__in`` the selected pks, no related updates, only the base alias
+    referenced, so Django's ``pre_sql_setup`` returns early when it is compiled) and the ancestor
+    updates (``get_related_updates()``, filtered by the selected ``related_ids``)."""
+    work = query.clone()
+    refcounts_before = work.alias_refcount.copy()
+    # Ensure base table is in the query
+    work.get_initial_alias()
+    # Now we adjust the current query: reset the where clause and get rid
+    # of all the tables we don't need (since they're in the sub-select).
+    work.clear_where()
+    idents = []
+    related_ids = collections.defaultdict(list)
+    pks = [row if pre.is_composite_pk else row[0] for row in rows]
+    idents.extend(pks)
+    for parent, index in pre.related_ids_index:
+        related_ids[parent].extend(r[index] for r in rows)
+    work.add_filter("pk__in", idents)
+    work.related_ids = related_ids
+    work.reset_refcounts(refcounts_before)
+    related = work.get_related_updates()
+    update = work.clone()
+    update.related_updates = {}
+    base = update.base_table
+    update.alias_refcount = {
+        alias: refcount if alias == base else 0 for alias, refcount in update.alias_refcount.items()
+    }
+    return update, related
+
+
+def batch_query(model: Any, values: dict[str, Any]) -> Any:
+    """``UpdateQuery(model)`` with ``add_update_values(values)``, as ``update_batch`` starts."""
+    query = UpdateQuery(model)
+    query.add_update_values(values)
+    return query
+
+
+def chunks(pk_list: Sequence[Any]) -> Iterator[Sequence[Any]]:
+    """``pk_list`` in slices of ``GET_ITERATOR_CHUNK_SIZE``, as ``update_batch`` / ``delete_batch``
+    iterate it (none for an empty list)."""
+    for offset in range(0, len(pk_list), GET_ITERATOR_CHUNK_SIZE):
+        yield pk_list[offset : offset + GET_ITERATOR_CHUNK_SIZE]
+
+
+def filter_chunk(query: Any, chunk: Sequence[Any]) -> None:
+    """One chunk of ``update_batch``: ``clear_where()`` and ``add_filter("pk__in", chunk)``."""
+    query.clear_where()
+    query.add_filter("pk__in", chunk)

@@ -1,0 +1,363 @@
+"""``run_core`` serving the write requests of ADR-0013 Decision 7 (``Execute`` of a ROWCOUNT
+statement, ``Atomic``, ``MarkForRollbackOnError``, ``SendSignal``) over the gated recording driver
+of ``compile_env`` (no database). Every function only observes and returns an outcome; the tests
+assert. Control flow lives here.
+
+The new request classes are looked up on ``engine.runner`` when a request is built (``atomic``,
+``mark_on_error``, ``send_signal_request``), so that before they exist each test fails on its own
+``AttributeError`` instead of breaking the collection of modules that import this one."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, cast
+
+from django.db import connections
+from django.dispatch import Signal
+
+from asyncopation.connection import registry
+from asyncopation.connection.executor import current_executor
+from asyncopation.engine import runner
+from asyncopation.engine.compiled import CompiledQuery, ResultKind
+from asyncopation.engine.runner import Compile, Core, Evaluate, Execute, run_core
+from asyncopation.transaction import async_atomic
+from harness.catalog.models import Book
+from tests.support.connection_entry import has_entry
+from tests.support.engine.cores import book_query
+from tests.support.engine.evaluate import ALIAS, CompileEnv
+from tests.support.engine.writes import books_over, delete_query, no_books
+from tests.support.executors.ops import in_gather_child, raised_by
+
+# -- the new requests (looked up when built) ---------------------------------------------
+
+
+def atomic(core: Any, savepoint: bool = True) -> Any:
+    """``Atomic(core, savepoint)``."""
+    return runner.Atomic(core, savepoint)
+
+
+def mark_on_error(core: Any) -> Any:
+    """``MarkForRollbackOnError(core)``."""
+    return runner.MarkForRollbackOnError(core)
+
+
+def send_signal_request(signal: Any, sender: Any, named: dict[str, Any]) -> Any:
+    """``SendSignal(signal, sender, named)``."""
+    return runner.SendSignal(signal, sender, named)
+
+
+def block_state() -> Any:
+    """The ``async_atomic`` state of the current (pinned) executor of ``ALIAS``."""
+    return cast(Any, current_executor(ALIAS)).transaction
+
+
+# -- tiny cores ---------------------------------------------------------------------------------
+def rowcount_core(query: Any) -> Core[Any]:
+    """One ROWCOUNT statement; the answer of its ``Execute`` is returned."""
+    compiled = yield Compile(query, ResultKind.ROWCOUNT)
+    return (yield Execute(compiled))
+
+
+def catching_delete() -> Core[str]:
+    """``delete_books`` that catches the error of its statement."""
+    compiled = yield Compile(delete_query(books_over(ALIAS)), ResultKind.ROWCOUNT)
+    try:
+        yield Execute(compiled)
+    except Exception as exc:
+        return f"caught {type(exc).__name__}"
+    return "no error"
+
+
+def delete_books() -> Core[Any]:
+    return rowcount_core(delete_query(books_over(ALIAS)))
+
+
+def delete_nothing() -> Core[Any]:
+    return rowcount_core(delete_query(no_books(ALIAS)))
+
+
+def finalizing_delete(log: list[str], label: str) -> Core[Any]:
+    """``delete_books`` with a ``finally`` that records ``label`` when the core ends."""
+    try:
+        return (yield from delete_books())
+    finally:
+        log.append(label)
+
+
+def asking(request: Any) -> Core[Any]:
+    """Yields ``request`` and returns its answer."""
+    return (yield request)
+
+
+def asking_with_finally(request: Any, log: list[str], label: str) -> Core[Any]:
+    try:
+        return (yield request)
+    finally:
+        log.append(label)
+
+
+def catching(request: Any, probe: Callable[[], Any]) -> Core[tuple[str, Any]]:
+    """Yields ``request``; an ``Exception`` thrown in is caught and named, with what ``probe``
+    sees at that moment (in the core's synchronous stretch)."""
+    try:
+        yield request
+    except Exception as exc:
+        return type(exc).__name__, probe()
+    return "no error", probe()
+
+
+def viewing() -> Core[tuple[bool, bool]]:
+    """What the core sees after a ``Compile``: the executor of ``ALIAS`` pinned, and the
+    autocommit flag Django code reads through ``connections[ALIAS]`` (the compile scope's)."""
+    yield Compile(book_query(), ResultKind.SINGLE)
+    return current_executor(ALIAS).pinned, connections[ALIAS].get_autocommit()
+
+
+def outer_viewing(request: Any) -> Core[tuple[Any, bool]]:
+    """Yields ``request``, then reads the autocommit flag of the outer run."""
+    answer = yield request
+    return answer, connections[ALIAS].get_autocommit()
+
+
+def swallowing_marked() -> Core[str]:
+    """A nested core that swallows the error of its marked statement and returns (ADR-0011
+    Decision 7: the block it runs in is then left marked)."""
+    try:
+        yield mark_on_error(delete_books())
+    except ValueError:
+        return "swallowed"
+    return "no error"
+
+
+def evaluating() -> Core[Any]:
+    """A nested core with a request ``run_core`` refuses (``TypeError`` from ``_require``)."""
+    return (yield Evaluate(Book.objects.all()))
+
+
+# -- outcomes -----------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Run:
+    result: Any = None
+    error: BaseException | None = None
+    kinds: list[str] = field(default_factory=list)
+    """The driver's calls (statements and transaction control), in order."""
+
+    @property
+    def error_type(self) -> str | None:
+        return None if self.error is None else type(self.error).__name__
+
+
+async def run(env: CompileEnv, core: Core[Any], *queued: Any) -> Run:
+    """``run_core(core, ALIAS)`` with ``queued`` driver results."""
+    env.default.queue(*queued)
+    try:
+        result = await run_core(core, ALIAS)
+    except Exception as exc:
+        return Run(error=exc, kinds=env.default.kinds())
+    return Run(result=result, kinds=env.default.kinds())
+
+
+async def run_in_block(env: CompileEnv, core: Core[Any], *queued: Any) -> Run:
+    """``run`` inside ``async with async_atomic(ALIAS)`` (left normally)."""
+    async with async_atomic(ALIAS):
+        outcome = await run(env, core, *queued)
+    return Run(outcome.result, outcome.error, env.default.kinds())
+
+
+def kinds_probe(env: CompileEnv) -> Callable[[], tuple[bool, list[str]]]:
+    """What a catching core records: the executor of ``ALIAS`` pinned, and the driver's calls."""
+    return lambda: (current_executor(ALIAS).pinned, env.default.kinds())
+
+
+@dataclass(frozen=True)
+class Marked:
+    """A run inside an ``async_atomic`` block, and the block's transaction state after it."""
+
+    error: BaseException | None
+    needs_rollback: bool
+    rollback_exc_is_the_error: bool
+    exit_error: str | None
+    """The error the block raised when it was left without an exception (ADR-0011 D3)."""
+    result: Any = None
+
+
+async def marked_in_block(env: CompileEnv, core: Core[Any], *queued: Any) -> Marked:
+    """Run ``core`` inside a block, read the block's state, leave the block normally."""
+    env.default.queue(*queued)
+    error: BaseException | None = None
+    result: Any = None
+    exit_error: str | None = None
+    needs_rollback = same = False
+    try:
+        async with async_atomic(ALIAS):
+            try:
+                result = await run_core(core, ALIAS)
+            except Exception as exc:
+                error = exc
+            state = block_state()
+            needs_rollback = state.needs_rollback
+            same = error is not None and state.rollback_exc is error
+    except Exception as exc:
+        exit_error = type(exc).__name__
+    return Marked(error, needs_rollback, same, exit_error, result)
+
+
+async def marked_from_gather_child(env: CompileEnv, core: Core[Any]) -> Marked:
+    """Run ``core`` in a ``gather`` child of the task that owns the block."""
+    exit_error: str | None = None
+    error: BaseException | None = None
+    needs_rollback = False
+    try:
+        async with async_atomic(ALIAS):
+            error = await raised_by(in_gather_child(run_core(core, ALIAS)))
+            needs_rollback = block_state().needs_rollback
+    except Exception as exc:
+        exit_error = type(exc).__name__
+    return Marked(error, needs_rollback, False, exit_error)
+
+
+@dataclass(frozen=True)
+class CancelledRun:
+    cancelled: bool
+    log: list[str]
+    kinds: list[str]
+    in_flight: int
+
+
+async def atomic_cancelled_in_flight(env: CompileEnv) -> CancelledRun:
+    """Cancel a run while the statement of its ``Atomic``'s nested core is in flight."""
+    hold = env.default.hold_statements()
+    log: list[str] = []
+
+    class Labelled(list[str]):
+        """Each label is recorded with the driver's last call at that moment (close order)."""
+
+        def append(self, label: str) -> None:
+            log.append(f"{label} after {env.default.kinds()[-1]}")
+
+    labels = Labelled()
+    inner = finalizing_delete(labels, "inner closed")
+    outer = asking_with_finally(atomic(inner), labels, "outer closed")  # referenced: no GC close
+    task = asyncio.ensure_future(run_core(outer, ALIAS))
+    await hold.wait_entered()
+    task.cancel()
+    await asyncio.wait([task])
+    return CancelledRun(task.cancelled(), list(log), env.default.kinds(), registry.in_flight(ALIAS))
+
+
+async def mark_cancelled_in_flight(env: CompileEnv) -> tuple[CancelledRun, bool]:
+    """Cancel a run inside a block while the statement of its ``MarkForRollbackOnError``'s nested
+    core is in flight; also whether the cancellation marked the state through the mark (it must
+    not: a ``BaseException`` passes through unmarked)."""
+    hold = env.default.hold_statements()
+    log: list[str] = []
+    seen: list[bool] = []
+
+    async def body() -> None:
+        async with async_atomic(ALIAS):
+            inner = finalizing_delete(log, "inner closed")
+            outer = asking_with_finally(mark_on_error(inner), log, "outer closed")
+            try:
+                await run_core(outer, ALIAS)
+            finally:
+                state = block_state()
+                seen.append(state.rollback_exc is not None)
+
+    task = asyncio.ensure_future(body())
+    await hold.wait_entered()
+    task.cancel()
+    await asyncio.wait([task])
+    cancelled = CancelledRun(
+        task.cancelled(), list(log), env.default.kinds(), registry.in_flight(ALIAS)
+    )
+    return cancelled, seen == [True]
+
+
+# -- signals ------------------------------------------------------------------------------------
+@dataclass
+class SignalRun:
+    answer: Any = None
+    error: BaseException | None = None
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    """The keyword arguments every receiver was called with."""
+    in_scope: list[bool] = field(default_factory=list)
+    """Whether a Django connection entry for ``ALIAS`` (the compile scope) existed in a receiver."""
+    receivers: list[Any] = field(default_factory=list)
+
+
+def _receivers(kind: str, record: SignalRun) -> list[Any]:
+    async def async_receiver(**kwargs: Any) -> str:
+        record.calls.append(kwargs)
+        record.in_scope.append(has_entry(ALIAS))
+        return "pong"
+
+    def sync_receiver(**kwargs: Any) -> str:
+        record.calls.append(kwargs)
+        record.in_scope.append(has_entry(ALIAS))
+        return "pong"
+
+    async def failing_receiver(**kwargs: Any) -> str:
+        raise ValueError("receiver failed")
+
+    return {
+        "none": [],
+        "async": [async_receiver],
+        "sync": [sync_receiver],
+        "failing": [failing_receiver],
+    }[kind]
+
+
+async def send_signal(
+    env: CompileEnv, kind: str, named: dict[str, Any] | None = None, *, catch: bool = False
+) -> SignalRun:
+    """``run_core`` of a core that yields ``send_signal_request(<a fresh Signal>, Book, named)`` with
+    receivers of ``kind`` connected (``catch``: the core catches the receiver's error)."""
+    record = SignalRun()
+    signal = Signal()
+    record.receivers = _receivers(kind, record)
+    for receiver in record.receivers:
+        signal.connect(receiver, weak=False)
+    request = send_signal_request(signal, Book, dict(named or {}))
+    core = catching(request, lambda: None) if catch else asking(request)
+    try:
+        record.answer = await run_core(core, ALIAS)
+    except Exception as exc:
+        record.error = exc
+    return record
+
+
+def receiver_pairs(record: SignalRun) -> list[tuple[Any, str]]:
+    """The ``(receiver, response)`` list ``Signal.asend`` answers for ``record``'s receivers."""
+    return [(receiver, "pong") for receiver in record.receivers]
+
+
+# -- the write requests, for the refusal of run_scopeless_core -------------------------------------
+WRITE_REQUEST_NAMES = {
+    "atomic": "Atomic",
+    "mark-for-rollback-on-error": "MarkForRollbackOnError",
+    "send-signal": "SendSignal",
+    "execute-rowcount": "Execute",
+}
+
+
+def write_requests() -> dict[str, Any]:
+    """One of each write request (``run_scopeless_core`` refuses them all); built per test."""
+    compiled = CompiledQuery(
+        ALIAS,
+        None,
+        'DELETE FROM "catalog_book"',
+        (),
+        ResultKind.ROWCOUNT,
+        0,
+        False,
+        (),
+        ResultKind.ROWCOUNT,
+    )
+    return {
+        "atomic": atomic(delete_books()),
+        "mark-for-rollback-on-error": mark_on_error(delete_books()),
+        "send-signal": send_signal_request(Signal(), Book, {}),
+        "execute-rowcount": Execute(compiled),
+    }

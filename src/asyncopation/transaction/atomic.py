@@ -7,14 +7,15 @@ below ``engine``) and runs the commit hooks after the outermost block returned i
 (ADR-0011 Decision 10).
 """
 
-# Ported from django/db/transaction.py::atomic, Atomic @ 6.1.3
+# Ported from django/db/transaction.py::atomic, Atomic, mark_for_rollback_on_error @ 6.1.3
 # Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.on_commit, run_and_clear_commit_hooks @ 6.1.3
 # Changes: async; `atomic()`'s callable `using` form kept, a non-coroutine function raises
 # `TypeError`; each decorated call enters a fresh block; `on_commit` is awaitable and awaits an
 # awaitable result; the hooks run after the pin has exited, only when the COMMIT returned; Django's
 # manual-transaction branch of `on_commit` (`TransactionManagementError` outside autocommit) is
 # dropped: there is no public manual transaction API, a raw `pin()` without a block runs the
-# callback now (ADR-0011).
+# callback now (ADR-0011). `mark_for_rollback_on_error` marks the transaction state of the pinned
+# executor, and only for the task that owns the pin (ADR-0013 Decision 7).
 
 from __future__ import annotations
 
@@ -24,8 +25,8 @@ import inspect
 import logging
 import sys
 import weakref
-from collections.abc import Awaitable, Callable, Coroutine
-from contextlib import AbstractAsyncContextManager
+from collections.abc import Awaitable, Callable, Coroutine, Generator
+from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass
 from types import CodeType, FrameType, TracebackType
 from typing import Any, cast, overload
@@ -35,6 +36,7 @@ from django.db import DEFAULT_DB_ALIAS
 from asyncopation._django.transaction import TransactionManagementError
 from asyncopation.connection import lifecycle
 from asyncopation.connection.executor import PinnedExecutor, current_executor, pin
+from asyncopation.errors import ConcurrentQueryError
 from asyncopation.transaction.core import (
     MARKED_EXIT_MESSAGE,
     AtomicState,
@@ -54,7 +56,7 @@ from asyncopation.transaction.core import (
     exit_core,
 )
 
-__all__ = ["AsyncAtomic", "async_atomic", "drive", "on_commit"]
+__all__ = ["AsyncAtomic", "async_atomic", "drive", "mark_for_rollback_on_error", "on_commit"]
 
 logger = logging.getLogger("django.db.backends.base")
 """Django's logger name, so existing logging configuration applies (ADR-0011 Decision 10)."""
@@ -587,3 +589,36 @@ async def on_commit(
             cast(AtomicState, state).add_hook(func, robust)
             return
     await _call(func, robust, _RUN_NOW_FAILED)
+
+
+# -- rollback marking (ADR-0013 Decision 7, ADR-0011 Decision 1 amendment) -----------------------
+@contextmanager
+def mark_for_rollback_on_error(using: str) -> Generator[None]:
+    """Django's ``transaction.mark_for_rollback_on_error``: an ``Exception`` leaving the block marks
+    the transaction of ``using`` for rollback and propagates.
+
+    The transaction is the ``async_atomic`` state of the current pinned executor (Django's
+    ``in_atomic_block``); it is marked (``needs_rollback``, ``rollback_exc``: ADR-0011 Decision 8)
+    only when the current task owns the pin, so a ``gather`` child's ``ConcurrentQueryError`` never
+    marks its parent's transaction. Outside a block nothing is marked. A ``BaseException``
+    (cancellation) passes through unmarked, as in Django. Internal: the engine's
+    ``MarkForRollbackOnError`` request uses it; it is not exported from ``asyncopation.transaction``.
+    """
+    try:
+        yield
+    except Exception as exc:
+        executor = current_executor(using)
+        if isinstance(executor, PinnedExecutor) and _owned(executor):
+            state = executor.transaction
+            if isinstance(state, AtomicState):
+                state.mark_for_rollback(exc)
+        raise
+
+
+def _owned(executor: PinnedExecutor) -> bool:
+    """Whether the current task may use ``executor`` (its owner and closed checks pass)."""
+    try:
+        executor.check_owner()
+    except ConcurrentQueryError:
+        return False
+    return True

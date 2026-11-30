@@ -1,7 +1,8 @@
 """What `Model.aobjects` refuses (ADR-0009 Decisions 3 and 4): the blocking tables come before the
 manager, and no coroutine, async generator or other awaitable of the manager is run or handed out
-(each would end in Django's `sync_to_async`, a thread hop); a returned future or task is refused
-but left as it is, because the user's code owns it."""
+(each would end in Django's `sync_to_async`, a thread hop); only an unstarted coroutine a call
+returns is closed, and a returned started coroutine, future or task is refused but left as it is,
+because the user's code owns it."""
 
 import pytest
 
@@ -185,7 +186,20 @@ def test_a_coroutine_returned_by_a_sync_manager_method_is_closed(
     assert refusal.unawaited == []
 
 
-async def test_a_suspended_coroutine_returned_by_a_sync_manager_method_is_refused_and_left_running(
+def test_an_unstarted_coroutine_stored_and_returned_by_a_manager_method_is_closed(
+    pending_coroutine, no_sql, no_thread_hop, no_sync_to_async
+):
+    # given
+    bound = AsyncItem.aobjects
+    # when
+    refusal = refusal_of(lambda: call_named(bound, "returns_pending"), "_pending")
+    # then
+    assert refusal.message is not None
+    assert RETURNED in refusal.message
+    assert is_open(pending_coroutine) is False
+
+
+async def test_a_suspended_coroutine_returned_by_a_sync_manager_method_is_refused(
     handed_out, no_sql, no_thread_hop, no_sync_to_async
 ):
     # given
@@ -196,7 +210,19 @@ async def test_a_suspended_coroutine_returned_by_a_sync_manager_method_is_refuse
     # then
     assert refusal.message is not None
     assert RETURNED in refusal.message
-    assert await outcome_of_the_started_task() == "finished"
+
+
+async def test_a_suspended_coroutine_returned_by_a_sync_manager_method_is_left_running(
+    handed_out, no_sql, no_thread_hop, no_sync_to_async
+):
+    # given
+    bound = AsyncItem.aobjects
+    await start_a_waiting_coroutine()
+    # when
+    refusal_of(lambda: call_named(bound, "started"), "_wait_then_finish")
+    outcome = await outcome_of_the_started_task()
+    # then
+    assert outcome == "finished"
 
 
 async def test_a_running_coroutine_returned_by_a_sync_manager_method_is_refused(

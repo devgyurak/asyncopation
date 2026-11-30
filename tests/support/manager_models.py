@@ -185,6 +185,10 @@ class AsyncNamesManager(models.Manager):
         STORED["future"] = asyncio.ensure_future(asyncio.Event().wait())
         return STORED["future"]
 
+    def returns_pending(self) -> Any:
+        """The coroutine stored as this manager's attribute `pending` (by `store_pending_coroutine`)."""
+        return self.pending
+
     def started(self) -> Any:
         """A coroutine that has already started (stored by `start_a_waiting_coroutine` or
         `refusal_from_inside_the_returned_coroutine`)."""

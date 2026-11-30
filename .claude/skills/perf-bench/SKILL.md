@@ -50,8 +50,10 @@ call; each round times a batch (`--hooks-calls`, default 2000) per case, interle
 percentiles of those means (not of single calls), and the `note` column gives the overhead vs the
 `connection` case of the same call. For a hook change, run the current `bench/` against the base
 commit's `src/` (a detached worktree of the base with the current `bench/` copied in and
-`PYTHONPATH=<base>/src`) and against the change, alternating runs, and compare the `s0` overheads
-(within noise is the target, ADR-0005 Validation) and `asyncopation.list20`; `s1` cases are
+`PYTHONPATH=<base>/src`) and against the change, alternating runs on a quiet machine, and compare
+each `s0` case with the same case on the base, and `asyncopation.list20` (within noise). The
+ADR-0005 Validation bound is a total, not a per-change allowance: against the hook-free `src/` it
+names (`0b8c93a`), each `s0` case adds at most 0.1 µs per call at p50; `s1` cases are
 skipped where `asyncopation.observe` does not exist.
 
 Compare ratios, not absolute times, and rerun when the load is high. Real-DB ratios within about

@@ -22,9 +22,11 @@ call is in both and cancels out, but the ``borrowed`` cases also pay the fake bo
 
 Before/after a hook change: keep the current ``bench/`` and run it against the base commit's
 ``src/`` (a detached worktree of the base, with ``PYTHONPATH=<base>/src`` and the current
-``bench/`` copied in), alternating runs, and compare the ``s0`` overheads (within noise is the
-target, ADR-0005 Validation). ``s1`` cases are skipped where ``asyncopation.observe`` does not
-exist.
+``bench/`` copied in), alternating runs on a quiet machine, and compare each ``s0`` case with
+itself on the base. The ADR-0005 Validation bound is a total: against the hook-free ``src/`` it
+names (``0b8c93a``), each ``s0`` case adds at most 0.1 us per call at p50, and
+``asyncopation.list20`` stays within noise. ``s1`` cases are skipped where
+``asyncopation.observe`` does not exist.
 """
 
 from __future__ import annotations

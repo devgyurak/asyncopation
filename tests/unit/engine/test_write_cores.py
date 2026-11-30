@@ -520,6 +520,16 @@ async def test_update_core_given_another_alias_than_its_run_raises_before_any_re
     assert trace.requests == []
 
 
+def test_update_core_given_another_alias_outside_an_event_loop_runs_on_it(alias):
+    # given: no running loop, as in the sync runner on Django's own connection (ADR-0007
+    # Decision 7): Django's wrapper of `default` is what Django itself would use
+    query = update_query(books_over(alias), {"pages": 5})
+    # when
+    trace = drive_scripted(update_core(query, "default"), alias, [3])
+    # then
+    assert (trace.error, trace.request_names, trace.result) == (None, ["Compile", "Execute"], 3)
+
+
 async def test_update_queryset_core_given_another_alias_than_its_run_compiles_nothing(alias):
     # when
     trace = drive_scripted(update_queryset_core(books_over(alias), {"pages": 5}, "default"), alias)

@@ -313,8 +313,10 @@ def _receivers(kind: str, record: SignalRun) -> list[Any]:
         return "pong"
 
     def sync_receiver(**kwargs: Any) -> str:
+        # Only the ContextVar: `sync_to_async` copies it into asgiref's worker thread, while the
+        # thread's connection entries are per thread (and may be left over by earlier tests).
         record.calls.append(kwargs)
-        record.in_scope.append((has_entry(ALIAS), AUTOCOMMIT.get()))
+        record.in_scope.append(AUTOCOMMIT.get())
         return "pong"
 
     async def failing_receiver(**kwargs: Any) -> str:

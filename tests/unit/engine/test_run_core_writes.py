@@ -278,15 +278,23 @@ async def test_a_send_signal_request_passes_the_sender_and_the_named_arguments(c
     assert (record.calls[0]["origin"], record.calls[0]["using"]) == ("qs", "default")
 
 
-@pytest.mark.parametrize("kind", ["async", "sync"])
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        # no compile-scope connection entry, and the scope's AUTOCOMMIT (False in this pinned run)
+        # is not set around the receiver
+        pytest.param("async", (False, True), id="async"),
+        # a sync receiver runs in asgiref's worker thread: only the copied ContextVar tells
+        pytest.param("sync", True, id="sync"),
+    ],
+)
 async def test_a_send_signal_request_runs_its_receivers_outside_the_compile_scope(
-    compile_env, kind
+    compile_env, kind, expected
 ):
     # when
     record = await send_signal(compile_env, kind)
-    # then: receivers are user code: no compile-scope connection entry, and the compile scope's
-    # AUTOCOMMIT (False in this pinned run) is not set around them
-    assert record.in_scope == [(False, True)]
+    # then: receivers are user code
+    assert record.in_scope == [expected]
 
 
 async def test_a_receiver_s_error_is_thrown_into_the_core(compile_env):

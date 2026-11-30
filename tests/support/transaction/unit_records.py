@@ -772,7 +772,7 @@ async def shared_block_left_unmatched_around_a_broken_async_for(
 async def outer_generator_left_unmatched_over_a_broken_inner_one(
     env: ExecEnv, how: UnmatchedHow
 ) -> UnmatchedExit:
-    """White box of the innermost-generator rule of ``_entering_generator``: an outer generator
+    """White box of the innermost-generator rule of ``_innermost_generator``: an outer generator
     enters the shared instance ``S`` through ``how`` (no exit frame matches its record), writes,
     and breaks out of ``async for`` over an inner generator that enters ``S`` through an
     ``AsyncExitStack`` - inside the outer generator, so the inner record's holder must be the

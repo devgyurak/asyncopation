@@ -319,8 +319,8 @@ async def test_the_inner_generator_closed_after_its_outer_ones_unmatched_exit_se
 async def test_closing_the_tasks_own_generator_inside_a_later_block_marks_the_transaction(
     execenv, entry
 ):
-    # when: the generator's exit (from the generator, through an exit stack or a helper) matches
-    # no record by its frame
+    # when: the generator's exit matches its record by frame (direct) or not at all (exit_stack,
+    # helper)
     closed = await own_generator_closed_inside_a_later_block(execenv, entry)
     # then: the generator's record is left out of nesting order - the transaction is marked, the
     # later block's write is refused and nothing commits

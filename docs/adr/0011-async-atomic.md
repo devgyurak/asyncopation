@@ -453,11 +453,12 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   2026-11-30, PR #88). Sync Django runs such a loop body in the generator's transaction.
 - A task that has its own open block on a shared instance and closes (`aclose()`) another task's
   generator holding the same instance gets the shared-instance refusal (`RuntimeError`); its own
-  block stays open (the exit is matched by its frame). An exit from a frame that entered no block
-  of the instance (`AsyncExitStack`, a helper calling `__aexit__`) leaves the block its own
-  generator entered, else the task's last block not entered inside a suspended async generator;
-  an exit of another scope's block run inside a generator that holds a record leaves the
-  generator's block instead, which fails loudly (out of nesting order). A generator holding a shared instance must be closed in its own task.
+  block stays open (the exit is matched by its frame). An exit from a frame that entered no block of
+  the instance (`AsyncExitStack`, a helper calling `__aexit__`) leaves the block its own generator
+  entered, else the task's last block not entered inside a suspended async generator; an exit of
+  another scope's block run inside a generator that holds a record leaves the generator's block
+  instead, which fails loudly (out of nesting order). A generator holding a shared instance must be
+  closed in its own task.
 - An async generator left suspended inside a block (`async for ... break`) makes the enclosing
   block raise `RuntimeError` instead of committing (Decision 6, amended 2026-11-30, PR #88).
 
@@ -512,30 +513,29 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   `rollback_exc` via `asyncio.timeout`) is exited by its generator's finalizer: a ROLLBACK attempt,
   the original exception kept, the pool back at baseline; a `ConcurrentQueryError` at COMMIT leaves no open transaction
   on the pooled connection; `close(timeout)` with an open block.
-- unit and integration *(amended 2026-11-30, PR #88)*: blocks exited out of nesting order - an
-  outer block around `async for ... break` over a generator that holds a nested block rolls back
-  and raises `RuntimeError` (no COMMIT, no hook, the pin returned); a nested block exited before an
+- unit and integration *(amended 2026-11-30, PR #88)*: blocks exited out of nesting order - an outer
+  block around `async for ... break` over a generator that holds a nested block rolls back and
+  raises `RuntimeError` (no COMMIT, no hook, the pin returned); a nested block exited before an
   inner one marks the transaction, nulls the sids above it and raises, and every enclosing block
   then fails the same check until the generator is closed; the inner block's later exit sends no
   request; with one shared instance, an outer `async with S:` around `async for ... break` over a
   generator that enters `S` in the same task leaves the outer record (matched by its frame), rolls
   back and raises `RuntimeError`; task B inside its own `async with S:` closing task A's generator
   that holds `S` gets `RuntimeError`, B's block stays open and B's later write commits with it (no
-  autocommit) - also when A's generator entered `S` through an `AsyncExitStack`, when the closer
-  is itself a generator with its own block on `S` (it keeps its
-  pin), when task A has already ended, and when the closed generator holds a separate fresh
-  instance; a kept refusal error does not keep the closing task's pin; a generator closed inside a
-  later block of its own task leaves its own record (the transaction is marked, no COMMIT); an
-  exit whose `__aexit__` is called from a helper frame (`AsyncExitStack`, a helper coroutine)
-  leaves the task's last record, also live, and, around `async for ... break` over a generator
-  holding the same shared instance - entered directly or through an `AsyncExitStack` inside the
-  generator - skips the generator's record: rolls back and raises `RuntimeError` (unit and live);
-  a generator of the task entering through an `AsyncExitStack` or a helper and closed inside a
-  later block of the task leaves its own record (the transaction is marked, the later block's write
-  is refused, nothing commits; unit and live); the remaining limit - another scope's block left
-  inside a generator that holds a record - fails loudly (RuntimeError, rollback; unit); a generator entering through an `AsyncExitStack`
-  and consumed inside the block leaves its own
-  record.
+  autocommit) - also when A's generator entered `S` through an `AsyncExitStack`, when the closer is
+  itself a generator with its own block on `S` (it keeps its pin), when task A has already ended,
+  and when the closed generator holds a separate fresh instance; a kept refusal error does not keep
+  the closing task's pin; a generator closed inside a later block of its own task leaves its own
+  record (the transaction is marked, no COMMIT); an exit whose `__aexit__` is called from a helper
+  frame (`AsyncExitStack`, a helper coroutine) leaves the task's last record, also live, and, around
+  `async for ... break` over a generator holding the same shared instance - entered directly or
+  through an `AsyncExitStack` inside the generator - skips the generator's record: rolls back and
+  raises `RuntimeError` (unit and live); a generator of the task entering through an
+  `AsyncExitStack` or a helper and closed inside a later block of the task leaves its own record
+  (the transaction is marked, the later block's write is refused, nothing commits; unit and live);
+  the remaining limit - another scope's block left inside a generator that holds a record - fails
+  loudly (RuntimeError, rollback; unit); a generator entering through an `AsyncExitStack` and
+  consumed inside the block leaves its own record.
 - unit and integration *(amended 2026-11-30, PR #88)*: an outermost block held by a suspended
   async generator - in the `async for` body and after `break`, a statement, a new block and
   `on_commit` raise `ConcurrentQueryError` and send nothing, no row is committed; nested generators

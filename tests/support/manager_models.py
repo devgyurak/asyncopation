@@ -620,7 +620,7 @@ def handed_out_future() -> Any:
 
 async def discard_handed_out() -> None:
     """Cancel and await the future a manager method handed out (if any), then forget it, so no
-    pending task outlives the test even when the code under test did not cancel it."""
+    pending task outlives the test (the code under test leaves it as it is, ADR-0009 Decision 4)."""
     future = STORED.pop("future", None)
     if future is not None:
         future.cancel()
@@ -628,13 +628,14 @@ async def discard_handed_out() -> None:
     clear_stored()
 
 
-async def cancelled_after_a_turn(future: Any) -> bool:
-    """Let the loop process a cancellation, report it, then make sure the future is done."""
-    await asyncio.wait([future], timeout=0.1)
-    cancelled = future.cancelled()
-    future.cancel()
-    await asyncio.gather(future, return_exceptions=True)
-    return cancelled
+async def state_after_a_turn(future: Any) -> str:
+    """Let the loop run a few steps, then report the future as `pending`, `cancelled` or `done`;
+    it is left as it is (the `handed_out` fixture cleans it up)."""
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    if future.cancelled():
+        return "cancelled"
+    return "done" if future.done() else "pending"
 
 
 # -- reading results -------------------------------------------------------------------------------

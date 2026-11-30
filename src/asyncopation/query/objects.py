@@ -20,7 +20,6 @@ No method of a Django manager runs a coroutine here (non-negotiable #1).
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 from types import MemberDescriptorType
 from typing import Any, NoReturn, Self, overload
@@ -204,7 +203,7 @@ class AsyncObjects:
             raise _refused(manager, name, "is a coroutine or an async generator")
         if not callable(attribute) or isinstance(attribute, type):
             if _is_async_value(attribute):
-                # The manager owns it: refused, never closed or cancelled here.
+                # The manager owns it: refused, never closed here.
                 raise _refused(manager, name, "is an awaitable or an async generator")
             return self._asyncopation_adapt(attribute, manager, django_source=False)
         django_source = (
@@ -262,13 +261,11 @@ def _is_async_value(value: Any) -> bool:
 
 
 def _discard(value: Any) -> None:
-    """Make sure a refused awaitable a call just returned never runs: a coroutine has not started
-    (so no thread has) and is closed; a scheduled future or task is cancelled; an unstarted async
-    generator needs nothing."""
+    """Close a refused coroutine a call just returned: it has not started, so no thread has. A
+    future or task is left as it is (its owner is the user's code, and other awaiters or a producer
+    may share it); an unstarted async generator needs nothing."""
     if inspect.iscoroutine(value):
         value.close()
-    elif isinstance(value, asyncio.Future):
-        value.cancel()
 
 
 def _refused(manager: Any, name: str, why: str) -> NotImplementedError:

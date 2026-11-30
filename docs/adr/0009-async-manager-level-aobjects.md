@@ -9,7 +9,7 @@
   applied; re-review 2026-11-26: APPROVE WITH CHANGES, 4 remaining changes applied; final check
   2026-11-26 at 7eac090: APPROVE; PR #73 review changes re-reviewed 2026-11-26: APPROVE WITH
   CHANGES, 1 change applied; final: APPROVE)
-- Amended: 2026-11-26 (#72, PR #75) - Decision 1 (the binding helper and the binding state use the prefix `_asyncopation_`, and every `_asyncopation_` name is reserved; slots are copied by their stored names) and Decision 4 (a copied method's QuerySet is built when it is called, not when it is read; any `BaseManager` a proxied method returns is re-bound, not only a `Manager`; an awaitable or async generator stored on the manager is refused without being closed, and a returned future or task is cancelled, best effort; a manager attached to no model raises `TypeError`), new Validation items; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-26, changes applied; final: APPROVE)
+- Amended: 2026-11-26 (#72, PR #75) - Decision 1 (the binding helper and the binding state use the prefix `_asyncopation_`, and every `_asyncopation_` name is reserved; slots are copied by their stored names) and Decision 4 (a copied method's QuerySet is built when it is called, not when it is read; any `BaseManager` a proxied method returns is re-bound, not only a `Manager`; an awaitable or async generator stored on the manager is refused without being closed; only a coroutine a call returns is closed, and any other returned awaitable, a future or task included, is refused and left as it is; a manager attached to no model raises `TypeError`), new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #75 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-26, changes applied; final: APPROVE; re-reviewed 2026-11-30 after the maintainer changed the future/task item: APPROVE WITH CHANGES, 2 changes applied; final: APPROVE)
 - Supersedes in part: [ADR-0006](0006-public-api-attachment.md) Decision 3 (the `aobjects` shape),
   the first half of its Consequences bullet on manager-only methods and its last Validation item
   (the `AsyncQuerySet` return type); ADR-0006 Decisions 1, 2, 4, 5 and 6 stay in force
@@ -233,12 +233,14 @@ class). The new requirement (async manager methods) does not change any of these
      - an awaitable (a sync method returning `self.filter(...).acount()`, Django's `sync_to_async`
        coroutine) is closed when it has `close()` (it has not started, so no thread has) and
        `NotImplementedError` is raised; *Amended 2026-11-26 (#72, PR #75): a returned `asyncio`
-       future or task is cancelled, best effort: a task the call just created has not run a step,
-       but work already handed to an executor, or a task the method shares, may already have run,
-       and a shared one is cancelled for its other awaiters too (a thread started that way is
-       started by user code, not by `src/`); a call result is treated as the caller's, while an
-       awaitable or async generator that is an attribute of the manager (not a call result) is
-       refused without being closed, because the manager owns it;*
+       future or task is refused and left as it is, neither cancelled nor awaited: `aobjects`
+       does not own it, the user's code does (a task the method shares has other awaiters, and
+       cancelling a future another party completes makes that producer's `set_result` raise
+       `InvalidStateError`), and any work behind it (a task's steps, an executor job) is user
+       code, not `src/`; only a coroutine (`inspect.iscoroutine`) a call returns is closed, and
+       any other returned awaitable, a future or task included, is refused and left as it is;
+       an awaitable or async generator that is an attribute of the manager (not a call result)
+       is refused without being closed, because the manager owns it;*
      - an async generator (`inspect.isasyncgen`; a sync method returning
        `self.get_queryset().aiterator()`, Django's `sync_to_async` iteration) is not an awaitable
        but is refused the same way: `NotImplementedError` is raised without iterating it (it has
@@ -444,8 +446,9 @@ Implemented in the follow-up issue to #69 (PR 2); every item below is a test the
   (`test_db_manager_of_a_base_manager_default_is_rebound`,
   `test_a_manager_of_another_model_is_rebound_as_the_same_subclass`) and one attached to no model
   is refused (`test_a_manager_attached_to_no_model_is_refused`); a stored async value is refused
-  without being closed and a returned one is discarded
+  without being closed and a returned future or task is refused and left as it is
   (`test_a_coroutine_stored_as_a_manager_attribute_is_not_closed`,
-  `test_a_future_returned_by_a_sync_manager_method_is_cancelled`); private names and slots
+  `test_a_future_returned_by_a_sync_manager_method_is_refused`,
+  `test_a_future_returned_by_a_sync_manager_method_is_left_pending`); private names and slots
   (`test_a_subclass_reusing_a_private_name_*`, `test_a_same_named_subclass_with_a_private_attribute_*`,
   `test_a_bound_object_carries_a_private_slot_its_subclass_set_in_init`).

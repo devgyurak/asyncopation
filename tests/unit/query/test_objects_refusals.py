@@ -1,6 +1,7 @@
 """What `Model.aobjects` refuses (ADR-0009 Decisions 3 and 4): the blocking tables come before the
 manager, and no coroutine, async generator or other awaitable of the manager is run or handed out
-(each would end in Django's `sync_to_async`, a thread hop, or leak pending async work)."""
+(each would end in Django's `sync_to_async`, a thread hop); a returned future or task is refused
+but left as it is, because the user's code owns it."""
 
 import pytest
 
@@ -10,13 +11,13 @@ from tests.support.manager_models import (
     AsyncItem,
     BlockedItem,
     attach_to_member,
-    cancelled_after_a_turn,
     detach_from_member,
     discard_handed_out,
     handed_out_future,
     is_open,
     refusal_of,
     remove_pending_coroutine,
+    state_after_a_turn,
     store_pending_coroutine,
 )
 from tests.support.object_models import Plain
@@ -219,7 +220,7 @@ async def test_a_future_returned_by_a_sync_manager_method_is_refused(
 
 
 @pytest.mark.parametrize("name", ["future", "task"])
-async def test_a_future_returned_by_a_sync_manager_method_is_cancelled(
+async def test_a_future_returned_by_a_sync_manager_method_is_left_pending(
     handed_out, no_sql, no_thread_hop, no_sync_to_async, name
 ):
     # given
@@ -227,4 +228,4 @@ async def test_a_future_returned_by_a_sync_manager_method_is_cancelled(
     # when
     refusal_of(lambda: call_named(bound, name), name)
     # then
-    assert await cancelled_after_a_turn(handed_out_future()) is True
+    assert await state_after_a_turn(handed_out_future()) == "pending"

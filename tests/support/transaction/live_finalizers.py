@@ -1132,14 +1132,15 @@ class UnmatchedExit:
 
 
 async def shared_block_left_unmatched_around_a_broken_async_for(
-    table: str, how: str
+    table: str, how: str, generator_entry: str = "direct"
 ) -> UnmatchedExit:
     """A shared instance ``S`` (entered once before) entered through ``how`` - ``"exit_stack"``
     or ``"helper"`` (``S.__aenter__()`` / ``S.__aexit__()`` run by helper coroutines) - so no exit
     frame matches its record; inside, ``insert "a"`` and ``async for ... break`` over a generator
     that enters ``S`` and writes ``"g"``. The outer exit must not take the generator's record
     (ADR-0011 Decision 5): it leaves out of nesting order, rolls back and raises. The generator is
-    closed afterwards in the same task."""
+    closed afterwards in the same task. ``generator_entry``: the generator enters ``S`` with
+    ``async with`` (``"direct"``) or through an ``AsyncExitStack`` (``"exit_stack"``)."""
     from asyncopation import async_atomic
 
     baseline = await baseline_snapshot()
@@ -1154,7 +1155,14 @@ async def shared_block_left_unmatched_around_a_broken_async_for(
             yield 1
             yield 2
 
-    rows = held()
+    async def held_through_a_stack() -> AsyncGenerator[int]:
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(shared)
+            await insert("g", table)
+            yield 1
+            yield 2
+
+    rows = held() if generator_entry == "direct" else held_through_a_stack()
 
     async def begin() -> None:
         await shared.__aenter__()

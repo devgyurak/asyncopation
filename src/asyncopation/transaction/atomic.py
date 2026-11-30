@@ -27,7 +27,7 @@ import weakref
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from types import CodeType, TracebackType
+from types import CodeType, FrameType, TracebackType
 from typing import Any, cast, overload
 
 from django.db import DEFAULT_DB_ALIAS
@@ -156,30 +156,74 @@ class _Record:
     caller: tuple[int, CodeType]
     """The frame that entered the block (the ``async with``), as identity and code: its exit is
     matched to this record, not to the task's last one (Decision 5)."""
+    holder: tuple[int, CodeType] | None
+    """The innermost async generator among the frames that entered the block (directly, or
+    through ``AsyncExitStack`` or a helper it awaited), or ``None``: while that generator is
+    suspended, no other exit may leave this record (Decision 5)."""
 
 
-def _entered_by(stack: list[_Record], caller: tuple[int, CodeType]) -> int | None:
-    """The index of the last record ``caller`` entered, looking down from the top past records
-    entered by async generators only - or anywhere when ``caller`` is an async generator itself
-    (it is being closed, possibly inside a later block of the task); ``None`` when there is none."""
+Frames = frozenset[tuple[int, CodeType]]
+
+
+def _suspended(record: _Record, running: Frames) -> bool:
+    """The record was entered inside an async generator that is not running now."""
+    return record.holder is not None and record.holder not in running
+
+
+def _entered_by(stack: list[_Record], caller: tuple[int, CodeType], running: Frames) -> int | None:
+    """The index of the last record ``caller`` entered, looking down from the top past records of
+    suspended async generators only - or anywhere when ``caller`` is an async generator itself (it
+    is being closed, possibly inside a later block of the task); ``None`` when there is none."""
     anywhere = bool(caller[1].co_flags & inspect.CO_ASYNC_GENERATOR)
     for index in range(len(stack) - 1, -1, -1):
         if stack[index].caller == caller:
             return index
-        if not anywhere and not stack[index].caller[1].co_flags & inspect.CO_ASYNC_GENERATOR:
+        if not anywhere and not _suspended(stack[index], running):
             return None
     return None
 
 
-def _last_not_entered_by_a_generator(stack: list[_Record]) -> int:
+def _last_not_suspended(stack: list[_Record], running: Frames) -> int:
     """The fallback of an exit no record matches (``AsyncExitStack``, a helper calling
-    ``__aexit__``): the task's last record that no async generator entered - a generator's record
-    above it belongs to a generator suspended inside this block, so the exit leaves out of nesting
-    order (Decision 6) instead of leaving the generator's block - else the last record."""
+    ``__aexit__``): the task's last record not entered inside a suspended async generator - such
+    a record above it belongs to a generator suspended inside this block, so the exit leaves out of
+    nesting order (Decision 6) instead of leaving the generator's block - else the last record."""
     for index in range(len(stack) - 1, -1, -1):
-        if not stack[index].caller[1].co_flags & inspect.CO_ASYNC_GENERATOR:
+        if not _suspended(stack[index], running):
             return index
     return len(stack) - 1
+
+
+def _task_root() -> FrameType | None:
+    task = asyncio.current_task()
+    return getattr(task.get_coro(), "cr_frame", None) if task is not None else None
+
+
+def _running_frames() -> Frames:
+    """The identity and code of every frame of the current task's stack (up to its coroutine)."""
+    root = _task_root()
+    found: set[tuple[int, CodeType]] = set()
+    frame: FrameType | None = sys._getframe(1)
+    while frame is not None:
+        found.add((id(frame), frame.f_code))
+        if frame is root:
+            break
+        frame = frame.f_back
+    return frozenset(found)
+
+
+def _entering_generator() -> tuple[int, CodeType] | None:
+    """The innermost async generator among the frames that called ``__aenter__`` (up to the
+    task's coroutine), as identity and code."""
+    root = _task_root()
+    frame: FrameType | None = sys._getframe(2)
+    while frame is not None:
+        if frame.f_code.co_flags & inspect.CO_ASYNC_GENERATOR:
+            return id(frame), frame.f_code
+        if frame is root:
+            return None
+        frame = frame.f_back
+    return None
 
 
 def _caller_key() -> tuple[int, CodeType]:
@@ -238,15 +282,23 @@ class AsyncAtomic:
 
     def _pop(self, caller: tuple[int, CodeType]) -> _Record | None:
         """The record this exit leaves (Decision 5). In the current task: the record the exiting
-        frame entered, found from the last one down past records that async generators entered
-        (a generator iterated by this task holds the same instance inside it: that exit leaves out
-        of nesting order, Decision 6); else - when no other task's record was entered by that
-        frame either - the task's last record that no async generator entered. Otherwise the
-        foreign path: an async generator finalized elsewhere may leave the only record of an
-        instance entered once; a shared instance refuses with ``RuntimeError``. ``None`` when there is no record at all."""
+        frame entered, found from the last one down past records entered inside suspended async
+        generators (a generator iterated by this task holds the same instance inside it: that exit
+        leaves out of nesting order, Decision 6); else - when no other task's record was entered by
+        that frame either - the task's last record not entered inside a suspended async generator
+        (else its last record). Otherwise the foreign path: an async generator finalized elsewhere may leave the
+        only record of an instance entered once; a shared instance refuses with ``RuntimeError``.
+        ``None`` when there is no record at all."""
         current = asyncio.current_task()
         stack = self._records.get(current) if current is not None else None
-        index = _entered_by(stack, caller) if stack else None
+        index: int | None = None
+        running: Frames = frozenset()
+        if stack:
+            if stack[-1].caller == caller:  # the common case: no frame walk
+                index = len(stack) - 1
+            else:
+                running = _running_frames()
+                index = _entered_by(stack, caller, running)
         # An async generator's exit never falls back to this task's last record: it is a generator
         # being closed here, whose own record (if any) belongs to another task.
         generator = bool(caller[1].co_flags & inspect.CO_ASYNC_GENERATOR)
@@ -255,7 +307,7 @@ class AsyncAtomic:
         ):
             owner = current
             if index is None:
-                index = _last_not_entered_by_a_generator(stack)
+                index = _last_not_suspended(stack, running)
         else:
             # The error the foreign path may raise keeps this frame alive through its traceback:
             # it must not hold this task's records (and pins) either.
@@ -337,7 +389,11 @@ class AsyncAtomic:
             if not await manager.__aexit__(type(error), error, error.__traceback__):
                 raise
             return  # pragma: no cover - pin() never suppresses an exception
-        self._push(_Record(manager, executor, state, block, outermost, _caller_key()))
+        self._push(
+            _Record(
+                manager, executor, state, block, outermost, _caller_key(), _entering_generator()
+            )
+        )
 
     async def __aexit__(
         self,
@@ -389,7 +445,8 @@ class AsyncAtomic:
             return
         assert result is not None  # the exit core returned
         if result.marked_exit:
-            # D3: raised once the pin has exited (ADR-0011 Decision 7), from the error that marked it.
+            # D3: raised once the pin has exited (ADR-0011 Decision 7), from the error that marked
+            # it.
             raise TransactionManagementError(MARKED_EXIT_MESSAGE) from result.cause
         if record.outermost and state.committed:
             await _run_hooks(state.take_hooks())
@@ -491,7 +548,8 @@ async def on_commit(
     lifecycle.require_alias(alias)
     executor = current_executor(alias)
     if isinstance(executor, PinnedExecutor):
-        executor.check_owner()  # a child task, or a block that has exited (ADR-0001 Decisions 3 and 5)
+        # A child task, or a block that has exited (ADR-0001 Decisions 3 and 5).
+        executor.check_owner()
         state = executor.transaction
         if state is not None:
             cast(AtomicState, state).add_hook(func, robust)

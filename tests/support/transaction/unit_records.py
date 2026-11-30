@@ -69,6 +69,14 @@ async def _rows(block: Any) -> AsyncGenerator[int]:
         yield 2
 
 
+async def _rows_through_an_exit_stack(block: Any) -> AsyncGenerator[int]:
+    """Like ``_rows``, the block entered indirectly: ``AsyncExitStack.enter_async_context``."""
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(block)
+        yield 1
+        yield 2
+
+
 # -- a shared instance finalized in another task (B1) -----------------------------------------
 @dataclass(frozen=True)
 class SharedFinalized:
@@ -665,17 +673,18 @@ class UnmatchedExit:
 
 
 async def shared_block_left_unmatched_around_a_broken_async_for(
-    env: ExecEnv, how: str
+    env: ExecEnv, how: str, generator_entry: str = "direct"
 ) -> UnmatchedExit:
     """A shared instance ``S`` (entered once before) is entered through ``how`` -
     ``"exit_stack"`` (``AsyncExitStack.enter_async_context``) or ``"helper"`` (a coroutine running
     ``S.__aenter__()``, left by another one running ``S.__aexit__``) - so no exit frame matches its
     record; inside, a write and ``async for ... break`` over a generator that enters ``S`` too.
-    Then the generator is closed in the same task."""
+    Then the generator is closed in the same task. ``generator_entry``: the generator enters ``S``
+    with ``async with`` (``"direct"``) or through an ``AsyncExitStack`` (``"exit_stack"``)."""
     shared = async_atomic()
     async with shared:
         pass
-    rows = _rows(shared)
+    rows = _rows(shared) if generator_entry == "direct" else _rows_through_an_exit_stack(shared)
 
     async def begin() -> None:
         await shared.__aenter__()
@@ -704,6 +713,24 @@ async def shared_block_left_unmatched_around_a_broken_async_for(
     return UnmatchedExit(error, before, close_error, logged(env), registry.in_flight(ALIAS))
 
 
+async def generator_with_an_exit_stack_consumed_inside_a_shared_block(
+    env: ExecEnv,
+) -> tuple[BaseException | None, list[tuple[str, str | None]], int]:
+    """``async with S:`` around ``async for`` over a generator that enters ``S`` through an
+    ``AsyncExitStack`` and is consumed to the end (its exit runs while it is running): a plain
+    nested block - savepoint released, the outer block commits."""
+    shared = async_atomic()
+
+    async def run() -> None:
+        async with shared:
+            await current_executor(ALIAS).execute("INSERT outer", None)
+            async for _row in _rows_through_an_exit_stack(shared):
+                await current_executor(ALIAS).execute("INSERT row", None)
+
+    error = await raised_by(run())
+    return error, logged(env), registry.in_flight(ALIAS)
+
+
 def records_of(block: AsyncAtomic) -> int:
     """How many open records ``block`` holds, over all tasks."""
     return sum(len(records) for records in block._records.values())
@@ -725,6 +752,7 @@ __all__ = [
     "exit_beside_a_done_tasks_record_of_the_same_frame",
     "exit_without_a_record",
     "generator_finalized_after_its_task_was_collected",
+    "generator_with_an_exit_stack_consumed_inside_a_shared_block",
     "in_flight_is",
     "nested_block_exited_before_its_inner_one",
     "notes_of",

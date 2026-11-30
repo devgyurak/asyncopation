@@ -567,10 +567,15 @@ async def test_an_inner_block_entered_by_a_helper_returns_the_pool_to_its_baseli
 
 
 # --------------------------------------------------------------------------- unmatched exit
+@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
-async def test_a_block_left_without_a_frame_match_around_a_broken_async_for_rolls_back(table, how):
+async def test_a_block_left_without_a_frame_match_around_a_broken_async_for_rolls_back(
+    table, how, generator_entry
+):
     # when: no exit frame matches the outer record; the task's last record is the generator's
-    outcome = await shared_block_left_unmatched_around_a_broken_async_for(table, how)
+    outcome = await shared_block_left_unmatched_around_a_broken_async_for(
+        table, how, generator_entry
+    )
     # then: the outer block is left out of nesting order instead of releasing the savepoint
     assert type(outcome.error) is RuntimeError
     assert str(outcome.error) == MISORDERED_EXIT_MESSAGE
@@ -578,20 +583,28 @@ async def test_a_block_left_without_a_frame_match_around_a_broken_async_for_roll
     assert outcome.rows == []
 
 
+@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
-async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing(table, how):
+async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing(
+    table, how, generator_entry
+):
     # when
-    outcome = await shared_block_left_unmatched_around_a_broken_async_for(table, how)
+    outcome = await shared_block_left_unmatched_around_a_broken_async_for(
+        table, how, generator_entry
+    )
     # then
     assert outcome.close_error is None
     assert outcome.controls_after_close == outcome.controls
 
 
+@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
 async def test_an_unmatched_exit_around_a_broken_async_for_returns_the_pool_to_its_baseline(
-    table, how
+    table, how, generator_entry
 ):
     # when
-    outcome = await shared_block_left_unmatched_around_a_broken_async_for(table, how)
+    outcome = await shared_block_left_unmatched_around_a_broken_async_for(
+        table, how, generator_entry
+    )
     # then
     assert outcome.pool_after == outcome.pool_before

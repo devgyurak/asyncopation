@@ -15,6 +15,7 @@ from tests.support.transaction.unit_atomic import (
     shared_instance_nested_in_one_task,
 )
 from tests.support.transaction.unit_records import (
+    generator_with_an_exit_stack_consumed_inside_a_shared_block,
     shared_block_left_unmatched_around_a_broken_async_for,
     shared_instance_entered_by_a_helper_left_directly,
     shared_instance_entered_through_an_exit_stack,
@@ -132,10 +133,15 @@ async def test_an_inner_block_entered_by_a_helper_and_left_directly_exits_in_rev
     assert in_flight == 0
 
 
+@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
-async def test_a_block_left_without_a_frame_match_skips_a_suspended_generators_record(execenv, how):
+async def test_a_block_left_without_a_frame_match_skips_a_suspended_generators_record(
+    execenv, how, generator_entry
+):
     # when: the exit matches no record, and the task's last record is the generator's
-    left = await shared_block_left_unmatched_around_a_broken_async_for(execenv, how)
+    left = await shared_block_left_unmatched_around_a_broken_async_for(
+        execenv, how, generator_entry
+    )
     # then: the outer block is left out of nesting order - rolled back, RuntimeError
     assert type(left.error) is RuntimeError
     assert str(left.error) == MISORDERED_EXIT_MESSAGE
@@ -149,13 +155,37 @@ async def test_a_block_left_without_a_frame_match_skips_a_suspended_generators_r
     ]
 
 
+@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
 async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing_and_the_pin_returns(
-    execenv, how
+    execenv, how, generator_entry
 ):
     # when
-    left = await shared_block_left_unmatched_around_a_broken_async_for(execenv, how)
+    left = await shared_block_left_unmatched_around_a_broken_async_for(
+        execenv, how, generator_entry
+    )
     # then
     assert left.close_error is None
     assert left.logged_after_close == left.logged
     assert left.in_flight == 0
+
+
+async def test_a_generator_entering_through_an_exit_stack_consumed_inside_the_block_commits(
+    execenv,
+):
+    # when: the generator's own exit (from AsyncExitStack.__aexit__) runs while it is running
+    error, logged, in_flight = await generator_with_an_exit_stack_consumed_inside_a_shared_block(
+        execenv
+    )
+    # then: a plain nested block
+    assert error is None
+    assert logged == [
+        ("begin", None),
+        ("execute", "INSERT outer"),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT row"),
+        ("execute", "INSERT row"),
+        ("release_savepoint", "s_x1"),
+        ("commit", None),
+    ]
+    assert in_flight == 0

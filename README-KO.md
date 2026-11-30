@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=31241db54f0c -->
+<!-- i18n: source=README.md source-sha256=34948769cede -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -314,6 +314,7 @@ uv sync                     # dev + e2e 의존성 그룹 설치
 make db-up                  # docker compose로 PostgreSQL, MySQL, MariaDB 실행 (tmpfs)
 make check                  # ruff + ty + import-linter + guards + 에이전트 설정 동기화 + 단위 테스트
 make test-int               # 통합 테스트 (ASYNCOPATION_DB=postgresql|mysql|mariadb)
+make proxy-up && make test-proxy  # PgBouncer session/transaction 모드: 측정 + 스위트 일부
 make test-e2e               # 하네스 사이트를 uvicorn으로 띄워 테스트
 make bench-micro            # 프로세스 내 마이크로 벤치마크
 make bench                  # k6 부하 테스트: WSGI vs ASGI 코어 vs Asyncopation
@@ -334,6 +335,7 @@ ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k
 - [docs/design/plan-KO.md](docs/design/plan-KO.md) - 배경, 설계, 로드맵
 - [docs/architecture.md](docs/architecture.md) - 레이어와 불변 조건
 - [docs/adr/](docs/adr/) - 아키텍처 결정 기록
+- [docs/proxy-measurements.md](docs/proxy-measurements.md) - 커넥션 프록시 뒤에서 측정한 동작 (PgBouncer, 이슈 #89)
 - [docs/workflow-KO.md](docs/workflow-KO.md) - 에이전트 개발 워크플로
 - 원본 언어는 영어이고, 번역 문서는 `-<LANG>` 접미사를 쓴다(`README-KO.md`).
   [docs/i18n.toml](docs/i18n.toml) 참고.

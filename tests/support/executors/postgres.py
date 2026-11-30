@@ -83,6 +83,33 @@ async def close_and_count_sessions(app_name: str) -> tuple[BaseException | None,
     return error, await server_connections_after_settling(app_name)
 
 
+@dataclass(frozen=True)
+class ProxyClients:
+    """PgBouncer's client connections tagged with a test's `application_name`."""
+
+    close_error: BaseException | None
+    before_close: int
+    after_close: int
+
+
+async def close_and_count_proxy_clients(app_name: str) -> ProxyClients:
+    """PgBouncer's client connections of `app_name` before `close()` and left after it (issue
+    #89: behind a transaction pooler the server sessions are the proxy's, the clients are ours).
+    The count before shows the tag reached PgBouncer, so 0 after is not vacuous."""
+    from asyncopation.connection import close
+    from tests.support.proxy import clients_named
+
+    before = await clients_named(app_name)
+    error = await raised_by(close(timeout=3.0))
+    return ProxyClients(error, before, await proxy_clients_after_settling(app_name))
+
+
+async def proxy_clients_after_settling(app_name: str) -> int:
+    from tests.support.proxy import clients_named_after_settling
+
+    return await clients_named_after_settling(app_name)
+
+
 # --------------------------------------------------------------------------- concurrency
 @dataclass(frozen=True)
 class Gathered:

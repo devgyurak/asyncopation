@@ -295,6 +295,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] First differential test passing (`tests/integration/test_harness_selfcheck.py::test_asyncopation_list_matches_sync`) on PostgreSQL, with `aget` / `afirst` / `acount` / `aexists` / `async for`, the `aobjects` descriptor and the sans-I/O runner with the `get_aggregation` / `has_results` cores (#6, PR #67; MySQL/MariaDB with the MySQL wrapper, #6, PR #68 / #7)
 - [x] Manager-level `aobjects` (ADR-0009): manager-only methods proxied and re-wrapped, async manager methods on an `AsyncObjects` subclass, coroutines a manager defines refused (#72)
 - [ ] Reproduce the same flow on asyncmy; acceptance (#7): the server-info probe builds `MySQLServerInfo(*row)` from the exact `SELECT` whose column order matches Django's `row[n]` contract (ADR-0008 Decision 5; the source drift test pins the field order)
+- [ ] Connection proxies and poolers validated, supported modes decided (#89, three stacked PRs): PgBouncer session and transaction mode measured - compose services (profile `proxy`, version-pinned `docker/pgbouncer/`), `ASYNCOPATION_DB_PROXY`, `make proxy-up` / `make test-proxy`, measurements in `tests/integration/proxy/` recorded in [`docs/proxy-measurements.md`](../proxy-measurements.md), process-unique stream cursor names (PR 1); ProxySQL for MySQL/MariaDB and the `async_atomic` cases (PR 2, after #70); the supported-proxy ADR, README compatibility matrix and CI job (PR 3)
 
 ### Phase 2 checklist (select_related and values)
 

@@ -3,6 +3,7 @@
 import pytest
 
 from asyncopation.drivers.base import PoolStats
+from tests.support.backends import CLIENT_OWNS_BACKEND, NEEDS_SERVER_SIDE_CURSORS
 from tests.support.drivers import (
     POSTGRES_ONLY,
     cancel_after_own_backend_killed,
@@ -55,7 +56,13 @@ async def test_cancelled_open_stream_propagates_cancellation(driver, transaction
     assert outcome.cancelled is True
 
 
-@TRANSACTIONAL
+@pytest.mark.parametrize(
+    "transactional",
+    [
+        pytest.param(False, id="autocommit-withhold", marks=CLIENT_OWNS_BACKEND),
+        pytest.param(True, id="transaction"),
+    ],
+)
 async def test_cancelled_open_stream_discards_the_connection(driver, transactional):
     # when
     outcome = await cancel_open_stream(driver, transactional=transactional)
@@ -79,6 +86,7 @@ async def test_pool_settles_after_cancelled_stream(single_driver, transactional)
     assert outcome.after == PoolStats(in_use=0, idle=1, waiting=0)
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_cancel_during_stream_fetch_discards_the_connection(driver):
     # when
     outcome = await cancel_stream_fetch(driver)
@@ -87,6 +95,7 @@ async def test_cancel_during_stream_fetch_discards_the_connection(driver):
     assert outcome.old_backend_ended is True
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_cancel_during_stream_fetch_leaves_no_cursor_for_the_next_borrower(driver):
     # when
     outcome = await cancel_stream_fetch(driver)
@@ -94,35 +103,63 @@ async def test_cancel_during_stream_fetch_leaves_no_cursor_for_the_next_borrower
     assert outcome.fresh_cursors == []
 
 
-async def test_cancel_during_commit_discards_the_connection_and_loses_the_row(driver, scratch):
+async def test_cancel_during_commit_propagates_and_loses_the_row(driver, scratch):
     # given
     await install_slow_commit(scratch)
     # when
     outcome = await cancel_commit(driver, scratch)
     # then
     assert outcome.cancelled is True
-    assert outcome.old_backend_ended is True
     assert outcome.rows_left == 0
 
 
-async def test_cancel_during_commit_replaces_the_connection(single_driver, scratch):
+@CLIENT_OWNS_BACKEND
+async def test_cancel_during_commit_discards_the_connection(driver, scratch):
+    # given
+    await install_slow_commit(scratch)
+    # when
+    outcome = await cancel_commit(driver, scratch)
+    # then
+    assert outcome.old_backend_ended is True
+
+
+async def test_cancel_during_commit_leaves_the_pool_settled(single_driver, scratch):
     # given
     await install_slow_commit(scratch)
     # when
     outcome = await cancel_commit(single_driver, scratch)
     # then
     assert outcome.after == PoolStats(in_use=0, idle=1, waiting=0)
+
+
+@CLIENT_OWNS_BACKEND
+async def test_cancel_during_commit_replaces_the_connection(single_driver, scratch):
+    # given
+    await install_slow_commit(scratch)
+    # when
+    outcome = await cancel_commit(single_driver, scratch)
+    # then
     assert outcome.fresh_pid != outcome.old_pid
 
 
-async def test_cancel_during_cursor_close_discards_the_backend(driver):
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_cancel_during_cursor_close_propagates_cancellation(driver):
     # when
     outcome = await cancel_stream_close(driver)
     # then
     assert outcome.cancelled is True
+
+
+@CLIENT_OWNS_BACKEND
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_cancel_during_cursor_close_discards_the_backend(driver):
+    # when
+    outcome = await cancel_stream_close(driver)
+    # then
     assert outcome.old_backend_ended is True
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_cancel_during_cursor_close_leaves_no_held_cursor_for_the_next_borrower(driver):
     # when
     outcome = await cancel_stream_close(driver)

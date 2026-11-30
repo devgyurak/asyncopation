@@ -108,4 +108,6 @@ resources) and commit with `perf: update <backend> baseline` explaining why.
 
 ## Hygiene
 Close other heavy apps; run each config at least twice and discard the warm-up run; never
-compare numbers from different machines or backends.
+compare numbers from different machines or backends. Benchmarks connect to the database
+directly: `bench.micro` and `bench.run` exit when `ASYNCOPATION_DB_PROXY` is set (issue #89; the
+connection counters read the database port).

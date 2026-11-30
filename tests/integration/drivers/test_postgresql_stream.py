@@ -4,6 +4,7 @@ import psycopg
 import pytest
 from django.db import DataError, InterfaceError, OperationalError, ProgrammingError
 
+from tests.support.backends import NEEDS_SERVER_SIDE_CURSORS
 from tests.support.drivers import (
     POSTGRES_ONLY,
     flatten,
@@ -80,6 +81,7 @@ async def test_stream_binds_parameters(driver):
     assert flatten(chunks) == [(1,), (2,), (3,), (4,), (5,)]
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_declares_non_scrollable_cursor(driver):
     # given
     async with driver.connection() as conn:
@@ -89,6 +91,7 @@ async def test_stream_declares_non_scrollable_cursor(driver):
     assert scrollable_flags(seen.cursors_open) == [False]
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_in_autocommit_declares_holdable_cursor(driver):
     # given
     async with driver.connection() as conn:
@@ -98,6 +101,7 @@ async def test_stream_in_autocommit_declares_holdable_cursor(driver):
     assert holdable_flags(seen.cursors_open) == [True]
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_inside_transaction_declares_non_holdable_cursor(driver):
     # given
     async with driver.connection() as conn:
@@ -107,6 +111,7 @@ async def test_stream_inside_transaction_declares_non_holdable_cursor(driver):
     assert holdable_flags(seen.cursors_open) == [False]
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_exit_closes_cursor_after_partial_read(driver):
     # given
     async with driver.connection() as conn:
@@ -146,6 +151,7 @@ async def test_stream_leaves_connection_reusable(driver):
     assert rows == [(1,)]
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_binding_mode_selects_cursor_statement_text(driver, binding):
     # given
     sql = "SELECT g FROM generate_series(1, %s) g"
@@ -305,6 +311,7 @@ async def test_stream_error_after_a_raw_begin_leaves_no_held_cursor(single_drive
     assert outcome.resource_warnings == 0
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_exit_after_the_savepoint_was_rolled_back_raises_a_django_error(
     single_driver,
 ):
@@ -315,6 +322,7 @@ async def test_stream_exit_after_the_savepoint_was_rolled_back_raises_a_django_e
     assert isinstance(outcome.error.__cause__, psycopg.errors.InvalidCursorName)
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_failing_close_inside_a_transaction_raises_a_django_error(single_driver):
     # when
     outcome = await stream_with_close_all_in_body(single_driver, transactional=True)
@@ -339,6 +347,7 @@ async def test_rollback_after_a_failing_close_and_a_savepoint_rollback_succeeds(
     assert outcome.resource_warnings == 0
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_failing_close_in_transaction_leaves_it_recoverable_by_rollback_to_savepoint(
     single_driver,
 ):
@@ -412,6 +421,7 @@ async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_leaves_n
     assert outcome.cursors_after == []
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_raises_a_django_error(
     single_driver,
 ):

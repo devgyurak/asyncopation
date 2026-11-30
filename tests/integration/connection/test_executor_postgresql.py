@@ -8,6 +8,12 @@ from django.db.transaction import TransactionManagementError
 from asyncopation import ConcurrentQueryError
 from asyncopation.drivers.base import PoolStats
 from harness.settings import VENDOR
+from tests.support.backends import (
+    BACKEND_TERMINATION_DIRECT_ONLY,
+    CLIENT_BOUND_TO_BACKEND,
+    CLIENT_OWNS_BACKEND,
+    PGBOUNCER_TRANSACTION_ONLY,
+)
 from tests.support.executors.postgres import (
     break_out_of_a_pinned_stream,
     cancel_a_pin_waiting_for_a_connection,
@@ -15,6 +21,7 @@ from tests.support.executors.postgres import (
     cancel_racing_the_release,
     cancel_while_waiting_for_a_connection,
     child_queries_inside_transaction,
+    close_and_count_proxy_clients,
     close_and_count_sessions,
     close_while_a_transaction_is_pinned,
     create_task_child_after_exit,
@@ -24,6 +31,7 @@ from tests.support.executors.postgres import (
     leave_pin_with_open_stream,
     observe_gathered_queries_on_the_server,
     pinned_backends,
+    proxy_clients_after_settling,
     savepoint_from_taskgroup_child,
     terminate_pinned_backend,
 )
@@ -72,6 +80,7 @@ async def test_gathered_queries_cancelled_while_overlapping_leak_nothing(spy, ap
     assert (outcome.in_flight, outcome.pool.in_use, outcome.pool.waiting) == (0, 0, 0)
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_gathered_queries_leave_nothing_on_the_server_after_close(spy, app_name):
     # given
     await gather_sleeping_queries(3, 0.2)
@@ -79,6 +88,17 @@ async def test_gathered_queries_leave_nothing_on_the_server_after_close(spy, app
     error, sessions = await close_and_count_sessions(app_name)
     # then
     assert (error, sessions) == (None, 0)
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+async def test_transaction_mode_gathered_queries_leave_no_proxy_client_after_close(spy, app_name):
+    # given
+    await gather_sleeping_queries(3, 0.2)
+    # when
+    outcome = await close_and_count_proxy_clients(app_name)
+    # then: behind a transaction pooler the client connections are ours, the servers the proxy's
+    assert outcome.close_error is None
+    assert (outcome.before_close >= 1, outcome.after_close) == (True, 0)
 
 
 # --------------------------------------------------------------------------- pinned
@@ -113,6 +133,7 @@ async def test_cancelling_an_autocommit_pin_does_not_break_it(spy, app_name):
     assert outcome.broken is False
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_cancelling_the_owner_leaves_no_session_behind_after_close(spy, app_name):
     # given
     await cancel_pin_mid_statement(app_name)
@@ -120,6 +141,19 @@ async def test_cancelling_the_owner_leaves_no_session_behind_after_close(spy, ap
     error, sessions = await close_and_count_sessions(app_name)
     # then
     assert (error, sessions) == (None, 0)
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+async def test_transaction_mode_cancelling_the_owner_leaves_no_proxy_client_after_close(
+    spy, app_name
+):
+    # given
+    await cancel_pin_mid_statement(app_name)
+    # when
+    outcome = await close_and_count_proxy_clients(app_name)
+    # then
+    assert outcome.close_error is None
+    assert (outcome.before_close >= 1, outcome.after_close) == (True, 0)
 
 
 # --------------------------------------------------------------------------- owner rule
@@ -162,6 +196,7 @@ async def test_a_create_task_child_querying_after_the_block_exited_raises(spy):
     assert isinstance(error, ConcurrentQueryError)
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_a_refused_use_after_the_block_takes_no_connection_from_the_pool(spy, app_name):
     # given
     await create_task_child_after_exit()
@@ -169,6 +204,17 @@ async def test_a_refused_use_after_the_block_takes_no_connection_from_the_pool(s
     error, sessions = await close_and_count_sessions(app_name)
     # then
     assert (error, sessions) == (None, 0)
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+async def test_transaction_mode_a_refused_use_after_the_block_leaves_no_proxy_client(spy, app_name):
+    # given
+    await create_task_child_after_exit()
+    # when
+    outcome = await close_and_count_proxy_clients(app_name)
+    # then
+    assert outcome.close_error is None
+    assert (outcome.before_close >= 1, outcome.after_close) == (True, 0)
 
 
 # --------------------------------------------------------------------------- broken transaction
@@ -242,6 +288,7 @@ async def test_the_pool_settles_after_a_cancelled_stream_read(spy):
     assert (outcome.pool.in_use, outcome.pool.waiting, outcome.in_flight) == (0, 0, 0)
 
 
+@BACKEND_TERMINATION_DIRECT_ONLY
 async def test_a_terminated_backend_surfaces_as_a_django_operational_error(spy):
     # when
     outcome = await terminate_pinned_backend()
@@ -250,6 +297,7 @@ async def test_a_terminated_backend_surfaces_as_a_django_operational_error(spy):
     assert isinstance(outcome.next_error, OperationalError)
 
 
+@BACKEND_TERMINATION_DIRECT_ONLY
 async def test_a_terminated_backend_marks_the_pin_broken(spy):
     # when
     outcome = await terminate_pinned_backend()
@@ -286,20 +334,40 @@ async def test_a_statement_on_a_pin_close_gave_up_on_raises_concurrent_query_err
     assert "drivers were closed by close()" in str(outcome.statement_error)
 
 
-async def test_leaving_a_pin_after_close_gave_up_raises_nothing_and_ends_the_backend(spy, app_name):
+async def test_leaving_a_pin_after_close_gave_up_raises_nothing(spy, app_name):
     # when
     outcome = await close_while_a_transaction_is_pinned(0.3, app_name)
     # then
     assert outcome.exit_error is None
-    assert outcome.backend_ended is True
     assert outcome.in_flight == 0
 
 
+@CLIENT_OWNS_BACKEND
+async def test_leaving_a_pin_after_close_gave_up_ends_the_backend(spy, app_name):
+    # when
+    outcome = await close_while_a_transaction_is_pinned(0.3, app_name)
+    # then
+    assert outcome.backend_ended is True
+
+
+@CLIENT_BOUND_TO_BACKEND
 async def test_no_session_is_left_after_leaving_a_pin_close_gave_up_on(spy, app_name):
     # when
     outcome = await close_while_a_transaction_is_pinned(0.3, app_name)
     # then
     assert outcome.sessions == 0
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+async def test_transaction_mode_no_proxy_client_is_left_after_leaving_a_pin_close_gave_up_on(
+    spy, app_name
+):
+    # given
+    await close_while_a_transaction_is_pinned(0.3, app_name)
+    # when
+    clients = await proxy_clients_after_settling(app_name)
+    # then
+    assert clients == 0
 
 
 # --------------------------------------------------------------------------- streams
@@ -335,6 +403,7 @@ async def test_leaving_the_pin_with_an_open_stream_closes_it_and_leaks_nothing(s
     assert pool.in_use == 0
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_a_stream_left_open_at_pin_exit_leaves_no_session_after_close(spy, app_name):
     # given
     await leave_pin_with_open_stream()
@@ -342,6 +411,19 @@ async def test_a_stream_left_open_at_pin_exit_leaves_no_session_after_close(spy,
     error, sessions = await close_and_count_sessions(app_name)
     # then
     assert (error, sessions) == (None, 0)
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+async def test_transaction_mode_a_stream_left_open_at_pin_exit_leaves_no_proxy_client(
+    spy, app_name
+):
+    # given
+    await leave_pin_with_open_stream()
+    # when
+    outcome = await close_and_count_proxy_clients(app_name)
+    # then
+    assert outcome.close_error is None
+    assert (outcome.before_close >= 1, outcome.after_close) == (True, 0)
 
 
 # --------------------------------------------------------------------------- pool waiters

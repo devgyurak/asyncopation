@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 
-from harness.settings import VENDOR
+from harness.settings import DATABASES, PROXY, VENDOR
 
 POSTGRESQL_ONLY = pytest.mark.skipif(
     VENDOR != "postgresql", reason="the asyncmy driver arrives with issue #7"
@@ -49,4 +49,43 @@ XFAIL_UNTIL_ASYNCMY = pytest.mark.xfail(
     raises=(AssertionError, ImproperlyConfigured),
     strict=True,
     reason="MySQL/MariaDB async execution arrives with issue #7 (asyncmy driver)",
+)
+
+
+# --------------------------------------------------------------------------- connection proxies
+# Issue #89: `make test-proxy` runs a subset of the suite with ASYNCOPATION_DB_PROXY set
+# (PgBouncer in session or transaction mode) plus the measurements in tests/integration/proxy/.
+# The exclusions below name what a proxy changes; docs/proxy-measurements.md lists the tests.
+PROXY_ONLY = pytest.mark.skipif(
+    PROXY is None, reason="measures a connection proxy: set ASYNCOPATION_DB_PROXY (make test-proxy)"
+)
+PGBOUNCER_SESSION_ONLY = pytest.mark.skipif(
+    PROXY != "pgbouncer-session", reason="measured behaviour of PgBouncer session pooling"
+)
+PGBOUNCER_TRANSACTION_ONLY = pytest.mark.skipif(
+    PROXY != "pgbouncer-transaction", reason="measured behaviour of PgBouncer transaction pooling"
+)
+NEEDS_SERVER_SIDE_CURSORS = pytest.mark.skipif(
+    bool(DATABASES["default"].get("DISABLE_SERVER_SIDE_CURSORS")),
+    reason="the alias sets DISABLE_SERVER_SIDE_CURSORS (the pgbouncer-transaction harness): "
+    "streams use client cursors, there is no server cursor or FETCH to observe",
+)
+CLIENT_OWNS_BACKEND = pytest.mark.skipif(
+    PROXY is not None,
+    reason="behind a pooler, discarding a client connection does not end its server backend "
+    "unless that backend is left inside a failed transaction: PgBouncer resets it and hands it to "
+    "the next client (a cancelled COMMIT ended its transaction; after begin() alone psycopg has "
+    "not sent BEGIN yet)",
+)
+CLIENT_BOUND_TO_BACKEND = pytest.mark.skipif(
+    PROXY == "pgbouncer-transaction",
+    reason="transaction pooling: a client's statements outside a transaction may run on any "
+    "server backend, and server sessions keep the last client's application_name after it "
+    "closed, so backend pids and sessions counted per application_name do not describe a client",
+)
+BACKEND_TERMINATION_DIRECT_ONLY = pytest.mark.skipif(
+    PROXY is not None,
+    reason="terminating a client's backend behind PgBouncer: session mode reports the next "
+    "transaction as psycopg InternalError (not a disconnect), transaction mode does not reach "
+    "the client at all (tests/integration/proxy/test_pgbouncer_cancel.py)",
 )

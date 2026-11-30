@@ -341,6 +341,7 @@ uv sync                     # install dev + e2e dependency groups
 make db-up                  # PostgreSQL, MySQL, MariaDB via docker compose (tmpfs)
 make check                  # ruff + ty + import-linter + guards + agent config sync + unit tests
 make test-int               # integration tests (ASYNCOPATION_DB=postgresql|mysql|mariadb)
+make proxy-up && make test-proxy  # PgBouncer session/transaction mode: measurements + suite subset
 make test-e2e               # boots uvicorn on the harness site
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation
@@ -361,6 +362,7 @@ The repository is set up for Claude Code, Codex and Pi as first-class citizens. 
 - [docs/design/plan.md](docs/design/plan.md) - background, design, roadmap
 - [docs/architecture.md](docs/architecture.md) - layers and invariants
 - [docs/adr/](docs/adr/) - architecture decision records
+- [docs/proxy-measurements.md](docs/proxy-measurements.md) - measured behaviour behind connection proxies (PgBouncer; issue #89)
 - [docs/workflow.md](docs/workflow.md) - the agentic development workflow
 - English is the source language; translated documents use a `-<LANG>` suffix (`README-KO.md`),
   see [docs/i18n.toml](docs/i18n.toml).

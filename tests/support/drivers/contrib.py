@@ -18,6 +18,7 @@ from psycopg import pq
 from tests.support.drivers.admin import (
     RUN_ID,
     admin_query,
+    direct_connection_params,
     open_driver,
     pg_settings,
     settled_stats,
@@ -386,16 +387,8 @@ SHADOW_SCHEMA = "hstore_shadow"
 
 
 async def _query_in(database: str, sql: str) -> None:
-    from django.db import connections
-
-    cfg = connections["default"].settings_dict
     async with await psycopg.AsyncConnection.connect(
-        dbname=database,
-        user=cfg["USER"],
-        password=cfg["PASSWORD"],
-        host=cfg["HOST"],
-        port=cfg["PORT"],
-        autocommit=True,
+        **direct_connection_params(database), autocommit=True
     ) as connection:
         await connection.execute(sql)  # ty: ignore[no-matching-overload]
 

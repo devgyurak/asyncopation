@@ -1,0 +1,831 @@
+"""Connection-proxy measurement scenarios (issue #89): PgBouncer in session and transaction mode.
+
+Every scenario only *observes* and returns an outcome; the tests in `tests/integration/proxy/`
+assert what was measured. Three kinds of client take part:
+
+- the driver under test, opened inside the scenario through the proxy (the harness alias
+  settings with `ASYNCOPATION_DB_PROXY`);
+- raw psycopg clients through the same proxy (`proxy_client`): an *observer* that looks at the
+  server connection another client just released, a *holder* that keeps one inside a transaction
+  so the next statement of another client must use a different one, and an *impostor* that leaves
+  a same-named prepared statement or cursor on another server connection;
+- the direct admin connection (`admin_query`), which observes PostgreSQL itself.
+
+PgBouncer hands released server connections out LIFO (`server_round_robin = 0`), so in transaction
+mode "the server connection a client just released" goes to the next client that asks. Scenarios
+read server pids inside the statement or transaction they measure and return them, so the tests
+pin that hand-off as well as its consequence. This needs a PgBouncer no other run uses at the same
+time: `hold_measurement_lock` serialises runs (every integration run behind a proxy takes it).
+State a scenario leaves on server connections (a role, a setting, a prepared statement, a held
+cursor) is removed in a `finally` by `scrub`, which runs `RECONNECT` for the test database on the
+admin console (closing every released server connection) and waits for them to go; in
+transaction mode nothing else resets them (`server_reset_query` runs in session mode only).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext, suppress
+from dataclasses import dataclass
+from typing import Any
+
+import psycopg
+from django.db import connections
+
+from tests.support.aio import wait_until
+from tests.support.drivers.admin import (
+    RUN_ID,
+    TzCase,
+    admin_query,
+    backend_ends,
+    build_driver,
+    direct_connection_params,
+    open_driver,
+    scratch_count,
+    terminate_backend,
+)
+from tests.support.drivers.probes import backend_pid, in_transaction
+from tests.support.executors.ops import raised_by
+
+ALIAS = "default"
+SLEEP_SECONDS = 30
+SINGLE = {"min_size": 1, "max_size": 1, "timeout": 10}  # one client connection per driver
+PROBE_SETTING = "asyncopation.probe"  # a custom (placeholder) setting PostgreSQL never reports
+CONFIGURED_MAX_PREPARED = 200  # docker/pgbouncer/<mode>.ini
+_LOCK_KEY = 89_000_001  # pg_advisory_lock key of a proxy measurement run
+
+
+def _marker() -> str:
+    return f"proxy_{uuid.uuid4().hex}"
+
+
+def _database() -> str:
+    return connections[ALIAS].settings_dict["NAME"]
+
+
+def outcome_name(error: BaseException | None) -> str:
+    """`"ok"` or the exception's class name (what the measurement tables record)."""
+    return "ok" if error is None else type(error).__name__
+
+
+def classify_rows(error: BaseException | None, rows: list[Any], expected: list[Any]) -> str:
+    """`"correct"`, `"wrong:<rows>"` or the error class name."""
+    if error is not None:
+        return type(error).__name__
+    return "correct" if rows == expected else f"wrong:{rows}"
+
+
+# --------------------------------------------------------------------------- raw clients
+def _proxy_params(dbname: str | None = None) -> dict[str, Any]:
+    cfg = connections[ALIAS].settings_dict
+    return {
+        "dbname": dbname or cfg["NAME"],
+        "user": cfg["USER"],
+        "password": cfg["PASSWORD"],
+        "host": cfg["HOST"],
+        "port": cfg["PORT"],
+    }
+
+
+@asynccontextmanager
+async def proxy_client(**kwargs: Any) -> AsyncGenerator[psycopg.AsyncConnection]:
+    """A raw autocommit psycopg connection through the proxy (the alias' host and port)."""
+    params: dict[str, Any] = {
+        "autocommit": True,
+        "prepare_threshold": None,
+        **_proxy_params(),
+        **kwargs,
+    }
+    async with await psycopg.AsyncConnection.connect(**params) as client:
+        yield client
+
+
+async def _execute(client: psycopg.AsyncConnection, sql: str, params: Any = None) -> Any:
+    return await client.execute(sql, params)  # ty: ignore[invalid-argument-type]
+
+
+async def _rows(client: psycopg.AsyncConnection, sql: str, params: Any = None) -> list[Any]:
+    cursor = await _execute(client, sql, params)
+    return [tuple(row) for row in await cursor.fetchall()]
+
+
+async def _scalar(client: psycopg.AsyncConnection, sql: str, params: Any = None) -> Any:
+    return (await _rows(client, sql, params))[0][0]
+
+
+@asynccontextmanager
+async def holding_a_server(client: psycopg.AsyncConnection) -> AsyncGenerator[int]:
+    """Keep the server connection `client` gets next inside a transaction; yields its pid."""
+    await client.execute("BEGIN")
+    try:
+        yield await _scalar(client, "SELECT pg_backend_pid()")
+    finally:
+        with suppress(psycopg.Error):  # a broken client must not hide the measured outcome
+            await client.execute("ROLLBACK")
+
+
+async def admin_console(sql: str) -> list[dict[str, Any]]:
+    """One command on the PgBouncer admin console (database `pgbouncer`, simple protocol)."""
+    async with proxy_client(**_proxy_params("pgbouncer")) as console:
+        cursor = await _execute(console, sql)
+        if cursor.description is None:
+            return []
+        names = [column.name for column in cursor.description]
+        return [dict(zip(names, row, strict=True)) for row in await cursor.fetchall()]
+
+
+async def _released_servers(database: str) -> int:
+    servers = await admin_console("SHOW SERVERS")
+    return sum(1 for s in servers if s["database"] == database and s["state"] != "active")
+
+
+async def scrub(pids: Iterable[int] = ()) -> None:
+    """Drop the server connections of the test database a scenario left state on (after its
+    clients closed): `RECONNECT <db>` closes every released one; wait until they are gone, then
+    for the known backends (terminated directly if PgBouncer still holds one)."""
+    database = _database()
+    await admin_console(f"RECONNECT {database}")
+
+    async def none_released() -> bool:
+        return await _released_servers(database) == 0
+
+    await wait_until(none_released, within=5.0)  # TimeoutError: state may survive into later tests
+    for pid in sorted(set(pids)):
+        if not await backend_ends(pid, within=2.0):
+            await terminate_backend(pid)
+
+
+# A database every run can reach: advisory locks only conflict within one database, and runs with
+# isolated test databases must still exclude each other.
+_LOCK_DATABASE = "postgres"
+
+
+@contextmanager
+def hold_measurement_lock() -> Generator[bool]:
+    """Hold a session advisory lock for a whole run behind a proxy; yields whether it was free.
+
+    Two runs at once would hand each other server connections (and the state the measurements
+    set on them) and share PgBouncer-wide settings, so their results would describe neither.
+    Synchronous: it is held by a session fixture outside the event loop's tests."""
+    params = direct_connection_params(_LOCK_DATABASE)
+    with psycopg.connect(**params, autocommit=True) as holder:
+        row = holder.execute("SELECT pg_try_advisory_lock(%s)", (_LOCK_KEY,)).fetchone()
+        acquired = bool(row and row[0])
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                holder.execute("SELECT pg_advisory_unlock(%s)", (_LOCK_KEY,))
+
+
+async def measurement_lock_is_free() -> bool:
+    """Whether another connection (any test database) could take the measurement lock now."""
+    params = direct_connection_params(_LOCK_DATABASE)
+    async with await psycopg.AsyncConnection.connect(**params, autocommit=True) as other:
+        free = await _scalar(other, "SELECT pg_try_advisory_lock(%s)", (_LOCK_KEY,))
+        if free:
+            await other.execute("SELECT pg_advisory_unlock(%s)", (_LOCK_KEY,))
+    return bool(free)
+
+
+async def reset_proxy_settings() -> None:
+    """Undo what an aborted earlier run may have left: the configured `max_prepared_statements`
+    and no released server connection with state on it."""
+    await admin_console(f"SET max_prepared_statements = {CONFIGURED_MAX_PREPARED}")
+    await scrub()
+
+
+@asynccontextmanager
+async def _cancelled_on_exit(*tasks: asyncio.Future[Any]) -> AsyncGenerator[None]:
+    """Never leave a scenario's tasks running (e.g. when a wait timed out)."""
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _active_pid(pattern: str) -> int | None:
+    rows = await admin_query(
+        "SELECT pid FROM pg_stat_activity "
+        "WHERE query LIKE %s AND pid <> pg_backend_pid() AND state = 'active'",
+        (pattern,),
+    )
+    return rows[0][0] if rows else None
+
+
+async def _active_like(pattern: str) -> bool:
+    return await _active_pid(pattern) is not None
+
+
+async def _stops(pattern: str, *, within: float = 5.0) -> bool:
+    async def gone() -> bool:
+        return not await _active_like(pattern)
+
+    return await raised_by(wait_until(gone, within=within)) is None
+
+
+# --------------------------------------------------------------------------- session state
+@dataclass(frozen=True)
+class StateHandoff:
+    """One client changes session state; who sees it afterwards.
+
+    `owner_*`: the client that changed it (the driver), before and after another client held its
+    server connection. `observer_*`: a plain client asking right after the owner released it.
+    """
+
+    owner_value: Any
+    observer_shares_server: bool
+    observer_value: Any
+    holder_took_owner_server: bool
+    owner_moved: bool
+    owner_value_after: Any
+
+
+async def state_handoff(
+    probe_sql: str,
+    *,
+    setup_sql: str | None = None,
+    case: TzCase | None = None,
+    options: dict[str, Any] | None = None,
+) -> StateHandoff:
+    """The driver (one pooled client) sets state (its connection setup or `setup_sql`); then an
+    observer reads `probe_sql`, a holder takes a server connection in a transaction and the driver
+    reads `probe_sql` again."""
+    extra: dict[str, Any] = {} if case is None else {"case": case}
+    seen: list[int] = []
+    try:
+        async with (
+            open_driver(options=options, pool=SINGLE, **extra) as driver,
+            proxy_client() as observer,
+            proxy_client() as holder,
+        ):
+            async with driver.connection() as conn:
+                if setup_sql is not None:
+                    await conn.execute(setup_sql, None)
+                owner_pid, owner_value = (await conn.fetch_all(_pid_and(probe_sql), None))[0]
+            seen.append(owner_pid)
+            observer_pid, observer_value = (await _rows(observer, _pid_and(probe_sql)))[0]
+            seen.append(observer_pid)
+            async with holding_a_server(holder) as holder_pid, driver.connection() as conn:
+                seen.append(holder_pid)
+                after_pid, owner_after = (await conn.fetch_all(_pid_and(probe_sql), None))[0]
+                seen.append(after_pid)
+    finally:
+        await scrub(seen)
+    return StateHandoff(
+        owner_value,
+        observer_pid == owner_pid,
+        observer_value,
+        holder_pid == owner_pid,
+        after_pid != owner_pid,
+        owner_after,
+    )
+
+
+def _pid_and(probe_sql: str) -> str:
+    return f"SELECT pg_backend_pid(), ({probe_sql})"
+
+
+# --------------------------------------------------------------------------- pins
+@dataclass(frozen=True)
+class PinSessions:
+    """Server pids of two statements on one pin, with a holder in between."""
+
+    first: int
+    holder: int
+    second: int
+
+    @property
+    def same_server(self) -> bool:
+        return self.first == self.second
+
+    @property
+    def holder_took_pin_server(self) -> bool:
+        return self.holder == self.first
+
+
+async def pin_sessions(*, transactional: bool) -> PinSessions:
+    """`pin()` (inside `begin()` when `transactional`): statement, holder, statement."""
+    from asyncopation.connection import executor
+
+    async with proxy_client() as holder, executor.pin(ALIAS) as pinned:
+        if transactional:
+            await pinned.begin()
+        first = (await pinned.fetch_all("SELECT pg_backend_pid()", None))[0][0]
+        async with holding_a_server(holder) as holder_pid:
+            second = (await pinned.fetch_all("SELECT pg_backend_pid()", None))[0][0]
+        if transactional:
+            await pinned.rollback()
+    return PinSessions(first, holder_pid, second)
+
+
+# --------------------------------------------------------------------------- cancellation
+@dataclass(frozen=True)
+class CancelBeside:
+    """The driver's statement is cancelled while another client's statement runs."""
+
+    cancelled: bool
+    statement_stopped: bool
+    other_outcome: str
+
+
+async def cancel_beside_another_client() -> CancelBeside:
+    """Driver: `pg_sleep(30)`; another client: `pg_sleep(3)`; cancel the driver's task."""
+    mine, theirs = _marker(), _marker()
+    async with open_driver(pool=SINGLE) as driver, proxy_client() as other:
+
+        async def worker() -> None:
+            async with driver.connection() as conn:
+                await conn.fetch_all(f"SELECT pg_sleep({SLEEP_SECONDS}) /* {mine} */", None)
+
+        task = asyncio.create_task(worker())
+        other_task = asyncio.create_task(_execute(other, f"SELECT pg_sleep(3) /* {theirs} */"))
+        async with _cancelled_on_exit(task, other_task):
+            await wait_until(lambda: _active_like(f"%{mine}%"))
+            await wait_until(lambda: _active_like(f"%{theirs}%"))
+            task.cancel()
+            await asyncio.wait([task])
+            stopped = await _stops(f"%{mine}%")
+            other_error = await raised_by(other_task)
+    return CancelBeside(task.cancelled(), stopped, outcome_name(other_error))
+
+
+@dataclass(frozen=True)
+class StaleCancel:
+    """A client that is not running anything sends a cancel request."""
+
+    victim_shares_server: bool
+    victim_outcome: str
+    victim_slept_fully: bool
+
+
+VICTIM_SLEEP = 5.0
+
+
+async def stale_cancel() -> StaleCancel:
+    """Client A runs one statement and goes idle; B takes a server connection in a transaction
+    and runs `pg_sleep(5)`; A sends `cancel_safe()` meanwhile. What happens to B's statement?"""
+    marker = _marker()
+    async with proxy_client() as sender, proxy_client() as victim:
+        sender_pid = await _scalar(sender, "SELECT pg_backend_pid()")
+        async with holding_a_server(victim) as victim_pid:
+            started = time.monotonic()
+            sql = f"SELECT pg_sleep({VICTIM_SLEEP}) /* {marker} */"
+            sleeping = asyncio.create_task(_execute(victim, sql))
+            async with _cancelled_on_exit(sleeping):
+                await wait_until(lambda: _active_like(f"%{marker}%"))
+                await sender.cancel_safe(timeout=5.0)
+                error = await raised_by(sleeping)  # holding_a_server's ROLLBACK ends a failed one
+            elapsed = time.monotonic() - started
+    return StaleCancel(victim_pid == sender_pid, outcome_name(error), elapsed >= VICTIM_SLEEP)
+
+
+@dataclass(frozen=True)
+class CancelInTransaction:
+    """ADR-0003 Decision 7 through the proxy: a statement cancelled inside a transaction."""
+
+    cancelled: bool
+    connection_closed: bool
+    statement_stopped: bool
+    backend_ended: bool
+    next_reuses_server: bool
+    next_in_transaction: bool
+    next_rows: list[tuple[Any, ...]]
+    rows_left: int
+
+
+async def cancel_in_transaction(table: str) -> CancelInTransaction:
+    """Insert inside `begin()`, cancel while `pg_sleep(30)` runs; then the next borrower."""
+    marker = _marker()
+    held: dict[str, Any] = {}
+    async with open_driver(pool=SINGLE) as driver:
+
+        async def worker() -> None:
+            async with driver.connection() as conn:
+                held["raw"] = conn._raw
+                await conn.begin()
+                await conn.execute(f"INSERT INTO {table} (name) VALUES ('cancelled')", None)
+                held["pid"] = await backend_pid(conn)  # inside the transaction: its server
+                await conn.fetch_all(f"SELECT pg_sleep({SLEEP_SECONDS}) /* {marker} */", None)
+
+        task = asyncio.create_task(worker())
+        async with _cancelled_on_exit(task):
+            await wait_until(lambda: _active_like(f"%{marker}%"))
+            task.cancel()
+            await asyncio.wait([task])
+        stopped = await _stops(f"%{marker}%")
+        ended = await backend_ends(held["pid"])
+        async with driver.connection() as conn:
+            rows = await conn.fetch_all("SELECT 1", None)
+            next_pid = await backend_pid(conn)
+            next_in_transaction = await in_transaction(conn)
+    return CancelInTransaction(
+        task.cancelled(),
+        held["raw"].closed,
+        stopped,
+        ended,
+        next_pid == held["pid"],
+        next_in_transaction,
+        rows,
+        await scratch_count(table),
+    )
+
+
+@dataclass(frozen=True)
+class DiscardAftermath:
+    """The driver discards a client connection (its task was cancelled); what the backend does.
+
+    The backend is the server pid the discarded client was using at that moment, read inside its
+    transaction or - in autocommit - the one a session-pooled client owns."""
+
+    cancelled: bool
+    client_closed: bool
+    backend_ended: bool
+    next_gets_the_backend: bool
+    rows_left: int | None
+
+
+DISCARD_KINDS = ("commit", "stream-in-transaction", "stream-in-autocommit", "cursor-close")
+_STREAM_SQL_100 = "SELECT g FROM generate_series(1, 100) g"
+
+
+async def discard_aftermath(kind: str, *, table: str | None = None) -> DiscardAftermath:
+    """Cancel a task of a single-connection driver at one point of `DISCARD_KINDS`:
+    `commit` - while `COMMIT` runs a slow deferred trigger (`table` from `install_slow_commit`);
+    `stream-in-transaction` / `stream-in-autocommit` - while it sits in an open stream;
+    `cursor-close` - while an autocommit stream's cursor `CLOSE` is in flight (client side)."""
+    if kind not in DISCARD_KINDS:
+        raise ValueError(f"unknown discard kind {kind!r}; one of {DISCARD_KINDS}")
+    from tests.support.drivers.scenarios import slow_cursor_close
+
+    ready = asyncio.Event()
+    held: dict[str, Any] = {}
+    async with open_driver(pool=SINGLE) as driver:
+
+        async def worker() -> None:
+            async with driver.connection() as conn:
+                held["raw"] = conn._raw
+                if kind == "commit":
+                    await conn.begin()
+                    await conn.execute(f"INSERT INTO {table} (name) VALUES ('discarded')", None)
+                    held["pid"] = await backend_pid(conn)
+                    await conn.commit()
+                    return
+                if kind == "stream-in-transaction":
+                    await conn.begin()
+                held["pid"] = await backend_pid(conn)
+                async with conn.stream(_STREAM_SQL_100, None, 2) as rows:
+                    await anext(rows)
+                    if kind != "cursor-close":  # cursor-close: leaving the stream sleeps in CLOSE
+                        ready.set()
+                        await asyncio.Event().wait()
+
+        async def commit_running() -> bool:
+            pid = held.get("pid")
+            return pid is not None and await _active_pid("COMMIT%") == pid
+
+        with slow_cursor_close(ready) if kind == "cursor-close" else nullcontext():
+            task = asyncio.create_task(worker())
+            async with _cancelled_on_exit(task):
+                await wait_until(commit_running if kind == "commit" else _event_set(ready))
+                task.cancel()
+                await asyncio.wait([task])
+        ended = await backend_ends(held["pid"])
+        async with driver.connection() as conn:
+            next_pid = await backend_pid(conn)
+    return DiscardAftermath(
+        task.cancelled(),
+        held["raw"].closed,
+        ended,
+        next_pid == held["pid"],
+        await scratch_count(table) if table else None,
+    )
+
+
+def _event_set(event: asyncio.Event) -> Callable[[], Awaitable[bool]]:
+    async def probe() -> bool:
+        return event.is_set()
+
+    return probe
+
+
+# --------------------------------------------------------------------------- backend loss
+@dataclass(frozen=True)
+class BackendLoss:
+    """The server backend of an idle client is terminated; the client then opens a transaction."""
+
+    error: str
+    is_disconnect: bool
+    connection_closed: bool
+    next_outcome: str
+
+
+async def terminate_then_transaction() -> BackendLoss:
+    """Driver client reads its pid (autocommit), the backend is terminated directly, then
+    `begin()` + a statement, then one more statement on the same connection."""
+    async with open_driver(pool=SINGLE) as driver, driver.connection() as conn:
+        await terminate_backend(await backend_pid(conn))
+        await conn.begin()
+        error = await raised_by(conn.fetch_all("SELECT 1", None))
+        closed = conn._raw.closed
+        next_error = await raised_by(conn.fetch_all("SELECT 1", None))
+        await conn.rollback()
+        return BackendLoss(
+            outcome_name(error),
+            error is not None and driver.is_disconnect(error),
+            closed,
+            outcome_name(next_error),
+        )
+
+
+# --------------------------------------------------------------------------- prepared statements
+@dataclass(frozen=True)
+class PreparedHop:
+    """A statement executed twice by the driver; another client's server connection between.
+
+    `first` / `second`: the statement's outcome in each round (`"correct"`, `"wrong:<value>"`, an
+    error class, or `"open:<error class>"` / `"-"` when the driver could not open); `follow_up`:
+    a second statement of round 2 (prepared in round 1 too); `moved`: round 2 ran on another
+    server connection (`None` when unknown)."""
+
+    first: str
+    second: str
+    follow_up: str
+    moved: bool | None
+
+
+PREPARED_SQL = "SELECT %s::int + 0 AS value, pg_backend_pid() AS pid"
+IMPOSTOR_SQL = "SELECT %s::int * 1000 AS value, pg_backend_pid() AS pid"
+FOLLOW_UP_SQL = "SELECT 1 AS follow_up"
+
+
+@asynccontextmanager
+async def max_prepared_statements(value: int) -> AsyncGenerator[None]:
+    """`SET max_prepared_statements` on the admin console for the scenario, then restore it."""
+    await admin_console(f"SET max_prepared_statements = {value}")
+    try:
+        yield
+    finally:
+        await admin_console(f"SET max_prepared_statements = {CONFIGURED_MAX_PREPARED}")
+
+
+async def prepared_after_hop(
+    *, options: dict[str, Any], max_prepared: int, case: TzCase | None = None
+) -> PreparedHop:
+    """Round 1: the driver runs `PREPARED_SQL` and `FOLLOW_UP_SQL`; a holder takes that server
+    connection; an impostor (`prepare_threshold=0`) runs `IMPOSTOR_SQL` elsewhere, preparing it
+    under the same psycopg name (`_pg3_0`); round 2: the driver runs both statements again."""
+    extra: dict[str, Any] = {} if case is None else {"case": case}
+    seen: list[int] = []
+    async with max_prepared_statements(max_prepared):
+        try:
+            return await _prepared_rounds(build_driver(options=options, pool=SINGLE, **extra), seen)
+        finally:
+            await scrub(seen)
+
+
+async def _prepared_rounds(driver: Any, seen: list[int]) -> PreparedHop:
+    async with AsyncExitStack() as stack:
+        open_error = await raised_by(driver.open())
+        stack.push_async_callback(driver.close)
+        if open_error is not None:
+            return PreparedHop(f"open:{type(open_error).__name__}", "-", "-", None)
+        holder = await stack.enter_async_context(proxy_client())
+        impostor = await stack.enter_async_context(proxy_client(prepare_threshold=0))
+        first, first_pid, _ = await _prepared_round(driver, 1)
+        seen += [first_pid] if first_pid else []
+        async with holding_a_server(holder) as holder_pid:
+            seen.append(holder_pid)
+            seen.append((await _rows(impostor, IMPOSTOR_SQL, (7,)))[0][1])
+            second, second_pid, follow_up = await _prepared_round(driver, 2)
+        seen += [second_pid] if second_pid else []
+    moved = None if first_pid is None or second_pid is None else second_pid != first_pid
+    return PreparedHop(first, second, follow_up, moved)
+
+
+async def _prepared_round(driver: Any, value: int) -> tuple[str, int | None, str]:
+    async with driver.connection() as conn:
+        rows: list[Any] = []
+        error = await raised_by(_fetch_into(conn, PREPARED_SQL, (value,), rows))
+        follow: list[Any] = []
+        follow_error = await raised_by(_fetch_into(conn, FOLLOW_UP_SQL, None, follow))
+    values = [row[0] for row in rows]
+    pid = rows[0][1] if rows else None
+    return classify_rows(error, values, [value]), pid, classify_rows(follow_error, follow, [(1,)])
+
+
+async def _fetch_into(conn: Any, sql: str, params: Any, into: list[Any]) -> None:
+    into.extend(await conn.fetch_all(sql, params))
+
+
+# --------------------------------------------------------------------------- server-side cursors
+@dataclass(frozen=True)
+class StreamHop:
+    """A stream read in chunks while another client holds the server connection it started on.
+
+    `rows` is `"correct"`, `"wrong:<rows>"` or the error class; `close` is the outcome of leaving
+    the stream (its `CLOSE`); `moved`: the connection's next statement ran on another server."""
+
+    rows: str
+    close: str
+    moved: bool
+
+
+STREAM_SQL = "SELECT 'mine' AS who, g FROM generate_series(1, 6) g"
+EXPECTED_STREAM = [("mine", g) for g in range(1, 7)]
+IMPOSTORS = (None, "same-name", "counter-only")
+
+
+async def stream_after_hop(
+    *, server_side_cursors: bool, transactional: bool, impostor: str | None = None
+) -> StreamHop:
+    """The driver opens a stream (chunks of 2) and reads the first chunk; a holder takes a server
+    connection; an `impostor` (see `IMPOSTORS`) declares a held cursor on another server
+    connection - with the stream's own name, or with the name the stream would have had from the
+    per-process counter alone (another process); the driver reads the rest and leaves the stream."""
+    overrides = {"DISABLE_SERVER_SIDE_CURSORS": not server_side_cursors}
+    seen: list[int] = []
+    rows: list[Any] = []
+    try:
+        async with AsyncExitStack() as stack:
+            driver = await stack.enter_async_context(open_driver(pool=SINGLE, overrides=overrides))
+            holder = await stack.enter_async_context(proxy_client())
+            other = await stack.enter_async_context(proxy_client())
+            conn = await stack.enter_async_context(driver.connection())
+            if transactional:
+                await conn.begin()
+            first_pid = await backend_pid(conn)
+            seen.append(first_pid)
+            stream = conn.stream(STREAM_SQL, None, 2)
+            chunks = await stream.__aenter__()
+            rows += await anext(chunks)
+            async with holding_a_server(holder) as holder_pid:
+                seen.append(holder_pid)
+                seen += await _declare_impostor(other, conn, impostor)
+                error = await raised_by(_drain_into(chunks, rows))
+                close_error = await raised_by(stream.__aexit__(None, None, None))
+                second_pid = await pid_or_error(conn)
+            seen += [second_pid] if isinstance(second_pid, int) else []
+            if transactional:
+                await raised_by(conn.rollback())
+    finally:
+        await scrub(seen)
+    moved = isinstance(second_pid, int) and second_pid != first_pid
+    return StreamHop(classify_rows(error, rows, EXPECTED_STREAM), outcome_name(close_error), moved)
+
+
+async def _declare_impostor(
+    other: psycopg.AsyncConnection, conn: Any, impostor: str | None
+) -> list[int]:
+    if impostor is None:
+        return []
+    name = conn._open_cursors[0].name
+    if impostor == "counter-only":  # the name before issue #89: `_asyncopation_curs_<n>`
+        name = f"_asyncopation_curs_{name.rsplit('_', 1)[1]}"
+    await _execute(
+        other,
+        f'DECLARE "{name}" NO SCROLL CURSOR WITH HOLD FOR '
+        "SELECT 'theirs' AS who, g FROM generate_series(101, 106) g",
+    )
+    return [await _scalar(other, "SELECT pg_backend_pid()")]
+
+
+async def _drain_into(chunks: Any, into: list[Any]) -> None:
+    async for chunk in chunks:
+        into.extend(chunk)
+
+
+async def pid_or_error(conn: Any) -> int | BaseException:
+    """The connection's server pid, or what asking for it raised."""
+    try:
+        return await backend_pid(conn)
+    except Exception as exc:
+        return exc
+
+
+# --------------------------------------------------------------------------- pools (#8)
+POOL_COUNTERS = ("cl_active", "cl_waiting", "sv_active", "sv_idle", "sv_used")
+MAPPING_DATABASE = f"asyncopation_pool_{RUN_ID}"  # a pool (database, user) only this run uses
+
+
+@dataclass(frozen=True)
+class PoolMapping:
+    """PgBouncer `SHOW POOLS` counters for the measurement database, as deltas from before the
+    driver opened: with its client connections idle, and while `busy` of them hold a transaction
+    that ran a statement."""
+
+    idle: dict[str, int]
+    busy: dict[str, int]
+
+
+async def pool_mapping(*, clients: int, busy: int) -> PoolMapping:
+    await admin_query(f"CREATE DATABASE {MAPPING_DATABASE}")
+    try:
+        return await _pool_mapping(clients, busy)
+    finally:
+        await admin_query(f"DROP DATABASE IF EXISTS {MAPPING_DATABASE} WITH (FORCE)")
+
+
+async def _pool_mapping(clients: int, busy: int) -> PoolMapping:
+    before = await _pool_counters()
+    pool = {"min_size": clients, "max_size": clients, "timeout": 10}
+    release = asyncio.Event()
+    started: list[int] = []
+    async with open_driver(pool=pool, overrides={"NAME": MAPPING_DATABASE}) as driver:
+        await wait_until(lambda: _settled(driver, clients))
+        idle = pool_delta(await _pool_counters(), before)
+
+        async def holder() -> None:
+            async with driver.connection() as conn:
+                await conn.begin()
+                await conn.fetch_all("SELECT 1", None)
+                started.append(1)
+                await release.wait()
+                await conn.rollback()
+
+        holders = [asyncio.create_task(holder()) for _ in range(busy)]
+        async with _cancelled_on_exit(*holders):
+            await wait_until(lambda: _count_is(started, busy))
+            during = pool_delta(await _pool_counters(), before)
+            release.set()
+            await asyncio.gather(*holders)
+    return PoolMapping(idle, during)
+
+
+async def _settled(driver: Any, clients: int) -> bool:
+    return driver.pool_stats().idle == clients
+
+
+async def _count_is(items: list[Any], count: int) -> bool:
+    return len(items) == count
+
+
+async def _pool_counters() -> dict[str, int]:
+    pools = await admin_console("SHOW POOLS")
+    return pool_counters_of(pools, MAPPING_DATABASE, connections[ALIAS].settings_dict["USER"])
+
+
+def pool_counters_of(pools: list[dict[str, Any]], database: str, user: str) -> dict[str, int]:
+    """The `POOL_COUNTERS` of one (database, user) pool in `SHOW POOLS` rows; zeros without it."""
+    match = [p for p in pools if p["database"] == database and p["user"] == user]
+    return {name: int(match[0][name]) if match else 0 for name in POOL_COUNTERS}
+
+
+def pool_delta(after: dict[str, int], before: dict[str, int]) -> dict[str, int]:
+    return {name: after[name] - before[name] for name in POOL_COUNTERS}
+
+
+async def clients_left_after_close() -> tuple[int, int]:
+    """PgBouncer client connections tagged with a fresh `application_name`: while a driver with 3
+    client connections is open, and once it closed (PgBouncer's view of a client-side leak)."""
+    name = f"asyncopation_proxy_{uuid.uuid4().hex[:12]}"
+    pool = {"min_size": 3, "max_size": 3, "timeout": 10}
+    async with open_driver(options={"application_name": name}, pool=pool) as driver:
+        await wait_until(lambda: _settled(driver, 3))
+        open_count = await clients_named(name)
+    return open_count, await clients_named_after_settling(name)
+
+
+async def clients_named_after_settling(name: str) -> int:
+    """PgBouncer client connections whose `application_name` is `name`, once closed ones are gone
+    (polled, bounded; returns the count left at the bound)."""
+
+    async def none_left() -> bool:
+        return await clients_named(name) == 0
+
+    await raised_by(wait_until(none_left, within=5.0))
+    return await clients_named(name)
+
+
+async def clients_named(name: str) -> int:
+    """PgBouncer client connections whose `application_name` is `name` (`SHOW CLIENTS`)."""
+    clients = await admin_console("SHOW CLIENTS")
+    return sum(1 for c in clients if c.get("application_name") == name)
+
+
+SECOND_RUN_TEST = "tests/integration/test_harness_selfcheck.py"
+
+
+def second_run_outcome() -> tuple[int, str]:
+    """Start a second pytest run through the same proxy while this run holds the lock: its exit
+    code and output (it should stop before its first test). It inherits this run's environment,
+    including the settings module pytest-django exported, so it would use the same database."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", SECOND_RUN_TEST, "-q", "-p", "no:cacheprovider"],
+        cwd=Path(__file__).resolve().parents[2],
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    return done.returncode, done.stdout + done.stderr

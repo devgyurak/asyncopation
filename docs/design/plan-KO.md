@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=49dc155c30a3 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=e89ee37f8b25 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -295,6 +295,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 첫 차등 테스트 1개 통과 (`tests/integration/test_harness_selfcheck.py::test_asyncopation_list_matches_sync`): PostgreSQL. `aget` / `afirst` / `acount` / `aexists` / `async for`, `aobjects` 디스크립터, `get_aggregation` / `has_results` 코어가 있는 sans-I/O 러너 포함 (#6, PR #67; MySQL/MariaDB는 MySQL wrapper와 함께, #6, PR #68 / #7)
 - [x] 매니저 수준 `aobjects` (ADR-0009): 매니저 전용 메서드를 프록시하고 다시 래핑, async 매니저 메서드는 `AsyncObjects` 서브클래스에, 매니저가 정의한 코루틴은 거부 (#72)
 - [ ] asyncmy로 같은 흐름 재현; 인수 조건(#7): 서버 정보 프로브는 열 순서가 Django의 `row[n]` 계약과 일치하는 정확한 `SELECT`에서 `MySQLServerInfo(*row)`를 만든다 (ADR-0008 결정 5; 소스 drift 테스트가 필드 순서를 고정한다)
+- [ ] 커넥션 프록시와 풀러 검증, 지원 모드 결정 (#89, 스택 PR 3개): PgBouncer session / transaction 모드 측정 - compose 서비스(`proxy` 프로필, 버전을 고정한 `docker/pgbouncer/`), `ASYNCOPATION_DB_PROXY`, `make proxy-up` / `make test-proxy`, `tests/integration/proxy/`의 측정과 그 기록 [`docs/proxy-measurements.md`](../proxy-measurements.md), 프로세스 간에 겹치지 않는 스트림 커서 이름 (PR 1); MySQL/MariaDB용 ProxySQL과 `async_atomic` 케이스 (PR 2, #70 이후); 지원 프록시 ADR, README 호환성 표, CI 잡 (PR 3)
 
 ### Phase 2 체크리스트 (select_related와 values)
 

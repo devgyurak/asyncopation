@@ -152,9 +152,10 @@ async def cancel_open_stream(driver: Any, *, transactional: bool) -> Aftermath:
 
     async def worker(held: dict[str, Any]) -> None:
         async with driver.connection() as conn:
-            held["conn"], held["pid"] = conn, await backend_pid(conn)
             if transactional:
                 await conn.begin()
+            # after begin(): behind a transaction pooler the transaction's own server (issue #89)
+            held["conn"], held["pid"] = conn, await backend_pid(conn)
             async with conn.stream(HUNDRED, None, 2) as chunks:
                 await anext(chunks)
                 ready.set()

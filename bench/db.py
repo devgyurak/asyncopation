@@ -11,6 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 BENCH_DB = "bench_asyncopation"
 
 
+def refuse_proxy() -> None:
+    """Benchmarks measure the database directly; the connection counters read its port, so a
+    run through a proxy (`ASYNCOPATION_DB_PROXY`, issue #89) would report wrong numbers."""
+    if os.environ.get("ASYNCOPATION_DB_PROXY"):
+        raise SystemExit("unset ASYNCOPATION_DB_PROXY: benchmarks connect to the database directly")
+
+
 def bench_env(**extra: str) -> dict[str, str]:
     base = {
         "ASYNCOPATION_DB_NAME": BENCH_DB,

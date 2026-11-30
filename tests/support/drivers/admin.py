@@ -20,7 +20,7 @@ import pytest
 from django.db import connections
 
 from asyncopation.drivers.base import PoolStats
-from harness.settings import VENDOR
+from harness.settings import DIRECT_PORT, PROXY, VENDOR
 from tests.support.aio import wait_until
 
 POSTGRES_ONLY = pytest.mark.skipif(VENDOR != "postgresql", reason="PostgreSQL driver tests")
@@ -138,18 +138,26 @@ def login_overrides(user: str, password: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- admin connection
+def direct_connection_params(dbname: str | None = None) -> dict[str, Any]:
+    """Connection keywords for the database server itself: the alias' settings, except that the
+    port is the server's own while the alias goes through a proxy (issue #89). Server-side
+    observation and DDL use it: PgBouncer refuses the `options` startup parameter, and
+    `pg_stat_activity` is the server's view either way."""
+    cfg = connections["default"].settings_dict
+    return {
+        "dbname": dbname or cfg["NAME"],
+        "user": cfg["USER"],
+        "password": cfg["PASSWORD"],
+        "host": cfg["HOST"],
+        "port": cfg["PORT"] if PROXY is None else DIRECT_PORT,
+    }
+
+
 async def admin_query(sql: str, params: Sequence[Any] | None = None) -> list[Row]:
     """Run one statement on a separate autocommit connection (rows, or [] without a result)."""
-    cfg = connections["default"].settings_dict
     async with (
         await psycopg.AsyncConnection.connect(
-            dbname=cfg["NAME"],
-            user=cfg["USER"],
-            password=cfg["PASSWORD"],
-            host=cfg["HOST"],
-            port=cfg["PORT"],
-            options="-c lock_timeout=5s",
-            autocommit=True,
+            **direct_connection_params(), options="-c lock_timeout=5s", autocommit=True
         ) as admin,
         admin.cursor() as cursor,
     ):

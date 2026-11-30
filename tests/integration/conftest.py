@@ -1,12 +1,14 @@
-"""Integration-wide guard: no test may leave a driver in the process-global registry."""
+"""Integration-wide guards: no test may leave a driver in the process-global registry; a run
+behind a connection proxy has the proxy to itself."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
 from harness.catalog.models import Author, Tag
+from harness.settings import PROXY
 from tests.conftest import Differential
 from tests.support.alist_env import asyncopation_runner, prepare_registry, release_drivers
 from tests.support.lifecycle.checks import assert_registry_clean
@@ -16,6 +18,26 @@ from tests.support.seeded import (
     seeded_edition_keys,
     seeded_tag_with_peer,
 )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def exclusive_proxy_run() -> Iterator[None]:
+    """Behind a proxy (`ASYNCOPATION_DB_PROXY`, issue #89) the whole run holds a lock: the
+    measurements change PgBouncer-wide settings and leave state on server connections that every
+    other test through the same PgBouncer could get. A second run stops before any test."""
+    if PROXY is None:
+        yield
+        return
+    from tests.support.proxy import hold_measurement_lock
+
+    with hold_measurement_lock() as acquired:
+        if not acquired:
+            pytest.exit(
+                "another run is using the PgBouncer services: run `make test-proxy` (or any "
+                "ASYNCOPATION_DB_PROXY run) one at a time - docs/proxy-measurements.md",
+                returncode=1,
+            )
+        yield
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,231 @@
+# Connection proxies: measured behaviour
+
+Issue #89, PR 1 of 3. This document records what was **measured** with Asyncopation's PostgreSQL
+driver behind PgBouncer in session and transaction pooling mode. It decides nothing: the supported
+modes, the recommended settings and the README compatibility matrix are PR 3's ADR. ProxySQL
+(MySQL/MariaDB) and the `async_atomic` cases follow in PR 2; RDS Proxy stays a documented manual
+check (PR 3).
+
+Every result in the tables is pinned by a test that asserts the **observed** behaviour, including
+behaviour we would not want; if PgBouncer, psycopg or the driver changes it, the test fails and
+this document must be revisited. Run them with `make proxy-up && make test-proxy`, one run at a
+time per machine (see Method). Results marked *manual* were checked by hand once and have no test.
+
+## Setup
+
+| Component | Version / value |
+|---|---|
+| PgBouncer | 1.26.1, built from the release tarball (sha256 `00886a29...3f42d9`) in `docker/pgbouncer/Dockerfile` (Alpine 3.22, libevent 2.1, c-ares 1.34, OpenSSL 3.5) |
+| PostgreSQL | 17 (`postgres` compose service, `max_connections=500`) |
+| psycopg | 3.3.9 (binary), libpq 18.6; psycopg_pool 3.3.3 |
+| Django | 6.1 (pinned minor) |
+| Host ports | session mode 25433, transaction mode 25434 (the database stays on 25432) |
+
+PgBouncer settings (`docker/pgbouncer/session.ini`, `docker/pgbouncer/transaction.ini`; the two
+files differ only in `pool_mode` and `default_pool_size`):
+
+| Setting | Session | Transaction | Note |
+|---|---|---|---|
+| `pool_mode` | `session` | `transaction` | |
+| `[databases]` | `* = host=postgres port=5432` | same | every database name is routed (`test_asyncopation`, `postgres`, isolated test databases) |
+| `auth_type` / `auth_file` | `scram-sha-256` / `userlist.txt` (plain-text test password) | same | PgBouncer does SCRAM to the server with the stored password |
+| `admin_users` | `asyncopation` | same | admin console: database `pgbouncer` (`SHOW POOLS`, `SHOW SERVERS`, `SHOW CLIENTS`, `RECONNECT`, `SET`) |
+| `max_client_conn` | 500 | 500 | |
+| `default_pool_size` | 50 | 20 | session mode needs a server connection per client connection of the run |
+| `max_prepared_statements` | 200 | 200 | the 1.26 default, set explicitly; the measurements switch it to 0 at run time with `SET` on the admin console and restore it |
+| `query_wait_timeout` | 30 s | 30 s | fail a queued client before pytest's 120 s timeout |
+| `server_reset_query` | `DISCARD ALL` (default) | not run (default `server_reset_query_always = 0`) | |
+| `server_round_robin` | 0 (default: LIFO) | 0 | the measurements rely on LIFO hand-off (they record the pids, so the tests pin it) |
+| `track_extra_parameters` | default | default | 1.26 tracks every parameter PostgreSQL reports and a client may set: `application_name`, `client_encoding`, `DateStyle`, `default_transaction_read_only`, `IntervalStyle`, `scram_iterations`, `search_path` (PostgreSQL 18+), `session_authorization`, `standard_conforming_strings`, `TimeZone` |
+| `ignore_startup_parameters` | empty (default) | empty | a startup `options` parameter (`-c lock_timeout=5s`) is refused: "unsupported startup parameter in options" |
+
+Harness (`harness/settings.py`): `ASYNCOPATION_DB_PROXY=pgbouncer-session|pgbouncer-transaction`
+(PostgreSQL only) moves the `default` alias to the proxy port; transaction mode also sets
+Django's `DISABLE_SERVER_SIDE_CURSORS = True`. Unset, nothing changes. Test helpers that observe
+the server (`admin_query`, the scratch-database DDL; `direct_connection_params` in
+`tests/support/drivers/admin.py`) connect to the database port directly while a proxy is set.
+Benchmarks refuse to run with `ASYNCOPATION_DB_PROXY` set.
+
+*Manual:* Django creates and migrates the test database through either mode, including
+`CREATE EXTENSION` for hstore and citext (the database was dropped and re-created by a run through
+each mode); `make test-proxy` itself reuses the test database (`--reuse-db`).
+
+## Method
+
+The scenarios (`tests/support/proxy.py`) combine the driver under test with raw psycopg clients
+through the same proxy: an **observer** that asks on the server connection another client just
+released, a **holder** that keeps a server connection inside a transaction so that the next
+statement of another client must run elsewhere, and an **impostor** that leaves a same-named
+prepared statement or cursor on another server connection (what a second application process
+would do). Server pids are read inside the statement or transaction being measured and returned,
+so a test pins both the hand-off and its consequence.
+
+Because they rely on PgBouncer handing server connections only to the scenario's own clients, some
+change PgBouncer-wide settings, and every other test through the same PgBouncer could get a server
+connection a measurement left state on, every integration run with `ASYNCOPATION_DB_PROXY` set
+holds a PostgreSQL advisory lock for the whole run (taken in the `postgres` database, so runs with
+isolated test databases exclude each other too) and stops before its first test when another run
+holds it (`exclusive_proxy_run` in `tests/integration/conftest.py`;
+`test_a_second_run_cannot_take_the_measurement_lock`,
+`test_a_second_run_through_the_proxy_stops_before_its_first_test`). The measurements start by restoring
+`max_prepared_statements` and dropping released server connections. State a scenario leaves on
+server connections is removed in a `finally`, and again after every test, by `RECONNECT <test
+database>` on the admin console followed by a wait until no released server connection is left
+(in transaction mode nothing else resets them).
+
+## Results
+
+Tests are in `tests/integration/proxy/` (module `test_pgbouncer_<topic>.py`); "(both)" means one
+test runs in both modes.
+
+### Session state
+
+| Item | Session mode | Transaction mode | Tests (`test_pgbouncer_session_state.py`) |
+|---|---|---|---|
+| `TimeZone` set by the driver's connection set-up (`DATABASES["TIME_ZONE"] = "Asia/Seoul"`) | stays with the client | **tracked**: the next client on that server connection sees its own `Etc/UTC`, the driver keeps `Asia/Seoul` on another server connection | `test_session_mode_keeps_the_time_zone_with_its_client`, `test_transaction_mode_tracks_the_time_zone_per_client` |
+| `SET ROLE` from `OPTIONS["assume_role"]` | stays with the client | **leaks**: the next client runs as the role; the driver runs as the login user once it lands on another server connection | `test_session_mode_keeps_the_assumed_role_with_its_client`, `test_transaction_mode_leaks_the_assumed_role_to_the_next_client` |
+| a user `SET` (custom setting) | stays with the client | **leaks** to the next client; lost by the client that set it | `test_session_mode_keeps_a_user_set_with_its_client`, `test_transaction_mode_leaks_a_user_set_to_the_next_client` |
+
+### Pins (ADR-0001)
+
+| Item | Session mode | Transaction mode | Tests (`test_pgbouncer_pins.py`) |
+|---|---|---|---|
+| `pin()` without `begin()`: two statements, another client in between | same server session | **different** server sessions: the holder got the pin's server connection | `test_session_mode_a_pin_without_a_transaction_keeps_its_server_session`, `test_transaction_mode_a_pin_without_a_transaction_changes_server_session` |
+| `pin()` inside `begin()` (from the first statement on: psycopg sends `BEGIN` with it) | same server session | same server session | `test_session_mode_a_pin_inside_a_transaction_keeps_its_server_session`, `test_transaction_mode_a_pin_inside_a_transaction_keeps_its_server_session` |
+
+### Cancellation and lost backends (ADR-0001 6b/6c, ADR-0003 Decision 7)
+
+| Item | Session mode | Transaction mode | Tests (`test_pgbouncer_cancel.py`) |
+|---|---|---|---|
+| cancel in autocommit (`cancel_safe()` + rollback) | statement stops on the server; connection kept, not in a transaction | same | `test_cancel_in_autocommit_stops_the_statement_on_the_server` (both) |
+| cancel while another client runs a statement | only the cancelled statement stops | same | `test_cancel_leaves_another_clients_statement_alone` (both) |
+| cancel request from an idle client (no statement in flight) while another client sleeps 5 s | hits nobody (its server connection is still its own) | **does not** reach the client now running on the sender's former server connection | `test_session_mode_a_stale_cancel_hits_nobody`, `test_transaction_mode_a_stale_cancel_does_not_reach_the_next_client` |
+| cancel inside a transaction (ADR-0003 D7) | client connection closed, statement stopped, **backend ended**, next borrower gets another backend, not in a transaction, write rolled back | same | `test_cancel_inside_a_transaction_stops_the_statement_and_ends_the_backend` (both) |
+| cancel during `COMMIT` | client connection closed, row **not** committed, backend **kept** and handed to the next client | same | `test_a_cancelled_commit_keeps_its_backend_for_the_next_client` (both) |
+| client discarded with a stream open inside a transaction | client connection closed, backend ended | same | `test_a_client_discarded_inside_a_transaction_ends_its_backend` (both) |
+| client discarded while idle with an open autocommit stream (a held cursor), or while its cursor `CLOSE` is in flight client side | client connection closed, backend **kept**, reset (`DISCARD ALL`) and handed to the next client | n/a: an idle client holds no server connection | `test_session_mode_a_discarded_idle_client_keeps_its_backend_for_the_next_client`, `test_session_mode_a_cancelled_cursor_close_keeps_its_backend_for_the_next_client` |
+| backend terminated (`pg_terminate_backend`) while the client is idle, then `begin()` + statement | psycopg **`InternalError`** ("received 2 results from command 'BEGIN'"): PgBouncer forwarded the server's FATAL while the client was idle. The driver discards the connection, but `is_disconnect()` is false for it; the next statement raises `OperationalError` (a disconnect). A pin is therefore **not** marked broken by that first error (ADR-0001 6c); its rollback and exit raise nothing. Direct: `AdminShutdown` (`OperationalError`, a disconnect). *Manual:* Django's sync `atomic()` raises the same `django.db.InternalError` there | the client is not affected: its next transaction (and a pin's) runs on another server connection | `test_session_mode_a_terminated_backend_fails_the_next_transaction_as_internal_error`, `test_session_mode_a_terminated_pinned_backend_does_not_mark_the_pin_broken`, `test_transaction_mode_a_terminated_idle_backend_does_not_reach_the_client`, `test_transaction_mode_a_terminated_idle_pin_backend_does_not_reach_the_pin` |
+
+Not attempted: a cancel request that crosses the end of its statement (the race the stale-cancel
+case approximates without timing it).
+
+### Prepared statements
+
+`prepared_after_hop`: the driver runs a statement and a follow-up; a holder takes its server
+connection and an impostor prepares a different statement under the same psycopg name (`_pg3_0`)
+on another one; the driver runs both statements again. The statement returns its server pid, so
+"moved" is measured in the statement itself.
+
+| Driver options | `max_prepared_statements` | Session mode | Transaction mode | Tests (`test_pgbouncer_prepared.py`) |
+|---|---|---|---|---|
+| client binding (default), `prepare_threshold` `None` or 0 | 0 (session: 0 and 200) | correct | correct (a client cursor never prepares) | `test_session_mode_prepared_statements_stay_on_the_clients_server`, `test_transaction_mode_statements_survive_a_server_hop` |
+| `server_side_binding`, `prepare_threshold=None` (Django's default) | 0 (session: 0 and 200) | correct | correct (unnamed statements only) | same |
+| `server_side_binding`, `prepare_threshold=0` | 200 | correct | correct: PgBouncer re-prepares the statements on the new server connection | same |
+| `server_side_binding`, `prepare_threshold=0` | 0 | correct | **the pool cannot open** (`OperationalError` after psycopg_pool's 30 s): psycopg_pool logs "prepared statement _pg3_0 already exists" for each pooled connection's session set-up, because `open()`'s probe connection prepared the same TimeZone statement on that server connection | `test_transaction_mode_untracked_named_statements_keep_the_pool_from_opening` |
+| same, without the set-up statement (`USE_TZ = False`, server zone) | 0 | correct | **silently wrong**: the statement executes the impostor's `_pg3_0` and returns `2000` instead of `2`; the follow-up (`_pg3_1`) then fails with `ProgrammingError` (it does not exist on that server connection) | `test_transaction_mode_untracked_named_statements_run_another_clients_statement` |
+
+### Streams (server-side cursors)
+
+`stream_after_hop`: the driver reads a stream's first chunk, a holder takes a server connection,
+the driver reads the rest and leaves the stream.
+
+| Stream | Session mode | Transaction mode | Tests (`test_pgbouncer_streams.py`) |
+|---|---|---|---|
+| server cursor, autocommit (`WITH HOLD`, Django's choice) | correct | **error**: the FETCH lands on another server connection, `ProgrammingError` (cursor does not exist) | `test_session_mode_streams_read_their_own_rows`, `test_transaction_mode_a_held_cursor_is_missing_after_a_server_hop` |
+| server cursor, autocommit, another client's held cursor **with the same name** on the other server connection | correct | **silently wrong**: the stream returns the other cursor's rows | `test_session_mode_a_cursor_of_another_client_does_not_matter`, `test_transaction_mode_a_same_named_cursor_elsewhere_is_read_silently` |
+| server cursor, autocommit, another process's held cursor named by the counter alone (`_asyncopation_curs_<n>`, the names before this PR) | correct | `ProgrammingError`: the process token keeps the names apart | `test_session_mode_a_cursor_of_another_client_does_not_matter`, `test_transaction_mode_another_process_counter_name_is_not_read` |
+| server cursor inside a transaction | correct | correct, on one server connection | `test_session_mode_streams_read_their_own_rows`, `test_transaction_mode_streams_that_need_no_held_cursor_read_their_own_rows` |
+| `DISABLE_SERVER_SIDE_CURSORS = True`, autocommit or transaction | correct | correct (the first statement read every row) | same |
+
+### Client pool and PgBouncer pool (input for #8)
+
+`pool_mapping`: a driver with 4 client connections (`min_size = max_size = 4`) on a database
+created for the run; `SHOW POOLS` deltas while idle and while 3 of them hold a transaction.
+
+| | Session mode | Transaction mode | Tests (`test_pgbouncer_pool.py`) |
+|---|---|---|---|
+| 4 idle client connections | 4 client, **4 server** connections in use | 4 client, **0 server** connections in use | `test_session_mode_every_client_connection_holds_a_server_connection`, `test_transaction_mode_only_open_transactions_hold_server_connections` |
+| 3 of them inside a transaction | 4 server connections | 3 server connections | same |
+| after the driver closed (3 client connections, tagged by `application_name`) | no client connection left on PgBouncer | same | `test_closing_the_driver_leaves_no_client_connection_on_the_proxy` (both) |
+
+## Hypotheses checked
+
+| Hypothesis (issue #89 brief) | Result |
+|---|---|
+| PgBouncer forwards a cancel request to the right server connection | **Confirmed** in both modes: the cancelled statement stops, a concurrent statement of another client does not, and a cancel sent by an idle client in transaction mode does not reach the client now using its former server connection (the victim sleeps its full 5 s). The race of a cancel crossing the end of its statement was not attempted. |
+| `TimeZone` is tracked, so it survives transaction mode | **Confirmed** (1.26 tracks it by default). |
+| `SET ROLE` is not tracked and leaks in transaction mode | **Confirmed**: it leaks to the next client and is lost by its own client. |
+| `WITH HOLD` cursors break in transaction mode | **Confirmed**, once a FETCH lands on another server connection: an error, or the rows of another client's cursor with the same name. Inside a transaction they work. |
+| Protocol-level prepared statements need `max_prepared_statements` | **Confirmed** for named statements (`server_side_binding` with a `prepare_threshold`): with tracking off the pool may not open, or a statement silently runs another client's statement. Client binding and `prepare_threshold=None` (the default) need nothing. |
+
+## The existing suite through the proxies
+
+`make test-proxy` runs the measurements plus a subset of the suite (`PROXY_TESTS` in the
+`Makefile`): the read differentials (`test_read_api`, `test_alist`, `test_values`,
+`test_select_related`, `test_cores`, `test_prefetch_level`), the driver transaction, stream,
+cancellation, cancel-contract and return-contract tests, the executor/pin tests and the
+observer/interceptor count tests. They pass in both modes except the tests below, excluded with
+markers from `tests/support/backends.py` that state the reason; each excluded test asserts only the
+proxy-dependent part (its proxy-independent assertions are separate tests that run):
+
+| Marker | Modes | Reason | Tests |
+|---|---|---|---|
+| `NEEDS_SERVER_SIDE_CURSORS` | transaction (the harness sets `DISABLE_SERVER_SIDE_CURSORS`) | no server cursor or FETCH to observe | `drivers/test_postgresql_stream.py`: `test_stream_declares_non_scrollable_cursor`, `test_stream_in_autocommit_declares_holdable_cursor`, `test_stream_inside_transaction_declares_non_holdable_cursor`, `test_stream_exit_closes_cursor_after_partial_read`, `test_stream_binding_mode_selects_cursor_statement_text`, `test_stream_exit_after_the_savepoint_was_rolled_back_raises_a_django_error`, `test_failing_close_inside_a_transaction_raises_a_django_error`, `test_failing_close_in_transaction_leaves_it_recoverable_by_rollback_to_savepoint`, `test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_raises_a_django_error`; `drivers/test_postgresql_cancellation.py`: `test_cancel_during_stream_fetch_discards_the_connection`, `test_cancel_during_stream_fetch_leaves_no_cursor_for_the_next_borrower`, `test_cancel_during_cursor_close_propagates_cancellation`, `test_cancel_during_cursor_close_discards_the_backend`, `test_cancel_during_cursor_close_leaves_no_held_cursor_for_the_next_borrower` |
+| `CLIENT_OWNS_BACKEND` | both | a discarded client connection does not end its backend unless the backend is left inside a failed transaction: PgBouncer resets it and hands it on (measured above) | `drivers/test_postgresql_cancellation.py`: `test_cancelled_open_stream_discards_the_connection[autocommit-withhold]`, `test_cancel_during_commit_discards_the_connection`, `test_cancel_during_commit_replaces_the_connection`, `test_cancel_during_cursor_close_discards_the_backend`; `connection/test_executor_postgresql.py`: `test_leaving_a_pin_after_close_gave_up_ends_the_backend` (after `begin()` alone psycopg has not sent `BEGIN`) |
+| `CLIENT_BOUND_TO_BACKEND` | transaction | statements outside a transaction run on any backend, and server sessions keep the last client's `application_name` after it closed, so pids and sessions counted per `application_name` do not describe a client. Each has a transaction-mode counterpart that counts PgBouncer's client connections of its `application_name` instead (`test_transaction_mode_gathered_queries_leave_no_proxy_client_after_close`, `test_transaction_mode_cancelling_the_owner_leaves_no_proxy_client_after_close`, `test_transaction_mode_a_refused_use_after_the_block_leaves_no_proxy_client`, `test_transaction_mode_no_proxy_client_is_left_after_leaving_a_pin_close_gave_up_on`, `test_transaction_mode_a_stream_left_open_at_pin_exit_leaves_no_proxy_client`) | `connection/test_executor_postgresql.py`: `test_gathered_queries_leave_nothing_on_the_server_after_close`, `test_cancelling_the_owner_leaves_no_session_behind_after_close`, `test_a_refused_use_after_the_block_takes_no_connection_from_the_pool`, `test_no_session_is_left_after_leaving_a_pin_close_gave_up_on`, `test_a_stream_left_open_at_pin_exit_leaves_no_session_after_close` |
+| `BACKEND_TERMINATION_DIRECT_ONLY` | both | terminating a backend: session mode reports `InternalError`, transaction mode does not reach the client (measured above, for a pin too) | `connection/test_executor_postgresql.py`: `test_a_terminated_backend_surfaces_as_a_django_operational_error`, `test_a_terminated_backend_marks_the_pin_broken` |
+
+`server_connections_after_settling` (`tests/support/lifecycle/postgres.py`) now returns the count
+left at its bound instead of raising (the bound is 1 s instead of 10 s behind a transaction pooler,
+where the count never settles), so the close-under-pin scenario still reports its other
+outcomes in transaction mode (`test_close_gives_up_on_an_open_pin_transaction_with_a_timeout_error`,
+`test_a_statement_on_a_pin_close_gave_up_on_raises_concurrent_query_error` and
+`test_leaving_a_pin_after_close_gave_up_raises_nothing` run in both modes).
+
+## Driver changes and open defects
+
+Fixed in this PR (no design change):
+
+- **Stream cursor names are unique across processes.** `_asyncopation_curs_<n>` used a
+  per-process counter, so two application processes behind one transaction-pooling proxy used the
+  same names, and a FETCH that landed on the other process's server connection read its rows. The
+  name now carries a per-process token read from the OS (`os.urandom`, never the seedable
+  `random`) and renewed in a child after `fork()` (`os.register_at_fork`, where it exists) (`_stream_cursor_name()` in
+  `drivers/postgresql/connection.py`); a collision becomes "cursor does not exist" -
+  `tests/unit/drivers/test_postgres_driver.py::test_stream_cursor_names_differ_between_processes`
+  (two interpreters seeding `random` alike, each forked), and
+  `test_transaction_mode_another_process_counter_name_is_not_read` through PgBouncer.
+
+Recorded, not fixed (they need a design decision; input for PR 3):
+
+- **A backend lost while a session-pooled client is idle is not classified as a disconnect.** The
+  error is the one Django's sync backend raises too (`InternalError`), so ADR-0003's normalization
+  holds, but `is_disconnect()` is false and a pin is marked broken only by the next statement
+  (ADR-0001 6c). ADR-0003's Validation item "a killed connection raises `OperationalError`" does not
+  hold there. Classifying it needs psycopg message matching or a connection-aware `is_disconnect`
+  (a protocol change, ADR-0003).
+- **Server-side cursors in autocommit under transaction pooling** fail or (on a name collision)
+  return another cursor's rows; Django documents `DISABLE_SERVER_SIDE_CURSORS = True` for this
+  setup. ADR-0003's `Capabilities.server_side_cursors` comment ("false under poolers /
+  DISABLE_SERVER_SIDE_CURSORS") describes detection the driver does not do: it reads only
+  `DISABLE_SERVER_SIDE_CURSORS`. PgBouncer 1.26 reports `pgbouncer.pool_mode` at login, so the
+  driver could detect it; whether to detect, warn or refuse is PR 3's decision.
+- **Named prepared statements under transaction pooling without PgBouncer's tracking** (a user
+  setting: `server_side_binding` with a `prepare_threshold`) break or return wrong results. The
+  default configuration is safe.
+- **Session state other than tracked parameters** (`assume_role`, user `SET`, anything a pin
+  sets outside a transaction) leaks between clients in transaction mode.
+
+## Inputs for PR 3 and #8
+
+- Transaction mode keeps the ADR-0001 contract only for work inside a transaction: `async_atomic`
+  begins before any statement, so its statements share one server session (measured with `pin()`
+  + `begin()`); a pin without a transaction (internal only) does not.
+- Cancel and the cancel-in-transaction contract (ADR-0003 Decision 7) hold client side in both
+  modes; server side, PgBouncer keeps the backend of a discarded client unless it is left inside a
+  failed transaction. "Sessions a cancel leaves on the server" (#7b, #8) are PgBouncer pool
+  members behind a proxy, not extra server sessions.
+- Pool sizing (#8): in session mode every client connection of every process holds a server
+  connection for its lifetime (`sum(max_size) <= default_pool_size` per database/user, or clients
+  queue for `query_wait_timeout`); in transaction mode only running statements and open
+  transactions (pins) hold one, so the client pools may be larger than PgBouncer's pool.

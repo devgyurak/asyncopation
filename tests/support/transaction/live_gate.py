@@ -17,7 +17,6 @@ from typing import Any
 import pytest
 
 from harness.catalog.models import Book
-from harness.settings import VENDOR
 from tests.support.aio import collect
 from tests.support.executors.ops import in_gather_child, raised_by
 from tests.support.hooks.events import Recorder
@@ -43,9 +42,7 @@ GATED_READS: list[Any] = [
     "stream",
     pytest.param(
         "aiterator",
-        # PostgreSQL only: elsewhere the module's XFAIL_UNTIL_ASYNCMY applies (no async driver).
         marks=pytest.mark.xfail(
-            VENDOR == "postgresql",
             raises=NotImplementedError,
             strict=True,
             reason="aiterator() arrives with #15",
@@ -273,7 +270,7 @@ async def timeout_caught_inside_block(table: str) -> MarkedExit:
             await insert("a", table)
             try:
                 async with asyncio.timeout(0.3):
-                    await sleep_statement(30)
+                    await sleep_statement()
             except TimeoutError as exc:
                 seen["inner"] = exc
 

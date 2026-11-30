@@ -3,13 +3,12 @@
 import pytest
 
 from harness.seed import N_BOOKS
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.transaction.live_orders import post_concurrent_orders, post_one_order
 
 PREFIXES = [
     pytest.param("/sync", id="sync"),
     pytest.param("/core", id="core"),
-    pytest.param("/aopt", id="asyncopation", marks=XFAIL_UNTIL_ASYNCMY),
+    pytest.param("/aopt", id="asyncopation"),
 ]
 # `raises=AssertionError`: the status assertion comes first in the test, so only the expected 500
 # of the pending scenario is an xfail; a transport error or a malformed body stays a failure.

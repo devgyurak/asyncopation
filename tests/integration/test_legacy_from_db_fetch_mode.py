@@ -7,7 +7,6 @@ the sync ORM; the fetch mode deliberately does not."""
 import pytest
 
 from asyncopation import aq
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.deprecations import differential_allowing_warnings, evaluation_recording
 from tests.support.engine.stages import (
     access_error,
@@ -24,8 +23,6 @@ from tests.support.legacy_models import (
     LegacyFromDbBook,
     LegacyNoneBook,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 @pytest.mark.parametrize(

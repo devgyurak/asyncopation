@@ -34,15 +34,10 @@ async def table(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]
 async def single_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
     """`table` with a pool of exactly one connection: the next borrower gets the connection the
     block held (or its replacement)."""
-    from django.db import connections
-
     from tests.support.lifecycle.postgres import patched_alias_settings
+    from tests.support.transaction.live_sql import single_pool_settings
 
-    options = {
-        **connections.settings["default"].get("OPTIONS", {}),
-        "pool": {"min_size": 1, "max_size": 1, "timeout": 5},
-    }
-    with patched_alias_settings("default", OPTIONS=options):
+    with patched_alias_settings("default", **single_pool_settings()):
         prepare_registry()
         yield tx_table
         await release_drivers()

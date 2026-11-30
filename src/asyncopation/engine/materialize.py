@@ -21,7 +21,8 @@ the code that follows the ``execute_sql`` call in Django's iterables.
 # FETCH_ONE (asyncopation._django.query, #81, ADR-0006 Decision 4). A None that a from_db() override
 # returns is not added to the peers list: Django's iterable raises TypeError (`weak_ref(None)`) under
 # a mode that tracks peers, ours passes the None through as under one that does not (#15, ADR-0006
-# Decision 4); the populators of a deprecated binding do the same (`_django.query._populate`).
+# Decision 4); the populators of a model that overrides from_db() do the same
+# (`_django.query._populate`).
 
 from __future__ import annotations
 

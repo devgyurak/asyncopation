@@ -318,7 +318,7 @@ ported = true
 module = "django.db.models.query"
 names = ["QuerySet.get", "QuerySet.first", "QuerySet.count", "QuerySet.exists", "RelatedPopulator.populate"]
 used_by = ["src/asyncopation/engine/read.py", "src/asyncopation/_django/query.py"]
-reason = "Ported: aget / afirst / acount / aexists follow these methods (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut). `RelatedPopulator.populate` (`_django.query._populate`) replaces the method on the populators of a deprecated `from_db()` binding so that a None it returns is not added to the peers list (Django's raises TypeError under a mode that tracks peers; #15, ADR-0006 Decision 4)"
+reason = "Ported: aget / afirst / acount / aexists follow these methods (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut). `RelatedPopulator.populate` (`_django.query._populate`) replaces the method on the populators of a model that overrides `from_db()` so that a None it returns is not added to the peers list (Django's raises TypeError under a mode that tracks peers; #15, ADR-0006 Decision 4)"
 verified_against = "6.1.3"
 ported = true
 
@@ -470,7 +470,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.query.RelatedPopulator"
 names = ["populate"]
 used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/query.py"]
-reason = "Called per row for every `select_related` populator, as ModelIterable does; replaced on the populators of a deprecated `from_db()` binding by the ported `_django.query._populate` (#15)"
+reason = "Called per row for every `select_related` populator, as ModelIterable does; replaced on the populators of a model that overrides `from_db()` by the ported `_django.query._populate` (#15)"
 verified_against = "6.1.3"
 signatures = { populate = "(self, row, from_obj)" }
 
@@ -492,8 +492,8 @@ signatures = { is_cached = "(self, instance)" }
 [[attribute]]
 owner = "django.db.models.fetch_modes.FetchMode"
 names = ["track_peers"]
-used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch_modes.py"]
-reason = "Decides whether the instances of one evaluation share a peers list (FETCH_PEERS and our FETCH_RAISE_PEERS, ADR-0010); `FetchRaisePeers` overrides it (`track_peers = True`), so a rename would silently disable its peers"
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/query.py"]
+reason = "Decides whether the instances of one evaluation share a peers list (FETCH_PEERS and our FETCH_RAISE_PEERS, ADR-0010); `FetchRaisePeers` overrides it (`track_peers = True`), so a rename would silently disable its peers; the ported `RelatedPopulator.populate` (`_django.query._populate`) reads it as Django's does"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -529,6 +529,7 @@ owner = "django.db.models.query.RelatedPopulator"
 names = [
     "from_db",
     "related_populators",
+    "model_cls",
     "reorder_for_init",
     "cols_start",
     "cols_end",
@@ -541,7 +542,7 @@ names = [
     "remote_setter",
 ]
 used_by = ["src/asyncopation/_django/query.py"]
-reason = "`from_db` (what `_get_from_db` bound in `__init__`) is replaced, on every populator and recursively through `related_populators`, when it is the deprecated binding without `fetch_mode`, so `select_related` instances keep the QuerySet's mode (#81); the others are read by the ported `populate` installed on those populators, which keeps a None `from_db()` result out of the peers list (#15)"
+reason = "`from_db` (what `_get_from_db` bound in `__init__`) is replaced, on every populator and recursively through `related_populators`, when it is the deprecated binding without `fetch_mode`, so `select_related` instances keep the QuerySet's mode (#81); `model_cls` tells a model that overrides `from_db()`, whose populators get the ported `populate` that keeps a None `from_db()` result out of the peers list; it reads the others (#15)"
 verified_against = "6.1.3"
 
 # --------------------------------------------------------------------------- MySQL / MariaDB compile-only wrapper (#6)

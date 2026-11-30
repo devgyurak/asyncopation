@@ -77,7 +77,9 @@ not see the compile-only wrapper (ADR-0008 Decision 2), which the integration te
 counting sync connection attempts. A `from_db()` override that does not accept `fetch_mode`
 (deprecated in Django 6.1) is bound without the mode by Django; `_django.query` wraps that binding
 (root and `select_related` populators) so its instances still get the QuerySet's fetch mode
-(ADR-0006 Decision 4, #81).
+(ADR-0006 Decision 4, #81). A None a `from_db()` override returns is passed through without
+becoming a peer: the materializer skips it at the root, and the populators of a model that
+overrides `from_db()` get a ported `RelatedPopulator.populate` with the same guard (#15).
 
 Beyond `alist` (#6, PR #67): `engine.runner` is the sans-I/O runner (`Compile`, `Execute` and
 `Convert` requests, `run_core(core, alias)`: it opens the alias, resolves the executor and the

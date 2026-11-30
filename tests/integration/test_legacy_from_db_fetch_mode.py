@@ -12,6 +12,7 @@ from tests.support.deprecations import differential_allowing_warnings, evaluatio
 from tests.support.engine.stages import (
     access_error,
     blocked_access,
+    cached_flags,
     cached_related,
     fetch_mode_names,
     peer_shape,
@@ -121,6 +122,11 @@ async def test_single_read_of_a_from_db_override_without_fetch_mode_blocks_defer
             lambda: BookOfLegacyAuthor.objects.select_related("author__publisher").order_by("pk"),
             id="nested-select-related",
         ),
+        pytest.param(lambda: LegacyNoneBook.objects.order_by("pk"), id="root-none"),
+        pytest.param(
+            lambda: BookOfLegacyNoneAuthor.objects.select_related("author").order_by("pk"),
+            id="select-related-none",
+        ),
     ],
 )
 async def test_rows_of_a_from_db_override_without_fetch_mode_match_sync(async_env, build):
@@ -158,24 +164,55 @@ _TWO_LEVELS = [
     ),
 ]
 _LEVELS = [
-    pytest.param((), id="root"),
     pytest.param(("author",), id="select-related"),
     pytest.param(("author", "publisher"), id="nested-select-related"),
+]
+_NONE_ROOTS = [
+    pytest.param(lambda: aq(LegacyNoneBook.objects.order_by("pk")[:2]).alist(), id="aq"),
+    pytest.param(lambda: LegacyNoneBook.aobjects.order_by("pk")[:2].alist(), id="aobjects"),
+]
+_NONE_RELATED = [
+    pytest.param(
+        lambda: aq(
+            BookOfLegacyNoneAuthor.objects.select_related("author").order_by("pk")[:2]
+        ).alist(),
+        id="aq",
+    ),
+    pytest.param(
+        lambda: BookOfLegacyNoneAuthor.aobjects.select_related("author").order_by("pk")[:2].alist(),
+        id="aobjects",
+    ),
 ]
 
 
 @pytest.mark.parametrize("evaluate", _ROOTS)
-async def test_legacy_from_db_rows_are_fetch_raise_peers_and_share_one_peers_list(
-    async_env, evaluate
-):
+async def test_legacy_from_db_rows_are_fetch_raise_peers(async_env, evaluate):
     # when
     rows, _caught = await evaluation_recording(evaluate)
     # then
     assert set(fetch_mode_names(rows)) == {"FetchRaisePeers"}
+
+
+@pytest.mark.parametrize("evaluate", _ROOTS)
+async def test_legacy_from_db_rows_share_one_peers_list(async_env, evaluate):
+    # when
+    rows, _caught = await evaluation_recording(evaluate)
+    # then
     assert peer_shape(rows) == (1, 2, True)
 
 
-@pytest.mark.parametrize("path", _LEVELS[1:])
+@pytest.mark.parametrize("path", _LEVELS)
+@pytest.mark.parametrize("evaluate", _TWO_LEVELS)
+async def test_select_related_legacy_from_db_objects_are_fetch_raise_peers(
+    async_env, evaluate, path
+):
+    # when
+    rows, _caught = await evaluation_recording(evaluate)
+    # then
+    assert set(fetch_mode_names(rows, *path)) == {"FetchRaisePeers"}
+
+
+@pytest.mark.parametrize("path", _LEVELS)
 @pytest.mark.parametrize("evaluate", _TWO_LEVELS)
 async def test_select_related_legacy_from_db_objects_share_their_level_s_peers_list(
     async_env, evaluate, path
@@ -183,7 +220,6 @@ async def test_select_related_legacy_from_db_objects_share_their_level_s_peers_l
     # when
     rows, _caught = await evaluation_recording(evaluate)
     # then
-    assert set(fetch_mode_names(rows, *path)) == {"FetchRaisePeers"}
     assert peer_shape(related_objects(rows, *path)) == (1, 2, True)
 
 
@@ -223,37 +259,26 @@ async def test_a_blocked_access_of_a_legacy_from_db_object_names_afetch(
     )
 
 
-async def test_the_none_a_legacy_from_db_returns_is_passed_through_by_aq(async_env):
+@pytest.mark.parametrize("evaluate", _NONE_ROOTS)
+async def test_the_none_a_legacy_from_db_returns_is_passed_through(async_env, evaluate):
     # when
-    rows, _caught = await evaluation_recording(
-        lambda: aq(LegacyNoneBook.objects.order_by("pk")[:2]).alist()
-    )
+    rows, _caught = await evaluation_recording(evaluate)
     # then: a None is no peer (Django's FETCH_PEERS raises TypeError here)
     assert rows == [None, None]
 
 
-@pytest.mark.parametrize(
-    "evaluate",
-    [
-        pytest.param(
-            lambda: aq(
-                BookOfLegacyNoneAuthor.objects.select_related("author").order_by("pk")[:2]
-            ).alist(),
-            id="aq",
-        ),
-        pytest.param(
-            lambda: (
-                BookOfLegacyNoneAuthor.aobjects.select_related("author").order_by("pk")[:2].alist()
-            ),
-            id="aobjects",
-        ),
-    ],
-)
-async def test_a_none_select_related_legacy_from_db_is_cached_and_the_rows_stay_peers(
-    async_env, evaluate
-):
+@pytest.mark.parametrize("evaluate", _NONE_RELATED)
+async def test_a_none_select_related_legacy_from_db_is_cached_as_none(async_env, evaluate):
+    # when
+    rows, _caught = await evaluation_recording(evaluate)
+    # then: cached (not merely missing) as None
+    assert cached_flags(rows, "author") == [True, True]
+    assert cached_related(rows, "author") == [None, None]
+
+
+@pytest.mark.parametrize("evaluate", _NONE_RELATED)
+async def test_the_rows_over_a_none_select_related_level_stay_peers(async_env, evaluate):
     # when
     rows, _caught = await evaluation_recording(evaluate)
     # then
-    assert cached_related(rows, "author") == [None, None]
     assert peer_shape(rows) == (1, 2, True)

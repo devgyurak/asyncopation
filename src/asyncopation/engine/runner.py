@@ -202,7 +202,7 @@ def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> 
             f"{runner}() cannot serve a {type(request).__name__} request"
             f" (a core yielding it is driven by {other}())"
         )
-    raise TypeError(f"{runner}() got {request!r} from the core, which is not a request")
+    raise TypeError(f"{runner}() got a {type(request).__name__} from the core, which is no request")
 
 
 async def run_scopeless_core[T](core: Core[T]) -> T:

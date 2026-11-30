@@ -657,7 +657,7 @@ module = "django.db.models.fields.related_descriptors"
 names = ["ForwardManyToOneDescriptor"]
 signatures = { "ForwardManyToOneDescriptor.get_prefetch_querysets" = "(self, instances, querysets=None)", "ForwardManyToOneDescriptor.get_queryset" = "(self, *, instance)" }
 used_by = ["src/asyncopation/_django/prefetch.py"]
-reason = "The plain forward foreign key (its `remote_field.multiple`) is the one prefetcher whose `get_prefetch_querysets` builds its QuerySet without evaluating it, so `prepare_level` calls it as it is (it reads the FK attnames, so instances with a deferred one are refused first) and refuses every other prefetcher before any I/O (ADR-0010 Decision 6 lists the three `get_prefetch_querysets` as ported; the plain-FK one needs no split, so it is called, and its body, `get_queryset` and `is_cached` are AST pinned instead (tests/support/ported_drift.py `REUSED`); the one-to-one, reverse one-to-one and GFK halves are ported in later #15 PRs)"
+reason = "The plain forward foreign key (its `remote_field.multiple`) is the one prefetcher whose `get_prefetch_querysets` builds its QuerySet without evaluating it, so `prepare_level` calls it as it is (it reads the FK attnames, so instances with a deferred one are refused first) and refuses every other prefetcher before any I/O. ADR-0010 lists the plain-FK `get_prefetch_querysets` as usable as it is (Context) and ports only the one-to-one, reverse one-to-one and GFK ones (Decision 9, later #15 PRs); its body, `get_queryset` and `is_cached` are AST pinned (tests/support/ported_drift.py `REUSED`)"
 verified_against = "6.1.3"
 
 [[internal]]
@@ -695,6 +695,20 @@ names = ["bulk_batch_size"]
 signatures = { bulk_batch_size = "(self, fields, objs)" }
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "Answers a `BatchSize` request from the compile-only wrapper's `ops` (`_django.query.bulk_batch_size`; reads only `len(objs)`, the fields and settings or class attributes), for the batched `in_bulk` of the deferred-field `afetch()` (ADR-0010 Decision 4)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.related.ForeignObject"
+names = ["local_related_fields"]
+used_by = ["src/asyncopation/_django/prefetch.py"]
+reason = "The local fields whose attnames the plain-FK `get_prefetch_querysets` reads; `prepare_level` refuses instances where one is deferred before that read"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.related_descriptors.ForwardManyToOneDescriptor"
+names = ["field"]
+used_by = ["src/asyncopation/_django/prefetch.py"]
+reason = "The foreign key a prefetcher descriptor manages: its `remote_field.multiple` tells the plain foreign key from a one-to-one, and its `local_related_fields` name the attnames that must be loaded"
 verified_against = "6.1.3"
 
 # --------------------------------------------------------------------------- Runtime dependencies (#49)

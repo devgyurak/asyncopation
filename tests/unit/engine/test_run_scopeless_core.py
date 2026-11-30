@@ -208,14 +208,15 @@ async def test_a_core_that_ignores_the_close_keeps_the_cancellation_with_a_note(
     assert outcome.notes[0].startswith("closing the core also raised RuntimeError(")
 
 
-async def test_something_that_is_no_request_is_refused_with_a_type_error(compile_env):
+@pytest.mark.parametrize("value", [None, BrokenRepr()], ids=["none", "broken-repr"])
+async def test_something_that_is_no_request_is_refused_with_a_type_error(compile_env, value):
     # given
     log = []
     # when
-    outcome = await scopeless(mixing_core(None, log), log)
+    outcome = await scopeless(mixing_core(value, log), log)
     # then
     assert outcome.error_type == "TypeError"
-    assert "not a request" in str(outcome.error)
+    assert "which is no request" in str(outcome.error)
 
 
 @pytest.mark.parametrize(("fields", "count"), [(1, 70_000), (2, 70_000), (2, 10)])

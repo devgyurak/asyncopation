@@ -112,11 +112,22 @@ async def test_a_cancellation_before_the_evaluation_ends_leaves_every_relation_c
     )
 
 
-async def test_an_author_assigned_by_another_task_during_the_await_is_kept(compile_env):
+async def test_an_author_cached_with_the_same_key_during_the_await_is_kept(compile_env):
     # given
     books = three_books()
     # when
     assigned = await prefetch_while_another_task_assigns(compile_env, books)
+    # then: book 3 got the row-loaded author 10, book 1 keeps the one assigned meanwhile
+    assert books[0].author is assigned
+    assert books[2].author is not assigned
+    assert prefetch_state(books).author_pks == (10, 11, 10)
+
+
+async def test_an_author_with_another_key_assigned_during_the_await_is_kept(compile_env):
+    # given
+    books = three_books()
+    # when
+    assigned = await prefetch_while_another_task_assigns(compile_env, books, pk=99)
     # then
     assert books[0].author is assigned
     assert prefetch_state(books).author_pks == (99, 11, 10)
@@ -163,7 +174,9 @@ async def test_two_gathered_prefetches_of_the_same_books_keep_the_first_assignme
     # when
     outcome = await two_gathered_prefetches(compile_env, three_books())
     # then
-    assert outcome == GatheredPrefetches(all_cached=True, from_one_run=True, results_differ=True)
+    assert outcome == GatheredPrefetches(
+        all_cached=True, from_first_finished=True, results_differ=True
+    )
 
 
 async def test_a_prefetch_of_items_that_are_no_model_instances_does_nothing(compile_env):

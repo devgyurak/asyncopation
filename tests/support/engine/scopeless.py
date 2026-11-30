@@ -304,10 +304,13 @@ async def prefetch_cancelled_before_the_evaluation_ends(
     return await cancelled_in_flight(env, core, log)
 
 
-async def prefetch_while_another_task_assigns(env: CompileEnv, books: list[Book]) -> Author:
-    """Run the prefetch; while its statement is in flight another task sets ``books[0].author``.
-    Returns the author that task assigned."""
-    assigned = Author(pk=99, name="assigned")
+async def prefetch_while_another_task_assigns(
+    env: CompileEnv, books: list[Book], pk: int = 10
+) -> Author:
+    """Run the prefetch; while its statement is in flight another task sets ``books[0].author`` to
+    an author with ``pk`` (10, the key the prefetch asked for: only the cache re-check can keep it;
+    another pk also changes the key). Returns the author that task assigned."""
+    assigned = Author(pk=pk, name="assigned")
 
     async def assign() -> None:
         books[0].author = assigned
@@ -339,7 +342,7 @@ async def prefetch_failing(env: CompileEnv, books: list[Book]) -> Outcome:
 @dataclass(frozen=True)
 class GatheredPrefetches:
     all_cached: bool
-    from_one_run: bool  # every cached author is an object one of the two runs loaded
+    from_first_finished: bool  # every cached author is an object the run that ended first loaded
     results_differ: (
         bool  # the two runs loaded distinct objects (so the check above means something)
     )
@@ -350,16 +353,21 @@ async def two_gathered_prefetches(env: CompileEnv, books: list[Book]) -> Gathere
     hold = env.default.hold_statements()
     env.default.queue(list(AUTHOR_ROWS))
     env.default.queue(list(AUTHOR_ROWS))
-    first = asyncio.ensure_future(run_scopeless_core(prefetch_level_core(books, "author")))
-    second = asyncio.ensure_future(run_scopeless_core(prefetch_level_core(books, "author")))
+    finished: list[int] = []
+    tasks = [
+        asyncio.ensure_future(run_scopeless_core(prefetch_level_core(books, "author")))
+        for _ in range(2)
+    ]
+    for index, task in enumerate(tasks):
+        task.add_done_callback(lambda _, index=index: finished.append(index))
     await hold.wait_entered(2)
     hold.release()
-    loaded = await asyncio.gather(first, second)
+    loaded = await asyncio.gather(*tasks)
     cached = {id(book._state.fields_cache.get("author")) for book in books}  # ty: ignore[missing-attribute]
     runs = [{id(author) for author in run} for run in loaded]
     return GatheredPrefetches(
         all_cached=all("author" in book._state.fields_cache for book in books),  # ty: ignore[unsupported-operator]
-        from_one_run=any(cached <= run for run in runs),
+        from_first_finished=cached <= runs[finished[0]],
         results_differ=not (runs[0] & runs[1]),
     )
 

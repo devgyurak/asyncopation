@@ -45,7 +45,8 @@ errors         (outside the stack) public exceptions such as ConcurrentQueryErro
 ## Accepted decisions
 ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycle, 0005 hooks,
 0006 public API attachment, 0007 sans-I/O ports and `_django`, 0008 compile-only wrapper and
-`compile_scope` (`docs/adr/`). Code must follow them;
+`compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`
+(`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)
@@ -97,7 +98,9 @@ the drift test. See the `port-django-internals` skill.
 ## Public API
 `aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `async_atomic`, `configure()` / `setup()` /
 `close()`, the ASGI lifespan wrapper, `ConcurrentQueryError` and `SyncEvaluationError` (`asyncopation.errors`,
-re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), fetch-mode constants and
+re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
+`AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`; ADR-0010, #15; the `FETCH_RAISE_PEERS` mode object in
+`_django.fetch_modes` is not public) and
 `asyncopation.testing` (`__all__`: `RecordingDriver`, `RecordingConnection`, `Statement`,
 `NoQueuedResult`, `Capabilities`, `ExecResult`). `asyncopation.drivers` is internal and
 experimental, not public API.

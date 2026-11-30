@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import os
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import asynccontextmanager, suppress
 from typing import Any, NoReturn
@@ -33,6 +34,27 @@ _TUPLE_STATUSES = frozenset(
 )
 _CURSOR_IDS = itertools.count(1)
 _RECOVERY_TIMEOUT = 5.0  # seconds to cancel + roll back a statement before discarding
+# Per-process part of stream cursor names: read from the OS (never from the seedable `random`
+# module) and read again in a child after fork(), which inherits the parent's value.
+_PROCESS_TOKEN = os.urandom(8).hex()
+
+
+def _new_process_token() -> None:
+    global _PROCESS_TOKEN  # one value per process, replaced only after fork()
+    _PROCESS_TOKEN = os.urandom(8).hex()
+
+
+if hasattr(os, "register_at_fork"):  # POSIX only; there is no fork() to follow elsewhere
+    os.register_at_fork(after_in_child=_new_process_token)
+
+
+def _stream_cursor_name() -> str:
+    """A server cursor name no other process uses: the counter keeps names in one process apart
+    (a pooled connection outlives the wrapper that borrowed it) and the process token keeps them
+    apart from other processes. Behind a transaction-pooling proxy a held cursor's FETCH can land
+    on a server connection holding another process's cursor; with a shared name it would read
+    that cursor's rows, with distinct names it fails (issue #89, docs/proxy-measurements.md)."""
+    return f"_asyncopation_curs_{_PROCESS_TOKEN}_{next(_CURSOR_IDS)}"
 
 
 # Ported from django/db/backends/postgresql/base.py::ServerSideCursor @ 6.1.3
@@ -154,8 +176,7 @@ class PostgresConnection:
     def _stream_cursor(self) -> Any:
         if not self._server_side_cursors:  # DISABLE_SERVER_SIDE_CURSORS: chunk a client cursor
             return self._raw.cursor()
-        # Unique across wrappers: a pooled connection outlives the wrapper that borrowed it.
-        name = f"_asyncopation_curs_{next(_CURSOR_IDS)}"
+        name = _stream_cursor_name()
         # Ported from django/db/backends/postgresql/base.py::create_cursor @ 6.1.3
         # Changes: none in the decision logic (`withhold=connection.autocommit`, scrollable=False);
         # the cursor must survive outside a transaction. Added: DISABLE_SERVER_SIDE_CURSORS falls

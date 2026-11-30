@@ -9,11 +9,20 @@ from tests.support.drivers import (
     close_before_open_and_twice,
     custom_subclass,
     error_with_diag,
+    first_stream_cursor_names,
     lookup_error,
     mapped_from,
     offline_driver,
     open_error,
 )
+
+
+def test_stream_cursor_names_differ_between_processes():
+    # when: four processes name their first stream cursor (seeded alike, forked)
+    names = first_stream_cursor_names()
+    # then
+    assert len(names) == 4
+    assert len(set(names)) == 4
 
 
 def test_capabilities_before_open_raise_runtime_error():

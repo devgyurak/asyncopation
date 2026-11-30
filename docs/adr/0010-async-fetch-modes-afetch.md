@@ -6,7 +6,7 @@
   draft; the maintainer asked for an ADR-0006 Decision 4 amendment, which the `docs-and-adr` rule
   does not allow here (see the end of Context), so accepting this ADR also accepts the change of form
   to a partial supersession; accepted by: maintainer (@devgyurak), 2026-11-30 (the final wording
-  and the partial-supersession form of ADR-0006 and ADR-0009 Decision 4) in the PR #TBD review
+  and the partial-supersession form of ADR-0006 and ADR-0009 Decision 4) in the PR #77 review
 - Architect review: APPROVE WITH CHANGES (architect review 2026-11-30, 16 required changes
   applied; re-review 2026-11-30: APPROVE WITH CHANGES, 4 remaining changes applied; final: APPROVE)
 - Supersedes in part: [ADR-0006](0006-public-api-attachment.md) Decision 4 and the PR #67 mark of

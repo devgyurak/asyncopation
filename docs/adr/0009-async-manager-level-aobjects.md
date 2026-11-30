@@ -10,7 +10,7 @@
   2026-11-26 at 7eac090: APPROVE; PR #73 review changes re-reviewed 2026-11-26: APPROVE WITH
   CHANGES, 1 change applied; final: APPROVE)
 - Amended: 2026-11-26 (#72, PR #75) - Decision 1 (the binding helper and the binding state use the prefix `_asyncopation_`, and every `_asyncopation_` name is reserved; slots are copied by their stored names) and Decision 4 (a copied method's QuerySet is built when it is called, not when it is read; any `BaseManager` a proxied method returns is re-bound, not only a `Manager`; an awaitable or async generator stored on the manager is refused without being closed; only an unstarted coroutine a call returns is closed (`inspect.getcoroutinestate` is `CORO_CREATED`), and any other returned awaitable, a started coroutine, a future or task included, is refused and left as it is (an unstarted coroutine the method also keeps elsewhere is still closed); a manager attached to no model raises `TypeError`), new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #75 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-26, changes applied; final: APPROVE; re-reviewed 2026-11-30 after the maintainer changed the future/task item: APPROVE WITH CHANGES, 2 changes applied; final: APPROVE; re-reviewed again 2026-11-30 after the maintainer limited closing to an unstarted coroutine: APPROVE)
-- Partially superseded: 2026-11-30 (#14, PR #TBD) - Decision 4 in so far as it names the mode object `FETCH_RAISE` that `aq(manager)`, the fresh `all()` / `get_queryset()` result and the re-wrapped user-method results get (it becomes `FETCH_RAISE_PEERS`, a `FetchRaise` subclass that tracks peers; a fresh QuerySet already in either raising mode is cloned, one in neither is switched in place), and the Validation item "a copied QuerySet method returns an `AsyncQuerySet` in `FETCH_RAISE`" are superseded by [ADR-0010](0010-async-fetch-modes-afetch.md); every other Decision, Consequence and Validation item stays Accepted
+- Partially superseded: 2026-11-30 (#14, PR #77) - Decision 4 in so far as it names the mode object `FETCH_RAISE` that `aq(manager)`, the fresh `all()` / `get_queryset()` result and the re-wrapped user-method results get (it becomes `FETCH_RAISE_PEERS`, a `FetchRaise` subclass that tracks peers; a fresh QuerySet already in either raising mode is cloned, one in neither is switched in place), and the Validation item "a copied QuerySet method returns an `AsyncQuerySet` in `FETCH_RAISE`" are superseded by [ADR-0010](0010-async-fetch-modes-afetch.md); every other Decision, Consequence and Validation item stays Accepted
 - Supersedes in part: [ADR-0006](0006-public-api-attachment.md) Decision 3 (the `aobjects` shape),
   the first half of its Consequences bullet on manager-only methods and its last Validation item
   (the `AsyncQuerySet` return type); ADR-0006 Decisions 1, 2, 4, 5 and 6 stay in force
@@ -215,7 +215,7 @@ class). The new requirement (async manager methods) does not change any of these
      not the two of today's `aq(get_queryset())` path, and none more than Django's
      `Model.objects.filter(...)`. For every copied name `Model.aobjects.<name>` therefore behaves as
      `aq(Model._default_manager).<name>` (a user QuerySet method included, chaining or not).
-     *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #TBD): the fresh `get_queryset()` result is switched to
+     *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): the fresh `get_queryset()` result is switched to
      `FETCH_RAISE_PEERS` in place, unless it already is in Django's `FETCH_RAISE` or in
      `FETCH_RAISE_PEERS` (`isinstance(mode, FetchRaise)`), which marks it as possibly shared and
      gets a clone.*
@@ -227,7 +227,7 @@ class). The new requirement (async manager methods) does not change any of these
      Decision 4's assumption that a real `Manager.get_queryset()` returns a fresh QuerySet (a
      shared one that is not `FETCH_RAISE` gets `FETCH_RAISE` set on it in place) now applies to
      `aobjects` too, as it already does to `aq(Model.objects)`.
-     *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #TBD): read "a shared one in neither raising mode gets
+     *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): read "a shared one in neither raising mode gets
      `FETCH_RAISE_PEERS` set on it in place".*
    - **A name the manager defines itself** (`all`, `get_queryset`, `db_manager`, a custom
      manager's `published`, an override of a copied name such as `filter`, an alias of a copy, an
@@ -264,7 +264,7 @@ class). The new requirement (async manager methods) does not change any of these
        result of Django's own `BaseManager.all()` / `get_queryset()` (whatever `get_queryset`
        override `all()` calls) is switched to `FETCH_RAISE` in place; the result of a user-defined
        method, an `all()` override included, is a clone unless its result cache is filled;
-       *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #TBD): the mode switched in place and given to the
+       *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): the mode switched in place and given to the
        clones is `FETCH_RAISE_PEERS`, under the same `isinstance(mode, FetchRaise)` sharing test;*
      - a `Manager` (`db_manager()`) is re-bound: a copy of the manager-level object (Decision 1)
        bound to that manager and its model, so `Model.aobjects.db_manager("other")` keeps the
@@ -415,7 +415,7 @@ Implemented in the follow-up issue to #69 (PR 2); every item below is a test the
   with the manager's filter; a copied QuerySet method returns an `AsyncQuerySet` in `FETCH_RAISE`;
   `Model.aobjects.all()` applies an `all()` override, `Model.aobjects.filter()` does not (as
   Django).
-  *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #TBD): a copied QuerySet method returns an `AsyncQuerySet` in
+  *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): a copied QuerySet method returns an `AsyncQuerySet` in
   `FETCH_RAISE_PEERS`; the rest of this item stands.*
 - unit (routing): an alias of a copy (`published = Manager.filter`), a manager-defined `filter`
   override and a decorated copy take the manager path; a chained `from_queryset` (QS1, then QS2)

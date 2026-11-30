@@ -128,7 +128,7 @@ authoritative. SQL-shape facts (`RETURNING` support and the like) are the compil
   transaction".
 - Consequence for features: prefetch levels and `afetch` batches run sequentially inside a
   transaction and may run in parallel outside one (Ecto `preload(in_parallel)`).
-  *Clarified 2026-11-30 by ADR-0010 (#14, PR #TBD): the statements of one `afetch` run sequentially in
+  *Clarified 2026-11-30 by ADR-0010 (#14, PR #77): the statements of one `afetch` run sequentially in
   Django's order, outside a transaction too (no `Batch` in #15); concurrency comes from the caller
   gathering several `afetch` calls.*
 - Pool `acquire` is shielded from cancellation, and release always runs (DAB `UPSTREAMING.md`).

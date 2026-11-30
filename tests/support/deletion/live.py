@@ -723,6 +723,15 @@ async def with_a_querying_default(name: str) -> Refusal:
     return Refusal(error, await in_sync(table_rows) == before, writes)
 
 
+def writes_before_the_hub_delete() -> int:
+    """The writes of hub-2's atomic path before its DELETE: the rims' fast delete and three field
+    updates, plus (MySQL / MariaDB, `can_defer_constraint_checks` False) the nullable CASCADE's
+    NULL update of the spokes."""
+    from harness.settings import VENDOR
+
+    return 4 if VENDOR == "postgresql" else 5
+
+
 STATEMENT_POINTS: dict[str, Callable[[str], bool]] = {
     "collect-select": lambda sql: sql.lstrip().upper().startswith("SELECT"),
     "hub-delete": lambda sql: sql.lstrip().upper().startswith("DELETE") and "catalog_hub" in sql,

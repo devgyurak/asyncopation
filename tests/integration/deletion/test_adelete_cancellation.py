@@ -12,6 +12,7 @@ from tests.support.deletion.live import (
     STATEMENT_POINTS,
     cancelled_in_a_receiver,
     cancelled_in_a_statement,
+    writes_before_the_hub_delete,
 )
 
 pytestmark = XFAIL_UNTIL_ASYNCMY
@@ -86,7 +87,7 @@ async def test_adelete_cancelled_in_a_statement_propagates_the_cancellation(dele
     ("point", "writes"),
     [
         pytest.param("collect-select", 0, id="collect-select"),
-        pytest.param("hub-delete", 4, id="hub-delete"),  # rims' delete, three field updates
+        pytest.param("hub-delete", writes_before_the_hub_delete(), id="hub-delete"),
     ],
 )
 async def test_adelete_cancelled_in_a_statement_rolls_back_its_writes(delete_env, point, writes):

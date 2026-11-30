@@ -67,6 +67,7 @@ __all__ = [
     "reverse_after_fetch",
     "reverse_before_fetch",
     "reverse_fetch_one_assign",
+    "skips_assignment",
     "uses_6_1_4_get",
 ]
 
@@ -361,12 +362,18 @@ def parent_from_columns(fetcher: Fetcher, instance: Any) -> Any:
     return None
 
 
+def skips_assignment(fetcher: Fetcher, instance: Any, key: Any) -> bool:
+    """Decision 8's re-check after a one-path query built from ``key``: the relation became cached,
+    or the key changed, while the query was awaited (the result then belongs to nobody)."""
+    return fetcher.descriptor.is_cached(instance) or fetcher.key(instance) != key
+
+
 def forward_fetch_one_assign(fetcher: Fetcher, instance: Any, key: Any, rel_obj: Any) -> None:
     """``ForwardManyToOneDescriptor.fetch_one`` after ``get_object``: cache ``rel_obj`` on
     ``instance`` (and the instance on a one-to-one's ``rel_obj``), unless the relation was cached or
     the key changed while the query was awaited (Decision 8: kept, or left uncached)."""
     descriptor = fetcher.descriptor
-    if descriptor.is_cached(instance) or fetcher.key(instance) != key:
+    if skips_assignment(fetcher, instance, key):
         return
     descriptor.field.set_cached_value(instance, rel_obj)
     # If this is a one-to-one relation, set the reverse accessor cache on the related object to the
@@ -421,6 +428,6 @@ def reverse_fetch_one_assign(fetcher: Fetcher, instance: Any, key: Any, rel_obj:
     descriptor = fetcher.descriptor
     if rel_obj is not None:
         descriptor.related.field.set_cached_value(rel_obj, instance)
-    if descriptor.is_cached(instance) or fetcher.key(instance) != key:
+    if skips_assignment(fetcher, instance, key):
         return  # the loaded object is dropped; its back-pointer above reaches nothing
     descriptor.related.set_cached_value(instance, rel_obj)

@@ -634,3 +634,57 @@ def locked_shops(count: int) -> list[LockedShop]:
             for pk in range(1, count + 1)
         ]
     )
+
+
+# -- a one-path `get()` that finds no row while another task acts (Decision 8) -----------------
+
+
+async def run_while_another_task_caches_the_same_key(
+    env: CompileEnv, instance: Book, mode: Any
+) -> tuple[Run, Author]:
+    """``afetch(instance, "author")`` whose `get()` finds no row; during it another task assigns an
+    author with the same key (as after creating that row)."""
+    assigned = Author(pk=instance.author_id, name="created meanwhile")
+
+    async def assign() -> None:
+        instance.author = assigned
+
+    env.default.during = assign
+    return await run(env, instance, "author", [], mode=mode), assigned
+
+
+@dataclass(frozen=True)
+class CoreEnd:
+    raised: str | None  # the exception type the core raised, if any
+    cached: bool  # the relation cache has an entry afterwards
+
+
+def fetch_one_core_after_a_miss(*, rekey: bool) -> CoreEnd:
+    """``forward.fetch_one_core`` driven by hand: its `Evaluate` is answered with no row, the key
+    changed meanwhile (``rekey``) or not."""
+    from asyncopation.fetch import forward
+
+    book = books(10)[0]
+    core = forward.fetch_one_core(fetch.resolve(book, "author"), book)
+    next(core)
+    if rekey:
+        book.author_id = 12
+    try:
+        core.send([])
+    except StopIteration:
+        return CoreEnd(None, cached(book, "author") != "<missing>")
+    except Exception as exc:
+        return CoreEnd(type(exc).__name__, cached(book, "author") != "<missing>")
+    raise AssertionError("the core asked for another request")
+
+
+def assignments_with_the_check_forced(monkeypatch: Any) -> tuple[bool, bool]:
+    """Whether the forward and reverse one-path assignments cache anything when
+    `skips_assignment` always answers True (they must use that one check)."""
+    monkeypatch.setattr(fetch, "skips_assignment", lambda *args: True)
+    book = books(10)[0]
+    fetch.forward_fetch_one_assign(fetch.resolve(book, "author"), book, (10,), Author(pk=10))
+    author = authors(10)[0]
+    profile = AuthorProfile(pk=1, author_id=10)
+    fetch.reverse_fetch_one_assign(fetch.resolve(author, "profile"), author, (10,), profile)
+    return cached(book, "author") != "<missing>", cached(author, "profile") != "<missing>"

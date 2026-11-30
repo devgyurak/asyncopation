@@ -18,9 +18,11 @@ from tests.support.afetch_unit import (
     PROFILE_ROW,
     SCOPES,
     WRITER_ROW,
+    CoreEnd,
     Essay,
     Gathered,
     Note,
+    assignments_with_the_check_forced,
     authors,
     books,
     cached,
@@ -31,6 +33,7 @@ from tests.support.afetch_unit import (
     error_case,
     essays,
     expected_error,
+    fetch_one_core_after_a_miss,
     loaded,
     locked_shops,
     modes_and_peers,
@@ -45,6 +48,7 @@ from tests.support.afetch_unit import (
     run_on,
     run_while_another_task_assigns,
     run_while_another_task_assigns_a_profile,
+    run_while_another_task_caches_the_same_key,
     run_while_another_task_changes_the_pk,
     run_while_another_task_rekeys,
     run_while_another_task_sets_none,
@@ -387,17 +391,19 @@ async def test_a_deferred_key_of_a_missing_peer_is_refused_before_the_prefetch_p
 # -- dangling keys: fetch_one and fetch_many differ (ADR-0010 Context) ------------------------
 
 
-async def test_a_dangling_key_raises_does_not_exist_on_the_one_path(compile_env):
-    # given
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_dangling_key_raises_does_not_exist_on_the_one_path(compile_env, mode):
+    # given: AFETCH_PEERS with no other live peer takes the one-path too
     book = books(99)[0]
     # when
-    outcome = await run(compile_env, book, "author", [])
+    outcome = await run(compile_env, book, "author", [], mode=mode)
     # then: nothing cached
     assert (outcome.error_type, outcome.message) == (
         "DoesNotExist",
         "Author matching query does not exist.",
     )
     assert cached(book, "author") == "<missing>"
+    assert len(outcome.statements) == 1
 
 
 # -- cancellation and other tasks -------------------------------------------------------------
@@ -670,3 +676,78 @@ async def test_an_mti_parent_queried_through_a_locking_manager_is_refused(compil
     # then
     assert outcome.error_type == "NotImplementedError"
     assert outcome.statements == []
+
+
+# -- a one-path `get()` that finds no row while another task acts (Decision 8) -----------------
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_missing_row_for_a_key_changed_during_the_await_loads_the_new_key(
+    compile_env, mode
+):
+    # given: one live peer, so both modes take the one-path
+    book = books(10)[0]
+    # when: no row for 10; another task sets the key to 12 meanwhile
+    outcome = await run_while_another_task_rekeys(
+        compile_env, book, [12], [[], [AUTHOR_ROWS[12]]], mode
+    )
+    # then: what `book.author` returns now
+    assert outcome.value_pk == 12
+    assert outcome.params == [(10,), (12,)]
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_missing_row_for_both_keys_raises_does_not_exist_for_the_new_key(compile_env, mode):
+    # given
+    book = books(10)[0]
+    # when
+    outcome = await run_while_another_task_rekeys(compile_env, book, [12], [[], []], mode)
+    # then
+    assert outcome.error_type == "DoesNotExist"
+    assert outcome.params == [(10,), (12,)]
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_relation_cached_with_the_same_key_during_a_missing_row_is_returned(
+    compile_env, mode
+):
+    # given
+    book = books(10)[0]
+    # when
+    outcome, assigned = await run_while_another_task_caches_the_same_key(compile_env, book, mode)
+    # then: no second statement
+    assert outcome.value is assigned
+    assert len(outcome.statements) == 1
+
+
+async def test_multiple_objects_returned_propagates_even_when_the_key_changed(compile_env):
+    # given
+    book = books(10)[0]
+    # when: two rows for one key; the key changes meanwhile
+    outcome = await run_while_another_task_rekeys(
+        compile_env, book, [12], [[AUTHOR_ROWS[10], AUTHOR_ROWS[10]]], AFETCH_ONE
+    )
+    # then
+    assert outcome.error_type == "MultipleObjectsReturned"
+    assert len(outcome.statements) == 1
+
+
+@pytest.mark.parametrize(
+    ("rekey", "expected"),
+    [
+        pytest.param(True, CoreEnd(None, False), id="key-changed"),
+        pytest.param(False, CoreEnd("DoesNotExist", False), id="key-unchanged"),
+    ],
+)
+def test_the_forward_fetch_one_core_drops_a_missing_row_only_when_the_key_changed(rekey, expected):
+    # when
+    end = fetch_one_core_after_a_miss(rekey=rekey)
+    # then: nothing cached either way
+    assert end == expected
+
+
+def test_both_one_path_assignments_use_the_one_re_check(monkeypatch):
+    # when
+    cached_flags = assignments_with_the_check_forced(monkeypatch)
+    # then
+    assert cached_flags == (False, False)

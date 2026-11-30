@@ -7,8 +7,9 @@
 """
 
 # Ported from django/db/models/fields/related_descriptors.py::ForwardManyToOneDescriptor.fetch_one, ForwardManyToOneDescriptor.fetch_many, ForwardManyToOneDescriptor.get_object, ForwardOneToOneDescriptor.get_object @ 6.1.3
-# Changes: `qs.get()` is `get_core` (one `Evaluate`); the assignment after it re-checks the relation
-# and the key (ADR-0010 Decision 8). `fetch_many` gets the missing instances from its caller
+# Changes: `qs.get()` is `get_core` (one `Evaluate`); the assignment after it, and a `DoesNotExist`
+# of the related model that it raises, re-check the relation and the key (ADR-0010 Decision 8: the
+# error propagates only when neither changed during the await). `fetch_many` gets the missing instances from its caller
 # (`_django.fetch.missing_instances`, its first line) and passes `FETCH_RAISE_PEERS` to the prefetch
 # core (Decision 3).
 
@@ -40,7 +41,14 @@ def get_object(fetcher: fetch.Fetcher, instance: Any) -> Core[Any]:
 def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[None]:
     """``fetch_one``: load the related object of ``instance`` and cache it."""
     key = fetcher.key(instance)
-    rel_obj = yield from get_object(fetcher, instance)
+    try:
+        rel_obj = yield from get_object(fetcher, instance)
+    except fetcher.descriptor.field.remote_field.model.DoesNotExist:
+        if fetch.skips_assignment(fetcher, instance, key):
+            # Decision 8: raised for a key the instance no longer has, or the relation was cached
+            # meanwhile; `afetch` returns the cached relation or runs `__get__` for the new key.
+            return
+        raise
     fetch.forward_fetch_one_assign(fetcher, instance, key, rel_obj)
 
 

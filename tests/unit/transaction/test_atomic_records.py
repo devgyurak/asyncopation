@@ -1,0 +1,74 @@
+"""One `AsyncAtomic` instance shared by tasks and re-entered in one task: its open blocks are
+recorded per task (ADR-0011 Decision 5)."""
+
+from asyncopation import ConcurrentQueryError
+from tests.support.transaction.unit_atomic import (
+    ambiguous_exit_in_another_task,
+    exit_in_another_task,
+    exit_with_an_exception_in_another_task,
+    gathered_shared_instance,
+    kinds,
+    notes_of,
+    shared_instance_nested_in_one_task,
+)
+
+
+async def test_one_instance_shared_by_concurrent_tasks_opens_one_transaction_each(execenv):
+    # when
+    concurrent = await gathered_shared_instance(execenv, 3)
+    # then
+    assert concurrent.errors == []
+    assert concurrent.borrows == 3
+    assert concurrent.kinds == {"begin": 3, "fetch_all": 3, "commit": 3}
+
+
+async def test_one_instance_nested_twice_in_one_task_nests_a_savepoint(execenv):
+    # when
+    await shared_instance_nested_in_one_task()
+    # then
+    assert kinds(execenv) == ["begin", "savepoint", "release_savepoint", "commit"]
+
+
+async def test_an_exit_in_a_task_without_a_record_uses_the_only_open_record(execenv):
+    # when
+    foreign = await exit_in_another_task(execenv)
+    # then: the record was used, so the COMMIT reached the owner check of its executor
+    assert type(foreign.error) is ConcurrentQueryError
+
+
+async def test_an_exit_in_a_task_without_a_record_releases_the_pin(execenv):
+    # when
+    foreign = await exit_in_another_task(execenv)
+    # then: the refused COMMIT left the transaction to the driver's reset on return
+    assert (foreign.in_flight, foreign.released, foreign.kinds) == (
+        0,
+        [True],
+        ["begin", "rollback"],
+    )
+
+
+async def test_a_refused_exit_request_is_a_note_on_the_exception_of_the_block(execenv):
+    # when
+    returned, block_error = await exit_with_an_exception_in_another_task(execenv)
+    # then: the block's exception is not suppressed (`__aexit__` returned None) and carries
+    # the refusal
+    assert returned is None
+    assert len(notes_of(block_error)) == 1
+    assert "ConcurrentQueryError" in notes_of(block_error)[0]
+
+
+async def test_an_exit_with_several_open_records_and_none_of_its_task_raises_runtime_error(
+    execenv,
+):
+    # when
+    error, _kinds = await ambiguous_exit_in_another_task(execenv)
+    # then
+    assert type(error) is RuntimeError
+    assert "contextlib.aclosing" in str(error)
+
+
+async def test_a_refused_ambiguous_exit_touches_no_record(execenv):
+    # when
+    _error, logged_kinds = await ambiguous_exit_in_another_task(execenv)
+    # then: the owner exits both of its blocks normally afterwards
+    assert logged_kinds == ["begin", "savepoint", "release_savepoint", "commit"]

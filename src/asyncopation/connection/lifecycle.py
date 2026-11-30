@@ -143,7 +143,7 @@ def is_configured_alias(alias: str) -> bool:
 def require_alias(alias: str) -> None:
     """Raise the ``ImproperlyConfigured`` that ``ensure_driver(alias)`` would raise for an unknown
     or unusable alias, without opening anything (``on_commit``, ADR-0011 Decision 10)."""
-    raise NotImplementedError
+    _config(alias)
 
 
 def compile_wrapper(alias: str) -> Any:

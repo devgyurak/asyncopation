@@ -227,9 +227,34 @@ verified_against = "6.1.3"
 [[internal]]
 module = "django.db.transaction"
 names = ["TransactionManagementError"]
-used_by = ["src/asyncopation/_django/transaction.py", "src/asyncopation/connection/executor.py"]
-reason = "Raised for later statements on a pinned connection whose transaction is broken (a statement was cancelled inside it, ADR-0001 Decision 6c), as Django's sync `atomic` does; defined only in django.db.transaction, so users catching Django's error keep working. Nothing else of that module is used (guard A101 allows exactly this name in _django/transaction.py)."
+used_by = ["src/asyncopation/_django/transaction.py", "src/asyncopation/connection/executor.py", "src/asyncopation/transaction/atomic.py"]
+reason = "Raised for later statements on a pinned connection whose transaction is broken (a statement was cancelled inside it, ADR-0001 Decision 6c), as Django's sync `atomic` does; by the `async_atomic` rollback gate while the transaction is marked for rollback (ADR-0011 Decision 8, Django's `validate_no_broken_transaction`); and when a marked or broken `async_atomic` block exits without an exception (ADR-0011 Decision 7, D3: Django passes silently there); defined only in django.db.transaction, so users catching Django's error keep working. Nothing else of that module is used (guard A101 allows exactly this name in _django/transaction.py)."
 verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.transaction"
+names = ["Atomic.__enter__", "Atomic.__exit__", "atomic"]
+used_by = ["src/asyncopation/transaction/core.py", "src/asyncopation/transaction/atomic.py"]
+reason = "Ported (ADR-0011): `enter_core` / `exit_core` are `Atomic.__enter__` / `__exit__` as sans-I/O cores with the same structure and branch order (durable check and message, savepoint stack, needs_rollback propagation, COMMIT -> ROLLBACK and savepoint error handling); `async_atomic()` keeps `atomic()`'s callable `using` form. Dropped: `_from_testcase`, the non-autocommit entry branch, `connection.close()` after a failed ROLLBACK; a broken executor takes the `closed_in_transaction` branch."
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.backends.base.base"
+names = [
+    "BaseDatabaseWrapper.on_commit",
+    "BaseDatabaseWrapper.run_and_clear_commit_hooks",
+    "BaseDatabaseWrapper.savepoint",
+    "BaseDatabaseWrapper.savepoint_commit",
+    "BaseDatabaseWrapper.savepoint_rollback",
+    "BaseDatabaseWrapper.rollback",
+    "BaseDatabaseWrapper.close",
+    "BaseDatabaseWrapper.validate_no_broken_transaction",
+]
+used_by = ["src/asyncopation/transaction/core.py", "src/asyncopation/transaction/atomic.py", "src/asyncopation/connection/executor.py"]
+reason = "Ported (ADR-0011): hook registration with savepoint-id sets and the callable `TypeError`, run-now outside a transaction, the FIFO hook run with robust logging (logger `django.db.backends.base`, both messages), hook pruning on savepoint rollback, hooks and needs_rollback cleared on rollback / close, the savepoint id counter (`s_x{n}` instead of `s{thread}_x{n}`); `validate_no_broken_transaction` is the `PinnedExecutor` rollback gate in `connection/executor.py` (message, chained from `rollback_exc`). Dropped: `on_commit`'s manual-transaction branch (`TransactionManagementError` outside autocommit): there is no public manual transaction API, and a raw `pin()` without a block runs the callback now. tests/unit/django_drift/test_transaction_drift.py pins the messages and the logger name."
+verified_against = "6.1.3"
+ported = true
 
 [[attribute]]
 owner = "django.db.backends.postgresql.base.DatabaseWrapper"

@@ -4,6 +4,7 @@ import pytest
 
 from harness.seed import N_BOOKS
 from tests.support.backends import XFAIL_UNTIL_ASYNCMY
+from tests.support.transaction.live_orders import post_concurrent_orders, post_one_order
 
 PREFIXES = [
     pytest.param("/sync", id="sync"),
@@ -21,8 +22,9 @@ PREFIXES_NEEDING_AFETCH = [
     pytest.param("/aopt", id="asyncopation", marks=AFETCH_PENDING),
 ]
 ASYNC_WRITE_PENDING = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="needs acreate() (#20) and async_atomic (#19)"
+    strict=True, raises=AssertionError, reason="needs acreate() (#20)"
 )
+CONCURRENT_ORDERS = 5
 PREFIXES_NEEDING_WRITES = [
     pytest.param("/sync", id="sync"),
     pytest.param("/core", id="core"),
@@ -72,3 +74,22 @@ async def test_create_order_commits_a_row(http, writable_db, book_pk, prefix):
     response = await http.post(f"{prefix}/orders/", json=payload)
     # then
     assert response.status_code == 201
+
+
+@pytest.mark.parametrize("prefix", PREFIXES_NEEDING_WRITES)
+async def test_create_order_runs_its_commit_hook(http, writable_db, book_pk, prefix):
+    # when
+    status, hooked = await post_one_order(http, prefix, book_pk)
+    # then
+    assert status == 201
+    assert hooked is True
+
+
+@pytest.mark.parametrize("prefix", PREFIXES_NEEDING_WRITES)
+async def test_concurrent_orders_each_commit_and_run_their_hook(http, writable_db, book_pk, prefix):
+    # when
+    outcome = await post_concurrent_orders(http, prefix, book_pk, CONCURRENT_ORDERS)
+    # then
+    assert outcome.statuses == [201] * CONCURRENT_ORDERS
+    assert outcome.hooked == [True] * CONCURRENT_ORDERS
+    assert (outcome.distinct_ids, outcome.committed) == (CONCURRENT_ORDERS, CONCURRENT_ORDERS)

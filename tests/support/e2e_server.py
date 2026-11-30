@@ -71,6 +71,13 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def server_pythonpath() -> str:
+    """The repository root first, then the caller's ``PYTHONPATH``: a ``--ds`` settings module
+    that lives outside the repository (a test database of its own, for parallel sessions) is
+    imported by the server too (pytest-django exports it as ``DJANGO_SETTINGS_MODULE``)."""
+    return os.pathsep.join(part for part in (str(ROOT), os.environ.get("PYTHONPATH")) if part)
+
+
 def start_server(
     db_name: str, log_dir: Path, app_name: str, *, lifespan: str = "on", timeout: float = 30.0
 ) -> ServerProcess:
@@ -79,7 +86,7 @@ def start_server(
     env = os.environ | {
         "ASYNCOPATION_DB_NAME": db_name,
         "ASYNCOPATION_APP_NAME": app_name,
-        "PYTHONPATH": str(ROOT),
+        "PYTHONPATH": server_pythonpath(),
     }
     with log_path.open("w") as log:
         proc = subprocess.Popen(

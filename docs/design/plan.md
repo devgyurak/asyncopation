@@ -304,7 +304,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 
 ### Phase 5 checklist (writes and transactions)
 
-- [ ] `async_atomic` (nested savepoints, `durable`, rollback marking) and awaitable `on_commit` (sync or async callbacks, run after the pin returned its connection), cancellation rolling back and releasing the connection (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted)
+- [x] `async_atomic` (nested savepoints, `durable`, rollback marking) and awaitable `on_commit` (sync or async callbacks, run after the pin returned its connection), cancellation rolling back and releasing the connection (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted; MySQL / MariaDB validated after #7)
 
 ---
 

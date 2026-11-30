@@ -1,8 +1,8 @@
 """Executors: how a statement reaches a connection (ADR-0001, ADR-0002).
 
 ``BorrowedExecutor`` borrows a pooled connection per statement, so concurrent ``gather`` branches
-run on different connections. ``PinnedExecutor`` keeps one connection for a whole block (the
-future ``async_atomic``, #19) and belongs to the task that opened it (the owner rule, C2): use from
+run on different connections. ``PinnedExecutor`` keeps one connection for a whole block (an
+``async_atomic`` block, ADR-0011) and belongs to the task that opened it (the owner rule, C2): use from
 another task, re-entrant use while a statement or stream is in flight and use after the block
 exited raise ``ConcurrentQueryError``. ``current_executor(alias)`` picks one.
 
@@ -330,7 +330,9 @@ class PinnedExecutor:
     """One connection for a whole block, owned by the task that opened it (ADR-0001 C2).
 
     Created by ``pin``. Transaction control passes straight through to the connection after the
-    owner check; policy (nesting, durable, ``on_commit``, ``needs_rollback``) is #19's.
+    owner check; the policy (nesting, durable, ``on_commit``, ``needs_rollback``) is
+    ``async_atomic``'s (ADR-0011), which this executor only reads through the ``transaction``
+    slot for its rollback gate.
     """
 
     pinned = True
@@ -379,12 +381,22 @@ class PinnedExecutor:
         if not self._is_owner():
             raise ConcurrentQueryError(OWNER_MESSAGE)
 
-    def _check(self) -> AsyncDbConnection:
+    # Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.validate_no_broken_transaction @ 6.1.3
+    # Changes: the gate reads `transaction.needs_rollback` (ADR-0011 Decision 8) and raises `from`
+    # `rollback_exc`; it is skipped for BEGIN / COMMIT / ROLLBACK (`gated=False`).
+    def _check(self, *, gated: bool = True) -> AsyncDbConnection:
+        """Owner, closed and busy checks, then the broken state and - for ``gated`` calls
+        (statements, streams, savepoints; not BEGIN / COMMIT / ROLLBACK) - the ``async_atomic``
+        rollback gate, Django's ``validate_no_broken_transaction`` (ADR-0001 Decision 10b
+        amendment)."""
         self.check_owner()
         if self._busy:
             raise ConcurrentQueryError(_BUSY_MESSAGE)
         if self.broken:
             raise TransactionManagementError(_BROKEN_MESSAGE)
+        transaction = self.transaction
+        if gated and transaction is not None and transaction.needs_rollback:
+            raise TransactionManagementError(_BROKEN_MESSAGE) from transaction.rollback_exc
         assert self._connection is not None
         return self._connection
 
@@ -448,8 +460,9 @@ class PinnedExecutor:
         *args: str,
         begins_transaction: bool = False,
         ends_transaction: bool = False,
+        gated: bool = False,
     ) -> None:
-        connection = self._check()
+        connection = self._check(gated=gated)
         self._busy = True
         previous = self._in_transaction
         if begins_transaction:  # a cancelled BEGIN may have left the connection discarded
@@ -490,13 +503,13 @@ class PinnedExecutor:
                 await self._control("rollback", ends_transaction=True)
 
     async def savepoint(self, sid: str) -> None:
-        await self._control("savepoint", sid)
+        await self._control("savepoint", sid, gated=True)
 
     async def release_savepoint(self, sid: str) -> None:
-        await self._control("release_savepoint", sid)
+        await self._control("release_savepoint", sid, gated=True)
 
     async def rollback_to_savepoint(self, sid: str) -> None:
-        await self._control("rollback_to_savepoint", sid)
+        await self._control("rollback_to_savepoint", sid, gated=True)
 
     # -- teardown ------------------------------------------------------------------------
     async def close_streams(self) -> None:
@@ -532,8 +545,8 @@ _borrowed: dict[str, BorrowedExecutor] = {}
 
 @asynccontextmanager
 async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
-    """Pin one connection of ``alias`` to the current task for the block (the future
-    ``async_atomic``). The owner pinning the same alias again reuses the executor; another task
+    """Pin one connection of ``alias`` to the current task for the block (``async_atomic``,
+    ADR-0011). The owner pinning the same alias again reuses the executor; another task
     doing so raises ``ConcurrentQueryError``; another alias is independent."""
     mapping = _pinned.get()
     existing = mapping.get(alias)
@@ -548,14 +561,15 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
         finally:
             existing.depth -= 1
         return
-    task = asyncio.current_task()
-    if task is None:  # pragma: no cover - a coroutine always runs inside a task
+    if asyncio.current_task() is None:  # pragma: no cover - a coroutine always runs in a task
         raise RuntimeError("pin() needs a running asyncio task")
     driver = await ensure_driver(alias)
     unit = _Unit(alias)  # no await since ensure_driver returned
     try:
         async with driver.connection() as connection:
-            executor = PinnedExecutor(alias, driver, connection, task)
+            # The owner is looked up here, not kept in a local: this suspended frame must not hold
+            # the task strongly (async_atomic keeps its blocks per task, weakly - ADR-0011 Decision 5).
+            executor = PinnedExecutor(alias, driver, connection, _current_task())
             registry.register_pin(alias, executor)
             if registry.pins_closed(asyncio.get_running_loop()):  # close() passed while we waited
                 executor.mark_drivers_closed()
@@ -574,6 +588,12 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
                 _forget_pin(alias, executor)
     finally:
         unit.finish()
+
+
+def _current_task() -> asyncio.Task[Any]:
+    task = asyncio.current_task()
+    assert task is not None  # checked when the pin started
+    return task
 
 
 def _forget_pin(alias: str, executor: PinnedExecutor) -> None:

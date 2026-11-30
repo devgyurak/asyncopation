@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from harness.settings import VENDOR
-from tests.support.e2e_server import ServerProcess, start_server
+from tests.support.e2e_server import ServerProcess, server_pythonpath, start_server
 from tests.support.lifecycle.postgres import new_application_name
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,7 +34,7 @@ def live_server_url(seeded_db: None, django_db_blocker, tmp_path_factory) -> Ite
     log_path = tmp_path_factory.mktemp("uvicorn") / "server.log"
     env = os.environ | {
         "ASYNCOPATION_DB_NAME": connection.settings_dict["NAME"],
-        "PYTHONPATH": str(ROOT),
+        "PYTHONPATH": server_pythonpath(),
     }
     with log_path.open("w") as log:
         proc = subprocess.Popen(

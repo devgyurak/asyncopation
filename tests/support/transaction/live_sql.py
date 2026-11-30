@@ -1,0 +1,245 @@
+"""Live-database vocabulary of the async_atomic integration tests: a vendor-neutral scratch table,
+backend-specific probe SQL, raw writes through the current executor, pool snapshots and the
+transaction statements seen by an observer or by Django's query log.
+
+The scratch table is created, read and dropped through Django's sync connection in a worker thread
+(``in_sync``), so it works on every backend without a driver of our own. Its name carries a per-run
+suffix: concurrent checkouts share the test database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import uuid
+from collections.abc import Iterable
+from contextlib import suppress
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
+
+from django.db import connections
+
+from harness.settings import VENDOR
+from tests.support.aio import wait_until
+from tests.support.seeded import in_sync
+
+ALIAS = "default"
+TABLE = f"asyncopation_tx_{uuid.uuid4().hex[:8]}"
+
+_SLEEP = {
+    "postgresql": "SELECT pg_sleep(%s)",
+    "mysql": "SELECT SLEEP(%s)",
+    "mariadb": "SELECT SLEEP(%s)",
+}
+_BACKEND_PID = {
+    "postgresql": "SELECT pg_backend_pid()",
+    "mysql": "SELECT CONNECTION_ID()",
+    "mariadb": "SELECT CONNECTION_ID()",
+}
+# True when the session is inside a transaction that already ran an earlier statement (in
+# autocommit every statement is its own transaction, so this is false).
+_IN_TRANSACTION = {
+    "postgresql": (
+        "SELECT xact_start < query_start FROM pg_stat_activity WHERE pid = pg_backend_pid()"
+    ),
+    "mysql": (
+        "SELECT COUNT(*) > 0 FROM information_schema.innodb_trx "
+        "WHERE trx_mysql_thread_id = CONNECTION_ID()"
+    ),
+    "mariadb": (
+        "SELECT COUNT(*) > 0 FROM information_schema.innodb_trx "
+        "WHERE trx_mysql_thread_id = CONNECTION_ID()"
+    ),
+}
+
+SLEEP_SQL = _SLEEP[VENDOR]
+BACKEND_PID_SQL = _BACKEND_PID[VENDOR]
+IN_TRANSACTION_SQL = _IN_TRANSACTION[VENDOR]
+
+
+# --------------------------------------------------------------------------- scratch table
+def _run_sync(sql: str, params: Any = None) -> list[tuple[Any, ...]]:
+    with connections[ALIAS].cursor() as cursor:
+        cursor.execute(sql, params)
+        if cursor.description is None:
+            return []
+        return [tuple(row) for row in cursor.fetchall()]
+
+
+async def sync_sql(sql: str, params: Any = None) -> list[tuple[Any, ...]]:
+    """One statement on Django's sync connection (autocommit) in a worker thread."""
+    return await in_sync(partial(_run_sync, sql, params))
+
+
+async def create_table() -> str:
+    await sync_sql(f"DROP TABLE IF EXISTS {TABLE}")
+    await sync_sql(f"CREATE TABLE {TABLE} (name varchar(64) PRIMARY KEY)")
+    return TABLE
+
+
+async def drop_table() -> None:
+    await sync_sql(f"DROP TABLE IF EXISTS {TABLE}")
+
+
+async def clear_table(table: str = TABLE) -> None:
+    await sync_sql(f"DELETE FROM {table}")
+
+
+async def committed_names(table: str = TABLE) -> list[str]:
+    """What another session sees: the committed names, sorted."""
+    return [row[0] for row in await sync_sql(f"SELECT name FROM {table} ORDER BY name")]
+
+
+def insert_sql(table: str = TABLE) -> str:
+    return f"INSERT INTO {table} (name) VALUES (%s)"
+
+
+def select_sql(table: str = TABLE) -> str:
+    return f"SELECT name FROM {table} ORDER BY name"
+
+
+# --------------------------------------------------------------------------- the current executor
+def current() -> Any:
+    """The executor the current task would use for ``default`` (pinned inside a block)."""
+    from asyncopation.connection.executor import current_executor
+
+    return current_executor(ALIAS)
+
+
+async def insert(name: str, table: str = TABLE) -> None:
+    """A raw-SQL write through the current executor (no write API before #20)."""
+    await current().execute(insert_sql(table), (name,))
+
+
+async def visible_names(table: str = TABLE) -> list[str]:
+    """The names the current executor sees (its own uncommitted writes included)."""
+    return [row[0] for row in await current().fetch_all(select_sql(table), None)]
+
+
+async def backend_pid() -> int:
+    return (await current().fetch_all(BACKEND_PID_SQL, None))[0][0]
+
+
+async def in_transaction() -> bool:
+    """Whether the current executor's session is inside a transaction (one statement first, so a
+    session in autocommit answers False)."""
+    await current().fetch_all("SELECT 1", None)
+    return bool((await current().fetch_all(IN_TRANSACTION_SQL, None))[0][0])
+
+
+async def sleep_statement(seconds: float = 30) -> None:
+    await current().fetch_all(SLEEP_SQL, (seconds,))
+
+
+async def warm_up() -> None:
+    """Open the driver (lazily, by one borrowed statement) so that pool statistics exist."""
+    from asyncopation.connection.executor import BorrowedExecutor
+
+    await BorrowedExecutor(ALIAS).fetch_all("SELECT 1", None)
+
+
+# --------------------------------------------------------------------------- pool snapshots
+@dataclass(frozen=True)
+class PoolSnapshot:
+    """Pool counters of ``default`` on this loop plus the registry's in-flight units."""
+
+    in_use: int
+    idle: int
+    waiting: int
+    in_flight: int
+
+
+def pool_snapshot() -> PoolSnapshot:
+    from asyncopation.connection import registry
+
+    stats = registry.pool_stats(ALIAS)
+    return PoolSnapshot(stats.in_use, stats.idle, stats.waiting, registry.in_flight(ALIAS))
+
+
+async def settled_snapshot(
+    baseline: PoolSnapshot | None = None, within: float = 5.0
+) -> PoolSnapshot:
+    """The snapshot once nothing is in use, waiting or in flight (and, given a baseline, once the
+    pool has replaced discarded connections up to the baseline's idle count). Returns the current
+    snapshot when that does not happen within ``within`` seconds."""
+    wanted_idle = 0 if baseline is None else baseline.idle
+
+    async def settled() -> bool:
+        snap = pool_snapshot()
+        return (snap.in_use, snap.waiting, snap.in_flight) == (0, 0, 0) and snap.idle >= wanted_idle
+
+    with suppress(TimeoutError):
+        await wait_until(settled, within=within)
+    return pool_snapshot()
+
+
+async def baseline_snapshot() -> PoolSnapshot:
+    """Warm the driver up and return the settled snapshot every scenario must return to."""
+    await warm_up()
+    return await settled_snapshot()
+
+
+# --------------------------------------------------------------------------- transaction statements
+_CONTROL_PREFIXES = (
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
+    "SAVEPOINT",
+    "RELEASE SAVEPOINT",
+)
+_SID = re.compile(r"\bs\d*_x\d+\b")
+
+
+def normalized_controls(sqls: Iterable[str]) -> list[str]:
+    """The transaction-control statements among ``sqls``, unquoted, with savepoint ids replaced by
+    ``sp1``, ``sp2``... in order of first appearance (Django's ids are ``s<thread>_x<n>``, ours
+    ``s_x<n>``)."""
+    names: dict[str, str] = {}
+
+    def rename(match: re.Match[str]) -> str:
+        return names.setdefault(match.group(0), f"sp{len(names) + 1}")
+
+    controls = []
+    for sql in sqls:
+        plain = sql.strip().replace('"', "").replace("`", "")
+        if plain.upper().startswith(_CONTROL_PREFIXES):
+            controls.append(_SID.sub(rename, plain))
+    return controls
+
+
+def observed_controls(recorder: Any) -> list[str]:
+    """The normalized control statements an ADR-0005 recorder saw start (BEGIN / COMMIT / ROLLBACK
+    are ``transaction`` events, savepoint statements ``query`` events)."""
+    return normalized_controls(event.sql for event in recorder.started)
+
+
+def django_controls(captured: Iterable[dict[str, Any]]) -> list[str]:
+    """The normalized control statements of Django's query log (``CaptureQueriesContext``)."""
+    return normalized_controls(query["sql"] for query in captured)
+
+
+# --------------------------------------------------------------------------- small helpers
+class ScenarioError(Exception):
+    """The error a scenario raises on purpose inside a block."""
+
+
+def error_name(exc: BaseException | None) -> str | None:
+    return None if exc is None else type(exc).__name__
+
+
+def cause_of(exc: BaseException | None) -> BaseException | None:
+    """``exc.__cause__`` (``None`` for no exception)."""
+    return None if exc is None else exc.__cause__
+
+
+async def first_of(event: asyncio.Event, task: asyncio.Task[Any], within: float = 10.0) -> bool:
+    """Wait until ``event`` is set or ``task`` is done (whichever comes first); True when the
+    event was set. A task that fails early (e.g. an unsupported backend) ends the wait."""
+    waiter = asyncio.ensure_future(event.wait())
+    try:
+        await asyncio.wait({waiter, task}, timeout=within, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+    return event.is_set()

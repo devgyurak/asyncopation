@@ -8,7 +8,7 @@ The cores contain no ``await`` and no I/O; ``asyncopation.transaction.atomic`` d
 """
 
 # Ported from django/db/transaction.py::Atomic.__enter__, Atomic.__exit__ @ 6.1.3
-# Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.on_commit, savepoint, savepoint_rollback, rollback @ 6.1.3
+# Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.on_commit, savepoint, savepoint_commit, savepoint_rollback, rollback, close @ 6.1.3
 # Changes: every connection call is a request (`_Begin`, `_Commit`, `_Rollback`, `_SavepointCreate`,
 # `_SavepointRelease`, `_SavepointRollback`); the state lives on `AtomicState`, not the connection;
 # dropped: `_from_testcase`, the non-autocommit entry branch (`commit_on_exit = False`), Django's
@@ -20,8 +20,11 @@ The cores contain no ``await`` and no I/O; ``asyncopation.transaction.atomic`` d
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
+
+from django.db import DatabaseError, Error
 
 __all__ = [
     "AtomicState",
@@ -42,6 +45,14 @@ MARKED_EXIT_MESSAGE = (
     "for rollback; its changes were not committed."
 )
 """The D3 error of ADR-0011 Decision 7."""
+
+MISORDERED_EXIT_MESSAGE = (
+    "async_atomic: this block is being left while a block it encloses is still open (an async "
+    "generator that holds an async_atomic block was left suspended, e.g. by `async for ... break`); "
+    "its transaction is rolled back or marked for rollback. Close such a generator before leaving "
+    "the enclosing block: `async with contextlib.aclosing(gen()) as rows:`"
+)
+"""The error of an exit out of nesting order (ADR-0011 Decision 6, amended 2026-11-30)."""
 
 
 # -- requests (private: ADR-0007 reserves `Savepoint` / `Atomic` for engine requests) ---------
@@ -114,27 +125,39 @@ class AtomicState:
     def new_savepoint_id(self) -> str:
         """``s_x{n}`` from the per-transaction counter (Django's ``s{thread}_x{n}`` minus the
         thread id)."""
-        raise NotImplementedError
+        self.savepoint_state += 1
+        return f"s_x{self.savepoint_state}"
 
     def mark_for_rollback(self, exc: BaseException | None) -> None:
         """``needs_rollback = True`` and ``rollback_exc = exc`` (ADR-0011 Decision 8)."""
-        raise NotImplementedError
+        self.needs_rollback = True
+        self.rollback_exc = exc
 
     def clear_rollback(self) -> None:
         """The transaction is healthy again: ``needs_rollback = False``, ``rollback_exc = None``."""
-        raise NotImplementedError
+        self.needs_rollback = False
+        self.rollback_exc = None
 
     def add_hook(self, func: Callable[[], Any], robust: bool) -> None:
         """``BaseDatabaseWrapper.on_commit`` inside a block: ``(set(savepoint_ids), func, robust)``."""
-        raise NotImplementedError
+        self.run_on_commit.append((set(self.savepoint_ids), func, robust))
 
     def drop_hooks_of(self, sid: str) -> None:
         """``BaseDatabaseWrapper.savepoint_rollback``: drop every hook registered under ``sid``."""
-        raise NotImplementedError
+        self.run_on_commit = [
+            (sids, func, robust) for (sids, func, robust) in self.run_on_commit if sid not in sids
+        ]
 
     def take_hooks(self) -> list[Hook]:
         """Swap the hook list out (``run_and_clear_commit_hooks``) and return it."""
-        raise NotImplementedError
+        hooks, self.run_on_commit = self.run_on_commit, []
+        return hooks
+
+    def rolled_back(self) -> None:
+        """``BaseDatabaseWrapper.rollback`` (and ``close``): the transaction ended, so the hooks
+        and the rollback mark go with it."""
+        self.run_on_commit = []
+        self.clear_rollback()
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,13 +169,17 @@ class ExitResult:
     """The block exited without an exception while marked for rollback or broken (D3)."""
     cause: BaseException | None = None
     """``rollback_exc`` at the time of a marked exit (the D3 error is raised ``from`` it)."""
+    misordered: RuntimeError | None = None
+    """The block was not the innermost open one: the error to raise (or to note) once the pin has
+    exited (Decision 6, amended)."""
 
 
 # -- cores -------------------------------------------------------------------------------
 def check_durable(state: AtomicState | None, durable: bool) -> None:
     """The durable check of ``Atomic.__enter__``: ``RuntimeError(DURABLE_MESSAGE)`` when a
     durable block is entered inside another block of the same transaction."""
-    raise NotImplementedError
+    if durable and state is not None and state.atomic_blocks:
+        raise RuntimeError(DURABLE_MESSAGE)
 
 
 def enter_core(state: AtomicState, block: Block, *, broken: bool) -> ControlCore[None]:
@@ -160,18 +187,143 @@ def enter_core(state: AtomicState, block: Block, *, broken: bool) -> ControlCore
     yield ``_Begin``; otherwise yield ``_SavepointCreate`` when ``block.savepoint`` and the
     transaction is neither marked nor ``broken``, and append the sid (or ``None``). The block is
     appended to ``atomic_blocks`` once the requests succeeded."""
-    raise NotImplementedError
-    yield  # pragma: no cover
+    if not state.atomic_blocks:
+        # Reset state when entering an outermost atomic block (a new transaction).
+        state.clear_rollback()
+        state.savepoint_ids = []
+        state.run_on_commit = []
+        state.committed = False
+    if state.atomic_blocks:
+        # We're already in a transaction; create a savepoint, unless we were told not to or
+        # we're already in a transaction that's marked for rollback (or broken: Django's
+        # `close()` marks it, ADR-0011 Decision 5).
+        if block.savepoint and not state.needs_rollback and not broken:
+            sid = state.new_savepoint_id()
+            yield _SavepointCreate(sid)
+            state.savepoint_ids.append(sid)
+        else:
+            state.savepoint_ids.append(None)
+    else:
+        yield _Begin()
+    state.atomic_blocks.append(block)
 
 
 def exit_core(
-    state: AtomicState, exc: BaseException | None, *, broken: bool
+    state: AtomicState, block: Block, exc: BaseException | None, *, broken: bool
 ) -> ControlCore[ExitResult]:
-    """``Atomic.__exit__`` for the innermost open block (ADR-0011 Decisions 6-9).
+    """``Atomic.__exit__`` for ``block`` (ADR-0011 Decisions 6-9).
 
     ``exc`` is the block's exception (``None`` on a normal exit); ``broken`` is the executor's
     broken flag when the exit began (Django's ``closed_in_transaction``: no request at all).
     Errors the ported clauses re-raise propagate; a nested exit that ends with an exception they
-    do not handle marks the transaction first."""
-    raise NotImplementedError
-    yield  # pragma: no cover
+    do not handle marks the transaction first. A block that is not the innermost open one takes
+    ``_exit_out_of_order`` instead."""
+    if not state.atomic_blocks or state.atomic_blocks[-1] is not block:
+        return (yield from _exit_out_of_order(state, block, broken=broken))
+    state.atomic_blocks.pop()
+    outermost = not state.savepoint_ids
+    sid = None if outermost else state.savepoint_ids.pop()
+    marked_exit = exc is None and (broken or state.needs_rollback)
+    cause = None if broken else state.rollback_exc
+    handled = False  # the exception propagating is one a ported clause re-raises on purpose
+    try:
+        if broken:
+            # Django's `closed_in_transaction`: the database (here: the driver, which closed the
+            # connection) performs the rollback by itself; nothing is sent at any level.
+            pass
+        elif exc is None and not state.needs_rollback:
+            if not outermost:
+                # Release savepoint if there is one
+                if sid is not None:
+                    try:
+                        yield _SavepointRelease(sid)
+                    except DatabaseError:
+                        try:
+                            yield _SavepointRollback(sid)
+                            state.drop_hooks_of(sid)
+                            # The savepoint won't be reused. Release it to minimize overhead
+                            # for the database server.
+                            yield _SavepointRelease(sid)
+                        except Error as error:
+                            # If rolling back to a savepoint fails, mark for rollback at a
+                            # higher level and avoid shadowing the original exception.
+                            state.mark_for_rollback(error)
+                        handled = True
+                        raise
+            else:
+                # Commit transaction
+                try:
+                    yield _Commit()
+                except DatabaseError:
+                    # Django drops the connection when this ROLLBACK fails; the driver resets (or
+                    # discards) it when the pin returns it (ADR-0011 Decision 9, ADR-0003 D7).
+                    with suppress(Error):
+                        yield _Rollback()
+                    state.rolled_back()
+                    handled = True
+                    raise
+                state.committed = True
+        else:
+            # This flag will be set to True again if there isn't a savepoint allowing to perform
+            # the rollback at this level.
+            state.needs_rollback = False
+            if not outermost:
+                # Roll back to savepoint if there is one, mark for rollback otherwise.
+                if sid is None:
+                    state.mark_for_rollback(exc if exc is not None else state.rollback_exc)
+                else:
+                    try:
+                        yield _SavepointRollback(sid)
+                        state.drop_hooks_of(sid)
+                        state.clear_rollback()
+                        # The savepoint won't be reused. Release it to minimize overhead for
+                        # the database server.
+                        yield _SavepointRelease(sid)
+                    except Error as error:
+                        # If rolling back to a savepoint fails, mark for rollback at a higher
+                        # level and avoid shadowing the original exception.
+                        state.mark_for_rollback(error)
+            else:
+                # Roll back transaction
+                # An error during rollback means that something went wrong with the connection;
+                # Django drops it, the driver resets or discards it on return (Decision 9).
+                with suppress(Error):
+                    yield _Rollback()
+                state.rolled_back()
+    except BaseException as failure:
+        # A nested exit that fails in a way the clauses above do not handle leaves its savepoint
+        # neither rolled back nor released: no enclosing block may COMMIT it (Decision 9).
+        if not outermost and not handled:
+            state.mark_for_rollback(failure)
+        raise
+    return ExitResult(outermost, marked_exit, cause if marked_exit else None)
+
+
+def _exit_out_of_order(
+    state: AtomicState, block: Block, *, broken: bool
+) -> ControlCore[ExitResult]:
+    """Blocks exit in the reverse order of entry (ADR-0011 Decision 6, amended 2026-11-30): a block
+    left while a block it encloses is still open (an async generator suspended inside its own
+    block) sends no other request. The outermost one rolls the transaction back and clears the
+    state; a nested one leaves the lists, takes the savepoints of the blocks above it away (a
+    later ROLLBACK TO one of them must not clear the mark: the writes of this block lie below
+    them) and marks the transaction. A block whose transaction already ended sends nothing."""
+    error = RuntimeError(MISORDERED_EXIT_MESSAGE)
+    position = next((i for i, open_ in enumerate(state.atomic_blocks) if open_ is block), None)
+    if position is None:
+        # Its transaction already ended: an enclosing block was left first.
+        return ExitResult(outermost=False, marked_exit=False, misordered=error)
+    if position == 0:
+        if not broken:
+            with suppress(Error):
+                yield _Rollback()
+        state.rolled_back()
+        state.atomic_blocks.clear()
+        state.savepoint_ids.clear()
+        return ExitResult(outermost=True, marked_exit=False, misordered=error)
+    del state.atomic_blocks[position]
+    del state.savepoint_ids[position - 1]
+    above = len(state.savepoint_ids) - (position - 1)
+    state.savepoint_ids[position - 1 :] = [None] * above
+    state.mark_for_rollback(error)
+    return ExitResult(outermost=False, marked_exit=False, misordered=error)

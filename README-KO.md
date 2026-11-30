@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=51e8f2d9d906 -->
+<!-- i18n: source=README.md source-sha256=089166e2cdc6 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싼다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -143,13 +143,56 @@ password=make_password(password))` 같은 서브클래스 메서드로 만들 �
 
 ## 동시성과 트랜잭션
 
-`async_atomic`(#19)은 아직 없다. 아래는 그것이 기반으로 삼을 소유권 모델(ADR-0001)이다.
 트랜잭션 밖에서는 구문마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 구문이 병렬로
-실행된다. `async_atomic` 블록 안에서는 연결 하나가 그 블록을 연 태스크에 고정된다. 다른
-태스크(`gather`나 `TaskGroup`의 자식, 블록 안에서 만든 태스크)에서 쓰거나, 구문이나 스트림이 진행
-중일 때 다시 쓰거나, 블록이 끝난 뒤에 쓰면 `asyncopation.ConcurrentQueryError`가 발생한다
-(`DatabaseError`가 아니라 `RuntimeError`이므로 재시도 루프가 삼키지 않는다). 동시에 실행할 작업은
-트랜잭션 밖에서 하라.
+실행된다. `async_atomic`은 async 버전의 `transaction.atomic`이다
+([ADR-0011](docs/adr/0011-async-atomic.md)). 중첩 블록은 savepoint를 쓰고, `savepoint=False`와
+`durable=True`는 Django와 똑같이 동작하며, 예외가 나면 블록이 롤백된다.
+
+```python
+from asyncopation import async_atomic, on_commit
+
+
+async def transfer(request):
+    async with async_atomic():  # BEGIN ... COMMIT, one pinned connection
+        ...  # aq() / aobjects reads see the block's own writes
+        async with async_atomic():  # SAVEPOINT ... RELEASE SAVEPOINT
+            ...
+        await on_commit(notify)  # sync or async callable; must be awaited
+
+
+@async_atomic  # or @async_atomic(using="other", durable=True)
+async def create_order(payload): ...
+```
+
+async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때까지 블록은 `aq()` / `aobjects`의
+읽기와 커밋 훅을 묶는다.
+
+- 연결 하나가 블록을 연 태스크에 고정된다. 다른 태스크(`gather`나 `TaskGroup`의 자식, 블록 안에서
+  만든 태스크)에서 쓰거나, 구문이나 스트림이 진행 중일 때 다시 쓰거나, 블록이 끝난 뒤에 쓰면
+  `asyncopation.ConcurrentQueryError`가 발생한다(`DatabaseError`가 아니라 `RuntimeError`이므로 재시도
+  루프가 삼키지 않는다). 동시에 실행할 작업은 트랜잭션 밖에서 하라. 다른 alias는 자기만의 독립된 블록을
+  갖는다.
+- `@async_atomic`은 코루틴 함수(`async def`)만 데코레이트한다. 그 밖의 대상에는 `TypeError`가 발생한다.
+  데코레이트된 함수는 호출할 때마다 별개의 블록이 된다.
+- `await on_commit(fn, using=None, robust=False)`는 가장 바깥 블록이 커밋된 뒤 실행할 `fn`을 등록하고,
+  트랜잭션 밖이면 바로 실행한다. **반드시 await해야 한다**: `await` 없이 `on_commit(fn)`을 호출하면 아무것도
+  등록되지 않는다(Python은 코루틴이 await되지 않았다고 경고만 한다). 훅은 블록이 연결을 풀에 돌려준 뒤
+  등록 순서대로 하나씩 실행되며, 결과가 awaitable이면 await한다. 롤백된 savepoint 안에서 등록된 훅은
+  버려진다. 실패한 훅의 예외는 블록 밖으로 전파되고(데이터는 이미 커밋되었다) 남은 훅은 실행되지 않는다.
+  `robust=True`이면 그 `Exception`을 `django.db.backends.base`에 로그로 남기고 다음 훅을 실행한다. 훅은
+  최대 한 번 실행된다: COMMIT 이후에 취소되면 아직 실행되지 않은 훅은 버려진다.
+- **Django와 다른 점:** 앞선 오류로 트랜잭션이 롤백 대상으로 표시되었는데(실패한 안쪽
+  `async_atomic(savepoint=False)`의 예외를 잡은 경우, 또는 구문이 취소된 경우) 블록이 예외 *없이* 끝나면,
+  Django처럼 롤백한 뒤 `TransactionManagementError`를 낸다. Django는 조용히 롤백한다. 트랜잭션이 표시된
+  동안 쿼리는 Django와 마찬가지로 `TransactionManagementError`를 낸다.
+- 블록 안에서 취소가 일어나면 블록을 롤백하고 연결을 돌려준다(또는 폐기한다). 취소를 삼키는 일은 없다.
+- 블록을 쥔 async generator는 그것을 순회하는 태스크에서 닫아야 한다
+  (`async with contextlib.aclosing(gen()) as rows:`). `async for ... break`로는 닫히지 않는다. 블록 안에서
+  멈춘 채 남은 generator가 있으면 바깥 블록은 커밋하지 않고 롤백한 뒤 `RuntimeError`를 내고, 이벤트 루프가
+  다른 태스크에서 finalize한 generator는 커밋하지 않은 채 블록을 떠난다. 공유 인스턴스(여러 요청이 쓰는
+  모듈 수준 `async_atomic()`)는 다른 태스크에서 아예 빠져나올 수 없다. 그 연결은 블록을 연 태스크가
+  끝난 뒤에야(그 태스크가 가비지 컬렉션될 때, 또는 그 인스턴스를 다음에 사용할 때) 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 그 인스턴스로 연 자기
+  블록 안에서 닫으면 *자기* 블록이 끝난다(둘을 구별할 수 없다).
 
 ## 쿼리 관찰하기
 

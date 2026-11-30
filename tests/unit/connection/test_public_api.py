@@ -6,6 +6,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 import asyncopation
 import asyncopation.connection as connection
+import asyncopation.transaction as transaction
 from asyncopation.apps import AsyncopationConfig
 from asyncopation.connection import lifecycle, registry
 from asyncopation.connection.lifecycle import ensure_driver
@@ -41,6 +42,22 @@ def test_connection_package_reexports_the_lifecycle_api(name):
     resolved = getattr(connection, name)
     # then
     assert resolved is getattr(lifecycle, name)
+
+
+@pytest.mark.parametrize("name", ["async_atomic", "on_commit"])
+def test_top_level_package_reexports_the_transaction_api(name):
+    # when
+    resolved = getattr(asyncopation, name)
+    # then
+    assert resolved is getattr(transaction, name)
+
+
+@pytest.mark.parametrize("name", ["async_atomic", "on_commit"])
+def test_the_transaction_api_is_listed_in_both_all(name):
+    # when
+    listed = (name in asyncopation.__all__, name in transaction.__all__)
+    # then
+    assert listed == (True, True)
 
 
 @pytest.mark.parametrize("name", ["does_not_exist"])

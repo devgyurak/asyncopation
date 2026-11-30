@@ -10,6 +10,10 @@ ratio vs the baseline.
 
 ``hooks.*`` cases (see ``bench/hooks_micro.py``) time the executors on a ``RecordingDriver`` with 0
 and 1 observers: the ADR-0005 hook overhead without database noise.
+
+``transaction.*`` cases time ``async_atomic`` on the live database (ADR-0011): an empty block,
+a nested savepoint, ten ``on_commit`` hooks, and ``list20`` inside a block (compare with
+``asyncopation.list20``: the pinned executor and its rollback gate).
 """
 
 from __future__ import annotations
@@ -74,9 +78,14 @@ def compile_cases(pg_version: int | None, settings_dict: dict[str, Any] | None) 
     }
 
 
+def _noop_hook() -> None:
+    pass
+
+
 def build_cases(
     pk: int, pg_version: int | None = None, settings_dict: dict[str, Any] | None = None
 ) -> dict[str, Case]:
+    from asyncopation import async_atomic, on_commit
     from harness.catalog.models import Author, Book, Tag
 
     async def core_aget() -> Any:
@@ -103,6 +112,25 @@ def build_cases(
     async def aopt_list20() -> Any:
         return await Book.aobjects.all()[:20].alist()
 
+    # ADR-0011: BEGIN / COMMIT on one pinned connection, a savepoint, ten hooks, and list20 on the
+    # pinned executor (its rollback gate reads the transaction slot on every statement).
+    async def tx_empty_block() -> Any:
+        async with async_atomic():
+            pass
+
+    async def tx_nested_savepoint() -> Any:
+        async with async_atomic(), async_atomic():
+            pass
+
+    async def tx_on_commit_x10() -> Any:
+        async with async_atomic():
+            for _ in range(10):
+                await on_commit(_noop_hook)
+
+    async def tx_list20_in_block() -> Any:
+        async with async_atomic():
+            return await Book.aobjects.all()[:20].alist()
+
     return {
         "core.aget": core_aget,
         "core.gather3": core_gather3,
@@ -110,6 +138,10 @@ def build_cases(
         "asyncopation.aget": aopt_aget,
         "asyncopation.gather3": aopt_gather3,
         "asyncopation.list20": aopt_list20,
+        "transaction.empty_block": tx_empty_block,
+        "transaction.nested_savepoint": tx_nested_savepoint,
+        "transaction.on_commit_x10": tx_on_commit_x10,
+        "transaction.list20_in_block": tx_list20_in_block,
         **compile_cases(pg_version, settings_dict),
     }
 
@@ -173,7 +205,7 @@ def main() -> None:
         default="",
         help=(
             "comma separated case suffixes: aget,gather3,list20,compile_scope,as_sql_scoped,"
-            "as_sql_unscoped, hooks cases such as pinned_fetch.s0, or driver cases such as "
+            "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases such as pinned_fetch.s0, or driver cases such as "
             "select1.driver.t8 (the baselines of a selected driver case are added automatically)"
         ),
     )
@@ -200,7 +232,18 @@ def main() -> None:
 
     pg_version = connection.pg_version if connection.vendor == "postgresql" else None  # sync probe
     only = {s for s in args.only.split(",") if s}
-    known = {"aget", "gather3", "list20", "compile_scope", "as_sql_scoped", "as_sql_unscoped"}
+    known = {
+        "aget",
+        "gather3",
+        "list20",
+        "compile_scope",
+        "as_sql_scoped",
+        "as_sql_unscoped",
+        "empty_block",
+        "nested_savepoint",
+        "on_commit_x10",
+        "list20_in_block",
+    }
     unknown = sorted(only - known - driver_micro.known_suffixes() - hooks_micro.known_suffixes())
     if unknown:
         parser.error(f"--only matches no case: {', '.join(unknown)}")

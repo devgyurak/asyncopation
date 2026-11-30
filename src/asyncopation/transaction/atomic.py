@@ -11,22 +11,104 @@ below ``engine``) and runs the commit hooks after the outermost block returned i
 # Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.on_commit, run_and_clear_commit_hooks @ 6.1.3
 # Changes: async; `atomic()`'s callable `using` form kept, a non-coroutine function raises
 # `TypeError`; each decorated call enters a fresh block; `on_commit` is awaitable and awaits an
-# awaitable result; the hooks run after the pin has exited, only when the COMMIT returned (ADR-0011).
+# awaitable result; the hooks run after the pin has exited, only when the COMMIT returned; Django's
+# manual-transaction branch of `on_commit` (`TransactionManagementError` outside autocommit) is
+# dropped: there is no public manual transaction API, a raw `pin()` without a block runs the
+# callback now (ADR-0011).
 
 from __future__ import annotations
 
+import asyncio
+import functools
+import inspect
 import logging
-from collections.abc import Awaitable, Callable
+import weakref
+from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from types import TracebackType
-from typing import Any
+from typing import Any, cast, overload
 
-from asyncopation.connection.executor import PinnedExecutor
-from asyncopation.transaction.core import ControlCore
+from django.db import DEFAULT_DB_ALIAS
+
+from asyncopation._django.transaction import TransactionManagementError
+from asyncopation.connection import lifecycle
+from asyncopation.connection.executor import PinnedExecutor, current_executor, pin
+from asyncopation.transaction.core import (
+    MARKED_EXIT_MESSAGE,
+    AtomicState,
+    Block,
+    ControlCore,
+    ControlRequest,
+    ExitResult,
+    Hook,
+    _Begin,
+    _Commit,
+    _Rollback,
+    _SavepointCreate,
+    _SavepointRelease,
+    _SavepointRollback,
+    check_durable,
+    enter_core,
+    exit_core,
+)
 
 __all__ = ["AsyncAtomic", "async_atomic", "drive", "on_commit"]
 
 logger = logging.getLogger("django.db.backends.base")
 """Django's logger name, so existing logging configuration applies (ADR-0011 Decision 10)."""
+
+_RUN_NOW_FAILED = "Error calling %s in on_commit() (%s)."
+_HOOK_FAILED = "Error calling %s in on_commit() during transaction (%s)."
+_FOREIGN_EXIT = (
+    "async_atomic: a block of a shared instance (one entered more than once) is being left in a "
+    "task that did not open it, so which of its blocks to leave cannot be known; it stays open "
+    "until the task that opened it is gone. Close an async generator that holds an async_atomic "
+    "block in the task that iterates it: `async with contextlib.aclosing(gen()) as rows:`"
+)
+_NO_OPEN_BLOCK = (
+    "async_atomic: this instance has no open block to leave (it was never entered, every block it "
+    "opened was already left, or the task that opened it is gone)"
+)
+
+
+# -- the drive loop --------------------------------------------------------------------------
+def _describe(error: BaseException) -> str:
+    """``repr(error)``, or the type name when the ``repr`` itself fails: a note must never
+    replace the original exception."""
+    try:
+        return repr(error)
+    except Exception:
+        return f"{type(error).__name__} (its repr failed)"
+
+
+async def _close_streams(executor: PinnedExecutor) -> None:
+    """Close the streams still open before a statement that ends a block, after the owner check:
+    an exit in another task must not close the owner's streams before it is refused."""
+    executor.check_owner()
+    await executor.close_streams()
+
+
+async def _serve(request: ControlRequest, executor: PinnedExecutor) -> None:
+    """One control request on the pinned executor. The streams still open are closed before the
+    statements that end a block (ADR-0011 Decision 3; ADR-0001 Decision 7 amendment); a failure
+    there is the failure of the request."""
+    if isinstance(request, _SavepointCreate):
+        await executor.savepoint(request.sid)
+    elif isinstance(request, _SavepointRelease):
+        await _close_streams(executor)
+        await executor.release_savepoint(request.sid)
+    elif isinstance(request, _SavepointRollback):
+        await _close_streams(executor)
+        await executor.rollback_to_savepoint(request.sid)
+    elif isinstance(request, _Commit):
+        await _close_streams(executor)
+        await executor.commit()
+    elif isinstance(request, _Rollback):
+        await executor.rollback()  # owner check first; it closes the open streams itself
+    else:
+        assert isinstance(request, _Begin)
+        await executor.begin()
 
 
 async def drive[T](core: ControlCore[T], executor: PinnedExecutor) -> T:
@@ -35,21 +117,132 @@ async def drive[T](core: ControlCore[T], executor: PinnedExecutor) -> T:
     ``BaseException`` ends it with ``close()`` (an ``Exception`` from ``close()`` becomes a note on
     the original) and propagates. Open streams are closed before COMMIT, RELEASE SAVEPOINT and
     ROLLBACK TO SAVEPOINT."""
-    raise NotImplementedError
+    try:
+        advance: Callable[[], ControlRequest] = functools.partial(core.send, None)
+        while True:
+            try:
+                request = advance()
+            except StopIteration as stop:
+                return stop.value
+            try:
+                await _serve(request, executor)
+            except Exception as exc:
+                advance = functools.partial(core.throw, exc)
+            else:
+                advance = functools.partial(core.send, None)
+    except BaseException as original:
+        # A cancelled or failed run must not leave the core suspended; an Exception raised while
+        # closing never replaces the original (async-correctness rule 4), a BaseException does
+        # propagate. A core that returned or raised is finished and closes as a no-op.
+        try:
+            core.close()
+        except Exception as close_error:
+            original.add_note(f"closing the core also raised {_describe(close_error)}")
+        raise
+
+
+# -- the block -------------------------------------------------------------------------------
+@dataclass(eq=False, slots=True)
+class _Record:
+    """One open block: what its exit needs, so it never looks the pin up through the context."""
+
+    pin: AbstractAsyncContextManager[PinnedExecutor]
+    executor: PinnedExecutor
+    state: AtomicState
+    block: Block
+    outermost: bool
 
 
 class AsyncAtomic:
     """An ``async_atomic`` block: an async context manager and a decorator for coroutine functions.
 
-    Holds only its arguments and the records of its open blocks, per task, so one instance may be
-    shared by concurrent tasks and re-entered in one task (ADR-0011 Decision 5).
+    Holds only its arguments, the records of its open blocks, per task, and how often it was
+    entered, so one instance may be shared by concurrent tasks and re-entered in one task
+    (ADR-0011 Decision 5).
     """
 
-    def __init__(self, using: str | None, savepoint: bool, durable: bool) -> None:
-        raise NotImplementedError
+    __slots__ = ("_entries", "_records", "durable", "savepoint", "using")
 
+    def __init__(self, using: str | None, savepoint: bool, durable: bool) -> None:
+        self.using = DEFAULT_DB_ALIAS if using is None else using
+        self.savepoint = savepoint
+        self.durable = durable
+        # The tasks are held weakly: an abandoned block's records go with its owner task, and
+        # the suspended `pin()` is then finalized by the loop (Decision 5).
+        self._records: weakref.WeakKeyDictionary[asyncio.Task[Any], list[_Record]] = (
+            weakref.WeakKeyDictionary()
+        )
+        self._entries = 0
+
+    # -- records (ADR-0011 Decision 5, amended 2026-11-30) -----------------------------------
+    def _push(self, record: _Record) -> None:
+        task = asyncio.current_task()
+        assert task is not None  # pin() refused to run outside a task
+        self._entries += 1
+        if self._entries > 1:
+            self._drop_done()
+        self._records.setdefault(task, []).append(record)
+
+    def _pop(self) -> _Record | None:
+        """The record this exit leaves: the current task's last one; in a task without one (an
+        async generator finalized elsewhere) the only record of an instance entered once, or
+        ``RuntimeError`` for a shared instance; ``None`` when there is no record at all."""
+        current = asyncio.current_task()
+        stack = self._records.get(current) if current is not None else None
+        if stack:
+            owner = current
+        else:
+            found = self._foreign_record()
+            if found is None:
+                return None
+            owner, stack = found
+        assert owner is not None
+        record = stack.pop()
+        if not stack:
+            del self._records[owner]
+        return record
+
+    def _foreign_record(self) -> tuple[asyncio.Task[Any], list[_Record]] | None:
+        if self._entries > 1:
+            # The traceback of this error keeps this frame alive: no local may hold an owner
+            # task, or its record (and pin) would never be released.
+            self._drop_done()
+            raise RuntimeError(_FOREIGN_EXIT)
+        loop = asyncio.get_running_loop()
+        for task, records in list(self._records.items()):
+            if records and task.get_loop() is loop:
+                return task, records  # entered once: this is the only record there ever was
+        return None
+
+    def _drop_done(self) -> None:
+        """Drop the records of tasks that are done: none of them can be left any more, and a
+        ``rollback_exc`` traceback may hold the task (``asyncio.timeout``), which would keep its
+        weak key - and the pin - alive."""
+        for task in [task for task in list(self._records.keys()) if task.done()]:
+            del self._records[task]
+
+    # -- enter / exit ----------------------------------------------------------------------
     async def __aenter__(self) -> None:
-        raise NotImplementedError
+        manager = pin(self.using)
+        executor = await manager.__aenter__()
+        found = executor.transaction
+        outermost = found is None
+        try:
+            if outermost:
+                state = AtomicState()
+                executor.transaction = state
+            else:
+                state = cast(AtomicState, found)
+                check_durable(state, self.durable)
+            block = Block(self.savepoint, self.durable)
+            await drive(enter_core(state, block, broken=executor.broken), executor)
+        except BaseException as error:
+            if outermost:
+                executor.transaction = None
+            if not await manager.__aexit__(type(error), error, error.__traceback__):
+                raise
+            return  # pragma: no cover - pin() never suppresses an exception
+        self._push(_Record(manager, executor, state, block, outermost))
 
     async def __aexit__(
         self,
@@ -57,21 +250,130 @@ class AsyncAtomic:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        raise NotImplementedError
+        record = self._pop()
+        if record is None:
+            if exc is not None:
+                return  # nothing to leave: the block's exception propagates (Decision 5)
+            raise RuntimeError(_NO_OPEN_BLOCK)
+        executor, state = record.executor, record.state
+        outgoing: BaseException | None = exc
+        result: ExitResult | None = None
+        try:
+            core = exit_core(state, record.block, exc, broken=executor.broken)
+            result = await drive(core, executor)
+        except BaseException as failure:
+            if not record.outermost and not isinstance(failure, Exception):
+                # The core only saw GeneratorExit; the cause is the cancellation (Decision 9).
+                state.mark_for_rollback(failure)
+            if exc is not None and isinstance(failure, Exception):
+                # The block's own exception wins (async-correctness rule 4).
+                exc.add_note(f"leaving the async_atomic block also raised {_describe(failure)}")
+            else:
+                outgoing = failure
+        if record.outermost:
+            executor.transaction = None
+        await self._leave_pin(record, outgoing)
+        if outgoing is not None and outgoing is not exc:
+            raise outgoing
+        if result is not None and result.misordered is not None:
+            # Left out of nesting order (Decision 6): raised once the pin has exited, or noted.
+            if exc is None:
+                raise result.misordered
+            exc.add_note(
+                f"leaving the async_atomic block also raised {_describe(result.misordered)}"
+            )
+        if exc is not None:
+            return
+        assert result is not None  # the exit core returned
+        if result.marked_exit:
+            # D3: raised once the pin has exited (ADR-0011 Decision 7), from the error that marked it.
+            raise TransactionManagementError(MARKED_EXIT_MESSAGE) from result.cause
+        if record.outermost and state.committed:
+            await _run_hooks(state.take_hooks())
 
-    def __call__[**P, R](self, func: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
-        """Decorate a coroutine function; anything else raises ``TypeError`` (D4)."""
-        raise NotImplementedError
+    @staticmethod
+    async def _leave_pin(record: _Record, outgoing: BaseException | None) -> None:
+        """Exit the block's pin with the exception that will propagate (the pin logs its own
+        teardown errors then), or normally."""
+        if outgoing is None:
+            await record.pin.__aexit__(None, None, None)
+        else:
+            await record.pin.__aexit__(type(outgoing), outgoing, outgoing.__traceback__)
+
+    # -- decorator -------------------------------------------------------------------------
+    def __call__[**P, R](
+        self, func: Callable[P, Awaitable[R]]
+    ) -> Callable[P, Coroutine[Any, Any, R]]:
+        """Decorate a coroutine function; anything else raises ``TypeError`` (D4). Each call
+        enters a fresh block with the same arguments."""
+        if not inspect.iscoroutinefunction(func):
+            raise TypeError(
+                f"async_atomic decorates coroutine functions (async def); {func!r} is not one"
+            )
+        using, savepoint, durable = self.using, self.savepoint, self.durable
+
+        @functools.wraps(func)
+        async def inner(*args: P.args, **kwargs: P.kwargs) -> R:
+            async with AsyncAtomic(using, savepoint, durable):
+                return await func(*args, **kwargs)
+
+        return inner
 
 
+@overload
+def async_atomic[**P, R](
+    using: Callable[P, Awaitable[R]], savepoint: bool = True, durable: bool = False
+) -> Callable[P, Coroutine[Any, Any, R]]: ...
+@overload
 def async_atomic(
-    using: str | Callable[..., Any] | None = None, savepoint: bool = True, durable: bool = False
-) -> Any:
+    using: str | None = None, savepoint: bool = True, durable: bool = False
+) -> AsyncAtomic: ...
+def async_atomic(
+    using: str | Callable[..., Awaitable[Any]] | None = None,
+    savepoint: bool = True,
+    durable: bool = False,
+) -> AsyncAtomic | Callable[..., Coroutine[Any, Any, Any]]:
     """``django.db.transaction.atomic`` for async code (ADR-0011 Decision 1).
 
     ``async with async_atomic():`` or ``@async_atomic`` / ``@async_atomic(using=...)`` on a
     coroutine function. ``using=None`` is ``DEFAULT_DB_ALIAS``."""
-    raise NotImplementedError
+    # Bare decorator: @async_atomic. Decorates a coroutine function (Django: `callable(using)`).
+    if callable(using):
+        return AsyncAtomic(DEFAULT_DB_ALIAS, savepoint, durable)(
+            cast(Callable[..., Awaitable[Any]], using)
+        )
+    if using is not None and not isinstance(using, str):
+        # Not an alias: e.g. a `classmethod` / `staticmethod` object under a bare @async_atomic
+        # (not callable itself); refused at decoration, as any non-coroutine function (D4).
+        raise TypeError(
+            f"async_atomic decorates coroutine functions (async def); {using!r} is not one"
+        )
+    # Decorator: @async_atomic(...) or context manager: async with async_atomic(...): ...
+    return AsyncAtomic(using, savepoint, durable)
+
+
+# -- commit hooks ----------------------------------------------------------------------------
+async def _call(func: Callable[[], Any], robust: bool, message: str) -> None:
+    """Call a hook and await an awaitable result; robust: an ``Exception`` from either is logged
+    (never a ``CancelledError``, which is a ``BaseException``)."""
+    if not robust:
+        result = func()
+        if inspect.isawaitable(result):
+            await result
+        return
+    try:
+        result = func()
+        if inspect.isawaitable(result):
+            await result
+    except Exception as e:
+        logger.exception(message, getattr(func, "__qualname__", func), e)
+
+
+async def _run_hooks(hooks: list[Hook]) -> None:
+    """``run_and_clear_commit_hooks``, async: FIFO, one at a time; a non-robust failure or a
+    cancellation drops the rest (the list was already swapped out, as in Django)."""
+    for _sids, func, robust in hooks:
+        await _call(func, robust, _HOOK_FAILED)
 
 
 async def on_commit(
@@ -80,4 +382,15 @@ async def on_commit(
     """Run ``func`` after the current ``async_atomic`` transaction of ``using`` commits, or now
     when there is none (ADR-0011 Decision 10). Must be awaited; ``func`` may be sync or return an
     awaitable, which is awaited."""
-    raise NotImplementedError
+    if not callable(func):
+        raise TypeError("on_commit()'s callback must be a callable.")
+    alias = DEFAULT_DB_ALIAS if using is None else using
+    lifecycle.require_alias(alias)
+    executor = current_executor(alias)
+    if isinstance(executor, PinnedExecutor):
+        executor.check_owner()  # a child task, or a block that has exited (ADR-0001 Decisions 3 and 5)
+        state = executor.transaction
+        if state is not None:
+            cast(AtomicState, state).add_hook(func, robust)
+            return
+    await _call(func, robust, _RUN_NOW_FAILED)

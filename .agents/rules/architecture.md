@@ -98,7 +98,7 @@ Every private Django attribute accessed directly is a ledger `[[attribute]]` ent
 the drift test. See the `port-django-internals` skill.
 
 ## Public API
-`aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `async_atomic`, `configure()` / `setup()` /
+`aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `async_atomic` and `on_commit` (ADR-0011), `configure()` / `setup()` /
 `close()`, the ASGI lifespan wrapper, `ConcurrentQueryError` and `SyncEvaluationError` (`asyncopation.errors`,
 re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
 `AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`; ADR-0010, #15; the `FETCH_RAISE_PEERS` mode object in

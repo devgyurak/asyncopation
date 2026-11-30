@@ -13,7 +13,10 @@ Measures per-call latency of core async vs Asyncopation for single lookups, gath
 and list evaluation against the seeded DB. Writes `bench/results/micro-<ts>.json`.
 Asyncopation cases are reported as `skipped` until the API exists. Compile cases
 (`compile_scope`, `as_sql_scoped`, `as_sql_unscoped`; PostgreSQL only) measure the cost of the
-synchronous `compile_scope` swap and need no database round trip.
+synchronous `compile_scope` swap and need no database round trip. `transaction.*` cases
+(`empty_block`, `nested_savepoint`, `on_commit_x10`, `list20_in_block`) time `async_atomic`
+(ADR-0011) on the live database; `list20_in_block` against `asyncopation.list20` shows the pinned
+executor and its rollback gate (expected within noise of `develop`).
 
 ### Driver cases
 `bench/micro.py` also runs PostgreSQL driver cases (implementation in `bench/driver_micro.py`)
@@ -71,6 +74,11 @@ uses `--lifespan on` for the `asyncopation` config on PostgreSQL (its pools are 
 samples DB connections (`pg_stat_activity` / `information_schema.processlist`) and server RSS
 every 250 ms, runs k6 in docker (`docker compose --profile bench run k6`), and writes
 `bench/results/load-<ts>.json` plus a markdown table to stdout.
+
+The `write` scenario (`POST <prefix>/orders/`) runs, in every variant, a view decorated with
+`@atomic` / `@async_atomic` whose write sits in a savepoint of a shared module-level instance, plus
+one commit hook (BEGIN, SAVEPOINT, INSERT, RELEASE SAVEPOINT, COMMIT; ADR-0011). Results from
+before that shape (one plain `atomic()` block, no savepoint) are not comparable.
 
 Metrics: p50/p95/p99 latency, req/s, error rate, peak/avg DB connections, peak RSS.
 

@@ -1,9 +1,11 @@
-"""A synchronous runner for the sans-I/O cores (ADR-0007 Validation).
+"""Synchronous runners for the sans-I/O cores (ADR-0007 Validation, ADR-0011 Validation).
 
-It answers `Compile` with Django's own compiler and `Execute` with a cursor of Django's real
-connection, so the same core can run beside the async runner and beside Django's own
-`Query.get_count` / `has_results` / `get_aggregation`. Tests only: it uses Django's sync
-connection, which `src/` never does.
+`run_core_sync` answers `Compile` with Django's own compiler and `Execute` with a cursor of
+Django's real connection, so the same core can run beside the async runner and beside Django's own
+`Query.get_count` / `has_results` / `get_aggregation`. `run_control_sync` serves the six
+transaction-control requests of the `async_atomic` cores (`transaction.core`) on the same
+connection, so those cores can run beside Django's own `transaction.atomic`. Tests only: they use
+Django's sync connection, which `src/` never does.
 """
 
 from __future__ import annotations
@@ -16,6 +18,15 @@ from django.db import connections
 from asyncopation._django import aggregation
 from asyncopation.engine.compiled import CompiledQuery, ResultKind
 from asyncopation.engine.runner import Compile, Convert, Core
+from asyncopation.transaction.core import (
+    ControlCore,
+    _Begin,
+    _Commit,
+    _Rollback,
+    _SavepointCreate,
+    _SavepointRelease,
+    _SavepointRollback,
+)
 
 
 def _compile(request: Compile, alias: str) -> CompiledQuery:
@@ -71,5 +82,56 @@ def run_core_sync[T](core: Core[T], alias: str) -> T:
                 request = core.throw(exc)
             else:
                 request = core.send(answer)
+    except StopIteration as stop:
+        return stop.value
+
+
+# -- transaction control (ADR-0011) ------------------------------------------------------------
+def _savepoint_sql(connection: Any, request: Any) -> str:
+    ops = connection.ops
+    if isinstance(request, _SavepointCreate):
+        return ops.savepoint_create_sql(request.sid)
+    if isinstance(request, _SavepointRelease):
+        return ops.savepoint_commit_sql(request.sid)
+    return ops.savepoint_rollback_sql(request.sid)
+
+
+def _serve_control(request: Any, alias: str) -> None:
+    """One control request on Django's connection, the way `PinnedExecutor` serves it on a pinned
+    one: `_Begin` leaves autocommit, `_Commit` / `_Rollback` end the transaction and return to
+    autocommit, the savepoint requests run the backend's own savepoint SQL with our sid."""
+    connection = connections[alias]
+    if isinstance(request, _Begin):
+        connection.set_autocommit(False)
+    elif isinstance(request, _Commit):
+        try:
+            connection.commit()
+        finally:
+            connection.set_autocommit(True)
+    elif isinstance(request, _Rollback):
+        try:
+            connection.rollback()
+        finally:
+            connection.set_autocommit(True)
+    elif isinstance(request, (_SavepointCreate, _SavepointRelease, _SavepointRollback)):
+        with connection.cursor() as cursor:
+            cursor.execute(_savepoint_sql(connection, request))
+    else:  # pragma: no cover - a new request kind must be taught here
+        raise TypeError(f"unknown control request {request!r}")
+
+
+def run_control_sync[T](core: ControlCore[T], alias: str) -> T:
+    """Drive an `async_atomic` enter / exit core to completion on Django's sync connection; an
+    `Exception` raised while serving a request is thrown into the core (the drive loop's
+    contract, ADR-0011 Decision 3)."""
+    try:
+        request = next(core)
+        while True:
+            try:
+                _serve_control(request, alias)
+            except Exception as exc:
+                request = core.throw(exc)
+            else:
+                request = core.send(None)
     except StopIteration as stop:
         return stop.value

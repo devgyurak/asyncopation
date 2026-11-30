@@ -1,0 +1,55 @@
+"""Fixtures for the async_atomic integration tests: a vendor-neutral scratch table on the live
+test database and a configured registry (default pool, or a pool of one connection)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+import pytest
+
+from tests.support.alist_env import prepare_registry, release_drivers
+from tests.support.transaction.live_sql import create_table, drop_table
+
+
+@pytest.fixture
+async def tx_table(readonly_db: None) -> AsyncIterator[str]:
+    """The scratch table (the committed seed is never touched). Set up before the registry, so it
+    is dropped after the drivers were closed (no pooled session can still hold a lock on it)."""
+    table = await create_table()
+    yield table
+    await drop_table()
+
+
+@pytest.fixture
+async def table(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
+    """The scratch table and a configured registry with the default pool; drivers opened lazily
+    are closed afterwards."""
+    prepare_registry()
+    yield tx_table
+    await release_drivers()
+
+
+@pytest.fixture
+async def single_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
+    """`table` with a pool of exactly one connection: the next borrower gets the connection the
+    block held (or its replacement)."""
+    from django.db import connections
+
+    from tests.support.lifecycle.postgres import patched_alias_settings
+
+    options = {
+        **connections.settings["default"].get("OPTIONS", {}),
+        "pool": {"min_size": 1, "max_size": 1, "timeout": 5},
+    }
+    with patched_alias_settings("default", OPTIONS=options):
+        prepare_registry()
+        yield tx_table
+        await release_drivers()
+
+
+@pytest.fixture
+async def own_write_env(writable_db: None, lifecycle_configured: None) -> AsyncIterator[None]:
+    """A configured registry over the writable seed (a raw write into a harness table)."""
+    prepare_registry()
+    yield
+    await release_drivers()

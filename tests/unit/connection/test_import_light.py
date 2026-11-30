@@ -32,6 +32,11 @@ from tests.support.lifecycle_scripts import (
             id="interceptor-reexports",
         ),
         pytest.param("import asyncopation; asyncopation.setup; asyncopation.close", id="lazy-api"),
+        pytest.param("import asyncopation.transaction", id="transaction"),
+        pytest.param(
+            "import asyncopation; asyncopation.async_atomic; asyncopation.on_commit",
+            id="lazy-transaction",
+        ),
         pytest.param(
             "import asyncopation.connection as c; c.setup; c.close; c.configure", id="reexports"
         ),
@@ -168,6 +173,43 @@ def test_intercept_is_listed_in_the_package_all_without_loading_the_hooks_module
     ran = run_isolated(
         asyncopation_modules_script(
             "import asyncopation; assert 'intercept' in asyncopation.__all__"
+        )
+    )
+    # then
+    assert (ran.returncode, ran.stdout) == (0, "['asyncopation', 'asyncopation.errors']")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param("import asyncopation", id="package"),
+        pytest.param("from asyncopation import ConcurrentQueryError", id="error-import"),
+    ],
+)
+def test_the_transaction_package_is_not_loaded_until_async_atomic_is_accessed(statement):
+    # when
+    ran = run_isolated(module_loaded_script(statement, "asyncopation.transaction"))
+    # then
+    assert (ran.returncode, ran.stdout) == (0, "False")
+
+
+@pytest.mark.parametrize("name", ["async_atomic", "on_commit"])
+def test_accessing_a_transaction_export_on_the_package_loads_the_transaction_package(name):
+    # when
+    ran = run_isolated(
+        module_loaded_script(
+            f"import asyncopation; asyncopation.{name}", "asyncopation.transaction"
+        )
+    )
+    # then
+    assert (ran.returncode, ran.stdout) == (0, "True")
+
+
+def test_the_transaction_api_is_listed_in_the_package_all_without_loading_it():
+    # when
+    ran = run_isolated(
+        asyncopation_modules_script(
+            "import asyncopation; assert {'async_atomic', 'on_commit'} <= set(asyncopation.__all__)"
         )
     )
     # then

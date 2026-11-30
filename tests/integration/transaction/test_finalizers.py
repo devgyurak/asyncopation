@@ -1,0 +1,274 @@
+"""Blocks exited in another task, blocks exited out of nesting order and blocks open during
+`close()` (ADR-0011 Decisions 5, 6 and 9, amended 2026-11-30; ADR-0001 Decision 10a). The
+finalizer scenarios run on a pool of one connection, so "the next borrower" gets the connection the
+block held."""
+
+import pytest
+from django.db.transaction import TransactionManagementError
+
+from asyncopation import ConcurrentQueryError
+from tests.support.backends import XFAIL_UNTIL_ASYNCMY
+from tests.support.hooks.aborts import notes_of
+from tests.support.transaction.live_finalizers import (
+    SHARED_CASES,
+    close_while_block_open,
+    entered_once_owner_done,
+    generator_exhausted_in_another_task,
+    generator_finalized_in_another_task,
+    nested_generator_finalized_in_another_task,
+    outer_block_around_a_broken_off_generator,
+    shared_instance_finalized_elsewhere,
+)
+
+pytestmark = XFAIL_UNTIL_ASYNCMY
+
+HOW = pytest.mark.parametrize("how", ["aclose", "athrow"])
+
+
+# --------------------------------------------------------------------------- finalized elsewhere
+@HOW
+async def test_a_block_finalized_in_another_task_does_not_commit(single_pool, how):
+    # when
+    outcome = await generator_finalized_in_another_task(single_pool, how=how)
+    # then
+    assert "COMMIT" not in outcome.controls
+    assert outcome.rows == []
+
+
+@HOW
+async def test_a_block_finalized_in_another_task_runs_no_hook(single_pool, how):
+    # when
+    outcome = await generator_finalized_in_another_task(single_pool, how=how)
+    # then
+    assert outcome.ran == []
+
+
+async def test_aclose_in_another_task_completes_without_an_error(single_pool):
+    # when
+    outcome = await generator_finalized_in_another_task(single_pool, how="aclose")
+    # then
+    assert outcome.error is None
+
+
+async def test_athrow_in_another_task_keeps_the_original_exception(single_pool):
+    # when
+    outcome = await generator_finalized_in_another_task(single_pool, how="athrow")
+    # then
+    assert outcome.error is outcome.thrown
+
+
+async def test_the_refused_exit_is_a_note_on_the_original_exception(single_pool):
+    # when
+    outcome = await generator_finalized_in_another_task(single_pool, how="athrow")
+    # then
+    assert "ConcurrentQueryError" in " ".join(notes_of(outcome.error))
+
+
+@HOW
+async def test_the_next_borrower_is_in_autocommit_and_does_not_see_the_write(single_pool, how):
+    # when
+    outcome = await generator_finalized_in_another_task(single_pool, how=how)
+    # then
+    assert (outcome.next_in_transaction, outcome.next_sees) == (False, [])
+
+
+@HOW
+async def test_a_block_finalized_in_another_task_returns_the_pool_to_its_baseline(single_pool, how):
+    # when
+    outcome = await generator_finalized_in_another_task(single_pool, how=how)
+    # then
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_a_commit_refused_in_another_task_raises_concurrent_query_error(single_pool):
+    # when
+    outcome = await generator_exhausted_in_another_task(single_pool)
+    # then
+    assert isinstance(outcome.error, ConcurrentQueryError)
+    assert outcome.ran == []
+
+
+async def test_a_commit_refused_in_another_task_leaves_no_open_transaction(single_pool):
+    # when
+    outcome = await generator_exhausted_in_another_task(single_pool)
+    # then
+    assert (outcome.next_in_transaction, outcome.next_sees, outcome.rows) == (False, [], [])
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_a_nested_block_finalized_in_another_task_marks_the_outer_block(single_pool):
+    # when
+    outcome = await nested_generator_finalized_in_another_task(single_pool)
+    # then
+    assert isinstance(outcome.outer_error, TransactionManagementError)
+
+
+async def test_the_outer_block_of_a_nested_block_finalized_elsewhere_cannot_commit(single_pool):
+    # when
+    outcome = await nested_generator_finalized_in_another_task(single_pool)
+    # then
+    assert outcome.controls[:2] == ["BEGIN", "SAVEPOINT sp1"]  # both blocks were open
+    assert "COMMIT" not in outcome.controls
+    assert outcome.rows == []
+    assert outcome.pool_after == outcome.pool_before
+
+
+# --------------------------------------------------------------------------- shared instance
+@pytest.mark.parametrize("case", SHARED_CASES)
+async def test_a_shared_instance_refuses_an_exit_from_another_task_naming_aclosing(table, case):
+    # when
+    outcome = await shared_instance_finalized_elsewhere(table, case=case)
+    # then
+    assert isinstance(outcome.error, RuntimeError)
+    assert "aclosing" in str(outcome.error)
+
+
+@pytest.mark.parametrize(
+    ("case", "in_flight"),
+    [
+        pytest.param("two-open-records", 1, id="two-open-records"),
+        pytest.param("one-open-record", 1, id="one-open-record"),
+        pytest.param("rollback-exc-holds-owner", 1, id="rollback-exc-holds-owner"),
+        pytest.param("other-task", 2, id="other-task"),
+    ],
+)
+async def test_a_refused_shared_exit_keeps_the_owner_pin_until_the_owner_is_collected(
+    table, case, in_flight
+):
+    # when
+    outcome = await shared_instance_finalized_elsewhere(table, case=case)
+    # then
+    assert outcome.in_flight_while_owner_alive == in_flight
+    assert outcome.owner_collected is True
+    assert outcome.pool_after_collection.in_flight == 0
+
+
+@pytest.mark.parametrize(
+    "case", ["two-open-records", "one-open-record", "rollback-exc-holds-owner"]
+)
+async def test_a_refused_shared_exit_returns_the_pool_to_its_baseline_once_collected(table, case):
+    # when
+    outcome = await shared_instance_finalized_elsewhere(table, case=case)
+    # then
+    assert outcome.pool_after_collection == outcome.pool_before
+
+
+async def test_a_refused_shared_exit_beside_another_task_leaves_no_connection_in_use(table):
+    # when
+    outcome = await shared_instance_finalized_elsewhere(table, case="other-task")
+    # then: the second connection stays idle in the pool, so only the busy counters are compared
+    after = outcome.pool_after_collection
+    assert (after.in_use, after.waiting, after.in_flight) == (0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("case", "rows"),
+    [
+        pytest.param("two-open-records", [], id="two-open-records"),
+        pytest.param("one-open-record", [], id="one-open-record"),
+        pytest.param("rollback-exc-holds-owner", [], id="rollback-exc-holds-owner"),
+        pytest.param("other-task", ["c"], id="other-task"),
+    ],
+)
+async def test_a_refused_shared_exit_touches_no_record(table, case, rows):
+    # when
+    outcome = await shared_instance_finalized_elsewhere(table, case=case)
+    # then: only the other task's block, whose record was left alone, commits
+    assert outcome.other_error is None
+    assert outcome.rows == rows
+
+
+# --------------------------------------------------------------------------- entered once, owner done
+ROLLBACK_EXC = pytest.mark.parametrize(
+    "via_rollback_exc", [False, True], ids=["held-by-the-test", "held-through-rollback-exc"]
+)
+
+
+@ROLLBACK_EXC
+async def test_an_instance_entered_once_is_left_by_a_finalizer_after_its_owner_is_done(
+    single_pool, via_rollback_exc
+):
+    # when
+    outcome = await entered_once_owner_done(single_pool, via_rollback_exc=via_rollback_exc)
+    # then
+    assert outcome.owner_done is True
+    assert outcome.error is outcome.thrown
+
+
+@ROLLBACK_EXC
+async def test_the_finalizer_attempts_the_rollback_and_notes_its_refusal(
+    single_pool, via_rollback_exc
+):
+    # when
+    outcome = await entered_once_owner_done(single_pool, via_rollback_exc=via_rollback_exc)
+    # then
+    assert "ConcurrentQueryError" in " ".join(notes_of(outcome.error))
+    assert "COMMIT" not in outcome.controls
+    assert outcome.rows == []
+
+
+@ROLLBACK_EXC
+async def test_the_finalizer_of_a_done_owner_returns_the_pool_to_its_baseline(
+    single_pool, via_rollback_exc
+):
+    # when
+    outcome = await entered_once_owner_done(single_pool, via_rollback_exc=via_rollback_exc)
+    # then
+    assert outcome.error is outcome.thrown  # the finalizer left the block
+    assert outcome.pool_after == outcome.pool_before
+
+
+# --------------------------------------------------------------------------- nesting order
+async def test_an_outer_block_left_before_a_generator_block_raises_runtime_error(single_pool):
+    # when
+    outcome = await outer_block_around_a_broken_off_generator(single_pool)
+    # then
+    assert isinstance(outcome.error, RuntimeError)
+    assert "aclosing" in str(outcome.error)
+
+
+async def test_an_outer_block_left_before_a_generator_block_rolls_back(single_pool):
+    # when
+    outcome = await outer_block_around_a_broken_off_generator(single_pool)
+    # then
+    assert outcome.controls[:2] == ["BEGIN", "SAVEPOINT sp1"]  # both blocks were open
+    assert "ROLLBACK" in outcome.controls
+    assert "COMMIT" not in outcome.controls
+    assert (outcome.rows, outcome.ran) == ([], [])
+
+
+async def test_an_outer_block_left_before_a_generator_block_returns_its_pin(single_pool):
+    # when
+    outcome = await outer_block_around_a_broken_off_generator(single_pool)
+    # then
+    assert isinstance(outcome.error, RuntimeError)  # the scenario reached the misordered exit
+    assert outcome.pool_after == outcome.pool_before
+
+
+# --------------------------------------------------------------------------- close(timeout)
+@pytest.mark.timeout(30)
+async def test_close_gives_up_on_an_open_block_with_a_timeout_error(table):
+    # when
+    outcome = await close_while_block_open(table, give_up_after=0.3)
+    # then
+    assert isinstance(outcome.close_error, TimeoutError)
+
+
+@pytest.mark.timeout(30)
+async def test_the_block_close_gave_up_on_is_refused_and_commits_nothing(table):
+    # when
+    outcome = await close_while_block_open(table, give_up_after=0.3)
+    # then
+    assert isinstance(outcome.block_error, ConcurrentQueryError)
+    assert outcome.rows == []
+    assert outcome.in_flight == 0
+
+
+@pytest.mark.timeout(30)
+async def test_close_waits_for_an_open_block_that_commits(table):
+    # when
+    outcome = await close_while_block_open(table, give_up_after=None)
+    # then
+    assert outcome.closing_seen is True  # close() was under way while the block was open
+    assert (outcome.close_error, outcome.block_error) == (None, None)
+    assert outcome.rows == ["a", "b"]

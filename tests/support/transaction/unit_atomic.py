@@ -1,0 +1,441 @@
+"""Scenarios of ``async_atomic`` over the gated recording drivers of ``execenv`` (ADR-0011).
+
+Every function here only *observes* and returns an outcome; the tests assert. Exceptions are
+captured with ``unit_script.raised_by``, which lets a ``NotImplementedError`` through so that an
+unimplemented interface fails the test instead of becoming an observed outcome.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import types
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from asyncopation.connection import registry
+from asyncopation.connection.executor import current_executor, pin
+from asyncopation.transaction import async_atomic, on_commit
+from tests.support.engine.runs import Interrupt
+from tests.support.executors.fakes import ExecEnv
+from tests.support.executors.ops import in_child_task, in_gather_child
+from tests.support.executors.scenarios import call_current
+from tests.support.transaction.unit_script import raised_by
+
+ALIAS = "default"
+SELECT = "SELECT 1"
+
+
+# -- small pieces ----------------------------------------------------------------------------
+async def enter_and_exit(block: Any) -> None:
+    async with block:
+        pass
+
+
+async def raise_inside(block: Any, error: BaseException) -> None:
+    async with block:
+        raise error
+
+
+async def mark_transaction(cause: BaseException) -> None:
+    """Inside an open block: a nested block without a savepoint fails with ``cause`` and the error is
+    caught, so the transaction is marked for rollback with ``rollback_exc = cause``."""
+    await raised_by(raise_inside(async_atomic(savepoint=False), cause))
+
+
+def logged(env: ExecEnv, alias: str = ALIAS) -> list[tuple[str, str | None]]:
+    """``(kind, sql)`` of every call the driver of ``alias`` logged (a sid is the ``sql``)."""
+    return [(statement.kind, statement.sql) for statement in env.drivers[alias].statements]
+
+
+def kinds(env: ExecEnv, alias: str = ALIAS) -> list[str]:
+    return [statement.kind for statement in env.drivers[alias].statements]
+
+
+def notes_of(error: BaseException | None) -> tuple[str, ...]:
+    return tuple(getattr(error, "__notes__", ()))
+
+
+def fail_next_control(env: ExecEnv, error: BaseException, alias: str = ALIAS) -> None:
+    """The next transaction-control call on ``alias`` raises ``error`` before reaching the
+    recording connection; later calls pass."""
+    driver = env.drivers[alias]
+
+    async def gate() -> None:
+        driver.control_during = None
+        raise error
+
+    driver.control_during = gate
+
+
+def raised_inside_pin(error: BaseException | None) -> bool:
+    """Whether ``error`` propagated through the ``pin()`` generator (it was raised while the pin
+    was still entered) - a D3 error of an outermost block must be raised after the pin exited."""
+    from asyncopation.connection import executor
+
+    decorated: Any = executor.pin  # an asynccontextmanager: the generator function is __wrapped__
+    code = decorated.__wrapped__.__code__
+    tb: types.TracebackType | None = error.__traceback__ if error is not None else None
+    while tb is not None:
+        if tb.tb_frame.f_code is code:
+            return True
+        tb = tb.tb_next
+    return False
+
+
+# -- control sequences ------------------------------------------------------------------------
+async def nested_twice_in_one_block() -> None:
+    async with async_atomic():
+        await enter_and_exit(async_atomic())
+        await enter_and_exit(async_atomic())
+
+
+async def caught_nested_failure() -> None:
+    """An outer block that catches the exception of a nested block (with a savepoint)."""
+    async with async_atomic():
+        await raised_by(raise_inside(async_atomic(), ValueError("inner failed")))
+
+
+async def block_inside_a_raw_pin() -> None:
+    async with pin(ALIAS):
+        await enter_and_exit(async_atomic())
+
+
+@dataclass(frozen=True)
+class Slot:
+    inside: Any
+    nested_inside: Any
+    after: Any
+    pinned_inside: bool
+    pinned_after: bool
+
+
+async def transaction_slot() -> Slot:
+    """``executor.transaction`` inside the outermost block, inside a nested one and after."""
+    async with async_atomic():
+        executor: Any = current_executor(ALIAS)
+        inside = executor.transaction
+        async with async_atomic():
+            nested_inside = executor.transaction
+    return Slot(
+        inside, nested_inside, executor.transaction, executor.pinned, current_executor(ALIAS).pinned
+    )
+
+
+@dataclass(frozen=True)
+class Durable:
+    error: BaseException | None
+    depth: int
+    kinds: list[str]
+
+
+async def durable_inside_a_block(env: ExecEnv) -> Durable:
+    async with async_atomic():
+        executor: Any = current_executor(ALIAS)
+        error = await raised_by(enter_and_exit(async_atomic(durable=True)))
+        return Durable(error, executor.depth, kinds(env))
+
+
+# -- concurrency and records ------------------------------------------------------------------
+@dataclass(frozen=True)
+class Concurrent:
+    borrows: int
+    kinds: dict[str, int]
+    errors: list[BaseException]
+
+
+async def _gathered(env: ExecEnv, count: int, work: Callable[[], Awaitable[Any]]) -> Concurrent:
+    """Run ``count`` calls of ``work`` concurrently; each holds its statement until all of them
+    stand at the gate, so they are in flight at the same time."""
+    hold = env.default.hold_statements()
+    gathered = asyncio.gather(*(work() for _ in range(count)), return_exceptions=True)
+    waiting = asyncio.ensure_future(hold.wait_entered(count))
+    await asyncio.wait([waiting, gathered], return_when=asyncio.FIRST_COMPLETED)
+    hold.release()
+    waiting.cancel()
+    results = await gathered
+    env.default.hold = None
+    errors = [result for result in results if isinstance(result, BaseException)]
+    unimplemented = [error for error in errors if isinstance(error, NotImplementedError)]
+    if unimplemented:
+        raise unimplemented[0]
+    return Concurrent(env.default.borrows, dict(Counter(kinds(env))), errors)
+
+
+async def gathered_decorated_calls(env: ExecEnv, count: int) -> Concurrent:
+    @async_atomic
+    async def work() -> Any:
+        return await current_executor(ALIAS).fetch_all(SELECT, None)
+
+    return await _gathered(env, count, work)
+
+
+async def gathered_shared_instance(env: ExecEnv, count: int) -> Concurrent:
+    block = async_atomic()
+
+    async def work() -> Any:
+        async with block:
+            return await current_executor(ALIAS).fetch_all(SELECT, None)
+
+    return await _gathered(env, count, work)
+
+
+async def shared_instance_nested_in_one_task() -> None:
+    block = async_atomic()
+    async with block, block:
+        pass
+
+
+@dataclass(frozen=True)
+class ForeignExit:
+    error: BaseException | None
+    in_flight: int
+    released: list[bool]
+    kinds: list[str]
+    exit_result: Any = None
+
+
+async def exit_in_another_task(env: ExecEnv) -> ForeignExit:
+    """Enter a block here and exit it (normally) in a child task, which has no record of its own:
+    the only open record is used, so the COMMIT is refused by the owner check."""
+    block = async_atomic()
+    await block.__aenter__()
+    error = await in_child_task(raised_by(block.__aexit__(None, None, None)))
+    return ForeignExit(error, registry.in_flight(ALIAS), env.default.released, kinds(env))
+
+
+async def exit_with_an_exception_in_another_task(env: ExecEnv) -> tuple[Any, BaseException]:
+    """Like ``exit_in_another_task``, with the block's exception: the refused ROLLBACK becomes a
+    note on it. Returns what ``__aexit__`` returned (or raised) and the block's exception."""
+    block = async_atomic()
+    block_error = ValueError("block failed")
+    await block.__aenter__()
+
+    async def exit_there() -> Any:
+        try:
+            return await block.__aexit__(ValueError, block_error, block_error.__traceback__)
+        except NotImplementedError:
+            raise
+        except BaseException as exc:
+            return exc
+
+    returned = await in_child_task(exit_there())
+    return returned, block_error
+
+
+async def ambiguous_exit_in_another_task(env: ExecEnv) -> tuple[BaseException | None, list[str]]:
+    """Two open records of one instance (nested in this task), exited from a child task: refused
+    with ``RuntimeError``; the owner then exits both normally."""
+    block = async_atomic()
+    await block.__aenter__()
+    await block.__aenter__()
+    error = await in_child_task(raised_by(block.__aexit__(None, None, None)))
+    await block.__aexit__(None, None, None)
+    await block.__aexit__(None, None, None)
+    return error, kinds(env)
+
+
+# -- D3: a marked or broken block that exits without an exception ----------------------------
+@dataclass(frozen=True)
+class MarkedExit:
+    error: BaseException | None
+    cause: BaseException
+    kinds: list[str]
+    in_flight: int
+    released: list[bool]
+    inside_pin: bool
+
+
+async def outermost_marked_exit(env: ExecEnv) -> MarkedExit:
+    cause = ValueError("inner failed")
+
+    async def body() -> None:
+        async with async_atomic():
+            await mark_transaction(cause)
+
+    error = await raised_by(body())
+    return MarkedExit(
+        error,
+        cause,
+        kinds(env),
+        registry.in_flight(ALIAS),
+        env.default.released,
+        raised_inside_pin(error),
+    )
+
+
+@dataclass(frozen=True)
+class NestedMarked:
+    error: BaseException | None
+    cause: BaseException
+    after: BaseException | None
+    """What the next statement of the outer block raised (``None``: the transaction is healthy)."""
+    outer_error: BaseException | None
+    logged: list[tuple[str, str | None]]
+
+
+async def nested_marked_exit(env: ExecEnv) -> NestedMarked:
+    """outer { middle (savepoint) { inner (no savepoint) fails, caught } exits normally }."""
+    cause = ValueError("inner failed")
+    seen: list[BaseException | None] = []
+
+    async def middle() -> None:
+        async with async_atomic():
+            await mark_transaction(cause)
+
+    async def outer() -> None:
+        async with async_atomic():
+            seen.append(await raised_by(middle()))
+            seen.append(await raised_by(current_executor(ALIAS).fetch_all(SELECT, None)))
+
+    outer_error = await raised_by(outer())
+    return NestedMarked(seen[0], cause, seen[1], outer_error, logged(env))
+
+
+async def nested_marked_exit_without_savepoint(env: ExecEnv) -> NestedMarked:
+    """outer { middle (no savepoint) { inner (no savepoint) fails, caught } exits normally }: the
+    middle block raises D3 and the outer block stays marked, so it raises D3 too."""
+    cause = ValueError("inner failed")
+    seen: list[BaseException | None] = []
+
+    async def middle() -> None:
+        async with async_atomic(savepoint=False):
+            await mark_transaction(cause)
+
+    async def outer() -> None:
+        async with async_atomic():
+            seen.append(await raised_by(middle()))
+
+    outer_error = await raised_by(outer())
+    return NestedMarked(seen[0], cause, None, outer_error, logged(env))
+
+
+async def broken_block_exit(env: ExecEnv) -> tuple[BaseException | None, list[str]]:
+    """A statement cancelled in the block breaks the transaction; the block catches the
+    cancellation and exits normally."""
+
+    async def body() -> None:
+        async with async_atomic():
+            env.default.queue(asyncio.CancelledError())
+            await raised_by(current_executor(ALIAS).fetch_all(SELECT, None))
+
+    error = await raised_by(body())
+    return error, kinds(env)
+
+
+# -- errors on the exit path (Decision 9) ----------------------------------------------------
+@dataclass(frozen=True)
+class ExitFailure:
+    error: BaseException | None
+    block_error: BaseException
+    exit_error: BaseException
+    in_flight: int
+    after: BaseException | None = None
+    outer_error: BaseException | None = None
+    kinds: list[str] | None = None
+
+
+async def outermost_exit_failing_after_a_block_error(env: ExecEnv) -> ExitFailure:
+    """The block raises; its ROLLBACK fails with an exception Django's clauses do not swallow."""
+    block_error = ValueError("block failed")
+    exit_error = RuntimeError("rollback failed")
+
+    async def body() -> None:
+        async with async_atomic():
+            fail_next_control(env, exit_error)
+            raise block_error
+
+    error = await raised_by(body())
+    return ExitFailure(error, block_error, exit_error, registry.in_flight(ALIAS))
+
+
+async def nested_exit_failing_after_a_block_error(env: ExecEnv) -> ExitFailure:
+    """A nested block raises; its ROLLBACK TO SAVEPOINT fails with a non-``Error`` exception: the
+    block's exception propagates with a note and the transaction is marked with the exit error."""
+    block_error = ValueError("block failed")
+    exit_error = RuntimeError("rollback to failed")
+    seen: list[BaseException | None] = []
+
+    async def inner() -> None:
+        async with async_atomic():
+            fail_next_control(env, exit_error)
+            raise block_error
+
+    async def outer() -> None:
+        async with async_atomic():
+            seen.append(await raised_by(inner()))
+            seen.append(await raised_by(current_executor(ALIAS).fetch_all(SELECT, None)))
+
+    outer_error = await raised_by(outer())
+    return ExitFailure(
+        seen[0],
+        block_error,
+        exit_error,
+        registry.in_flight(ALIAS),
+        after=seen[1],
+        outer_error=outer_error,
+        kinds=kinds(env),
+    )
+
+
+@dataclass(frozen=True)
+class Interrupted:
+    error: BaseException | None
+    interrupt: BaseException
+    marked: tuple[bool, Any]
+    outer_error: BaseException | None
+
+
+async def nested_release_interrupted(env: ExecEnv) -> Interrupted:
+    """A nested block exits normally; its RELEASE SAVEPOINT is interrupted by a ``BaseException``
+    (not a cancellation, so the executor is not broken): the transaction is marked with it."""
+    interrupt = Interrupt("interrupted")
+    seen: list[Any] = []
+
+    async def inner() -> None:
+        async with async_atomic():
+            fail_next_control(env, interrupt)
+
+    async def outer() -> None:
+        async with async_atomic():
+            executor: Any = current_executor(ALIAS)
+            state = executor.transaction
+            seen.append(await raised_by(inner()))
+            seen.append((state.needs_rollback, state.rollback_exc))
+
+    outer_error = await raised_by(outer())
+    return Interrupted(seen[0], interrupt, seen[1], outer_error)
+
+
+# -- tasks -------------------------------------------------------------------------------------
+def _child_work(what: str) -> Any:
+    from tests.support.transaction.unit_hooks import noop
+
+    return {
+        "query": lambda: call_current(ALIAS, "fetch_all"),
+        "nested_block": lambda: enter_and_exit(async_atomic()),
+        "on_commit": lambda: on_commit(noop),
+    }[what]()
+
+
+async def child_use_inside_a_block(env: ExecEnv, what: str) -> BaseException | None:
+    """A ``gather`` child of the owner task queries, nests a block or calls ``on_commit``."""
+    async with async_atomic():
+        return await raised_by(in_gather_child(_child_work(what)))
+
+
+async def child_on_commit_after_the_block(env: ExecEnv) -> BaseException | None:
+    """A child task started inside a block calls ``on_commit`` after the block exited."""
+    from tests.support.transaction.unit_hooks import noop
+
+    exited = asyncio.Event()
+
+    async def child() -> BaseException | None:
+        await exited.wait()
+        return await raised_by(on_commit(noop))
+
+    async with async_atomic():
+        task = asyncio.create_task(child())
+    exited.set()
+    return await task

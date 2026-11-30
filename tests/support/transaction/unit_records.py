@@ -1,0 +1,328 @@
+"""Scenarios of ``async_atomic`` blocks left in another task or out of nesting order, over the gated
+recording drivers of ``execenv`` (ADR-0011 Decisions 5 and 6, amended 2026-11-30).
+
+Each function only observes and returns an outcome; the tests assert.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gc
+from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import dataclass
+from typing import Any
+
+from asyncopation.connection import registry
+from asyncopation.connection.executor import current_executor
+from asyncopation.transaction import async_atomic, on_commit
+from asyncopation.transaction.atomic import AsyncAtomic
+from tests.support.executors.fakes import ExecEnv
+from tests.support.transaction.unit_atomic import ALIAS, SELECT, kinds, logged, notes_of
+from tests.support.transaction.unit_script import raised_by
+
+
+async def settle(rounds: int = 5) -> None:
+    """Collect garbage and let the loop run the async-generator finalizers it scheduled (each
+    ``aclose()`` runs in a task of its own), a few times over: deterministic, no clock."""
+    for _ in range(rounds):
+        gc.collect()
+        await asyncio.sleep(0)
+
+
+class LoopErrors:
+    """The contexts the running loop's exception handler received (a finalizer's error lands
+    there), restored on ``close()``."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.previous = self.loop.get_exception_handler()
+        self.contexts: list[dict[str, Any]] = []
+        self.loop.set_exception_handler(lambda _loop, context: self.contexts.append(context))
+
+    @property
+    def exceptions(self) -> list[BaseException | None]:
+        return [context.get("exception") for context in self.contexts]
+
+    def close(self) -> None:
+        self.loop.set_exception_handler(self.previous)
+
+
+async def _rows(block: Any) -> AsyncGenerator[int]:
+    async with block:
+        yield 1
+        yield 2
+
+
+# -- a shared instance finalized in another task (B1) -----------------------------------------
+@dataclass(frozen=True)
+class SharedFinalized:
+    victim_error: BaseException | None
+    victim_logged: list[tuple[str, str | None]]
+    finalizer_errors: list[BaseException | None]
+    in_flight: int
+
+
+async def shared_generator_finalized_during_another_block(
+    env: ExecEnv, how: str
+) -> SharedFinalized:
+    """Task ``victim`` runs a block on the shared instance ``X``; meanwhile a consumer task takes
+    one row of a generator that holds a block on ``X`` too and ends (``how``: ``"anext"`` leaves
+    with the generator dropped, ``"break"`` breaks an ``async for``), so the loop finalizes the
+    generator in a new task. The victim then writes again and exits."""
+    shared = async_atomic()
+    started, proceed = asyncio.Event(), asyncio.Event()
+
+    async def victim() -> None:
+        async with shared:
+            await current_executor(ALIAS).execute("INSERT victim-1", None)
+            started.set()
+            await proceed.wait()
+            await current_executor(ALIAS).execute("INSERT victim-2", None)
+
+    async def consumer() -> None:
+        if how == "anext":
+            await _rows(shared).__anext__()
+        else:
+            async for _row in _rows(shared):
+                break
+
+    errors = LoopErrors()
+    try:
+        running = asyncio.create_task(victim())
+        await started.wait()
+        await asyncio.create_task(consumer())
+        await settle()
+        proceed.set()
+        victim_error = await raised_by(running)
+        await settle()
+    finally:
+        errors.close()
+    # The log is shared by both connections: the victim's writes and the one COMMIT are its own.
+    victim_kinds = [entry for entry in logged(env) if entry[0] in ("execute", "commit")]
+    return SharedFinalized(victim_error, victim_kinds, errors.exceptions, registry.in_flight(ALIAS))
+
+
+@dataclass(frozen=True)
+class SharedRefused:
+    error: BaseException | None
+    owner_kinds: list[str]
+    in_flight: int
+
+
+async def shared_instance_exited_from_another_task_with_one_record(env: ExecEnv) -> SharedRefused:
+    """``X`` was entered twice (and exited once): its one open record is not used by an exit from
+    a task that has none; the owner then exits normally."""
+    shared = async_atomic()
+    async with shared:
+        pass
+    await shared.__aenter__()
+    error = await raised_by(asyncio.create_task(shared.__aexit__(None, None, None)))
+    await shared.__aexit__(None, None, None)
+    return SharedRefused(error, kinds(env), registry.in_flight(ALIAS))
+
+
+async def once_entered_instance_exited_after_its_owner_ended(env: ExecEnv) -> SharedRefused:
+    """A fresh instance entered by a task that then ended (its record survives while the task
+    object lives); the exit in another task uses that record."""
+    block = async_atomic()
+    owner = asyncio.create_task(block.__aenter__())
+    await owner
+    error = await raised_by(asyncio.create_task(block.__aexit__(None, None, None)))
+    del owner
+    return SharedRefused(error, kinds(env), registry.in_flight(ALIAS))
+
+
+# -- an exit without any record (m1) ----------------------------------------------------------
+async def exit_without_a_record(with_exception: bool) -> tuple[Any, BaseException | None]:
+    """``__aexit__`` of an instance that was never entered: what it returned, what it raised."""
+    block = async_atomic()
+    error = ValueError("block failed")
+    returned: list[Any] = []
+
+    async def leave() -> None:
+        if with_exception:
+            returned.append(await block.__aexit__(ValueError, error, None))
+        else:
+            returned.append(await block.__aexit__(None, None, None))
+
+    raised = await raised_by(leave())
+    return (returned[0] if returned else None), raised
+
+
+@dataclass(frozen=True)
+class Collected:
+    finalizer_errors: list[BaseException | None]
+    kinds: list[str]
+    in_flight: int
+    released: list[bool]
+
+
+async def generator_finalized_after_its_task_was_collected(env: ExecEnv) -> Collected:
+    """A request-like task breaks out of ``async for`` over a generator holding a fresh block and
+    ends; nothing keeps the task, so its record is gone when the loop finalizes the generator."""
+
+    async def handler() -> None:
+        async for _row in _rows(async_atomic()):
+            break
+
+    errors = LoopErrors()
+    try:
+        finished = asyncio.Event()
+        task = asyncio.create_task(handler())
+        task.add_done_callback(lambda _task: finished.set())
+        del task
+        await finished.wait()
+        await settle()
+    finally:
+        errors.close()
+    return Collected(errors.exceptions, kinds(env), registry.in_flight(ALIAS), env.default.released)
+
+
+# -- a record kept alive by its rollback_exc (m2) ---------------------------------------------
+async def shared_block_abandoned_after_a_timeout(env: ExecEnv, kind: str) -> Collected:
+    """A generator on the shared ``X`` catches a failing inner ``savepoint=False`` block (``kind``:
+    ``"timeout"`` - an ``asyncio.timeout`` expiring - or ``"value"``) so that ``rollback_exc`` is
+    set, yields, and is closed in another task while a second task holds a block on ``X``."""
+    shared = async_atomic()
+    started, proceed = asyncio.Event(), asyncio.Event()
+
+    async def fail() -> None:
+        if kind == "timeout":
+            async with asyncio.timeout(0):
+                await asyncio.sleep(1)
+        raise ValueError("plain")
+
+    async def generator() -> AsyncIterator[int]:
+        async with shared:
+            await raised_by(_inside(async_atomic(savepoint=False), fail()))
+            yield 1
+
+    async def other() -> None:
+        async with shared:
+            started.set()
+            await proceed.wait()
+
+    kept: list[Any] = []
+
+    async def consumer() -> None:
+        rows = generator()
+        await rows.__anext__()
+        kept.append(rows)
+
+    errors = LoopErrors()
+    try:
+        running = asyncio.create_task(other())
+        await started.wait()
+        await asyncio.create_task(consumer())
+        await raised_by(kept.pop().aclose())
+        proceed.set()
+        await running
+        del running
+        await settle()
+    finally:
+        errors.close()
+    return Collected(errors.exceptions, kinds(env), registry.in_flight(ALIAS), env.default.released)
+
+
+async def _inside(block: Any, work: Any) -> None:
+    async with block:
+        await work
+
+
+# -- blocks exited out of nesting order (B2) --------------------------------------------------
+@dataclass(frozen=True)
+class OutOfOrder:
+    error: BaseException | None
+    kinds: list[str]
+    hooks: list[str]
+    in_flight: int
+    released: list[bool]
+    close_error: BaseException | None
+    """What closing the generator afterwards raised (its block exits then)."""
+    kinds_after_close: list[str]
+
+
+async def outer_block_around_a_broken_async_for(env: ExecEnv, raises: bool) -> OutOfOrder:
+    """``async with async_atomic(): ... async for row in rows(): break`` where ``rows()`` yields
+    inside its own block; ``raises``: the outer block then raises ``ValueError``. The generator is
+    closed (in this task) after the outer block."""
+    hooks: list[str] = []
+    rows = _rows(async_atomic())
+
+    async def body() -> None:
+        async with async_atomic():
+            await current_executor(ALIAS).execute("INSERT a", None)
+            await on_commit(lambda: hooks.append("committed"))
+            async for _row in rows:
+                break
+            if raises:
+                raise ValueError("block failed")
+
+    error = await raised_by(body())
+    before = kinds(env)
+    close_error = await raised_by(rows.aclose())
+    return OutOfOrder(
+        error,
+        before,
+        hooks,
+        registry.in_flight(ALIAS),
+        env.default.released,
+        close_error,
+        kinds(env),
+    )
+
+
+@dataclass(frozen=True)
+class NestedOutOfOrder:
+    middle_error: BaseException | None
+    after: BaseException | None
+    """What a statement of the outer block raised after the middle block's exit."""
+    outer_error: BaseException | None
+    kinds: list[str]
+    in_flight: int
+
+
+async def nested_block_exited_before_its_inner_one(env: ExecEnv) -> NestedOutOfOrder:
+    """outer { middle { take one row of a generator holding a block } } - the middle block exits
+    while the generator's block is still open; the outer block catches its error, runs a
+    statement, closes the generator and exits normally."""
+    seen: list[BaseException | None] = []
+
+    async def middle(rows: AsyncIterator[int]) -> None:
+        async with async_atomic():
+            await rows.__anext__()
+
+    async def outer() -> None:
+        async with async_atomic():
+            rows = _rows(async_atomic())
+            seen.append(await raised_by(middle(rows)))
+            seen.append(await raised_by(current_executor(ALIAS).fetch_all(SELECT, None)))
+            await raised_by(rows.aclose())
+
+    outer_error = await raised_by(outer())
+    return NestedOutOfOrder(seen[0], seen[1], outer_error, kinds(env), registry.in_flight(ALIAS))
+
+
+def records_of(block: AsyncAtomic) -> int:
+    """How many open records ``block`` holds, over all tasks."""
+    return sum(len(records) for records in block._records.values())
+
+
+__all__ = [
+    "Collected",
+    "NestedOutOfOrder",
+    "OutOfOrder",
+    "SharedFinalized",
+    "SharedRefused",
+    "exit_without_a_record",
+    "generator_finalized_after_its_task_was_collected",
+    "nested_block_exited_before_its_inner_one",
+    "notes_of",
+    "once_entered_instance_exited_after_its_owner_ended",
+    "outer_block_around_a_broken_async_for",
+    "records_of",
+    "settle",
+    "shared_block_abandoned_after_a_timeout",
+    "shared_generator_finalized_during_another_block",
+    "shared_instance_exited_from_another_task_with_one_record",
+]

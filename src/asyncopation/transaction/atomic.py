@@ -157,6 +157,17 @@ class _Record:
     matched to this record, not to the task's last one (Decision 5)."""
 
 
+def _entered_by(stack: list[_Record], caller: tuple[int, CodeType]) -> int | None:
+    """The index of the last record ``caller`` entered, looking down from the top past records
+    entered by async generators only; ``None`` when there is none."""
+    for index in range(len(stack) - 1, -1, -1):
+        if stack[index].caller == caller:
+            return index
+        if not stack[index].caller[1].co_flags & inspect.CO_ASYNC_GENERATOR:
+            return None
+    return None
+
+
 def _caller_key() -> tuple[int, CodeType]:
     """The identity and code of the frame that called ``__aenter__`` / ``__aexit__`` (never the
     frame itself: a record must not keep it alive)."""
@@ -212,20 +223,20 @@ class AsyncAtomic:
         self._records.pop(task, None)
 
     def _pop(self, caller: tuple[int, CodeType]) -> _Record | None:
-        """The record this exit leaves: the current task's last one entered by the exiting frame
-        (else its last one); in a task without one (an async generator finalized elsewhere) the
-        only record of an instance entered once, or ``RuntimeError`` for a shared instance;
-        ``None`` when there is no record at all. A record that is not the task's last one leaves
-        out of nesting order (Decision 6): a generator holding the same shared instance is still
-        open inside it."""
+        """The record this exit leaves (Decision 5). In the current task: the record the exiting
+        frame entered, found from the last one down past records that async generators entered
+        (a generator iterated by this task holds the same instance inside it: that exit leaves out
+        of nesting order, Decision 6); else - when no other task's record was entered by that
+        frame either - the task's last record. Otherwise the foreign path: an async generator
+        finalized elsewhere may leave the only record of an instance entered once; a shared
+        instance refuses with ``RuntimeError``. ``None`` when there is no record at all."""
         current = asyncio.current_task()
         stack = self._records.get(current) if current is not None else None
-        if stack:
+        index = _entered_by(stack, caller) if stack else None
+        if stack and (index is not None or not self._entered_elsewhere(caller, current)):
             owner = current
-            index = next(
-                (i for i in range(len(stack) - 1, -1, -1) if stack[i].caller == caller),
-                len(stack) - 1,
-            )
+            if index is None:
+                index = len(stack) - 1
         else:
             found = self._foreign_record()
             if found is None:
@@ -233,10 +244,23 @@ class AsyncAtomic:
             owner, stack = found
             index = len(stack) - 1
         assert owner is not None
+        assert stack is not None
         record = stack.pop(index)
         if not stack:
             del self._records[owner]
         return record
+
+    def _entered_elsewhere(
+        self, caller: tuple[int, CodeType], current: asyncio.Task[Any] | None
+    ) -> bool:
+        """Another task holds a record the exiting frame entered: an async generator of that task
+        is being closed here, inside a block of this task (it must not leave this task's block)."""
+        return any(
+            record.caller == caller
+            for task, records in list(self._records.items())
+            if task is not current
+            for record in records
+        )
 
     def _foreign_record(self) -> tuple[asyncio.Task[Any], list[_Record]] | None:
         if self._entries > 1:

@@ -72,6 +72,13 @@ async def test_the_outer_block_of_a_misordered_nested_exit_rolls_back(execenv):
     assert nested.in_flight == 0
 
 
+async def test_the_generator_of_a_misordered_nested_exit_closes_inside_the_outer_block(execenv):
+    # when
+    nested = await nested_block_exited_before_its_inner_one(execenv)
+    # then: aclose() completes (its block sends nothing: the transaction is already marked)
+    assert nested.close_error is None
+
+
 async def test_an_outer_block_left_with_the_generator_still_open_raises_the_order_error(execenv):
     # when: the middle block's order error was caught inside the outer block
     left = await outer_block_left_while_the_generator_is_still_open(execenv)
@@ -131,11 +138,29 @@ async def test_a_shared_block_around_its_own_broken_off_generator_returns_its_pi
     assert (around.in_flight, around.released) == (0, [True])
 
 
-@AROUND
-async def test_the_generator_of_a_shared_block_closed_afterwards_sends_no_request(execenv, how):
-    # when
-    around = await shared_instance_around_its_own_generator(execenv, how)
-    # then
+async def test_the_generator_of_a_shared_block_closed_afterwards_sends_no_request(execenv):
+    # when: the generator is kept and closed in this task after the outer block
+    around = await shared_instance_around_its_own_generator(execenv, "aclose")
+    # then: aclose() completes; no loop finalizer ran
     assert around.close_error is None
+    assert around.finalizer_errors == []
+    assert around.kinds_after_close == around.kinds
+    assert around.in_flight_after_close == 0
+
+
+async def test_the_loop_finalizer_of_a_dropped_generator_of_a_shared_block_is_refused(execenv):
+    # when: the generator is dropped at the break; the loop finalizes it in a task of its own
+    around = await shared_instance_around_its_own_generator(execenv, "gc")
+    # then: that exit is in a task without a record of the shared instance: refused
+    assert around.finalized is True
+    assert len(around.finalizer_errors) == 1
+    assert type(around.finalizer_errors[0]) is RuntimeError
+    assert "contextlib.aclosing" in str(around.finalizer_errors[0])
+
+
+async def test_a_dropped_generator_of_a_shared_block_sends_no_request_once_finalized(execenv):
+    # when
+    around = await shared_instance_around_its_own_generator(execenv, "gc")
+    # then: nothing after the outer block's ROLLBACK, and the pin is returned
     assert around.kinds_after_close == around.kinds
     assert around.in_flight_after_close == 0

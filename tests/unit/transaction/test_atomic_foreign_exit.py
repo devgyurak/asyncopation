@@ -11,6 +11,7 @@ from tests.support.transaction.unit_records import (
     generator_finalized_after_its_task_was_collected,
     once_entered_instance_exited_after_its_owner_ended,
     shared_block_abandoned_with_a_rollback_exc,
+    shared_generator_closed_inside_another_tasks_block,
     shared_generator_finalized_during_another_block,
     shared_instance_exited_from_another_task_with_one_record,
     shared_record_of_a_done_owner,
@@ -101,6 +102,18 @@ async def test_a_shared_block_abandoned_with_a_rollback_exc_returns_its_pin(exec
     assert collected.in_flight == 0
 
 
+@pytest.mark.parametrize("kind", ["timeout", "value"])
+async def test_closing_a_shared_block_abandoned_with_a_rollback_exc_elsewhere_is_refused(
+    execenv, kind
+):
+    # when: the generator is closed in a task that holds no record of the shared instance
+    collected = await shared_block_abandoned_with_a_rollback_exc(execenv, kind)
+    # then
+    assert type(collected.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(collected.close_error)
+    assert collected.finalizer_errors == []
+
+
 async def test_a_done_owner_task_drops_its_records_of_a_shared_instance(execenv):
     # when: the owner left a block open and finished; it stays referenced, nothing else runs
     done = await shared_record_of_a_done_owner(execenv)
@@ -114,3 +127,50 @@ async def test_the_open_pin_of_a_done_owner_is_returned_once_the_owner_is_droppe
     done = await shared_record_of_a_done_owner(execenv)
     # then
     assert done.in_flight == 0
+
+
+# -- a shared generator closed inside another task's block on the same instance ---------------
+async def test_closing_a_shared_generator_inside_another_tasks_block_raises_runtime_error(
+    execenv,
+):
+    # when: task B, inside its own `async with S:`, closes task A's generator that holds S
+    closed = await shared_generator_closed_inside_another_tasks_block(execenv)
+    # then: the shared-instance refusal, naming contextlib.aclosing
+    assert type(closed.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(closed.close_error)
+
+
+async def test_a_refused_close_inside_another_tasks_block_leaves_that_block_intact(execenv):
+    # when
+    closed = await shared_generator_closed_inside_another_tasks_block(execenv)
+    # then: B's next statement runs on B's own pin (no third borrow), and B's block exits cleanly
+    assert closed.statement_error is None
+    assert closed.same_executor is True
+    assert closed.borrows == 2
+    assert closed.block_error is None
+
+
+async def test_the_block_of_a_task_that_refused_a_close_commits_its_own_writes(execenv):
+    # when
+    closed = await shared_generator_closed_inside_another_tasks_block(execenv)
+    # then: A's BEGIN and write; B's BEGIN, both writes and COMMIT; A's block is not left
+    assert closed.logged == [
+        ("begin", None),
+        ("execute", "INSERT gen"),
+        ("begin", None),
+        ("execute", "INSERT b1"),
+        ("execute", "INSERT b2"),
+        ("commit", None),
+    ]
+
+
+async def test_the_owner_pin_of_a_generator_refused_elsewhere_is_returned_once_the_owner_is_done(
+    execenv,
+):
+    # when
+    closed = await shared_generator_closed_inside_another_tasks_block(execenv)
+    # then: held while A lives; returned (the driver's reset rolls back) once A is done and dropped
+    assert closed.in_flight_while_owner_alive == 1
+    assert closed.settled is True
+    assert closed.logged_after[-1] == ("rollback", None)
+    assert closed.released == [True, True]

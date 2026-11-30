@@ -16,15 +16,19 @@ from tests.support.transaction.live_finalizers import (
     SHARED_CASES,
     block_in_an_async_context_manager,
     close_while_block_open,
+    eager_task_inside_a_generator,
     entered_once_owner_done,
     generator_exhausted_in_another_task,
     generator_finalized_in_another_task,
     nested_generator_finalized_in_another_task,
     outer_block_around_a_broken_off_generator,
     outer_block_left_while_a_generator_block_is_open,
+    outer_generator_over_a_suspended_inner_holder,
     shared_block_around_its_own_generator,
+    shared_holder_closed_inside_another_block,
     shared_instance_finalized_elsewhere,
     statement_after_the_holder_was_closed,
+    statements_between_yields,
     write_beside_a_suspended_holder,
 )
 
@@ -187,6 +191,45 @@ async def test_a_refused_shared_exit_touches_no_record(table, case, rows):
     assert outcome.rows == rows
 
 
+async def test_closing_a_shared_generator_inside_another_tasks_block_raises_runtime_error(table):
+    # when: task B, inside its own `async with S:`, closes task A's generator that holds S
+    outcome = await shared_holder_closed_inside_another_block(table)
+    # then: the shared-instance refusal, naming contextlib.aclosing
+    assert type(outcome.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(outcome.close_error)
+
+
+async def test_after_a_refused_close_the_closing_task_keeps_writing_in_its_own_transaction(table):
+    # when
+    outcome = await shared_holder_closed_inside_another_block(table)
+    # then: same session, still inside a transaction (no borrowed autocommit connection)
+    assert outcome.statement_error is None
+    assert (outcome.in_transaction_after, outcome.same_session) == (True, True)
+
+
+async def test_the_block_of_a_task_that_refused_a_close_commits_only_its_own_writes(table):
+    # when
+    outcome = await shared_holder_closed_inside_another_block(table)
+    # then: A's BEGIN, B's BEGIN and COMMIT; A's "a" stays uncommitted
+    assert (outcome.block_error, outcome.owner_error) == (None, None)
+    assert outcome.controls == ["BEGIN", "BEGIN", "COMMIT"]
+    assert outcome.rows == ["b1", "b2"]
+
+
+async def test_the_owner_pin_of_a_generator_refused_elsewhere_is_returned_once_the_owner_is_gone(
+    table,
+):
+    # when
+    outcome = await shared_holder_closed_inside_another_block(table)
+    # then: held while A lives; returned (A's write rolled back) once A is collected. B's
+    # connection stays idle in the pool, so only the busy counters are compared
+    after = outcome.pool_after_collection
+    assert outcome.in_flight_while_owner_alive == 1
+    assert outcome.owner_collected is True
+    assert (after.in_use, after.waiting, after.in_flight) == (0, 0, 0)
+    assert outcome.rows_after_collection == ["b1", "b2"]
+
+
 # --------------------------------------------------------------------------- entered once, owner done
 ROLLBACK_EXC = pytest.mark.parametrize(
     "via_rollback_exc", [False, True], ids=["held-by-the-test", "held-through-rollback-exc"]
@@ -327,58 +370,114 @@ async def test_the_generator_of_a_shared_block_closed_afterwards_sends_no_statem
 
 # --------------------------------------------------------------------------- generator-held pin
 WHERE = pytest.mark.parametrize("where", ["inside", "after"])
+WHAT = pytest.mark.parametrize("what", ["write", "block", "on_commit"])
 
 
 @WHERE
-async def test_a_write_beside_a_suspended_holder_raises_concurrent_query_error(single_pool, where):
-    # when: inside the `async for` body (a divergence from sync Django) or after its break
-    outcome = await write_beside_a_suspended_holder(single_pool, where=where)
-    # then
-    assert type(outcome.error) is ConcurrentQueryError
-    assert str(outcome.error) == _SUSPENDED_HOLDER_MESSAGE
-
-
-@WHERE
-async def test_a_write_beside_a_suspended_holder_commits_nothing(single_pool, where):
-    # when
-    outcome = await write_beside_a_suspended_holder(single_pool, where=where)
-    # then: neither the refused write nor the generator's (rolled back when it was closed)
-    assert outcome.rows == []
-
-
-@WHERE
-async def test_closing_the_generator_after_a_refused_write_returns_the_pool(single_pool, where):
-    # when
-    outcome = await write_beside_a_suspended_holder(single_pool, where=where)
-    # then
-    assert isinstance(outcome.error, ConcurrentQueryError)  # the write was refused
-    assert outcome.close_error is None
-    assert outcome.pool_after_close == outcome.pool_before
-
-
-@pytest.mark.parametrize("what", ["block", "on_commit"])
-async def test_a_block_or_on_commit_beside_a_suspended_holder_raises_concurrent_query_error(
-    single_pool, what
+@WHAT
+async def test_a_use_beside_a_suspended_holder_raises_concurrent_query_error(
+    single_pool, where, what
 ):
-    # when: after the break, with the generator still suspended
-    outcome = await write_beside_a_suspended_holder(single_pool, where="after", what=what)
-    # then: refused; the hook never ran and nothing was committed
+    # when: inside the `async for` body (a divergence from sync Django) or after its break
+    outcome = await write_beside_a_suspended_holder(single_pool, where=where, what=what)
+    # then
     assert type(outcome.error) is ConcurrentQueryError
     assert str(outcome.error) == _SUSPENDED_HOLDER_MESSAGE
+
+
+@WHERE
+@WHAT
+async def test_a_refused_use_beside_a_suspended_holder_runs_no_hook_and_commits_nothing(
+    single_pool, where, what
+):
+    # when
+    outcome = await write_beside_a_suspended_holder(single_pool, where=where, what=what)
+    # then: neither the refused use nor the generator's write (rolled back when it was closed)
     assert (outcome.ran, outcome.rows) == ([], [])
+
+
+@WHERE
+@WHAT
+async def test_closing_the_generator_after_a_refused_use_returns_the_pool(single_pool, where, what):
+    # when
+    outcome = await write_beside_a_suspended_holder(single_pool, where=where, what=what)
+    # then
+    assert isinstance(outcome.error, ConcurrentQueryError)  # the use was refused
     assert outcome.close_error is None
     assert outcome.pool_after_close == outcome.pool_before
 
 
-async def test_a_block_opened_in_an_async_context_manager_serves_its_body_and_commits(
+async def test_an_outer_generator_cannot_use_the_pin_of_a_suspended_inner_holder(single_pool):
+    # when: the outer generator writes while the inner one (holding the outermost block) is suspended
+    outcome = await outer_generator_over_a_suspended_inner_holder(single_pool)
+    # then
+    assert type(outcome.outer_use) is ConcurrentQueryError
+    assert str(outcome.outer_use) == _SUSPENDED_HOLDER_MESSAGE
+
+
+async def test_the_inner_holder_under_an_outer_generator_commits_its_own_write(single_pool):
+    # when
+    outcome = await outer_generator_over_a_suspended_inner_holder(single_pool)
+    # then: only the inner generator's write, in its block
+    assert outcome.error is None
+    assert (outcome.controls, outcome.rows) == (["BEGIN", "COMMIT"], ["a"])
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_statements_inside_the_generator_between_yields_run_in_its_block(single_pool):
+    # when
+    outcome = await statements_between_yields(single_pool)
+    # then: resumed after a yield, the generator is still inside its transaction
+    assert outcome.error is None
+    assert (outcome.in_transaction_between, outcome.seen_between) == (True, ["a"])
+
+
+async def test_statements_inside_the_generator_between_yields_commit_with_its_block(single_pool):
+    # when
+    outcome = await statements_between_yields(single_pool)
+    # then
+    assert (outcome.controls, outcome.rows) == (["BEGIN", "COMMIT"], ["a", "b"])
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_an_eager_task_created_inside_a_generator_commits_its_own_block(single_pool):
+    # when: asyncio.eager_task_factory runs the task's first step inside the generator's frame
+    outcome = await eager_task_inside_a_generator(single_pool)
+    # then: the generator is not the holder of the task's pin
+    assert (outcome.error, outcome.child_error) == (None, None)
+    assert (outcome.controls, outcome.rows) == (["BEGIN", "COMMIT"], ["eager"])
+
+
+async def test_an_eager_task_inside_a_generator_returns_the_pool_and_the_task_factory(
     single_pool,
 ):
     # when
-    outcome = await block_in_an_async_context_manager(single_pool)
+    outcome = await eager_task_inside_a_generator(single_pool)
     # then
+    assert outcome.factory_restored is True
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_a_block_opened_in_an_async_context_manager_serves_its_body(single_pool):
+    # when
+    outcome = await block_in_an_async_context_manager(single_pool)
+    # then: the body ran in the block and saw its own write
     assert outcome.error is None
     assert outcome.seen_inside == ["a"]
+
+
+async def test_a_block_opened_in_an_async_context_manager_commits(single_pool):
+    # when
+    outcome = await block_in_an_async_context_manager(single_pool)
+    # then
     assert (outcome.controls, outcome.rows) == (["BEGIN", "COMMIT"], ["a"])
+
+
+async def test_a_block_opened_in_an_async_context_manager_returns_the_pool(single_pool):
+    # when
+    outcome = await block_in_an_async_context_manager(single_pool)
+    # then
+    assert outcome.error is None  # the scenario ran its block
     assert outcome.pool_after == outcome.pool_before
 
 

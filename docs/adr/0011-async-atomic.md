@@ -17,11 +17,14 @@
   and Validation; approved by: (pending); architect verdict: APPROVE WITH CHANGES (architect review
   2026-11-30, 7 changes applied). Then, after the implementation review (same PR): Decision 5 (an
   outermost block held by a suspended async generator; done-callback wording; an exit matched to
-  the record its frame entered), Decision 6 (the state is detached only when the exit ended the
+  the record its frame entered, looking down only past records entered by async generators; an
+  exit whose frame entered another task's record is refused for a shared instance (this replaces
+  the "ends its own block, cannot be told apart" consequence the maintainer's direction had asked
+  to document)), Decision 6 (the state is detached only when the exit ended the
   transaction; `__aenter__` / `__aexit__`, not the drive loop, take the snapshot of `broken`),
   Decision 9 (`__aexit__` sets `rollback_exc` after a `BaseException`), Decision 10 (`check_owner()`), Consequences, the
-  divergence table and Validation; approved by: (pending; direction chosen by the maintainer
-  2026-11-30); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, 6 changes
+  divergence table and Validation; approved by: (pending; the cross-task close refusal supersedes
+  the maintainer's direction and needs the maintainer's confirmation); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, 6 changes
   applied)
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
@@ -198,10 +201,17 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    block, whether it is the outermost one and the frame that entered it), so one instance shared by
    concurrent tasks (Django's documented `oa = atomic("other")` reuse, a module-level instance under
    ASGI) and nested reuse in one task both work. `__aexit__` pops the current task's last record
-   *(amended 2026-11-30, PR #NN:* the last one entered by the exiting frame - the frame that runs
-   the `async with`, kept as its identity and code, never the frame - else the last one; a record
-   that is not the task's last leaves out of nesting order, Decision 6: an async generator
-   iterated by that task holds the same shared instance inside it).
+   *(amended 2026-11-30, PR #NN:* each record keeps the identity and code of the frame that ran
+   the `async with` - never the frame - through CPython's `sys._getframe`, as ADR-0001 Decision 3.
+   The exit takes the current task's record its own frame entered, looking down from the last one
+   only past records that async generators entered: such a record above it means a generator
+   iterated by this task holds the same shared instance inside the block, and the exit leaves out
+   of nesting order, Decision 6. When no record of the current task matches, an exit whose frame
+   entered a record of another task (that task's generator closed inside this task's block) takes
+   the path of an exit from a task without records, below - a shared instance refuses it and this
+   task's block stays intact; when no record matches anywhere (an exit through
+   `contextlib.AsyncExitStack`, or `__aexit__` called from another frame), the task's last record
+   is taken).
    *Amended 2026-11-30 (#19, PR #NN): the rest of this paragraph replaces the earlier fallback
    ("exactly one record of this instance open on the running loop").* When the current task has no
    record (an async generator finalized in another task), the instance decides by how often it was
@@ -223,9 +233,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    garbage-collected (the mapping holds tasks weakly), or, for a shared instance, as soon as the
    owner task is done; the loop's async-generator hook then finalizes the suspended `pin()`. Its
    transaction is ended by the driver reset (Decision 9). The README documents that an async
-   generator holding a shared instance must be closed in its own task, and that a task which has
-   its own open block on a shared instance and closes another task's generator holding the same
-   instance ends its own block instead (the two exits cannot be told apart).
+   generator holding a shared instance must be closed in its own task (a task that closes another
+   task's generator holding the same shared instance gets the refusal; its own block stays open).
 
    *Amended 2026-11-30 (#19, PR #NN) - an outermost block held by a suspended async generator:* a
    block whose body yields inside an async generator leaves its pin in the context of the task that
@@ -415,8 +424,10 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   alias raises `ConcurrentQueryError` until the generator runs or is closed (Decision 5, amended
   2026-11-30, PR #NN). Sync Django runs such a loop body in the generator's transaction.
 - A task that has its own open block on a shared instance and closes (`aclose()`) another task's
-  generator holding the same instance ends its own block, not the generator's: the two exits
-  cannot be told apart. A generator holding a shared instance must be closed in its own task.
+  generator holding the same instance gets the shared-instance refusal (`RuntimeError`); its own
+  block stays open (the exit is matched by its frame). Only an exit from a frame that entered no
+  block of the instance (`AsyncExitStack`, a helper calling `__aexit__`) takes the task's last
+  block. A generator holding a shared instance must be closed in its own task.
 - An async generator left suspended inside a block (`async for ... break`) makes the enclosing
   block raise `RuntimeError` instead of committing (Decision 6, amended 2026-11-30, PR #NN).
 
@@ -478,7 +489,10 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   then fails the same check until the generator is closed; the inner block's later exit sends no
   request; with one shared instance, an outer `async with S:` around `async for ... break` over a
   generator that enters `S` in the same task leaves the outer record (matched by its frame), rolls
-  back and raises `RuntimeError`.
+  back and raises `RuntimeError`; task B inside its own `async with S:` closing task A's generator
+  that holds `S` gets `RuntimeError`, B's block stays open and B's later write commits with it (no
+  autocommit); an exit whose `__aexit__` is called from a helper frame (`AsyncExitStack`) leaves
+  the task's last record.
 - unit and integration *(amended 2026-11-30, PR #NN)*: an outermost block held by a suspended
   async generator - in the `async for` body and after `break`, a statement, a new block and
   `on_commit` raise `ConcurrentQueryError` and send nothing, no row is committed; nested generators

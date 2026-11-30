@@ -22,7 +22,7 @@ import asyncio
 import gc
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
-from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
+from contextlib import ExitStack, aclosing, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -35,6 +35,7 @@ from tests.support.hooks.scenarios import registered
 from tests.support.transaction.live_sql import (
     PoolSnapshot,
     ScenarioError,
+    backend_pid,
     baseline_snapshot,
     committed_names,
     first_of,
@@ -368,6 +369,96 @@ async def shared_instance_finalized_elsewhere(table: str, *, case: str) -> Share
 
 
 @dataclass(frozen=True)
+class ClosedInsideAnotherBlock:
+    close_error: BaseException | None
+    """What ``aclose()`` of the owner's generator raised in the closing task, inside its block."""
+    statement_error: BaseException | None
+    """What the closing task's write after the refused close raised."""
+    in_transaction_after: bool | None
+    """Whether the closing task's session was still inside a transaction after the close."""
+    same_session: bool | None
+    """Whether that session is the one the closing task's block used before the close."""
+    block_error: BaseException | None
+    """What the closing task's block raised (its exit included)."""
+    owner_error: BaseException | None
+    controls: list[str]
+    """The control statements observed until the closing task's block was left."""
+    rows: list[str]
+    """The committed names once the closing task's block was left, the owner still alive."""
+    in_flight_while_owner_alive: int
+    owner_collected: bool
+    pool_before: PoolSnapshot
+    pool_after_collection: PoolSnapshot
+    rows_after_collection: list[str]
+
+
+async def shared_holder_closed_inside_another_block(table: str) -> ClosedInsideAnotherBlock:
+    """Task A takes one row of a generator that holds the shared instance ``S`` (A's outermost
+    block; it wrote "a") and stays alive; task B, inside its own ``async with S:``, writes "b1",
+    ``aclose()``s A's generator (refused: ``RuntimeError``), writes "b2" and leaves its block. Then
+    A ends and is collected (Decision 5, amended 2026-11-30)."""
+    from asyncopation import async_atomic
+    from asyncopation.connection import registry
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    shared = async_atomic()
+    handed, finish = asyncio.Event(), asyncio.Event()
+    kept: list[AsyncGenerator[None]] = []
+    seen: dict[str, Any] = {}
+
+    async def held() -> AsyncGenerator[None]:
+        async with shared:
+            await insert("a", table)
+            yield
+            yield
+
+    async def owner_body() -> None:
+        rows = held()
+        await anext(rows)
+        kept.append(rows)
+        handed.set()
+        await finish.wait()
+
+    async def closer() -> None:
+        async with shared:
+            await insert("b1", table)
+            session = await backend_pid()
+            seen["close"] = await raised_by(kept.pop().aclose())
+            seen["statement"] = await raised_by(insert("b2", table))
+            seen["in_transaction"] = await in_transaction()
+            seen["same_session"] = await backend_pid() == session
+
+    with registered(recorder):
+        owner = asyncio.create_task(owner_body())
+        await first_of(handed, owner)
+        block_error = await raised_by(in_child_task(closer()))
+    controls, rows = observed_controls(recorder), await committed_names(table)
+    in_flight = registry.in_flight("default")
+    finish.set()
+    owner_error = await raised_by(owner)
+    owner_ref = weakref.ref(owner)
+    kept.clear()
+    del owner
+    collected, pool = await _collect_and_settle(owner_ref, baseline)
+    return ClosedInsideAnotherBlock(
+        seen.get("close"),
+        seen.get("statement"),
+        seen.get("in_transaction"),
+        seen.get("same_session"),
+        block_error,
+        owner_error,
+        controls,
+        rows,
+        in_flight,
+        collected,
+        baseline,
+        pool,
+        await committed_names(table),
+    )
+
+
+@dataclass(frozen=True)
 class OnceFinalized:
     error: BaseException | None
     """What ``athrow()`` raised in the finalizing task."""
@@ -682,6 +773,163 @@ async def statement_after_the_holder_was_closed(table: str) -> AfterHolderClosed
         close_error,
         error,
         seen[0] if seen else None,
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class EagerChild:
+    error: BaseException | None
+    """What iterating the generator raised."""
+    child_error: BaseException | None
+    """What the child task raised (awaited by the generator after its yield)."""
+    factory_restored: bool
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def eager_task_inside_a_generator(table: str) -> EagerChild:
+    """With ``asyncio.eager_task_factory`` (restored afterwards), an async generator creates a task
+    that opens its own ``async_atomic`` block: the task's first step runs synchronously inside the
+    generator's frame. After a suspension the task writes "eager"; the generator awaits the task
+    after its yield and is iterated to the end (``aclosing``)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    seen: list[BaseException | None] = []
+
+    async def work() -> None:
+        async with async_atomic():
+            await yield_once()  # resumed by the loop, not from the generator
+            await insert("eager", table)
+
+    async def names() -> AsyncGenerator[str]:
+        child = asyncio.create_task(work())
+        yield "x"
+        seen.append(await raised_by(child))
+
+    async def run() -> None:
+        async with aclosing(names()) as iterated:
+            async for _name in iterated:
+                pass
+
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        with registered(recorder):
+            error = await raised_by(run())
+    finally:
+        loop.set_task_factory(previous)
+    return EagerChild(
+        error,
+        seen[0] if seen else RuntimeError("the generator never awaited its child"),
+        loop.get_task_factory() is previous,
+        observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class BetweenYields:
+    error: BaseException | None
+    in_transaction_between: bool | None
+    """Whether the generator's session was inside a transaction when it resumed after a yield."""
+    seen_between: list[str] | None
+    """The names the generator saw after it resumed (its own uncommitted write included)."""
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def statements_between_yields(table: str) -> BetweenYields:
+    """A generator holding the outermost block writes "a", yields, reads and writes "b" when it
+    resumes, and yields again; the task iterates it to the end (``aclosing``)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    seen: dict[str, Any] = {}
+
+    async def names() -> AsyncGenerator[str]:
+        async with async_atomic():
+            await insert("a", table)
+            yield "a"
+            seen["in_transaction"] = await in_transaction()
+            seen["names"] = await visible_names(table)
+            await insert("b", table)
+            yield "b"
+
+    async def run() -> None:
+        async with aclosing(names()) as iterated:
+            async for _name in iterated:
+                pass
+
+    with registered(recorder):
+        error = await raised_by(run())
+    return BetweenYields(
+        error,
+        seen.get("in_transaction"),
+        seen.get("names"),
+        observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class NestedHolders:
+    outer_use: BaseException | None
+    """What the outer generator's write raised while the inner one was suspended."""
+    error: BaseException | None
+    """What iterating the outer generator raised (the inner generator's write included)."""
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def outer_generator_over_a_suspended_inner_holder(table: str) -> NestedHolders:
+    """An outer generator iterates an inner one that opened the outermost block and wrote "a"
+    before it yields; between the inner generator's rows the outer one writes "outer" in its own
+    body. The task iterates the outer generator to the end (``aclosing`` at both levels)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+
+    async def inner() -> AsyncGenerator[str]:
+        async with async_atomic():
+            await insert("a", table)
+            yield "a"
+
+    async def outer() -> AsyncGenerator[BaseException | None]:
+        async with aclosing(inner()) as rows:
+            async for _name in rows:
+                yield await raised_by(insert("outer", table))
+
+    seen: list[BaseException | None] = []
+
+    async def run() -> None:
+        async with aclosing(outer()) as uses:
+            async for use in uses:
+                seen.append(use)
+
+    with registered(recorder):
+        error = await raised_by(run())
+    return NestedHolders(
+        seen[0] if seen else RuntimeError("the outer generator yielded nothing"),
+        error,
+        observed_controls(recorder),
         await committed_names(table),
         baseline,
         await settled_snapshot(baseline),

@@ -12,6 +12,7 @@ from tests.support.transaction.unit_atomic import (
     shared_instance_nested_in_one_task,
 )
 from tests.support.transaction.unit_records import (
+    shared_instance_entered_by_a_helper_left_directly,
     shared_instance_entered_through_an_exit_stack,
     shared_instance_nested_in_one_frame,
 )
@@ -106,3 +107,22 @@ async def test_one_instance_entered_through_an_exit_stack_exits_in_reverse_order
         ("release_savepoint", "s_x1"),
         ("commit", None),
     ]
+
+
+async def test_an_inner_block_entered_by_a_helper_and_left_directly_exits_in_reverse_order(
+    execenv,
+):
+    # when: `await begin()` runs S.__aenter__() in a helper coroutine; the caller runs S.__aexit__()
+    error, logged, in_flight = await shared_instance_entered_by_a_helper_left_directly(execenv)
+    # then: the inner savepoint is released, the outer block keeps writing and commits
+    assert error is None
+    assert logged == [
+        ("begin", None),
+        ("execute", "INSERT outer"),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT inner"),
+        ("release_savepoint", "s_x1"),
+        ("execute", "INSERT after"),
+        ("commit", None),
+    ]
+    assert in_flight == 0

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from asyncopation.connection import registry
-from asyncopation.connection.executor import current_executor
+from asyncopation.connection.executor import PinnedExecutor, current_executor
 from asyncopation.transaction import async_atomic, on_commit
 from asyncopation.transaction.atomic import AsyncAtomic
 from tests.support.executors.fakes import ExecEnv
@@ -170,6 +170,8 @@ class Collected:
     kinds: list[str]
     in_flight: int
     released: list[bool]
+    close_error: BaseException | None = None
+    """What closing the generator (in a task without a record of its instance) raised."""
 
 
 async def generator_finalized_after_its_task_was_collected(env: ExecEnv) -> Collected:
@@ -229,14 +231,16 @@ async def shared_block_abandoned_with_a_rollback_exc(env: ExecEnv, kind: str) ->
         running = asyncio.create_task(other())
         await started.wait()
         await asyncio.create_task(consumer())
-        await raised_by(kept.pop().aclose())
+        close_error = await raised_by(kept.pop().aclose())
         proceed.set()
         await running
         del running
         await settle(in_flight_is(0))
     finally:
         errors.close()
-    return Collected(errors.exceptions, kinds(env), registry.in_flight(ALIAS), env.default.released)
+    return Collected(
+        errors.exceptions, kinds(env), registry.in_flight(ALIAS), env.default.released, close_error
+    )
 
 
 async def _inside(block: Any, work: Any) -> None:
@@ -295,6 +299,8 @@ class NestedOutOfOrder:
     outer_error: BaseException | None
     kinds: list[str]
     in_flight: int
+    close_error: BaseException | None
+    """What closing the generator inside the outer block (after the middle block's exit) raised."""
 
 
 async def nested_block_exited_before_its_inner_one(env: ExecEnv) -> NestedOutOfOrder:
@@ -312,10 +318,12 @@ async def nested_block_exited_before_its_inner_one(env: ExecEnv) -> NestedOutOfO
             rows = _rows(async_atomic())
             seen.append(await raised_by(middle(rows)))
             seen.append(await raised_by(current_executor(ALIAS).fetch_all(SELECT, None)))
-            await raised_by(rows.aclose())
+            seen.append(await raised_by(rows.aclose()))
 
     outer_error = await raised_by(outer())
-    return NestedOutOfOrder(seen[0], seen[1], outer_error, kinds(env), registry.in_flight(ALIAS))
+    return NestedOutOfOrder(
+        seen[0], seen[1], outer_error, kinds(env), registry.in_flight(ALIAS), seen[-1]
+    )
 
 
 @dataclass(frozen=True)
@@ -365,6 +373,11 @@ class SharedAroundItsGenerator:
     """What closing the generator afterwards raised (``None`` for a dropped generator)."""
     kinds_after_close: list[str]
     in_flight_after_close: int
+    finalizer_errors: list[BaseException | None]
+    """What the loop's exception handler received (the finalizer of a dropped generator)."""
+    finalized: bool | None
+    """``"gc"``: whether the loop's finalizer reported within ``settle`` (``None`` for
+    ``"aclose"``)."""
 
 
 async def shared_instance_around_its_own_generator(
@@ -378,6 +391,7 @@ async def shared_instance_around_its_own_generator(
     still open."""
     shared = async_atomic()
     kept: list[AsyncGenerator[int]] = []
+    finalized: list[bool] = []
     errors = LoopErrors()
 
     async def body() -> None:
@@ -390,7 +404,8 @@ async def shared_instance_around_its_own_generator(
             else:
                 async for _row in _rows(shared):
                     break
-                await settle(lambda: bool(errors.contexts))  # the loop ran its finalizer
+                # the loop ran its finalizer (an exit in a task of its own: refused, shared)
+                finalized.append(await settle(lambda: bool(errors.contexts)))
 
     try:
         error = await raised_by(body())
@@ -408,6 +423,8 @@ async def shared_instance_around_its_own_generator(
         close_error,
         kinds(env),
         registry.in_flight(ALIAS),
+        errors.exceptions,
+        finalized[0] if finalized else None,
     )
 
 
@@ -481,6 +498,106 @@ async def shared_instance_entered_through_an_exit_stack(
     return error, logged(env)
 
 
+# -- a shared generator closed inside another task's block (Decision 5) -----------------------
+@dataclass(frozen=True)
+class ClosedInsideAnotherBlock:
+    close_error: BaseException | None
+    """What ``aclose()`` of the owner's generator raised in the closing task, inside its block."""
+    statement_error: BaseException | None
+    """What the closing task's statement after the refused close raised."""
+    same_executor: bool
+    """That statement ran on the executor the closing task's block pinned (not on a borrow)."""
+    block_error: BaseException | None
+    """What the closing task's block raised (its exit included)."""
+    logged: list[tuple[str, str | None]]
+    """Logged once the closing task's block was left, the owner still alive."""
+    borrows: int
+    in_flight_while_owner_alive: int
+    settled: bool
+    """The owner's pin was returned once the owner was done and dropped."""
+    logged_after: list[tuple[str, str | None]]
+    released: list[bool]
+
+
+async def shared_generator_closed_inside_another_tasks_block(
+    env: ExecEnv,
+) -> ClosedInsideAnotherBlock:
+    """Task A takes one row of a generator that holds the shared instance ``S`` (A's outermost
+    block) and stays alive; task B, inside its own ``async with S:``, writes, ``aclose()``s A's
+    generator, writes again and leaves its block. Then A ends and is dropped."""
+    shared = async_atomic()
+    handed, finish = asyncio.Event(), asyncio.Event()
+    kept: list[AsyncGenerator[int]] = []
+    seen: dict[str, Any] = {}
+
+    async def held() -> AsyncGenerator[int]:
+        async with shared:
+            await current_executor(ALIAS).execute("INSERT gen", None)
+            yield 1
+            yield 2
+
+    async def owner() -> None:
+        rows = held()
+        await rows.__anext__()
+        kept.append(rows)
+        handed.set()
+        await finish.wait()
+
+    async def closer() -> None:
+        async with shared:
+            await current_executor(ALIAS).execute("INSERT b1", None)
+            pinned = current_executor(ALIAS)
+            seen["close"] = await raised_by(kept.pop().aclose())
+            seen["statement"] = await raised_by(current_executor(ALIAS).execute("INSERT b2", None))
+            seen["same"] = isinstance(pinned, PinnedExecutor) and current_executor(ALIAS) is pinned
+
+    running = asyncio.create_task(owner())
+    await handed.wait()
+    block_error = await raised_by(asyncio.create_task(closer()))
+    then, borrows, in_flight = logged(env), env.default.borrows, registry.in_flight(ALIAS)
+    finish.set()
+    await running
+    del running
+    settled = await settle(in_flight_is(0))
+    return ClosedInsideAnotherBlock(
+        seen.get("close"),
+        seen.get("statement"),
+        seen.get("same", False),
+        block_error,
+        then,
+        borrows,
+        in_flight,
+        settled,
+        logged(env),
+        env.default.released,
+    )
+
+
+# -- an inner block entered by a helper, left directly (Decision 5) ---------------------------
+async def shared_instance_entered_by_a_helper_left_directly(
+    env: ExecEnv,
+) -> tuple[BaseException | None, list[tuple[str, str | None]], int]:
+    """``async with S: write; await begin(); write; await S.__aexit__(None, None, None); write``
+    where ``begin()`` is a coroutine that runs ``await S.__aenter__()``: the inner block's entry
+    frame (the helper) is gone when ``f`` leaves it; what ``f`` raised, what the driver logged and
+    the registry units in flight afterwards."""
+    shared = async_atomic()
+
+    async def begin() -> None:
+        await shared.__aenter__()
+
+    async def run() -> None:
+        async with shared:
+            await current_executor(ALIAS).execute("INSERT outer", None)
+            await begin()
+            await current_executor(ALIAS).execute("INSERT inner", None)
+            await shared.__aexit__(None, None, None)
+            await current_executor(ALIAS).execute("INSERT after", None)
+
+    error = await raised_by(run())
+    return error, logged(env), registry.in_flight(ALIAS)
+
+
 def records_of(block: AsyncAtomic) -> int:
     """How many open records ``block`` holds, over all tasks."""
     return sum(len(records) for records in block._records.values())
@@ -488,6 +605,7 @@ def records_of(block: AsyncAtomic) -> int:
 
 __all__ = [
     "SETTLE_ROUNDS",
+    "ClosedInsideAnotherBlock",
     "Collected",
     "DoneOwner",
     "NestedOutOfOrder",
@@ -507,8 +625,10 @@ __all__ = [
     "records_of",
     "settle",
     "shared_block_abandoned_with_a_rollback_exc",
+    "shared_generator_closed_inside_another_tasks_block",
     "shared_generator_finalized_during_another_block",
     "shared_instance_around_its_own_generator",
+    "shared_instance_entered_by_a_helper_left_directly",
     "shared_instance_entered_through_an_exit_stack",
     "shared_instance_exited_from_another_task_with_one_record",
     "shared_instance_nested_in_one_frame",

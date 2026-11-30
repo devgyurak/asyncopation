@@ -216,8 +216,8 @@ reads of `aq()` / `aobjects` and the commit hooks.
   affected: its `async with` body runs inside the block. A shared instance (a module-level `async_atomic()` used by several
   requests) cannot be exited from another task at all: its connection is returned only once the task
   that opened the block has ended. Closing another task's generator that holds the
-  same shared instance from inside your own block on it ends *your* block (the two cannot be told
-  apart).
+  same shared instance, even from inside your own block on it, raises that `RuntimeError` too; your
+  block stays open.
 
 ## Observing queries
 

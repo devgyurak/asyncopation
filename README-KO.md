@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=d38dde45bde5 -->
+<!-- i18n: source=README.md source-sha256=e6cfab48aed9 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -195,8 +195,8 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
   블록을 떠난다. `@asynccontextmanager` generator 안의 블록은 영향을 받지 않는다. 그 `async with` 본문은
   블록 안에서 실행된다. 공유 인스턴스(여러 요청이 쓰는
   모듈 수준 `async_atomic()`)는 다른 태스크에서 아예 빠져나올 수 없다. 그 연결은 블록을 연 태스크가
-  끝난 뒤에야 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 그 인스턴스로 연 자기
-  블록 안에서 닫으면 *자기* 블록이 끝난다(둘을 구별할 수 없다).
+  끝난 뒤에야 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 닫으면, 그 인스턴스로 연
+  자기 블록 안에서라도 같은 `RuntimeError`가 난다. 자기 블록은 그대로 열려 있다.
 
 ## 쿼리 관찰하기
 

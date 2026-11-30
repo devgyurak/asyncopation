@@ -19,7 +19,7 @@ from tests.support.transaction.unit_generator import (
     use_inside_the_async_for_body,
 )
 
-USES = pytest.mark.parametrize("what", ["statement", "block", "on_commit"])
+USES = pytest.mark.parametrize("what", ["statement", "stream", "block", "on_commit"])
 
 
 @USES

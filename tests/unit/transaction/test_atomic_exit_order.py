@@ -6,6 +6,7 @@ from django.db.transaction import TransactionManagementError
 
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE, MISORDERED_EXIT_MESSAGE
 from tests.support.transaction.unit_atomic import notes_of
+from tests.support.transaction.unit_closers import generator_closed_inside_a_later_block_of_its_task
 from tests.support.transaction.unit_records import (
     nested_block_exited_before_its_inner_one,
     outer_block_around_a_broken_async_for,
@@ -77,6 +78,7 @@ async def test_the_generator_of_a_misordered_nested_exit_closes_inside_the_outer
     nested = await nested_block_exited_before_its_inner_one(execenv)
     # then: aclose() completes (its block sends nothing: the transaction is already marked)
     assert nested.close_error is None
+    assert nested.kinds_after_close == ["begin", "savepoint", "savepoint"]
 
 
 async def test_an_outer_block_left_with_the_generator_still_open_raises_the_order_error(execenv):
@@ -164,3 +166,47 @@ async def test_a_dropped_generator_of_a_shared_block_sends_no_request_once_final
     # then: nothing after the outer block's ROLLBACK, and the pin is returned
     assert around.kinds_after_close == around.kinds
     assert around.in_flight_after_close == 0
+
+
+# -- a generator closed inside a later block of its own task ----------------------------------
+async def test_a_generator_closed_inside_a_later_block_leaves_its_own_record(execenv):
+    # when: outer S { gen holds S; second S { gen.aclose() } } in one task
+    later = await generator_closed_inside_a_later_block_of_its_task(execenv)
+    # then: no ROLLBACK TO / RELEASE of the second block's savepoint; nothing sent by the close
+    assert later.close_error is None
+    assert later.logged_after_close == [
+        ("begin", None),
+        ("execute", "INSERT outer"),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT gen"),
+        ("savepoint", "s_x2"),
+        ("execute", "INSERT inner"),
+    ]
+
+
+async def test_a_generator_closed_inside_a_later_block_reports_the_misordered_exit(execenv):
+    # when
+    later = await generator_closed_inside_a_later_block_of_its_task(execenv)
+    # then: its block encloses the still-open second block: the order error, as a note
+    assert len(later.close_notes) == 1
+    assert MISORDERED_EXIT_MESSAGE in later.close_notes[0]
+
+
+async def test_the_blocks_around_a_generator_closed_in_a_later_block_cannot_commit(execenv):
+    # when
+    later = await generator_closed_inside_a_later_block_of_its_task(execenv)
+    # then: the transaction is marked; later writes are refused and both blocks end with D3
+    assert type(later.inner_statement) is TransactionManagementError
+    assert type(later.inner_error) is TransactionManagementError
+    assert str(later.inner_error) == MARKED_EXIT_MESSAGE
+    assert type(later.outer_statement) is TransactionManagementError
+    assert type(later.error) is TransactionManagementError
+    assert str(later.error) == MARKED_EXIT_MESSAGE
+
+
+async def test_the_transaction_of_a_generator_closed_in_a_later_block_rolls_back_once(execenv):
+    # when
+    later = await generator_closed_inside_a_later_block_of_its_task(execenv)
+    # then: one ROLLBACK, no COMMIT, the pin returned
+    assert later.logged == [*later.logged_after_close, ("rollback", None)]
+    assert later.in_flight == 0

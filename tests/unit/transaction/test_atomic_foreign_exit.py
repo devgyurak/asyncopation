@@ -6,6 +6,11 @@ import pytest
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE
+from tests.support.transaction.unit_closers import (
+    fresh_generator_closed_inside_another_instances_block,
+    refused_close_kept_after_the_closing_task_ended,
+    shared_generator_closed_by_a_generator_of_another_task,
+)
 from tests.support.transaction.unit_records import (
     exit_without_a_record,
     generator_finalized_after_its_task_was_collected,
@@ -174,3 +179,98 @@ async def test_the_owner_pin_of_a_generator_refused_elsewhere_is_returned_once_t
     assert closed.settled is True
     assert closed.logged_after[-1] == ("rollback", None)
     assert closed.released == [True, True]
+
+
+# -- a refused close inside a generator's own block of the same shared instance ---------------
+async def test_a_generator_closing_another_tasks_shared_generator_inside_its_block_is_refused(
+    execenv,
+):
+    # when: the generator task B iterates opens a block on S and closes A's generator holding S
+    closed = await shared_generator_closed_by_a_generator_of_another_task(execenv)
+    # then
+    assert type(closed.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(closed.close_error)
+
+
+async def test_a_refused_close_leaves_the_closing_generators_own_pin_usable(execenv):
+    # when
+    closed = await shared_generator_closed_by_a_generator_of_another_task(execenv)
+    # then: the refusal ended only A's generator's pin; B's generator writes on its own pin
+    assert closed.statement_error is None
+    assert closed.same_executor is True
+    assert closed.block_error is None
+
+
+async def test_the_block_of_a_generator_that_refused_a_close_commits_its_own_writes(execenv):
+    # when
+    closed = await shared_generator_closed_by_a_generator_of_another_task(execenv)
+    # then: A's BEGIN and write; B's BEGIN, both writes and COMMIT; A's block is not left
+    assert closed.logged == [
+        ("begin", None),
+        ("execute", "INSERT gen"),
+        ("begin", None),
+        ("execute", "INSERT b1"),
+        ("execute", "INSERT b2"),
+        ("commit", None),
+    ]
+
+
+async def test_the_owner_pin_refused_by_a_closing_generator_is_returned_once_the_owner_is_done(
+    execenv,
+):
+    # when
+    closed = await shared_generator_closed_by_a_generator_of_another_task(execenv)
+    # then: held while A lives; returned (the driver's reset rolls back) once A is dropped
+    assert closed.in_flight_while_owner_alive == 1
+    assert closed.settled is True
+    assert closed.logged_after[-1] == ("rollback", None)
+
+
+# -- a fresh instance's generator closed inside a block of another instance -------------------
+async def test_closing_a_fresh_instances_generator_inside_another_instances_block_completes(
+    execenv,
+):
+    # when: task B, inside its own block on X, closes A's generator holding a fresh instance Y
+    closed = await fresh_generator_closed_inside_another_instances_block(execenv)
+    # then: Y was entered once, so its only record is left from B
+    assert closed.close_error is None
+    assert closed.block_error is None
+
+
+async def test_the_closing_block_keeps_writing_in_its_own_transaction_and_commits(execenv):
+    # when
+    closed = await fresh_generator_closed_inside_another_instances_block(execenv)
+    # then: Y's block rolled back; B's second write stays on B's pin and B commits both writes
+    assert closed.statement_error is None
+    assert closed.same_executor is True
+    assert closed.logged == [
+        ("begin", None),
+        ("execute", "INSERT gen"),
+        ("begin", None),
+        ("execute", "INSERT b1"),
+        ("rollback", None),
+        ("execute", "INSERT b2"),
+        ("commit", None),
+    ]
+
+
+async def test_the_pin_of_a_fresh_instances_generator_closed_elsewhere_is_returned_at_once(
+    execenv,
+):
+    # when
+    closed = await fresh_generator_closed_inside_another_instances_block(execenv)
+    # then: returned by the close, while A is still alive
+    assert closed.in_flight_while_owner_alive == 0
+    assert closed.settled is True
+
+
+# -- the error of a refused close kept beyond the closing task --------------------------------
+@pytest.mark.parametrize(("how", "left"), [("exited", True), ("abandoned", False)])
+async def test_a_kept_refusal_does_not_keep_the_closing_tasks_pin(execenv, how, left):
+    # when: B (its own block on S left normally, or still open at its end) keeps the RuntimeError
+    kept = await refused_close_kept_after_the_closing_task_ended(execenv, how)
+    # then: once both tasks are gone every pin is returned, the error still referenced
+    assert type(kept.error) is RuntimeError
+    assert kept.block_left is left
+    assert kept.settled is True
+    assert kept.in_flight == 0

@@ -206,7 +206,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    The exit takes the current task's record its own frame entered, looking down from the last one
    only past records that async generators entered: such a record above it means a generator
    iterated by this task holds the same shared instance inside the block, and the exit leaves out
-   of nesting order, Decision 6. When no record of the current task matches, an exit whose frame
+   of nesting order, Decision 6. An async generator's own exit finds its record anywhere in the
+   task's list (it may be closed inside a later block of the task, also out of order). When no record of the current task matches, an exit whose frame
    entered a record of another task (that task's generator closed inside this task's block) takes
    the path of an exit from a task without records, below - a shared instance refuses it and this
    task's block stays intact; when no record matches anywhere (an exit through

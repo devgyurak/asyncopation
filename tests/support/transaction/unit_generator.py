@@ -19,6 +19,7 @@ from typing import Any
 from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.transaction import async_atomic, on_commit
+from tests.support.aio import collect
 from tests.support.executors.fakes import ExecEnv
 from tests.support.transaction.unit_atomic import ALIAS, SELECT, kinds, logged
 from tests.support.transaction.unit_script import raised_by
@@ -37,9 +38,15 @@ async def _enter_a_block() -> None:
         pass
 
 
+async def _read_a_stream() -> None:
+    async with current_executor(ALIAS).stream(SELECT, None, 10) as chunks:
+        await collect(chunks)
+
+
 def _use(what: str, ran: list[str]) -> Callable[[], Coroutine[Any, Any, Any]]:
     return {
         "statement": lambda: current_executor(ALIAS).execute(WRITE, None),
+        "stream": _read_a_stream,
         "block": _enter_a_block,
         "on_commit": lambda: on_commit(partial(ran.append, "hook")),
     }[what]
@@ -59,7 +66,8 @@ class AfterBreak:
 
 async def use_after_a_broken_async_for(env: ExecEnv, what: str) -> AfterBreak:
     """``async for _ in rows(): break`` where ``rows()`` holds the outermost block, then ``what``
-    (``"statement"`` on the current executor, ``"block"``: a new ``async_atomic``, ``"on_commit"``)
+    (``"statement"`` on the current executor, ``"stream"``: a stream opened and read on it,
+    ``"block"``: a new ``async_atomic``, ``"on_commit"``)
     in the iterating task; the generator is closed (in this task) afterwards."""
     ran: list[str] = []
     rows = _rows()

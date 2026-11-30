@@ -33,7 +33,8 @@ paths:
    runner's own compile_scope, propagate. Elsewhere a cleanup call either does not raise in
    practice (psycopg close(), pool putconn() / close()) or its error is suppressed or logged,
    never raised over the original. The one exception: a shared `AsyncAtomic` (entered more than
-   once) refuses an exit from a task that holds none of its records with `RuntimeError`, which
+   once) refuses an exit from a task that holds none of its records, or whose frame entered another
+   task's record (that task's generator closed here), with `RuntimeError`, which
    replaces the exit's exception (usually a finalizer's `GeneratorExit`; ADR-0011 Decisions 5
    and 9).
 5. **No hidden global state.** Drivers and pools live in the registry keyed by `(alias, loop)`

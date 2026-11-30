@@ -159,11 +159,13 @@ class _Record:
 
 def _entered_by(stack: list[_Record], caller: tuple[int, CodeType]) -> int | None:
     """The index of the last record ``caller`` entered, looking down from the top past records
-    entered by async generators only; ``None`` when there is none."""
+    entered by async generators only - or anywhere when ``caller`` is an async generator itself
+    (it is being closed, possibly inside a later block of the task); ``None`` when there is none."""
+    anywhere = bool(caller[1].co_flags & inspect.CO_ASYNC_GENERATOR)
     for index in range(len(stack) - 1, -1, -1):
         if stack[index].caller == caller:
             return index
-        if not stack[index].caller[1].co_flags & inspect.CO_ASYNC_GENERATOR:
+        if not anywhere and not stack[index].caller[1].co_flags & inspect.CO_ASYNC_GENERATOR:
             return None
     return None
 
@@ -238,7 +240,10 @@ class AsyncAtomic:
             if index is None:
                 index = len(stack) - 1
         else:
-            found = self._foreign_record()
+            # The error the foreign path may raise keeps this frame alive through its traceback:
+            # it must not hold this task's records (and pins) either.
+            stack = current = None
+            found = self._foreign_record(caller)
             if found is None:
                 return None
             owner, stack = found
@@ -258,16 +263,18 @@ class AsyncAtomic:
         return any(
             record.caller == caller
             for task, records in list(self._records.items())
-            if task is not current
+            if task is not current and not task.done()
             for record in records
         )
 
-    def _foreign_record(self) -> tuple[asyncio.Task[Any], list[_Record]] | None:
+    def _foreign_record(
+        self, caller: tuple[int, CodeType]
+    ) -> tuple[asyncio.Task[Any], list[_Record]] | None:
         if self._entries > 1:
             # The traceback of this error keeps this frame alive: no local may hold an owner
             # task or a record, or its pin would never be released.
             self._drop_done()
-            self._holders_end_here()
+            self._holders_end_here(caller)
             raise RuntimeError(_FOREIGN_EXIT)
         loop = asyncio.get_running_loop()
         for task, records in list(self._records.items()):
@@ -275,12 +282,15 @@ class AsyncAtomic:
                 return task, records  # entered once: this is the only record there ever was
         return None
 
-    def _holders_end_here(self) -> None:
-        """A refused exit runs in the generator that holds the record's pin (finalized here): that
-        pin outlives its holder frame, so it must refuse the owner for good."""
+    def _holders_end_here(self, caller: tuple[int, CodeType]) -> None:
+        """A refused exit runs in the generator that entered the record (it is being closed
+        here): when that generator also holds the record's pin, the pin outlives its holder frame
+        and must refuse the owner for good. Only records the exiting frame entered are touched:
+        another generator on the stack (one that closes this one) keeps its pin."""
         for records in list(self._records.values()):
             for record in records:
-                record.executor.holder_ends_here()
+                if record.caller == caller:
+                    record.executor.holder_ends_here()
 
     def _drop_done(self) -> None:
         """Drop the records of tasks that are done: none of them can be left any more, and a

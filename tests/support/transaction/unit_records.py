@@ -301,6 +301,8 @@ class NestedOutOfOrder:
     in_flight: int
     close_error: BaseException | None
     """What closing the generator inside the outer block (after the middle block's exit) raised."""
+    kinds_after_close: list[str]
+    """Logged right after that close, the outer block still open."""
 
 
 async def nested_block_exited_before_its_inner_one(env: ExecEnv) -> NestedOutOfOrder:
@@ -319,10 +321,12 @@ async def nested_block_exited_before_its_inner_one(env: ExecEnv) -> NestedOutOfO
             seen.append(await raised_by(middle(rows)))
             seen.append(await raised_by(current_executor(ALIAS).fetch_all(SELECT, None)))
             seen.append(await raised_by(rows.aclose()))
+            after_close.extend(kinds(env))
 
+    after_close: list[str] = []
     outer_error = await raised_by(outer())
     return NestedOutOfOrder(
-        seen[0], seen[1], outer_error, kinds(env), registry.in_flight(ALIAS), seen[-1]
+        seen[0], seen[1], outer_error, kinds(env), registry.in_flight(ALIAS), seen[-1], after_close
     )
 
 

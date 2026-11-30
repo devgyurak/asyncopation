@@ -244,7 +244,8 @@ without an exception while marked or broken rolls back and raises `TransactionMa
 mapping), so one instance serves concurrent tasks, and an exit leaves the record its own frame
 entered; an exit in a task without a record (an async
 generator finalized elsewhere) is served only by an instance entered once, a shared instance
-refuses it. A pin opened inside an async generator (not one driven by `asynccontextmanager`)
+refuses it, and it also refuses an exit whose frame entered another task's record (closing that
+task's generator inside a block of this task leaves this task's block open). A pin opened inside an async generator (not one driven by `asynccontextmanager`)
 serves only that generator's body: while the generator is suspended, its use from the iterating
 task raises `ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit core checks that its block is the innermost open one: a block left out of
 nesting order (a generator suspended inside it) rolls back or marks the transaction and raises

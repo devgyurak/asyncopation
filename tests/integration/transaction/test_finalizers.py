@@ -20,6 +20,7 @@ from tests.support.transaction.live_finalizers import (
     entered_once_owner_done,
     generator_exhausted_in_another_task,
     generator_finalized_in_another_task,
+    inner_block_entered_by_a_helper_left_directly,
     nested_generator_finalized_in_another_task,
     outer_block_around_a_broken_off_generator,
     outer_block_left_while_a_generator_block_is_open,
@@ -520,3 +521,22 @@ async def test_close_waits_for_an_open_block_that_commits(table):
     assert outcome.closing_seen is True  # close() was under way while the block was open
     assert (outcome.close_error, outcome.block_error) == (None, None)
     assert outcome.rows == ["a", "b"]
+
+
+# --------------------------------------------------------------------------- helper-frame entry
+async def test_an_inner_block_entered_by_a_helper_and_left_directly_is_released_then_committed(
+    table,
+):
+    # when: `await begin()` runs S.__aenter__() in a helper; the caller runs S.__aexit__()
+    outcome = await inner_block_entered_by_a_helper_left_directly(table)
+    # then: last in, first out - the savepoint is released, the outer block commits every write
+    assert outcome.error is None
+    assert outcome.controls == ["BEGIN", "SAVEPOINT sp1", "RELEASE SAVEPOINT sp1", "COMMIT"]
+    assert outcome.rows == ["a", "b", "c"]
+
+
+async def test_an_inner_block_entered_by_a_helper_returns_the_pool_to_its_baseline(table):
+    # when
+    outcome = await inner_block_entered_by_a_helper_left_directly(table)
+    # then
+    assert outcome.pool_after == outcome.pool_before

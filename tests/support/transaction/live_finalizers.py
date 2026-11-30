@@ -992,6 +992,49 @@ async def shared_block_around_its_own_generator(table: str) -> SharedAroundItsGe
     )
 
 
+# --------------------------------------------------------------------------- helper-frame entry
+@dataclass(frozen=True)
+class HelperEntered:
+    error: BaseException | None
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def inner_block_entered_by_a_helper_left_directly(table: str) -> HelperEntered:
+    """``async with S: insert "a"; await begin(); insert "b"; await S.__aexit__(None, None, None);
+    insert "c"`` where ``begin()`` is a coroutine running ``await S.__aenter__()``: the inner
+    block's entry frame (the helper) is gone when it is left, yet the exit is last-in, first-out
+    (ADR-0011 Decision 5)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    shared = async_atomic()
+
+    async def begin() -> None:
+        await shared.__aenter__()
+
+    async def run() -> None:
+        async with shared:
+            await insert("a", table)
+            await begin()
+            await insert("b", table)
+            await shared.__aexit__(None, None, None)
+            await insert("c", table)
+
+    with registered(recorder):
+        error = await raised_by(run())
+    return HelperEntered(
+        error,
+        observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
 # --------------------------------------------------------------------------- close(timeout)
 @dataclass(frozen=True)
 class CloseWithOpenBlock:

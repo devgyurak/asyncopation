@@ -7,6 +7,7 @@
 - Amended: 2026-11-24 (#2, PR #46) - Decision 8: pool options are `OPTIONS["pool"]` (validation rule, `None`/`True`/`False` all mean defaults, size defaults: a missing `max_size` becomes `max(10, min_size)`, `min_size > max_size` raises `ValueError` from `open()`) and `CONN_HEALTH_CHECKS` behaviour (implementation note); approved by: maintainer (@devgyurak), 2026-11-24 in the PR #46 review; architect verdict: AMEND OK WITH CHANGES (architect review 2026-11-24, changes applied)
 - Amended: 2026-11-25 (#5, PR #52) - Decision 8 (pool sizing defaults are decided by benchmark in #8, not in the ADR-0004 implementation issue; the provisional `min_size=1`, `max_size=10` stay); approved by: maintainer (@devgyurak), 2026-11-25 in the PR #52 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
 - Amended: 2026-11-25 (#5, PR #61) - Decision 3 (D1: one public exception in `asyncopation.errors`, three messages; `pin`, `PinnedExecutor` and the owner/re-entrancy/closed checks), Decision 4 (a same-alias pin from a non-owner task raises with its own message), Decision 6c (D2: a broken transaction raises Django's `TransactionManagementError`; the pool drops the closed connection), new Decision 10 (D3: a pin is one in-flight unit; D4: transaction-control passthroughs without policy) and Validation; approved by: maintainer (@devgyurak), 2026-11-25 in the PR #61 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
+- Amended: 2026-11-30 (#19, PR #TBD) - Decision 7 (`async_atomic` closes a stream still open before the block's closing statement, ADR-0011), Decision 10b (the executor enforces one flag of the `async_atomic` policy: the `PinnedExecutor.transaction` slot typed by a read-only `TransactionState` Protocol (`needs_rollback`, `rollback_exc`), the `needs_rollback` gate on statements, streams and savepoint calls but not on `begin` / `commit` / `rollback`, public `check_owner()` and `close_streams()`; the policy itself is ADR-0011) and new Validation items; approved by: to be confirmed in the PR review (direction chosen by the maintainer 2026-11-30 on #19); architect verdict: PENDING
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -103,6 +104,12 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    unbuffered MySQL. Closing a stream is exempt from the owner check (async-generator finalizers
    run in another task), and `async_atomic` exit closes any stream still open on its connection.
    Reading a stream after its transaction ended raises.
+   *Amended 2026-11-30 (#19, PR #TBD): `async_atomic` closes the streams still open on its
+   connection (`PinnedExecutor.close_streams()`) before the exiting block's RELEASE SAVEPOINT,
+   ROLLBACK TO SAVEPOINT or COMMIT, so an open stream never makes them fail (the busy rule refuses a
+   SAVEPOINT while a stream is open, so every stream open at such an exit was opened inside the
+   exiting block, possibly in a nested block without a savepoint); an outermost ROLLBACK closes them itself, and pin exit still closes any
+   stream left (ADR-0011 Decision 3).*
 8. **Pools.** Driver pool defaults, configurable per alias in `DATABASES[alias]["OPTIONS"]`; acquire
    timeout raises `django.db.OperationalError`. Sizing defaults are fixed and benchmarked in #8
    (*Amended 2026-11-25 (#5, PR #52): moved from the ADR-0004 implementation issue to #8, which needs the
@@ -157,6 +164,21 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
        `needs_rollback` belong to `async_atomic` (#19). The same task pinning the same alias again
        reuses the executor (`depth` + 1); another task doing so raises (Decision 4); another alias is
        independent.
+       *Amended 2026-11-30 (#19, PR #TBD): the policy is
+       [ADR-0011](0011-async-atomic.md); the executor enforces exactly one flag of it, as Django's
+       `validate_no_broken_transaction` does. `PinnedExecutor.transaction` is a slot (`None` by
+       default) typed by `TransactionState`, a read-only Protocol defined in
+       `connection/executor.py` (read-only `needs_rollback: bool` and `rollback_exc: BaseException | None`, so nothing
+       imports upwards); the
+       outermost `async_atomic` block sets it to its state and sets it back to `None` before the
+       pin exits. While `transaction.needs_rollback` is true, every statement, every stream
+       (`stream()` and entering it) and the `savepoint` / `release_savepoint` /
+       `rollback_to_savepoint` passthroughs raise `TransactionManagementError` with the
+       broken-transaction message, chained from `rollback_exc`, after the owner, closed and busy checks
+       and before `_run` (no ADR-0005 event); `begin` / `commit` /
+       `rollback` are not gated. The owner check is public (`check_owner()`: the closed and
+       owner checks, not the busy check; used by `on_commit`), and so is the stream teardown (`close_streams()`, used before a block's
+       closing statement, Decision 7).*
     c. Every call to a connection from either executor - statements, streams and transaction
        control (`begin` / `commit` / `rollback` / savepoint calls) - goes through one internal
        function (`_run`), the place where the ADR-0005 hooks run (#4); `EVENT_KINDS` maps each call
@@ -189,3 +211,8 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
 - integration: breaking out of an `aiterator` inside a transaction leaks nothing; reading after the
   transaction ended raises
 - bench: `gather` scenario connection peak vs asgi-core
+- integration (*added 2026-11-30 (#19, PR #TBD)*): with `transaction.needs_rollback` set, a
+  statement, a stream and a savepoint call raise `TransactionManagementError` chained from
+  `rollback_exc` and emit no event (a `gather` child gets `ConcurrentQueryError` instead),
+  while `begin` / `commit` / `rollback` still run; a stream left open is closed before the
+  block's closing statement and the block commits

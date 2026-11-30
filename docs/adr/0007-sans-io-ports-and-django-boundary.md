@@ -7,6 +7,7 @@
 - Amended: 2026-11-25 (#5, PR #61) - Decision 5 (`_django.transaction` re-exports `TransactionManagementError`, the one name of the banned `django.db.transaction` that guard A101 lets through, only in `_django/transaction.py`); approved by: maintainer (@devgyurak), 2026-11-25 in the PR #61 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
 - Amended: 2026-11-25 (#47, PR #63) - Validation (the `_django` drift test also runs in the `django-main` canary job, minus the `django_pin` tests); approved by: maintainer (@devgyurak), 2026-11-25 in the PR #63 review; architect verdict: AMEND OK (architect review 2026-11-25)
 - Amended: 2026-11-25 (#6, PR #67) - Decisions 1 and 5 (the first sans-I/O requests are `Compile`, `Execute` and `Convert` and `run_core` owns the connection side; ported functions are split at the I/O seam into `_django/<topic>.py` and `engine/cores.py`; the pure rewrite runs inside `compile_scope`, the conversion of fetched rows outside it; the `close()` of a failed or cancelled run runs inside `compile_scope`, and an `Exception` it raises, such as a `finally` that raises or a core that ignores `GeneratorExit`, is attached to the original exception with `add_note` and never replaces it); approved by: maintainer (@devgyurak), 2026-11-26 in the PR #67 review; architect verdict: APPROVE (architect review 2026-11-26 of the final wording, including the D1 close/note text)
+- Amended: 2026-11-30 (#19, PR #TBD) - Option D (one contract, two loops), Decision 1 (query cores are driven by `engine.runner.run_core`; the `async_atomic` control cores of ADR-0011 are driven by `asyncopation.transaction`'s own loop with the same throw / close / note contract; the engine's future `Atomic` / `Savepoint` requests are served through `asyncopation.transaction`, their shape decided with that core), Decision 5 (the `async_atomic` generators live in `transaction/core.py`, with no `_django` half), Consequences (the runner bullet covers both loops) and a new Validation item (one shared contract table for both loops); approved by: to be confirmed in the PR review; architect verdict: PENDING
 
 ## Context
 Plan §4.4 requires rewriting Django code that interleaves I/O and logic as async:
@@ -43,6 +44,8 @@ SQLAlchemy attributes; SQLAlchemy's greenlet bridge.
 + mechanical. - large generated surface, hard to review, release-pinned.
 
 ### D - Sans-I/O generator cores + one async runner
+*Amended 2026-11-30 (#19, PR #TBD): one contract, two loops: `engine.runner.run_core` for query
+cores and `asyncopation.transaction`'s control loop for the `async_atomic` cores (Decision 1).*
 + logic written once, no `await`, unit-testable with a recording driver; a sync runner enables
 differential tests of the core itself. - generator protocol is less familiar.
 
@@ -55,6 +58,17 @@ differential tests of the core itself. - generator protocol is less familiar.
    `IntegrityError`) are delivered with `generator.throw()`. One async runner in
    `asyncopation.engine` drives them against the current executor (ADR-0001).
    *Amended 2026-11-25 (#6, PR #67): the first requests are `Compile(query, kind, elide_empty)`, `Execute(compiled)` and `Convert(compiled, outer_query, row, empty_set_result)`. `Compile` carries a Django `Query` (not a QuerySet) and is answered by a `CompiledQuery`; `Execute` is answered by the rows (MULTI) or the first row or `None` (SINGLE); `Convert` is answered by the converted `{alias: value}` dict of an aggregation row (converters and user `from_db_value` code). `asyncopation.engine.runner.run_core(core, alias)` owns the connection side: it opens the alias (`ensure_driver`), resolves the current executor (ADR-0001) and the compile-only wrapper once, and compiles with `autocommit = not executor.pinned`; a core never sees an executor, a wrapper or a driver. Every synchronous stretch of a core and every `Compile` run inside `compile_scope` (never across an `await`), and so does the final `close()`, which exists for failed or cancelled runs only (a core that returned or raised is finished); `Convert` runs outside any scope, because `from_db_value` is user code that must see Django's real connection registry, as in the materializer (ADR-0008 Validation). An exception raised while serving a request is delivered with `generator.throw()`; `CancelledError` is not: the runner ends the run with `close()`, which raises `GeneratorExit` in the core, so a core must not catch `GeneratorExit` (an `except BaseException` must re-raise); a `finally` may run cleanup, but an error it raises (or a core that ignores `GeneratorExit`) never replaces the original exception: the runner attaches an `Exception` from `close()` to the original as a note (async-correctness rule 4; the note is formatted defensively, a broken `__repr__` falls back to the type name); a `compile_scope` enter or exit error (`ScopeContextError`, a programming error) is not suppressed and propagates chained to the original, and a `BaseException` raised while closing (a nested cancellation, `KeyboardInterrupt`) propagates instead of being noted. `CompiledQuery.compiler` is an opaque handle a core may pass back to `_django` converters. `alist` still runs `engine.evaluate.evaluate_list` directly; it moves behind an `Evaluate` request when the first core needs materialized instances (prefetch, Phase 4); `Batch`, `Savepoint` and `SendSignal` arrive with their consumers.*
+   *Amended 2026-11-30 (#19, PR #TBD): "one async runner in `asyncopation.engine`" holds for the
+   query cores. The `async_atomic` enter and exit cores ([ADR-0011](0011-async-atomic.md)) live
+   in `asyncopation.transaction`, which sits below `engine`, and are driven by that layer's own
+   loop over private control requests (BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE SAVEPOINT,
+   ROLLBACK TO SAVEPOINT) with `run_core`'s contract: only an `Exception` is thrown into a core,
+   a `BaseException` ends the run with `close()`, and an `Exception` from `close()` becomes a note
+   on the original. That loop opens no `compile_scope`, because those cores run no Django code
+   and read no connection. The `Savepoint` / `Atomic` requests a future engine core yields
+   (`get_or_create`) are served by the engine runner through `asyncopation.transaction` (a
+   downward import). Their shape is decided with that core (#21). A request that opens a block
+   must re-resolve the executor and the compile `autocommit` flag inside it.*
 2. **Fan-out.** The runner executes a `Batch` in parallel only with a borrowed executor, capped at
    a configurable width (default: pool max - 1), and sequentially with a pinned one.
 3. **Deletion.** The `Collector` core produces an inspectable plan before execution. Django's
@@ -77,6 +91,9 @@ differential tests of the core itself. - generator protocol is less familiar.
    except exactly `from django.db.transaction import TransactionManagementError` in
    `asyncopation/_django/transaction.py`; `atomic` and the rest of that module stay banned.*
    *Amended 2026-11-25 (#6, PR #67): a ported Django function that interleaves logic with one I/O call is split at the I/O seam. The pure halves, which read non-public `Query` attributes, live in `asyncopation/_django/<topic>.py` (here `aggregation.py`: `prepare_aggregation`, `finish_aggregation`, with a `ported = true` ledger entry and header); the generator that yields the requests lives in `asyncopation/engine/cores.py`. `_django` functions contain no request and no `await`. The pure rewrite (`prepare_aggregation`) runs synchronously inside `compile_scope`, so any expression that reads `connections[alias]` sees the compile-only wrapper; the conversion half (`finish_aggregation`) is served by the runner as a `Convert` request outside the scope. This is the model for `pre_sql_setup` and the Collector (Phase 5).*
+   *Amended 2026-11-30 (#19, PR #TBD): the `async_atomic` generators live in
+   `asyncopation/transaction/core.py`; they read no non-public Django attribute, so they have no
+   `_django` half ([ADR-0011](0011-async-atomic.md) Decision 2).*
 6. **Ledger semantics.** Ledger entries keep `used_by` listing the real consumers (not just
    `_django`); A202 flags an `[[internal]]` entry that nothing under `_django` imports (unless it is
    `ported`; a `ported` entry is checked instead for a `used_by` file that exists under
@@ -91,6 +108,9 @@ differential tests of the core itself. - generator protocol is less familiar.
 ## Consequences
 + Fork surface stays small and reviewable; Django upgrades fail in one place.
 - Contributors must learn the generator protocol; the runner is a critical, well-tested piece.
+  *Amended 2026-11-30 (#19, PR #TBD): this covers both loops, `engine.runner.run_core` and the
+  `async_atomic` control loop in `asyncopation.transaction`, tested against one table of contract
+  cases.*
 - Custom `on_delete` callables are unsupported until an async hook is designed.
 
 ## Validation
@@ -101,3 +121,5 @@ differential tests of the core itself. - generator protocol is less familiar.
   callable raises.
 - unit: drift test over every `_django` symbol on the pinned Django version.
   *Amended 2026-11-25 (#47, PR #63): the same suite (`tests/unit/django_drift`) also runs in the CI `django-main` canary job against Django main with `-m "not django_pin"`. The two tests marked `django_pin` assert the pinned minor itself and run only on the pinned version. The canary is `continue-on-error`: an early warning of upstream drift, not a gate.*
+- unit (*added 2026-11-30 (#19, PR #TBD)*): the transaction control loop and `run_core` pass the
+  same throw / close / note contract cases (one shared table in `tests/support/`)

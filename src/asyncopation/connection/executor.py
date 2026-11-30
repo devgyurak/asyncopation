@@ -3,8 +3,9 @@
 ``BorrowedExecutor`` borrows a pooled connection per statement, so concurrent ``gather`` branches
 run on different connections. ``PinnedExecutor`` keeps one connection for a whole block (an
 ``async_atomic`` block, ADR-0011) and belongs to the task that opened it (the owner rule, C2): use from
-another task, re-entrant use while a statement or stream is in flight and use after the block
-exited raise ``ConcurrentQueryError``. ``current_executor(alias)`` picks one.
+another task, re-entrant use while a statement or stream is in flight, use after the block
+exited and use while the async generator that opened it is suspended (ADR-0001 Decision 3
+amendment) raise ``ConcurrentQueryError``. ``current_executor(alias)`` picks one.
 
 Accounting. Every executor gets its driver from ``lifecycle.ensure_driver`` and calls
 ``registry.statement_started`` right after it returns, with no ``await`` in between
@@ -636,11 +637,22 @@ _ASYNC_WITH_CODES = frozenset(
 it again, so its suspension inside the body is not an abandonment (``pin`` itself is one)."""
 
 
+def _task_root() -> FrameType | None:
+    """The frame of the current task's coroutine: a frame walk stops there. Below it run the loop
+    or, for an eager task (``asyncio.eager_task_factory``) started inside an async generator, the
+    frames of the code that created the task - not callers of this task's code."""
+    task = asyncio.current_task()
+    return getattr(task.get_coro(), "cr_frame", None) if task is not None else None
+
+
 def _on_stack(holder: tuple[int, CodeType]) -> bool:
+    root = _task_root()
     frame: FrameType | None = sys._getframe(2)
     while frame is not None:
         if id(frame) == holder[0] and frame.f_code is holder[1]:
             return True
+        if frame is root:
+            return False
         frame = frame.f_back
     return False
 
@@ -650,12 +662,15 @@ def _holding_generator() -> tuple[int, CodeType] | None:
     driven by ``asynccontextmanager``: while it is suspended, its pin must not serve the task that
     iterates it (``async for ... break`` leaves the pin in that task's context; ADR-0001 Decision 3
     amendment, ADR-0011 Decision 5)."""
+    root = _task_root()
     frame: FrameType | None = sys._getframe(1)
     while frame is not None:
         if frame.f_code.co_flags & inspect.CO_ASYNC_GENERATOR:
             caller = frame.f_back
             if caller is None or caller.f_code not in _ASYNC_WITH_CODES:
                 return id(frame), frame.f_code
+        if frame is root:
+            return None
         frame = frame.f_back
     return None
 

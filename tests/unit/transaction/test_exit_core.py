@@ -533,14 +533,15 @@ def test_exit_core_of_a_misordered_nested_block_marks_the_transaction_with_the_o
 
 
 @pytest.mark.parametrize(
-    "state",
+    "count",
     [
-        pytest.param(open_blocks(0), id="transaction-ended"),
-        pytest.param(open_blocks(2), id="another-transaction-open"),
+        pytest.param(0, id="transaction-ended"),
+        pytest.param(2, id="another-transaction-open"),
     ],
 )
-def test_exit_core_of_a_block_no_longer_open_sends_nothing_and_reports_the_order_error(state):
-    # given
+def test_exit_core_of_a_block_no_longer_open_sends_nothing_and_reports_the_order_error(count):
+    # given: `count` open blocks, none of them the one that leaves
+    state = open_blocks(count)
     before = shape(state)
     # when
     run = run_scripted(exit_core(state, Block(), None, broken=False))

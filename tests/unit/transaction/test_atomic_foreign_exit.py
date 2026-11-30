@@ -13,6 +13,7 @@ from tests.support.transaction.unit_records import (
     shared_block_abandoned_with_a_rollback_exc,
     shared_generator_finalized_during_another_block,
     shared_instance_exited_from_another_task_with_one_record,
+    shared_record_of_a_done_owner,
 )
 
 
@@ -98,3 +99,18 @@ async def test_a_shared_block_abandoned_with_a_rollback_exc_returns_its_pin(exec
     collected = await shared_block_abandoned_with_a_rollback_exc(execenv, kind)
     # then
     assert collected.in_flight == 0
+
+
+async def test_a_done_owner_task_drops_its_records_of_a_shared_instance(execenv):
+    # when: the owner left a block open and finished; it stays referenced, nothing else runs
+    done = await shared_record_of_a_done_owner(execenv)
+    # then: the done callback alone dropped the record
+    assert (done.records_while_running, done.owner_done) == (1, True)
+    assert done.records_once_done == 0
+
+
+async def test_the_open_pin_of_a_done_owner_is_returned_once_the_owner_is_dropped(execenv):
+    # when
+    done = await shared_record_of_a_done_owner(execenv)
+    # then
+    assert done.in_flight == 0

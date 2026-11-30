@@ -1,6 +1,7 @@
 """Blocks of one transaction exit in the reverse order of entry (ADR-0011 Decision 6, amended
 2026-11-30): a block left while a generator's block inside it is still open does not commit."""
 
+import pytest
 from django.db.transaction import TransactionManagementError
 
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE, MISORDERED_EXIT_MESSAGE
@@ -9,7 +10,10 @@ from tests.support.transaction.unit_records import (
     nested_block_exited_before_its_inner_one,
     outer_block_around_a_broken_async_for,
     outer_block_left_while_the_generator_is_still_open,
+    shared_instance_around_its_own_generator,
 )
+
+AROUND = pytest.mark.parametrize("how", ["aclose", "gc"])
 
 
 async def test_an_outer_block_around_a_broken_async_for_raises_instead_of_committing(execenv):
@@ -97,3 +101,41 @@ async def test_the_generator_closed_after_the_outer_block_sends_no_request(exece
     # then: aclose() completes (its GeneratorExit carries the order error as a note)
     assert left.close_error is None
     assert left.kinds_after_close == left.kinds
+
+
+# -- one shared instance around a generator that enters it too (same task) ---------------------
+@AROUND
+async def test_a_shared_block_around_its_own_broken_off_generator_raises_the_order_error(
+    execenv, how
+):
+    # when: the generator is closed later in this task ("aclose") or dropped and finalized ("gc")
+    around = await shared_instance_around_its_own_generator(execenv, how)
+    # then: the outer exit left the outer record, not the generator's
+    assert type(around.error) is RuntimeError
+    assert str(around.error) == MISORDERED_EXIT_MESSAGE
+
+
+@AROUND
+async def test_a_shared_block_around_its_own_broken_off_generator_rolls_back(execenv, how):
+    # when
+    around = await shared_instance_around_its_own_generator(execenv, how)
+    # then: no RELEASE / COMMIT; one ROLLBACK
+    assert around.kinds == ["begin", "execute", "savepoint", "rollback"]
+
+
+@AROUND
+async def test_a_shared_block_around_its_own_broken_off_generator_returns_its_pin(execenv, how):
+    # when
+    around = await shared_instance_around_its_own_generator(execenv, how)
+    # then
+    assert (around.in_flight, around.released) == (0, [True])
+
+
+@AROUND
+async def test_the_generator_of_a_shared_block_closed_afterwards_sends_no_request(execenv, how):
+    # when
+    around = await shared_instance_around_its_own_generator(execenv, how)
+    # then
+    assert around.close_error is None
+    assert around.kinds_after_close == around.kinds
+    assert around.in_flight_after_close == 0

@@ -11,6 +11,10 @@ from tests.support.transaction.unit_atomic import (
     notes_of,
     shared_instance_nested_in_one_task,
 )
+from tests.support.transaction.unit_records import (
+    shared_instance_entered_through_an_exit_stack,
+    shared_instance_nested_in_one_frame,
+)
 
 
 async def test_one_instance_shared_by_concurrent_tasks_opens_one_transaction_each(execenv):
@@ -72,3 +76,33 @@ async def test_a_refused_ambiguous_exit_touches_no_record(execenv):
     _error, logged_kinds = await ambiguous_exit_in_another_task(execenv)
     # then: the owner exits both of its blocks normally afterwards
     assert logged_kinds == ["begin", "savepoint", "release_savepoint", "commit"]
+
+
+async def test_one_instance_nested_twice_in_one_frame_exits_the_inner_block_first(execenv):
+    # when
+    logged = await shared_instance_nested_in_one_frame(execenv)
+    # then: the savepoint is released before the outer block's next write; then COMMIT
+    assert logged == [
+        ("begin", None),
+        ("execute", "INSERT outer"),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT inner"),
+        ("release_savepoint", "s_x1"),
+        ("execute", "INSERT after"),
+        ("commit", None),
+    ]
+
+
+async def test_one_instance_entered_through_an_exit_stack_exits_in_reverse_order(execenv):
+    # when: entered from enter_async_context, left from AsyncExitStack.__aexit__
+    error, logged = await shared_instance_entered_through_an_exit_stack(execenv)
+    # then
+    assert error is None
+    assert logged == [
+        ("begin", None),
+        ("execute", "INSERT outer"),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT inner"),
+        ("release_savepoint", "s_x1"),
+        ("commit", None),
+    ]

@@ -20,7 +20,7 @@ from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.transaction import async_atomic, on_commit
 from tests.support.executors.fakes import ExecEnv
-from tests.support.transaction.unit_atomic import ALIAS, SELECT, kinds
+from tests.support.transaction.unit_atomic import ALIAS, SELECT, kinds, logged
 from tests.support.transaction.unit_script import raised_by
 
 WRITE = "INSERT outside"
@@ -142,8 +142,6 @@ class HolderGone:
     """What closing the generator in another task raised (a shared instance refuses the exit)."""
     use: BaseException | None
     """What the owner's statement on the still-open pin raised afterwards (after ``gc``)."""
-    holder_gone: bool | None
-    """``PinnedExecutor._holder_gone`` of that pin."""
     logged: list[str]
     settled: bool
     """The pin was returned once the owner task was gone."""
@@ -175,9 +173,7 @@ async def shared_holder_closed_in_another_task(env: ExecEnv) -> HolderGone:
         entered.set()
         await proceed.wait()
         gc.collect()
-        executor = current_executor(ALIAS)
-        seen["holder_gone"] = getattr(executor, "_holder_gone", None)
-        seen["use"] = await raised_by(executor.fetch_all(SELECT, None))
+        seen["use"] = await raised_by(current_executor(ALIAS).fetch_all(SELECT, None))
 
     running = asyncio.create_task(owner())
     await entered.wait()
@@ -186,7 +182,52 @@ async def shared_holder_closed_in_another_task(env: ExecEnv) -> HolderGone:
     await running
     del running
     settled = await settle(in_flight_is(0))
-    return HolderGone(refused, seen["use"], seen["holder_gone"], kinds(env), settled)
+    return HolderGone(refused, seen["use"], kinds(env), settled)
+
+
+@dataclass(frozen=True)
+class EagerChild:
+    error: BaseException | None
+    """What iterating the generator raised."""
+    child_error: BaseException | None
+    """What the child task raised (awaited by the generator after its yield)."""
+    logged: list[tuple[str, str | None]]
+    in_flight: int
+
+
+async def eager_task_created_inside_a_generator(env: ExecEnv) -> EagerChild:
+    """With ``asyncio.eager_task_factory`` (restored afterwards), an async generator creates a task
+    that opens its own ``async_atomic`` block: the task's first step runs synchronously inside the
+    generator's frame, so the generator is below the task's root frame when the pin is opened.
+    After a suspension the task writes; the generator awaits the task after its yield and is
+    iterated to the end (``aclosing``)."""
+    await current_executor(ALIAS).fetch_all(SELECT, None)  # the driver is open before the task
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    seen: list[BaseException | None] = []
+
+    async def work() -> None:
+        async with async_atomic():
+            await asyncio.sleep(0)  # resumed by the loop, not from the generator
+            await current_executor(ALIAS).execute("INSERT eager", None)
+
+    async def rows() -> AsyncGenerator[int]:
+        child = asyncio.create_task(work())
+        yield 1
+        seen.append(await raised_by(child))
+
+    async def run() -> None:
+        async with aclosing(rows()) as iterated:
+            async for _row in iterated:
+                pass
+
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        error = await raised_by(run())
+    finally:
+        loop.set_task_factory(previous)
+    child_error = seen[0] if seen else RuntimeError("the generator never awaited its child")
+    return EagerChild(error, child_error, logged(env), registry.in_flight(ALIAS))
 
 
 @asynccontextmanager
@@ -296,12 +337,14 @@ async def statement_after_the_generator_was_closed(env: ExecEnv, how: str) -> Af
 __all__ = [
     "AfterBreak",
     "AfterClose",
+    "EagerChild",
     "HolderGone",
     "InsideBody",
     "NestedGenerators",
     "Unguarded",
     "async_context_manager_inside_an_iterated_generator",
     "block_opened_in_an_async_context_manager",
+    "eager_task_created_inside_a_generator",
     "shared_holder_closed_in_another_task",
     "statement_after_the_generator_was_closed",
     "statements_inside_the_generator_between_yields",

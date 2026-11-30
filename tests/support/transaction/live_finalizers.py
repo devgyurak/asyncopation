@@ -22,7 +22,7 @@ import asyncio
 import gc
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -534,22 +534,44 @@ async def outer_block_left_while_a_generator_block_is_open(table: str) -> OuterL
 @dataclass(frozen=True)
 class WriteAfterBreak:
     error: BaseException | None
-    """What the write beside the suspended generator raised."""
+    """What the use beside the suspended generator raised."""
+    ran: list[str]
+    """The ``on_commit`` callbacks that ran."""
     rows: list[str]
     """The committed names once the generator was closed."""
+    close_error: BaseException | None
+    """What closing the generator (in this task) raised."""
     pool_before: PoolSnapshot
     pool_after_close: PoolSnapshot
 
 
-async def write_beside_a_suspended_holder(table: str, *, where: str) -> WriteAfterBreak:
+async def _beside_holder(what: str, table: str, ran: list[str]) -> None:
+    """One use of the database by the task iterating a suspended holder: ``"write"`` - a raw
+    insert, ``"block"`` - a new ``async_atomic`` block that inserts, ``"on_commit"``."""
+    from asyncopation import async_atomic, on_commit
+
+    if what == "write":
+        await insert("outside", table)
+    elif what == "block":
+        async with async_atomic():
+            await insert("outside", table)
+    else:
+        await on_commit(partial(ran.append, "hook"))
+
+
+async def write_beside_a_suspended_holder(
+    table: str, *, where: str, what: str = "write"
+) -> WriteAfterBreak:
     """``async for _ in gen(): ...; break`` where ``gen`` holds the outermost block (it wrote "a"); a
-    write in the iterating task - ``where="inside"`` the loop body, ``"after"`` the break - is
-    refused while the generator is suspended (ADR-0001 Decision 3 amendment; inside the body this
-    diverges from sync Django). The generator is then closed in this task."""
+    use of the database in the iterating task (``what``: ``"write"``, ``"block"``, ``"on_commit"``)
+    - ``where="inside"`` the loop body, ``"after"`` the break - is refused while the generator is
+    suspended (ADR-0001 Decision 3 amendment; inside the body this diverges from sync Django). The
+    generator is then closed in this task."""
     from asyncopation import async_atomic
 
     baseline = await baseline_snapshot()
     seen: list[BaseException | None] = []
+    ran: list[str] = []
 
     async def names() -> AsyncGenerator[str]:
         async with async_atomic():
@@ -560,16 +582,165 @@ async def write_beside_a_suspended_holder(table: str, *, where: str) -> WriteAft
     rows = names()
     async for _name in rows:
         if where == "inside":
-            seen.append(await raised_by(insert("outside", table)))
+            seen.append(await raised_by(_beside_holder(what, table, ran)))
         break
     if where == "after":
-        seen.append(await raised_by(insert("outside", table)))
-    await raised_by(rows.aclose())
+        seen.append(await raised_by(_beside_holder(what, table, ran)))
+    close_error = await raised_by(rows.aclose())
     return WriteAfterBreak(
+        seen[0] if seen else None,
+        ran,
+        await committed_names(table),
+        close_error,
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class ContextManagerBlock:
+    error: BaseException | None
+    seen_inside: list[str] | None
+    """The names the body of the ``async with`` saw (its own uncommitted write included)."""
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def block_in_an_async_context_manager(table: str) -> ContextManagerBlock:
+    """``async with tx(): insert; read`` where ``tx`` is a ``contextlib.asynccontextmanager``
+    generator that opens the block and yields inside it: the generator is suspended while the body
+    runs, but ``async with`` drives it, so the pin serves the body (ADR-0001 Decision 3
+    amendment)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    seen: list[list[str]] = []
+
+    @asynccontextmanager
+    async def tx() -> AsyncGenerator[None]:
+        async with async_atomic():
+            yield
+
+    async def run() -> None:
+        async with tx():
+            await insert("a", table)
+            seen.append(await visible_names(table))
+
+    with registered(recorder):
+        error = await raised_by(run())
+    return ContextManagerBlock(
+        error,
+        seen[0] if seen else None,
+        observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class AfterHolderClosed:
+    close_error: BaseException | None
+    error: BaseException | None
+    """What the statement after closing the generator raised."""
+    in_transaction: bool | None
+    """Whether that statement's session was inside a transaction (``None``: it failed)."""
+    rows: list[str]
+    """What another session sees: the generator's write rolled back, the statement's committed."""
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def statement_after_the_holder_was_closed(table: str) -> AfterHolderClosed:
+    """``async for _ in gen(): break`` where ``gen`` holds the outermost block (it wrote "a"); the
+    generator is closed in this task (its block rolls back), then the task writes "outside": the
+    write borrows a connection again and is committed on its own (autocommit)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    seen: list[bool] = []
+
+    async def names() -> AsyncGenerator[str]:
+        async with async_atomic():
+            await insert("a", table)
+            yield "a"
+            yield "b"
+
+    async def write() -> None:
+        await insert("outside", table)
+        seen.append(await in_transaction())
+
+    rows = names()
+    async for _name in rows:
+        break
+    close_error = await raised_by(rows.aclose())
+    error = await raised_by(write())
+    return AfterHolderClosed(
+        close_error,
+        error,
         seen[0] if seen else None,
         await committed_names(table),
         baseline,
         await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class SharedAroundItsGenerator:
+    error: BaseException | None
+    """What the outer block raised."""
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+    """The settled pool after the outer block, the generator still suspended."""
+    close_error: BaseException | None
+    """What closing the generator afterwards (in this task) raised."""
+    controls_after_close: list[str]
+
+
+async def shared_block_around_its_own_generator(table: str) -> SharedAroundItsGenerator:
+    """``async with S: insert; async for _ in gen(): break`` where ``gen`` enters the same shared
+    instance ``S`` in the same task, inserts and yields: the outer exit leaves its own record out of
+    nesting order - it rolls back and raises ``RuntimeError`` (ADR-0011 Decisions 5 and 6, amended
+    2026-11-30). The generator is closed in this task afterwards."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    shared = async_atomic()
+
+    async def names() -> AsyncGenerator[str]:
+        async with shared:
+            await insert("b", table)
+            yield "b"
+            yield "c"
+
+    rows = names()
+
+    async def run() -> None:
+        async with shared:
+            await insert("a", table)
+            async for _name in rows:
+                break
+
+    with registered(recorder):
+        error = await raised_by(run())
+        controls = observed_controls(recorder)
+        pool_after = await settled_snapshot(baseline)
+        close_error = await raised_by(rows.aclose())
+        controls_after_close = observed_controls(recorder)
+    return SharedAroundItsGenerator(
+        error,
+        controls,
+        await committed_names(table),
+        baseline,
+        pool_after,
+        close_error,
+        controls_after_close,
     )
 
 

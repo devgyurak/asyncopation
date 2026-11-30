@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import gc
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +18,7 @@ from asyncopation.connection.executor import current_executor
 from asyncopation.transaction import async_atomic, on_commit
 from asyncopation.transaction.atomic import AsyncAtomic
 from tests.support.executors.fakes import ExecEnv
+from tests.support.executors.ops import yield_once
 from tests.support.transaction.unit_atomic import ALIAS, SELECT, kinds, logged, notes_of
 from tests.support.transaction.unit_script import raised_by
 
@@ -351,6 +353,134 @@ async def outer_block_left_while_the_generator_is_still_open(env: ExecEnv) -> Ou
     return OuterLeftOpen(seen[0], outer_error, before, in_flight, released, close_error, kinds(env))
 
 
+@dataclass(frozen=True)
+class SharedAroundItsGenerator:
+    error: BaseException | None
+    """What the outer block raised."""
+    kinds: list[str]
+    """Logged once the outer block was left (the generator still open or already finalized)."""
+    in_flight: int
+    released: list[bool]
+    close_error: BaseException | None
+    """What closing the generator afterwards raised (``None`` for a dropped generator)."""
+    kinds_after_close: list[str]
+    in_flight_after_close: int
+
+
+async def shared_instance_around_its_own_generator(
+    env: ExecEnv, how: str
+) -> SharedAroundItsGenerator:
+    """``async with S: write; async for _ in rows(): break`` where ``rows()`` enters the same
+    shared instance ``S`` in the same task and yields inside it: the outer exit must leave the
+    outer record (out of nesting order), not the generator's (ADR-0011 Decisions 5 and 6).
+    ``how``: ``"aclose"`` - the generator is kept and closed in this task after the outer block -
+    or ``"gc"`` - it is dropped at the break and finalized by the loop while the outer block is
+    still open."""
+    shared = async_atomic()
+    kept: list[AsyncGenerator[int]] = []
+    errors = LoopErrors()
+
+    async def body() -> None:
+        async with shared:
+            await current_executor(ALIAS).execute("INSERT outer", None)
+            if how == "aclose":
+                kept.append(_rows(shared))
+                async for _row in kept[0]:
+                    break
+            else:
+                async for _row in _rows(shared):
+                    break
+                await settle(lambda: bool(errors.contexts))  # the loop ran its finalizer
+
+    try:
+        error = await raised_by(body())
+        before = kinds(env)
+        in_flight, released = registry.in_flight(ALIAS), list(env.default.released)
+        close_error = await raised_by(kept[0].aclose()) if kept else None
+        await settle(in_flight_is(0))
+    finally:
+        errors.close()
+    return SharedAroundItsGenerator(
+        error,
+        before,
+        in_flight,
+        released,
+        close_error,
+        kinds(env),
+        registry.in_flight(ALIAS),
+    )
+
+
+# -- the records of a shared instance follow its tasks (Decision 5) ---------------------------
+@dataclass(frozen=True)
+class DoneOwner:
+    records_while_running: int
+    """Records of the shared instance while the owner task still held its block open."""
+    records_once_done: int
+    """Records once the owner task was done (still referenced; no further entry or exit)."""
+    owner_done: bool
+    in_flight: int
+    """Registry units in flight once the owner task was dropped and its pin finalized."""
+
+
+async def shared_record_of_a_done_owner(env: ExecEnv) -> DoneOwner:
+    """A task enters the instance ``X`` twice - once left, then a block left open - and finishes;
+    the task stays referenced, so only ``X``'s done callback can drop its record. Afterwards the
+    task is dropped and the loop finalizes the open pin."""
+    shared = async_atomic()
+    entered, proceed = asyncio.Event(), asyncio.Event()
+
+    async def owner() -> None:
+        async with shared:
+            pass
+        await shared.__aenter__()
+        entered.set()
+        await proceed.wait()
+
+    running = asyncio.create_task(owner())
+    await entered.wait()
+    while_running = records_of(shared)
+    proceed.set()
+    await running
+    await yield_once()  # the loop runs the task's done callbacks
+    once_done, done = records_of(shared), running.done()
+    del running
+    await settle(in_flight_is(0))
+    return DoneOwner(while_running, once_done, done, registry.in_flight(ALIAS))
+
+
+# -- the exit matches the frame that entered (Decision 5) ------------------------------------
+async def shared_instance_nested_in_one_frame(env: ExecEnv) -> list[tuple[str, str | None]]:
+    """``async with S: write; async with S: write; write`` - both blocks entered by one frame;
+    what the driver logged."""
+    shared = async_atomic()
+    async with shared:
+        await current_executor(ALIAS).execute("INSERT outer", None)
+        async with shared:
+            await current_executor(ALIAS).execute("INSERT inner", None)
+        await current_executor(ALIAS).execute("INSERT after", None)
+    return logged(env)
+
+
+async def shared_instance_entered_through_an_exit_stack(
+    env: ExecEnv,
+) -> tuple[BaseException | None, list[tuple[str, str | None]]]:
+    """``AsyncExitStack.enter_async_context(S)`` twice, a write in each: the blocks are entered from
+    ``enter_async_context`` and left from ``AsyncExitStack.__aexit__`` (no exit frame matches an
+    entry frame); what the stack raised and what the driver logged."""
+    shared = async_atomic()
+
+    async def run() -> None:
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(shared)
+            await current_executor(ALIAS).execute("INSERT outer", None)
+            await stack.enter_async_context(shared)
+            await current_executor(ALIAS).execute("INSERT inner", None)
+
+    error = await raised_by(run())
+    return error, logged(env)
+
+
 def records_of(block: AsyncAtomic) -> int:
     """How many open records ``block`` holds, over all tasks."""
     return sum(len(records) for records in block._records.values())
@@ -359,9 +489,11 @@ def records_of(block: AsyncAtomic) -> int:
 __all__ = [
     "SETTLE_ROUNDS",
     "Collected",
+    "DoneOwner",
     "NestedOutOfOrder",
     "OutOfOrder",
     "OuterLeftOpen",
+    "SharedAroundItsGenerator",
     "SharedFinalized",
     "SharedRefused",
     "exit_without_a_record",
@@ -376,5 +508,9 @@ __all__ = [
     "settle",
     "shared_block_abandoned_with_a_rollback_exc",
     "shared_generator_finalized_during_another_block",
+    "shared_instance_around_its_own_generator",
+    "shared_instance_entered_through_an_exit_stack",
     "shared_instance_exited_from_another_task_with_one_record",
+    "shared_instance_nested_in_one_frame",
+    "shared_record_of_a_done_owner",
 ]

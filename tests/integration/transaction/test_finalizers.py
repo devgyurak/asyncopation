@@ -14,6 +14,7 @@ from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.hooks.aborts import notes_of
 from tests.support.transaction.live_finalizers import (
     SHARED_CASES,
+    block_in_an_async_context_manager,
     close_while_block_open,
     entered_once_owner_done,
     generator_exhausted_in_another_task,
@@ -21,7 +22,9 @@ from tests.support.transaction.live_finalizers import (
     nested_generator_finalized_in_another_task,
     outer_block_around_a_broken_off_generator,
     outer_block_left_while_a_generator_block_is_open,
+    shared_block_around_its_own_generator,
     shared_instance_finalized_elsewhere,
+    statement_after_the_holder_was_closed,
     write_beside_a_suspended_holder,
 )
 
@@ -288,6 +291,40 @@ async def test_the_generator_closed_after_the_outer_block_sends_no_statement(sin
     assert outcome.controls_after_close == outcome.controls
 
 
+async def test_a_shared_block_around_its_own_broken_off_generator_raises_the_order_error(
+    single_pool,
+):
+    # when: the generator enters the same shared instance in the same task
+    outcome = await shared_block_around_its_own_generator(single_pool)
+    # then
+    assert type(outcome.error) is RuntimeError
+    assert str(outcome.error) == MISORDERED_EXIT_MESSAGE
+
+
+async def test_a_shared_block_around_its_own_broken_off_generator_rolls_back(single_pool):
+    # when
+    outcome = await shared_block_around_its_own_generator(single_pool)
+    # then: no RELEASE for the generator's savepoint, no COMMIT; nothing committed
+    assert outcome.controls == ["BEGIN", "SAVEPOINT sp1", "ROLLBACK"]
+    assert outcome.rows == []
+
+
+async def test_a_shared_block_around_its_own_broken_off_generator_returns_the_pool(single_pool):
+    # when
+    outcome = await shared_block_around_its_own_generator(single_pool)
+    # then: back at baseline while the generator is still suspended
+    assert type(outcome.error) is RuntimeError  # the scenario reached the misordered exit
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_the_generator_of_a_shared_block_closed_afterwards_sends_no_statement(single_pool):
+    # when
+    outcome = await shared_block_around_its_own_generator(single_pool)
+    # then
+    assert outcome.close_error is None
+    assert outcome.controls_after_close == outcome.controls
+
+
 # --------------------------------------------------------------------------- generator-held pin
 WHERE = pytest.mark.parametrize("where", ["inside", "after"])
 
@@ -315,7 +352,46 @@ async def test_closing_the_generator_after_a_refused_write_returns_the_pool(sing
     outcome = await write_beside_a_suspended_holder(single_pool, where=where)
     # then
     assert isinstance(outcome.error, ConcurrentQueryError)  # the write was refused
+    assert outcome.close_error is None
     assert outcome.pool_after_close == outcome.pool_before
+
+
+@pytest.mark.parametrize("what", ["block", "on_commit"])
+async def test_a_block_or_on_commit_beside_a_suspended_holder_raises_concurrent_query_error(
+    single_pool, what
+):
+    # when: after the break, with the generator still suspended
+    outcome = await write_beside_a_suspended_holder(single_pool, where="after", what=what)
+    # then: refused; the hook never ran and nothing was committed
+    assert type(outcome.error) is ConcurrentQueryError
+    assert str(outcome.error) == _SUSPENDED_HOLDER_MESSAGE
+    assert (outcome.ran, outcome.rows) == ([], [])
+    assert outcome.close_error is None
+    assert outcome.pool_after_close == outcome.pool_before
+
+
+async def test_a_block_opened_in_an_async_context_manager_serves_its_body_and_commits(
+    single_pool,
+):
+    # when
+    outcome = await block_in_an_async_context_manager(single_pool)
+    # then
+    assert outcome.error is None
+    assert outcome.seen_inside == ["a"]
+    assert (outcome.controls, outcome.rows) == (["BEGIN", "COMMIT"], ["a"])
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_after_closing_the_holder_a_statement_borrows_again_and_its_row_is_visible(
+    single_pool,
+):
+    # when
+    outcome = await statement_after_the_holder_was_closed(single_pool)
+    # then: the generator's "a" rolled back; "outside" was committed on its own (autocommit)
+    assert (outcome.close_error, outcome.error) == (None, None)
+    assert outcome.in_transaction is False
+    assert outcome.rows == ["outside"]
+    assert outcome.pool_after == outcome.pool_before
 
 
 # --------------------------------------------------------------------------- close(timeout)

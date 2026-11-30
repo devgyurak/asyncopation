@@ -22,11 +22,12 @@ import asyncio
 import functools
 import inspect
 import logging
+import sys
 import weakref
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from types import TracebackType
+from types import CodeType, TracebackType
 from typing import Any, cast, overload
 
 from django.db import DEFAULT_DB_ALIAS
@@ -151,6 +152,16 @@ class _Record:
     state: AtomicState
     block: Block
     outermost: bool
+    caller: tuple[int, CodeType]
+    """The frame that entered the block (the ``async with``), as identity and code: its exit is
+    matched to this record, not to the task's last one (Decision 5)."""
+
+
+def _caller_key() -> tuple[int, CodeType]:
+    """The identity and code of the frame that called ``__aenter__`` / ``__aexit__`` (never the
+    frame itself: a record must not keep it alive)."""
+    frame = sys._getframe(2)
+    return id(frame), frame.f_code
 
 
 class AsyncAtomic:
@@ -200,21 +211,29 @@ class AsyncAtomic:
     def _forget(self, task: asyncio.Task[Any]) -> None:
         self._records.pop(task, None)
 
-    def _pop(self) -> _Record | None:
-        """The record this exit leaves: the current task's last one; in a task without one (an
-        async generator finalized elsewhere) the only record of an instance entered once, or
-        ``RuntimeError`` for a shared instance; ``None`` when there is no record at all."""
+    def _pop(self, caller: tuple[int, CodeType]) -> _Record | None:
+        """The record this exit leaves: the current task's last one entered by the exiting frame
+        (else its last one); in a task without one (an async generator finalized elsewhere) the
+        only record of an instance entered once, or ``RuntimeError`` for a shared instance;
+        ``None`` when there is no record at all. A record that is not the task's last one leaves
+        out of nesting order (Decision 6): a generator holding the same shared instance is still
+        open inside it."""
         current = asyncio.current_task()
         stack = self._records.get(current) if current is not None else None
         if stack:
             owner = current
+            index = next(
+                (i for i in range(len(stack) - 1, -1, -1) if stack[i].caller == caller),
+                len(stack) - 1,
+            )
         else:
             found = self._foreign_record()
             if found is None:
                 return None
             owner, stack = found
+            index = len(stack) - 1
         assert owner is not None
-        record = stack.pop()
+        record = stack.pop(index)
         if not stack:
             del self._records[owner]
         return record
@@ -267,7 +286,7 @@ class AsyncAtomic:
             if not await manager.__aexit__(type(error), error, error.__traceback__):
                 raise
             return  # pragma: no cover - pin() never suppresses an exception
-        self._push(_Record(manager, executor, state, block, outermost))
+        self._push(_Record(manager, executor, state, block, outermost, _caller_key()))
 
     async def __aexit__(
         self,
@@ -275,7 +294,7 @@ class AsyncAtomic:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        record = self._pop()
+        record = self._pop(_caller_key())
         if record is None:
             if exc is not None:
                 return  # nothing to leave: the block's exception propagates (Decision 5)

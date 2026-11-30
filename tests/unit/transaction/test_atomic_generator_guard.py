@@ -10,6 +10,7 @@ from asyncopation.connection.executor import _SUSPENDED_HOLDER_MESSAGE
 from tests.support.transaction.unit_generator import (
     async_context_manager_inside_an_iterated_generator,
     block_opened_in_an_async_context_manager,
+    eager_task_created_inside_a_generator,
     shared_holder_closed_in_another_task,
     statement_after_the_generator_was_closed,
     statements_inside_the_generator_between_yields,
@@ -135,7 +136,6 @@ async def test_a_shared_holder_refused_in_another_task_leaves_its_pin_unusable_f
     # then: refused, and the open pin refuses the owner even after gc (no frame identity reuse)
     assert type(gone.refused) is RuntimeError
     assert "contextlib.aclosing" in str(gone.refused)
-    assert gone.holder_gone is True
     assert type(gone.use) is ConcurrentQueryError
     assert str(gone.use) == _SUSPENDED_HOLDER_MESSAGE
 
@@ -146,3 +146,17 @@ async def test_a_pin_whose_holder_is_gone_sends_nothing_and_is_returned_with_its
     # then: the first block committed; the generator's BEGIN is never committed
     assert gone.logged == ["begin", "commit", "begin", "rollback"]
     assert gone.settled is True
+
+
+async def test_an_eager_task_created_inside_a_generator_opens_and_commits_its_own_block(execenv):
+    # when: asyncio.eager_task_factory runs the task's first step inside the generator's frame
+    eager = await eager_task_created_inside_a_generator(execenv)
+    # then: the generator is not the holder of the task's pin
+    assert (eager.error, eager.child_error) == (None, None)
+    assert eager.logged == [
+        ("fetch_all", "SELECT 1"),
+        ("begin", None),
+        ("execute", "INSERT eager"),
+        ("commit", None),
+    ]
+    assert eager.in_flight == 0

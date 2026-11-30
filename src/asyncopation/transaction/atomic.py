@@ -62,10 +62,11 @@ logger = logging.getLogger("django.db.backends.base")
 _RUN_NOW_FAILED = "Error calling %s in on_commit() (%s)."
 _HOOK_FAILED = "Error calling %s in on_commit() during transaction (%s)."
 _FOREIGN_EXIT = (
-    "async_atomic: a block of a shared instance (one entered more than once) is being left in a "
-    "task that did not open it, so which of its blocks to leave cannot be known; it stays open "
-    "until the task that opened it is gone. Close an async generator that holds an async_atomic "
-    "block in the task that iterates it: `async with contextlib.aclosing(gen()) as rows:`"
+    "async_atomic: a block of a shared instance (one entered more than once) cannot be left from "
+    "a task that did not enter it, since which of its blocks to leave cannot be known; none is "
+    "left here (a block still open is released once the task that opened it is done). Close an "
+    "async generator that holds an async_atomic block in the task that iterates it: "
+    "`async with contextlib.aclosing(gen()) as rows:`"
 )
 _NO_OPEN_BLOCK = (
     "async_atomic: this instance has no open block to leave (it was never entered, every block it "
@@ -170,6 +171,17 @@ def _entered_by(stack: list[_Record], caller: tuple[int, CodeType]) -> int | Non
     return None
 
 
+def _last_not_entered_by_a_generator(stack: list[_Record]) -> int:
+    """The fallback of an exit no record matches (``AsyncExitStack``, a helper calling
+    ``__aexit__``): the task's last record that no async generator entered - a generator's record
+    above it belongs to a generator suspended inside this block, so the exit leaves out of nesting
+    order (Decision 6) instead of leaving the generator's block - else the last record."""
+    for index in range(len(stack) - 1, -1, -1):
+        if not stack[index].caller[1].co_flags & inspect.CO_ASYNC_GENERATOR:
+            return index
+    return len(stack) - 1
+
+
 def _caller_key() -> tuple[int, CodeType]:
     """The identity and code of the frame that called ``__aenter__`` / ``__aexit__`` (never the
     frame itself: a record must not keep it alive)."""
@@ -229,9 +241,9 @@ class AsyncAtomic:
         frame entered, found from the last one down past records that async generators entered
         (a generator iterated by this task holds the same instance inside it: that exit leaves out
         of nesting order, Decision 6); else - when no other task's record was entered by that
-        frame either - the task's last record. Otherwise the foreign path: an async generator
-        finalized elsewhere may leave the only record of an instance entered once; a shared
-        instance refuses with ``RuntimeError``. ``None`` when there is no record at all."""
+        frame either - the task's last record that no async generator entered. Otherwise the
+        foreign path: an async generator finalized elsewhere may leave the only record of an
+        instance entered once; a shared instance refuses with ``RuntimeError``. ``None`` when there is no record at all."""
         current = asyncio.current_task()
         stack = self._records.get(current) if current is not None else None
         index = _entered_by(stack, caller) if stack else None
@@ -243,7 +255,7 @@ class AsyncAtomic:
         ):
             owner = current
             if index is None:
-                index = len(stack) - 1
+                index = _last_not_entered_by_a_generator(stack)
         else:
             # The error the foreign path may raise keeps this frame alive through its traceback:
             # it must not hold this task's records (and pins) either.

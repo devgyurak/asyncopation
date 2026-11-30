@@ -342,6 +342,21 @@ async def statement_after_the_generator_was_closed(env: ExecEnv, how: str) -> Af
     )
 
 
+async def loop_body_inside_an_enclosing_block(env: ExecEnv) -> Unguarded:
+    """The documented way to use the alias in an ``async for`` body over a generator that opens a
+    block: an enclosing ``async_atomic()`` around the loop (the generator's block becomes a
+    savepoint of it; the pin was opened outside any generator), the generator closed with
+    ``aclosing``; a write in the loop body for every row."""
+
+    async def run() -> None:
+        async with async_atomic(), aclosing(_rows()) as rows:
+            async for _row in rows:
+                await current_executor(ALIAS).execute(WRITE, None)
+
+    error = await raised_by(run())
+    return Unguarded(error, kinds(env), registry.in_flight(ALIAS))
+
+
 __all__ = [
     "AfterBreak",
     "AfterClose",
@@ -353,6 +368,7 @@ __all__ = [
     "async_context_manager_inside_an_iterated_generator",
     "block_opened_in_an_async_context_manager",
     "eager_task_created_inside_a_generator",
+    "loop_body_inside_an_enclosing_block",
     "shared_holder_closed_in_another_task",
     "statement_after_the_generator_was_closed",
     "statements_inside_the_generator_between_yields",

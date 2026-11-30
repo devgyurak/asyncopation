@@ -26,6 +26,7 @@ from tests.support.transaction.live_finalizers import (
     outer_block_left_while_a_generator_block_is_open,
     outer_generator_over_a_suspended_inner_holder,
     shared_block_around_its_own_generator,
+    shared_block_left_unmatched_around_a_broken_async_for,
     shared_holder_closed_in_a_block_after_its_owner_ended,
     shared_holder_closed_inside_another_block,
     shared_instance_finalized_elsewhere,
@@ -561,5 +562,36 @@ async def test_an_inner_block_entered_by_a_helper_and_left_directly_is_released_
 async def test_an_inner_block_entered_by_a_helper_returns_the_pool_to_its_baseline(table):
     # when
     outcome = await inner_block_entered_by_a_helper_left_directly(table)
+    # then
+    assert outcome.pool_after == outcome.pool_before
+
+
+# --------------------------------------------------------------------------- unmatched exit
+@pytest.mark.parametrize("how", ["exit_stack", "helper"])
+async def test_a_block_left_without_a_frame_match_around_a_broken_async_for_rolls_back(table, how):
+    # when: no exit frame matches the outer record; the task's last record is the generator's
+    outcome = await shared_block_left_unmatched_around_a_broken_async_for(table, how)
+    # then: the outer block is left out of nesting order instead of releasing the savepoint
+    assert type(outcome.error) is RuntimeError
+    assert str(outcome.error) == MISORDERED_EXIT_MESSAGE
+    assert outcome.controls == ["BEGIN", "SAVEPOINT sp1", "ROLLBACK"]
+    assert outcome.rows == []
+
+
+@pytest.mark.parametrize("how", ["exit_stack", "helper"])
+async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing(table, how):
+    # when
+    outcome = await shared_block_left_unmatched_around_a_broken_async_for(table, how)
+    # then
+    assert outcome.close_error is None
+    assert outcome.controls_after_close == outcome.controls
+
+
+@pytest.mark.parametrize("how", ["exit_stack", "helper"])
+async def test_an_unmatched_exit_around_a_broken_async_for_returns_the_pool_to_its_baseline(
+    table, how
+):
+    # when
+    outcome = await shared_block_left_unmatched_around_a_broken_async_for(table, how)
     # then
     assert outcome.pool_after == outcome.pool_before

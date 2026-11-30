@@ -652,6 +652,58 @@ async def shared_instance_entered_by_a_helper_left_directly(
     return error, logged(env), registry.in_flight(ALIAS)
 
 
+# -- a block left without a frame match around a suspended generator (Decision 5) ------------
+@dataclass(frozen=True)
+class UnmatchedExit:
+    error: BaseException | None
+    """What leaving the outer block raised."""
+    logged: list[tuple[str, str | None]]
+    close_error: BaseException | None
+    """What closing the generator afterwards (in the same task) raised."""
+    logged_after_close: list[tuple[str, str | None]]
+    in_flight: int
+
+
+async def shared_block_left_unmatched_around_a_broken_async_for(
+    env: ExecEnv, how: str
+) -> UnmatchedExit:
+    """A shared instance ``S`` (entered once before) is entered through ``how`` -
+    ``"exit_stack"`` (``AsyncExitStack.enter_async_context``) or ``"helper"`` (a coroutine running
+    ``S.__aenter__()``, left by another one running ``S.__aexit__``) - so no exit frame matches its
+    record; inside, a write and ``async for ... break`` over a generator that enters ``S`` too.
+    Then the generator is closed in the same task."""
+    shared = async_atomic()
+    async with shared:
+        pass
+    rows = _rows(shared)
+
+    async def begin() -> None:
+        await shared.__aenter__()
+
+    async def end() -> None:
+        await shared.__aexit__(None, None, None)
+
+    async def body() -> None:
+        await current_executor(ALIAS).execute("INSERT w1", None)
+        async for _row in rows:
+            break
+
+    async def run() -> None:
+        if how == "exit_stack":
+            async with AsyncExitStack() as stack:
+                await stack.enter_async_context(shared)
+                await body()
+        else:
+            await begin()
+            await body()
+            await end()
+
+    error = await raised_by(run())
+    before = logged(env)
+    close_error = await raised_by(rows.aclose())
+    return UnmatchedExit(error, before, close_error, logged(env), registry.in_flight(ALIAS))
+
+
 def records_of(block: AsyncAtomic) -> int:
     """How many open records ``block`` holds, over all tasks."""
     return sum(len(records) for records in block._records.values())
@@ -669,6 +721,7 @@ __all__ = [
     "SharedAroundItsGenerator",
     "SharedFinalized",
     "SharedRefused",
+    "UnmatchedExit",
     "exit_beside_a_done_tasks_record_of_the_same_frame",
     "exit_without_a_record",
     "generator_finalized_after_its_task_was_collected",
@@ -681,6 +734,7 @@ __all__ = [
     "records_of",
     "settle",
     "shared_block_abandoned_with_a_rollback_exc",
+    "shared_block_left_unmatched_around_a_broken_async_for",
     "shared_generator_closed_inside_another_tasks_block",
     "shared_generator_finalized_during_another_block",
     "shared_instance_around_its_own_generator",

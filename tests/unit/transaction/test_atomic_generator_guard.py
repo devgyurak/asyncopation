@@ -11,6 +11,7 @@ from tests.support.transaction.unit_generator import (
     async_context_manager_inside_an_iterated_generator,
     block_opened_in_an_async_context_manager,
     eager_task_created_inside_a_generator,
+    loop_body_inside_an_enclosing_block,
     shared_holder_closed_in_another_task,
     statement_after_the_generator_was_closed,
     statements_inside_the_generator_between_yields,
@@ -160,3 +161,19 @@ async def test_an_eager_task_created_inside_a_generator_opens_and_commits_its_ow
         ("commit", None),
     ]
     assert eager.in_flight == 0
+
+
+async def test_a_loop_body_inside_an_enclosing_block_uses_the_alias_and_commits(execenv):
+    # when: the documented workaround - an outer block around the loop, the generator closed
+    outcome = await loop_body_inside_an_enclosing_block(execenv)
+    # then: the generator's block is a savepoint; every write runs; the outer block commits
+    assert outcome.error is None
+    assert outcome.kinds == [
+        "begin",
+        "savepoint",
+        "execute",
+        "execute",
+        "release_savepoint",
+        "commit",
+    ]
+    assert outcome.in_flight == 0

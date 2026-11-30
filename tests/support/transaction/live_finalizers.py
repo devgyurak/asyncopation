@@ -22,7 +22,14 @@ import asyncio
 import gc
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
-from contextlib import ExitStack, aclosing, asynccontextmanager, contextmanager, suppress
+from contextlib import (
+    AsyncExitStack,
+    ExitStack,
+    aclosing,
+    asynccontextmanager,
+    contextmanager,
+    suppress,
+)
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -1108,6 +1115,79 @@ async def inner_block_entered_by_a_helper_left_directly(table: str) -> HelperEnt
         error,
         observed_controls(recorder),
         await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class UnmatchedExit:
+    error: BaseException | None
+    controls: list[str]
+    rows: list[str]
+    close_error: BaseException | None
+    controls_after_close: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def shared_block_left_unmatched_around_a_broken_async_for(
+    table: str, how: str
+) -> UnmatchedExit:
+    """A shared instance ``S`` (entered once before) entered through ``how`` - ``"exit_stack"``
+    or ``"helper"`` (``S.__aenter__()`` / ``S.__aexit__()`` run by helper coroutines) - so no exit
+    frame matches its record; inside, ``insert "a"`` and ``async for ... break`` over a generator
+    that enters ``S`` and writes ``"g"``. The outer exit must not take the generator's record
+    (ADR-0011 Decision 5): it leaves out of nesting order, rolls back and raises. The generator is
+    closed afterwards in the same task."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    shared = async_atomic()
+    async with shared:
+        pass
+
+    async def held() -> AsyncGenerator[int]:
+        async with shared:
+            await insert("g", table)
+            yield 1
+            yield 2
+
+    rows = held()
+
+    async def begin() -> None:
+        await shared.__aenter__()
+
+    async def end() -> None:
+        await shared.__aexit__(None, None, None)
+
+    async def body() -> None:
+        await insert("a", table)
+        async for _row in rows:
+            break
+
+    async def run() -> None:
+        if how == "exit_stack":
+            async with AsyncExitStack() as stack:
+                await stack.enter_async_context(shared)
+                await body()
+        else:
+            await begin()
+            await body()
+            await end()
+
+    with registered(recorder):
+        error = await raised_by(run())
+        controls = observed_controls(recorder)
+        close_error = await raised_by(rows.aclose())
+        controls_after_close = observed_controls(recorder)
+    return UnmatchedExit(
+        error,
+        controls,
+        await committed_names(table),
+        close_error,
+        controls_after_close,
         baseline,
         await settled_snapshot(baseline),
     )

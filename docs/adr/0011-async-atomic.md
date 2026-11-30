@@ -20,12 +20,14 @@
   the record its frame entered, looking down only past records entered by async generators; an
   exit whose frame entered another task's record is refused for a shared instance (this replaces
   the "ends its own block, cannot be told apart" consequence the maintainer's direction had asked
-  to document)), Decision 6 (the state is detached only when the exit ended the
-  transaction; `__aenter__` / `__aexit__`, not the drive loop, take the snapshot of `broken`),
+  to document); an exit no record matches takes the task's last record no async generator
+  entered; the enclosing-block workaround for the loop body), Decision 6 (the state is detached
+  only when the exit ended the transaction; `__aenter__` / `__aexit__`, not the drive loop, take the snapshot of `broken`),
   Decision 9 (`__aexit__` sets `rollback_exc` after a `BaseException`), Decision 10 (`check_owner()`), Consequences, the
   divergence table and Validation; approved by: (pending; the cross-task close refusal supersedes
   the maintainer's direction and needs the maintainer's confirmation); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, 6 changes
-  applied)
+  applied; the fallback and workaround changes after the maintainer's re-review of PR #88: APPROVE
+  WITH CHANGES, 3 changes applied)
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -212,7 +214,9 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    the path of an exit from a task without records, below - a shared instance refuses it and this
    task's block stays intact; when no record matches anywhere (an exit through
    `contextlib.AsyncExitStack`, or `__aexit__` called from another frame), the task's last record
-   is taken - but never for an exiting async generator, which takes the path of an exit from a
+   that no async generator entered is taken (else its last record; a generator's record above it
+   belongs to a generator suspended inside this block, so the exit leaves out of nesting order,
+   Decision 6) - but never for an exiting async generator, which takes the path of an exit from a
    task without records even when its own task is gone).
    *Amended 2026-11-30 (#19, PR #88): the rest of this paragraph replaces the earlier fallback
    ("exactly one record of this instance open on the running loop").* When the current task has no
@@ -246,9 +250,12 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    that opened it is suspended - in the `async for` body as well as after `break` - any use of it
    raises `ConcurrentQueryError` naming `contextlib.aclosing`, before anything is sent. Sync Django
    runs such a loop body in the generator's transaction; here the loop body must not use that
-   alias (a divergence). A generator driven by `contextlib.asynccontextmanager` is exempt (its `async with` body is meant to run inside the
-   block). Once the generator's own exit has ended the block, the task borrows again, as in Django
-   after reference counting closed the generator.
+   alias (a divergence). Code that must use the alias in the loop body wraps the loop in an
+   enclosing `async_atomic()` block: the generator's block then becomes a savepoint of that
+   transaction, whose pin the loop body may use; the generator is still closed with
+   `contextlib.aclosing`. A generator driven by `contextlib.asynccontextmanager` is exempt (its
+   `async with` body is meant to run inside the block). Once the generator's own exit has ended the
+   block, the task borrows again, as in Django after reference counting closed the generator.
 
 6. **Exit** (port of `__exit__`). `__aexit__` (*amended 2026-11-30, PR #88:* not the drive
    loop; `__aenter__` likewise for the entry core) passes a snapshot of `executor.broken` into the
@@ -428,7 +435,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   generator holding the same instance gets the shared-instance refusal (`RuntimeError`); its own
   block stays open (the exit is matched by its frame). Only an exit from a frame that entered no
   block of the instance (`AsyncExitStack`, a helper calling `__aexit__`) takes the task's last
-  block. A generator holding a shared instance must be closed in its own task.
+  block that no async generator entered. A generator holding a shared instance must be closed in
+  its own task.
 - An async generator left suspended inside a block (`async for ... break`) makes the enclosing
   block raise `RuntimeError` instead of committing (Decision 6, amended 2026-11-30, PR #88).
 
@@ -497,7 +505,9 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   instance; a kept refusal error does not keep the closing task's pin; a generator closed inside a
   later block of its own task leaves its own record (the transaction is marked, no COMMIT); an
   exit whose `__aexit__` is called from a helper frame (`AsyncExitStack`, a helper coroutine)
-  leaves the task's last record, also live.
+  leaves the task's last record, also live, and, around `async for ... break` over a generator
+  holding the same shared instance, skips the generator's record: rolls back and raises
+  `RuntimeError` (unit and live).
 - unit and integration *(amended 2026-11-30, PR #88)*: an outermost block held by a suspended
   async generator - in the `async for` body and after `break`, a statement, a new block and
   `on_commit` raise `ConcurrentQueryError` and send nothing, no row is committed; nested generators

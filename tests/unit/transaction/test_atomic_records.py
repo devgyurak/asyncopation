@@ -1,7 +1,10 @@
 """One `AsyncAtomic` instance shared by tasks and re-entered in one task: its open blocks are
 recorded per task (ADR-0011 Decision 5)."""
 
+import pytest
+
 from asyncopation import ConcurrentQueryError
+from asyncopation.transaction.core import MISORDERED_EXIT_MESSAGE
 from tests.support.transaction.unit_atomic import (
     ambiguous_exit_in_another_task,
     exit_in_another_task,
@@ -12,6 +15,7 @@ from tests.support.transaction.unit_atomic import (
     shared_instance_nested_in_one_task,
 )
 from tests.support.transaction.unit_records import (
+    shared_block_left_unmatched_around_a_broken_async_for,
     shared_instance_entered_by_a_helper_left_directly,
     shared_instance_entered_through_an_exit_stack,
     shared_instance_nested_in_one_frame,
@@ -126,3 +130,32 @@ async def test_an_inner_block_entered_by_a_helper_and_left_directly_exits_in_rev
         ("commit", None),
     ]
     assert in_flight == 0
+
+
+@pytest.mark.parametrize("how", ["exit_stack", "helper"])
+async def test_a_block_left_without_a_frame_match_skips_a_suspended_generators_record(execenv, how):
+    # when: the exit matches no record, and the task's last record is the generator's
+    left = await shared_block_left_unmatched_around_a_broken_async_for(execenv, how)
+    # then: the outer block is left out of nesting order - rolled back, RuntimeError
+    assert type(left.error) is RuntimeError
+    assert str(left.error) == MISORDERED_EXIT_MESSAGE
+    assert left.logged == [
+        ("begin", None),
+        ("commit", None),  # the earlier block that made the instance shared
+        ("begin", None),
+        ("execute", "INSERT w1"),
+        ("savepoint", "s_x1"),
+        ("rollback", None),
+    ]
+
+
+@pytest.mark.parametrize("how", ["exit_stack", "helper"])
+async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing_and_the_pin_returns(
+    execenv, how
+):
+    # when
+    left = await shared_block_left_unmatched_around_a_broken_async_for(execenv, how)
+    # then
+    assert left.close_error is None
+    assert left.logged_after_close == left.logged
+    assert left.in_flight == 0

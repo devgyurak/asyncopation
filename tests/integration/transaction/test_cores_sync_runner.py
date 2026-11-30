@@ -2,7 +2,7 @@
 runner, track Django's own `transaction.atomic` step by step (ADR-0011 Validation, differential;
 cases from Django's tests/transactions and tests/transaction_hooks).
 
-No async driver is involved, so these run on every backend (no `XFAIL_UNTIL_ASYNCMY`)."""
+No async driver is involved; they run on every backend."""
 
 import pytest
 

@@ -13,7 +13,6 @@ from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.deferred_queries import (
     count_deferred_markers,
     deferred_field_names,
@@ -214,7 +213,6 @@ async def test_reference_editions_filter_matches_sync(
     assert result.async_outcome == result.sync_outcome
 
 
-@XFAIL_UNTIL_ASYNCMY
 async def test_asyncopation_list_matches_sync(readonly_db, differential):
     # given
     build = partial(Book.objects.filter, published=True)
@@ -225,7 +223,6 @@ async def test_asyncopation_list_matches_sync(readonly_db, differential):
     assert result.async_outcome.error is None
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize("build", LIST_BUILDS)
 async def test_asyncopation_list_of_the_reference_builds_matches_sync(
     readonly_db, differential, build
@@ -237,7 +234,6 @@ async def test_asyncopation_list_of_the_reference_builds_matches_sync(
     assert result.async_outcome == result.sync_outcome
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("build", "op"), SINGLE_OPERATIONS)
 async def test_asyncopation_single_result_operations_match_sync(
     readonly_db, differential, build, op

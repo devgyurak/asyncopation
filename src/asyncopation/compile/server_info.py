@@ -33,9 +33,10 @@ class MySQLServerInfo(ServerInfo):
 
     Field order contract: the fields are in the order of the columns of Django's query
     (``VERSION(), @@sql_mode, @@default_storage_engine, @@sql_auto_is_null,
-    @@lower_case_table_names, CONVERT_TZ(...) IS NOT NULL``), so the probe can build the info
-    as ``MySQLServerInfo(*row)``; ``tests/support/mysql_source_drift.py`` pins that order to the
-    ``row[n]`` indexes in Django's ``mysql_server_data``.
+    @@lower_case_table_names, CONVERT_TZ(...) IS NOT NULL``). The probe builds the info by keyword
+    from the driver's ``MySQLServerData`` (ADR-0008 Decision 5, amended 2026-11-26), so the order
+    is not load-bearing for it any more, but ``tests/support/mysql_source_drift.py`` still pins it
+    to the ``row[n]`` indexes in Django's ``mysql_server_data`` (a positional build stays possible).
     """
 
     version: str

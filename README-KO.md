@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=13d8ac489736 -->
+<!-- i18n: source=README.md source-sha256=10cb46bee566 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -21,7 +21,7 @@ await books[0].afetch("author")  # loads authors for all peers in one query
 
 원문(영어): [README.md](README.md)
 
-## 설정 (PostgreSQL)
+## 설정
 
 앱을 등록하면 `AppConfig.ready()`가 `DATABASES`로부터 async 드라이버를 구성한다. 그리고 ASGI 애플리케이션을 감싸서 시작할 때 풀을 열고 종료할 때 닫는다
 (`LifespanApp`은 `lifespan` 스코프를 직접 처리하며 안쪽 앱으로 전달하지 않는다. Django의 ASGI 핸들러는 이를 처리할 수 없다).
@@ -58,7 +58,7 @@ async def lifespan(app):  # e.g. Starlette(lifespan=lifespan)
 
 **테스트에서는** 테스트 러너가 `ready()` 이후에 테스트 데이터베이스를 만들고 `NAME`을 바꾼다. 테스트 데이터베이스가 만들어진 뒤(예를 들어 세션 픽스처에서 `setup_databases` 직후) `asyncopation.configure()`를 한 번 호출한다. 그 전에 드라이버를 열면 원래 데이터베이스에 연결하는 대신 `ImproperlyConfigured`로 실패한다.
 
-## 데이터 읽기 (PostgreSQL)
+## 데이터 읽기
 
 `aq()`는 모든 QuerySet 또는 Manager를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. 평가는
 처음부터 끝까지 비동기다. SQL은 Django가 만들고 네이티브 async 드라이버가 실행한다.
@@ -82,8 +82,8 @@ Asyncopation이 설치돼 있어야 한다. Django의 `FETCH_RAISE`인 QuerySet�
 `asyncopation.SyncEvaluationError`를 내고, 아직 구현되지 않은 `a*` 메서드(`acreate`, `aiterator` 등)와
 `raw()`(래핑되지 않은 `RawQuerySet`을 돌려주게 된다)는 `NotImplementedError`를 낸다. 일치할 수 없는
 `QuerySet`(`.none()`, `pk__in=[]`)은 SQL을 실행하지 않지만, 읽기 API는 먼저 해당 alias의 풀을 연다(ADR-0004).
-PostgreSQL의 읽기 API는 `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()`, `async for`이다
-(`prefetch_related`는 아직 없고 MySQL/MariaDB는 뒤따른다).
+PostgreSQL, MySQL, MariaDB의 읽기 API는 `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()`, `async for`이다
+(`prefetch_related`는 아직 없다).
 
 `aq()`나 `aobjects`를 거쳐 발생한 일부 Django deprecation 경고는 호출한 줄이 아니라 Asyncopation
 파일을 위치로 가리킨다. 인자 없는 `select_related()`, 컬럼 별칭의 `%`, JSONField `exact=None`,
@@ -158,7 +158,7 @@ password=make_password(password))` 같은 서브클래스 메서드로 만들 �
 
 `aobjects`는 교체되어 쓰이지 않는 모델을 거부하지 않으므로, 실제로 사용하는 모델에 붙여야 한다.
 
-## 관계 로드하기: `afetch()` (PostgreSQL)
+## 관계 로드하기: `afetch()`
 
 `aq()` / `aobjects`가 로드하지 않은 관계를 읽으면 `FieldFetchBlocked`가 발생한다. 관계는
 `afetch()`로 로드하며(ADR-0010), 그 뒤에는 일반 속성 접근이 동작한다.
@@ -207,6 +207,36 @@ AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(
   부모는 쿼리를 실행하지 않으므로 거부되지 않는다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
   `get_prefetch_querysets`를 재정의한 Django 관계 디스크립터의 서브클래스(`NotImplementedError`).
   그 밖의 서브클래스는 기반 클래스처럼 처리되며, 그 서브클래스의 `__get__`은 호출되지 않는다.
+
+## MySQL / MariaDB
+
+`django.db.backends.mysql`은 두 서버를 모두 포함하며, 드라이버는 asyncmy다(`pip install
+"django-asyncopation[mysql]"`. MySQL 8의 기본 `caching_sha2_password` 로그인에 필요한 `cryptography`도 함께 설치된다).
+Asyncopation은 mysqlclient(`MySQLdb`)를 import하지 않는다. 다만 기본 `ENGINE`으로 모델을 정의하는 동안 Django 자체는
+여전히 MySQL 백엔드를, 따라서 mysqlclient를 로드한다(ADR-0008). `OPTIONS`는 `asyncmy.connect`를 기준으로
+검사하며(mysqlclient만 아는 키는, 그리고 asyncmy가 받기만 하고 무시하는 참 값의 `binary_prefix`도 `ImproperlyConfigured`를 일으킨다), 값은 mysqlclient를 쓸 때와 같게 디코딩된다(`TIME`은
+`datetime.time`, 0000-00-00 날짜는 `None`).
+
+Django의 MySQL 백엔드는 모든 `OPTIONS` 키를 `MySQLdb.connect`로 전달하므로 풀은 별도의 키에서 설정한다(PostgreSQL은
+백엔드가 이해하는 `OPTIONS["pool"]`을 계속 사용한다).
+
+```python
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.mysql",
+        ...,
+        "ASYNCOPATION": {
+            "pool": {"min_size": 1, "max_size": 10, "timeout": 30.0, "max_waiting": 0,
+                     "max_idle": 3600},
+        },
+    }
+}
+```
+
+`timeout`은 획득 타임아웃(`OperationalError`)이고, `max_waiting`은 진행 중인 획득 수를 제한하며(0: 제한 없음),
+`max_idle`은 그 시간(초) 이상 유휴 상태인 연결을 재생성한다(PostgreSQL의 `max_lifetime`처럼 총 수명이 아니다). PostgreSQL 별칭에 `ASYNCOPATION` 키를 쓰면 `ImproperlyConfigured`이다(`OPTIONS["pool"]`를 쓴다). 풀 크기 기본값은 #8 벤치마크 전까지 잠정값이다. 실행 중에 취소된 문장은
+재연결 비용이 들고, 서버는 그 문장을 계속 실행한다(asyncmy는 소켓만 닫고 `KILL QUERY`를 보내지 않는다. 서버는 대기 자체가 연결을 확인하는 경우가 아니면 다음에 소켓에 쓸 때에야 끊긴 것을 알아채므로, 쓰기와 행 lock 대기는 끝까지 실행된다). 행 lock 대기는 lock을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어지고, MySQL에서는 메타데이터 lock 대기가 `lock_wait_timeout`까지 이어진다(MariaDB는 약 1초 안에 알아챈다). 그 트랜잭션이 이미 잡은 lock도 그때까지 남는다. `SLEEP()`은 약 5초, `GET_LOCK()`은 약 1초 안에 연결 끊김을 확인해 일찍 반환하지만 문장은 계속된다(행마다 도는 `SLEEP()`은 남은 행마다 최대 약 5초씩 실행된다. MySQL 8.4와 MariaDB 11.8에서 측정). 트랜잭션 밖에서 취소된 쓰기는 그대로 커밋될 수 있고, 서버 세션은 취소된 문장이 끝날 때까지 남으므로 서버에서는 연결이 `max_size`보다 많아 보일 수 있다. Django의 ASGI 핸들러는 클라이언트 연결이 끊기면 뷰를 취소하므로, 끊긴 요청도 마찬가지다. 이런 문장을 제한하려면 `OPTIONS["init_command"]`로 서버 쪽 제한을 두라: MariaDB의 `max_statement_time`(초 단위, 예: `SET SESSION max_statement_time = 30`)은 모든 문장에 적용되고, MySQL의 `max_execution_time`(밀리초 단위)은 `SELECT`에만 적용되므로 MySQL에서는 쓰기를 lock 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). `async for`를 느리게 소비하면 서버의 `net_write_timeout` 때문에 연결을 잃을 수 있다. `UNLOCK TABLES`로 끝내지 않은
+`LOCK TABLES`는 연결이 풀로 돌아간 뒤에도 남는다(드라이버는 추적하지 않는다). 직접 설정한 다른 세션 상태도 마찬가지다.
 
 ## 동시성과 트랜잭션
 
@@ -274,7 +304,10 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
 (ADR-0005; 블록보다 오래 사는 태스크는 블록이 끝나면 더 이상 보고하지 않는다). 호출마다 드라이버 호출 직전(인터셉터 체인이 있으면 그 직전)에 `query_started` 이벤트가, 호출이 반환되거나 실패하거나
 취소될 때(스트림은 닫힐 때) `query_finished` 이벤트가 전달된다. 이벤트에는 `alias`, `kind`(`query`,
 BEGIN/COMMIT/ROLLBACK이면 `transaction`), `sql`, `params`, `many`, `rowcount`, `error`, `queue_time`,
-`query_time`, `total_time`(초)이 담긴다. 파라미터는 `params=True`로 등록한 옵저버에만 포함되며,
+`query_time`, `total_time`(초)이 담긴다. 이벤트는 모든 백엔드에서 executor 호출마다 하나다.
+드라이버가 내부에서 실행하는 구문(MySQL/MariaDB의 `DO 0` 상태 갱신, `SET autocommit` 전환과 복원,
+`execute_many` 한 번이 나눠 보내는 chunk 또는 행별 구문)은 보고되지 않으며, `execute_many`는
+합산한 `rowcount`를 보고한다. 파라미터는 `params=True`로 등록한 옵저버에만 포함되며,
 `settings.DEBUG`가 참인 동안에는 모든 옵저버에 포함된다. `Exception`을 던진 옵저버는 로그만
 남기고 쿼리를 실패시키지 않는다. `BaseException`(취소, `KeyboardInterrupt`, `pytest.fail`)은 다른
 옵저버들이 이벤트를 받은 뒤에 전파된다. 옵저버는 모든 쿼리마다 이벤트 루프 위에서 인라인으로 실행되므로 블로킹해서는 안 된다(파일
@@ -360,7 +393,7 @@ asyncio.run(main())
 (CI는 integration job과 Django main job에서 실행한다).
 
 ```bash
-uv sync                     # dev + e2e 의존성 그룹 설치
+uv sync --group mysql-sync   # dev + e2e 그룹 + mysqlclient (일반 `uv sync`는 mysqlclient를 제거한다)
 make db-up                  # docker compose로 PostgreSQL, MySQL, MariaDB 실행 (tmpfs)
 make check                  # ruff + ty + import-linter + guards + 에이전트 설정 동기화 + 단위 테스트
 make test-int               # 통합 테스트 (ASYNCOPATION_DB=postgresql|mysql|mariadb)

@@ -87,7 +87,9 @@ def _wrap_with_lifespan(app):
     return application
 
 
-# MySQL/MariaDB have no async driver until #7: there the plain Django app serves /sync and /core.
+# LifespanApp is wired on PostgreSQL only: its diagnostics count sessions through pg_stat_activity.
+# On MySQL/MariaDB the plain Django app serves every prefix and /aopt opens the asyncmy driver
+# lazily on first use; wiring the lifespan there (with a processlist count) is #7b.
 if os.environ.get("ASYNCOPATION_DB", "postgresql") == "postgresql":
     application = _wrap_with_lifespan(_django_application)
 else:

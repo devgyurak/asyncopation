@@ -2,7 +2,6 @@
 
 import pytest
 
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.transaction.live_hooks import (
     HookError,
     decorated_function_in_concurrent_tasks,
@@ -15,8 +14,6 @@ from tests.support.transaction.live_hooks import (
     shared_instance_in_concurrent_tasks,
     shared_instance_nested_in_one_task,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 KINDS = pytest.mark.parametrize("kind", ["sync", "async"])
 NAMED_KINDS = pytest.mark.parametrize(

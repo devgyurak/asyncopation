@@ -2,8 +2,7 @@
 foreign keys, forward one-to-ones (the MTI parent link included) and reverse one-to-ones, under
 `AFETCH_PEERS` / `FETCH_PEERS` and `AFETCH_ONE` / `FETCH_ONE`. The outcome (value and type, or the
 exception's type and message), the state of every parent and peer and the statements must be the
-same; every object `afetch()` loads is `FETCH_RAISE_PEERS` (Decision 3). Cases that query need the
-asyncmy driver on MySQL / MariaDB (#70); the ones answered without a query pass on every backend."""
+same; every object `afetch()` loads is `FETCH_RAISE_PEERS` (Decision 3)."""
 
 import pytest
 from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types

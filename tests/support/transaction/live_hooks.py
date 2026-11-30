@@ -1,9 +1,8 @@
-"""Commit hooks and concurrent use on PostgreSQL (ADR-0011 Decisions 5 and 10): robust failures
-are logged on ``django.db.backends.base`` with Django's messages, a non-robust failure propagates
-from the block with the rows committed and drops the remaining hooks, ``on_commit`` inside a hook
-runs at once, a hook that queries borrows a connection; one shared instance serves N concurrent
-tasks and nests in one task; N concurrent calls of one decorated coroutine function use N
-connections.
+"""Commit hooks and concurrent use (ADR-0011 Decisions 5 and 10): robust failures are logged on
+``django.db.backends.base`` with Django's messages, a non-robust failure propagates from the block
+with the rows committed and drops the remaining hooks, ``on_commit`` inside a hook runs at once, a
+hook that queries borrows a connection; one shared instance serves N concurrent tasks and nests in
+one task; N concurrent calls of one decorated coroutine function use N connections.
 
 Every function only *observes* and returns an outcome; the tests assert.
 """

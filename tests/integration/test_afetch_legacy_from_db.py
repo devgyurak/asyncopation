@@ -2,16 +2,12 @@
 in Django 6.1), the item ADR-0006 Decision 4's #85 amendment moved to the `afetch()` PR: the
 materializer keeps such instances in the raising mode with one peers list per evaluation, so
 `afetch()` batches them like any peers, and what it loads through such an override is
-`FETCH_RAISE_PEERS` with one peers list too (ADR-0010 Decision 3). Needs the asyncmy driver on
-MySQL / MariaDB (#70)."""
+`FETCH_RAISE_PEERS` with one peers list too (ADR-0010 Decision 3)."""
 
 import pytest
 
 from tests.support.afetch_differential import afetch_over_legacy_peers
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.legacy_models import BookOfLegacyAuthor, LegacyFromDbAuthor
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 BUILDS = [
     pytest.param(

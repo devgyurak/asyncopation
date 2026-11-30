@@ -4,7 +4,7 @@ import asyncopation
 from tests.support.readme import compile_errors, names_imported_from, run_snippets, section_snippets
 
 SECTION = "Testing upper layers without a database"
-AFETCH_SECTION = "Loading relations: `afetch()` (PostgreSQL)"
+AFETCH_SECTION = "Loading relations: `afetch()`"
 
 
 def test_recording_driver_section_has_a_python_snippet():

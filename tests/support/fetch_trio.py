@@ -27,7 +27,6 @@ from tests.support.afetch_differential import (
     state_of,
     sync_statements,
 )
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.seeded import in_sync
 from tests.support.sync_runner import run_core_sync
 
@@ -67,16 +66,9 @@ CASES: dict[str, FetchCase] = {
     "author-profile-many": FetchCase(lambda: Author.objects.order_by("pk")[:6], "profile", "many"),
     "place-restaurant-many": FetchCase(lambda: Place.objects.order_by("pk"), "restaurant", "many"),
 }
-# Built from the child's loaded columns: no query, so no driver needed on MySQL / MariaDB either.
-_NO_IO = frozenset({"restaurant-place-ptr-one"})
-# (case, runner): the sync runner needs no asyncmy driver; the async one does for cases that query.
+# (case, runner): every case on the sync runner and on the async one.
 CASE_RUNNERS = [
-    pytest.param(
-        name,
-        runner,
-        id=f"{name}-{runner}",
-        marks=XFAIL_UNTIL_ASYNCMY if runner == "async" and name not in _NO_IO else (),
-    )
+    pytest.param(name, runner, id=f"{name}-{runner}")
     for name in CASES
     for runner in ("sync", "async")
 ]

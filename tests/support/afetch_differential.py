@@ -36,7 +36,6 @@ from harness.catalog.models import (
     Review,
 )
 from harness.seed import MISSING_BOOK_ID
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot
 
@@ -172,22 +171,8 @@ CASES: dict[str, Case] = {
     ),
 }
 
-# Answered without a query in both modes (a cached relation, a null key, an ancestor's cache, an
-# unsaved parent): they pass on every backend; the others need the asyncmy driver (#70).
-_NO_IO = frozenset(
-    {
-        "book-author-cached",
-        "author-null-publisher",
-        "category-root-parent",
-        "restaurant-owner-on-cached-parent",
-        "unsaved-author-profile",
-    }
-)
-CASE_NAMES = [
-    pytest.param(name, id=name, marks=() if name in _NO_IO else XFAIL_UNTIL_ASYNCMY)
-    for name in CASES
-]
-# Django against Django only: every backend, no marks.
+CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
+# Django against Django only.
 ALL_CASE_NAMES = list(CASES)
 
 

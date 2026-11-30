@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=2b49bdc90a9e -->
+<!-- i18n: source=README.md source-sha256=88e4c4993e2b -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싼다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -84,6 +84,19 @@ Asyncopation이 설치돼 있어야 한다. Django의 `FETCH_RAISE`인 QuerySet�
 `QuerySet`(`.none()`, `pk__in=[]`)은 SQL을 실행하지 않지만, 읽기 API는 먼저 해당 alias의 풀을 연다(ADR-0004).
 PostgreSQL의 읽기 API는 `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()`, `async for`이다
 (`prefetch_related`는 아직 없고 MySQL/MariaDB는 뒤따른다).
+
+`aq()`나 `aobjects`를 거쳐 발생한 일부 Django deprecation 경고는 호출한 줄이 아니라 Asyncopation
+파일을 위치로 가리킨다. 인자 없는 `select_related()`, 컬럼 별칭의 `%`, JSONField `exact=None`,
+`fetch_mode`를 받지 않는 `from_db()` 오버라이드가 해당한다. 앞의 두 경우는 사용자가 직접 정의한
+QuerySet이나 매니저 메서드가 deprecated 호출을 하면 영향이 없고, Django와 같이 그 메서드를 가리킨다.
+메시지와 범주는 Django와 같다. 이 경고를 켜면(`-W default`, `python -X dev`) 모든 호출 지점이 그 한
+위치를 공유하므로 호출 지점마다가 아니라 프로세스당 한 번만 표시되고(`from_db()` 경고는 모델당 한 번),
+사용자 모듈로 범위를 정한 `filterwarnings` 규칙은 맞지 않는다. 메시지나 범주로 필터링하고, 호출한 줄이
+담긴 트레이스백이 필요하면 `-W error`로 실행한다. 알려진 제한 사항이다(ADR-0006 Decision 2, #84).
+이런 `from_db()` 오버라이드의 인스턴스도 `aq()`와 `aobjects`에서는 예외를 내는 fetch mode를 받으며,
+오버라이드가 직접 설정한 모드는 이것으로 바뀐다. 따라서 지연 접근 시 `FieldFetchBlocked`가 발생한다(sync
+ORM은 이 인스턴스를 `FETCH_ONE`으로 둔다). `fetch_mode`를 받는 오버라이드는 이를 `super().from_db()`에
+넘겨야 하며, 그렇지 않으면 Django와 같이 인스턴스가 `FETCH_ONE`으로 남는다.
 
 ### `aobjects`: 매니저 수준
 

@@ -16,6 +16,9 @@ the code that follows the ``execute_sql`` call in Django's iterables.
 # namedtuple class is built once per evaluation by create_namedtuple_class (Django's own cached
 # helper), so `_fields` order is the queryset's `_fields` or the names above; the alias is the one
 # the compile stage resolved (the database routers run once per evaluation).
+# The from_db binding and every RelatedPopulator.from_db of a from_db() override that does not accept
+# fetch_mode are wrapped to give the instance the QuerySet's fetch mode, which Django leaves at
+# FETCH_ONE (asyncopation._django.query, #81, ADR-0006 Decision 4).
 
 from __future__ import annotations
 

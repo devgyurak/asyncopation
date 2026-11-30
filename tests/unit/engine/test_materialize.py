@@ -2,6 +2,7 @@
 
 import pytest
 
+from tests.support.deprecations import build_recording, categories
 from tests.support.engine.catalog import known_author
 from tests.support.engine.stages import (
     access_error,
@@ -9,9 +10,11 @@ from tests.support.engine.stages import (
     cached_flags,
     cached_related,
     django_materialized,
+    fetch_mode_names,
     materialized,
     none_flags,
     peer_shape,
+    related_objects,
     same_object_flags,
     snapshots,
 )
@@ -197,3 +200,128 @@ def test_materialize_skips_the_known_related_object_when_the_fk_attname_is_defer
     result = materialized("author_books_only_title", alias)
     # then
     assert none_flags(cached_related(result, "author")) == [True, True]
+
+
+def test_materialize_blocks_deferred_access_of_a_from_db_override_without_fetch_mode(alias):
+    # given: Django binds such a from_db() without the mode, so its instances stay FETCH_ONE (#81)
+    result, _caught = build_recording(lambda: materialized("legacy_book_deferred_raise", alias))
+    # when
+    error = access_error(result, "title")
+    # then
+    assert error == "FieldFetchBlocked"
+
+
+def test_materialize_gives_every_root_instance_of_a_legacy_from_db_the_queryset_mode(alias):
+    # when
+    result, _caught = build_recording(lambda: materialized("legacy_book_deferred_raise", alias))
+    # then
+    assert fetch_mode_names(result) == ["FetchRaise", "FetchRaise"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param(("author",), id="select-related"),
+        pytest.param(("author", "publisher"), id="nested-select-related"),
+    ],
+)
+def test_materialize_gives_select_related_legacy_from_db_instances_the_queryset_mode(alias, path):
+    # when
+    result, _caught = build_recording(lambda: materialized("legacy_related_raise", alias))
+    # then
+    assert fetch_mode_names(result, *path) == ["FetchRaise"]
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [
+        pytest.param("legacy_book_deferred_raise", (), id="root"),
+        pytest.param("legacy_related_raise", ("author",), id="select-related"),
+        pytest.param("legacy_related_raise", ("author", "publisher"), id="nested-select-related"),
+    ],
+)
+def test_django_leaves_legacy_from_db_instances_in_fetch_one(alias, name, path):
+    # when: the reference the materializer deliberately departs from (ADR-0006 Decision 4)
+    result, _caught = build_recording(lambda: django_materialized(name, alias))
+    # then
+    assert set(fetch_mode_names(result, *path)) == {"FetchOne"}
+
+
+def test_django_keeps_the_queryset_mode_of_its_own_from_db(alias):
+    # when: the control: the root model of the case has Django's own from_db()
+    result, _caught = build_recording(lambda: django_materialized("legacy_related_raise", alias))
+    # then
+    assert fetch_mode_names(result) == ["FetchRaise"]
+
+
+def test_materialize_replaces_a_fetch_mode_a_legacy_from_db_sets_itself(alias):
+    # when: the override sets FETCH_PEERS; the QuerySet's raising mode wins
+    result, _caught = build_recording(lambda: materialized("legacy_self_mode_raise", alias))
+    # then
+    assert fetch_mode_names(result) == ["FetchRaise", "FetchRaise"]
+
+
+def test_materialize_passes_through_the_none_a_legacy_from_db_returns(alias):
+    # when
+    ours, _caught = build_recording(lambda: materialized("legacy_none_raise", alias))
+    django, _django_caught = build_recording(
+        lambda: django_materialized("legacy_none_raise", alias)
+    )
+    # then
+    assert ours == django == [None, None]
+
+
+@pytest.mark.parametrize(
+    ("name", "count"),
+    [
+        pytest.param("legacy_book_deferred_raise", 1, id="root-two-rows"),
+        pytest.param("legacy_related_raise", 2, id="two-select-related-levels"),
+    ],
+)
+def test_materialize_warns_like_django_for_a_legacy_from_db(alias, name, count):
+    # when
+    _ours, ours_caught = build_recording(lambda: materialized(name, alias))
+    _django, django_caught = build_recording(lambda: django_materialized(name, alias))
+    # then: once per binding (the root, each select_related level), not once per row
+    assert ours_caught == django_caught
+    assert categories(ours_caught) == ("RemovedInDjango2028Warning",) * count
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [
+        pytest.param("legacy_book_peers", (), id="root"),
+        pytest.param("legacy_related_peers", ("author",), id="select-related"),
+    ],
+)
+def test_materialize_keeps_fetch_peers_on_legacy_from_db_instances(alias, name, path):
+    # when
+    result, _caught = build_recording(lambda: materialized(name, alias))
+    # then
+    assert set(fetch_mode_names(result, *path)) == {"FetchPeers"}
+
+
+def test_materialize_shares_one_peer_list_across_select_related_legacy_instances_like_django(
+    alias,
+):
+    # when
+    ours, _caught = build_recording(
+        lambda: peer_shape(related_objects(materialized("legacy_related_peers", alias), "author"))
+    )
+    django, _django_caught = build_recording(
+        lambda: peer_shape(
+            related_objects(django_materialized("legacy_related_peers", alias), "author")
+        )
+    )
+    # then
+    assert ours == django == (1, 2, True)
+
+
+def test_materialize_shares_one_peer_list_across_legacy_from_db_instances_like_django(alias):
+    # when
+    ours, _caught = build_recording(lambda: peer_shape(materialized("legacy_book_peers", alias)))
+    django, _django_caught = build_recording(
+        lambda: peer_shape(django_materialized("legacy_book_peers", alias))
+    )
+    # then
+    assert ours == django == (1, 2, True)

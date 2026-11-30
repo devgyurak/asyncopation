@@ -38,12 +38,12 @@
   of imports) and new Validation items (the skipped instance, the stale-key `DoesNotExist`, the
   gate, the dispatch pins, the refusals, the statement comparison until #79, the `FETCH_ONE`
   comparison through a peers-tracking `FetchOne`) and the differential Validation item; approved by:
-  to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (design check
-  2026-11-30, 10 required changes applied; amendment review 2026-12-01, 6 required changes applied;
-  review-round-1 amendment review 2026-12-01, 4 required changes applied; final-wording re-review
-  2026-12-01, 1 required change applied; stale-key `DoesNotExist` review 2026-12-01, 2 required
-  changes applied; one-path re-read and no-row sentinel review 2026-12-01, 4 required changes
-  applied; re-check cache review 2026-12-01, 2 required changes applied)
+  maintainer (@devgyurak), 2026-12-01 in the PR #91 review; architect verdict: APPROVE WITH CHANGES
+  (design check 2026-11-30, 10 required changes applied; amendment review 2026-12-01, 6 required
+  changes applied; review-round-1 amendment review 2026-12-01, 4 required changes applied;
+  final-wording re-review 2026-12-01, 1 required change applied; stale-key `DoesNotExist` review
+  2026-12-01, 2 required changes applied; one-path re-read and no-row sentinel review 2026-12-01, 4
+  required changes applied; re-check cache review 2026-12-01, 2 required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /

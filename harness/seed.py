@@ -22,7 +22,7 @@ from django.apps import apps
 from django.db import connection, models, transaction
 
 if TYPE_CHECKING:
-    from harness.catalog.models import FieldZoo
+    from harness.catalog.models import Author, FieldZoo
 
 SEED = 20261124
 N_PUBLISHERS = 5
@@ -32,6 +32,11 @@ N_TAGS = 10
 # Book i gets 1 + i % 3 editions: 34 * 1 + 33 * 2 + 33 * 3. A literal on purpose, so the row-count
 # test checks the seed against an independent number instead of its own formula.
 N_EDITIONS = 199
+# Literals too: 3 roots + 2 children of each of the first two roots + 2 grandchildren; 6 places,
+# 3 of them restaurants (`_RESTAURANTS`).
+N_CATEGORIES = 9
+N_PLACES = 6
+N_RESTAURANTS = 3
 
 EXPECTED_COUNTS = {
     "Publisher": N_PUBLISHERS,
@@ -42,6 +47,9 @@ EXPECTED_COUNTS = {
     "BookEdition": N_EDITIONS,
     "Comment": N_BOOKS + N_AUTHORS,
     "FieldZoo": 4,
+    "Category": N_CATEGORIES,
+    "Place": N_PLACES,  # including the restaurants (multi-table inheritance: one parent row each)
+    "Restaurant": N_RESTAURANTS,
 }
 PG_EXPECTED_COUNTS = {"PgFieldZoo": 4}  # harness.pgcatalog, installed on PostgreSQL only
 
@@ -162,6 +170,42 @@ def seed() -> None:
             for i, book in enumerate(books)
             for number in range(1, 2 + i % 3)
         )
+        _seed_categories()
+        _seed_places(authors)
+
+
+def _seed_categories() -> None:
+    """Three roots (the last without children), two children under each of the first two roots
+    and two grandchildren under the first child: 9 rows, deterministic (no `rnd`)."""
+    from harness.catalog.models import Category
+
+    roots = [Category.objects.create(name=f"root-{i}") for i in range(3)]
+    children = [
+        Category.objects.create(name=f"child-{i}-{j}", parent=root)
+        for i, root in enumerate(roots[:2])
+        for j in range(2)
+    ]
+    for k in range(2):
+        Category.objects.create(name=f"grandchild-{k}", parent=children[0])
+
+
+_RESTAURANTS = {1, 3, 4}  # places that also have a Restaurant row
+
+
+def _seed_places(authors: list[Author]) -> None:
+    """`N_PLACES` places, `N_RESTAURANTS` of them restaurants (multi-table inheritance cannot be
+    bulk-created); `owner` is NULL for every third place (one restaurant included). Deterministic
+    (no `rnd`)."""
+    from harness.catalog.models import Place, Restaurant
+
+    for i in range(N_PLACES):
+        fields = {"name": f"place-{i}", "owner": None if i % 3 == 0 else authors[i]}
+        if i in _RESTAURANTS:
+            Restaurant.objects.create(
+                **fields, serves_pizza=i % 2 == 0, seats=None if i == 4 else 20 + i
+            )
+        else:
+            Place.objects.create(**fields)
 
 
 def _field_zoo_rows() -> list[FieldZoo]:
@@ -239,14 +283,18 @@ def reset() -> None:
     from harness.catalog.models import (
         Author,
         BookEdition,
+        Category,
         Comment,
         FieldZoo,
         Order,
+        Place,
         Publisher,
         Tag,
     )
 
     with transaction.atomic():
+        Category.objects.all().delete()
+        Place.objects.all().delete()  # cascades to the restaurants
         Order.objects.all().delete()
         BookEdition.objects.all().delete()
         Author.objects.all().delete()  # cascades to books, profiles, through rows

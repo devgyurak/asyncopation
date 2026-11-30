@@ -28,16 +28,18 @@ from tests.support.core_cases import (
     zoo_query,
 )
 from tests.support.seeded import in_sync
+from tests.support.snapshot import snapshot_value
 from tests.support.sync_runner import run_core_sync
 
 ALIAS = "default"
 
 
 def typed(value: Any) -> Any:
-    """`value` with the type names of itself (and of the entries of a dict), for strict equality."""
+    """`value` with the type names of itself (and of the entries of a dict), for strict equality;
+    values are in `snapshot_value`'s canonical form (a Decimal keeps its exponent, ...)."""
     if isinstance(value, dict):
         return ("dict", tuple((key, typed(item)) for key, item in value.items()))
-    return (type(value).__name__, value)
+    return snapshot_value(value)
 
 
 def captured(function: Callable[[], Any]) -> Any:

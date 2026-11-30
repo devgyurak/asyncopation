@@ -4,9 +4,9 @@ import pytest
 from django.apps import apps
 
 from harness.seed import PG_EXPECTED_COUNTS
-from tests.support.drivers import POSTGRES_ONLY
+from tests.support.backends import PGCATALOG_ONLY
 
-pytestmark = POSTGRES_ONLY
+pytestmark = PGCATALOG_ONLY
 
 
 @pytest.mark.parametrize(("model_name", "expected"), list(PG_EXPECTED_COUNTS.items()))

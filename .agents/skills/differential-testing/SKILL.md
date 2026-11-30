@@ -24,7 +24,9 @@ Asyncopation must give identical snapshots on every backend.
   `(type_name, value)` of one field (`LookupError` when the relation was loaded as None or the path
   ends on a `<ref>` marker, `KeyError` for a relation that was not loaded or an unknown field).
   Types are part of the snapshot on purpose: drivers differ (Decimal vs float, naive vs aware
-  datetime, `memoryview` vs `bytes`, JSON decoding).
+  datetime, `memoryview` vs `bytes`, JSON decoding). Values that compare equal but read
+  differently are recorded canonically and so differ too: a Decimal keeps its exponent, a float
+  its sign (`hex()`), a datetime / time its tzinfo, a `values()` dict its key order.
 - `differential.py` - `Outcome(snapshot, error)` (`.rows` for list results) and `run_differential(build, evaluator)`.
   `build` is a zero-arg callable returning a **fresh** QuerySet (never share a QuerySet between
   the two sides: result caches would leak). Exceptions are captured by type, so
@@ -42,6 +44,18 @@ Asyncopation must give identical snapshots on every backend.
   `read_queryset_specs()` (the count / first / exists / get properties); `get_queryset_specs()`
   is the same without slicing (`aget` on a sliced QuerySet is always a `TypeError`);
   `queryset_specs()` keeps its original shape for the `alist` and snapshot properties.
+  `projected_specs()` ends a `queryset_specs()` shape in values() / values_list() / flat / named
+  rows over Book fields; `expression_projection_specs()` projects expressions
+  (`PROJECTION_EXPRESSIONS`: arithmetic, a cast, date truncation, string functions - one over
+  a join - and a JSON key as text) and
+  `zoo_projection_specs()` every FieldZoo column type and two JSON key transforms (their own spec
+  types, `build_expression_projection` / `build_zoo_queryset`, so `QuerySetSpec` keeps its shape).
+  `rooted_select_related_specs()` draws select_related over the other root models (`ROOTS`:
+  reverse one-to-ones, the self-referential `Category.parent` chain, the multi-table
+  `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`), with
+  `build_rooted_queryset`.
+  `tests/support/deprecations.py` (`differential_allowing_warnings`) builds each side with its
+  warnings recorded instead of raised, for deprecated QuerySet calls.
   Invalid deferrals (defer() of a select_related-traversed FK, or only() that never reaches one)
   make Django raise `FieldError` at compile time; the generator builds one in 20 when select_related is
   not empty, `is_valid_deferral()` classifies a spec, and the random differential test expects

@@ -14,6 +14,9 @@ and 1 observers: the ADR-0005 hook overhead without database noise.
 ``transaction.*`` cases time ``async_atomic`` on the live database (ADR-0011): an empty block,
 a nested savepoint, ten ``on_commit`` hooks, and ``list20`` inside a block (compare with
 ``asyncopation.list20``: the pinned executor and its rollback gate).
+``fetch_mode.*`` cases (see ``bench/fetch_mode_micro.py``) compare 1000-row ``alist()``
+materialization in ``FETCH_RAISE_PEERS`` with Django's ``FETCH_RAISE`` (paired, interleaved rounds;
+the ADR-0010 10% gate).
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from bench import driver_micro, hooks_micro
+from bench import driver_micro, fetch_mode_micro, hooks_micro
 from bench.db import BENCH_DB, ROOT, ensure_bench_db
 from bench.stats import summarize
 
@@ -172,10 +175,13 @@ async def main_async(
     driver_rounds: int,
     hooks_calls: int = 2000,
     hooks_rounds: int = 15,
+    fetch_mode_calls: int = 10,
+    fetch_mode_rounds: int = 21,
 ) -> dict[str, Any]:
     cases = build_cases(pk, pg_version, settings_dict)
     selected = {k: v for k, v in cases.items() if not only or k.split(".", 1)[1] in only}
     hooks = hooks_micro.selected(only)
+    fetch_modes = fetch_mode_micro.selected(only)
     import asyncopation
 
     # Open the pools before timing: the `asyncopation.*` cases measure queries, not the first open.
@@ -184,6 +190,8 @@ async def main_async(
         results = {name: await measure(case, iterations, warmup) for name, case in selected.items()}
         if hooks:
             results |= await hooks_micro.run(hooks, hooks_calls, hooks_rounds)
+        if fetch_modes:
+            results |= await fetch_mode_micro.run(fetch_modes, fetch_mode_calls, fetch_mode_rounds)
     finally:
         await asyncopation.close()
     if driver is not None:
@@ -205,7 +213,9 @@ def main() -> None:
         default="",
         help=(
             "comma separated case suffixes: aget,gather3,list20,compile_scope,as_sql_scoped,"
-            "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases such as pinned_fetch.s0, or driver cases such as "
+            "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases "
+            "such as pinned_fetch.s0, fetch-mode cases such as alist1000 (both modes) or "
+            "alist1000.raise_peers, or driver cases such as "
             "select1.driver.t8 (the baselines of a selected driver case are added automatically)"
         ),
     )
@@ -215,6 +225,12 @@ def main() -> None:
     parser.add_argument("--driver-rounds", type=int, default=7, help="interleaved driver.* rounds")
     parser.add_argument("--hooks-calls", type=int, default=2000, help="calls per hooks.* batch")
     parser.add_argument("--hooks-rounds", type=int, default=15, help="interleaved hooks.* rounds")
+    parser.add_argument(
+        "--fetch-mode-calls", type=int, default=10, help="calls per fetch_mode.* batch"
+    )
+    parser.add_argument(
+        "--fetch-mode-rounds", type=int, default=21, help="interleaved fetch_mode.* rounds"
+    )
     parser.add_argument("--skip-seed", action="store_true")
     args = parser.parse_args()
 
@@ -244,7 +260,13 @@ def main() -> None:
         "on_commit_x10",
         "list20_in_block",
     }
-    unknown = sorted(only - known - driver_micro.known_suffixes() - hooks_micro.known_suffixes())
+    unknown = sorted(
+        only
+        - known
+        - driver_micro.known_suffixes()
+        - hooks_micro.known_suffixes()
+        - fetch_mode_micro.known_suffixes()
+    )
     if unknown:
         parser.error(f"--only matches no case: {', '.join(unknown)}")
     driver = build_driver(only)  # before the loop starts: resolving time zones reads from disk
@@ -261,6 +283,8 @@ def main() -> None:
             args.driver_rounds,
             args.hooks_calls,
             args.hooks_rounds,
+            args.fetch_mode_calls,
+            args.fetch_mode_rounds,
         )
     )
     payload = {

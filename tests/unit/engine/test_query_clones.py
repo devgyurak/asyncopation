@@ -1,13 +1,13 @@
-"""The QuerySets `aget` and a querying `afirst` build are FETCH_RAISE over a shared filled cache."""
+"""The QuerySets `aget` and a querying `afirst` build are FETCH_RAISE_PEERS over a shared filled cache."""
 
 import pytest
 from django.db.models import (
     FETCH_PEERS,  # ty: ignore[missing-module-member] - missing from django-types
-    FETCH_RAISE,  # ty: ignore[missing-module-member] - missing from django-types
     Q,
 )
 
 from asyncopation._django import query as dq
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from harness.catalog.models import Book, Order
 from tests.support.query_clones import (
     filled_in_a_user_fetch_mode,
@@ -18,13 +18,13 @@ from tests.support.query_clones import (
 )
 
 
-def test_get_clone_of_a_queryset_filled_in_a_user_fetch_mode_is_fetch_raise():
+def test_get_clone_of_a_queryset_filled_in_a_user_fetch_mode_is_fetch_raise_peers():
     # given
     shared = filled_in_a_user_fetch_mode(Book.objects.all())
     # when
     clone = dq.get_clone(shared, (), {"pk": 1})
     # then
-    assert dq.queryset_fetch_mode(clone) == FETCH_RAISE
+    assert dq.queryset_fetch_mode(clone) == FETCH_RAISE_PEERS
 
 
 def test_get_clone_of_a_queryset_filled_in_a_user_fetch_mode_leaves_the_shared_mode():
@@ -45,14 +45,14 @@ def test_get_clone_is_not_the_shared_queryset():
     assert clone is not shared
 
 
-def test_get_clone_after_a_combinator_is_fetch_raise():
+def test_get_clone_after_a_combinator_is_fetch_raise_peers():
     # given
     shared = Book.objects.all().union(Book.objects.all())
     dq.set_fetch_mode(shared, FETCH_PEERS)
     # when
     clone = dq.get_clone(shared, (), {})
     # then
-    assert dq.queryset_fetch_mode(clone) == FETCH_RAISE
+    assert dq.queryset_fetch_mode(clone) == FETCH_RAISE_PEERS
 
 
 def test_get_clone_after_a_combinator_leaves_the_shared_mode():
@@ -114,13 +114,13 @@ def test_get_clone_of_a_sliced_queryset_whose_filter_returns_itself_does_not_rep
     assert dq.cached_result(shared) is cache
 
 
-def test_get_clone_of_a_sliced_queryset_whose_filter_returns_itself_is_fetch_raise():
+def test_get_clone_of_a_sliced_queryset_whose_filter_returns_itself_is_fetch_raise_peers():
     # given
     shared = shared_sliced_with_self_returning_filter()
     # when
     clone = dq.get_clone(shared, (), {})
     # then
-    assert dq.queryset_fetch_mode(clone) == FETCH_RAISE
+    assert dq.queryset_fetch_mode(clone) == FETCH_RAISE_PEERS
 
 
 @pytest.mark.parametrize(("args", "kwargs"), [((), {"pk": 1}), ((Q(pk=1),), {})])
@@ -171,22 +171,22 @@ def test_first_queryset_with_a_self_returning_order_by_does_not_replace_the_shar
     assert dq.cached_result(shared) is cache
 
 
-def test_first_queryset_of_a_queryset_whose_order_by_returns_itself_is_fetch_raise():
+def test_first_queryset_of_a_queryset_whose_order_by_returns_itself_is_fetch_raise_peers():
     # given
     shared = shared_unordered_with_self_returning_order_by()
     # when
     ordered = dq.first_queryset(shared)
     # then
-    assert dq.queryset_fetch_mode(ordered) == FETCH_RAISE
+    assert dq.queryset_fetch_mode(ordered) == FETCH_RAISE_PEERS
 
 
-def test_first_queryset_of_a_queryset_without_ordering_is_fetch_raise():
+def test_first_queryset_of_a_queryset_without_ordering_is_fetch_raise_peers():
     # given: Order has no Meta ordering, so a plain QuerySet is unordered with default_ordering on
     shared = filled_in_a_user_fetch_mode(Order.objects.all())
     # when
     ordered = dq.first_queryset(shared)
     # then
-    assert dq.queryset_fetch_mode(ordered) == FETCH_RAISE
+    assert dq.queryset_fetch_mode(ordered) == FETCH_RAISE_PEERS
 
 
 def test_first_queryset_of_a_queryset_without_ordering_leaves_the_shared_mode():

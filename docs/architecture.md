@@ -14,7 +14,9 @@ amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manag
 ADR-0010 (async fetch modes, Accepted; #14) decides `afetch()`, the `FETCH_RAISE_PEERS` default that
 partially supersedes the `FETCH_RAISE` of ADR-0006 Decisions 2 and 4 and of ADR-0009 Decision 4,
 which Django fetcher code is called or ported, and amends ADR-0007 (`Evaluate` / `BatchSize` in
-Phase 3); its implementation is #15, so the code below still applies `FETCH_RAISE`.
+Phase 3). #15 implements it in stacked PRs: `aq()`, `aobjects` and the engine-built clones already apply
+`FETCH_RAISE_PEERS` (`_django.fetch_modes`), so the instances of one evaluation are peers; `afetch()` itself is not
+implemented yet.
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.
@@ -47,13 +49,13 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 8 | `asyncopation.testing` | `assert_num_queries` on observers, recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | - |
 | 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)) | fall through to Django's `sync_to_async` methods |
 | 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector`, async `prefetch_related` as sans-I/O cores | import each other |
-| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`), the per-fetcher sans-I/O cores (forward FK / O2O, reverse O2O, GenericForeignKey, deferred fields); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md); planned, #15) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
-| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runner ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); planned with #15: the `Evaluate` request and the single-level prefetch core that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | import the public facade |
+| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`), the per-fetcher sans-I/O cores (forward FK / O2O, reverse O2O, GenericForeignKey, deferred fields); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes` (implemented), because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md); the rest is planned, #15) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
+| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` requests and the single-level prefetch core (`engine.prefetch_level`, plain forward foreign key so far) that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15) | import the public facade |
 | 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
 | 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
-| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
+| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6); `_django.prefetch` holds the pure halves of the single-level prefetch (ADR-0010 Decision 6); `_django.fetch_modes` holds `FETCH_RAISE_PEERS`, the `FetchRaise` subclass that tracks peers, `is_raising` and `attribute_name` (the attribute the `afetch()` note names) (ADR-0010 Decision 1) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
 
 ## Evaluation pipeline
 
@@ -76,7 +78,9 @@ not see the compile-only wrapper (ADR-0008 Decision 2), which the integration te
 counting sync connection attempts. A `from_db()` override that does not accept `fetch_mode`
 (deprecated in Django 6.1) is bound without the mode by Django; `_django.query` wraps that binding
 (root and `select_related` populators) so its instances still get the QuerySet's fetch mode
-(ADR-0006 Decision 4, #81).
+(ADR-0006 Decision 4, #81). A None a `from_db()` override returns is passed through without
+becoming a peer: the materializer skips it at the root, and the populators of a model that
+overrides `from_db()` get a ported `RelatedPopulator.populate` with the same guard (#15).
 
 Beyond `alist` (#6, PR #67): `engine.runner` is the sans-I/O runner (`Compile`, `Execute` and
 `Convert` requests, `run_core(core, alias)`: it opens the alias, resolves the executor and the
@@ -84,6 +88,26 @@ compile-only wrapper, and runs every synchronous stretch of the core, every `Com
 core's `close()` (failed or cancelled runs only; an error it raises is attached to the original
 exception as a note and never replaces it) inside `compile_scope`; `Convert`, the conversion of
 an aggregation row, runs outside it like the materializer);
+`run_scopeless_core(core)` (#15, ADR-0007 Decision 1 amendment of #14) drives the cores that yield
+only `Evaluate(queryset)` (answered by `evaluate_list` on the QuerySet's own alias: its result list,
+instances or `values()` rows; the routers run per request, so one run may use several aliases) and
+`BatchSize(alias, fields, count)` (answered after `ensure_driver(alias)` with `bulk_batch_size` of
+that alias's compile-only wrapper `ops`, read through `_django.query.bulk_batch_size`); it takes no
+alias and runs the core's synchronous stretches and its `close()` outside `compile_scope`, because
+they call user managers, routers and model code, which must see Django's real connection registry;
+it refuses `Compile` / `Execute` / `Convert` with `TypeError`, and `run_core` refuses `Evaluate` /
+`BatchSize` the same way, so the two kinds of core cannot be mixed. Same throw / close / note
+contract as `run_core`. `engine.prefetch_level.prefetch_level_core(instances, name)` is Django's
+`prefetch_related_objects` for one plain lookup and one level with `prefetch_one_level`
+(`single=True`), split at `list(rel_qs)` (one `Evaluate`); the halves before and after it are in
+`_django.prefetch` (the preparation loop with its `_prefetched_objects_cache = {}`, `get_prefetcher`,
+the second `is_fetched` filter, `get_prefetch_querysets`; the assignment, which skips an instance
+whose relation was cached, or whose key changed, during the await, ADR-0010 Decision 8). So far only
+the plain forward foreign key is supported; any other prefetcher, a nested lookup, instances whose
+FK attname is deferred (`afetch()` loads it first) and a `_base_manager` whose QuerySet has its own
+`prefetch_related` lookups raise `NotImplementedError` before any I/O, and a concrete field named as
+the lookup raises Django's `ValueError` without being loaded. The Django functions it ports or calls
+as they are are pinned by their AST (`tests/support/ported_drift.py`).
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
 ADR-0007 Decision 5); `engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache

@@ -1,0 +1,267 @@
+"""The single-level prefetch three ways (ADR-0007 and ADR-0010 Validation): Django's own
+``prefetch_related_objects(instances, name)``, ``prefetch_level_core`` on the sync runner and the
+same core on ``run_scopeless_core``. Each side loads its own instances with the sync ORM, prefetches
+them, and is compared by the instances' snapshots (fields and relation caches), the
+``_prefetched_objects_cache`` they were given, the fetch modes and peers of the loaded objects,
+the error (type and message) and the statements (SQL and parameters) that reached the database."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable, Generator
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+from django.db import connections
+from django.db.models import FETCH_PEERS, prefetch_related_objects  # ty: ignore[missing-module-member] - missing from django-types
+
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation.engine.prefetch_level import prefetch_level_core
+from asyncopation.engine.runner import run_scopeless_core
+from harness.catalog.models import Author, Book, Category, Restaurant
+from tests.support.backends import XFAIL_UNTIL_ASYNCMY
+from tests.support.seeded import in_sync
+from tests.support.snapshot import snapshot, snapshot_row
+from tests.support.sync_runner import run_core_sync
+
+ALIAS = "default"
+type Statements = list[tuple[str, tuple[Any, ...]]]
+type Build = Callable[[], list[Any]]
+
+
+def _partly_cached_books() -> list[Any]:
+    """Books whose first three have their author cached by `select_related`."""
+    cached = list(Book.objects.select_related("author").order_by("pk")[:3])
+    return cached + list(Book.objects.order_by("pk")[3:])
+
+
+def _books_with_a_dangling_author() -> list[Any]:
+    """Books whose second points at an author that does not exist (set on the instance only)."""
+    books = list(Book.objects.order_by("pk")[:4])
+    books[1].author_id = 10**9
+    return books
+
+
+# name -> (instances, lookup)
+CASES: dict[str, tuple[Build, str]] = {
+    "book-author": (lambda: list(Book.objects.order_by("pk")), "author"),
+    "book-author-fetch-peers": (
+        lambda: list(Book.objects.order_by("pk").fetch_mode(FETCH_PEERS)),
+        "author",
+    ),
+    "book-author-fetch-raise-peers": (
+        lambda: list(Book.objects.order_by("pk").fetch_mode(FETCH_RAISE_PEERS)),
+        "author",
+    ),
+    "author-nullable-publisher": (lambda: list(Author.objects.order_by("pk")), "publisher"),
+    "category-self-fk": (lambda: list(Category.objects.order_by("pk")), "parent"),
+    "restaurant-inherited-fk": (lambda: list(Restaurant.objects.order_by("pk")), "owner"),
+    "partly-cached": (_partly_cached_books, "author"),
+    "dangling-author": (_books_with_a_dangling_author, "author"),
+    "no-instance": (lambda: [], "author"),
+    "unknown-name": (lambda: list(Book.objects.order_by("pk")[:2]), "nothing"),
+    "not-a-relation": (lambda: list(Book.objects.order_by("pk")[:2]), "title"),
+}
+# Cases that never reach a driver pass on every backend; the others need the asyncmy driver (#70).
+_NO_IO = frozenset({"no-instance", "unknown-name", "not-a-relation"})
+CASE_NAMES = [
+    pytest.param(name, id=name, marks=() if name in _NO_IO else XFAIL_UNTIL_ASYNCMY)
+    for name in CASES
+]
+
+
+def _loaded(obj: Any) -> tuple[str, int | None]:
+    peers = getattr(obj._state, "peers", None)
+    return type(obj._state.fetch_mode).__name__, None if peers is None else len(peers)
+
+
+def _related(instances: list[Any]) -> list[tuple[int, str, Any]]:
+    return [
+        (index, name, related)
+        for index, obj in enumerate(instances)
+        for name, related in sorted(obj._state.fields_cache.items())
+        if related is not None
+    ]
+
+
+def _sharing(instances: list[Any]) -> tuple[tuple[int, str, int], ...]:
+    """For each cached related object: the index of the first instance that holds the very same
+    object (the books of one author share one Author, as in Django)."""
+    first: dict[int, int] = {}
+    return tuple(
+        (index, name, first.setdefault(id(related), index))
+        for index, name, related in _related(instances)
+    )
+
+
+def _peers_lists(instances: list[Any]) -> int:
+    """How many distinct peers lists the cached related objects hold (one per evaluation)."""
+    return len(
+        {
+            id(related._state.peers)
+            for _, _, related in _related(instances)
+            if getattr(related._state, "peers", None) is not None
+        }
+    )
+
+
+def state_of(instances: list[Any]) -> tuple[Any, ...]:
+    """Snapshots, the prepared flag and the (mode, peers) of every cached related object, which
+    instances share one, and how many peers lists they hold."""
+    return (
+        tuple(
+            (
+                snapshot(obj),
+                getattr(obj, "_prefetched_objects_cache", None),
+                tuple(
+                    (name, None if related is None else _loaded(related))
+                    for name, related in sorted(obj._state.fields_cache.items())
+                ),
+            )
+            for obj in instances
+        ),
+        _sharing(instances),
+        _peers_lists(instances),
+    )
+
+
+def _outcome(run: Callable[[], Any], instances: list[Any]) -> Any:
+    try:
+        run()
+    except Exception as exc:
+        return ("error", type(exc).__name__, str(exc))
+    return state_of(instances)
+
+
+@contextlib.contextmanager
+def _sync_statements() -> Generator[Statements]:
+    log: Statements = []
+
+    def record(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        log.append((sql, tuple(params or ())))
+        return execute(sql, params, many, context)
+
+    with connections[ALIAS].execute_wrapper(record):  # ty: ignore[invalid-context-manager]
+        yield log
+
+
+@contextlib.contextmanager
+def _async_statements() -> Generator[Statements]:
+    import asyncopation
+
+    log: Statements = []
+
+    def record(event: Any) -> None:
+        if event.name == "query_finished":
+            log.append((event.sql, tuple(event.params or ())))
+
+    with asyncopation.observe(record, params=True):
+        yield log
+
+
+@dataclass(frozen=True)
+class PrefetchTrio:
+    django: Any
+    sync_runner: Any
+    async_runner: Any
+    django_statements: Statements = field(default_factory=list)
+    sync_statements: Statements = field(default_factory=list)
+    async_statements: Statements = field(default_factory=list)
+
+
+def _django_side(name: str) -> tuple[Any, Statements]:
+    build, lookup = CASES[name]
+    instances = build()
+    with _sync_statements() as log:
+        outcome = _outcome(lambda: prefetch_related_objects(instances, lookup), instances)
+    return outcome, log
+
+
+def _sync_runner_side(name: str) -> tuple[Any, Statements]:
+    build, lookup = CASES[name]
+    instances = build()
+    with _sync_statements() as log:
+        outcome = _outcome(
+            lambda: run_core_sync(prefetch_level_core(instances, lookup), ALIAS), instances
+        )
+    return outcome, log
+
+
+async def _async_side(name: str) -> tuple[Any, Statements]:
+    build, lookup = CASES[name]
+    instances = await in_sync(build)
+    with _async_statements() as log:
+        try:
+            await run_scopeless_core(prefetch_level_core(instances, lookup))
+        except Exception as exc:
+            return ("error", type(exc).__name__, str(exc)), log
+    return state_of(instances), log
+
+
+async def prefetch_trio(name: str) -> PrefetchTrio:
+    django, django_log = await in_sync(lambda: _django_side(name))
+    sync_runner, sync_log = await in_sync(lambda: _sync_runner_side(name))
+    async_runner, async_log = await _async_side(name)
+    return PrefetchTrio(django, sync_runner, async_runner, django_log, sync_log, async_log)
+
+
+# -- the requests themselves (their `src` consumers arrive with the afetch() cores) -------------
+
+
+def _batch_size_core(fields: tuple[Any, ...], count: int) -> Any:
+    from asyncopation.engine.runner import BatchSize
+
+    return (yield BatchSize(ALIAS, fields, count))
+
+
+def _evaluate_core(build: Callable[[], Any]) -> Any:
+    from asyncopation.engine.runner import Evaluate
+
+    rows = yield Evaluate(build())
+    return [snapshot_row(row) for row in rows]
+
+
+# name -> the fields a `BatchSize` names (Django's `in_bulk` passes `[opts.pk]`)
+BATCH_FIELDS: dict[str, Callable[[], tuple[Any, ...]]] = {
+    "book-pk": lambda: (Book._meta.pk,),
+    "two-fields": lambda: (Book._meta.pk, Book._meta.get_field("title")),
+    "no-field": lambda: (),
+}
+# name -> the QuerySet an `Evaluate` names
+EVALUATIONS: dict[str, Callable[[], Any]] = {
+    "instances": lambda: Book.objects.order_by("pk")[:5],
+    "values": lambda: Book.objects.order_by("pk").values("pk", "title")[:5],
+    "values-list": lambda: Book.objects.order_by("pk").values_list("pk", "price")[:5],
+    "values-list-flat": lambda: Book.objects.order_by("pk").values_list("title", flat=True)[:5],
+    "empty": lambda: Book.objects.none(),
+}
+
+
+@dataclass(frozen=True)
+class RequestTrio:
+    django: Any
+    sync_runner: Any
+    async_runner: Any
+
+
+async def batch_size_trio(name: str, count: int) -> RequestTrio:
+    fields = BATCH_FIELDS[name]
+
+    def django() -> int:
+        return connections[ALIAS].ops.bulk_batch_size(list(fields()), list(range(count)))
+
+    return RequestTrio(
+        await in_sync(django),
+        await in_sync(lambda: run_core_sync(_batch_size_core(fields(), count), ALIAS)),
+        await run_scopeless_core(_batch_size_core(fields(), count)),
+    )
+
+
+async def evaluate_trio(name: str) -> RequestTrio:
+    build = EVALUATIONS[name]
+    return RequestTrio(
+        await in_sync(lambda: [snapshot_row(row) for row in build()]),
+        await in_sync(lambda: run_core_sync(_evaluate_core(build), ALIAS)),
+        await run_scopeless_core(_evaluate_core(build)),
+    )

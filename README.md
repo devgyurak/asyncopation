@@ -82,11 +82,15 @@ titles = await aq(Book.objects.values_list("title", flat=True)).alist()
 
 `aq()` wraps a clone of the QuerySet you pass (the one exception is a QuerySet whose result cache is
 already filled, which `alist()` only reads: a prefetched related manager, or a stored one that a user-defined method returns), so `alist()` fills the wrapper's own cache and never
-yours: a QuerySet kept in a class attribute does not return stale rows to later requests. This holds for combinations too (`aq(Book.objects.none()) | qs`, `.union(qs)`, where Django returns `qs` itself): the result is a clone, and a user-defined chaining method must return a new QuerySet. A wrapper nested inside an argument (`Prefetch(queryset=aq(...))`, a list, a `Q`) is not unwrapped and is unsupported: pass its `.queryset`. Keep the wrapper on the left of `|`, `&` and `^`: `QuerySet | aq(...)` runs Django's operator, which never defers to the wrapper, and returns a plain QuerySet that does not get `FETCH_RAISE` from `aq()`. Wrapping a QuerySet whose cache is already filled (a prefetched related manager, a QuerySet evaluated synchronously) keeps that cache's instances in their original fetch mode, which is not `FETCH_RAISE`. A
+yours: a QuerySet kept in a class attribute does not return stale rows to later requests. This holds for combinations too (`aq(Book.objects.none()) | qs`, `.union(qs)`, where Django returns `qs` itself): the result is a clone, and a user-defined chaining method must return a new QuerySet. A wrapper nested inside an argument (`Prefetch(queryset=aq(...))`, a list, a `Q`) is not unwrapped and is unsupported: pass its `.queryset`. Keep the wrapper on the left of `|`, `&` and `^`: `QuerySet | aq(...)` runs Django's operator, which never defers to the wrapper, and returns a plain QuerySet that does not get the raising fetch mode of `aq()`. Wrapping a QuerySet whose cache is already filled (a prefetched related manager, a QuerySet evaluated synchronously) keeps that cache's instances in their original fetch mode, which may lazy-load synchronously (it is not the raising mode of `aq()`). A
 Manager's own fresh QuerySet is used directly (`Manager.get_queryset()` is assumed to return a
-fresh QuerySet, as Django's and related managers do). `aq()` and `aobjects` apply `FETCH_RAISE`: touching an
+fresh QuerySet, as Django's and related managers do). `aq()` and `aobjects` apply a raising fetch mode: touching an
 unloaded relation or a deferred field raises
-`FieldFetchBlocked` instead of querying synchronously. Synchronous evaluators (`list(aq(qs))`,
+`FieldFetchBlocked` (Django's message, plus a note naming `afetch()`) instead of querying synchronously.
+The mode is Django's `FETCH_RAISE` that also tracks peers, like `FETCH_PEERS` (internal: `FETCH_RAISE_PEERS`, ADR-0010):
+the instances one query loads share a peers list, so the upcoming `afetch()` (#15) can load a relation for all of them in
+one query. Instances pickle the mode as a reference to `asyncopation._django.fetch_modes`, so unpickling them needs
+Asyncopation installed. A QuerySet you pass in Django's `FETCH_RAISE` is cloned into that mode. Synchronous evaluators (`list(aq(qs))`,
 `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, a slice with a step such as `aq(qs)[::2]`) raise
 `asyncopation.SyncEvaluationError`, and `a*` methods that are not implemented yet (`acreate`,
 `aiterator`, ...) raise `NotImplementedError`, as does `raw()` (it would return an unwrapped

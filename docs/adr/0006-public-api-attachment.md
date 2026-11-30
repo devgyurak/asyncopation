@@ -11,6 +11,7 @@
 - Partially superseded: 2026-11-26 (#69, PR #73) - Decision 3 (the `aobjects` shape), the Consequences bullet on manager-only methods (its first half) and the last Validation item (the `AsyncQuerySet` return type pinned by `test_aobjects_of_a_swapped_out_model_still_returns_an_async_queryset`) are superseded by [ADR-0009](0009-async-manager-level-aobjects.md); Decisions 1, 2, 4, 5 and 6 and every other Validation item stay Accepted (Decision 4 carries a clarifying mark)
 - Partially superseded: 2026-11-30 (#14, PR #77) - Decision 4 and the PR #67 mark of Decision 2 in so far as they name the mode object `FETCH_RAISE` that `aq()`, `aobjects` and the engine-built clones apply (it becomes `FETCH_RAISE_PEERS`, a `FetchRaise` subclass that tracks peers; the raising behaviour stays, and the Decision 4 rule that a shared QuerySet a Manager returns is cloned now covers both raising modes), and the Validation items "copies keep `FETCH_RAISE`" (2026-11-25), "a plain QuerySet that is not in `FETCH_RAISE`" (2026-11-26, PR #65), the `get_clone` / `first_queryset` clones being `FETCH_RAISE` and `test_an_instance_an_engine_built_clone_loads_is_fetch_raise` (2026-11-26, PR #67) are superseded by [ADR-0010](0010-async-fetch-modes-afetch.md); Decisions 1, 3 (as ADR-0009 leaves it), 5 and 6, the rest of Decisions 2 and 4 and every other Validation item stay Accepted
 - Amended: 2026-11-30 (#81, PR #87) - Decision 2 (a deprecation warning that Django attributes to the first frame outside Django points at an Asyncopation frame instead of the caller when a proxied Django method builds the QuerySet or the engine compiles or materializes it; the location is accepted, and patching Django's location helpers is deferred to #84) and Decision 4 (the instances of a `from_db()` override that does not accept `fetch_mode` get the QuerySet's fetch mode, which Django's sync ORM leaves at `FETCH_ONE`), a new Consequences bullet and new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #87 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, changes applied)
+- Amended: 2026-11-30 (#15, PR #85) - Decision 4 (under `FETCH_RAISE_PEERS`, the mode #15 applies, a None that a `from_db()` override returns is passed through without becoming a peer, at the root and at a `select_related()` level, where Django's `FETCH_PEERS` raises `TypeError`; the populators of a model that overrides `from_db()` get a ported `populate`) and the PR #87 Validation item on `from_db()` overrides without `fetch_mode` (the `FETCH_RAISE_PEERS` cases it announces are added, `afetch()` over legacy peers moves to the PR that adds `afetch()`; the None case is pinned in `FETCH_RAISE` and `FETCH_RAISE_PEERS`; an override that accepts `fetch_mode` and the AST pin of the ported `populate` are added); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #85 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, changes applied)
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -235,6 +236,24 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    `_django.query.from_db_callable` / `related_populators` (a future raw-query path must too). The
    mechanism is removed with `RemovedInDjango2028Warning`, when `_get_from_db` goes away.*
 
+   *Amended 2026-11-30 (#15, PR #85): with `FETCH_RAISE_PEERS`, the mode `aq()` / `aobjects`
+   apply since #15 (ADR-0010 Decision 1), "an instance-less return such as `None` is passed
+   through as Django does" no longer matches Django's behaviour in that mode: Django's iterable and
+   `RelatedPopulator` add every `from_db()` result to the peers list, and `weak_ref(None)` raises
+   `TypeError` (as Django's own `FETCH_PEERS` does). The engine passes the None through without
+   adding it to the peers list, as under a mode that does not track peers: at the root the ported
+   iterable skips it (`engine/materialize.py`), for every `from_db()`; at a `select_related()`
+   level the populators of a model that overrides `from_db()` (deprecated or not; only an override
+   can return None) get a ported `RelatedPopulator.populate` (`_django.query._populate`, pinned
+   against Django's by its AST) with the same guard, which caches the None on the parent as Django
+   does in a mode without peers. So the divergence from the sync ORM is no longer "in the fetch
+   mode only": a None is also kept out of the peers list, a deliberate divergence from Django's
+   `FETCH_PEERS`. `populate` is set on each populator object, shadowing the class method;
+   `RelatedPopulator` itself is not changed, so Option C's "no monkeypatching" still holds. For
+   these populators the peers lists of ADR-0010 Option C are built by the port rather than by
+   Django's own `RelatedPopulator`, in the same way. A future raw-query path must apply the same
+   guard: Django's `RawModelIterable` adds every instance to the peers list too.*
+
 5. Public names stay aligned with Django core's async work: `async_atomic(using, savepoint,
    durable)`, `on_commit` accepting async callables.
 6. `asyncopation.ConcurrentQueryError(RuntimeError)` is public API (ADR-0001 Decision 3); it lives
@@ -378,3 +397,16 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   overrides that accept `fetch_mode` or `**kwargs`, and the bare method for one that does not.
   #15's `FETCH_RAISE_PEERS` swap extends these cases to that mode and to `afetch()` over legacy
   peers.
+  *Amended 2026-11-30 (#15, PR #85): the `FETCH_RAISE_PEERS` part is done: unit
+  (`tests/unit/engine/test_materialize.py`) and integration
+  (`tests/integration/test_legacy_from_db_fetch_mode.py`, `aq()` and `aobjects`) show legacy
+  instances in `FETCH_RAISE_PEERS` at the root and one and two `select_related()` levels down,
+  each level sharing one peers list, and a blocked access raising `FieldFetchBlocked` with the
+  `afetch()` note; a `None` a legacy `from_db()` returns is passed through in `FETCH_RAISE_PEERS`
+  too, at the root and at a `select_related()` level (cached as None on the parent, the parents
+  still peers), while Django's `FETCH_PEERS` raises `TypeError` there. A None from an override
+  that accepts `fetch_mode` is passed through too, at the root and at a `select_related()` level
+  (unit). `tests/unit/django_drift/test_related_populator_port_drift.py` pins
+  `_django.query._populate` against Django's `RelatedPopulator.populate` by its AST (the body is
+  equal once the one `obj is not None` guard is removed; the parameters are equal). The sync ORM's
+  `FETCH_RAISE` gives the same rows and caches for a legacy None. The `afetch()` part moves to the #15 PR that adds `afetch()`.*

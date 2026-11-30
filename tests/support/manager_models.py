@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 from unittest import mock
 
+import pytest
 from asgiref.sync import sync_to_async
 from django.apps.registry import Apps
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
@@ -203,6 +204,14 @@ class StoredResultManager(models.Manager):
 
     def filled(self) -> Any:
         return STORED["filled"]
+
+
+class RaisingQuerysetManager(models.Manager):
+    """`get_queryset()` hands out the one QuerySet the test holds in `STORED["raising"]`, already in
+    a raising fetch mode (a custom manager returning a class-level QuerySet of an `aq()` user)."""
+
+    def get_queryset(self) -> Any:
+        return STORED["raising"]
 
 
 GET_QUERYSET_CALLS: list[int] = []
@@ -400,6 +409,13 @@ class StoredItem(Fields):
     Meta = _meta()
 
 
+class RaisingItem(Fields):
+    objects = RaisingQuerysetManager()
+    aobjects = AsyncObjects()
+
+    Meta = _meta()
+
+
 class CountingItem(Fields):
     objects = CountingManager()
     aobjects = AsyncObjects()
@@ -576,11 +592,26 @@ def model_declaring_subclass_with(attribute: str) -> Any:
 
 def store_querysets() -> dict[str, Any]:
     """Fill `STORED` with a fresh unevaluated QuerySet (`shared`) and a filled-cache one (`filled`)
-    of `StoredItem`, built directly (not in FETCH_RAISE) and held by the test."""
+    of `StoredItem`, built directly (not in a raising fetch mode) and held by the test."""
     STORED["shared"] = models.QuerySet(model=StoredItem)
     STORED["filled"] = models.QuerySet(model=StoredItem)
     STORED["filled"]._result_cache = []
     return dict(STORED)
+
+
+# How `RaisingItem.aobjects` reaches its manager's fresh QuerySet: Django's `all()`, a copied
+# QuerySet method and `get_queryset()` (each ends in `manager_queryset`, ADR-0009 Decision 4).
+RAISING_REACHES = [
+    pytest.param(lambda objects: objects.all(), id="all"),
+    pytest.param(lambda objects: objects.filter(name="x"), id="copied-method"),
+    pytest.param(lambda objects: objects.get_queryset(), id="get_queryset"),
+]
+
+
+def store_raising_queryset(mode: Any) -> Any:
+    """Fill `STORED["raising"]` with an unevaluated `RaisingItem` QuerySet already in `mode`."""
+    STORED["raising"] = models.QuerySet(model=RaisingItem).fetch_mode(mode)
+    return STORED["raising"]
 
 
 def clear_stored() -> None:

@@ -122,6 +122,7 @@ class LegacySelfModeBook(models.Model):
 class LegacyNoneBook(models.Model):
     """A deprecated override that returns None, which Django's iterable passes through."""
 
+    aobjects = AsyncObjects()
     title = models.CharField(max_length=200)
     Meta = _book_meta()
 
@@ -131,6 +132,90 @@ class LegacyNoneBook(models.Model):
     @classmethod
     def from_db(cls, db: Any, field_names: Any, values: Any) -> Any:  # no fetch_mode: deprecated
         return None
+
+
+class LegacyNoneAuthor(models.Model):
+    """A `select_related` model whose deprecated override returns None: Django's
+    `RelatedPopulator` caches None on the parent unless the mode tracks peers (`weak_ref(None)`)."""
+
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        managed = False
+        db_table = Author._meta.db_table
+
+    def __str__(self) -> str:
+        return self.name
+
+    @classmethod
+    def from_db(cls, db: Any, field_names: Any, values: Any) -> Any:  # no fetch_mode: deprecated
+        return None
+
+
+class BookOfLegacyNoneAuthor(models.Model):
+    """A root model with Django's own `from_db()` whose author's override returns None."""
+
+    aobjects = AsyncObjects()
+    title = models.CharField(max_length=200)
+    author = models.ForeignKey(LegacyNoneAuthor, on_delete=models.DO_NOTHING)
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        managed = False
+        db_table = Book._meta.db_table
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class CurrentNoneBook(models.Model):
+    """An override with the current signature (it accepts `fetch_mode`) that returns None."""
+
+    title = models.CharField(max_length=200)
+    Meta = _book_meta()
+
+    def __str__(self) -> str:
+        return self.title
+
+    @classmethod
+    def from_db(cls, db: Any, field_names: Any, values: Any, *, fetch_mode: Any = None) -> Any:
+        return None
+
+
+class CurrentNoneAuthor(models.Model):
+    """The same on a `select_related` model: its populator keeps Django's `populate`."""
+
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        managed = False
+        db_table = Author._meta.db_table
+
+    def __str__(self) -> str:
+        return self.name
+
+    @classmethod
+    def from_db(cls, db: Any, field_names: Any, values: Any, *, fetch_mode: Any = None) -> Any:
+        return None
+
+
+class BookOfCurrentNoneAuthor(models.Model):
+    title = models.CharField(max_length=200)
+    author = models.ForeignKey(CurrentNoneAuthor, on_delete=models.DO_NOTHING)
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        managed = False
+        db_table = Book._meta.db_table
+
+    def __str__(self) -> str:
+        return self.title
 
 
 class FetchModeFromDbBook(models.Model):

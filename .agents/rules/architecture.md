@@ -17,8 +17,9 @@ apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
 deletion | prefetch   sans-I/O cores (Collector, prefetch_one_level)
-fetch
-engine         CompiledQuery, materializer (results_iter seam), sans-I/O runner
+fetch          afetch() and its cores (#15); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
+engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
+               the single-level prefetch core (prefetch_level)
 transaction    async_atomic, savepoints, async on_commit
 connection     executors (borrowed/pinned, `executor.py`), registry (alias, loop), lifecycle, hooks
 drivers | compile

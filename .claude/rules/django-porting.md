@@ -37,5 +37,11 @@ paths:
    (nothing is imported); the drift test requires the installed version to **equal**
    `verified_against` and pyproject to carry a requirement for the package that admits it: when the lock moves, re-read
    the pinned behaviour tests, then update `verified_against`.
-6. **Differential test every port** against the sync implementation on all backends.
-7. The `django-main` CI canary runs `tests/unit/django_drift tests/unit/compile -m "not django_pin"` (with mysqlclient installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1`, so the MySQL wrapper drift tests cannot skip) and `tests/integration` against Django main. When it breaks, update ports and bump `verified_against`. (The `django_pin` tests assert the pinned minor and are skipped there; `uv run --no-sync` is required, a re-sync would restore the locked Django.)
+6. **Differential test every port** against the sync implementation on all backends. A function
+   ported split at its I/O seam (the `afetch()` / prefetch ports, ADR-0010 Decision 9), or called as
+   it is because it runs no I/O on the paths we accept, is also pinned by the digest of its AST in
+   `tests/support/ported_drift.py` (`PORTED` / `REUSED`; the module with its `# Ported from` header
+   goes into `PORT_FILES`). A pin is the set of reviewed digests: the `verified_against` version's
+   first, then upstream ones whose diff was read and found harmless, each with a comment (review
+   date, upstream commit, what changed, why the port or the no-I/O claim still holds).
+7. The `django-main` CI canary runs `tests/unit/django_drift tests/unit/compile -m "not django_pin"` (with mysqlclient installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1`, so the MySQL wrapper drift tests cannot skip) and `tests/integration` against Django main. When it breaks, Django main changed something we depend on: do **not** bump `verified_against` (it names the locked release). For a digest pin in `tests/support/ported_drift.py`, review the upstream diff; if the port and the no-I/O claim still hold, add the digest with its comment, otherwise leave the canary red and tell the maintainer (adapt the port so it holds on both versions, or port a reused function that now does I/O, possibly with the next Django minor). For other drift, adapt the port or the pin the same way. Only a Django upgrade bumps `verified_against`: then re-read the ports against the release diff and keep only the new version's digest in each pin set. (The `django_pin` tests assert the pinned minor and are skipped there; `uv run --no-sync` is required, a re-sync would restore the locked Django.)

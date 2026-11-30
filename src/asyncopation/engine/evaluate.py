@@ -11,12 +11,17 @@ from asyncopation.engine.compiled import compile_query
 from asyncopation.engine.execute import execute_multi
 from asyncopation.engine.materialize import materialize
 
-__all__ = ["evaluate_list", "resolve_alias"]
+__all__ = ["evaluate_list", "require_alias", "resolve_alias"]
 
 
 def resolve_alias(queryset: Any) -> str:
     """The database alias of ``queryset``; an unconfigured one raises as ``connections[alias]`` does."""
-    alias = queryset.db
+    return require_alias(queryset.db)
+
+
+def require_alias(alias: str) -> str:
+    """``alias``, or ``ConnectionDoesNotExist`` as ``connections[alias]`` raises when it is not
+    configured."""
     if not lifecycle.is_configured_alias(alias):
         raise dq.ConnectionDoesNotExist(f"The connection '{alias}' doesn't exist.")
     return alias

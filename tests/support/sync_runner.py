@@ -1,8 +1,10 @@
 """Synchronous runners for the sans-I/O cores (ADR-0007 Validation, ADR-0011 Validation).
 
 `run_core_sync` answers `Compile` with Django's own compiler and `Execute` with a cursor of
-Django's real connection, so the same core can run beside the async runner and beside Django's own
-`Query.get_count` / `has_results` / `get_aggregation`. `run_control_sync` serves the six
+Django's real connection, `Evaluate` with Django's own evaluation (`list(queryset)`, as
+`prefetch_one_level` does) and `BatchSize` with `connections[alias].ops.bulk_batch_size`, so the
+same core can run beside the async runners and beside Django's own `Query.get_count` /
+`has_results` / `get_aggregation` / `prefetch_related_objects`. `run_control_sync` serves the six
 transaction-control requests of the `async_atomic` cores (`transaction.core`) on the same
 connection, so those cores can run beside Django's own `transaction.atomic`. Tests only: they use
 Django's sync connection, which `src/` never does.
@@ -17,7 +19,7 @@ from django.db import connections
 
 from asyncopation._django import aggregation
 from asyncopation.engine.compiled import CompiledQuery, ResultKind
-from asyncopation.engine.runner import Compile, Convert, Core
+from asyncopation.engine.runner import BatchSize, Compile, Convert, Core, Evaluate
 from asyncopation.transaction.core import (
     ControlCore,
     _Begin,
@@ -64,6 +66,11 @@ def _convert(request: Convert) -> Any:
 
 
 def _serve(request: Any, alias: str) -> Any:
+    if isinstance(request, Evaluate):
+        return list(request.queryset)
+    if isinstance(request, BatchSize):
+        ops = connections[request.alias].ops
+        return ops.bulk_batch_size(list(request.fields), list(range(request.count)))
     if isinstance(request, Compile):
         return _compile(request, alias)
     if isinstance(request, Convert):
@@ -72,7 +79,8 @@ def _serve(request: Any, alias: str) -> Any:
 
 
 def run_core_sync[T](core: Core[T], alias: str) -> T:
-    """Drive `core` to completion on Django's sync connection; errors are thrown into the core."""
+    """Drive `core` to completion on Django's sync connection; errors are thrown into the core.
+    `alias` is the one `Compile` / `Execute` use; `Evaluate` and `BatchSize` name their own."""
     try:
         request = next(core)
         while True:

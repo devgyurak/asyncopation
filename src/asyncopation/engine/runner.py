@@ -10,8 +10,17 @@ from a request is thrown back into the core with ``generator.throw()``; a cancel
 run ends with ``close()``, which raises ``GeneratorExit`` in the core), so a core must not catch
 ``GeneratorExit`` (an ``except BaseException`` must re-raise). A ``finally`` may run cleanup, but
 an error it raises never replaces the original exception: the runner attaches it to the original
-as a note. ``Evaluate``, ``Batch``,
-``Savepoint`` and ``SendSignal`` arrive with the ported cores that need them.
+as a note.
+
+Two more requests serve the cores of ``afetch()`` and the single-level prefetch (ADR-0010
+Decisions 4 to 8, ADR-0007 Decision 1 amendment of #14): ``Evaluate`` (a QuerySet, answered by its
+materialized result list on its own alias, as ``alist()`` builds it) and ``BatchSize``
+(``bulk_batch_size`` of an alias's compile-only wrapper). Such a core is driven by
+:func:`run_scopeless_core`, which takes no alias and runs the core's synchronous stretches, which
+call user managers, routers and model code, outside ``compile_scope``; it rejects the three
+compile-scope requests, and ``run_core`` rejects these two, so the two kinds of core cannot be
+mixed unnoticed. ``Batch``, ``Savepoint`` and ``SendSignal`` arrive with the ported cores that
+need them.
 """
 
 from __future__ import annotations
@@ -21,13 +30,25 @@ from dataclasses import dataclass
 from typing import Any
 
 from asyncopation._django import aggregation
+from asyncopation._django import query as dq
 from asyncopation.compile.scope import compile_scope
 from asyncopation.connection import lifecycle
 from asyncopation.connection.executor import current_executor
 from asyncopation.engine.compiled import CompiledQuery, ResultKind, compile_statement
+from asyncopation.engine.evaluate import evaluate_list, require_alias
 from asyncopation.engine.execute import execute_multi, execute_single
 
-__all__ = ["Compile", "Convert", "Core", "Execute", "Request", "run_core"]
+__all__ = [
+    "BatchSize",
+    "Compile",
+    "Convert",
+    "Core",
+    "Evaluate",
+    "Execute",
+    "Request",
+    "run_core",
+    "run_scopeless_core",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,13 +79,34 @@ class Convert:
 
 
 @dataclass(frozen=True, slots=True)
+class Evaluate:
+    """Evaluate ``queryset`` on its own alias (``queryset.db``, resolved per request); the answer is
+    its result list (instances, or the rows of a ``values()`` / ``values_list()`` QuerySet), and its
+    result cache is filled, as ``alist()`` does."""
+
+    queryset: Any
+
+
+@dataclass(frozen=True, slots=True)
+class BatchSize:
+    """``connections[alias].ops.bulk_batch_size(fields, objs)`` for ``count`` objects, read from
+    the compile-only wrapper of ``alias`` once it is open; the answer is the batch size."""
+
+    alias: str
+    fields: tuple[Any, ...]
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
 class _Done:
     """The core returned ``value``: a ``StopIteration`` never crosses the ``compile_scope`` exit."""
 
     value: Any
 
 
-type Request = Compile | Execute | Convert
+type Request = Compile | Execute | Convert | Evaluate | BatchSize
+_SCOPED = (Compile, Execute, Convert)
+_SCOPELESS = (Evaluate, BatchSize)
 type Core[T] = Generator[Request, Any, T]
 
 
@@ -103,6 +145,7 @@ async def run_core[T](core: Core[T], alias: str) -> T:
     try:
         request = step(next, core)
         while not isinstance(request, _Done):
+            _require(request, _SCOPED, "run_core", "run_scopeless_core")
             try:
                 answer: Any
                 if isinstance(request, Compile):
@@ -121,10 +164,12 @@ async def run_core[T](core: Core[T], alias: str) -> T:
                         request.row,
                         request.empty_set_result,
                     )
-                elif request.compiled.requested is ResultKind.SINGLE:
-                    answer = await execute_single(request.compiled, executor)
                 else:
-                    answer = await execute_multi(request.compiled, executor)
+                    assert isinstance(request, Execute)  # `_require` refused the others
+                    if request.compiled.requested is ResultKind.SINGLE:
+                        answer = await execute_single(request.compiled, executor)
+                    else:
+                        answer = await execute_multi(request.compiled, executor)
             except Exception as exc:
                 request = step(core.throw, exc)
             else:
@@ -143,4 +188,66 @@ async def run_core[T](core: Core[T], alias: str) -> T:
                 core.close()
             except Exception as close_error:
                 original.add_note(f"closing the core also raised {_describe(close_error)}")
+        raise
+
+
+def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> None:
+    """Refuse a request this runner does not serve: a programming error (a core mixing the two
+    kinds of request, or yielding something that is no request), raised to the caller, never
+    thrown into the core."""
+    if isinstance(request, kinds):
+        return
+    if isinstance(request, (*_SCOPED, *_SCOPELESS)):
+        raise TypeError(
+            f"{runner}() cannot serve a {type(request).__name__} request"
+            f" (a core yielding it is driven by {other}())"
+        )
+    raise TypeError(f"{runner}() got a {type(request).__name__} from the core, which is no request")
+
+
+async def run_scopeless_core[T](core: Core[T]) -> T:
+    """Drive ``core``, a core that yields only ``Evaluate`` and ``BatchSize``, and return its result.
+
+    No alias and no ``compile_scope``: the core's synchronous stretches build QuerySets through user
+    managers and routers and run model ``__init__``, descriptor ``__set__`` and ``to_python``, which
+    must see Django's real connection registry (ADR-0008 Decision 2); each ``Evaluate`` compiles in
+    its own scope inside ``evaluate_list``, as ``alist()`` does, on the alias its QuerySet routes to,
+    so one run may use several aliases. A ``Compile``, ``Execute`` or ``Convert`` request raises
+    ``TypeError`` (it is not thrown into the core). An exception from serving a request is thrown
+    into the core; a cancelled or failed run ends with ``close()``, also outside any scope, whose
+    ``Exception`` is attached to the original as a note (the contract of :func:`run_core`).
+    """
+
+    def step(advance: Callable[..., Request], *args: Any) -> Request | _Done:
+        try:
+            return advance(*args)
+        except StopIteration as stop:
+            return _Done(stop.value)
+
+    try:
+        request = step(next, core)
+        while not isinstance(request, _Done):
+            _require(request, _SCOPELESS, "run_scopeless_core", "run_core")
+            try:
+                answer: Any
+                if isinstance(request, Evaluate):
+                    answer = await evaluate_list(request.queryset)
+                else:
+                    assert isinstance(request, BatchSize)  # `_require` refused the others
+                    await lifecycle.ensure_driver(require_alias(request.alias))
+                    answer = dq.bulk_batch_size(
+                        lifecycle.compile_wrapper(request.alias), request.fields, request.count
+                    )
+            except Exception as exc:
+                request = step(core.throw, exc)
+            else:
+                request = step(core.send, answer)
+        return request.value
+    except BaseException as original:
+        # As in run_core, without the scope: an Exception from close() becomes a note on the
+        # original, a BaseException raised while closing propagates.
+        try:
+            core.close()
+        except Exception as close_error:
+            original.add_note(f"closing the core also raised {_describe(close_error)}")
         raise

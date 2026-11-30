@@ -1,18 +1,26 @@
-"""Accessors for the QuerySet and compiler internals the evaluation engine reads (ADR-0002, 0007).
+"""Accessors for the QuerySet and compiler internals the evaluation engine reads (ADR-0002, 0007),
+and the ``from_db`` bindings it materializes with.
 
 Every private attribute and non-public symbol the engine needs goes through here, so a Django
 upgrade breaks in one place. Nothing in this module runs I/O: the compiler is only asked about
 state that ``as_sql()`` has already computed.
 """
 
-# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate @ 6.1.3
 # Changes: the part of get() / first() before the evaluation, without `connections[...]` (get_clone,
-# first_queryset); see engine/read.py for the rest.
+# first_queryset); see engine/read.py for the rest. RelatedPopulator.populate (`_populate`) is
+# installed only on the populators of a deprecated from_db() binding (#81), and a None that
+# from_db() returns is not added to the peers list: Django's raises TypeError (`weak_ref(None)`)
+# under a mode that tracks peers, while the None passes through, cached on the parent, under one
+# that does not (#15, ADR-0006 Decision 4).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from enum import Enum
+from functools import partial
 from typing import Any
+from weakref import ref as weak_ref
 
 from django.db import NotSupportedError
 from django.db.models.query import (
@@ -201,11 +209,79 @@ def has_extra_select(compiler: Any) -> bool:
 
 
 def from_db_callable(model_cls: Any, fetch_mode: Any) -> Any:
-    return _get_from_db(model_cls, fetch_mode)
+    """``model_cls.from_db`` with the fetch mode bound, as ``ModelIterable`` binds it.
+
+    Django binds a ``from_db()`` override that does not accept ``fetch_mode`` (deprecated in 6.1)
+    without it, so its instances keep ``ModelState``'s default ``FETCH_ONE``: under ``aq()`` a
+    lazy access would then raise ``SynchronousOnlyOperation`` instead of ``FieldFetchBlocked``.
+    Such a binding is wrapped to set the QuerySet's mode on each instance, replacing a mode the
+    override set itself (a deliberate divergence from Django, ADR-0006 Decision 4); Django's own
+    binding (a ``partial``) is returned as it is, including for an override that accepts the mode
+    but does not pass it on. Remove with ``RemovedInDjango2028Warning``.
+    """
+    return _with_fetch_mode(_get_from_db(model_cls, fetch_mode), fetch_mode)
 
 
 def related_populators(klass_info_: Any, select_: Any, db: str, fetch_mode: Any) -> list[Any]:
-    return get_related_populators(klass_info_, select_, db, fetch_mode)
+    """The ``select_related`` populators, with each ``from_db`` bound as in
+    :func:`from_db_callable`, nested populators included."""
+    populators = get_related_populators(klass_info_, select_, db, fetch_mode)
+    _bind_fetch_mode(populators, fetch_mode)
+    return populators
+
+
+def _bind_fetch_mode(populators: list[Any], fetch_mode: Any) -> None:
+    for populator in populators:
+        bound = _with_fetch_mode(populator.from_db, fetch_mode)
+        if bound is not populator.from_db:
+            # The deprecated binding: its override may return None, which must not become a peer.
+            populator.from_db = bound
+            populator.populate = partial(_populate, populator)
+        _bind_fetch_mode(populator.related_populators, fetch_mode)
+
+
+def _populate(self: Any, row: Any, from_obj: Any) -> None:
+    """``RelatedPopulator.populate`` of a deprecated ``from_db()`` binding: a None it returns is
+    cached on the parent without becoming a peer (see the port header)."""
+    if self.reorder_for_init:
+        obj_data = self.reorder_for_init(row)
+    else:
+        obj_data = row[self.cols_start : self.cols_end]
+    if obj_data[self.pk_idx] is None:
+        obj = None
+    else:
+        obj = self.from_db(
+            self.db,
+            self.init_list,
+            obj_data,
+        )
+        if self.fetch_mode.track_peers and obj is not None:
+            self.peers.append(weak_ref(obj))
+            obj._state.peers = self.peers
+        for rel_iter in self.related_populators:
+            rel_iter.populate(row, obj)
+    self.local_setter(from_obj, obj)
+    if obj is not None:
+        self.remote_setter(obj, from_obj)
+
+
+def _with_fetch_mode(from_db: Any, fetch_mode: Any) -> Any:
+    # `_get_from_db` returns `partial(from_db, fetch_mode=...)` unless the override does not
+    # accept the mode (tests/unit/django_drift pins both shapes).
+    if isinstance(from_db, partial):
+        return from_db
+    return _legacy_from_db(from_db, fetch_mode)
+
+
+def _legacy_from_db(from_db: Callable[..., Any], fetch_mode: Any) -> Callable[..., Any]:
+    def bound(db: str, field_names: Any, values: Any) -> Any:
+        instance = from_db(db, field_names, values)
+        state = getattr(instance, "_state", None)  # an override may return None, as Django allows
+        if state is not None:
+            state.fetch_mode = fetch_mode
+        return instance
+
+    return bound
 
 
 def set_peers(instance: Any, peers: list[Any]) -> None:

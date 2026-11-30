@@ -16,6 +16,12 @@ the code that follows the ``execute_sql`` call in Django's iterables.
 # namedtuple class is built once per evaluation by create_namedtuple_class (Django's own cached
 # helper), so `_fields` order is the queryset's `_fields` or the names above; the alias is the one
 # the compile stage resolved (the database routers run once per evaluation).
+# The from_db binding and every RelatedPopulator.from_db of a from_db() override that does not accept
+# fetch_mode are wrapped to give the instance the QuerySet's fetch mode, which Django leaves at
+# FETCH_ONE (asyncopation._django.query, #81, ADR-0006 Decision 4). A None that a from_db() override
+# returns is not added to the peers list: Django's iterable raises TypeError (`weak_ref(None)`) under
+# a mode that tracks peers, ours passes the None through as under one that does not (#15, ADR-0006
+# Decision 4); the populators of a deprecated binding do the same (`_django.query._populate`).
 
 from __future__ import annotations
 
@@ -85,7 +91,7 @@ def _models(queryset: Any, compiled: CompiledQuery, rows: list[tuple[Any, ...]])
     result = []
     for row in compiler.results_iter(results=[rows]):
         obj = from_db(db, init_list, row[model_fields_start:model_fields_end])
-        if fetch_mode.track_peers:
+        if fetch_mode.track_peers and obj is not None:  # a from_db() override may return None
             peers.append(weak_ref(obj))
             dq.set_peers(obj, peers)
         for rel_populator in related_populators:

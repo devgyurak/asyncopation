@@ -55,7 +55,9 @@ Asyncopation must give identical snapshots on every backend.
   `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`), with
   `build_rooted_queryset`.
   `tests/support/deprecations.py` (`differential_allowing_warnings`) builds each side with its
-  warnings recorded instead of raised, for deprecated QuerySet calls.
+  warnings recorded instead of raised, for deprecated QuerySet calls; `build_locations` /
+  `evaluation_locations` record the file each deprecation warning points at instead (the #81
+  location pins, `test_warning_location.py` in `tests/unit/query/` and `tests/integration/`).
   Invalid deferrals (defer() of a select_related-traversed FK, or only() that never reaches one)
   make Django raise `FieldError` at compile time; the generator builds one in 20 when select_related is
   not empty, `is_valid_deferral()` classifies a spec, and the random differential test expects

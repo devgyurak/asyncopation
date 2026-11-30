@@ -14,7 +14,10 @@ from typing import Any
 
 from django.apps.registry import Apps
 from django.db import models
-from django.db.models.fields.related_descriptors import ForwardManyToOneDescriptor
+from django.db.models.fields.related_descriptors import (
+    ForwardManyToOneDescriptor,
+    ReverseOneToOneDescriptor,
+)
 
 from asyncopation import AFETCH_PEERS, AsyncFetch, afetch
 from asyncopation._django import fetch
@@ -487,6 +490,21 @@ class OverridingDescriptor(ForwardManyToOneDescriptor):
         return super().get_object(instance)
 
 
+class FetchManyOverridingDescriptor(ForwardManyToOneDescriptor):
+    def fetch_many(self, instances: Any) -> None:
+        super().fetch_many(instances)  # ty: ignore[missing-attribute] - missing from django-types
+
+
+class PrefetchOverridingDescriptor(ForwardManyToOneDescriptor):
+    def get_prefetch_querysets(self, instances: Any, querysets: Any = None) -> Any:
+        return super().get_prefetch_querysets(instances, querysets)  # ty: ignore[missing-attribute] - missing from django-types
+
+
+class FetchOneOverridingReverseDescriptor(ReverseOneToOneDescriptor):
+    def fetch_one(self, instance: Any) -> None:
+        super().fetch_one(instance)  # ty: ignore[missing-attribute] - missing from django-types
+
+
 class GetOnlyDescriptor(ForwardManyToOneDescriptor):
     """Overrides `__get__` only: accepted, not honoured (ADR-0010 Decision 2)."""
 
@@ -500,6 +518,18 @@ class OverridingForeignKey(models.ForeignKey):
 
 class GetOnlyForeignKey(models.ForeignKey):
     forward_related_accessor_class = GetOnlyDescriptor
+
+
+class FetchManyOverridingForeignKey(models.ForeignKey):
+    forward_related_accessor_class = FetchManyOverridingDescriptor
+
+
+class PrefetchOverridingForeignKey(models.ForeignKey):
+    forward_related_accessor_class = PrefetchOverridingDescriptor
+
+
+class ReverseOverridingOneToOneField(models.OneToOneField):
+    related_accessor_class = FetchOneOverridingReverseDescriptor
 
 
 class LockingManager(models.Manager):
@@ -525,6 +555,12 @@ class Draft(models.Model):
     reviewer = GetOnlyForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
     locked = models.ForeignKey(LockedWriter, on_delete=models.CASCADE, related_name="+")
     linked = models.ForeignKey(Writer, on_delete=models.CASCADE, related_name="+", parent_link=True)
+    editor = FetchManyOverridingForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
+    owner = PrefetchOverridingForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
+    # its reverse accessor `Writer.overriding_draft` overrides `fetch_one`
+    desk = ReverseOverridingOneToOneField(
+        Writer, on_delete=models.CASCADE, related_name="overriding_draft"
+    )
 
     Meta = _meta()
 
@@ -532,11 +568,42 @@ class Draft(models.Model):
         return f"draft {self.pk}"
 
 
+def writers(count: int) -> list[Writer]:
+    """Peered writers 7, 8, ..."""
+    return peered([saved(Writer(pk=pk, name=f"writer-{pk}")) for pk in range(7, 7 + count)])
+
+
+# name -> (instances, attribute, the ported method its descriptor overrides)
+OVERRIDES: dict[str, tuple[Callable[[], list[Any]], str, str]] = {
+    "get-object": (lambda: drafts(2), "writer", "get_object"),
+    "fetch-many": (lambda: drafts(2), "editor", "fetch_many"),
+    "prefetch-querysets": (lambda: drafts(2), "owner", "get_prefetch_querysets"),
+    "reverse-fetch-one": (lambda: writers(2), "overriding_draft", "fetch_one"),
+}
+OVERRIDE_NAMES = list(OVERRIDES)
+
+
+def override_case(name: str) -> tuple[list[Any], str, str]:
+    build, attribute, method = OVERRIDES[name]
+    return build(), attribute, method
+
+
 def drafts(count: int) -> list[Draft]:
     """Peered drafts whose every relation points at row 7."""
     return peered(
         [
-            saved(Draft(pk=pk, writer_id=7, reviewer_id=7, locked_id=7, linked_id=7))
+            saved(
+                Draft(
+                    pk=pk,
+                    writer_id=7,
+                    reviewer_id=7,
+                    locked_id=7,
+                    linked_id=7,
+                    editor_id=7,
+                    owner_id=7,
+                    desk_id=7,
+                )
+            )
             for pk in range(1, count + 1)
         ]
     )

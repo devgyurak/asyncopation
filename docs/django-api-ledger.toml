@@ -343,7 +343,7 @@ ported = true
 module = "django.db.models.query"
 names = ["QuerySet.get", "QuerySet.first", "QuerySet.count", "QuerySet.exists", "RelatedPopulator.populate"]
 used_by = ["src/asyncopation/engine/read.py", "src/asyncopation/_django/query.py", "src/asyncopation/engine/cores.py"]
-reason = "Ported: aget / afirst / acount / aexists follow these methods; `engine.cores.get_core` is `get()` as a scopeless core for the `afetch()` fetchers (one `Evaluate`; a select-for-update QuerySet is refused, ADR-0010 Decision 8) (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut). `RelatedPopulator.populate` (`_django.query._populate`) replaces the method on the populators of a model that overrides `from_db()` so that a None it returns is not added to the peers list (Django's raises TypeError under a mode that tracks peers; #15, ADR-0006 Decision 4)"
+reason = "Ported: aget / afirst / acount / aexists follow these methods; `engine.cores.get_core` is `get()` as a scopeless core for the `afetch()` fetchers (one `Evaluate`; a select-for-update QuerySet is refused, ADR-0010 Decision 2) (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut). `RelatedPopulator.populate` (`_django.query._populate`) replaces the method on the populators of a model that overrides `from_db()` so that a None it returns is not added to the peers list (Django's raises TypeError under a mode that tracks peers; #15, ADR-0006 Decision 4)"
 verified_against = "6.1.3"
 ported = true
 

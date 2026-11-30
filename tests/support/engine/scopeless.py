@@ -529,6 +529,12 @@ def _saved(instance: Any) -> Any:
     return instance
 
 
+def _drafts(count: int) -> list[Any]:
+    from tests.support.afetch_unit import drafts
+
+    return drafts(count)
+
+
 def _books_deferring(attname: str) -> list[Book]:
     books = three_books()
     for book in books:
@@ -553,6 +559,18 @@ REFUSALS: dict[str, tuple[Callable[[], list[Any]], str, str, str]] = {
         _SINGLE_VALUED_ONLY,
     ),
     "nested-lookup": (three_books, "author__publisher", "NotImplementedError", "nested lookup"),
+    "overriding-descriptor": (
+        lambda: _drafts(2),
+        "writer",
+        "NotImplementedError",
+        "overrides get_object",
+    ),
+    "select-for-update-base-manager": (
+        lambda: _drafts(2),
+        "locked",
+        "NotImplementedError",
+        "select_for_update",
+    ),
     "base-manager-with-prefetch-lookups": (
         lambda: [_saved(Shelf(pk=1, owner_id=2))],
         "owner",

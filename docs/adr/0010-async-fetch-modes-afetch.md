@@ -28,14 +28,15 @@
   applied; re-review 2026-11-30 after the rationale correction: APPROVE)
 - Amended: 2026-11-30 (#15, PR TBD) - Context (the first-access `None` of `fetch_many` is Django
   6.1.3's), Decision 2 (subclasses overriding a ported method and select-for-update base managers
-  are refused), Decision 8 (how `afetch` meets an instance the load skipped: `__get__` again with the
+  are refused; the Result narrowed for them), Decision 6 (the single-level prefetch core refuses
+  both), Consequences (the divergences), Decision 8 (how `afetch` meets an instance the load skipped: `__get__` again with the
   call's mode, the question the PR #86 amendment left open), Decision 9 (a port adapted to hold on
   two patch releases of the pinned minor; the reverse-FK / M2M / `GenericRelation` dispatch pinned by
   subclass checks instead of imports) and new Validation items (the skipped instance, the gate, the
-  dispatch pins, the statement comparison until #79, the `FETCH_ONE` comparison through a
+  dispatch pins, the refusals, the statement comparison until #79, the `FETCH_ONE` comparison through a
   peers-tracking `FetchOne`) and the differential Validation item; approved by: to be confirmed in
   the PR review; architect verdict: APPROVE WITH CHANGES (design check 2026-11-30, 10 required
-  changes applied; amendment review 2026-12-01, 6 required changes applied)
+  changes applied; amendment review 2026-12-01, 6 required changes applied; review-round-1 amendment review 2026-12-01, 4 required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -264,11 +265,14 @@ Banned (non-negotiable 1; ADR-0007 option B).
      the override silently (`_django.fetch.refuse_overrides`; the single-level prefetch core refuses
      it too); overriding `__get__` stays accepted and not honoured, `get_queryset` and `is_cached`
      are called as they are. A related model whose base manager selects for update raises
-     `NotImplementedError` before any I/O on both paths: Django's `get()` reads
-     `connections[alias].features.supports_select_for_update_with_limit` there, which no scopeless
-     request answers (a new request would amend ADR-0007 Decision 1), and the many-path refuses it
-     too so that the outcome does not depend on how many peers are alive; Django itself raises
-     `TransactionManagementError` there outside `atomic`. This narrows the Result below for these
+     `NotImplementedError` before any I/O wherever a query would load the relation: the one-path's
+     `get()` reads `connections[alias].features.supports_select_for_update_with_limit`, which no
+     scopeless request answers (a new request would amend ADR-0007 Decision 1), and the many-path
+     (the single-level prefetch core) refuses it too, so that every query through such a manager is
+     refused whatever the number of live peers; an MTI parent built from the child's columns runs no
+     query and is not refused, as Django runs none there. Django itself raises
+     `TransactionManagementError` for such a query outside `atomic` and runs it inside; asyncopation
+     refuses it in both cases. This narrows the Result below for these
      two cases only.*
    - **Result:** `await afetch(obj, name)` returns, or raises, what `obj.<name>` does under the
      matching Django mode (`FETCH_PEERS` / `FETCH_ONE`), Django's `fetch_one` / `fetch_many`
@@ -278,6 +282,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
      subclasses wrap it as in sync). Afterwards plain attribute access works for the instance and,
      on the peers path, for every peer the load filled (a GFK: see Decision 7). A relation that is
      already loaded (`select_related`, a previous `afetch`) costs no query.
+     *Amended 2026-11-30 (#15, PR TBD): except for a descriptor subclass that overrides a ported
+     method and a base manager that selects for update, which raise `NotImplementedError` (the mark
+     above).*
    - **Non-recursive:** one name, one level per call. **Nested attname loads** that Django runs
      before a fetcher's query (Context: a deferred FK attname, a reverse one-to-one parent's
      `to_field` value, the GFK content-type / object-id attnames, the parent-link attname of
@@ -337,6 +344,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `GenericRelation`) without depending on `fetch`. The multi-level `prefetch_related_objects` driver
    stays #17's, in `prefetch`. A `_base_manager` whose QuerySet has its own `prefetch_related`
    lookups raises `NotImplementedError` until #17, as `alist()` does today.
+   *Amended 2026-11-30 (#15, PR TBD): the core also raises `NotImplementedError` before any I/O for
+   a prefetcher whose class overrides a ported method (`_django.fetch.refuse_overrides`) and for a
+   `_base_manager` QuerySet that selects for update (Decision 2's mark); #17's eager prefetch
+   inherits both refusals unless it amends them.*
 7. **GFK content types.** Every `get_content_type` call of the ported GFK code is preceded by an
    async load of what it would query on a cache miss, issued at the point and in the order Django
    issues that query, so the statement count and order match Django's on a cold cache too:
@@ -395,7 +406,7 @@ Banned (non-negotiable 1; ADR-0007 option B).
      `obj.<name>` returns or raises at that point under the matching Django mode, so Decision 2's
      Result is unchanged. A repetition happens only after another task changed the key during an
      await of the call (the key read right after the iteration's pre-checks differs from the key after its load),
-     so the loop never runs without awaiting and a cancellation ends it; an instance that is still
+     so the loop never repeats without an await and a cancellation ends it; an instance that is still
      uncached with an unchanged key (only reachable when it is missing from its own peers list)
      gets the `KeyError` Django's `get_cached_value` raises after `fetch()`. The one-path
      (`fetch_one`) re-checks the same way: a relation cached meanwhile is kept, a changed key leaves
@@ -486,6 +497,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
   whose key changed during the awaits (Decision 8), where Django's loop, which reads the key at
   assignment, would cache `None` for a new key the batch did not fetch (or the new key's object
   when a peer had it).*
+  *Amended 2026-11-30 (#15, PR TBD): custom relation descriptor subclasses that override a method
+  the port replaces (`get_object`, `fetch_one`, `fetch_many`, `get_prefetch_querysets`) are refused
+  with `NotImplementedError` instead of being bypassed, and so is a base manager that selects for
+  update wherever a query would load through it (Decision 2's mark); Django runs both.*
 - A loaded GFK still queries ContentType synchronously when its cache was cleared (Django
   behaviour; in an async context it raises `SynchronousOnlyOperation`).
 
@@ -563,6 +578,11 @@ Banned (non-negotiable 1; ADR-0007 option B).
   re-keyed twice is loaded three times, and one missing from its own peers list raises `KeyError`
   after one statement (no loop); the one-path keeps a relation another task cached during the
   await.
+- *Added 2026-11-30 (#15, PR TBD):* unit (recording driver, `tests/unit/fetch/test_afetch.py`): a
+  descriptor subclass that overrides a ported method and a base manager that selects for update
+  raise `NotImplementedError` with no statement under `AFETCH_ONE` and `AFETCH_PEERS` (the one-path
+  and the single-level prefetch core); a subclass that overrides only `__get__` is loaded with the
+  ported logic.
 - *Added 2026-11-30 (#15, PR TBD):* unit (`tests/unit/fetch/test_get_variants.py`): both variants
   of the ported `ForwardManyToOneDescriptor.__get__` on the locked Django and the version parsing
   of the gate; drift (`tests/unit/django_drift/test_fetch_dispatch_drift.py`): the installed

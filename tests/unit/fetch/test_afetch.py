@@ -5,7 +5,7 @@ values another task assigns and keys it changes during the await, and `AsyncFetc
 import pickle
 
 import pytest
-from django.db.models import FETCH_ONE, FETCH_PEERS  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import FETCH_ONE, FETCH_PEERS, FETCH_RAISE  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
@@ -13,6 +13,7 @@ from harness.catalog.models import Author, Book
 from tests.support.afetch_unit import (
     AUTHOR_ROWS,
     ERROR_NAMES,
+    OVERRIDE_NAMES,
     PLACE_ROW,
     PROFILE_ROW,
     SCOPES,
@@ -33,6 +34,7 @@ from tests.support.afetch_unit import (
     loaded,
     modes_and_peers,
     outside_its_own_peers,
+    override_case,
     parent_built_from,
     prepared,
     profiles,
@@ -113,10 +115,11 @@ async def test_the_statement_runs_on_the_alias_the_instance_was_loaded_from(comp
     # given
     peers = books(10, 11, alias=OTHER)
     # when
-    await run_on(
+    outcome = await run_on(
         compile_env.other, compile_env, peers[0], "author", rows_for(peers, mode), mode=mode
     )
     # then: Django's router follows the instance hint (`_state.db`)
+    assert outcome.value_pk == 10
     assert (len(compile_env.default.statements), len(compile_env.other.statements)) == (0, 1)
 
 
@@ -334,7 +337,7 @@ async def test_an_unknown_name_raises_attribute_error_naming_the_attribute(compi
 
 
 @pytest.mark.parametrize(
-    "mode", ["AFETCH_PEERS", None, 1, FETCH_PEERS, FETCH_ONE, FETCH_RAISE_PEERS]
+    "mode", ["AFETCH_PEERS", None, 1, FETCH_PEERS, FETCH_ONE, FETCH_RAISE, FETCH_RAISE_PEERS]
 )
 async def test_a_mode_that_is_no_afetch_mode_raises_type_error_before_any_statement(
     compile_env, mode
@@ -352,6 +355,7 @@ async def test_an_unknown_name_is_reported_before_a_bad_mode(compile_env):
     outcome = await run(compile_env, books(10)[0], "nothing", mode="bad")
     # then: the name is resolved first
     assert outcome.error_type == "AttributeError"
+    assert outcome.statements == []
 
 
 @pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
@@ -361,7 +365,8 @@ async def test_a_deferred_key_of_the_instance_is_refused_before_any_statement(co
     # when
     outcome = await run(compile_env, peers[0], "author", mode=mode)
     # then
-    assert (outcome.error_type, "issue #15" in outcome.message) == ("NotImplementedError", True)
+    assert outcome.error_type == "NotImplementedError"
+    assert "issue #15" in outcome.message
     assert outcome.statements == []
 
 
@@ -418,9 +423,15 @@ async def test_a_cancelled_afetch_leaves_every_relation_cache_unchanged(
     assert prepared(peers) == prepared_peers
 
 
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+@pytest.mark.parametrize(
+    ("mode", "prepared_parents"),
+    [
+        pytest.param(AFETCH_PEERS, (True, True), id="peers"),
+        pytest.param(AFETCH_ONE, (False, False), id="one"),
+    ],
+)
 async def test_a_cancelled_reverse_one_to_one_afetch_leaves_every_cache_unchanged(
-    compile_env, mode
+    compile_env, mode, prepared_parents
 ):
     # given
     parents = authors(10, 11)
@@ -429,11 +440,18 @@ async def test_a_cancelled_reverse_one_to_one_afetch_leaves_every_cache_unchange
     # then
     assert outcome.cancelled is True
     assert cached_pks(parents, "profile") == ("<missing>", "<missing>")
+    assert prepared(parents) == prepared_parents
 
 
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+@pytest.mark.parametrize(
+    ("mode", "other_peer"),
+    [
+        pytest.param(AFETCH_PEERS, 11, id="peers"),
+        pytest.param(AFETCH_ONE, "<missing>", id="one"),
+    ],
+)
 async def test_a_value_another_task_assigns_during_the_await_is_kept_and_returned(
-    compile_env, mode
+    compile_env, mode, other_peer
 ):
     # given
     peers = books(10, 11)
@@ -442,12 +460,18 @@ async def test_a_value_another_task_assigns_during_the_await_is_kept_and_returne
     # then: the other book still got its author under AFETCH_PEERS
     assert outcome.value is assigned
     assert cached(peers[0], "author") is assigned
-    assert cached_pks(peers[1:], "author") == ({AFETCH_PEERS: 11, AFETCH_ONE: "<missing>"}[mode],)
+    assert cached_pks(peers[1:], "author") == (other_peer,)
 
 
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+@pytest.mark.parametrize(
+    ("mode", "path_marker"),
+    [
+        pytest.param(AFETCH_PEERS, " IN (", id="peers"),
+        pytest.param(AFETCH_ONE, "LIMIT 21", id="one"),
+    ],
+)
 async def test_an_instance_re_keyed_during_the_await_is_loaded_again_in_the_same_mode(
-    compile_env, mode
+    compile_env, mode, path_marker
 ):
     # given
     peers = books(10, 11)
@@ -458,7 +482,7 @@ async def test_an_instance_re_keyed_during_the_await_is_loaded_again_in_the_same
     # missing peer, or `get()`)
     assert outcome.value_pk == 12
     assert outcome.params[1] == (12,)
-    assert {AFETCH_PEERS: " IN (", AFETCH_ONE: "LIMIT 21"}[mode] in sql_of(outcome, 1)
+    assert path_marker in sql_of(outcome, 1)
 
 
 @pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
@@ -496,9 +520,10 @@ async def test_a_parent_whose_pk_changed_during_the_await_is_loaded_again(compil
     parents = authors(10, 11)
     # when
     outcome = await run_while_another_task_changes_the_pk(compile_env, parents, mode)
-    # then: the profile of the current pk
+    # then: the profile of the current pk, asked for by that pk
     assert outcome.value_pk == 2
     assert len(outcome.statements) == 2
+    assert outcome.params[1] == (12,)
 
 
 async def test_an_instance_re_keyed_twice_is_loaded_three_times(compile_env):
@@ -582,12 +607,15 @@ async def test_attach_adds_the_bound_call_to_a_model_that_cannot_declare_it(comp
 
 
 @pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
-async def test_a_descriptor_subclass_overriding_a_ported_method_is_refused(compile_env, mode):
+@pytest.mark.parametrize("case", OVERRIDE_NAMES)
+async def test_a_descriptor_subclass_overriding_a_ported_method_is_refused(compile_env, case, mode):
+    # given
+    instances, attribute, method = override_case(case)
     # when
-    outcome = await run(compile_env, drafts(2)[0], "writer", mode=mode)
+    outcome = await run(compile_env, instances[0], attribute, mode=mode)
     # then
     assert outcome.error_type == "NotImplementedError"
-    assert "overrides get_object" in outcome.message
+    assert f"overrides {method}" in outcome.message
     assert outcome.statements == []
 
 

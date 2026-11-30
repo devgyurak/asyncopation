@@ -219,7 +219,8 @@ AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
   called on, and the objects one query loads are peers of each other, so the next `afetch()` on
   them batches as well.
 - With other tasks: a relation another task caches while the query runs is kept and returned; if
-  another task changes the instance's key meanwhile, `afetch()` loads again for the new key; a
+  another task changes the instance's key meanwhile, `afetch()` runs again for the new key (a
+  relation that task cached is returned without a query); a
   cancelled `afetch()` leaves every relation cache as it was.
 - Not supported: a related model whose base manager selects for update (`NotImplementedError`;
   Django needs a transaction there), and a subclass of Django's relation descriptors that overrides

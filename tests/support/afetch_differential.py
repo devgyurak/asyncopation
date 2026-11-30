@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 from django.db import connections
-from django.db.models import FETCH_ONE, FETCH_PEERS, Model  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import FETCH_ONE, FETCH_PEERS, FETCH_RAISE, Model  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.fetch_modes import FetchOne  # ty: ignore[import-not-found] - missing from django-types
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
@@ -500,4 +500,12 @@ def state_samples() -> dict[str, list[Any]]:
         "fetch-peers": [_book(1, _author(10, FETCH_PEERS))],
         "one-shared-peers-list": [_book(1, shared[0]), _book(2, shared[1])],
         "a-peers-list-each": [_book(1, alone[0]), _book(2, alone[1])],
+        "unprepared": [_book(1)],
+        "prepared": [_prepared(_book(1))],
+        "fetch-raise": [_book(1, _author(10, FETCH_RAISE))],
     }
+
+
+def _prepared(book: Any) -> Any:
+    book._prefetched_objects_cache = {}
+    return book

@@ -119,8 +119,9 @@ one core on `run_scopeless_core`: `fetch_many_core` (the single-level prefetch c
 peers whose relation is missing) when `AFETCH_PEERS` finds more than one live peer, else
 `fetch_one_core` (one `get_core`). The statements run on `current_executor` of the QuerySet's alias.
 After the load the cache is read as Django's `__get__` reads it after `fetch()`; when another task
-changed the instance's key during the await (the load then left it uncached, Decision 8), `__get__`
-runs again with the same mode. Every object it loads is `FETCH_RAISE_PEERS` (Decision 3). A related
+changed the instance's key during the await (the load then left it uncached, or that task cached a
+relation for the new key, which the pre-checks serve without a query; Decision 8), `__get__` runs
+again with the same mode. Every object it loads is `FETCH_RAISE_PEERS` (Decision 3). A related
 model whose base manager selects for update is refused on both paths (`NotImplementedError`):
 Django's `get()` reads the alias's features there, which no scopeless request answers (Django
 itself raises `TransactionManagementError` outside `atomic` and runs inside it). So is a subclass of

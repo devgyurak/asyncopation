@@ -13,8 +13,9 @@ QuerySet, the loop after it (the reverse cache of each loaded object) is the lev
 ``after_evaluation``, run first by :func:`assign_level`. They read the instances' key attnames, so
 instances where one is deferred are refused first (``afetch()`` will load them beforehand, ADR-0010
 Decision 2), and a deferred concrete field named as the lookup is refused with Django's own
-``ValueError`` without being loaded. GenericForeignKey and the many-valued relations (#17) are
-refused before any I/O. Other attributes named as the lookup are read with ``getattr`` as Django's
+``ValueError`` without being loaded. GenericForeignKey and the many-valued relations (#17), a
+descriptor subclass that overrides a method this port replaces and a ``_base_manager`` whose
+QuerySet selects for update (ADR-0010 Decision 2) are refused before any I/O. Other attributes named as the lookup are read with ``getattr`` as Django's
 ``get_prefetcher`` reads them: a related manager is built (no I/O), a property runs user code. The
 Django functions called as they are are pinned by their AST (tests/support/ported_drift.py
 ``REUSED``).
@@ -27,7 +28,8 @@ Django functions called as they are are pinned by their AST (tests/support/porte
 # (an `Evaluate` request); `prefetch_one_level` is split around it. A QuerySet with its own
 # `prefetch_related` lookups, a `single=False` prefetcher and a prefetcher other than a forward
 # foreign key / one-to-one or a reverse one-to-one raise NotImplementedError before any I/O, and so
-# do instances whose key attname is deferred; a deferred concrete field named as the lookup raises Django's ValueError without being
+# do a prefetcher whose class overrides a ported method (`refuse_overrides`), a QuerySet that
+# selects for update and instances whose key attname is deferred; a deferred concrete field named as the lookup raises Django's ValueError without being
 # loaded (Django loads it, then raises). Assignment skips an instance whose relation was cached, or
 # whose key changed, while the evaluation was awaited (ADR-0010 Decision 8): it is never
 # overwritten, and a re-keyed one is left uncached instead of getting `None` for a new key the batch

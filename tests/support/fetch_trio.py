@@ -1,6 +1,8 @@
 """The fetch cores three ways (ADR-0007 and ADR-0010 Validation): Django's own
 ``descriptor.fetch_one(instance)`` / ``fetch_many(instances)``, our ``fetch_one_core`` /
-``fetch_many_core`` on the sync runner, and the same cores on ``run_scopeless_core``. Each side
+``fetch_many_core`` on the sync runner, and the same cores on ``run_scopeless_core``: the relation
+fetchers and the deferred-field fetcher (``DeferredAttribute``, whose ``fetch_many`` gets every
+instance; the sync runner answers its ``BatchSize`` with Django's ``bulk_batch_size``). Each side
 loads its own parents with the sync ORM in ``FETCH_PEERS``, runs the load, and is compared by the
 parents' state (``afetch_differential.state_of``: snapshots with every cached relation, the modes
 and peers of the loaded objects, under Decision 3's ``FETCH_RAISE_PEERS`` name on Django's side),
@@ -17,8 +19,16 @@ from django.db.models import FETCH_PEERS  # ty: ignore[missing-module-member] - 
 
 from asyncopation._django import fetch
 from asyncopation.engine.runner import Core, run_scopeless_core
-from asyncopation.fetch import forward, reverse
-from harness.catalog.models import Author, AuthorProfile, Book, Place, Restaurant, Review
+from asyncopation.fetch import field, forward, reverse
+from harness.catalog.models import (
+    Author,
+    AuthorProfile,
+    Book,
+    BookEdition,
+    Place,
+    Restaurant,
+    Review,
+)
 from tests.support.afetch_differential import (
     ALIAS,
     Statements,
@@ -65,6 +75,26 @@ CASES: dict[str, FetchCase] = {
     ),
     "author-profile-many": FetchCase(lambda: Author.objects.order_by("pk")[:6], "profile", "many"),
     "place-restaurant-many": FetchCase(lambda: Place.objects.order_by("pk"), "restaurant", "many"),
+    # deferred fields (#15, PR 4)
+    "book-title-one": FetchCase(lambda: Book.objects.only("id").order_by("pk")[:4], "title", "one"),
+    "book-title-many": FetchCase(
+        lambda: Book.objects.only("id").order_by("pk")[:6], "title", "many"
+    ),
+    "book-author-id-one": FetchCase(
+        lambda: Book.objects.only("id").order_by("pk")[:4], "author_id", "one"
+    ),
+    "restaurant-name-one": FetchCase(
+        lambda: Restaurant.objects.only("serves_pizza").order_by("pk"), "name", "one"
+    ),
+    "restaurant-owner-id-many": FetchCase(
+        lambda: Restaurant.objects.only("serves_pizza").order_by("pk"), "owner_id", "many"
+    ),
+    "edition-released-many": FetchCase(
+        lambda: BookEdition.objects.only("isbn").order_by("pk")[:6], "released", "many"
+    ),
+    "edition-released-one": FetchCase(
+        lambda: BookEdition.objects.only("isbn").order_by("pk")[:6], "released", "one", index=2
+    ),
 }
 # Statements Django runs for each case: none for the MTI parent `fetch_one` builds from the child's
 # columns, one query otherwise, so a run where every side queried nothing cannot pass as equal.
@@ -76,7 +106,7 @@ CASE_RUNNERS = [
     for name in CASES
     for runner in ("sync", "async")
 ]
-_CORES = {fetch.Kind.FORWARD: forward, fetch.Kind.REVERSE: reverse}
+_CORES = {fetch.Kind.FORWARD: forward, fetch.Kind.REVERSE: reverse, fetch.Kind.FIELD: field}
 
 
 @dataclass(frozen=True)
@@ -106,6 +136,8 @@ def _core(case: FetchCase, instances: list[Any]) -> Core[Any]:
     cores = _CORES[fetcher.kind]
     if case.path == "one":
         return cores.fetch_one_core(fetcher, instances[case.index])
+    if fetcher.kind is fetch.Kind.FIELD:  # Django's `DeferredAttribute.fetch_many` gets them all
+        return field.fetch_many_core(fetcher, instances)
     return cores.fetch_many_core(fetcher, fetch.missing_instances(fetcher, instances))
 
 

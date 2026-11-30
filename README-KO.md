@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=10cb46bee566 -->
+<!-- i18n: source=README.md source-sha256=8b9e712e3e39 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -160,7 +160,7 @@ password=make_password(password))` 같은 서브클래스 메서드로 만들 �
 
 ## 관계 로드하기: `afetch()`
 
-`aq()` / `aobjects`가 로드하지 않은 관계를 읽으면 `FieldFetchBlocked`가 발생한다. 관계는
+`aq()` / `aobjects`가 로드하지 않은 관계나 지연된 필드를 읽으면 `FieldFetchBlocked`가 발생한다.
 `afetch()`로 로드하며(ADR-0010), 그 뒤에는 일반 속성 접근이 동작한다.
 
 ```python
@@ -178,6 +178,10 @@ author = await afetch(books[0], "author")  # `books`의 모든 책의 저자: �
 books[1].author  # 이미 로드됨: 쿼리도 오류도 없다
 profile = await afetch(author, "profile", mode=AFETCH_ONE)  # 이 저자만
 AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(...)`
+
+books = await Book.aobjects.only("id").alist()
+title = await afetch(books[0], "title")  # 모든 책의 제목: 쿼리 한 번
+author = await afetch(books[0], "author")  # 지연된 `author_id`를 먼저 로드한다: 쿼리 두 번
 ```
 
 - `await afetch(instance, name)`은 Django의 `FETCH_PEERS`(기본값, `AFETCH_PEERS`) 또는
@@ -192,21 +196,40 @@ AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(
   (Django 6.1.3은 그 읽기에서 None을 돌려주고 다음 읽기에서 예외를 발생시키며, 6.1.4는 두 번 모두
   예외를 발생시킨다), 혼자이면 `DoesNotExist`가 발생하고 아무것도 캐시되지 않는다.
 - 지원하는 이름: 정방향 외래 키와 일대일 관계(MTI 부모 링크 포함. `AFETCH_ONE`은 자식의 컬럼으로
-  쿼리 없이 부모를 만든다), 역방향 일대일 관계. 이미 로드된 관계(`select_related`, 앞선 `afetch()`,
+  쿼리 없이 부모를 만든다), 역방향 일대일 관계, 필드 이름이나 attname으로 지정한 지연된 필드
+  (`"title"`, `"author_id"`). 이미 로드된 관계나 필드(`select_related`, `only()`, 앞선 `afetch()`,
   대입)는 쿼리를 실행하지 않는다. 역방향 외래 키, 다대다, `GenericRelation`은 `TypeError`가
-  발생하므로 `aq(instance.<name>)`을 평가한다. 필드(`afetch(book, "title")`), `GenericForeignKey`,
-  키 컬럼이 지연된 관계는 아직 `NotImplementedError`가 발생한다(#15).
+  발생하므로 `aq(instance.<name>)`을 평가한다. `GenericForeignKey`는 아직 `NotImplementedError`가
+  발생한다(#15).
+- 지연된 필드는 Django의 `DeferredAttribute`가 로드하는 방식대로 로드된다. peer가 있으면 그 필드가
+  없는 모든 peer에 대해 `in_bulk()` 쿼리 한 번으로 로드한다(행이 사라진 peer는 지연된 채로 남고, 그
+  peer가 인스턴스 자신이면 `DoesNotExist`가 발생한다). 혼자이면 Django의 `refresh_from_db(fields=[...])`
+  쿼리로 로드하며, 행이 사라졌으면 `DoesNotExist`가 발생하고, Django처럼 다시 로드한 컬럼에 속한 캐시된
+  관계를 버린다(`author_id`를 다시 로드한 책에 캐시된 저자, MTI 자식의 부모 링크). MTI 부모의 pk는
+  쿼리 없이 자식의 링크에서 가져온다. 값은 클래스 속성을 통해 읽으므로 `FileField`는 `FieldFile`을
+  돌려준다. 저장되지 않은 인스턴스는 Django의 `AttributeError`가 발생한다.
+- 키 컬럼이 지연된 관계(`only("id")` 뒤 `afetch(book, "author")`)는 Django의 순서대로, 호출의 모드로
+  키를 먼저 로드한 뒤 관계를 로드한다: 쿼리 두 번. 모든 peer의 관계를 로드할 때 키가 여전히 없는
+  peer(행이 사라진 peer)는 자신의 키를 따로 로드하며, Django처럼 그 `DoesNotExist`가 호출을 끝낸다.
 - `afetch()`가 로드하는 모든 객체는 호출한 인스턴스의 모드와 상관없이 접근 시 예외를 발생시키며,
   한 쿼리가 로드한 객체끼리는 peer이므로 그 객체들에 대한 다음 `afetch()`도 한 번에 로드된다.
-- 다른 태스크와 함께: 쿼리가 실행되는 동안 다른 태스크가 캐시한 관계는 유지되고 반환된다. 그 사이
-  다른 태스크가 인스턴스의 키를 바꾸면 `afetch()`는 새 키로 다시 실행된다(그 태스크가 캐시한 관계는
-  쿼리 없이 반환된다). 취소된 `afetch()`는 모든
-  관계 캐시를 그대로 둔다.
+- 다른 태스크와 함께: 쿼리가 실행되는 동안 다른 태스크가 캐시한 관계나 쓴 필드 값은 유지되고
+  반환된다. 그 사이 다른 태스크가 인스턴스의 키(필드라면 pk)를 바꾸면 `afetch()`는 새 키로 다시
+  실행된다(그 태스크가 캐시한 관계는 쿼리 없이 반환된다). pk가 바뀐 peer는 지연된 채로 남는다.
+  취소된 `afetch()`는 모든 관계 캐시와 필드를 그대로 두며, 관계 쿼리 전에 로드한 키 컬럼은 로드된
+  채로 남는다.
 - 지원하지 않는 것: 기본 매니저가 select for update를 하는 관계 모델을 쿼리로 로드하는 경우
   (`NotImplementedError`. Django는 그 경우 트랜잭션이 필요하다. `AFETCH_ONE`이 자식의 컬럼으로 만드는 MTI
   부모는 쿼리를 실행하지 않으므로 거부되지 않는다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
   `get_prefetch_querysets`를 재정의한 Django 관계 디스크립터의 서브클래스(`NotImplementedError`).
   그 밖의 서브클래스는 기반 클래스처럼 처리되며, 그 서브클래스의 `__get__`은 호출되지 않는다.
+  필드의 경우: 기본 매니저가 select for update를 하거나 자체 `prefetch_related()` lookup을 가진 모델,
+  `fetch_one`, `fetch_many`, `_check_parent_chain`을 재정의한 `DeferredAttribute`의 서브클래스
+  (`FileDescriptor`처럼 `__get__`이나 `__set__`을 재정의한 서브클래스는 그대로 사용된다),
+  `width_field` / `height_field`가 있는 `ImageField`(그 `post_init` 핸들러가 지연된 크기 필드를
+  동기로 읽는다)는 `NotImplementedError`가 발생한다. 모델이 재정의한 `refresh_from_db()`는 호출되지
+  않는다. Django는 인스턴스 하나 경로에서 그것을 호출한다. 행을 인스턴스로 바꾸는 동안 실행되는 코드
+  (`__init__`, `post_init`, `from_db()`)가 다른 지연된 필드를 읽으면 `FieldFetchBlocked`가 발생한다.
 
 ## MySQL / MariaDB
 

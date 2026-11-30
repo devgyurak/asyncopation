@@ -1,6 +1,7 @@
 """The fetch cores of `afetch()` against Django's `fetch_one` / `fetch_many` (ADR-0007 and
 ADR-0010 Validation): forward foreign key, forward one-to-one (the MTI parent link, built from the
-child's columns or queried when a parent field is deferred) and reverse one-to-one, on the sync
+child's columns or queried when a parent field is deferred), reverse one-to-one and the deferred
+field (`refresh_from_db`'s subset and the batched `in_bulk`), on the sync
 runner and on `run_scopeless_core`: the same caches, modes and peers of the loaded objects (named
 `FETCH_RAISE_PEERS` on Django's side, Decision 3), errors (with the caches they leave) and
 statements."""

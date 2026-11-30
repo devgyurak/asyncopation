@@ -1,6 +1,7 @@
 """`afetch()` inside an `async_atomic` block (ADR-0010 Decision 8, ADR-0001): its statements run on
-the block's pinned connection, so they see the block's uncommitted writes, and an `afetch()` from a
-`gather` child of the block's task raises `ConcurrentQueryError`."""
+the block's pinned connection, so they see the block's uncommitted writes (a relation, and a
+deferred field on both paths), and an `afetch()` from a `gather` child of the block's task raises
+`ConcurrentQueryError`."""
 
 from __future__ import annotations
 
@@ -55,16 +56,53 @@ async def afetch_sees_the_block_s_own_write() -> InsideBlock:
     return InsideBlock(seen["bio"], block_error, await in_sync(lambda: _profiles_of(pk)))
 
 
-async def afetch_in_a_gather_child_of_the_block() -> BaseException | None:
-    """Inside a block, a ``gather`` child of the block's task calls ``afetch()``: what it raised."""
+async def afetch_in_a_gather_child_of_the_block(name: str = "author") -> BaseException | None:
+    """Inside a block, a ``gather`` child of the block's task calls ``afetch(book, name)`` (books
+    loaded with only their pk: a relation's key and a field are loaded the same way): what it
+    raised."""
     from asyncopation import afetch, async_atomic
 
     seen: dict[str, Any] = {"child_error": None}
 
     async def run() -> None:
         async with async_atomic():
-            books = await Book.aobjects.order_by("pk")[:3].alist()
-            seen["child_error"] = await raised_by(in_gather_child(afetch(books[0], "author")))
+            books = await Book.aobjects.only("id").order_by("pk")[:3].alist()
+            seen["child_error"] = await raised_by(in_gather_child(afetch(books[0], name)))
 
     await raised_by(run())
     return seen["child_error"]
+
+
+@dataclass(frozen=True)
+class FieldInsideBlock:
+    title_seen_inside: str | None  # the deferred title `afetch()` loaded inside the block
+    block_error: BaseException | None
+    title_after: str  # the committed title once the block rolled back
+
+
+def _first_book() -> tuple[int, str]:
+    return Book.objects.order_by("pk").values_list("pk", "title")[0]
+
+
+async def afetch_of_a_field_sees_the_block_s_own_update(mode: Any) -> FieldInsideBlock:
+    """Inside a block: a raw update of the first book's title, then ``afetch(book, "title")`` of
+    books loaded with only their pk (``mode``: the many-path's ``in_bulk`` or the one-path's
+    ``get()``); the block then fails, so the update is rolled back."""
+    from asyncopation import afetch, async_atomic
+
+    pk, title = await in_sync(_first_book)
+    table = Book._meta.db_table
+    seen: dict[str, Any] = {"title": None}
+
+    async def run() -> None:
+        async with async_atomic():
+            await current().execute(
+                f"UPDATE {table} SET title = %s WHERE id = %s", ("updated inside the block", pk)
+            )
+            books = await Book.aobjects.only("id").order_by("pk")[:3].alist()
+            seen["title"] = await afetch(books[0], "title", mode=mode)
+            raise ScenarioError("roll the update back")
+
+    block_error = await raised_by(run())
+    after = await in_sync(lambda: Book.objects.get(pk=pk).title)
+    return FieldInsideBlock(seen["title"], block_error, after if after != title else "unchanged")

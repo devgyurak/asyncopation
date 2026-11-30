@@ -350,18 +350,6 @@ ERRORS: dict[str, tuple[Callable[[], Any], str, str, str]] = {
     "method": (lambda: saved(Book(pk=1, author_id=10)), "save", "TypeError", "is neither"),
     "property": (lambda: saved(Book(pk=1, author_id=10)), "pk", "TypeError", "is neither"),
     "annotation": (_annotated_book, "num_tags", "TypeError", "is neither"),
-    "concrete-field": (
-        lambda: saved(Book(pk=1, author_id=10)),
-        "title",
-        "NotImplementedError",
-        "issue #15",
-    ),
-    "fk-attname": (
-        lambda: saved(Book(pk=1, author_id=10)),
-        "author_id",
-        "NotImplementedError",
-        "issue #15",
-    ),
     "generic-foreign-key": (
         lambda: saved(Comment(pk=1, content_type_id=1, object_id=10)),
         "target",

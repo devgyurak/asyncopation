@@ -39,6 +39,8 @@ N_PLACES = 6
 N_RESTAURANTS = 3
 # 6 reviews, 2 of them (`_DANGLING_REVIEWS`) of a Book that does not exist.
 N_REVIEWS = 6
+# A passport for every author but those with `i % 3 == 1` (1, 4, ..., 19: 7 of 20).
+N_PASSPORTS = 13
 
 EXPECTED_COUNTS = {
     "Publisher": N_PUBLISHERS,
@@ -53,6 +55,7 @@ EXPECTED_COUNTS = {
     "Place": N_PLACES,  # including the restaurants (multi-table inheritance: one parent row each)
     "Restaurant": N_RESTAURANTS,
     "Review": N_REVIEWS,
+    "Passport": N_PASSPORTS,
 }
 PG_EXPECTED_COUNTS = {"PgFieldZoo": 4}  # harness.pgcatalog, installed on PostgreSQL only
 
@@ -176,6 +179,7 @@ def seed() -> None:
         _seed_categories()
         _seed_places(authors)
         _seed_reviews(books)
+        _seed_passports(authors)
 
 
 def _seed_categories() -> None:
@@ -227,6 +231,18 @@ def _seed_reviews(books: list[Any]) -> None:
             rating=1 + i % 5,
         )
         for i in range(N_REVIEWS)
+    )
+
+
+def _seed_passports(authors: list[Author]) -> None:
+    """A passport (one-to-one by email) for each author but every third from the second, so
+    `author.passport` is missing for some. Deterministic (no `rnd`)."""
+    from harness.catalog.models import Passport
+
+    Passport.objects.bulk_create(
+        Passport(author=author, number=f"P{i:04d}")
+        for i, author in enumerate(authors)
+        if i % 3 != 1
     )
 
 
@@ -309,6 +325,7 @@ def reset() -> None:
         Comment,
         FieldZoo,
         Order,
+        Passport,
         Place,
         Publisher,
         Review,
@@ -317,6 +334,7 @@ def reset() -> None:
 
     with transaction.atomic():
         Review.objects.all().delete()  # no database constraint: nothing cascades to it
+        Passport.objects.all().delete()
         Category.objects.all().delete()
         Place.objects.all().delete()  # cascades to the restaurants
         Order.objects.all().delete()

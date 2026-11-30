@@ -279,8 +279,8 @@ names = [
     "get_related_populators",
     "MAX_GET_RESULTS",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/read.py"]
-reason = "`MAX_GET_RESULTS` bounds the `get()` query (`aget`); the iterable classes classify `QuerySet._iterable_class` by exact identity (an unknown or subclassed iterable is refused); `_get_from_db` binds the fetch mode to `Model.from_db` (deprecated-override shim; `_django/query.py` relies on its return shape, a `functools.partial` unless the override does not accept `fetch_mode`, pinned by `tests/unit/django_drift/test_from_db_binding_drift.py`; remove with `RemovedInDjango2028Warning`) and `get_related_populators` builds the `select_related` populators, both used by the ported materializer (ADR-0002)"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/read.py", "src/asyncopation/_django/deferred.py"]
+reason = "`MAX_GET_RESULTS` bounds the `get()` query (`aget`); the iterable classes classify `QuerySet._iterable_class` by exact identity (an unknown or subclassed iterable is refused), and `FlatValuesListIterable` selects the branch of the ported `in_bulk` the deferred-field `fetch_many` reaches (`_django.deferred.bulk_query`, ADR-0010 Decision 4); `_get_from_db` binds the fetch mode to `Model.from_db` (deprecated-override shim; `_django/query.py` relies on its return shape, a `functools.partial` unless the override does not accept `fetch_mode`, pinned by `tests/unit/django_drift/test_from_db_binding_drift.py`; remove with `RemovedInDjango2028Warning`) and `get_related_populators` builds the `select_related` populators, both used by the ported materializer (ADR-0002)"
 verified_against = "6.1.3"
 signatures = { _get_from_db = "(model_cls, fetch_mode)", get_related_populators = "(klass_info, select, db, fetch_mode)" }
 
@@ -382,8 +382,8 @@ names = [
     "get_initial_alias",
     "exists",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py"]
-reason = "Read by `get()` / `first()` logic (`_django.query`) and by the ported get_aggregation (`_django.aggregation`); the ported body is pinned by the `ported` entry, these are the attributes it touches directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
+reason = "Read by `get()` / `first()` logic (`_django.query`) and by the ported get_aggregation (`_django.aggregation`); the ported body is pinned by the `ported` entry, these are the attributes it touches directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does; the ported `in_bulk` (`_django.deferred`) reads `is_sliced` as Django does, and the deferred-field loads refuse a base manager whose QuerySet has `select_for_update` set (ADR-0010 Decision 2)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -456,8 +456,8 @@ names = [
     "_fields",
     "_known_related_objects",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/prefetch.py"]
-reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` reads `_prefetch_related_lookups` of the prefetch QuerySet a `_base_manager` hands out, to refuse its own lookups until #17"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
+reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` reads `_prefetch_related_lookups` of the prefetch QuerySet a `_base_manager` hands out, to refuse its own lookups until #17, and `_django/deferred.py` that of the deferred-field loads' base manager QuerySets (refused before any I/O, ADR-0010 Decision 2) and `_iterable_class` as the ported `in_bulk` does"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -511,11 +511,11 @@ verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.fields.mixins.FieldCacheMixin"
-names = ["is_cached", "get_cached_value", "set_cached_value", "cache_name"]
-used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py"]
-reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do"
+names = ["is_cached", "get_cached_value", "set_cached_value", "delete_cached_value", "cache_name"]
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
+reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do; the ported `refresh_from_db` write-back copies or deletes them as Django's does"
 verified_against = "6.1.3"
-signatures = { is_cached = "(self, instance)", set_cached_value = "(self, instance, value)" }
+signatures = { is_cached = "(self, instance)", set_cached_value = "(self, instance, value)", delete_cached_value = "(self, instance)" }
 
 [[attribute]]
 owner = "django.db.models.fetch_modes.FetchMode"
@@ -534,8 +534,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.sql.query.Query"
 names = ["selected", "extra_select", "values_select", "annotation_select"]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py"]
-reason = "Column names of `values()` / `values_list(named=True)` rows, as ValuesIterable and NamedValuesListIterable compute them; `selected` is also copied before compiling, because `Query.clone()` shares that dict and `as_sql()` of a combined query adds `__orderbycol<N>` entries to it"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/deferred.py"]
+reason = "Column names of `values()` / `values_list(named=True)` rows, as ValuesIterable and NamedValuesListIterable compute them; `selected` is also copied before compiling, because `Query.clone()` shares that dict and `as_sql()` of a combined query adds `__orderbycol<N>` entries to it; the ported `in_bulk` (`_django.deferred.bulk_query`) reads all four as Django does to transform the flat `values_list()` back into `values_list('pk', attname)`"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -719,7 +719,7 @@ verified_against = "6.1.3"
 module = "django.db.models.query_utils"
 names = ["DeferredAttribute"]
 used_by = ["src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py"]
-reason = "`attribute_name` names the attname (`author_id`, not Django's `field.name`) in the `afetch()` note of a blocked deferred-field load (ADR-0010 Decision 1); `prepare_level` recognises a concrete field named as a prefetch lookup and raises Django's ValueError without reading (and possibly loading) its value; `_django.fetch.resolve` recognises a field or attname given to `afetch()` (its subclasses `ForeignKeyDeferredAttribute` and `FileDescriptor` too; deferred fields are not loaded yet, #15)"
+reason = "`attribute_name` names the attname (`author_id`, not Django's `field.name`) in the `afetch()` note of a blocked deferred-field load (ADR-0010 Decision 1); `prepare_level` recognises a concrete field named as a prefetch lookup and raises Django's ValueError without reading (and possibly loading) its value; `_django.fetch.resolve` recognises a field or attname given to `afetch()` (its subclasses `ForeignKeyDeferredAttribute` and `FileDescriptor` too) and loads it (ADR-0010 Decision 4), unless the subclass overrides `fetch_one`, `fetch_many` or `_check_parent_chain`, which the port replaces (`refuse_overrides` compares them with this class's); `__get__` and `__set__` overrides are honoured (`getattr` / `setattr`). The ported methods are the `ported` entry below"
 verified_against = "6.1.3"
 
 # Single-level prefetch core (#15, PR 2; ADR-0010 Decisions 5, 6 and 8).
@@ -734,8 +734,8 @@ verified_against = "6.1.3"
 [[internal]]
 module = "django.db.models.constants"
 names = ["LOOKUP_SEP"]
-used_by = ["src/asyncopation/_django/prefetch.py"]
-reason = "Splits a prefetch lookup into its levels, as `prefetch_related_objects` does (a nested lookup is #17's)"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
+reason = "Splits a prefetch lookup into its levels, as `prefetch_related_objects` does (a nested lookup is #17's); the ported `refresh_from_db` subset refuses a field name containing it, as Django does"
 verified_against = "6.1.3"
 
 [[internal]]
@@ -778,6 +778,51 @@ used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/api.py"]
 reason = "Ported: the dispatch of `AFETCH_PEERS` (ADR-0010 Decision 2): the live peers of `instance._state.peers` (`_django.fetch.live_peers`), the many-path when more than one is alive, else the one-path (`fetch.api._load`), whatever the instance's own mode. AST pinned"
 verified_against = "6.1.3"
 ported = true
+
+# Deferred fields and the nested attname loads of `afetch()` (#15, PR 4; ADR-0010 Decisions 2, 4, 8).
+[[internal]]
+module = "django.db.models.query_utils"
+names = [
+    "DeferredAttribute.__get__",
+    "DeferredAttribute._check_parent_chain",
+    "DeferredAttribute.fetch_one",
+    "DeferredAttribute.fetch_many",
+]
+used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/fetch/field.py"]
+reason = "Ported for `afetch()` of a deferred field, split at their I/O: `__get__` around `fetch_mode.fetch()` (`_django.deferred.field_before_fetch` / `field_after_fetch`, which read the value back through the class attribute so `FileDescriptor` wraps it), `_check_parent_chain` returning `LoadAttname` for a deferred link attname (Decision 2's nested load), `fetch_one` as the `fetch.field` core over the `refresh_from_db` subset, `fetch_many` around the `in_bulk` evaluation (the pks recorded when the id list is built; Decision 8's re-checks at assignment). AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.base"
+names = ["Model.refresh_from_db"]
+used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/fetch/field.py"]
+reason = "Ported: only the `fields=[attname]` call of `DeferredAttribute.fetch_one`, split around `db_instance_qs.get()` (`engine.cores.get_core`, one `Evaluate`): the prefetched-objects early return, the `only()` QuerySet of `_base_manager.db_manager(None, hints=...)`, and the write-back loop (pk and the attname through `setattr`, relation caches copied or cleared, `_state.db`), skipped as one unit when the attname appeared or the pk changed during the await (ADR-0010 Decision 8). A user override of `refresh_from_db` is not called (Decision 4, a recorded divergence). AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.query"
+names = ["QuerySet.in_bulk"]
+used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/fetch/field.py"]
+reason = "Ported: the `FlatValuesListIterable` branch with an id list and `field_name=\"pk\"` that `DeferredAttribute.fetch_many` reaches: `values_list(\"pk\", attname)`, the batch size as a `BatchSize` request (`bulk_batch_size([opts.pk], id_list)` of the compile-only wrapper), one `Evaluate` per `pk__in` batch, the `{pk: value}` dictionary. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.fields.related"
+names = ["ForeignObject.get_instance_value_for_fields"]
+used_by = ["src/asyncopation/_django/fetch.py"]
+reason = "Ported: only its choice of the attname it reads for each field (`instance.pk`'s for a primary key without a usable parent link, else the field's), as `_django.fetch.deferred_read`: the first one not loaded is the nested load Django's read would run (ADR-0010 Decision 2), and `Fetcher.key` returns `DEFERRED` instead of reading it. Django's own function stays called through `get_local_related_value` / `get_foreign_related_value` once nothing is deferred. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[attribute]]
+owner = "django.db.models.fields.files.ImageField"
+names = ["width_field", "height_field"]
+used_by = ["src/asyncopation/_django/fetch.py"]
+reason = "`_django.fetch.refuse_image_field` refuses `afetch()` of an `ImageField` with dimension fields on both paths (ADR-0010 Decision 2): `contribute_to_class` connects `update_dimension_fields` to `post_init` only then, and that handler reads the deferred dimension fields of `refresh_from_db`'s instance (nested sync loads, or the image file). `ImageField.contribute_to_class` is AST pinned in `REUSED`"
+verified_against = "6.1.3"
 
 [[internal]]
 module = "django.contrib.contenttypes.fields"
@@ -842,7 +887,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.fields.related.ForeignObject"
 names = ["local_related_fields", "foreign_related_fields", "get_local_related_value", "get_foreign_related_value"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py"]
-reason = "The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.read_attnames`: the local ones of a forward relation, the parent's target ones of a reverse one-to-one), refused when deferred before that read; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`, with `get_instance_value_for_fields`, which they call)"
+reason = "The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `read_attnames`: the single-level prefetch core refuses instances where one is deferred, a backstop `afetch()` never reaches) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
 signatures = { get_local_related_value = "(self, instance)", get_foreign_related_value = "(self, instance)" }
 verified_against = "6.1.3"
 
@@ -870,24 +915,24 @@ signatures = { get_forward_related_filter = "(self, obj)", get_reverse_related_f
 
 [[attribute]]
 owner = "django.db.models.base.Model"
-names = ["_is_pk_set"]
-used_by = ["src/asyncopation/_django/fetch.py"]
-reason = "The unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch); AST pinned in `REUSED`"
+names = ["_is_pk_set", "get_deferred_fields", "_base_manager"]
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py"]
+reason = "The unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, as Django's do"
 verified_against = "6.1.3"
-signatures = { _is_pk_set = "(self, meta=None)" }
+signatures = { _is_pk_set = "(self, meta=None)", get_deferred_fields = "(self)" }
 
 [[attribute]]
 owner = "django.db.models.base.ModelState"
 names = ["db", "adding"]
-used_by = ["src/asyncopation/_django/fetch.py"]
-reason = "Copied from the child onto the MTI parent the ported `ForwardOneToOneDescriptor.get_object` builds from the child's columns"
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py"]
+reason = "Copied from the child onto the MTI parent the ported `ForwardOneToOneDescriptor.get_object` builds from the child's columns; `db` is the alias of the deferred-field `fetch_many` (the first live peer's) and is copied from `refresh_from_db`'s instance by the ported write-back"
 verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.options.Options"
-names = ["get_ancestor_link", "concrete_fields"]
-used_by = ["src/asyncopation/_django/fetch.py"]
-reason = "The parent link the ported `_traverse_ancestors` walks (a value cached on an MTI ancestor is returned without a query; AST pinned in `REUSED`), and the parent's concrete fields the ported `ForwardOneToOneDescriptor.get_object` copies from the child's columns"
+names = ["get_ancestor_link", "concrete_fields", "fields", "related_objects", "private_fields", "pk_fields"]
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py"]
+reason = "The parent link the ported `_traverse_ancestors` walks (a value cached on an MTI ancestor is returned without a query; AST pinned in `REUSED`) and the ported `_check_parent_chain` reads, and the parent's concrete fields the ported `ForwardOneToOneDescriptor.get_object` copies from the child's columns; `fields`, `related_objects` and `private_fields` are what the ported `refresh_from_db` write-back walks; `pk_fields` are the attnames `instance.pk` reads (`_django.fetch.deferred_read`)"
 verified_against = "6.1.3"
 signatures = { get_ancestor_link = "(self, ancestor)" }
 

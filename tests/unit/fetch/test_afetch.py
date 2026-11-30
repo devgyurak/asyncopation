@@ -28,7 +28,6 @@ from tests.support.afetch_unit import (
     cached,
     cached_pks,
     cancelled_run,
-    deferring,
     drafts,
     error_case,
     essays,
@@ -368,31 +367,6 @@ async def test_an_unknown_name_is_reported_before_a_bad_mode(compile_env):
     outcome = await run(compile_env, books(10)[0], "nothing", mode="bad")
     # then: the name is resolved first
     assert outcome.error_type == "AttributeError"
-    assert outcome.statements == []
-
-
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
-async def test_a_deferred_key_of_the_instance_is_refused_before_any_statement(compile_env, mode):
-    # given
-    peers = deferring(books(10, 11), "author_id", 0)
-    # when
-    outcome = await run(compile_env, peers[0], "author", mode=mode)
-    # then
-    assert outcome.error_type == "NotImplementedError"
-    assert "issue #15" in outcome.message
-    assert outcome.statements == []
-
-
-async def test_a_deferred_key_of_a_missing_peer_is_refused_before_the_prefetch_prepares_any(
-    compile_env,
-):
-    # given
-    peers = deferring(books(10, 11, 12), "author_id", 2)
-    # when
-    outcome = await run(compile_env, peers[0], "author")
-    # then
-    assert outcome.error_type == "NotImplementedError"
-    assert prepared(peers) == (False, False, False)
     assert outcome.statements == []
 
 

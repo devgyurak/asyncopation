@@ -1,5 +1,6 @@
 """`await afetch(obj, name)` against Django's `getattr(obj, name)` (ADR-0010 Decision 2 and
-Validation): the same parents are loaded on both sides, one relation is read, and the two sides are
+Validation): the same parents are loaded on both sides, one relation or deferred field is read (a
+relation whose key is deferred loads the key first, Decision 2's nested load), and the two sides are
 compared by the outcome (the value's snapshot with its type, or the exception's type and message),
 the state of every parent and peer afterwards (snapshots with every cached relation, the
 `_prefetched_objects_cache` Django's prefetch sets, the mode and peers of every cached related
@@ -30,14 +31,16 @@ from harness.catalog.models import (
     Author,
     AuthorProfile,
     Book,
+    BookEdition,
     Category,
+    FieldZoo,
     Place,
     Restaurant,
     Review,
 )
 from harness.seed import MISSING_BOOK_ID
 from tests.support.seeded import in_sync
-from tests.support.snapshot import snapshot
+from tests.support.snapshot import snapshot, snapshot_value
 
 ALIAS = "default"
 type Statements = list[tuple[str, tuple[Any, ...]]]
@@ -77,6 +80,9 @@ class Case:
     level: str | None = None  # read the target and the state on this select_related level
     # run on the objects of both sides before the read (an assignment: no I/O)
     prepare: Callable[[list[Any]], None] | None = None
+    # read on the target before the compared read, in `FETCH_ONE` / `AFETCH_ONE` (its statements are
+    # not compared): a field loaded on the target only
+    preload: str | None = None
 
 
 def _dangling_reviews() -> Any:
@@ -93,6 +99,49 @@ def _assign_author(books: list[Any], index: int) -> None:
 
 def _lone_dangling_review() -> Any:
     return Review.objects.filter(book_id=MISSING_BOOK_ID).order_by("pk")[:1]
+
+
+def _cache_author(books: list[Any], index: int) -> None:
+    """Cache an author on ``books[index]`` without its ``author_id`` (``set_cached_value``: no I/O,
+    the attname stays deferred), so loading ``author_id`` must clear it as Django does."""
+    cached = Author(pk=10**9, name="cached", email="c@example.com")
+    cached._state.fetch_mode = FETCH_RAISE_PEERS  # ty: ignore[missing-attribute] - not renamed on Django's side
+    Book.author.field.set_cached_value(books[index], cached)  # ty: ignore[missing-attribute]
+
+
+def _vanish(objects: list[Any], index: int) -> None:
+    """Point ``objects[index]`` at a primary key with no row (as if the row was deleted after the
+    evaluation): assignment only."""
+    objects[index].pk = MISSING_BOOK_ID
+
+
+def _unsave(objects: list[Any], index: int) -> None:
+    objects[index].pk = None
+
+
+def _deferred_books() -> Any:
+    return Book.objects.only("id", "title").order_by("pk")[:6]
+
+
+def _untitled_books() -> Any:
+    return Book.objects.only("id").order_by("pk")[:6]
+
+
+def _pizza_restaurants() -> Any:
+    return Restaurant.objects.only("serves_pizza").order_by("pk")
+
+
+def _named_authors() -> Any:
+    return Author.objects.only("name").order_by("pk")[:6]
+
+
+def _bare_zoo() -> Any:
+    return FieldZoo.objects.only("char").order_by("pk")
+
+
+# The FieldZoo columns whose values differ in type per driver, read as deferred fields (the many-path
+# reads them as `values_list()` rows, the one-path as a model instance).
+ZOO_FIELDS = ("decimal", "json", "binary", "uuid", "datetime", "duration", "time", "floating")
 
 
 CASES: dict[str, Case] = {
@@ -169,11 +218,54 @@ CASES: dict[str, Case] = {
     "sync-fetch-one-book-author": Case(
         lambda: Book.objects.order_by("pk")[:6], "author", parents="sync-one"
     ),
+    # deferred fields (Decision 4)
+    "book-title": Case(_untitled_books, "title"),
+    "book-loaded-title": Case(lambda: Book.objects.order_by("pk")[:3], "title"),
+    "book-author-id": Case(_deferred_books, "author_id"),
+    "book-author-id-cached-author": Case(
+        _deferred_books, "author_id", prepare=lambda books: _cache_author(books, 0)
+    ),
+    "unsaved-book-title": Case(_untitled_books, "title", prepare=lambda books: _unsave(books, 0)),
+    "vanished-book-title": Case(_untitled_books, "title", prepare=lambda books: _vanish(books, 0)),
+    "vanished-peer-book-title": Case(
+        _untitled_books, "title", prepare=lambda books: _vanish(books, 1)
+    ),
+    # MTI: `id` comes from the parent link without a query; `owner_id` from the parent's table
+    "restaurant-parent-chain-id": Case(_pizza_restaurants, "id"),
+    "restaurant-inherited-owner-id": Case(_pizza_restaurants, "owner_id"),
+    "edition-released": Case(
+        lambda: BookEdition.objects.only("isbn").order_by("pk")[:6], "released"
+    ),
+    **{
+        f"zoo-{name}": Case(_bare_zoo, name, index=1)  # the row of extreme values
+        for name in ZOO_FIELDS
+    },
+    # nested attname loads (Decision 2): the key a relation reads is loaded first
+    "book-deferred-author-id-author": Case(_deferred_books, "author"),
+    "book-deferred-author-id-vanished-author": Case(
+        _deferred_books, "author", prepare=lambda books: _vanish(books, 0)
+    ),
+    "book-deferred-author-id-vanished-peer-author": Case(
+        _deferred_books, "author", prepare=lambda books: _vanish(books, 1)
+    ),
+    "book-partly-deferred-author-id-author": Case(_deferred_books, "author", preload="author_id"),
+    "author-deferred-email-passport": Case(_named_authors, "passport"),
+    "author-deferred-email-missing-passport": Case(_named_authors, "passport", index=1),
+    "author-deferred-email-later-passport": Case(_named_authors, "passport", index=2),
+    "review-deferred-book-id-dangling-book": Case(
+        lambda: Review.objects.only("rating").order_by("pk"), "book", index=1
+    ),
+    "restaurant-deferred-owner-id-owner": Case(_pizza_restaurants, "owner"),
+    # the loaded key is null: no relation query after the key's
+    "restaurant-deferred-owner-id-null-owner": Case(_pizza_restaurants, "owner", index=1),
 }
 
 _NO_QUERY_IN_BOTH_MODES = (
     "author-null-publisher",
     "book-author-cached",
+    "book-loaded-title",
+    "restaurant-parent-chain-id",
+    "unsaved-book-title",
     "category-root-parent",
     "restaurant-owner-on-cached-parent",
     "unpickled-restaurant-place-ptr",
@@ -189,10 +281,33 @@ _NO_QUERY = frozenset(
     {(name, mode) for name in _NO_QUERY_IN_BOTH_MODES for mode in MODES}
     | {("restaurant-place-ptr", "one")}
 )
-# Statements Django runs for each (case, mode): none for the pairs above, one query for the
-# relation otherwise, so a run where both sides queried nothing cannot pass as equal.
+# Two statements: the nested load of the key, then the relation (or, for a vanished peer under
+# `FETCH_PEERS`, the second load of its key, whose `DoesNotExist` ends the read).
+_TWO_STATEMENTS = frozenset(
+    {
+        (name, mode)
+        for name in (
+            "book-deferred-author-id-author",
+            "author-deferred-email-passport",
+            "author-deferred-email-missing-passport",
+            "author-deferred-email-later-passport",
+            "review-deferred-book-id-dangling-book",
+            "restaurant-deferred-owner-id-owner",
+        )
+        for mode in MODES
+    }
+    | {
+        ("book-deferred-author-id-vanished-peer-author", "peers"),
+        ("book-deferred-author-id-vanished-peer-author", "one"),
+        ("book-partly-deferred-author-id-author", "peers"),
+    }
+)
+# Statements Django runs for each (case, mode): none for the pairs above, two for the nested loads,
+# one query otherwise, so a run where both sides queried nothing cannot pass as equal.
 EXPECTED_STATEMENTS = {
-    (name, mode): 0 if (name, mode) in _NO_QUERY else 1 for name in CASES for mode in MODES
+    (name, mode): 0 if (name, mode) in _NO_QUERY else 2 if (name, mode) in _TWO_STATEMENTS else 1
+    for name in CASES
+    for mode in MODES
 }
 
 
@@ -257,7 +372,9 @@ def state_of(objects: list[Any], *, django: bool) -> tuple[Any, ...]:
 def outcome_of(value: Any) -> tuple[Any, ...]:
     if value is None:
         return ("value", None)
-    return ("value", type(value).__qualname__, snapshot(value))
+    if isinstance(value, Model):
+        return ("value", type(value).__qualname__, snapshot(value))
+    return ("value", snapshot_value(value))  # a field value, with its type
 
 
 def error_of(exc: BaseException) -> tuple[str, str, str]:
@@ -338,11 +455,23 @@ def _django_parents(case: Case, mode: Any) -> list[Any]:
     return parents
 
 
+def _django_preload(case: Case, objects: list[Any]) -> None:
+    """The preload read in ``FETCH_ONE``: the target only."""
+    if case.preload is None:
+        return
+    target = objects[case.index]
+    mode = target._state.fetch_mode
+    target._state.fetch_mode = FETCH_ONE
+    getattr(target, case.preload)
+    target._state.fetch_mode = mode
+
+
 def _django_side(case: Case, mode: Any) -> Side:
     parents = _django_parents(case, mode)
     objects = _level(case, parents)
     if case.prepare is not None:
         case.prepare(objects)
+    _django_preload(case, objects)
     with sync_statements() as log:
         try:
             outcome = outcome_of(getattr(objects[case.index], case.name))
@@ -371,12 +500,14 @@ async def _our_parents(case: Case) -> list[Any]:
 
 
 async def _afetch_side(case: Case, mode: Any) -> Side:
-    from asyncopation import afetch
+    from asyncopation import AFETCH_ONE, afetch
 
     parents = await _our_parents(case)
     objects = _level(case, parents)
     if case.prepare is not None:
         case.prepare(objects)
+    if case.preload is not None:
+        await afetch(objects[case.index], case.preload, mode=AFETCH_ONE)
     with async_statements() as log:
         try:
             outcome = outcome_of(await afetch(objects[case.index], case.name, mode=mode))

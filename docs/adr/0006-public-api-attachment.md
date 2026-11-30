@@ -51,6 +51,9 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    related manager after prefetch) is honoured: evaluation returns it with no I/O. *Amended
    2026-11-25 (#6, PR #65): such a QuerySet is wrapped as it is, not cloned, because cloning drops
    the cache; a result list is always a copy, so changing it never changes the cache.*
+   *Clarified 2026-12-01 by ADR-0013 (#22, PR #90): the wrapper of a Manager itself has no
+   `adelete()`: calling it raises `AttributeError`, as Django's managers have no `delete()`
+   (`.all()` or a filter first); its `delete` still raises `SyncEvaluationError` (Decision 2).*
 2. **Proxying.** Attribute access is proxied and any call returning a `QuerySet` is re-wrapped, so
    user-defined chaining methods work. Evaluation methods are Asyncopation's own; any `a*` name not
    yet implemented raises `NotImplementedError` and **never** falls through to Django's

@@ -10,10 +10,41 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.apps.registry import Apps
 from django.core.exceptions import FieldFetchBlocked  # ty: ignore[missing-module-member] - missing from django-types
+from django.db import models
 
 from asyncopation._django import query as dq
 from harness.catalog.models import Author, AuthorProfile, Book, Comment, Restaurant
+
+# A reverse one-to-one whose accessor (`passport`) differs from its related query name, which
+# Django's message uses; private registry, no table.
+_registry = Apps()
+
+
+def _meta() -> type:
+    return type("Meta", (), {"app_label": "fetch_modes_unit", "apps": _registry})
+
+
+class Traveller(models.Model):
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"traveller {self.pk}"
+
+
+class Passport(models.Model):
+    traveller = models.OneToOneField(
+        Traveller,
+        on_delete=models.CASCADE,
+        related_name="passport",
+        related_query_name="travel_document",
+    )
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"passport {self.pk}"
 
 
 def _saved(instance: Any, mode: Any) -> Any:
@@ -44,6 +75,10 @@ def _profile(mode: Any) -> AuthorProfile:
     return _saved(AuthorProfile(pk=7, author_id=2), mode)
 
 
+def _traveller(mode: Any) -> Traveller:
+    return _saved(Traveller(pk=8), mode)
+
+
 def _author(mode: Any) -> Author:
     return _saved(Author(pk=2, name="a"), mode)
 
@@ -65,6 +100,7 @@ FETCHERS = [
     pytest.param(_profile, "author", id="forward-one-to-one"),
     pytest.param(_restaurant_with_deferred_parent_field, "place_ptr", id="mti-parent-link"),
     pytest.param(_author, "profile", id="reverse-one-to-one"),
+    pytest.param(_traveller, "passport", id="reverse-one-to-one-with-a-related-query-name"),
     pytest.param(_comment, "target", id="generic-foreign-key"),
     pytest.param(_book_with_deferred_title, "title", id="deferred-field"),
     pytest.param(_book_with_deferred_author_id, "author_id", id="deferred-fk-attname"),

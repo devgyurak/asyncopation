@@ -61,29 +61,29 @@ def test_django_fetch_mode_classes_keep_their_bases_and_members():
 
 
 @pytest.mark.parametrize(
-    "source",
+    ("source", "expected"),
     [
-        "x = mode is FETCH_RAISE",
-        "x = qs._fetch_mode == models.FETCH_PEERS",
-        "x = mode in (FETCH_ONE, FETCH_PEERS)",
-        "x = DEFAULT_FETCH_MODE is not mode",
-        "x = isinstance(mode, FetchRaise)",
-        "x = isinstance(mode, (fetch_modes.FetchPeers, int))",
-        "x = type(mode) is FetchOne",
-        "x = type(mode).__name__ == 'FetchRaise'",
-        "x = mode.__reduce__() == 'FETCH_RAISE'",
-        "x = {FETCH_ONE: 1}[mode]",
-        "from django.db.models import FETCH_RAISE as R\nx = mode is R",
-        "import django.db.models.fetch_modes.FetchPeers as P\nx = isinstance(mode, P)",
-        "match mode:\n    case FetchRaise():\n        pass",
-        "match mode:\n    case fetch_modes.FETCH_RAISE:\n        pass",
+        ("x = mode is FETCH_RAISE", [1]),
+        ("x = qs._fetch_mode == models.FETCH_PEERS", [1]),
+        ("x = mode in (FETCH_ONE, FETCH_PEERS)", [1]),
+        ("x = DEFAULT_FETCH_MODE is not mode", [1]),
+        ("x = isinstance(mode, FetchRaise)", [1]),
+        ("x = isinstance(mode, (fetch_modes.FetchPeers, int))", [1]),
+        ("x = type(mode) is FetchOne", [1]),
+        ("x = type(mode).__name__ == 'FetchRaise'", [1]),
+        ("x = mode.__reduce__() == 'FETCH_RAISE'", [1]),
+        ("x = {FETCH_ONE: 1}[mode]", [1]),
+        ("from django.db.models import FETCH_RAISE as R\nx = mode is R", [2]),
+        ("import django.db.models.fetch_modes.FetchPeers as P\nx = isinstance(mode, P)", [2]),
+        ("match mode:\n    case FetchRaise():\n        pass", [2]),
+        ("match mode:\n    case fetch_modes.FETCH_RAISE:\n        pass", [2]),
     ],
 )
-def test_comparison_lines_finds_a_comparison_that_singles_out_a_mode(source):
+def test_comparison_lines_finds_a_comparison_that_singles_out_a_mode(source, expected):
     # when
     lines = comparison_lines(ast.parse(source))
     # then
-    assert len(lines) == 1
+    assert lines == expected
 
 
 @pytest.mark.parametrize(

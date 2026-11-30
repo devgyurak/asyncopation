@@ -80,7 +80,9 @@ def _with_a_dead_ref() -> list[Any]:
     return _sharing(books, [weakref.ref(book) for book in books] + [_dead_ref()])
 
 
-# (objects of one level, the PeersLevel `peers_level` reports for them)
+# (objects of one level, the PeersLevel `peers_level` reports for them). A dead weakref and a live
+# one to an object outside the level are reported alike: the list then does not hold exactly the
+# level's objects.
 LEVEL_SHAPES = [
     pytest.param(_shared, PeersLevel(1, 3, True), id="one-shared-list"),
     pytest.param(_two_lists, PeersLevel(2, 1, True), id="two-lists"),

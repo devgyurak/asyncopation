@@ -10,7 +10,9 @@ pins also run in the ``django-main`` canary.
 
 Known gaps of the detector (a check written this way would go unnoticed): a mode reached through a
 variable that is neither a mode name nor an import alias of one (``m = FETCH_RAISE`` then
-``x is m``), and ``getattr(models, "FETCH_" + name)``.
+``x is m``), ``getattr(models, "FETCH_" + name)`` and a mapping built by a call
+(``dict([(FETCH_ONE, 1)])[mode]``). It errs the other way too: a mode name anywhere inside a
+comparison is flagged (``qs.fetch_mode(FETCH_ONE) == other``), which fails loudly.
 """
 
 from __future__ import annotations

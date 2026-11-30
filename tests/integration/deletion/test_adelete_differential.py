@@ -9,7 +9,7 @@ import pytest
 from hypothesis import given, settings
 
 from harness.catalog.models import DB_HUB_FALLBACK
-from tests.support.backends import POSTGRESQL_ONLY, XFAIL_UNTIL_ASYNCMY
+from tests.support.backends import POSTGRESQL_ONLY
 from tests.support.deletion.live import (
     CASE_NAMES,
     CASE_PARAMS,
@@ -30,8 +30,6 @@ from tests.support.deletion.live import (
     signalled_senders,
 )
 from tests.support.strategies import DeletionSpec, deletion_specs
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 # --------------------------------------------------------------------------- results and rows

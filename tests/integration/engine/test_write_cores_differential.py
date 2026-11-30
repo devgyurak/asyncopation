@@ -9,7 +9,6 @@ DELETE takes the derived-table path (`delete_can_self_reference_subquery = False
 
 import pytest
 
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.engine.live_writes import (
     DELETE_BATCHES,
     RAW_DELETES,
@@ -18,8 +17,6 @@ from tests.support.engine.live_writes import (
     compare,
     rolled_back,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 RAW_DELETE_NAMES = sorted(RAW_DELETES)
 UPDATE_NAMES = sorted(UPDATES)

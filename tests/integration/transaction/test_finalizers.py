@@ -10,7 +10,6 @@ from django.db.transaction import TransactionManagementError
 from asyncopation import ConcurrentQueryError
 from asyncopation.connection.executor import _SUSPENDED_HOLDER_MESSAGE
 from asyncopation.transaction.core import MISORDERED_EXIT_MESSAGE
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.hooks.aborts import notes_of
 from tests.support.transaction.live_finalizers import (
     SHARED_CASES,
@@ -38,13 +37,20 @@ from tests.support.transaction.live_finalizers import (
     statements_between_yields,
     write_beside_a_suspended_holder,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
+from tests.support.transaction.live_sql import OverlappingBlocks, overlapping_blocks
 
 HOW = pytest.mark.parametrize("how", ["aclose", "athrow"])
 # How a generator enters S: "exit_stack" / "helper" (AsyncExitStack.enter_async_context or a
 # helper coroutine running S.__aenter__()) leave no exit frame matching its record.
 GENERATOR_ENTRY = pytest.mark.parametrize("generator_entry", ["direct", "exit_stack", "helper"])
+
+
+# --------------------------------------------------------------------------- the fixture
+async def test_the_single_pool_fixture_hands_the_next_borrower_the_same_connection(single_pool):
+    # when: a second block starts while the first holds its connection
+    outcome = await overlapping_blocks()
+    # then: it waits for that connection instead of opening another
+    assert outcome == OverlappingBlocks(second_waited=True, same_connection=True)
 
 
 # --------------------------------------------------------------------------- finalized elsewhere

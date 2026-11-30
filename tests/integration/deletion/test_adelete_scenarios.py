@@ -5,9 +5,9 @@ QuerySet's result cache is reset."""
 
 import pytest
 
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.deletion.live import (
     REFUSED,
+    deleted_on_another_alias,
     deleted_then_rolled_back,
     protected_error_caught_in_a_block,
     refused,
@@ -17,8 +17,6 @@ from tests.support.deletion.live import (
     write_failure_caught_in_a_block,
 )
 from tests.support.deletion.scripted import missing_words
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 @pytest.mark.parametrize("name", sorted(REFUSED))
@@ -99,3 +97,12 @@ async def test_a_set_default_default_that_queries_the_database_raises_synchronou
     # then: raised in the collect phase, nothing written
     assert type(outcome.error).__name__ == "SynchronousOnlyOperation"
     assert (outcome.writes, outcome.rows_unchanged) == ([], True)
+
+
+async def test_adelete_on_another_alias_runs_and_signals_there(two_alias_delete_env):
+    # when: the QuerySet routes to `other` (`.using()`), a copy of `default`
+    outcome = await deleted_on_another_alias()
+    # then: the result is Django's, every receiver got `using="other"` and every statement ran there
+    assert outcome.result == outcome.django_result
+    assert outcome.usings == {"other"}
+    assert outcome.statement_aliases == {"other"}

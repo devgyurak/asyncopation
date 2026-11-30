@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -20,7 +20,7 @@ await books[0].afetch("author")  # loads authors for all peers in one query
 
 Translations: [Korean](README-KO.md)
 
-## Setup (PostgreSQL)
+## Setup
 
 Add the app, so that `AppConfig.ready()` configures the async drivers from `DATABASES`, and wrap
 the ASGI application so that the pools are opened at startup and closed at shutdown
@@ -41,7 +41,7 @@ application = LifespanApp(get_asgi_application())
 Scripts and tests call `await asyncopation.setup()` and `await asyncopation.close(timeout=10)`
 themselves. Using a database before `setup()` (the query path, e.g. `alist()`) opens its pool once, lazily, with a logged
 warning that recommends the lifespan wrapper. `setup()` opens every database whose engine is
-supported and skips the others. MySQL/MariaDB are not supported yet.
+supported (`django.db.backends.postgresql` and `django.db.backends.mysql`, which covers MySQL and MariaDB) and skips the others.
 
 To combine the pools with other startup/shutdown work, call `setup()` / `close()` from your own
 lifespan handler instead of wrapping the app:
@@ -66,7 +66,7 @@ async def lifespan(app):  # e.g. Starlette(lifespan=lifespan)
 `setup_databases`); until then opening a driver fails with `ImproperlyConfigured` instead of
 connecting to the original database.
 
-## Reading data (PostgreSQL)
+## Reading data
 
 `aq()` wraps any QuerySet or Manager; chain it as usual and await the evaluation. Evaluation is
 asynchronous end to end: Django builds the SQL, a native async driver runs it.
@@ -96,8 +96,8 @@ Asyncopation installed. A QuerySet you pass in Django's `FETCH_RAISE` is cloned 
 `aiterator`, ...) raise `NotImplementedError`, as does `raw()` (it would return an unwrapped
 `RawQuerySet`). A `QuerySet` that cannot match (`.none()`, `pk__in=[]`) runs no statement, but the
 read API still opens the alias's pool first (ADR-0004).
-The read API on PostgreSQL is `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()` and `async for`
-(no `prefetch_related` yet; MySQL/MariaDB follow).
+The read API on PostgreSQL, MySQL and MariaDB is `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()` and `async for`
+(no `prefetch_related` yet).
 
 Some Django deprecation warnings raised through `aq()` or `aobjects` point at an Asyncopation file
 instead of your line: `select_related()` without arguments, a `%` in a column alias, JSONField
@@ -176,7 +176,7 @@ hashes on the event loop, blocking it for the hash's CPU time.
 
 `aobjects` does not refuse a swapped-out model; attach it to the model in use.
 
-## Deleting data (PostgreSQL)
+## Deleting data
 
 `await aq(qs).adelete()` is `qs.delete()`: it returns `(total, {"app.Model": count, ...})`, follows
 every `on_delete` rule of the models it reaches and sends `pre_delete` / `post_delete`
@@ -218,6 +218,53 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
 - `.defer()` / `.only()` on the deleted QuerySet are ignored, and a related model whose instances
   may read a field while they are built (a `post_init` receiver, an `__init__` or `from_db`
   override) is loaded whole: Django would load such fields with one query per instance.
+## MySQL / MariaDB
+
+`django.db.backends.mysql` covers both servers; the driver is asyncmy (`pip install
+"django-asyncopation[mysql]"`, which also installs `cryptography`, needed by MySQL 8's default
+`caching_sha2_password` login). Asyncopation never imports mysqlclient (`MySQLdb`); note that Django itself still
+loads its MySQL backend, and so mysqlclient, while it defines models under the stock `ENGINE`
+(ADR-0008). `OPTIONS` are checked against `asyncmy.connect` (keys that only mysqlclient knows
+raise `ImproperlyConfigured`, and so does a true `binary_prefix`, which asyncmy accepts but ignores), and values decode as they do with mysqlclient (`TIME` as
+`datetime.time`, zero dates as `None`).
+
+The pool is configured under a separate key, because Django's MySQL backend forwards every `OPTIONS`
+key to `MySQLdb.connect` (PostgreSQL keeps using `OPTIONS["pool"]`, which its backend understands):
+
+```python
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.mysql",
+        ...,
+        "ASYNCOPATION": {
+            "pool": {"min_size": 1, "max_size": 10, "timeout": 30.0, "max_waiting": 0,
+                     "max_idle": 3600},
+        },
+    }
+}
+```
+
+`timeout` is the acquire timeout (`OperationalError`), `max_waiting` limits the acquires in
+progress (0: no limit), `max_idle` is how many seconds a connection may stay idle before it is replaced (asyncmy's `pool_recycle`; not a total lifetime like PostgreSQL's `max_lifetime`). Using `ASYNCOPATION` on a PostgreSQL alias raises `ImproperlyConfigured` (PostgreSQL keeps `OPTIONS["pool"]`). Pool sizing defaults are
+provisional until the #8 benchmark. A statement cancelled in flight costs a reconnect, and the server keeps running it (asyncmy
+closes the socket and sends no `KILL QUERY`; the server notices when it next writes to the
+socket, unless the wait itself checks the connection, so a write or a row-lock wait runs to its
+end). A row-lock wait lasts until the lock is granted or `innodb_lock_wait_timeout` (50 s by
+default) expires; on MySQL a metadata-lock wait lasts until `lock_wait_timeout` (MariaDB notices
+within about 1 s); the locks the transaction already took stay held until then. `SLEEP()` returns
+early within about 5 s and `GET_LOCK()` within about 1 s, but the statement goes on (a `SLEEP()` per
+row still runs for every remaining row, each up to about 5 s; measured on MySQL 8.4 and MariaDB
+11.8). A cancelled write outside a transaction may still commit, and the server session stays until
+the cancelled statement ends, so the server can see more connections than `max_size`. Django's ASGI
+handler cancels the view when the client disconnects, so a dropped request does this too. To bound
+such statements, set a server-side limit in `OPTIONS["init_command"]`: MariaDB's
+`max_statement_time` (seconds, e.g. `SET SESSION max_statement_time = 30`) applies to every
+statement; MySQL's `max_execution_time` (milliseconds) applies only to `SELECT`, so on MySQL bound
+writes through their lock waits
+(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). A slow
+consumer of an `async for` loop can lose its connection to the server's `net_write_timeout`. A
+`LOCK TABLES` that is not ended with `UNLOCK TABLES` stays on the pooled connection when it is
+returned (the driver does not track it), and so does any other session state you set yourself.
 
 ## Concurrency and transactions
 
@@ -290,6 +337,10 @@ runs until the block exits (ADR-0005; a task that outlives the block stops repor
 driver call (before the interceptor chain, when there is one) and a `query_finished` event when it returns, fails or is cancelled (a stream: when it
 closes), with `alias`, `kind` (`query`, or `transaction` for BEGIN/COMMIT/ROLLBACK), `sql`,
 `params`, `many`, `rowcount`, `error`, `queue_time`, `query_time` and `total_time` (seconds).
+There is one event per executor call on every backend: statements a driver runs internally (on
+MySQL/MariaDB the `DO 0` status refresh, the `SET autocommit` switch and restore, and the chunked or
+per-row statements of one `execute_many`) are not reported; an `execute_many` reports the summed
+`rowcount`.
 Parameters are only included for an observer registered with `params=True`, or for all while
 `settings.DEBUG` is true. An observer that raises an `Exception` is logged and never fails the
 query; a `BaseException` (a cancellation, `KeyboardInterrupt`, `pytest.fail`) propagates once the
@@ -380,7 +431,7 @@ MySQL wrapper drift suite and the "no `MySQLdb` is loaded" checks only mean some
 them in the integration and Django-main jobs).
 
 ```bash
-uv sync                     # install dev + e2e dependency groups
+uv sync --group mysql-sync   # dev + e2e groups + mysqlclient (a plain `uv sync` removes it)
 make db-up                  # PostgreSQL, MySQL, MariaDB via docker compose (tmpfs)
 make check                  # ruff + ty + import-linter + guards + agent config sync + unit tests
 make test-int               # integration tests (ASYNCOPATION_DB=postgresql|mysql|mariadb)

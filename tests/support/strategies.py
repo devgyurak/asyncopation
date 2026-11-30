@@ -652,7 +652,11 @@ def build_queryset(spec: QuerySetSpec) -> QuerySet[Any]:
         operand = _shaped_queryset(
             replace(spec, filters=(("pk__lte", _COMBINED_PK_LIMIT),), excludes=())
         ).order_by()
-        qs = getattr(qs, spec.combinator)(operand)
+        # Django clears the operands' ordering when it combines them (`_combinator_query`), so the
+        # compound statement would only follow `Meta.ordering`; with a multi-valued column such as
+        # `tags__name` that leaves ties the server breaks differently on every run. Order the
+        # combined QuerySet itself, by the selected terms and the pk.
+        qs = getattr(qs, spec.combinator)(operand).order_by(*spec.order_by, "pk")
     if spec.window:
         qs = qs[spec.window[0] : spec.window[1]]
     if spec.none:

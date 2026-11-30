@@ -25,6 +25,7 @@ Update them **in the same commit/PR** as the change - never "docs later", never 
 | Public API in `src/asyncopation` (`aobjects`, `aq`, `afetch`, `async_atomic`, `asyncopation.testing`) | `README.md` usage, `docs/architecture.md`, `CHANGELOG.md` (Unreleased); ADR if the shape changes |
 | A package/layer in `src/` (new, moved, renamed) | `docs/architecture.md` layer table, `[tool.importlinter]` in `pyproject.toml`, `.agents/rules/architecture.md` |
 | Use or port of a Django internal | `docs/django-api-ledger.toml` (+ attribution header in code) |
+| Code adapted from a non-Django project | `THIRD_PARTY_NOTICES.md` entry, `license-files` in `pyproject.toml`, `# Adapted from` header in code (`django-porting` rule 8) |
 | A design decision or a deviation from the plan | `docs/adr/` (new or superseding ADR), `docs/design/plan.md` |
 | Progress on a roadmap item | checklist in `docs/design/plan.md` (and `plan-KO.md`); PR body `Closes #N`; the GitHub milestone |
 | Guard codes in `tools/guards` | the module docstring, the matching `.agents/rules/*.md`, `architecture-guard` skill, `docs/workflow.md` enforcement table |

@@ -15,7 +15,7 @@ from django.db.models.functions import Cast, JSONObject, TruncDate, TruncMonth
 from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
-from tests.support.backends import PGCATALOG_ONLY, XFAIL_UNTIL_ASYNCMY
+from tests.support.backends import PGCATALOG_ONLY
 from tests.support.deprecations import FLAT_WITHOUT_FIELD, differential_allowing_warnings
 from tests.support.strategies import (
     ZOO_FIELDS,
@@ -28,9 +28,6 @@ from tests.support.strategies import (
     zoo_projection_specs,
 )
 from tests.support.values_cases import PG_FIELD_ZOO_FIELDS, pg_field_zoo, rows_with_none
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
-
 
 ZOO_BUILDS = [
     pytest.param(lambda: FieldZoo.objects.values().order_by("pk"), id="values-all"),

@@ -1,15 +1,12 @@
 """Cancellation of `async_atomic` blocks (ADR-0011 Decision 11): the cancellation propagates, no
 commit hook runs (unless the cancellation hit a hook after the COMMIT), and the pool statistics
-return to their baseline. The cancellation points are gates on the PostgreSQL driver's calls
-(`tests/support/transaction/live_cancel.py`), not clocks."""
+return to their baseline. The cancellation points are gates on the driver's calls (psycopg, or
+the asyncmy driver's connection; `tests/support/transaction/live_cancel.py`), not clocks."""
 
 import pytest
 
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.transaction.live_cancel import BEFORE_COMMIT, CANCEL_POINTS, cancel_block
 from tests.support.transaction.live_sql import SLEEP_SQL
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 @pytest.mark.parametrize("point", CANCEL_POINTS)

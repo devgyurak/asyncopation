@@ -806,3 +806,52 @@ def signalled_senders(side: Side) -> set[str]:
 def result_labels(side: Side) -> set[str]:
     """The model labels of ``side``'s per-model counts."""
     return {label for label, _count in side.result[2]}
+
+
+# -- another alias -------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class OtherAliasDelete:
+    result: Any
+    django_result: Any
+    usings: frozenset[str]
+    """The ``using`` every receiver call got."""
+    statement_aliases: frozenset[str]
+    """The alias of every statement the deletion ran."""
+
+
+async def deleted_on_another_alias() -> OtherAliasDelete:
+    """``aq(Hub.objects.using("other").filter(name="hub-4")).adelete()`` with receivers connected,
+    beside Django's ``delete()`` on ``other`` (rolled back); ``other`` is a copy of ``default`` (the
+    ``two_alias_delete_env`` fixture). hub-4 takes the atomic path (two field updates, a dangling
+    ``Loose`` row)."""
+    from asyncopation import aq
+    from tests.support.hooks.scenarios import registered
+    from tests.support.transaction.live_aliases import OTHER
+
+    def django_delete() -> Any:
+        with transaction.atomic(using=OTHER):
+            result = Hub.objects.using(OTHER).filter(name="hub-4").delete()
+            transaction.set_rollback(True, using=OTHER)
+        return result
+
+    django_result = await in_sync(django_delete)
+    usings: list[str] = []
+
+    async def receiver(**kwargs: Any) -> None:
+        usings.append(kwargs["using"])
+
+    recorder = Recorder()
+    signals.pre_delete.connect(receiver, sender=Hub, weak=False)
+    signals.post_delete.connect(receiver, sender=Hub, weak=False)
+    try:
+        with registered(recorder):
+            result = await aq(Hub.objects.using(OTHER).filter(name="hub-4")).adelete()
+    finally:
+        signals.pre_delete.disconnect(receiver, sender=Hub)
+        signals.post_delete.disconnect(receiver, sender=Hub)
+    return OtherAliasDelete(
+        result,
+        django_result,
+        frozenset(usings),
+        frozenset(event.alias for event in recorder.started),
+    )

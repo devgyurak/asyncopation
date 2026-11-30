@@ -7,15 +7,12 @@ path after earlier writes of the same block."""
 
 import pytest
 
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.deletion.live import (
     STATEMENT_POINTS,
     cancelled_in_a_receiver,
     cancelled_in_a_statement,
     writes_before_the_hub_delete,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 POINTS = ["pre_delete", "post_delete"]
 

@@ -17,3 +17,17 @@ async def delete_env(writable_db: None, lifecycle_configured: None) -> AsyncIter
     prepare_registry()
     yield
     await release_drivers()
+
+
+@pytest.fixture
+async def two_alias_delete_env(
+    writable_db: None, lifecycle_configured: None
+) -> AsyncIterator[None]:
+    """``delete_env`` with a second alias ``other`` copied from ``default`` (the same test database,
+    a pool of its own)."""
+    from tests.support.transaction.live_aliases import alias_copy
+
+    with alias_copy():
+        prepare_registry()
+        yield
+        await release_drivers()

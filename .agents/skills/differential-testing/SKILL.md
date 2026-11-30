@@ -24,7 +24,9 @@ Asyncopation must give identical snapshots on every backend.
   `(type_name, value)` of one field (`LookupError` when the relation was loaded as None or the path
   ends on a `<ref>` marker, `KeyError` for a relation that was not loaded or an unknown field).
   Types are part of the snapshot on purpose: drivers differ (Decimal vs float, naive vs aware
-  datetime, `memoryview` vs `bytes`, JSON decoding).
+  datetime, `memoryview` vs `bytes`, JSON decoding). Values that compare equal but read
+  differently are recorded canonically and so differ too: a Decimal keeps its exponent, a float
+  its sign (`hex()`), a datetime / time its tzinfo, a `values()` dict its key order.
 - `differential.py` - `Outcome(snapshot, error)` (`.rows` for list results) and `run_differential(build, evaluator)`.
   `build` is a zero-arg callable returning a **fresh** QuerySet (never share a QuerySet between
   the two sides: result caches would leak). Exceptions are captured by type, so

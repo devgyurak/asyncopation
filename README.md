@@ -218,6 +218,7 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
 - `.defer()` / `.only()` on the deleted QuerySet are ignored, and a related model whose instances
   may read a field while they are built (a `post_init` receiver, an `__init__` or `from_db`
   override) is loaded whole: Django would load such fields with one query per instance.
+
 ## MySQL / MariaDB
 
 `django.db.backends.mysql` covers both servers; the driver is asyncmy (`pip install

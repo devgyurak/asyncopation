@@ -53,6 +53,16 @@ def test_build_queryset_always_orders_by_pk_last(spec: QuerySetSpec):
     assert qs.query.order_by[-1] == "pk"
 
 
+@given(spec=combined_read_queryset_specs())
+def test_build_queryset_orders_a_combined_queryset_by_the_spec_terms_and_the_pk(
+    spec: QuerySetSpec,
+):
+    # when
+    qs = build_queryset(spec)
+    # then
+    assert tuple(qs.query.order_by) == (*spec.order_by, "pk")
+
+
 @given(spec=queryset_specs())
 def test_build_queryset_applies_the_spec_deferred_loading(spec: QuerySetSpec):
     # when
@@ -80,6 +90,22 @@ def test_build_queryset_applies_the_spec_projection_iterable(spec: QuerySetSpec)
 
 @given(spec=projected_specs())
 def test_projected_specs_order_a_projected_tag_name_totally(spec: QuerySetSpec):
+    # when
+    total = tie_break_is_present(spec)
+    # then
+    assert total
+
+
+@given(spec=read_queryset_specs())
+def test_read_queryset_specs_order_a_projected_tag_name_totally(spec: QuerySetSpec):
+    # when
+    total = tie_break_is_present(spec)
+    # then
+    assert total
+
+
+@given(spec=combined_read_queryset_specs())
+def test_combined_read_queryset_specs_order_a_projected_tag_name_totally(spec: QuerySetSpec):
     # when
     total = tie_break_is_present(spec)
     # then
@@ -202,6 +228,11 @@ def test_read_queryset_specs_draw_every_combinator(combinator):
             ("pk",),
             id="a-projection-gains-the-pk",
         ),
+        pytest.param(
+            bare_spec(("-title", "tags__name"), projection=("values", ("title", "tags__name"))),
+            ("-title", "tags__name"),
+            id="a-projected-related-column-is-kept",
+        ),
     ],
 )
 def test_ordered_by_selected_columns_keeps_exactly_the_selected_terms(spec, expected):
@@ -221,6 +252,11 @@ def test_ordered_by_selected_columns_keeps_exactly_the_selected_terms(spec, expe
         ),
         pytest.param(("flat", ("pk",)), ("flat", ("pk",)), id="flat-with-the-pk"),
         pytest.param(("values", ("pages", "pk")), ("values", ("pages", "pk")), id="has-the-pk"),
+        pytest.param(
+            ("values", ("title", "tags__name")),
+            ("values", ("title", "tags__name", "pk")),
+            id="a-related-column-is-kept",
+        ),
     ],
 )
 def test_ordered_by_selected_columns_gives_a_projection_the_pk(projection, expected):

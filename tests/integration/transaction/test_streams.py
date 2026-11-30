@@ -5,10 +5,7 @@ while a stream is open."""
 import pytest
 
 from asyncopation import ConcurrentQueryError
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.transaction.live_streams import on_commit_while_stream_open, stream_open_at_exit
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 LEVELS = pytest.mark.parametrize("level", ["outermost", "nested", "nested-nosp"])
 

@@ -11,7 +11,6 @@ import pytest
 from django.db.models import Count, QuerySet
 
 from harness.catalog.models import Author, Book, Order, Tag
-from harness.settings import VENDOR
 from tests.support.aio import wait_until
 from tests.support.alist_probe import recorded_statements
 from tests.support.differential import (
@@ -23,16 +22,10 @@ from tests.support.differential import (
 )
 from tests.support.evaluators import ASYNCOPATION, Evaluator
 from tests.support.seeded import books_manager_of, in_sync
+from tests.support.slow_sql import new_token, sleep_sql, statements_running
 from tests.support.snapshot import snapshot_result
 
 ALIAS = "default"
-# A WHERE clause that sleeps 30 seconds, per vendor (pg_sleep is PostgreSQL-only SQL).
-_SLEEP_SQL = {
-    "postgresql": "(SELECT pg_sleep(30)) IS NOT NULL",
-    "mysql": "(SELECT SLEEP(30)) IS NOT NULL",
-    "mariadb": "(SELECT SLEEP(30)) IS NOT NULL",
-}
-SLOW_SQL = _SLEEP_SQL[VENDOR]
 
 
 def failing_statement() -> QuerySet[Book]:
@@ -43,8 +36,9 @@ def unknown_alias() -> QuerySet[Book]:
     return Book.objects.using("nope")
 
 
-def slow_statement() -> QuerySet[Book]:
-    return Book.objects.extra(where=[SLOW_SQL])
+def slow_statement(pk: int, token: str) -> QuerySet[Book]:
+    """One book (one pk: MySQL / MariaDB sleep per scanned row) behind a sleep carrying `token`."""
+    return Book.objects.filter(pk=pk).extra(where=[sleep_sql(token)])
 
 
 def _books_ascending() -> QuerySet[Book]:
@@ -182,28 +176,47 @@ def _outcome(value: Any) -> Outcome:
 
 @dataclass(frozen=True)
 class CancelOutcome:
-    cancelled: bool
+    cancelled: bool  # the statement was running on the server and the task ended cancelled
+    in_flight_right_after: int  # when the cancelled task is done, before any wait
+    in_use_right_after: int
     next_rows: int
     in_use_after: int
 
 
 async def cancelled_alist_then_next() -> CancelOutcome:
-    """Cancel an `alist()` while its statement runs, then run another `alist()` on the alias."""
+    """Cancel an `alist()` once its statement runs on the server (not merely in the executor: the
+    pool acquire comes first), then run another `alist()` on the alias."""
     from asyncopation import aq
     from asyncopation.connection import registry
 
-    task = asyncio.ensure_future(aq(slow_statement()).alist())
+    pk = await in_sync(lambda: Book.objects.order_by("pk").values_list("pk", flat=True)[0])
+    token = new_token()
+    task = asyncio.ensure_future(aq(slow_statement(pk, token)).alist())
 
-    async def statement_running() -> bool:
-        return registry.in_flight(ALIAS) > 0 or task.done()  # done: it failed before running
+    seen = False
 
-    await wait_until(statement_running)
+    async def on_the_server() -> bool:
+        nonlocal seen
+        seen = await statements_running(token) >= 1
+        return seen or task.done()  # done: it failed (or ended) before it was seen
+
+    try:
+        await wait_until(on_the_server, within=10.0)
+    except BaseException:
+        task.cancel()  # never leave the statement and its connection behind a failed wait
+        await asyncio.wait([task])
+        raise
+    reached_server = seen and not task.done()  # seen on the server and still running
     task.cancel()
     (outcome,) = await asyncio.gather(task, return_exceptions=True)
+    in_flight_right_after, in_use_right_after = registry.in_flight(ALIAS), pool_in_use()
     await wait_pool_settled()
     rows = await aq(_books_ascending()).alist()
     await wait_pool_settled()
-    return CancelOutcome(isinstance(outcome, asyncio.CancelledError), len(rows), pool_in_use())
+    cancelled = reached_server and isinstance(outcome, asyncio.CancelledError)
+    return CancelOutcome(
+        cancelled, in_flight_right_after, in_use_right_after, len(rows), pool_in_use()
+    )
 
 
 @dataclass(frozen=True)

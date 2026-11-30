@@ -7,8 +7,8 @@ from tests.support.e2e_server import ServerProcess
 
 PG_ONLY = pytest.mark.skipif(
     VENDOR != "postgresql",
-    reason="MySQL/MariaDB drivers (asyncmy) arrive with issue #7; there is no pool to count "
-    "(on those backends the harness serves plain Django, so only the route tests run)",
+    reason="pool and session counting through pg_stat_activity, and the harness wires LifespanApp "
+    "on PostgreSQL only; the MySQL/MariaDB version is #7b",
 )
 
 

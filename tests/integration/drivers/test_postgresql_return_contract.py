@@ -4,8 +4,9 @@ rollback is cancelled - before any later borrower gets it; the next borrower sta
 with no open stream and does not see the uncommitted write. `async_atomic` relies on it
 (ADR-0011 Decision 9).
 
-PostgreSQL only for now. The asyncmy case is added by whichever of the asyncmy driver PR (#7 /
-#70) and the `async_atomic` PR (#19) lands later, as ADR-0003's Validation item says."""
+PostgreSQL only: the asyncmy case of the same contract, including a cancelled reset ROLLBACK, is
+in `tests/integration/mysql/test_transactions.py`; the driver's own discard branch is also pinned
+in `tests/unit/drivers/test_mysql_transaction_state.py` (#7, PR #70; ADR-0003 Validation)."""
 
 import pytest
 

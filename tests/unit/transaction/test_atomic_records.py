@@ -189,19 +189,22 @@ async def test_the_pin_returns_once_the_generator_after_an_unmatched_exit_is_clo
 async def test_an_unmatched_exit_beside_only_suspended_generator_records_leaves_the_last_one(
     execenv,
 ):
-    # when: the task's only record was entered by a suspended generator; a helper runs S.__aexit__
+    # when: the task's only records were entered by two suspended generators (the inner one
+    # nested in the outer one); a helper runs S.__aexit__
     left = await unmatched_exit_beside_only_suspended_generator_records(execenv)
-    # then: the fallback leaves that record: its COMMIT is refused by the suspended holder, and
-    # the pin is returned (the driver's reset rolls back)
+    # then: the fallback leaves the last record (the inner generator's savepoint): its release is
+    # refused by the suspended holder and nothing is sent - had the first (outer) record been
+    # left, its ROLLBACK would be logged here
     assert type(left.error) is ConcurrentQueryError
     assert str(left.error) == _SUSPENDED_HOLDER_MESSAGE
     assert left.logged == [
         ("begin", None),
         ("commit", None),  # the earlier block that made the instance shared
         ("begin", None),
-        ("rollback", None),
+        ("execute", "INSERT g1"),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT g2"),
     ]
-    assert left.in_flight == 0
 
 
 async def test_closing_a_generator_whose_record_an_unmatched_exit_left_is_refused_and_sends_nothing(
@@ -209,10 +212,22 @@ async def test_closing_a_generator_whose_record_an_unmatched_exit_left_is_refuse
 ):
     # when
     left = await unmatched_exit_beside_only_suspended_generator_records(execenv)
-    # then: no record of the task is left for the generator's own exit (the shared refusal)
+    # then: no record of the inner generator is left for its own exit (the shared refusal)
     assert type(left.close_error) is RuntimeError
     assert "contextlib.aclosing" in str(left.close_error)
     assert left.logged_after_close == left.logged
+
+
+async def test_the_outer_generator_beside_a_record_an_unmatched_exit_left_still_leaves_its_own(
+    execenv,
+):
+    # when
+    left = await unmatched_exit_beside_only_suspended_generator_records(execenv)
+    # then: the outer generator's record was kept for its own exit, which rolls the transaction
+    # back (its nested block was refused); the pin is returned
+    assert left.outer_close_error is None
+    assert left.logged_after_outer_close == [*left.logged, ("rollback", None)]
+    assert left.in_flight == 0
 
 
 async def test_an_unmatched_exit_leaves_the_last_record_outside_a_suspended_generator(execenv):

@@ -29,6 +29,7 @@ from tests.support.transaction.live_finalizers import (
     outer_generator_over_a_suspended_inner_holder,
     shared_block_around_its_own_generator,
     shared_block_left_unmatched_around_a_broken_async_for,
+    shared_holder_closed_by_a_task_without_a_block,
     shared_holder_closed_in_a_block_after_its_owner_ended,
     shared_holder_closed_inside_another_block,
     shared_instance_finalized_elsewhere,
@@ -268,6 +269,43 @@ async def test_the_owner_pin_of_a_generator_refused_elsewhere_is_returned_once_t
     assert outcome.owner_collected is True
     assert (after.in_use, after.waiting, after.in_flight) == (0, 0, 0)
     assert outcome.rows_after_collection == ["b1", "b2"]
+
+
+# --------------------------------------------------------------------------- closed by a blockless task
+@GENERATOR_ENTRY
+async def test_a_task_without_a_block_closing_a_shared_generator_raises_runtime_error(
+    table, generator_entry
+):
+    # when: task B, holding no block of S, closes task A's generator that holds S
+    outcome = await shared_holder_closed_by_a_task_without_a_block(table, generator_entry)
+    # then: the shared-instance refusal, naming contextlib.aclosing
+    assert type(outcome.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(outcome.close_error)
+
+
+@GENERATOR_ENTRY
+async def test_the_owner_of_a_generator_a_blockless_task_closed_cannot_write_or_commit(
+    table, generator_entry
+):
+    # when
+    outcome = await shared_holder_closed_by_a_task_without_a_block(table, generator_entry)
+    # then: A's pin is held by the closed generator: its next write is refused, nothing commits
+    assert type(outcome.use_error) is ConcurrentQueryError
+    assert outcome.owner_error is None
+    assert outcome.controls == ["BEGIN"]
+    assert outcome.rows == []
+
+
+@GENERATOR_ENTRY
+async def test_the_pool_returns_to_its_baseline_once_the_owner_of_a_generator_closed_elsewhere_is_done(
+    table, generator_entry
+):
+    # when
+    outcome = await shared_holder_closed_by_a_task_without_a_block(table, generator_entry)
+    # then: held while A lives; returned (A's write rolled back) once A is done and collected
+    assert outcome.in_flight_while_owner_alive == 1
+    assert outcome.owner_collected is True
+    assert outcome.pool_after_collection == outcome.pool_before
 
 
 # --------------------------------------------------------------------------- entered once, owner done

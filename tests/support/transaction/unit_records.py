@@ -828,25 +828,61 @@ async def generator_with_an_exit_stack_consumed_inside_a_shared_block(
     return error, logged(env), registry.in_flight(ALIAS)
 
 
-async def unmatched_exit_beside_only_suspended_generator_records(env: ExecEnv) -> UnmatchedExit:
-    """White box of ``_last_not_suspended``'s fallback: in a task whose only record of the shared
-    instance ``S`` was entered by a generator that is suspended (one row taken), a helper runs
-    ``S.__aexit__(None, None, None)`` - no frame matches, and no record is outside a suspended
-    generator, so the exit leaves the task's last record (the generator's). Then the generator is
-    closed in the same task."""
+@dataclass(frozen=True)
+class UnmatchedBesideGenerators:
+    error: BaseException | None
+    """What the helper's unmatched exit raised."""
+    logged: list[tuple[str, str | None]]
+    close_error: BaseException | None
+    """What closing the inner (second) generator afterwards, in the same task, raised."""
+    logged_after_close: list[tuple[str, str | None]]
+    outer_close_error: BaseException | None
+    """What closing the outer (first) generator last, in the same task, raised."""
+    logged_after_outer_close: list[tuple[str, str | None]]
+    in_flight: int
+
+
+async def unmatched_exit_beside_only_suspended_generator_records(
+    env: ExecEnv,
+) -> UnmatchedBesideGenerators:
+    """White box of ``_last_not_suspended``'s fallback: the task's only records of the shared
+    instance ``S`` were entered by two suspended generators - an outer one (``async with S``, a
+    write) that takes one row of an inner one (``async with S`` too, nested: a savepoint and a
+    write) before yielding - one row taken from the outer one. A helper runs
+    ``S.__aexit__(None, None, None)``: no frame matches and no record is outside a suspended
+    generator, so the exit leaves the task's last record (the inner generator's), not the first.
+    Then the inner generator is closed, and the outer one last, in the same task."""
     shared = async_atomic()
     async with shared:
         pass
-    rows = _rows(shared)
+    inner = _rows(shared, "INSERT g2")
+
+    async def outer() -> AsyncGenerator[int]:
+        async with shared:
+            await current_executor(ALIAS).execute("INSERT g1", None)
+            await inner.__anext__()
+            yield 1
+            yield 2
 
     async def end() -> None:
         await shared.__aexit__(None, None, None)
 
+    rows = outer()
     await rows.__anext__()
     error = await raised_by(end())
     before = logged(env)
-    close_error = await raised_by(rows.aclose())
-    return UnmatchedExit(error, before, close_error, logged(env), registry.in_flight(ALIAS))
+    close_error = await raised_by(inner.aclose())
+    after_close = logged(env)
+    outer_close_error = await raised_by(rows.aclose())
+    return UnmatchedBesideGenerators(
+        error,
+        before,
+        close_error,
+        after_close,
+        outer_close_error,
+        logged(env),
+        registry.in_flight(ALIAS),
+    )
 
 
 @dataclass(frozen=True)
@@ -969,6 +1005,7 @@ __all__ = [
     "SharedFinalized",
     "SharedRefused",
     "UnmatchedAboveAHelperBlock",
+    "UnmatchedBesideGenerators",
     "UnmatchedExit",
     "UnmatchedHow",
     "exit_beside_a_done_tasks_record_of_the_same_frame",

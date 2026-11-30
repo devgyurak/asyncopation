@@ -286,9 +286,9 @@ class AsyncAtomic:
         generators (a generator iterated by this task holds the same instance inside it: that exit
         leaves out of nesting order, Decision 6); else - when no other task's record was entered by
         that frame either - the task's last record not entered inside a suspended async generator
-        (else its last record). Otherwise the foreign path: an async generator finalized elsewhere may leave the
-        only record of an instance entered once; a shared instance refuses with ``RuntimeError``.
-        ``None`` when there is no record at all."""
+        (else its last record). Otherwise the foreign path: an async generator finalized
+        elsewhere may leave the only record of an instance entered once; a shared instance refuses
+        with ``RuntimeError``. ``None`` when there is no record at all."""
         current = asyncio.current_task()
         stack = self._records.get(current) if current is not None else None
         index: int | None = None
@@ -314,8 +314,6 @@ class AsyncAtomic:
             # it must not hold this task's records (and pins) either.
             current_id = id(current)
             stack = current = None
-            if not running:  # this task has no record: the walk was skipped above
-                running = _running_frames()
             found = self._foreign_record(caller, running, current_id)
             if found is None:
                 return None
@@ -349,6 +347,8 @@ class AsyncAtomic:
             # The traceback of this error keeps this frame alive: no local may hold an owner
             # task or a record, or its pin would never be released.
             self._drop_done()
+            if not running:  # this task has no record: `_pop` skipped the walk
+                running = _running_frames()
             self._holders_end_here(caller, running, current_id)
             raise RuntimeError(_FOREIGN_EXIT)
         loop = asyncio.get_running_loop()

@@ -32,7 +32,7 @@ from contextlib import (
 )
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from unittest import mock
 
 from tests.support.aio import wait_until
@@ -374,14 +374,18 @@ class SharedRefusal:
     rows: list[str]
 
 
-SHARED_CASES = ["two-open-records", "one-open-record", "rollback-exc-holds-owner", "other-task"]
+SharedCase = Literal[
+    "two-open-records", "one-open-record", "rollback-exc-holds-owner", "other-task"
+]
 """How the shared instance (entered twice) is held when a generator holding it is finalized in
 another task: two open records of one done owner task; one open record (the first entry already
 left); two records with the transaction marked by a ``TimeoutError`` that holds the owner through
 ``rollback_exc``; one record of a live owner while another task runs a block on the instance."""
 
+SHARED_CASES: tuple[SharedCase, ...] = get_args(SharedCase)
 
-async def shared_instance_finalized_elsewhere(table: str, *, case: str) -> SharedRefusal:
+
+async def shared_instance_finalized_elsewhere(table: str, *, case: SharedCase) -> SharedRefusal:
     """A shared instance (entered more than once) refuses an exit from a task that has no record
     with ``RuntimeError`` naming ``contextlib.aclosing`` and touches no record (Decision 5, amended
     2026-11-30). The owner's pin is returned once the owner task is collected."""
@@ -603,6 +607,77 @@ async def shared_holder_closed_in_a_block_after_its_owner_ended(
         await committed_names(table),
         baseline,
         await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class ClosedWithoutABlock:
+    close_error: BaseException | None
+    """What ``aclose()`` of the owner's generator raised in the closing task (it holds no block)."""
+    use_error: BaseException | None
+    """What the owner's write after the refused close raised."""
+    owner_error: BaseException | None
+    """What the owner task raised (``None``: its refused write was the only failure)."""
+    in_flight_while_owner_alive: int
+    controls: list[str]
+    """The control statements observed until the owner task ended."""
+    rows: list[str]
+    """The committed names once the owner task ended."""
+    owner_collected: bool
+    pool_before: PoolSnapshot
+    pool_after_collection: PoolSnapshot
+
+
+async def shared_holder_closed_by_a_task_without_a_block(
+    table: str, generator_entry: GeneratorEntry
+) -> ClosedWithoutABlock:
+    """Live twin of the blockless closer: the shared instance ``S`` (entered once before); task A
+    takes one row of a generator that enters ``S`` (``generator_entry``, it wrote "a") and stays
+    alive; task B, which holds no block of ``S``, ``aclose()``s it (refused: ``RuntimeError``).
+    A then writes "after" (refused: its pin is held by the closed generator) and ends; A is
+    collected (Decision 5, amended 2026-11-30)."""
+    from asyncopation import async_atomic
+    from asyncopation.connection import registry
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    shared = async_atomic()
+    async with shared:
+        pass
+    handed, closed = asyncio.Event(), asyncio.Event()
+    kept: list[AsyncGenerator[int]] = []
+    seen: dict[str, Any] = {}
+
+    async def owner_body() -> None:
+        rows = held_rows(shared, generator_entry, partial(insert, "a", table))
+        await anext(rows)
+        kept.append(rows)
+        handed.set()
+        await closed.wait()
+        seen["use"] = await raised_by(insert("after", table))
+
+    with registered(recorder):
+        owner = asyncio.create_task(owner_body())
+        await first_of(handed, owner)
+        close_error = await in_other_task(kept[-1].aclose())
+        in_flight = registry.in_flight("default")
+        closed.set()
+        owner_error = await raised_by(owner)
+    controls, rows = observed_controls(recorder), await committed_names(table)
+    owner_ref = weakref.ref(owner)
+    kept.clear()
+    del owner
+    collected, pool = await _collect_and_settle(owner_ref, baseline)
+    return ClosedWithoutABlock(
+        close_error,
+        seen.get("use"),
+        owner_error,
+        in_flight,
+        controls,
+        rows,
+        collected,
+        baseline,
+        pool,
     )
 
 

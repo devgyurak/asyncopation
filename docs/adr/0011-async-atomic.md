@@ -216,17 +216,17 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    kept as identity and code; a finalized generator's identity could be reused by a new frame of the
    same function, a residual risk. An async generator's own exit finds its record anywhere in the
    task's list (it may be closed inside a later block of the task, also out of order). When no
-   record of the current task matches, an exit whose frame entered a record of another task, or
-   that runs inside an async generator in which a record of another task was entered (that task's
-   generator closed inside this task's block, directly or through an `AsyncExitStack` or a helper
-   it awaits; a limit: an exit of this task's own block made indirectly from inside another task's
-   generator that this task resumes is refused the same way), takes the path of an exit from a
-   task without records, below - a shared instance refuses it and this task's block stays intact; when no record
-   matches anywhere (an exit through `contextlib.AsyncExitStack`, or `__aexit__` called from another
-   frame), the task's last record not entered inside a suspended async generator is taken (else its
-   last record; such a record above it belongs to a generator suspended inside this block, so the
-   exit leaves out of nesting order, Decision 6) - but never for an exiting async generator, which
-   takes the path of an exit from a task without records even when its own task is gone).
+   record of the current task matches, an exit whose frame entered a record of another task, or that
+   runs inside an async generator in which a record of another task was entered (that task's
+   generator closed inside this task's block, directly or through an `AsyncExitStack` or a helper it
+   awaits; a limit: an exit of this task's own block made indirectly from inside another task's
+   generator that this task resumes is refused the same way), takes the path of an exit from a task
+   without records, below - a shared instance refuses it and this task's block stays intact; when no
+   record matches anywhere (an exit through `contextlib.AsyncExitStack`, or `__aexit__` called from
+   another frame), the task's last record not entered inside a suspended async generator is taken
+   (else its last record; such a record above it belongs to a generator suspended inside this block,
+   so the exit leaves out of nesting order, Decision 6) - but never for an exiting async generator,
+   which takes the path of an exit from a task without records even when its own task is gone).
    *Amended 2026-11-30 (#19, PR #88): the rest of this paragraph replaces the earlier fallback
    ("exactly one record of this instance open on the running loop").* When the current task has no
    record (an async generator finalized in another task), the instance decides by how often it was

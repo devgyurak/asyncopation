@@ -344,19 +344,23 @@ async def test_a_kept_refusal_does_not_keep_the_closing_tasks_pin(execenv, how, 
     assert kept.in_flight == 0
 
 
-@pytest.mark.parametrize("entry", ["direct", "exit_stack", "helper"])
-async def test_a_task_without_a_block_closing_a_shared_generator_is_refused(execenv, entry):
+@GENERATOR_ENTRY
+async def test_a_task_without_a_block_closing_a_shared_generator_is_refused(
+    execenv, generator_entry
+):
     # when
-    closed = await shared_generator_closed_by_a_task_without_a_block(execenv, entry)
+    closed = await shared_generator_closed_by_a_task_without_a_block(execenv, generator_entry)
     # then
     assert type(closed.close_error) is RuntimeError
     assert "contextlib.aclosing" in str(closed.close_error)
 
 
-@pytest.mark.parametrize("entry", ["direct", "exit_stack", "helper"])
-async def test_the_owners_pin_held_by_the_closed_generator_refuses_for_good(execenv, entry):
+@GENERATOR_ENTRY
+async def test_the_owners_pin_held_by_the_closed_generator_refuses_for_good(
+    execenv, generator_entry
+):
     # when: the generator entered directly, through an AsyncExitStack or a helper
-    closed = await shared_generator_closed_by_a_task_without_a_block(execenv, entry)
+    closed = await shared_generator_closed_by_a_task_without_a_block(execenv, generator_entry)
     # then
     assert closed.holder_gone is True
     assert type(closed.use_error) is ConcurrentQueryError

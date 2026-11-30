@@ -220,21 +220,20 @@ reads of `aq()` / `aobjects` and the commit hooks.
   marked, queries raise `TransactionManagementError`, as in Django.
 - Cancellation inside a block rolls it back and returns (or discards) the connection; it is never
   swallowed.
-- An async generator that holds a block must be closed in the task that iterates it
-  (`async with contextlib.aclosing(gen()) as rows:`). `async for ... break` does not close it: a
-  generator left suspended inside its block makes the enclosing block roll back and raise
-  `RuntimeError` instead of committing, a block the generator opened serves only the generator's
-  body (while the generator is suspended - in the `async for` body too, unlike sync Django - and
-  until it is closed, the iterating task's queries, blocks and `on_commit` calls on that alias
-  raise `ConcurrentQueryError`; to use the alias in the loop body, wrap the loop in an outer
-  `async_atomic()` block - the generator's block becomes a savepoint of it - and still close the
-  generator with `aclosing`), and one finalized by the event loop in another task leaves its block
-  without committing. A block in an `@asynccontextmanager` generator is not
-  affected: its `async with` body runs inside the block. A shared instance (a module-level `async_atomic()` used by several
-  requests) cannot be exited from another task at all: its connection is returned only once the task
-  that opened the block has ended. Closing another task's generator that holds the
-  same shared instance, even from inside your own block on it, raises that `RuntimeError` too; your
-  block stays open.
+- An async generator that holds a block must be closed in the task that iterates it (`async with
+  contextlib.aclosing(gen()) as rows:`). `async for ... break` does not close it: a generator left
+  suspended inside its block makes the enclosing block roll back and raise `RuntimeError` instead of
+  committing, a block the generator opened serves only the generator's body (while the generator is
+  suspended - in the `async for` body too, unlike sync Django - and until it is closed, the
+  iterating task's queries, blocks and `on_commit` calls on that alias raise `ConcurrentQueryError`;
+  to use the alias in the loop body, wrap the loop in an outer `async_atomic()` block - the
+  generator's block becomes a savepoint of it - and still close the generator with `aclosing`), and
+  one finalized by the event loop in another task leaves its block without committing. A block in an
+  `@asynccontextmanager` generator is not affected: its `async with` body runs inside the block. A
+  shared instance (a module-level `async_atomic()` used by several requests) cannot be exited from
+  another task at all: its connection is returned only once the task that opened the block has
+  ended. Closing another task's generator that holds the same shared instance, even from inside your
+  own block on it, raises that `RuntimeError` too; your block stays open.
 
 ## Observing queries
 

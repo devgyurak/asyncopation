@@ -628,9 +628,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
   key propagates, and so does a related model's `DoesNotExist` that `from_db()` raises for an
   existing row; a `None` another task caches on the non-null relation during the one-path (key
   unchanged, row or no row) raises `RelatedObjectDoesNotExist` after one statement, on Django 6.1.3
-  as on 6.1.4; a descriptor whose overridden `is_cached` answers True for an empty cache gets
-  Django's `DoesNotExist` after one statement (the re-check reads the relation cache the pre-checks
-  read).
+  as on 6.1.4; a forward descriptor whose overridden `is_cached` answers True for an empty cache
+  gets Django's `DoesNotExist`, and a reverse one-to-one descriptor with such an override gets
+  `RelatedObjectDoesNotExist`, each after one statement (the re-check reads the relation cache the
+  pre-checks read).
 - *Added 2026-12-01 (#15, PR #91):* unit (`tests/unit/fetch/test_get_variants.py`): both variants of
   the ported `ForwardManyToOneDescriptor.__get__` on the locked Django and the version parsing of
   the gate; drift (`tests/unit/django_drift/test_fetch_dispatch_drift.py`): the installed digest is

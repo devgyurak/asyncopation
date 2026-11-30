@@ -3,6 +3,7 @@ Decision 1 amendment of #14, ADR-0010 Decisions 4, 5 and 8), over recording driv
 
 import pytest
 
+from asyncopation.engine.runner import Evaluate
 from harness.catalog.models import Book
 from tests.support.engine.catalog import BOOK_ROWS
 from tests.support.engine.runs import BrokenRepr, Interrupt
@@ -10,16 +11,20 @@ from tests.support.engine.scopeless import (
     OTHER,
     attribute_of,
     batch_size_core,
+    batch_size_with_server_side_binding,
     cancelled_in_flight,
     catching_evaluate_core,
+    continuing_core,
     django_batch_size,
     evaluating_core,
+    failed_with_failing_cleanup,
     mixing_core,
     raising_finally_core,
     scoped,
     scoped_requests,
     scopeless,
     scopeless_requests,
+    stubborn_core,
 )
 
 
@@ -146,3 +151,89 @@ async def test_a_base_exception_raised_by_the_close_propagates(compile_env):
     # then
     assert outcome.cancelled is False
     assert outcome.error_type == "Interrupt"
+
+
+async def test_a_cancellation_is_never_thrown_into_the_core(compile_env):
+    # given
+    log = []
+    core = mixing_core(Evaluate(Book.objects.all()), log)
+    # when
+    outcome = await cancelled_in_flight(compile_env, core, log)
+    # then: the core only sees the close
+    assert outcome.cancelled is True
+    assert log == ["GeneratorExit"]
+    assert outcome.in_flight == 0
+
+
+async def test_an_evaluate_error_the_core_does_not_handle_propagates(compile_env):
+    # given
+    log = []
+    core = mixing_core(Evaluate(Book.objects.prefetch_related("tags")), log)
+    # when
+    outcome = await scopeless(core, log)
+    # then: thrown into the core, which lets it go
+    assert outcome.error_type == "NotImplementedError"
+    assert "prefetch_related evaluation is not implemented" in str(outcome.error)
+    assert log == ["NotImplementedError"]
+
+
+async def test_a_core_that_handles_an_error_may_ask_for_another_evaluation(compile_env):
+    # given
+    compile_env.default.queue(list(BOOK_ROWS))
+    core = continuing_core(Book.objects.prefetch_related("tags"), Book.objects.all())
+    # when
+    outcome = await scopeless(core)
+    # then
+    assert outcome.result == "continued"
+    assert compile_env.default.kinds() == ["fetch_all"]
+
+
+async def test_the_cleanup_error_of_a_failed_run_is_attached_to_its_error(compile_env):
+    # when
+    outcome = await failed_with_failing_cleanup(compile_env, RuntimeError("cleanup failed"))
+    # then
+    assert outcome.error_type == "Interrupt"
+    assert outcome.notes == ("closing the core also raised RuntimeError('cleanup failed')",)
+
+
+async def test_a_core_that_ignores_the_close_keeps_the_cancellation_with_a_note(compile_env):
+    # given
+    log = []
+    core = stubborn_core(Book.objects.all(), log)
+    # when
+    outcome = await cancelled_in_flight(compile_env, core, log)
+    # then
+    assert outcome.cancelled is True
+    assert log == ["ignored GeneratorExit"]
+    assert outcome.notes[0].startswith("closing the core also raised RuntimeError(")
+
+
+async def test_something_that_is_no_request_is_refused_with_a_type_error(compile_env):
+    # given
+    log = []
+    # when
+    outcome = await scopeless(mixing_core(None, log), log)
+    # then
+    assert outcome.error_type == "TypeError"
+    assert "not a request" in str(outcome.error)
+
+
+@pytest.mark.parametrize(("fields", "count"), [(1, 70_000), (2, 70_000), (2, 10)])
+async def test_a_batch_size_request_follows_the_parameter_limit_of_the_alias(
+    compile_env, fields, count
+):
+    # given: server-side binding gives PostgreSQL a limit of 65535 parameters per statement
+    chosen = (Book._meta.pk, Book._meta.get_field("title"))[:fields]
+    # when
+    outcome = await batch_size_with_server_side_binding(chosen, count)
+    # then
+    assert outcome.result == django_batch_size(chosen, count, server_side_binding=True)
+
+
+async def test_a_batch_size_request_for_an_unknown_alias_raises_like_an_evaluate_does(compile_env):
+    # when
+    batch = await scopeless(batch_size_core("nowhere", (Book._meta.pk,), 3))
+    evaluation = await scopeless(evaluating_core(Book.objects.using("nowhere"), []))
+    # then
+    assert batch.error_type == evaluation.error_type == "ConnectionDoesNotExist"
+    assert str(batch.error) == str(evaluation.error)

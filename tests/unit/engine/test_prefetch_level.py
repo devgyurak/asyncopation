@@ -7,21 +7,26 @@ from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import Evaluate
 from harness.catalog.models import Author
 from tests.support.engine.scopeless import (
-    REFUSALS,
+    REFUSAL_NAMES,
+    GatheredPrefetches,
     PrefetchState,
     attribute_of,
     cache_authors,
+    expected_refusal,
     prefetch_authors,
     prefetch_authors_queued,
     prefetch_cancelled_before_the_evaluation_ends,
+    prefetch_failing,
     prefetch_on_another_alias,
     prefetch_state,
     prefetch_while_another_task_assigns,
+    prefetch_while_another_task_rekeys,
     prefetched_keys,
     refusal,
     request_types,
     requests_of,
     three_books,
+    two_gathered_prefetches,
 )
 
 
@@ -55,7 +60,7 @@ async def test_the_prefetch_skips_books_whose_author_is_already_cached(compile_e
     books[1].author = Author(pk=11, name="cached")
     compile_env.default.queue([(10, "ann", "ann@example.com", None, None)])
     # when
-    await prefetch_authors_queued(compile_env, books)
+    await prefetch_authors_queued(books)
     # then: one key asked for, the cached author kept
     assert prefetch_state(books).author_pks == (10, 11, 10)
     assert books[1].author.name == "cached"
@@ -67,7 +72,7 @@ async def test_a_prefetch_of_books_that_are_all_cached_runs_no_statement(compile
     books = three_books()
     cache_authors(books, [Author(pk=10), Author(pk=11), None])
     # when
-    outcome = await prefetch_authors_queued(compile_env, books)
+    outcome = await prefetch_authors_queued(books)
     # then
     assert outcome == []
     assert compile_env.default.statements == []
@@ -75,7 +80,7 @@ async def test_a_prefetch_of_books_that_are_all_cached_runs_no_statement(compile
 
 async def test_a_prefetch_of_no_instance_runs_no_statement(compile_env):
     # when
-    outcome = await prefetch_authors_queued(compile_env, [])
+    outcome = await prefetch_authors_queued([])
     # then
     assert outcome == []
     assert compile_env.default.statements == []
@@ -87,7 +92,7 @@ async def test_a_book_whose_author_is_missing_caches_none(compile_env):
     books[1].author_id = 12
     compile_env.default.queue([(10, "ann", "ann@example.com", None, None)])
     # when
-    await prefetch_authors_queued(compile_env, books)
+    await prefetch_authors_queued(books)
     # then: cached as None, as Django's prefetch does for a dangling key
     assert prefetch_state(books).author_pks == (10, None, 10)
     assert prefetch_state(books).cached == (True, True, True)
@@ -124,37 +129,46 @@ async def test_the_evaluation_runs_on_the_alias_the_related_queryset_routes_to(c
     assert statements == (0, 1)
 
 
-@pytest.mark.parametrize(
-    ("case", "error"),
-    [
-        ("forward-one-to-one", "NotImplementedError"),
-        ("reverse-one-to-one", "NotImplementedError"),
-        ("many-valued", "NotImplementedError"),
-        ("nested-lookup", "NotImplementedError"),
-        ("base-manager-with-prefetch-lookups", "NotImplementedError"),
-        ("unknown-name", "AttributeError"),
-        ("not-a-relation", "ValueError"),
-    ],
-)
-async def test_an_unsupported_or_invalid_lookup_is_refused_before_any_statement(
-    compile_env, case, error
-):
+@pytest.mark.parametrize("case", REFUSAL_NAMES)
+async def test_an_unsupported_or_invalid_lookup_is_refused_before_any_statement(compile_env, case):
     # when
     outcome = await refusal(compile_env, case)
     # then
-    assert outcome == (error, 0)
+    assert outcome == expected_refusal(case)
 
 
-def test_every_refusal_case_is_tested():
+async def test_a_book_whose_key_changed_during_the_await_is_left_uncached(compile_env):
+    # given
+    books = three_books()
     # when
-    cases = set(REFUSALS)
+    await prefetch_while_another_task_rekeys(compile_env, books)
+    # then: the rows were fetched for author 10; author 12 is loaded by a later access
+    assert books[0].author_id == 12
+    assert prefetch_state(books).cached == (False, True, True)
+
+
+async def test_a_failed_evaluation_leaves_every_relation_cache_unchanged(compile_env):
+    # given
+    books = three_books()
+    # when
+    outcome = await prefetch_failing(compile_env, books)
     # then
-    assert cases == {
-        "forward-one-to-one",
-        "reverse-one-to-one",
-        "many-valued",
-        "nested-lookup",
-        "base-manager-with-prefetch-lookups",
-        "unknown-name",
-        "not-a-relation",
-    }
+    assert outcome.error_type == "RuntimeError"
+    assert prefetch_state(books) == PrefetchState(
+        (None, None, None), (False, False, False), (True, True, True), False
+    )
+
+
+async def test_two_gathered_prefetches_of_the_same_books_keep_the_first_assignment(compile_env):
+    # when
+    outcome = await two_gathered_prefetches(compile_env, three_books())
+    # then
+    assert outcome == GatheredPrefetches(all_cached=True, from_one_run=True, results_differ=True)
+
+
+async def test_a_prefetch_of_items_that_are_no_model_instances_does_nothing(compile_env):
+    # when
+    outcome = await prefetch_authors_queued([1, 2])
+    # then
+    assert outcome == []
+    assert compile_env.default.statements == []

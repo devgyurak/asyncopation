@@ -1,4 +1,4 @@
-"""Layer 4 - evaluation engine: pipeline contracts, materializer and the sans-I/O runner.
+"""Layer 4 - evaluation engine: pipeline contracts, materializer and the sans-I/O runners.
 
 Defines ``CompiledQuery`` and builds it with the compile-only wrapper, adapts executor output and
 materializes it through Django's ``results_iter(results=...)`` (ADR-0002). Drives the sans-I/O

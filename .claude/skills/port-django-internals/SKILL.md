@@ -30,9 +30,15 @@ description: Procedure for porting or reusing Django internals (ModelIterable, p
    A third-party package we rely on without importing it (asgiref `Local`) gets a `[[dependency]]`
    row (`package`, `names`, `used_by`, `reason`, exact `verified_against`); the installed version
    must equal it.
-5. **Tests**: differential tests covering every branch you ported (backends included).
+5. **Tests**: differential tests covering every branch you ported (backends included). A function
+   split at its I/O seam cannot be AST-compared with ours: pin Django's function by digest in
+   `tests/support/ported_drift.py` (`PORTED`; a Django function you call as it is because it runs no
+   I/O on your paths goes into `REUSED`), and list the module with the header in `PORT_FILES`
+   (`tests/unit/django_drift/test_ported_functions_drift.py` checks both). Compute a digest with
+   `function_digest("<path below django/>", "<qualname>")`.
 6. **Verify**: `uv run python -m tools.guards` (no A201/A202/A203), `uv run lint-imports`.
 
 When Django is upgraded: for each ledger entry, diff upstream between the old and new
 `verified_against` versions (`git diff 6.1.3..6.1.4 -- django/db/models/query.py` in a Django
-checkout), apply relevant changes to ports, bump `verified_against`.
+checkout), apply relevant changes to ports, bump `verified_against` and update the digests in
+`tests/support/ported_drift.py`.

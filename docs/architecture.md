@@ -96,9 +96,12 @@ contract as `run_core`. `engine.prefetch_level.prefetch_level_core(instances, na
 (`single=True`), split at `list(rel_qs)` (one `Evaluate`); the halves before and after it are in
 `_django.prefetch` (the preparation loop with its `_prefetched_objects_cache = {}`, `get_prefetcher`,
 the second `is_fetched` filter, `get_prefetch_querysets`; the assignment, which skips an instance
-whose relation was cached during the await, ADR-0010 Decision 8). So far only the plain forward
-foreign key is supported; any other prefetcher, a nested lookup and a `_base_manager` whose QuerySet
-has its own `prefetch_related` lookups raise `NotImplementedError` before any I/O.
+whose relation was cached, or whose key changed, during the await, ADR-0010 Decision 8). So far only
+the plain forward foreign key is supported; any other prefetcher, a nested lookup, instances whose
+FK attname is deferred (`afetch()` loads it first) and a `_base_manager` whose QuerySet has its own
+`prefetch_related` lookups raise `NotImplementedError` before any I/O, and a concrete field named as
+the lookup raises Django's `ValueError` without being loaded. The Django functions it ports or calls
+as they are are pinned by their AST (`tests/support/ported_drift.py`).
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
 ADR-0007 Decision 5); `engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache

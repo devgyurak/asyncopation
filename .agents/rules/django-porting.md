@@ -34,5 +34,9 @@ paths:
    (nothing is imported); the drift test requires the installed version to **equal**
    `verified_against` and pyproject to carry a requirement for the package that admits it: when the lock moves, re-read
    the pinned behaviour tests, then update `verified_against`.
-6. **Differential test every port** against the sync implementation on all backends.
-7. The `django-main` CI canary runs `tests/unit/django_drift tests/unit/compile -m "not django_pin"` (with mysqlclient installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1`, so the MySQL wrapper drift tests cannot skip) and `tests/integration` against Django main. When it breaks, update ports and bump `verified_against`. (The `django_pin` tests assert the pinned minor and are skipped there; `uv run --no-sync` is required, a re-sync would restore the locked Django.)
+6. **Differential test every port** against the sync implementation on all backends. A function
+   ported split at its I/O seam (the `afetch()` / prefetch ports, ADR-0010 Decision 9), or called as
+   it is because it runs no I/O on the paths we accept, is also pinned by the digest of its AST in
+   `tests/support/ported_drift.py` (`PORTED` / `REUSED`; the module with its `# Ported from` header
+   goes into `PORT_FILES`).
+7. The `django-main` CI canary runs `tests/unit/django_drift tests/unit/compile -m "not django_pin"` (with mysqlclient installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1`, so the MySQL wrapper drift tests cannot skip) and `tests/integration` against Django main. When it breaks, update ports, bump `verified_against` and update the digests in `tests/support/ported_drift.py`. (The `django_pin` tests assert the pinned minor and are skipped there; `uv run --no-sync` is required, a re-sync would restore the locked Django.)

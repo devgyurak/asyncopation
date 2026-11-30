@@ -35,7 +35,7 @@ from asyncopation.compile.scope import compile_scope
 from asyncopation.connection import lifecycle
 from asyncopation.connection.executor import current_executor
 from asyncopation.engine.compiled import CompiledQuery, ResultKind, compile_statement
-from asyncopation.engine.evaluate import evaluate_list
+from asyncopation.engine.evaluate import evaluate_list, require_alias
 from asyncopation.engine.execute import execute_multi, execute_single
 
 __all__ = [
@@ -193,12 +193,16 @@ async def run_core[T](core: Core[T], alias: str) -> T:
 
 def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> None:
     """Refuse a request this runner does not serve: a programming error (a core mixing the two
-    kinds of request), raised to the caller, never thrown into the core."""
-    if not isinstance(request, kinds):
+    kinds of request, or yielding something that is no request), raised to the caller, never
+    thrown into the core."""
+    if isinstance(request, kinds):
+        return
+    if isinstance(request, (*_SCOPED, *_SCOPELESS)):
         raise TypeError(
             f"{runner}() cannot serve a {type(request).__name__} request"
             f" (a core yielding it is driven by {other}())"
         )
+    raise TypeError(f"{runner}() got {request!r} from the core, which is not a request")
 
 
 async def run_scopeless_core[T](core: Core[T]) -> T:
@@ -230,7 +234,7 @@ async def run_scopeless_core[T](core: Core[T]) -> T:
                     answer = await evaluate_list(request.queryset)
                 else:
                     assert isinstance(request, BatchSize)  # `_require` refused the others
-                    await lifecycle.ensure_driver(request.alias)
+                    await lifecycle.ensure_driver(require_alias(request.alias))
                     answer = dq.bulk_batch_size(
                         lifecycle.compile_wrapper(request.alias), request.fields, request.count
                     )

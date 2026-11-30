@@ -16,6 +16,7 @@ from django.apps.registry import Apps
 from django.db import models
 from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
 
+from asyncopation.connection import registry
 from asyncopation.engine.compiled import ResultKind
 from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import (
@@ -88,6 +89,26 @@ def mixing_core(request: Any, log: list[str]) -> Core[Any]:
         raise
 
 
+def continuing_core(first: Any, second: Any) -> Core[str]:
+    """Handles the error of its first `Evaluate` and asks for another one."""
+    try:
+        yield Evaluate(first)
+    except Exception:
+        yield Evaluate(second)
+        return "continued"
+    return "no error"
+
+
+def stubborn_core(queryset: Any, log: list[str]) -> Core[Any]:
+    """Ignores `GeneratorExit` and yields again, so `close()` raises `RuntimeError`."""
+    try:
+        return (yield Evaluate(queryset))
+    except GeneratorExit:
+        log.append("ignored GeneratorExit")
+        yield Evaluate(queryset)
+    return None
+
+
 def raising_finally_core(queryset: Any, error: BaseException) -> Core[Any]:
     """A core whose cleanup raises ``error`` when the run is closed."""
     try:
@@ -125,6 +146,7 @@ class Outcome:
     error: BaseException | None = None
     log: list[Any] = field(default_factory=list)
     cancelled: bool = False
+    in_flight: int = 0
 
     @property
     def error_type(self) -> str | None:
@@ -161,9 +183,10 @@ async def cancelled_in_flight(env: CompileEnv, core: Core[Any], log: list[Any]) 
     await hold.wait_entered()
     task.cancel()
     await asyncio.wait([task])
+    in_flight = registry.in_flight(ALIAS)
     if task.cancelled():
-        return Outcome(error=_cancellation(task), log=log, cancelled=True)
-    return Outcome(error=task.exception(), log=log)
+        return Outcome(error=_cancellation(task), log=log, cancelled=True, in_flight=in_flight)
+    return Outcome(error=task.exception(), log=log, in_flight=in_flight)
 
 
 def _cancellation(task: asyncio.Future[Any]) -> BaseException | None:
@@ -174,12 +197,42 @@ def _cancellation(task: asyncio.Future[Any]) -> BaseException | None:
     return None
 
 
-def django_batch_size(fields: tuple[Any, ...], count: int) -> int:
-    """What Django's own (never connected) PostgreSQL wrapper answers for ``count`` objects, given
-    as the list ``in_bulk`` passes: no I/O."""
-    from tests.support.compile_wrappers import make_real_pg_wrapper
+async def failed_with_failing_cleanup(env: CompileEnv, error: Exception) -> Outcome:
+    """A run whose statement fails with an `Interrupt` (a `BaseException`: not thrown into the core)
+    and whose core's `finally` raises ``error`` on close."""
+    from tests.support.engine.runs import Interrupt
 
-    return make_real_pg_wrapper(ALIAS).ops.bulk_batch_size(list(fields), list(range(count)))
+    env.default.queue(Interrupt("driver interrupted"))
+    return await scopeless(raising_finally_core(Book.objects.all(), error))
+
+
+def django_batch_size(
+    fields: tuple[Any, ...], count: int, *, server_side_binding: bool = False
+) -> int:
+    """What Django's own (never connected) PostgreSQL wrapper answers for ``count`` objects, given
+    as the list ``in_bulk`` passes: no I/O. With server-side binding PostgreSQL has a parameter
+    limit (``max_query_params`` 65535), so the answer depends on the fields."""
+    from asyncopation._django.postgresql import BaseWrapper
+    from tests.support.compile_wrappers import PG_SETTINGS
+
+    options = {"server_side_binding": True} if server_side_binding else {}
+    settings: Any = {**PG_SETTINGS, "OPTIONS": options}
+    wrapper = BaseWrapper(settings, ALIAS)
+    return wrapper.ops.bulk_batch_size(list(fields), list(range(count)))
+
+
+async def batch_size_with_server_side_binding(fields: tuple[Any, ...], count: int) -> Outcome:
+    """``BatchSize`` on ``default`` while its compile-only wrapper reports the parameter limit of
+    server-side binding (restored afterwards: the wrapper is shared per alias)."""
+    from asyncopation.connection import lifecycle
+
+    await lifecycle.ensure_driver(ALIAS)
+    features = lifecycle.compile_wrapper(ALIAS).features
+    features.__dict__["max_query_params"] = 2**16 - 1
+    try:
+        return await scopeless(batch_size_core(ALIAS, fields, count))
+    finally:
+        del features.__dict__["max_query_params"]
 
 
 # -- the prefetch core ------------------------------------------------------------------------
@@ -232,7 +285,7 @@ def cache_authors(books: list[Book], authors: list[Author | None]) -> None:
         Book.author.field.set_cached_value(book, author)  # ty: ignore[missing-attribute]
 
 
-async def prefetch_authors_queued(env: CompileEnv, books: list[Book]) -> list[Any]:
+async def prefetch_authors_queued(books: list[Any]) -> list[Any]:
     """Prefetch the authors of ``books``; the rows are the ones the test queued."""
     return await run_scopeless_core(prefetch_level_core(books, "author"))
 
@@ -263,6 +316,52 @@ async def prefetch_while_another_task_assigns(env: CompileEnv, books: list[Book]
     env.default.queue(list(AUTHOR_ROWS))
     await run_scopeless_core(prefetch_level_core(books, "author"))
     return assigned
+
+
+async def prefetch_while_another_task_rekeys(env: CompileEnv, books: list[Book]) -> None:
+    """Run the prefetch; while its statement is in flight another task sets
+    ``books[0].author_id = 12`` (no relation cached)."""
+
+    async def rekey() -> None:
+        books[0].author_id = 12
+
+    env.default.during = rekey
+    env.default.queue(list(AUTHOR_ROWS))
+    await run_scopeless_core(prefetch_level_core(books, "author"))
+
+
+async def prefetch_failing(env: CompileEnv, books: list[Book]) -> Outcome:
+    """The prefetch, with its statement failing."""
+    env.default.queue(RuntimeError("statement failed"))
+    return await scopeless(prefetch_level_core(books, "author"))
+
+
+@dataclass(frozen=True)
+class GatheredPrefetches:
+    all_cached: bool
+    from_one_run: bool  # every cached author is an object one of the two runs loaded
+    results_differ: (
+        bool  # the two runs loaded distinct objects (so the check above means something)
+    )
+
+
+async def two_gathered_prefetches(env: CompileEnv, books: list[Book]) -> GatheredPrefetches:
+    """Two prefetches of the same books, both in flight before either ends."""
+    hold = env.default.hold_statements()
+    env.default.queue(list(AUTHOR_ROWS))
+    env.default.queue(list(AUTHOR_ROWS))
+    first = asyncio.ensure_future(run_scopeless_core(prefetch_level_core(books, "author")))
+    second = asyncio.ensure_future(run_scopeless_core(prefetch_level_core(books, "author")))
+    await hold.wait_entered(2)
+    hold.release()
+    loaded = await asyncio.gather(first, second)
+    cached = {id(book._state.fields_cache.get("author")) for book in books}  # ty: ignore[missing-attribute]
+    runs = [{id(author) for author in run} for run in loaded]
+    return GatheredPrefetches(
+        all_cached=all("author" in book._state.fields_cache for book in books),  # ty: ignore[unsupported-operator]
+        from_one_run=any(cached <= run for run in runs),
+        results_differ=not (runs[0] & runs[1]),
+    )
 
 
 async def prefetch_on_another_alias(env: CompileEnv) -> tuple[int, int]:
@@ -324,20 +423,77 @@ def _saved(instance: Any) -> Any:
     return instance
 
 
-# (instances, lookup) -> the error `prepare_level` raises before any I/O
-REFUSALS: dict[str, tuple[Callable[[], list[Any]], str]] = {
-    "forward-one-to-one": (lambda: [_saved(AuthorProfile(pk=1, author_id=10))], "author"),
-    "reverse-one-to-one": (lambda: [_saved(Author(pk=10))], "profile"),
-    "many-valued": (lambda: [_saved(Author(pk=10))], "books"),
-    "nested-lookup": (lambda: three_books(), "author__publisher"),
-    "base-manager-with-prefetch-lookups": (lambda: [_saved(Shelf(pk=1, owner_id=2))], "owner"),
-    "unknown-name": (lambda: three_books(), "nothing"),
-    "not-a-relation": (lambda: three_books(), "title"),
+def _books_deferring(attname: str) -> list[Book]:
+    books = three_books()
+    for book in books:
+        del book.__dict__[attname]
+    return books
+
+
+_PLAIN_FK_ONLY = "only a plain forward foreign key is supported"
+
+# name -> (instances, lookup, the error `prepare_level` raises before any I/O, a part of its message)
+REFUSALS: dict[str, tuple[Callable[[], list[Any]], str, str, str]] = {
+    "forward-one-to-one": (
+        lambda: [_saved(AuthorProfile(pk=1, author_id=10))],
+        "author",
+        "NotImplementedError",
+        _PLAIN_FK_ONLY,
+    ),
+    "reverse-one-to-one": (
+        lambda: [_saved(Author(pk=10))],
+        "profile",
+        "NotImplementedError",
+        _PLAIN_FK_ONLY,
+    ),
+    "many-valued": (
+        lambda: [_saved(Author(pk=10))],
+        "books",
+        "NotImplementedError",
+        _PLAIN_FK_ONLY,
+    ),
+    "nested-lookup": (three_books, "author__publisher", "NotImplementedError", "nested lookup"),
+    "base-manager-with-prefetch-lookups": (
+        lambda: [_saved(Shelf(pk=1, owner_id=2))],
+        "owner",
+        "NotImplementedError",
+        "own prefetch_related lookups",
+    ),
+    "deferred-fk-attname": (
+        lambda: _books_deferring("author_id"),
+        "author",
+        "NotImplementedError",
+        "['author_id'] is deferred",
+    ),
+    "unknown-name": (three_books, "nothing", "AttributeError", "Cannot find 'nothing'"),
+    "not-a-relation": (three_books, "title", "ValueError", "does not resolve"),
+    "deferred-field": (
+        lambda: _books_deferring("title"),
+        "title",
+        "ValueError",
+        "does not resolve",
+    ),
 }
+REFUSAL_NAMES = list(REFUSALS)
 
 
-async def refusal(env: CompileEnv, case: str) -> tuple[str | None, int]:
-    """(the error type, statements run) of prefetching the ``case`` of ``REFUSALS``."""
-    build, name = REFUSALS[case]
+@dataclass(frozen=True)
+class Refusal:
+    error: str | None
+    message_matches: bool
+    statements: int
+
+
+def expected_refusal(case: str) -> Refusal:
+    return Refusal(REFUSALS[case][2], True, 0)
+
+
+async def refusal(env: CompileEnv, case: str) -> Refusal:
+    """How prefetching the ``case`` of ``REFUSALS`` fails, and the statements it ran."""
+    build, name, _, fragment = REFUSALS[case]
     outcome = await scopeless(prefetch_level_core(build(), name))
-    return outcome.error_type, len(env.default.statements) + len(env.other.statements)
+    return Refusal(
+        outcome.error_type,
+        fragment in str(outcome.error),
+        len(env.default.statements) + len(env.other.statements),
+    )

@@ -10,6 +10,11 @@ extends in #17 (nested lookups, ``Prefetch``, ``to_attr``, many-valued relations
 A cancelled or failed run assigns nothing: relation caches are filled only after the evaluation.
 The ``_prefetched_objects_cache = {}`` that Django's preparation loop sets on the instances before
 the query may remain (empty, as after a prefetch that found nothing).
+
+The loaded objects get the fetch mode of the first instance, as Django's ``get_queryset`` gives
+them; ADR-0010 Decision 3 (every object ``afetch()`` loads is ``FETCH_RAISE_PEERS``) is the
+``afetch()`` caller's to apply. The caller also loads any deferred FK attname first (Decision 2):
+instances with one are refused.
 """
 
 # Ported from django/db/models/query.py::prefetch_related_objects, prefetch_one_level @ 6.1.3

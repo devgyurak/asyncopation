@@ -20,6 +20,7 @@ from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import run_scopeless_core
 from harness.catalog.models import Author, Book, Category, Restaurant
+from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_row
 from tests.support.sync_runner import run_core_sync
@@ -62,7 +63,12 @@ CASES: dict[str, tuple[Build, str]] = {
     "unknown-name": (lambda: list(Book.objects.order_by("pk")[:2]), "nothing"),
     "not-a-relation": (lambda: list(Book.objects.order_by("pk")[:2]), "title"),
 }
-CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
+# Cases that never reach a driver pass on every backend; the others need the asyncmy driver (#70).
+_NO_IO = frozenset({"no-instance", "unknown-name", "not-a-relation"})
+CASE_NAMES = [
+    pytest.param(name, id=name, marks=() if name in _NO_IO else XFAIL_UNTIL_ASYNCMY)
+    for name in CASES
+]
 
 
 def _loaded(obj: Any) -> tuple[str, int | None]:
@@ -70,18 +76,53 @@ def _loaded(obj: Any) -> tuple[str, int | None]:
     return type(obj._state.fetch_mode).__name__, None if peers is None else len(peers)
 
 
-def state_of(instances: list[Any]) -> tuple[Any, ...]:
-    """Snapshots, the prepared flag and the (mode, peers) of every cached related object."""
+def _related(instances: list[Any]) -> list[tuple[int, str, Any]]:
+    return [
+        (index, name, related)
+        for index, obj in enumerate(instances)
+        for name, related in sorted(obj._state.fields_cache.items())
+        if related is not None
+    ]
+
+
+def _sharing(instances: list[Any]) -> tuple[tuple[int, str, int], ...]:
+    """For each cached related object: the index of the first instance that holds the very same
+    object (the books of one author share one Author, as in Django)."""
+    first: dict[int, int] = {}
     return tuple(
-        (
-            snapshot(obj),
-            getattr(obj, "_prefetched_objects_cache", None),
-            tuple(
-                (name, None if related is None else _loaded(related))
-                for name, related in sorted(obj._state.fields_cache.items())
-            ),
-        )
-        for obj in instances
+        (index, name, first.setdefault(id(related), index))
+        for index, name, related in _related(instances)
+    )
+
+
+def _peers_lists(instances: list[Any]) -> int:
+    """How many distinct peers lists the cached related objects hold (one per evaluation)."""
+    return len(
+        {
+            id(related._state.peers)
+            for _, _, related in _related(instances)
+            if getattr(related._state, "peers", None) is not None
+        }
+    )
+
+
+def state_of(instances: list[Any]) -> tuple[Any, ...]:
+    """Snapshots, the prepared flag and the (mode, peers) of every cached related object, which
+    instances share one, and how many peers lists they hold."""
+    return (
+        tuple(
+            (
+                snapshot(obj),
+                getattr(obj, "_prefetched_objects_cache", None),
+                tuple(
+                    (name, None if related is None else _loaded(related))
+                    for name, related in sorted(obj._state.fields_cache.items())
+                ),
+            )
+            for obj in instances
+        ),
+        _sharing(instances),
+        _peers_lists(instances),
     )
 
 
@@ -127,14 +168,6 @@ class PrefetchTrio:
     django_statements: Statements = field(default_factory=list)
     sync_statements: Statements = field(default_factory=list)
     async_statements: Statements = field(default_factory=list)
-
-    @property
-    def runners_match_django(self) -> bool:
-        return self.sync_runner == self.django and self.async_runner == self.django
-
-    @property
-    def statements_match_django(self) -> bool:
-        return self.django_statements == self.sync_statements == self.async_statements
 
 
 def _django_side(name: str) -> tuple[Any, Statements]:

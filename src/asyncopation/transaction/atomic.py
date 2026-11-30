@@ -161,7 +161,7 @@ class AsyncAtomic:
     (ADR-0011 Decision 5).
     """
 
-    __slots__ = ("_entries", "_records", "durable", "savepoint", "using")
+    __slots__ = ("_entries", "_records", "_watched", "durable", "savepoint", "using")
 
     def __init__(self, using: str | None, savepoint: bool, durable: bool) -> None:
         self.using = DEFAULT_DB_ALIAS if using is None else using
@@ -173,15 +173,32 @@ class AsyncAtomic:
             weakref.WeakKeyDictionary()
         )
         self._entries = 0
+        self._watched: weakref.WeakSet[asyncio.Task[Any]] | None = None  # once shared
 
     # -- records (ADR-0011 Decision 5, amended 2026-11-30) -----------------------------------
     def _push(self, record: _Record) -> None:
         task = asyncio.current_task()
         assert task is not None  # pin() refused to run outside a task
         self._entries += 1
-        if self._entries > 1:
+        if self._entries == 2:  # now shared: from here on, a done task's records go
             self._drop_done()
-        self._records.setdefault(task, []).append(record)
+            self._watched = weakref.WeakSet()
+            for owner in list(self._records.keys()):
+                self._watch(owner)
+        stack = self._records.setdefault(task, [])
+        if self._watched is not None:
+            self._watch(task)
+        stack.append(record)
+
+    def _watch(self, task: asyncio.Task[Any]) -> None:
+        """Drop ``task``'s records once it is done (a done callback, registered once per task)."""
+        assert self._watched is not None
+        if task not in self._watched:
+            self._watched.add(task)
+            task.add_done_callback(self._forget)
+
+    def _forget(self, task: asyncio.Task[Any]) -> None:
+        self._records.pop(task, None)
 
     def _pop(self) -> _Record | None:
         """The record this exit leaves: the current task's last one; in a task without one (an
@@ -205,14 +222,22 @@ class AsyncAtomic:
     def _foreign_record(self) -> tuple[asyncio.Task[Any], list[_Record]] | None:
         if self._entries > 1:
             # The traceback of this error keeps this frame alive: no local may hold an owner
-            # task, or its record (and pin) would never be released.
+            # task or a record, or its pin would never be released.
             self._drop_done()
+            self._holders_end_here()
             raise RuntimeError(_FOREIGN_EXIT)
         loop = asyncio.get_running_loop()
         for task, records in list(self._records.items()):
             if records and task.get_loop() is loop:
                 return task, records  # entered once: this is the only record there ever was
         return None
+
+    def _holders_end_here(self) -> None:
+        """A refused exit runs in the generator that holds the record's pin (finalized here): that
+        pin outlives its holder frame, so it must refuse the owner for good."""
+        for records in list(self._records.values()):
+            for record in records:
+                record.executor.holder_ends_here()
 
     def _drop_done(self) -> None:
         """Drop the records of tasks that are done: none of them can be left any more, and a
@@ -258,10 +283,12 @@ class AsyncAtomic:
         executor, state = record.executor, record.state
         outgoing: BaseException | None = exc
         result: ExitResult | None = None
+        exit_failure: BaseException | None = None
         try:
             core = exit_core(state, record.block, exc, broken=executor.broken)
             result = await drive(core, executor)
         except BaseException as failure:
+            exit_failure = failure
             if not record.outermost and not isinstance(failure, Exception):
                 # The core only saw GeneratorExit; the cause is the cancellation (Decision 9).
                 state.mark_for_rollback(failure)
@@ -271,7 +298,13 @@ class AsyncAtomic:
             else:
                 outgoing = failure
         if record.outermost:
-            executor.transaction = None
+            if result is not None or state.ended or executor.broken:
+                executor.transaction = None
+            else:
+                # The exit did not end the transaction (a request refused in another task): the
+                # state stays, marked, so that the owner's next statement is refused by the gate
+                # instead of running in a transaction without its state.
+                state.mark_for_rollback(exit_failure)
         await self._leave_pin(record, outgoing)
         if outgoing is not None and outgoing is not exc:
             raise outgoing

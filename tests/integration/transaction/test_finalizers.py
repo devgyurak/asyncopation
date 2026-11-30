@@ -1,5 +1,6 @@
-"""Blocks exited in another task, blocks exited out of nesting order and blocks open during
-`close()` (ADR-0011 Decisions 5, 6 and 9, amended 2026-11-30; ADR-0001 Decision 10a). The
+"""Blocks exited in another task, blocks exited out of nesting order, a block held by a suspended
+generator and blocks open during `close()` (ADR-0011 Decisions 5, 6 and 9, amended 2026-11-30;
+ADR-0001 Decisions 3 amendment and 10a). The
 finalizer scenarios run on a pool of one connection, so "the next borrower" gets the connection the
 block held."""
 
@@ -7,6 +8,8 @@ import pytest
 from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
+from asyncopation.connection.executor import _SUSPENDED_HOLDER_MESSAGE
+from asyncopation.transaction.core import MISORDERED_EXIT_MESSAGE
 from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.hooks.aborts import notes_of
 from tests.support.transaction.live_finalizers import (
@@ -17,7 +20,9 @@ from tests.support.transaction.live_finalizers import (
     generator_finalized_in_another_task,
     nested_generator_finalized_in_another_task,
     outer_block_around_a_broken_off_generator,
+    outer_block_left_while_a_generator_block_is_open,
     shared_instance_finalized_elsewhere,
+    write_beside_a_suspended_holder,
 )
 
 pytestmark = XFAIL_UNTIL_ASYNCMY
@@ -119,6 +124,7 @@ async def test_a_shared_instance_refuses_an_exit_from_another_task_naming_aclosi
     # when
     outcome = await shared_instance_finalized_elsewhere(table, case=case)
     # then
+    assert outcome.owner_error is None  # the owner opened its blocks
     assert isinstance(outcome.error, RuntimeError)
     assert "aclosing" in str(outcome.error)
 
@@ -191,7 +197,7 @@ async def test_an_instance_entered_once_is_left_by_a_finalizer_after_its_owner_i
     # when
     outcome = await entered_once_owner_done(single_pool, via_rollback_exc=via_rollback_exc)
     # then
-    assert outcome.owner_done is True
+    assert (outcome.owner_error, outcome.owner_done) == (None, True)
     assert outcome.error is outcome.thrown
 
 
@@ -201,7 +207,9 @@ async def test_the_finalizer_attempts_the_rollback_and_notes_its_refusal(
 ):
     # when
     outcome = await entered_once_owner_done(single_pool, via_rollback_exc=via_rollback_exc)
-    # then
+    # then: the one request asked of the executor was the ROLLBACK, refused by the owner rule
+    # (before any event, so no observer saw it); the refusal is the note
+    assert outcome.attempts == [("rollback", "ConcurrentQueryError")]
     assert "ConcurrentQueryError" in " ".join(notes_of(outcome.error))
     assert "COMMIT" not in outcome.controls
     assert outcome.rows == []
@@ -243,6 +251,71 @@ async def test_an_outer_block_left_before_a_generator_block_returns_its_pin(sing
     # then
     assert isinstance(outcome.error, RuntimeError)  # the scenario reached the misordered exit
     assert outcome.pool_after == outcome.pool_before
+
+
+async def test_an_outer_block_left_with_a_generator_block_still_open_raises_the_order_error(
+    single_pool,
+):
+    # when: the middle block's order error was caught inside the outer block
+    outcome = await outer_block_left_while_a_generator_block_is_open(single_pool)
+    # then
+    assert isinstance(outcome.middle_error, RuntimeError)
+    assert type(outcome.outer_error) is RuntimeError
+    assert str(outcome.outer_error) == MISORDERED_EXIT_MESSAGE
+
+
+async def test_an_outer_block_left_with_a_generator_block_still_open_rolls_back_once(single_pool):
+    # when
+    outcome = await outer_block_left_while_a_generator_block_is_open(single_pool)
+    # then: no RELEASE / ROLLBACK TO for the middle block or the generator's; nothing committed
+    assert outcome.controls == ["BEGIN", "SAVEPOINT sp1", "SAVEPOINT sp2", "ROLLBACK"]
+    assert outcome.rows == []
+
+
+async def test_an_outer_block_left_with_a_generator_block_still_open_returns_the_pool(single_pool):
+    # when
+    outcome = await outer_block_left_while_a_generator_block_is_open(single_pool)
+    # then: back at baseline while the generator is still suspended
+    assert isinstance(outcome.outer_error, RuntimeError)  # the scenario reached the exit
+    assert outcome.pool_while_suspended == outcome.pool_before
+
+
+async def test_the_generator_closed_after_the_outer_block_sends_no_statement(single_pool):
+    # when
+    outcome = await outer_block_left_while_a_generator_block_is_open(single_pool)
+    # then
+    assert outcome.close_error is None
+    assert outcome.controls_after_close == outcome.controls
+
+
+# --------------------------------------------------------------------------- generator-held pin
+WHERE = pytest.mark.parametrize("where", ["inside", "after"])
+
+
+@WHERE
+async def test_a_write_beside_a_suspended_holder_raises_concurrent_query_error(single_pool, where):
+    # when: inside the `async for` body (a divergence from sync Django) or after its break
+    outcome = await write_beside_a_suspended_holder(single_pool, where=where)
+    # then
+    assert type(outcome.error) is ConcurrentQueryError
+    assert str(outcome.error) == _SUSPENDED_HOLDER_MESSAGE
+
+
+@WHERE
+async def test_a_write_beside_a_suspended_holder_commits_nothing(single_pool, where):
+    # when
+    outcome = await write_beside_a_suspended_holder(single_pool, where=where)
+    # then: neither the refused write nor the generator's (rolled back when it was closed)
+    assert outcome.rows == []
+
+
+@WHERE
+async def test_closing_the_generator_after_a_refused_write_returns_the_pool(single_pool, where):
+    # when
+    outcome = await write_beside_a_suspended_holder(single_pool, where=where)
+    # then
+    assert isinstance(outcome.error, ConcurrentQueryError)  # the write was refused
+    assert outcome.pool_after_close == outcome.pool_before
 
 
 # --------------------------------------------------------------------------- close(timeout)

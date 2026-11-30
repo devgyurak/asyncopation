@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from harness.catalog.models import Book
+from harness.settings import VENDOR
 from tests.support.aio import collect
 from tests.support.executors.ops import in_gather_child, raised_by
 from tests.support.hooks.events import Recorder
@@ -31,6 +32,7 @@ from tests.support.transaction.live_sql import (
     settled_snapshot,
     sleep_statement,
 )
+from tests.support.transaction.unit_script import raised_by as raised_unless_unimplemented
 
 GATED_READS: list[Any] = [
     "acount",
@@ -41,14 +43,21 @@ GATED_READS: list[Any] = [
     "stream",
     pytest.param(
         "aiterator",
-        marks=pytest.mark.xfail(strict=True, reason="aiterator() arrives with #15"),
+        # PostgreSQL only: elsewhere the module's XFAIL_UNTIL_ASYNCMY applies (no async driver).
+        marks=pytest.mark.xfail(
+            VENDOR == "postgresql",
+            raises=NotImplementedError,
+            strict=True,
+            reason="aiterator() arrives with #15",
+        ),
         id="aiterator",
     ),
 ]
 """Ways to reach the database inside a marked block: ``aobjects`` reads (count, list, ``async
 for`` - which evaluates through ``alist`` - and ``aiterator``, a strict xfail until #15 implements
-it) and raw SQL on the pinned executor (statements and a stream). Each is its own case: ``async
-for`` and the stream are not stand-ins for ``aiterator``."""
+it: ``AsyncQuerySet.aiterator`` raises ``NotImplementedError``, which the scenario lets propagate)
+and raw SQL on the pinned executor (statements and a stream). Each is its own case: ``async for``
+and the stream are not stand-ins for ``aiterator``."""
 
 
 async def _aiterator() -> Any:
@@ -119,12 +128,13 @@ async def read_after_caught_merged_failure(kind: str, table: str) -> Gated:
             seen["needs_rollback"] = getattr(transaction, "needs_rollback", None)
             during = Recorder()
             with observe(during):
-                seen["refused"] = await raised_by(_read(kind)())
+                seen["refused"] = await raised_unless_unimplemented(_read(kind)())
             seen["refused_events"] = len(during.events)
-            seen["child"] = await raised_by(in_gather_child(_read(kind)()))
+            seen["child"] = await raised_unless_unimplemented(in_gather_child(_read(kind)()))
 
     with observe(whole):
-        exit_error = await raised_by(run())
+        # An unimplemented read (``NotImplementedError``) fails the test instead of being observed.
+        exit_error = await raised_unless_unimplemented(run())
     return Gated(
         seen["inner"],
         seen["refused"],

@@ -121,6 +121,9 @@ class AtomicState:
     run_on_commit: list[Hook] = field(default_factory=list)
     savepoint_state: int = 0
     committed: bool = False
+    ended: bool = False
+    """The transaction was committed or rolled back (an outermost exit that did not end it, e.g.
+    a request refused in another task, keeps the state attached and marked)."""
 
     def new_savepoint_id(self) -> str:
         """``s_x{n}`` from the per-transaction counter (Django's ``s{thread}_x{n}`` minus the
@@ -158,6 +161,7 @@ class AtomicState:
         and the rollback mark go with it."""
         self.run_on_commit = []
         self.clear_rollback()
+        self.ended = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +197,7 @@ def enter_core(state: AtomicState, block: Block, *, broken: bool) -> ControlCore
         state.savepoint_ids = []
         state.run_on_commit = []
         state.committed = False
+        state.ended = False
     if state.atomic_blocks:
         # We're already in a transaction; create a savepoint, unless we were told not to or
         # we're already in a transaction that's marked for rollback (or broken: Django's
@@ -263,6 +268,7 @@ def exit_core(
                     handled = True
                     raise
                 state.committed = True
+                state.ended = True
         else:
             # This flag will be set to True again if there isn't a savepoint allowing to perform
             # the rollback at this level.

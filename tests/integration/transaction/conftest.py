@@ -1,5 +1,6 @@
 """Fixtures for the async_atomic integration tests: a vendor-neutral scratch table on the live
-test database and a configured registry (default pool, or a pool of one connection)."""
+test database and a configured registry (default pool, a pool of one connection, or a second
+alias on the same database)."""
 
 from __future__ import annotations
 
@@ -42,6 +43,18 @@ async def single_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterato
         "pool": {"min_size": 1, "max_size": 1, "timeout": 5},
     }
     with patched_alias_settings("default", OPTIONS=options):
+        prepare_registry()
+        yield tx_table
+        await release_drivers()
+
+
+@pytest.fixture
+async def two_aliases(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
+    """`table` with a second alias `other` copied from `default` (the same test database, a pool of
+    its own): the registry is configured for both, and the drivers of both are closed afterwards."""
+    from tests.support.transaction.live_aliases import alias_copy
+
+    with alias_copy():
         prepare_registry()
         yield tx_table
         await release_drivers()

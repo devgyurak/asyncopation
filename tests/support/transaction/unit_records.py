@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,13 +20,26 @@ from tests.support.executors.fakes import ExecEnv
 from tests.support.transaction.unit_atomic import ALIAS, SELECT, kinds, logged, notes_of
 from tests.support.transaction.unit_script import raised_by
 
+SETTLE_ROUNDS = 200
+"""The most rounds ``settle`` runs before it gives up (the caller's assertion then fails on the
+state it observes)."""
 
-async def settle(rounds: int = 5) -> None:
+
+async def settle(until: Callable[[], bool], rounds: int = SETTLE_ROUNDS) -> bool:
     """Collect garbage and let the loop run the async-generator finalizers it scheduled (each
-    ``aclose()`` runs in a task of its own), a few times over: deterministic, no clock."""
+    ``aclose()`` runs in a task of its own), round after round until ``until()`` holds - at most
+    ``rounds`` times. Deterministic (no clock); whether the condition was reached."""
     for _ in range(rounds):
         gc.collect()
         await asyncio.sleep(0)
+        if until():
+            return True
+    return False
+
+
+def in_flight_is(count: int) -> Callable[[], bool]:
+    """``registry.in_flight(ALIAS) == count`` (a ``settle`` condition)."""
+    return lambda: registry.in_flight(ALIAS) == count
 
 
 class LoopErrors:
@@ -91,10 +104,10 @@ async def shared_generator_finalized_during_another_block(
         running = asyncio.create_task(victim())
         await started.wait()
         await asyncio.create_task(consumer())
-        await settle()
+        await settle(in_flight_is(1))  # the consumer's pin is returned
         proceed.set()
         victim_error = await raised_by(running)
-        await settle()
+        await settle(in_flight_is(0))
     finally:
         errors.close()
     # The log is shared by both connections: the victim's writes and the one COMMIT are its own.
@@ -172,14 +185,14 @@ async def generator_finalized_after_its_task_was_collected(env: ExecEnv) -> Coll
         task.add_done_callback(lambda _task: finished.set())
         del task
         await finished.wait()
-        await settle()
+        await settle(in_flight_is(0))
     finally:
         errors.close()
     return Collected(errors.exceptions, kinds(env), registry.in_flight(ALIAS), env.default.released)
 
 
 # -- a record kept alive by its rollback_exc (m2) ---------------------------------------------
-async def shared_block_abandoned_after_a_timeout(env: ExecEnv, kind: str) -> Collected:
+async def shared_block_abandoned_with_a_rollback_exc(env: ExecEnv, kind: str) -> Collected:
     """A generator on the shared ``X`` catches a failing inner ``savepoint=False`` block (``kind``:
     ``"timeout"`` - an ``asyncio.timeout`` expiring - or ``"value"``) so that ``rollback_exc`` is
     set, yields, and is closed in another task while a second task holds a block on ``X``."""
@@ -218,7 +231,7 @@ async def shared_block_abandoned_after_a_timeout(env: ExecEnv, kind: str) -> Col
         proceed.set()
         await running
         del running
-        await settle()
+        await settle(in_flight_is(0))
     finally:
         errors.close()
     return Collected(errors.exceptions, kinds(env), registry.in_flight(ALIAS), env.default.released)
@@ -303,26 +316,65 @@ async def nested_block_exited_before_its_inner_one(env: ExecEnv) -> NestedOutOfO
     return NestedOutOfOrder(seen[0], seen[1], outer_error, kinds(env), registry.in_flight(ALIAS))
 
 
+@dataclass(frozen=True)
+class OuterLeftOpen:
+    middle_error: BaseException | None
+    outer_error: BaseException | None
+    kinds: list[str]
+    in_flight: int
+    released: list[bool]
+    close_error: BaseException | None
+    """What closing the generator after the outer block raised."""
+    kinds_after_close: list[str]
+
+
+async def outer_block_left_while_the_generator_is_still_open(env: ExecEnv) -> OuterLeftOpen:
+    """outer { middle { take one row of a generator holding a block } } - the middle block exits
+    while the generator's block is still open (its ``RuntimeError`` is caught); the outer block
+    then exits normally with the generator still suspended, and the generator is closed (in this
+    task) afterwards."""
+    seen: list[BaseException | None] = []
+    rows = _rows(async_atomic())
+
+    async def middle() -> None:
+        async with async_atomic():
+            await rows.__anext__()
+
+    async def outer() -> None:
+        async with async_atomic():
+            seen.append(await raised_by(middle()))
+
+    outer_error = await raised_by(outer())
+    before = kinds(env)
+    in_flight, released = registry.in_flight(ALIAS), list(env.default.released)
+    close_error = await raised_by(rows.aclose())
+    return OuterLeftOpen(seen[0], outer_error, before, in_flight, released, close_error, kinds(env))
+
+
 def records_of(block: AsyncAtomic) -> int:
     """How many open records ``block`` holds, over all tasks."""
     return sum(len(records) for records in block._records.values())
 
 
 __all__ = [
+    "SETTLE_ROUNDS",
     "Collected",
     "NestedOutOfOrder",
     "OutOfOrder",
+    "OuterLeftOpen",
     "SharedFinalized",
     "SharedRefused",
     "exit_without_a_record",
     "generator_finalized_after_its_task_was_collected",
+    "in_flight_is",
     "nested_block_exited_before_its_inner_one",
     "notes_of",
     "once_entered_instance_exited_after_its_owner_ended",
     "outer_block_around_a_broken_async_for",
+    "outer_block_left_while_the_generator_is_still_open",
     "records_of",
     "settle",
-    "shared_block_abandoned_after_a_timeout",
+    "shared_block_abandoned_with_a_rollback_exc",
     "shared_generator_finalized_during_another_block",
     "shared_instance_exited_from_another_task_with_one_record",
 ]

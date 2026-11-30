@@ -218,7 +218,7 @@ gate: while its `transaction` slot (a read-only `TransactionState` protocol, set
 block) has `needs_rollback`, statements, streams and savepoint calls raise
 `TransactionManagementError` from `rollback_exc`, after the owner, closed and busy checks and before
 `_run` (no event), while BEGIN / COMMIT / ROLLBACK are not gated (ADR-0001 Decision 10b amendment).
-`check_owner()` (closed and owner checks, not busy) and `close_streams()` are public for
+`check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
 `async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its
 own block ended) or the alias's borrowed executor. Every call to a connection - statements,
@@ -243,7 +243,9 @@ without an exception while marked or broken rolls back and raises `TransactionMa
 (after the pin exited at the outermost level). `AsyncAtomic` keeps its open blocks per task (a weak
 mapping), so one instance serves concurrent tasks; an exit in a task without a record (an async
 generator finalized elsewhere) is served only by an instance entered once, a shared instance
-refuses it. The exit core checks that its block is the innermost open one: a block left out of
+refuses it. A pin opened inside an async generator (not one driven by `asynccontextmanager`)
+serves only that generator's body: while the generator is suspended, its use from the iterating
+task raises `ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit core checks that its block is the innermost open one: a block left out of
 nesting order (a generator suspended inside it) rolls back or marks the transaction and raises
 `RuntimeError`. Commit hooks run after the outermost pin
 returned its connection, only when the COMMIT returned, FIFO, awaiting awaitable results; logging

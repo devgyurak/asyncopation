@@ -8,6 +8,7 @@
 - Amended: 2026-11-25 (#5, PR #52) - Decision 8 (pool sizing defaults are decided by benchmark in #8, not in the ADR-0004 implementation issue; the provisional `min_size=1`, `max_size=10` stay); approved by: maintainer (@devgyurak), 2026-11-25 in the PR #52 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
 - Amended: 2026-11-25 (#5, PR #61) - Decision 3 (D1: one public exception in `asyncopation.errors`, three messages; `pin`, `PinnedExecutor` and the owner/re-entrancy/closed checks), Decision 4 (a same-alias pin from a non-owner task raises with its own message), Decision 6c (D2: a broken transaction raises Django's `TransactionManagementError`; the pool drops the closed connection), new Decision 10 (D3: a pin is one in-flight unit; D4: transaction-control passthroughs without policy) and Validation; approved by: maintainer (@devgyurak), 2026-11-25 in the PR #61 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
 - Amended: 2026-11-30 (#19, PR #78) - Decision 7 (`async_atomic` closes a stream still open before the block's closing statement, ADR-0011), Decision 10b (the executor enforces one flag of the `async_atomic` policy: the `PinnedExecutor.transaction` slot typed by a read-only `TransactionState` Protocol (`needs_rollback`, `rollback_exc`), the `needs_rollback` gate on statements, streams and savepoint calls but not on `begin` / `commit` / `rollback`, public `check_owner()` and `close_streams()`; the policy itself is ADR-0011) and new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #78 review (direction chosen by the maintainer 2026-11-30 on #19); architect verdict: APPROVE (architect review 2026-11-30, final PR #78 text)
+- Amended: 2026-11-30 (#19, PR #NN) - Decision 3 (a pin opened inside an async generator is usable only while that generator runs; ADR-0011 Decision 5 amendment), Decision 10b (`check_owner()` includes that check) and Validation; approved by: (pending; direction chosen by the maintainer 2026-11-30 on the #19 implementation review); architect verdict: (pending)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -69,6 +70,31 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    and a restored copy would revive or drop other pins' entries). A closed executor stays visible to
    child tasks that copied the context (they get the error); `current_executor` hands the owner
    task a borrowed executor again once its own block has ended.
+   *Amended 2026-11-30 (#19, PR #NN) - a pin held by a suspended async generator:* an async
+   generator shares the context of the task that iterates it, so a pin its body opened stays in that
+   task's context while the generator is suspended - after `async for ... break` the task's later
+   statements, blocks and `on_commit` calls would run in the generator's transaction, which its
+   finalizer later rolls back (sync Django closes such a generator at once by reference counting).
+   So `pin()` records the innermost async generator among its callers - skipping generators driven
+   by `contextlib.asynccontextmanager`, whose suspension inside an `async with` body is intended - as
+   the identity and code of its frame (not the frame itself, which would keep its locals alive).
+   While that frame is not on the current call stack, every use of the executor that passes the
+   owner check (statements, streams, savepoints, transaction control, `check_owner()` for
+   `on_commit`, and re-pinning the alias) raises `ConcurrentQueryError` with a message of its own
+   that names `contextlib.aclosing`; the generator's own exit (it resumes the frame) is unaffected.
+   This includes the body of an `async for` over the generator, which sync Django runs in the
+   generator's transaction (ADR-0011 divergence). The exemption matches the code of `contextlib`'s
+   `_AsyncGeneratorContextManager.__aenter__` / `__aexit__` only; that code also runs for
+   `AsyncExitStack.enter_async_context` and FastAPI yield dependencies. Generators driven by any
+   other wrapper (third-party equivalents, subclasses that override these methods) count as held
+   and fail loudly; no case runs silently in the wrong transaction. The walk relies on CPython's
+   `sys._getframe` and on `f_back` linking a running generator frame to the frame that resumed it.
+   The identity is valid while the frame lives: an executor that outlives its holder frame (a
+   shared `async_atomic` instance refusing the generator's exit, ADR-0011 Decision 5) is marked
+   held for good; a generator collected without running its exit at all (no loop finalizer) is a
+   residual risk of identity reuse. The cost is one walk of the caller frames per new pin
+   (`sys._getframe` creates the frame objects along it) and, only for a generator-held pin, one
+   walk per use (a refusal walks the whole stack, on the error path only).
 4. **Nested blocks.** `async_atomic` on the same alias in a non-owner task raises (it never opens an
    independent transaction on another connection; *amended 2026-11-25 (#5, PR #61): `pin()` raises
    `ConcurrentQueryError` with its own message*). `async_atomic` on a different alias is
@@ -177,7 +203,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
        broken-transaction message, chained from `rollback_exc`, after the owner, closed and busy checks
        and before `_run` (no ADR-0005 event); `begin` / `commit` /
        `rollback` are not gated. The owner check is public (`check_owner()`: the closed and
-       owner checks, not the busy check; used by `on_commit`), and so is the stream teardown (`close_streams()`, used before a block's
+       owner checks - *amended 2026-11-30 (#19, PR #NN): and the suspended-generator check of
+       Decision 3* - not the busy check; used by `on_commit`), and so is the stream teardown (`close_streams()`, used before a block's
        closing statement, Decision 7).*
     c. Every call to a connection from either executor - statements, streams and transaction
        control (`begin` / `commit` / `rollback` / savepoint calls) - goes through one internal
@@ -197,6 +224,11 @@ in a new task (Starlette `BaseHTTPMiddleware`, anyio task groups, `asyncio.shiel
 outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
 
 ## Validation
+- *Amended 2026-11-30 (#19, PR #NN):* unit and integration: after `async for ... break` over an
+  async generator whose body opened the pin, a statement, a new block and `on_commit` in the
+  iterating task raise `ConcurrentQueryError` and send nothing; a pin opened in an
+  `asynccontextmanager` generator serves its `async with` body; statements inside the generator
+  between yields run; once the generator is closed the task borrows again.
 - integration: gathered queries run concurrently (wall time < sum of `pg_sleep`s)
 - integration: pinned connection is reused inside `async_atomic`; released on cancel
 - integration: `gather` / `TaskGroup` children querying inside `async_atomic` raise

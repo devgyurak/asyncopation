@@ -233,9 +233,9 @@ verified_against = "6.1.3"
 
 [[internal]]
 module = "django.db.transaction"
-names = ["Atomic.__enter__", "Atomic.__exit__", "atomic"]
+names = ["Atomic", "Atomic.__enter__", "Atomic.__exit__", "atomic"]
 used_by = ["src/asyncopation/transaction/core.py", "src/asyncopation/transaction/atomic.py"]
-reason = "Ported (ADR-0011): `enter_core` / `exit_core` are `Atomic.__enter__` / `__exit__` as sans-I/O cores with the same structure and branch order (durable check and message, savepoint stack, needs_rollback propagation, COMMIT -> ROLLBACK and savepoint error handling); `async_atomic()` keeps `atomic()`'s callable `using` form. Dropped: `_from_testcase`, the non-autocommit entry branch, `connection.close()` after a failed ROLLBACK; a broken executor takes the `closed_in_transaction` branch."
+reason = "Ported (ADR-0011): `enter_core` / `exit_core` are `Atomic.__enter__` / `__exit__` as sans-I/O cores with the same structure and branch order (durable check and message, savepoint stack, needs_rollback propagation, COMMIT -> ROLLBACK and savepoint error handling); `AsyncAtomic` keeps `Atomic`'s context-manager / decorator duality (a fresh block per decorated call) and `async_atomic()` keeps `atomic()`'s callable `using` form. Dropped: `_from_testcase`, the non-autocommit entry branch, `connection.close()` after a failed ROLLBACK; a broken executor takes the `closed_in_transaction` branch."
 verified_against = "6.1.3"
 ported = true
 

@@ -14,7 +14,14 @@
   an instance entered once, a shared instance always refuses, done tasks' records dropped, the exit
   with no record), Decision 6 (exit out of nesting order), Decisions 7, 8 and 9 (that exit's error
   and mark; the refusal as the one exception to Decision 9), Consequences, the divergence table
-  and Validation; approved by: (pending); architect verdict: (pending)
+  and Validation; approved by: (pending); architect verdict: APPROVE WITH CHANGES (architect review
+  2026-11-30, 7 changes applied). Then, after the implementation review (same PR): Decision 5 (an
+  outermost block held by a suspended async generator; done-callback wording), Decision 6 (the
+  state is detached only when the exit ended the transaction; `__aenter__` / `__aexit__`, not the
+  drive loop, take the snapshot of `broken`), Decision 10 (`check_owner()`), Consequences, the
+  divergence table and Validation; approved by: (pending; direction chosen by the maintainer
+  2026-11-30); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, 6 changes
+  applied)
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -200,23 +207,36 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    such an exit with `RuntimeError` (naming `contextlib.aclosing` as the fix) and touches no record,
    however many records are open - even when the exit carries an exception: the `RuntimeError`
    replaces it (chained by `__context__`), the one exception to Decision 9, because a note on the
-   `GeneratorExit` of a finalizer task would be lost. A shared instance also drops the records of tasks that are done,
-   on every entry and before it refuses an exit: a done task can exit nothing, and a
-   `rollback_exc` traceback (through `asyncio.timeout`, for instance) can hold the task and keep
+   `GeneratorExit` of a finalizer task would be lost. A shared instance also drops a task's records
+   once the task is done (a done callback, registered once per task from the instance's second
+   entry on; the records of tasks already done then are dropped at that entry) and before it
+   refuses an exit: a done task can exit nothing, and a `rollback_exc` traceback (through `asyncio.timeout`, for instance) can hold the task and keep
    its record alive. When the instance has no record for the exit at all (never entered, already
    exited, or the owner task was collected), an exit with an exception does nothing and lets that
    exception propagate, and an exit without one raises `RuntimeError` (a message of its own). A
    refused or abandoned block's pin is released when its record goes: when the owner task is
-   garbage-collected (the mapping holds tasks weakly), or, for a shared instance, at its next
-   entry or refused exit once the owner task is done; the loop's async-generator hook then
-   finalizes the suspended `pin()`. A shared instance that is neither entered nor exited again
-   keeps the pin until the owner task is collected. Its
+   garbage-collected (the mapping holds tasks weakly), or, for a shared instance, as soon as the
+   owner task is done; the loop's async-generator hook then finalizes the suspended `pin()`. Its
    transaction is ended by the driver reset (Decision 9). The README documents that an async
    generator holding a shared instance must be closed in its own task, and that a task which has
    its own open block on a shared instance and closes another task's generator holding the same
    instance ends its own block instead (the two exits cannot be told apart).
 
-6. **Exit** (port of `__exit__`). The drive loop passes a snapshot of `executor.broken` into the
+   *Amended 2026-11-30 (#19, PR #NN) - an outermost block held by a suspended async generator:* a
+   block whose body yields inside an async generator leaves its pin in the context of the task that
+   iterates the generator, so after `async for ... break` that task's later statements, blocks and
+   `on_commit` calls would run in the generator's transaction, which the generator's finalizer then
+   rolls back. The pin refuses them instead (ADR-0001 Decision 3 amendment): while the generator
+   that opened it is suspended - in the `async for` body as well as after `break` - any use of it
+   raises `ConcurrentQueryError` naming `contextlib.aclosing`, before anything is sent. Sync Django
+   runs such a loop body in the generator's transaction; here the loop body must not use that
+   alias (a divergence). A generator driven by
+   `contextlib.asynccontextmanager` is exempt (its `async with` body is meant to run inside the
+   block). Once the generator's own exit has ended the block, the task borrows again, as in Django
+   after reference counting closed the generator.
+
+6. **Exit** (port of `__exit__`). `__aexit__` (*amended 2026-11-30, PR #NN:* not the drive
+   loop; `__aenter__` likewise for the entry core) passes a snapshot of `executor.broken` into the
    exit core.
    - **Broken** (a cancelled statement or a lost connection, ADR-0001 6c): Django's
      `closed_in_transaction` branch - no request at any level, not even the outermost ROLLBACK;
@@ -235,7 +255,11 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
      sid are dropped (Django does this in `savepoint_rollback`, B:416-420, after the statement
      succeeded). A failed `_SavepointRollback` drops nothing.
    - The outermost block detaches the state, then exits the pin (the connection goes back to the
-     pool, ADR-0001 Decision 5), then runs the hooks (Decision 10).
+     pool, ADR-0001 Decision 5), then runs the hooks (Decision 10). *Amended 2026-11-30 (#19, PR
+     #NN):* it detaches the state only when the exit ended the transaction (committed, rolled back
+     or broken); an exit whose request was refused (in another task) leaves the state attached and
+     marked with that error: until the pin has exited, the owner's statements hit the gate (defence
+     in depth).
    - *Amended 2026-11-30 (#19, PR #NN):* blocks of one transaction exit in the reverse order of
      entry: before anything else the exit core checks that its block is `atomic_blocks[-1]`. A
      block that is not (a generator holding an inner block left suspended by `async for ...
@@ -307,8 +331,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
 10. **Commit hooks** (D2). `on_commit` checks `callable(func)` first (Django's `TypeError`), then
     the alias: an unknown `using` raises the same `ImproperlyConfigured` as `async_atomic`,
     checked without opening the alias. Then it looks at `current_executor(using)`: a pinned
-    executor is checked with `PinnedExecutor.check_owner()` (the closed and owner checks, not the
-    busy check: as in Django, a hook may be registered while a stream is open; made public by the
+    executor is checked with `PinnedExecutor.check_owner()` (the closed, owner and - *amended
+    2026-11-30, PR #NN* - suspended-generator checks, not the busy check: as in Django, a hook may be registered while a stream is open; made public by the
     ADR-0001 amendment), so a call from a child task, or on a pin whose block has exited, raises
     `ConcurrentQueryError` (it is a use of the pinned executor, ADR-0001 Decisions 3 and 5); with
     a `transaction` slot it appends `(set(savepoint_ids), func, robust)`; otherwise (a borrowed
@@ -361,6 +385,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
 | `rollback_exc` | set by `mark_for_rollback_on_error` only, never cleared | set with every `needs_rollback = True`, cleared when healthy again |
 | Stream open at a nested block's normal exit | server-side cursor survives RELEASE SAVEPOINT | closed before RELEASE; a later read raises |
 | Nested exit failing with an exception the ported clauses do not handle | not handled (the savepoint stays) | marks the transaction for rollback (Decision 9) |
+| Use of the alias by the iterating code while a generator holding a block is suspended (loop body, after `break`) | runs in the generator's transaction | `ConcurrentQueryError` (Decision 5) |
 | Blocks exited out of nesting order (a generator left suspended) | reference counting closes a sync generator at once, in nesting order | rollback or rollback mark, then `RuntimeError` (Decision 6) |
 
 ## Consequences
@@ -377,9 +402,12 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
 - Work inside a block stays in its task (ADR-0001): `gather` children that query, nest a block or
   call `on_commit` raise `ConcurrentQueryError`.
 - An async generator that holds a shared `AsyncAtomic` (one entered more than once) and is
-  finalized in another task cannot be exited there; its pin is released when the owner task is
-  collected, or at the instance's next entry or refused exit once that task is done (Decision 5,
-  amended 2026-11-30, PR #NN).
+  finalized in another task cannot be exited there; its pin is released once the owner task is
+  done (Decision 5, amended 2026-11-30, PR #NN).
+- A block opened inside an async generator serves only that generator's body: while the generator
+  is suspended (in the `async for` body as well as after `break`), the iterating task's use of that
+  alias raises `ConcurrentQueryError` until the generator runs or is closed (Decision 5, amended
+  2026-11-30, PR #NN). Sync Django runs such a loop body in the generator's transaction.
 - A task that has its own open block on a shared instance and closes (`aclose()`) another task's
   generator holding the same instance ends its own block, not the generator's: the two exits
   cannot be told apart. A generator holding a shared instance must be closed in its own task.
@@ -443,6 +471,13 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   inner one marks the transaction, nulls the sids above it and raises, and every enclosing block
   then fails the same check until the generator is closed; the inner block's later exit sends no
   request.
+- unit and integration *(amended 2026-11-30, PR #NN)*: an outermost block held by a suspended
+  async generator - in the `async for` body and after `break`, a statement, a new block and
+  `on_commit` raise `ConcurrentQueryError` and send nothing, no row is committed; nested generators
+  (the outer one's body while the inner one holding the block is suspended raises); after a shared
+  instance refused the generator's exit, the open pin refuses the owner for good; an `asynccontextmanager` generator's
+  block serves its `async with` body; the task borrows again once the generator is closed; a
+  shared instance's records go when the owner task is done.
 - integration: inside a block, a `gather` child's query, nested block and `on_commit` raise
   `ConcurrentQueryError`; a child's `on_commit` after the block exited raises; another alias nests
   independently, `on_commit(using=other)` included; an `aobjects` read inside the block sees the

@@ -5,17 +5,22 @@ from django.db import DatabaseError, Error, IntegrityError, OperationalError
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.transaction.core import (
+    MISORDERED_EXIT_MESSAGE,
+    Block,
     ExitResult,
     _Commit,
     _Rollback,
     _SavepointRelease,
     _SavepointRollback,
+    exit_core,
 )
 from tests.support.transaction.unit_script import (
     exit_innermost,
     hook_entry,
     hook_names,
+    named_hook,
     nested,
+    open_blocks,
     outermost,
     run_scripted,
     shape,
@@ -451,3 +456,96 @@ def test_exit_core_of_a_broken_transaction_pops_the_block(state, expected):
     run_scripted(exit_innermost(state, None, broken=True))
     # then
     assert shape(state) == expected
+
+
+# -- a block that is not the innermost open one (Decision 6, amended 2026-11-30) ---------------
+
+
+def test_exit_core_of_a_broken_misordered_outermost_block_sends_no_rollback():
+    # given: the outermost block leaves while a nested one is still open
+    state = open_blocks(2)
+    block = state.atomic_blocks[0]
+    # when
+    run = run_scripted(exit_core(state, block, None, broken=True))
+    # then
+    assert run.requests == []
+    assert shape(state) == (0, 0)
+    assert type(run.result.misordered) is RuntimeError
+    assert run.result.outermost is True
+
+
+def test_exit_core_of_a_misordered_outermost_block_rolls_back_and_clears_the_state():
+    # given
+    state = open_blocks(2)
+    state.add_hook(named_hook("dropped"), robust=False)
+    block = state.atomic_blocks[0]
+    # when
+    run = run_scripted(exit_core(state, block, None, broken=False))
+    # then
+    assert run.requests == [_Rollback()]
+    assert (shape(state), hook_names(state), state.needs_rollback) == ((0, 0), [], False)
+    assert str(run.result.misordered) == MISORDERED_EXIT_MESSAGE
+
+
+def test_exit_core_swallows_a_failed_rollback_of_a_misordered_outermost_block():
+    # given
+    state = open_blocks(2)
+    state.add_hook(named_hook("dropped"), robust=False)
+    block = state.atomic_blocks[0]
+    # when
+    run = run_scripted(exit_core(state, block, None, broken=False), {0: OperationalError("x")})
+    # then: the state is cleared all the same
+    assert (run.requests, run.error) == ([_Rollback()], None)
+    assert (shape(state), hook_names(state), state.needs_rollback) == ((0, 0), [], False)
+    assert type(run.result.misordered) is RuntimeError
+
+
+@pytest.mark.parametrize(
+    ("position", "sids"),
+    [
+        pytest.param(1, [None, None], id="first-nested"),
+        pytest.param(2, ["s_x1", None], id="second-nested"),
+    ],
+)
+def test_exit_core_of_a_misordered_nested_block_takes_the_savepoints_above_it_away(position, sids):
+    # given: four open blocks (savepoints s_x1..s_x3); the one at `position` leaves early
+    state = open_blocks(4)
+    block = state.atomic_blocks[position]
+    # when
+    run = run_scripted(exit_core(state, block, None, broken=False))
+    # then: no request; its own savepoint is gone and the ones above it are None
+    assert run.requests == []
+    assert block not in state.atomic_blocks
+    assert (shape(state), state.savepoint_ids) == ((3, 2), sids)
+
+
+def test_exit_core_of_a_misordered_nested_block_marks_the_transaction_with_the_order_error():
+    # given
+    state = open_blocks(3)
+    block = state.atomic_blocks[1]
+    # when
+    run = run_scripted(exit_core(state, block, None, broken=False))
+    # then
+    assert state.needs_rollback is True
+    assert state.rollback_exc is run.result.misordered
+    assert str(run.result.misordered) == MISORDERED_EXIT_MESSAGE
+    assert run.result.outermost is False
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(open_blocks(0), id="transaction-ended"),
+        pytest.param(open_blocks(2), id="another-transaction-open"),
+    ],
+)
+def test_exit_core_of_a_block_no_longer_open_sends_nothing_and_reports_the_order_error(state):
+    # given
+    before = shape(state)
+    # when
+    run = run_scripted(exit_core(state, Block(), None, broken=False))
+    # then
+    assert run.requests == []
+    assert shape(state) == before
+    assert type(run.result.misordered) is RuntimeError
+    assert (run.result.outermost, run.result.marked_exit) == (False, False)

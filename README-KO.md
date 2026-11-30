@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=089166e2cdc6 -->
+<!-- i18n: source=README.md source-sha256=d38dde45bde5 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -188,10 +188,14 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
 - 블록 안에서 취소가 일어나면 블록을 롤백하고 연결을 돌려준다(또는 폐기한다). 취소를 삼키는 일은 없다.
 - 블록을 쥔 async generator는 그것을 순회하는 태스크에서 닫아야 한다
   (`async with contextlib.aclosing(gen()) as rows:`). `async for ... break`로는 닫히지 않는다. 블록 안에서
-  멈춘 채 남은 generator가 있으면 바깥 블록은 커밋하지 않고 롤백한 뒤 `RuntimeError`를 내고, 이벤트 루프가
-  다른 태스크에서 finalize한 generator는 커밋하지 않은 채 블록을 떠난다. 공유 인스턴스(여러 요청이 쓰는
+  멈춘 채 남은 generator가 있으면 바깥 블록은 커밋하지 않고 롤백한 뒤 `RuntimeError`를 내고, generator가
+  연 블록은 generator 본문에만 쓰이며(generator가 멈춰 있는 동안 - 동기 Django와 달리 `async for` 본문에서도 -
+  그리고 닫힐 때까지, 순회하는 태스크가 그 alias에서 실행하는 쿼리, 블록, `on_commit` 호출은
+  `ConcurrentQueryError`를 낸다), 이벤트 루프가 다른 태스크에서 finalize한 generator는 커밋하지 않은 채
+  블록을 떠난다. `@asynccontextmanager` generator 안의 블록은 영향을 받지 않는다. 그 `async with` 본문은
+  블록 안에서 실행된다. 공유 인스턴스(여러 요청이 쓰는
   모듈 수준 `async_atomic()`)는 다른 태스크에서 아예 빠져나올 수 없다. 그 연결은 블록을 연 태스크가
-  끝난 뒤에야(그 태스크가 가비지 컬렉션될 때, 또는 그 인스턴스를 다음에 사용할 때) 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 그 인스턴스로 연 자기
+  끝난 뒤에야 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 그 인스턴스로 연 자기
   블록 안에서 닫으면 *자기* 블록이 끝난다(둘을 구별할 수 없다).
 
 ## 쿼리 관찰하기

@@ -10,7 +10,7 @@ from tests.support.transaction.unit_records import (
     exit_without_a_record,
     generator_finalized_after_its_task_was_collected,
     once_entered_instance_exited_after_its_owner_ended,
-    shared_block_abandoned_after_a_timeout,
+    shared_block_abandoned_with_a_rollback_exc,
     shared_generator_finalized_during_another_block,
     shared_instance_exited_from_another_task_with_one_record,
 )
@@ -51,7 +51,9 @@ async def test_a_shared_instance_refuses_an_exit_from_another_task_even_with_one
     assert refused.in_flight == 0
 
 
-async def test_an_instance_entered_once_is_left_from_another_task_after_its_owner_ended(execenv):
+async def test_an_instance_entered_once_left_after_its_owner_ended_reaches_the_owner_check_and_returns_its_pin(
+    execenv,
+):
     # when
     left = await once_entered_instance_exited_after_its_owner_ended(execenv)
     # then: the record was used (its COMMIT reached the owner check) and the pin was returned
@@ -93,6 +95,6 @@ async def test_a_generator_finalized_after_its_task_was_collected_returns_its_pi
 @pytest.mark.parametrize("kind", ["timeout", "value"])
 async def test_a_shared_block_abandoned_with_a_rollback_exc_returns_its_pin(execenv, kind):
     # when: rollback_exc's traceback holds the owner task (through asyncio.timeout for "timeout")
-    collected = await shared_block_abandoned_after_a_timeout(execenv, kind)
+    collected = await shared_block_abandoned_with_a_rollback_exc(execenv, kind)
     # then
     assert collected.in_flight == 0

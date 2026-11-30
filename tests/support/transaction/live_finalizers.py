@@ -9,7 +9,8 @@ amendment). A *shared* instance (entered more than once) refuses such an exit wi
 ``RuntimeError`` and touches no record; its pin is returned once the owner task is collected
 (Decision 5, amended 2026-11-30). An outer block left while a generator's inner block is still
 open (``async for ... break``) rolls back and raises ``RuntimeError`` (Decision 6, amended
-2026-11-30). Most scenarios run on a pool of one connection (the ``single_pool`` fixture), so "the
+2026-11-30); while a generator holding the outermost block is suspended, the task iterating it
+cannot use that connection (ADR-0001 Decision 3 amendment). Most scenarios run on a pool of one connection (the ``single_pool`` fixture), so "the
 next borrower" is the connection the block held.
 
 Every function only *observes* and returns an outcome; the tests assert.
@@ -20,11 +21,12 @@ from __future__ import annotations
 import asyncio
 import gc
 import weakref
-from collections.abc import AsyncGenerator, Awaitable
-from contextlib import suppress
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
+from unittest import mock
 
 from tests.support.aio import wait_until
 from tests.support.executors.ops import in_child_task, raised_by, yield_once
@@ -52,6 +54,39 @@ async def in_other_task(awaitable: Awaitable[Any]) -> BaseException | None:
     """Await ``awaitable`` (``anext`` / ``aclose`` / ``athrow`` of a generator) in a child task;
     the error it raises, or ``None``."""
     return await raised_by(in_child_task(_awaited(awaitable)))
+
+
+# --------------------------------------------------------------------------- refused requests
+_ENDING_CONTROLS = ("commit", "rollback", "release_savepoint", "rollback_to_savepoint")
+
+
+def _spy(name: str, original: Callable[..., Any], attempts: list[tuple[str, str | None]]) -> Any:
+    async def call(self: Any, *args: Any) -> None:
+        try:
+            await original(self, *args)
+        except BaseException as exc:
+            attempts.append((name, type(exc).__name__))
+            raise
+        attempts.append((name, None))
+
+    return call
+
+
+@contextmanager
+def control_attempts() -> Generator[list[tuple[str, str | None]]]:
+    """Every COMMIT / ROLLBACK / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT asked of a
+    ``PinnedExecutor``, as ``(method, name of the error it raised or None)``. A request the owner
+    rule refuses never reaches an observer (the check comes before the event), so it is seen here."""
+    from asyncopation.connection.executor import PinnedExecutor
+
+    attempts: list[tuple[str, str | None]] = []
+    with ExitStack() as stack:
+        for name in _ENDING_CONTROLS:
+            original = getattr(PinnedExecutor, name)
+            stack.enter_context(
+                mock.patch.object(PinnedExecutor, name, _spy(name, original, attempts))
+            )
+        yield attempts
 
 
 @dataclass(frozen=True)
@@ -194,10 +229,28 @@ async def _never() -> None:
     await asyncio.Event().wait()
 
 
-async def _holder(block: Any, name: str, table: str) -> AsyncGenerator[None]:
+async def _holder(block: Any, name: str, table: str, *, mark: bool = False) -> AsyncGenerator[None]:
+    """Enters ``block``, writes ``name`` and yields; ``mark``: the transaction is marked first by a
+    ``TimeoutError`` that holds the owner task through ``rollback_exc`` (inside the generator: while
+    it is suspended, its task cannot use the block's connection - ADR-0001 Decision 3 amendment)."""
     async with block:
         await insert(name, table)
+        if mark:
+            await _mark_through_timeout()
         yield
+
+
+async def _double_holder(block: Any, table: str, *, mark: bool) -> AsyncGenerator[None]:
+    """Enters ``block`` twice (two open records of one task) and yields inside both; ``mark``: a
+    ``TimeoutError`` of ``asyncio.timeout`` marks the transaction first (``_mark_through_timeout``),
+    so ``rollback_exc`` holds the owner task."""
+    async with block:
+        await insert("a", table)
+        async with block:
+            await insert("b", table)
+            if mark:
+                await _mark_through_timeout()
+            yield
 
 
 async def _mark_through_timeout() -> None:
@@ -229,6 +282,8 @@ async def _collect_and_settle(
 class SharedRefusal:
     error: BaseException | None
     """What finalizing a generator holding the shared instance in another task raised."""
+    owner_error: BaseException | None
+    """What the owner task raised while it opened its blocks (``None``: the premise holds)."""
     in_flight_while_owner_alive: int
     """Registry units in flight right after the refusal, before the owner task is collected."""
     other_error: BaseException | None
@@ -263,13 +318,13 @@ async def shared_instance_finalized_elsewhere(table: str, *, case: str) -> Share
         if case == "one-open-record":
             async with block:
                 pass
-        keep.append(_holder(block, "a", table))
-        await anext(keep[-1])
         if case in ("two-open-records", "rollback-exc-holds-owner"):
-            keep.append(_holder(block, "b", table))
-            await anext(keep[-1])
-        if case == "rollback-exc-holds-owner":
-            await _mark_through_timeout()
+            # One generator holds both records: while a generator holding the outermost block is
+            # suspended, its task cannot open another block (ADR-0001 Decision 3 amendment).
+            keep.append(_double_holder(block, table, mark=case == "rollback-exc-holds-owner"))
+        else:
+            keep.append(_holder(block, "a", table))
+        await anext(keep[-1])
         owner_entered.set()
         if case == "other-task":
             await owner_release.wait()
@@ -295,13 +350,20 @@ async def shared_instance_finalized_elsewhere(table: str, *, case: str) -> Share
         other_release.set()
         other_error = await raised_by(other)
     owner_release.set()
-    await raised_by(owner)
+    owner_error = await raised_by(owner)
     owner_ref = weakref.ref(owner)
     keep.clear()
     del owner
     collected, pool = await _collect_and_settle(owner_ref, baseline)
     return SharedRefusal(
-        error, in_flight, other_error, collected, baseline, pool, await committed_names(table)
+        error,
+        owner_error,
+        in_flight,
+        other_error,
+        collected,
+        baseline,
+        pool,
+        await committed_names(table),
     )
 
 
@@ -310,8 +372,12 @@ class OnceFinalized:
     error: BaseException | None
     """What ``athrow()`` raised in the finalizing task."""
     thrown: BaseException
+    owner_error: BaseException | None
+    """What the owner task raised while it opened the block (``None``: the premise holds)."""
     owner_done: bool
     controls: list[str]
+    attempts: list[tuple[str, str | None]]
+    """The ending requests asked of the executor (``control_attempts``), refused ones included."""
     rows: list[str]
     pool_before: PoolSnapshot
     pool_after: PoolSnapshot
@@ -332,20 +398,20 @@ async def entered_once_owner_done(table: str, *, via_rollback_exc: bool) -> Once
     thrown = ScenarioError("thrown into the generator")
 
     async def owner_body() -> None:
-        keep.append(_holder(block, "a", table))
+        keep.append(_holder(block, "a", table, mark=via_rollback_exc))
         await anext(keep[-1])
-        if via_rollback_exc:
-            await _mark_through_timeout()
 
-    with registered(recorder):
+    with registered(recorder), control_attempts() as attempts:
         owner = asyncio.create_task(owner_body())
-        await raised_by(owner)
+        owner_error = await raised_by(owner)
         error = await in_other_task(keep[-1].athrow(thrown))
     return OnceFinalized(
         error,
         thrown,
+        owner_error,
         owner.done(),
         observed_controls(recorder),
+        attempts,
         await committed_names(table),
         baseline,
         await settled_snapshot(baseline),
@@ -396,6 +462,111 @@ async def outer_block_around_a_broken_off_generator(table: str) -> BrokenOff:
         error,
         ran,
         observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
+class OuterLeftOpen:
+    middle_error: BaseException | None
+    """What the middle block raised (caught inside the outer block)."""
+    outer_error: BaseException | None
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_while_suspended: PoolSnapshot
+    """The settled pool after the outer block, the generator still suspended."""
+    close_error: BaseException | None
+    """What closing the generator afterwards (in this task) raised."""
+    controls_after_close: list[str]
+
+
+async def outer_block_left_while_a_generator_block_is_open(table: str) -> OuterLeftOpen:
+    """outer { insert; middle { insert; take one row of a generator holding a block } } - the
+    middle block exits while the generator's block is still open (its ``RuntimeError`` is caught);
+    the outer block then exits normally with the generator still suspended, and the generator is
+    closed afterwards (Decision 6, amended 2026-11-30)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    seen: list[BaseException | None] = []
+
+    async def names() -> AsyncGenerator[str]:
+        async with async_atomic():
+            await insert("c", table)
+            yield "c"
+            yield "d"
+
+    rows = names()
+
+    async def middle() -> None:
+        async with async_atomic():
+            await insert("b", table)
+            await anext(rows)
+
+    async def outer() -> None:
+        async with async_atomic():
+            await insert("a", table)
+            seen.append(await raised_by(middle()))
+
+    with registered(recorder):
+        outer_error = await raised_by(outer())
+        controls = observed_controls(recorder)
+        pool_while_suspended = await settled_snapshot(baseline)
+        close_error = await raised_by(rows.aclose())
+        controls_after_close = observed_controls(recorder)
+    return OuterLeftOpen(
+        seen[0] if seen else None,
+        outer_error,
+        controls,
+        await committed_names(table),
+        baseline,
+        pool_while_suspended,
+        close_error,
+        controls_after_close,
+    )
+
+
+# --------------------------------------------------------------------------- generator-held pin
+@dataclass(frozen=True)
+class WriteAfterBreak:
+    error: BaseException | None
+    """What the write beside the suspended generator raised."""
+    rows: list[str]
+    """The committed names once the generator was closed."""
+    pool_before: PoolSnapshot
+    pool_after_close: PoolSnapshot
+
+
+async def write_beside_a_suspended_holder(table: str, *, where: str) -> WriteAfterBreak:
+    """``async for _ in gen(): ...; break`` where ``gen`` holds the outermost block (it wrote "a"); a
+    write in the iterating task - ``where="inside"`` the loop body, ``"after"`` the break - is
+    refused while the generator is suspended (ADR-0001 Decision 3 amendment; inside the body this
+    diverges from sync Django). The generator is then closed in this task."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    seen: list[BaseException | None] = []
+
+    async def names() -> AsyncGenerator[str]:
+        async with async_atomic():
+            await insert("a", table)
+            yield "a"
+            yield "b"
+
+    rows = names()
+    async for _name in rows:
+        if where == "inside":
+            seen.append(await raised_by(insert("outside", table)))
+        break
+    if where == "after":
+        seen.append(await raised_by(insert("outside", table)))
+    await raised_by(rows.aclose())
+    return WriteAfterBreak(
+        seen[0] if seen else None,
         await committed_names(table),
         baseline,
         await settled_snapshot(baseline),

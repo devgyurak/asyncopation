@@ -8,6 +8,7 @@ from tests.support.transaction.unit_atomic import notes_of
 from tests.support.transaction.unit_records import (
     nested_block_exited_before_its_inner_one,
     outer_block_around_a_broken_async_for,
+    outer_block_left_while_the_generator_is_still_open,
 )
 
 
@@ -65,3 +66,34 @@ async def test_the_outer_block_of_a_misordered_nested_exit_rolls_back(execenv):
     assert type(nested.outer_error) is TransactionManagementError
     assert str(nested.outer_error) == MARKED_EXIT_MESSAGE
     assert nested.in_flight == 0
+
+
+async def test_an_outer_block_left_with_the_generator_still_open_raises_the_order_error(execenv):
+    # when: the middle block's order error was caught inside the outer block
+    left = await outer_block_left_while_the_generator_is_still_open(execenv)
+    # then
+    assert type(left.middle_error) is RuntimeError
+    assert type(left.outer_error) is RuntimeError
+    assert str(left.outer_error) == MISORDERED_EXIT_MESSAGE
+
+
+async def test_an_outer_block_left_with_the_generator_still_open_rolls_back_once(execenv):
+    # when
+    left = await outer_block_left_while_the_generator_is_still_open(execenv)
+    # then: one ROLLBACK, no RELEASE / ROLLBACK TO for the middle block or the generator's
+    assert left.kinds == ["begin", "savepoint", "savepoint", "rollback"]
+
+
+async def test_an_outer_block_left_with_the_generator_still_open_returns_its_pin(execenv):
+    # when
+    left = await outer_block_left_while_the_generator_is_still_open(execenv)
+    # then
+    assert (left.in_flight, left.released) == (0, [True])
+
+
+async def test_the_generator_closed_after_the_outer_block_sends_no_request(execenv):
+    # when
+    left = await outer_block_left_while_the_generator_is_still_open(execenv)
+    # then: aclose() completes (its GeneratorExit carries the order error as a note)
+    assert left.close_error is None
+    assert left.kinds_after_close == left.kinds

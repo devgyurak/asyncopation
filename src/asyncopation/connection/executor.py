@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
 import logging
+import sys
 import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from time import perf_counter
-from types import MappingProxyType, TracebackType
+from types import CodeType, FrameType, MappingProxyType, TracebackType
 from typing import Any, Protocol
 
 from asyncopation._django.transaction import TransactionManagementError
@@ -76,6 +78,13 @@ _REPIN_MESSAGE = (
     "open an independent one on the same alias in a different task - move concurrent work "
     "outside the transaction"
 )
+_SUSPENDED_HOLDER_MESSAGE = (
+    "this pinned connection belongs to a block opened inside an async generator that is suspended "
+    "(left by `async for ... break`, or not resumed yet): it can be used only while that generator "
+    "runs. Close the generator before using the database outside it: "
+    "`async with contextlib.aclosing(gen()) as rows:`"
+)
+
 _BROKEN_MESSAGE = (
     "An error occurred in the current transaction. You can't execute queries until the end of "
     "the 'atomic' block."
@@ -358,6 +367,10 @@ class PinnedExecutor:
         self._closed_message = _CLOSED_MESSAGE
         self.drivers_closed = False  # close() gave up on this pin (its block is still open)
         self.transaction: TransactionState | None = None  # set by the outermost async_atomic
+        # The async generator whose body opened this pin (ADR-0001 Decision 3 amendment): its
+        # frame's identity and code, never the frame (that would keep its locals alive).
+        self._holder: tuple[int, CodeType] | None = None
+        self._holder_gone = False  # the holder frame ended while this pin stays open
 
     def mark_drivers_closed(self) -> None:
         """``close()`` gave up waiting for this pin and closes the drivers: later use raises."""
@@ -374,12 +387,30 @@ class PinnedExecutor:
         task, owner = asyncio.current_task(), self._owner()
         return task is not None and task is owner
 
+    def _holder_suspended(self) -> bool:
+        """The pin was opened inside an async generator that is not running now: its frame is not
+        on the current call stack (ADR-0001 Decision 3 amendment)."""
+        holder = self._holder
+        if holder is None:
+            return False
+        return self._holder_gone or not _on_stack(holder)
+
+    def holder_ends_here(self) -> None:
+        """Called while the holder generator runs its last exit, which leaves this pin open (a
+        shared ``async_atomic`` instance refused it, ADR-0011 Decision 5): the frame's identity
+        could be reused once it is freed, so the pin refuses every later use for good."""
+        if self._holder is not None and _on_stack(self._holder):
+            self._holder_gone = True
+
     def check_owner(self) -> None:
-        """The closed and owner checks (not the busy check): ``on_commit`` uses it."""
+        """The closed and owner checks (not the busy check): ``on_commit`` uses it. A pin opened
+        inside an async generator is usable only while that generator runs."""
         if self.closed:
             raise ConcurrentQueryError(self._closed_message)
         if not self._is_owner():
             raise ConcurrentQueryError(OWNER_MESSAGE)
+        if self._holder is not None and self._holder_suspended():
+            raise ConcurrentQueryError(_SUSPENDED_HOLDER_MESSAGE)
 
     # Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.validate_no_broken_transaction @ 6.1.3
     # Changes: the gate reads `transaction.needs_rollback` (ADR-0011 Decision 8) and raises `from`
@@ -555,6 +586,8 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
     if existing is not None and not existing.closed:
         if not existing._is_owner():
             raise ConcurrentQueryError(_REPIN_MESSAGE)
+        if existing._holder is not None and existing._holder_suspended():
+            raise ConcurrentQueryError(_SUSPENDED_HOLDER_MESSAGE)
         existing.depth += 1
         try:
             yield existing
@@ -570,6 +603,7 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             # The owner is looked up here, not kept in a local: this suspended frame must not hold
             # the task strongly (async_atomic keeps its blocks per task, weakly - ADR-0011 Decision 5).
             executor = PinnedExecutor(alias, driver, connection, _current_task())
+            executor._holder = _holding_generator()
             registry.register_pin(alias, executor)
             if registry.pins_closed(asyncio.get_running_loop()):  # close() passed while we waited
                 executor.mark_drivers_closed()
@@ -588,6 +622,42 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
                 _forget_pin(alias, executor)
     finally:
         unit.finish()
+
+
+async def _driven_by_async_with() -> AsyncGenerator[None]:  # pragma: no cover - never iterated
+    yield
+
+
+_ASYNC_WITH_DRIVER = type(asynccontextmanager(_driven_by_async_with)())
+_ASYNC_WITH_CODES = frozenset(
+    {_ASYNC_WITH_DRIVER.__aenter__.__code__, _ASYNC_WITH_DRIVER.__aexit__.__code__}
+)
+"""``contextlib.asynccontextmanager`` resumes its generator from these: an ``async with`` resumes
+it again, so its suspension inside the body is not an abandonment (``pin`` itself is one)."""
+
+
+def _on_stack(holder: tuple[int, CodeType]) -> bool:
+    frame: FrameType | None = sys._getframe(2)
+    while frame is not None:
+        if id(frame) == holder[0] and frame.f_code is holder[1]:
+            return True
+        frame = frame.f_back
+    return False
+
+
+def _holding_generator() -> tuple[int, CodeType] | None:
+    """The innermost async generator among the callers whose body opens this pin, skipping those
+    driven by ``asynccontextmanager``: while it is suspended, its pin must not serve the task that
+    iterates it (``async for ... break`` leaves the pin in that task's context; ADR-0001 Decision 3
+    amendment, ADR-0011 Decision 5)."""
+    frame: FrameType | None = sys._getframe(1)
+    while frame is not None:
+        if frame.f_code.co_flags & inspect.CO_ASYNC_GENERATOR:
+            caller = frame.f_back
+            if caller is None or caller.f_code not in _ASYNC_WITH_CODES:
+                return id(frame), frame.f_code
+        frame = frame.f_back
+    return None
 
 
 def _current_task() -> asyncio.Task[Any]:

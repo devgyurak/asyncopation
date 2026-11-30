@@ -20,6 +20,7 @@ import json
 import re
 import textwrap
 import tomllib
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -457,3 +458,17 @@ def klass_info_key_problem(key: str) -> str | None:
     return (
         f"klass_info[{key!r}]: read in django.db.models.query={read}, set by the compiler={written}"
     )
+
+
+def from_db_binding_is_partial(model: Any) -> bool:
+    """Whether Django's `_get_from_db` binds `model.from_db` as a `functools.partial` carrying the
+    fetch mode: `asyncopation._django.query` tells a deprecated override (no `fetch_mode`) apart by
+    that shape. The deprecation warning of an override is recorded, not raised."""
+    from functools import partial
+
+    from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member] - missing from django-types
+    from django.db.models.query import _get_from_db  # ty: ignore[missing-module-member] - missing from django-types
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return isinstance(_get_from_db(model, FETCH_RAISE), partial)

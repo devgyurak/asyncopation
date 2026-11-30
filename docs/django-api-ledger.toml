@@ -252,7 +252,7 @@ names = [
     "MAX_GET_RESULTS",
 ]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/read.py"]
-reason = "`MAX_GET_RESULTS` bounds the `get()` query (`aget`); the iterable classes classify `QuerySet._iterable_class` by exact identity (an unknown or subclassed iterable is refused); `_get_from_db` binds the fetch mode to `Model.from_db` (deprecated-override shim) and `get_related_populators` builds the `select_related` populators, both used by the ported materializer (ADR-0002)"
+reason = "`MAX_GET_RESULTS` bounds the `get()` query (`aget`); the iterable classes classify `QuerySet._iterable_class` by exact identity (an unknown or subclassed iterable is refused); `_get_from_db` binds the fetch mode to `Model.from_db` (deprecated-override shim; `_django/query.py` relies on its return shape, a `functools.partial` unless the override does not accept `fetch_mode`, pinned by `tests/unit/django_drift/test_from_db_binding_drift.py`; remove with `RemovedInDjango2028Warning`) and `get_related_populators` builds the `select_related` populators, both used by the ported materializer (ADR-0002)"
 verified_against = "6.1.3"
 signatures = { _get_from_db = "(model_cls, fetch_mode)", get_related_populators = "(klass_info, select, db, fetch_mode)" }
 
@@ -515,6 +515,20 @@ owner = "django.db.models.base.ModelState"
 names = ["peers"]
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "The shared peers list FETCH_PEERS evaluation attaches to each instance (ModelIterable)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.base.ModelState"
+names = ["fetch_mode"]
+used_by = ["src/asyncopation/_django/query.py"]
+reason = "Written on each instance of a `from_db()` override that does not accept `fetch_mode` (deprecated in Django 6.1): `_get_from_db` binds it without the mode, so Django leaves the instance in `FETCH_ONE`; the materializer gives it the QuerySet's mode, replacing one the override set itself, so `aq()` instances keep raising (#81, ADR-0006 Decision 4)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.query.RelatedPopulator"
+names = ["from_db", "related_populators"]
+used_by = ["src/asyncopation/_django/query.py"]
+reason = "`from_db` (what `_get_from_db` bound in `__init__`) is replaced, on every populator and recursively through `related_populators`, when it is the deprecated binding without `fetch_mode`, so `select_related` instances keep the QuerySet's mode (#81)"
 verified_against = "6.1.3"
 
 # --------------------------------------------------------------------------- MySQL / MariaDB compile-only wrapper (#6)

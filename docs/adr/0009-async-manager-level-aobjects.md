@@ -11,6 +11,7 @@
   CHANGES, 1 change applied; final: APPROVE)
 - Amended: 2026-11-26 (#72, PR #75) - Decision 1 (the binding helper and the binding state use the prefix `_asyncopation_`, and every `_asyncopation_` name is reserved; slots are copied by their stored names) and Decision 4 (a copied method's QuerySet is built when it is called, not when it is read; any `BaseManager` a proxied method returns is re-bound, not only a `Manager`; an awaitable or async generator stored on the manager is refused without being closed; only an unstarted coroutine a call returns is closed (`inspect.getcoroutinestate` is `CORO_CREATED`), and any other returned awaitable, a started coroutine, a future or task included, is refused and left as it is (an unstarted coroutine the method also keeps elsewhere is still closed); a manager attached to no model raises `TypeError`), new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #75 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-26, changes applied; final: APPROVE; re-reviewed 2026-11-30 after the maintainer changed the future/task item: APPROVE WITH CHANGES, 2 changes applied; final: APPROVE; re-reviewed again 2026-11-30 after the maintainer limited closing to an unstarted coroutine: APPROVE)
 - Partially superseded: 2026-11-30 (#14, PR #77) - Decision 4 in so far as it names the mode object `FETCH_RAISE` that `aq(manager)`, the fresh `all()` / `get_queryset()` result and the re-wrapped user-method results get (it becomes `FETCH_RAISE_PEERS`, a `FetchRaise` subclass that tracks peers; a fresh QuerySet already in either raising mode is cloned, one in neither is switched in place), and the Validation item "a copied QuerySet method returns an `AsyncQuerySet` in `FETCH_RAISE`" are superseded by [ADR-0010](0010-async-fetch-modes-afetch.md); every other Decision, Consequence and Validation item stays Accepted
+- Partially superseded: 2026-12-01 (#22, PR #90) - Decision 3 step 4, question 5 and the Validation item "sync evaluators raise `SyncEvaluationError` and unimplemented `a*` names `NotImplementedError` as on `aq()`", in so far as they cover `delete` and `adelete` (the only blocking-table names Django marks `queryset_only`), are superseded by [ADR-0013](0013-async-collector-and-adelete.md) Decision 1 (such a name, when the bound Django manager's class does not define it, raises `AttributeError` before the blocking tables, as `Model.objects.delete` does); every other name keeps the blocking tables, and every other Decision, Consequences bullet and Validation item stays Accepted
 - Supersedes in part: [ADR-0006](0006-public-api-attachment.md) Decision 3 (the `aobjects` shape),
   the first half of its Consequences bullet on manager-only methods and its last Validation item
   (the `AsyncQuerySet` return type); ADR-0006 Decisions 1, 2, 4, 5 and 6 stay in force
@@ -200,6 +201,9 @@ class). The new requirement (async manager methods) does not change any of these
       `SyncEvaluationError`, a `_DJANGO_COROUTINES` name (`acreate`, `aiterator`, ...) and `raw`
       raise `NotImplementedError`, exactly as on an `AsyncQuerySet`, even when the manager overrides
       that name.
+      *Superseded in part 2026-12-01 by ADR-0013 (#22, PR #90): a name Django marks
+      `queryset_only` (`delete`, `adelete`) that the bound Django manager's class does not define (an `AsyncObjects` subclass's own attribute still wins at step 2; a Django manager that defines `delete` keeps the blocking table) raises `AttributeError` before the
+      blocking tables, as on Django's manager.*
    5. **The bound default manager's attribute** (C), with the result rules of Decision 4; dunder
       names, the binding slots and `contribute_to_class` are never proxied (Decision 1).
 4. **Results of the proxy.**
@@ -336,7 +340,10 @@ class). The new requirement (async manager methods) does not change any of these
 4. *User QuerySet methods that evaluate internally?* A documented limitation; the
    `SynchronousOnlyOperation` is pinned by a test (Decision 8).
 5. *Sync evaluators and unimplemented `a*` names?* Unchanged: the blocking tables come before the
-   manager in the lookup order and raise `SyncEvaluationError` / `NotImplementedError`; coroutines
+   manager in the lookup order and raise `SyncEvaluationError` / `NotImplementedError`
+   (*superseded in part 2026-12-01 by ADR-0013 (#22, PR #90): not for the queryset-only `delete` /
+   `adelete` when the bound Django manager's class does not define them, which raise
+   `AttributeError`*); coroutines
    and async generators the manager defines, and awaitables and async generators its sync methods
    return, are refused too (Decisions 3 and 4).
 6. *Impact on #6 and #18?* #6 is closed; its code and the tests that pin the `AsyncQuerySet` value
@@ -389,7 +396,9 @@ class). The new requirement (async manager methods) does not change any of these
   through `aq()` and through `aobjects`, while the same method on the manager is refused).
   Refusing it on the QuerySet path would also refuse native user coroutines, which ADR-0006 calls.
   Non-negotiable #1 governs `src/`; no QuerySet class Django ships defines a coroutine beyond
-  `QuerySet`'s own, which the blocking tables cover.
+  `QuerySet`'s own, which the blocking tables cover. *Clarified 2026-12-01 by ADR-0013 (#22, PR
+  #90): on the manager-level object `adelete` is refused by the queryset-only check
+  (`AttributeError`) before the blocking tables.*
 - Writes stay Phase 5 (#20). Until then an async `create_user` cannot be written; after #20 it is a
   B method such as `async def acreate_user(self, username, password, **extra): return await
   self.acreate(username=username, password=make_password(password), **extra)`. `make_password`
@@ -438,6 +447,8 @@ Implemented in the follow-up issue to #69 (PR 2); every item below is a test the
   `NotImplementedError` without a thread hop (no thread started, no `sync_to_async`
   call); sync evaluators raise `SyncEvaluationError` and unimplemented `a*` names
   `NotImplementedError` as on `aq()`, also when the manager overrides them.
+  *Superseded in part 2026-12-01 by ADR-0013 (#22, PR #90): except `delete` / `adelete` when the
+  bound Django manager does not define them, which raise `AttributeError` (ADR-0013 Validation).*
 - unit: slicing, `|`, `iter()`, `.queryset` and `async for` on the manager-level object raise as on
   a `Manager`; `copy.copy`, `copy.deepcopy` and `pickle` round-trip to a manager-level object bound
   to the same model, with no statement.

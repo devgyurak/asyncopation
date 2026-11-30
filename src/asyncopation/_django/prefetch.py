@@ -26,9 +26,10 @@ as they are and pinned by their AST (tests/support/ported_drift.py ``REUSED``).
 # forward foreign key raise NotImplementedError before any I/O, and so do instances whose FK attname
 # is deferred; a deferred concrete field named as the lookup raises Django's ValueError without being
 # loaded (Django loads it, then raises). Assignment skips an instance whose relation was cached, or
-# whose key changed, while the evaluation was awaited (ADR-0010 Decision 8), never overwriting or
-# mis-assigning it. Branches only #17 reaches (`single=False`, `to_attr`, a descriptor cache name)
-# are kept for structure and untested until then.
+# whose key changed, while the evaluation was awaited (ADR-0010 Decision 8): it is never
+# overwritten, and a re-keyed one is left uncached instead of getting `None` for a new key the batch
+# did not fetch. Branches only #17 reaches (`single=False`, `to_attr`, a descriptor cache name) are
+# kept for structure and untested until then.
 
 from __future__ import annotations
 
@@ -185,8 +186,11 @@ def assign_level(level: Level, all_related_objects: list[Any]) -> list[Any]:
 
     An instance whose relation became cached while the evaluation was awaited (a sibling task's
     assignment, a concurrent load) is skipped, never overwritten, and so is one whose key changed
-    (a sibling task's ``book.author_id = x``): the rows were fetched for the old key, so assigning
-    would cache a wrong or missing object (ADR-0010 Decision 8).
+    (a sibling task's ``book.author_id = x``, which caches nothing). The rows were fetched for the
+    old keys and the assignment looks each instance up by its key at assignment, as Django's loop
+    does, so a new key the batch did not fetch would get ``None`` cached although its related row
+    may exist (and a new key a peer had would get that object); a re-keyed instance is left uncached
+    in both cases, so a later load fetches its current key (ADR-0010 Decision 8).
     """
     rel_obj_cache: dict[Any, list[Any]] = {}
     for rel_obj in all_related_objects:

@@ -46,6 +46,7 @@ __all__ = [
     "ConnectionDoesNotExist",
     "IterableKind",
     "annotation_col_map",
+    "bulk_batch_size",
     "cached_result",
     "clone_query",
     "col_count",
@@ -325,6 +326,13 @@ def supports_select_for_update_with_limit(wrapper: Any) -> bool:
     """``connections[alias].features.supports_select_for_update_with_limit`` of the compile-only
     ``wrapper`` (it carries the real server's features once the alias is open)."""
     return bool(wrapper.features.supports_select_for_update_with_limit)
+
+
+def bulk_batch_size(wrapper: Any, fields: Any, count: int) -> int:
+    """``connections[alias].ops.bulk_batch_size(fields, objs)`` of the compile-only ``wrapper`` for
+    ``count`` objects (Django reads only ``len(objs)``, the fields and settings or class attributes:
+    no I/O)."""
+    return int(wrapper.ops.bulk_batch_size(list(fields), range(count)))
 
 
 def select_for_update(queryset: Any) -> bool:

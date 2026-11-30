@@ -748,7 +748,9 @@ class Memo(models.Model):
         return f"memo {self.pk}"
 
 
-async def run_a_materialization_error_while_another_task_rekeys(env: CompileEnv) -> Run:
+async def run_a_materialization_error_while_another_task_rekeys(
+    env: CompileEnv,
+) -> tuple[Run, Memo]:
     """``afetch(memo, "writer", mode=AFETCH_ONE)``: its row exists, but `from_db()` raises the
     related model's `DoesNotExist`; meanwhile another task changes the key."""
     memo = saved(Memo(pk=1, writer_id=7))
@@ -757,4 +759,68 @@ async def run_a_materialization_error_while_another_task_rekeys(env: CompileEnv)
         memo.writer_id = 8
 
     env.default.during = rekey
-    return await run(env, memo, "writer", [WRITER_ROW], mode=AFETCH_ONE)
+    return await run(env, memo, "writer", [WRITER_ROW], mode=AFETCH_ONE), memo
+
+
+class ProxyWriter(Writer):
+    Meta = _meta(proxy=True)
+
+
+class ProxyQuerySetDescriptor(ForwardManyToOneDescriptor):
+    """Overrides `get_queryset` (called as it is): the `get()` runs on a proxy's QuerySet."""
+
+    def get_queryset(self, *, instance: Any) -> Any:  # ty: ignore[incompatible-method-override]
+        return ProxyWriter._base_manager.db_manager(hints={"instance": instance}).fetch_mode(  # ty: ignore[missing-attribute]
+            instance._state.fetch_mode
+        )
+
+
+class ProxyQuerySetForeignKey(models.ForeignKey):
+    forward_related_accessor_class = ProxyQuerySetDescriptor
+
+
+class Letter(models.Model):
+    writer = ProxyQuerySetForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"letter {self.pk}"
+
+
+async def run_a_missing_row_through_a_proxy_queryset(env: CompileEnv) -> Run:
+    """``afetch(letter, "writer", mode=AFETCH_ONE)`` whose `get()` (on the proxy's QuerySet) finds
+    no row."""
+    letter = saved(Letter(pk=1, writer_id=7))
+    return await run(env, letter, "writer", [], mode=AFETCH_ONE)
+
+
+def is_proxy_writer_does_not_exist(error: BaseException | None) -> bool:
+    return isinstance(error, ProxyWriter.DoesNotExist)
+
+
+class AlwaysCachedDescriptor(ForwardManyToOneDescriptor):
+    """Overrides `is_cached` (called as it is) to answer True whatever the cache holds."""
+
+    def is_cached(self, instance: Any) -> bool:
+        return True
+
+
+class AlwaysCachedForeignKey(models.ForeignKey):
+    forward_related_accessor_class = AlwaysCachedDescriptor
+
+
+class Postcard(models.Model):
+    writer = AlwaysCachedForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"postcard {self.pk}"
+
+
+async def run_a_missing_row_with_an_overridden_is_cached(env: CompileEnv) -> Run:
+    """``afetch(postcard, "writer", mode=AFETCH_ONE)`` whose `get()` finds no row, the descriptor's
+    `is_cached` answering True although nothing is cached."""
+    postcard = saved(Postcard(pk=1, writer_id=7))
+    return await run(env, postcard, "writer", [], mode=AFETCH_ONE)

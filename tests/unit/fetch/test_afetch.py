@@ -34,6 +34,7 @@ from tests.support.afetch_unit import (
     essays,
     expected_error,
     fetch_one_core_after_a_miss,
+    is_proxy_writer_does_not_exist,
     loaded,
     locked_shops,
     modes_and_peers,
@@ -46,6 +47,8 @@ from tests.support.afetch_unit import (
     rows_for,
     run,
     run_a_materialization_error_while_another_task_rekeys,
+    run_a_missing_row_through_a_proxy_queryset,
+    run_a_missing_row_with_an_overridden_is_cached,
     run_on,
     run_while_another_task_assigns,
     run_while_another_task_assigns_a_profile,
@@ -810,7 +813,24 @@ async def test_a_does_not_exist_raised_while_materializing_propagates_even_after
     compile_env,
 ):
     # when: the row exists, `from_db()` raises the related model's `DoesNotExist`
-    outcome = await run_a_materialization_error_while_another_task_rekeys(compile_env)
+    outcome, memo = await run_a_materialization_error_while_another_task_rekeys(compile_env)
     # then: only the no-row outcome is re-checked
     assert (outcome.error_type, outcome.message) == ("DoesNotExist", "raised while materializing")
+    assert len(outcome.statements) == 1
+    assert cached(memo, "writer") == "<missing>"
+
+
+async def test_a_missing_row_raises_the_does_not_exist_of_the_queryset_s_model(compile_env):
+    # when: a `get_queryset` override hands out a proxy's QuerySet
+    outcome = await run_a_missing_row_through_a_proxy_queryset(compile_env)
+    # then: as Django's `get()` raises it
+    assert is_proxy_writer_does_not_exist(outcome.error)
+    assert outcome.message == "ProxyWriter matching query does not exist."
+
+
+async def test_an_overridden_is_cached_does_not_keep_afetch_loading(compile_env):
+    # when: the descriptor's `is_cached` says True, the relation cache is empty, no row
+    outcome = await run_a_missing_row_with_an_overridden_is_cached(compile_env)
+    # then: Django's `DoesNotExist` after one statement, no second load
+    assert outcome.error_type == "DoesNotExist"
     assert len(outcome.statements) == 1

@@ -105,6 +105,13 @@ class Fetcher:
     def is_cached(self) -> Callable[[Any], bool]:
         return self.descriptor.is_cached
 
+    @property
+    def cache(self) -> Any:
+        """The field (forward) or ``OneToOneRel`` (reverse) whose relation cache ``__get__`` reads."""
+        if self.kind is Kind.FORWARD:
+            return self.descriptor.field
+        return self.descriptor.related
+
     def key(self, instance: Any) -> Any:
         """The value the fetcher's query is built from (Decision 8 compares it after the await)."""
         if self.kind is Kind.FORWARD:
@@ -364,8 +371,10 @@ def parent_from_columns(fetcher: Fetcher, instance: Any) -> Any:
 
 def skips_assignment(fetcher: Fetcher, instance: Any, key: Any) -> bool:
     """Decision 8's re-check after a one-path query built from ``key``: the relation became cached,
-    or the key changed, while the query was awaited (the result then belongs to nobody)."""
-    return fetcher.descriptor.is_cached(instance) or fetcher.key(instance) != key
+    or the key changed, while the query was awaited (the result then belongs to nobody). It reads
+    the cache ``__get__``'s pre-checks read (not an overridable ``descriptor.is_cached``), so a
+    skipped assignment always leaves something the pre-checks answer, or a changed key."""
+    return fetcher.cache.is_cached(instance) or fetcher.key(instance) != key
 
 
 def forward_fetch_one_assign(fetcher: Fetcher, instance: Any, key: Any, rel_obj: Any) -> bool:

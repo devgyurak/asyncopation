@@ -13,10 +13,15 @@
 # assigned. `fetch_many` gets the missing instances from its caller
 # (`_django.fetch.missing_instances`, its first line) and passes `FETCH_RAISE_PEERS` to the prefetch
 # core (Decision 3).
+# Ported from django/db/models/query.py::QuerySet.get @ 6.1.3
+# Changes: only its no-row error, raised by the forward `fetch_one` core after the Decision 8
+# re-check (`get_core` returns a sentinel for no row): the QuerySet model's `DoesNotExist` with
+# Django's message (`_django.query.does_not_exist`).
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from asyncopation._django import fetch
@@ -26,15 +31,20 @@ from asyncopation.engine.cores import get_core
 from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import Core
 
-__all__ = ["fetch_many_core", "fetch_one_core"]
+__all__ = ["NoRow", "fetch_many_core", "fetch_one_core"]
 
 
-_NO_ROW = object()
+@dataclass(frozen=True, slots=True)
+class NoRow:
+    """``get()`` found no row; ``model`` is its QuerySet's (Django's ``DoesNotExist`` is that
+    model's, which a ``get_queryset`` override may make a proxy)."""
+
+    model: Any
 
 
-def get_object(fetcher: fetch.Fetcher, instance: Any, *, missing: object = None) -> Core[Any]:
+def get_object(fetcher: fetch.Fetcher, instance: Any, *, report_no_row: bool = False) -> Core[Any]:
     """``get_object``: the MTI parent built from the child's columns, else one ``get()`` (which
-    returns ``missing`` for no row when it is given)."""
+    returns a :class:`NoRow` for no row when ``report_no_row``)."""
     rel_obj = fetch.parent_from_columns(fetcher, instance)  # ForwardOneToOneDescriptor's branch
     if rel_obj is not None:
         return rel_obj
@@ -42,6 +52,7 @@ def get_object(fetcher: fetch.Fetcher, instance: Any, *, missing: object = None)
     qs = descriptor.get_queryset(instance=instance)
     # Assuming the database enforces foreign keys, this won't fail.
     filter_ = descriptor.field.get_reverse_related_filter(instance)
+    missing = NoRow(qs.model) if report_no_row else None
     return (yield from get_core(qs, (filter_,), {}, missing=missing))
 
 
@@ -49,14 +60,14 @@ def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[bool]:
     """``fetch_one``: load the related object of ``instance`` and cache it; whether it did (not
     when another task changed the key or cached the relation during the await)."""
     key = fetcher.key(instance)
-    rel_obj = yield from get_object(fetcher, instance, missing=_NO_ROW)
-    if rel_obj is _NO_ROW:
+    rel_obj = yield from get_object(fetcher, instance, report_no_row=True)
+    if isinstance(rel_obj, NoRow):
         if fetch.skips_assignment(fetcher, instance, key):
             # Decision 8: no row for a key the instance no longer has, or the relation was cached
             # meanwhile; `afetch` reads it through `__get__`'s pre-checks or loads the new key.
             return False
-        # Django's `get()` raises here: the same `DoesNotExist` and message.
-        dq.get_result(fetcher.descriptor.field.remote_field.model, [], None)
+        # Django's `get()` raises here: its QuerySet model's `DoesNotExist`, with its message.
+        raise dq.does_not_exist(rel_obj.model)
     return fetch.forward_fetch_one_assign(fetcher, instance, key, rel_obj)
 
 

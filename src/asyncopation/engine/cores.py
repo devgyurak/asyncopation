@@ -15,7 +15,10 @@ its pure halves are ``_django.query.get_clone`` / ``get_limit`` / ``get_result``
 # run outside `compile_scope`); the query rewrite and the conversion live in `_django/aggregation.py`.
 # Ported from django/db/models/query.py::QuerySet.get @ 6.1.3
 # Changes: `len(clone)` is an `Evaluate` request; a select-for-update QuerySet is refused before it
-# (Django reads `connections[alias].features` for it, which a scopeless core cannot reach).
+# (Django reads `connections[alias].features` for it, which a scopeless core cannot reach). With
+# `missing`, no row returns that sentinel instead of raising `DoesNotExist`, so the forward
+# `fetch_one` core can tell Django's no-row outcome from one raised while materializing (ADR-0010
+# Decision 8).
 
 from __future__ import annotations
 

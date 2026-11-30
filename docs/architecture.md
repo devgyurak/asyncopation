@@ -118,10 +118,13 @@ the MTI parent `AFETCH_ONE` builds from the child's columns) without any core, a
 one core on `run_scopeless_core`: `fetch_many_core` (the single-level prefetch core over the live
 peers whose relation is missing) when `AFETCH_PEERS` finds more than one live peer, else
 `fetch_one_core` (one `get_core`). The statements run on `current_executor` of the QuerySet's alias.
-After the load the cache is read as Django's `__get__` reads it after `fetch()`; when another task
-changed the instance's key during the await (the load then left it uncached, or that task cached a
-relation for the new key, which the pre-checks serve without a query; Decision 8), `__get__` runs
-again with the same mode. Every object it loads is `FETCH_RAISE_PEERS` (Decision 3). A related
+After the many-path, or a one-path load that assigned, the cache is read as Django's `__get__` reads
+it after `fetch()`; when another task changed the instance's key during the await (the load then
+left it uncached, or that task cached a relation for the new key), or cached the relation during a
+one-path load (which then does not assign), `__get__` runs again with the same mode, and its
+pre-checks serve a cached relation, null check included, without a query (Decision 8). The forward
+one-path drops the no-row `DoesNotExist` of its `get()` in those two cases instead of raising it for
+a key the instance no longer has. Every object it loads is `FETCH_RAISE_PEERS` (Decision 3). A related
 model whose base manager selects for update is refused on both paths wherever a query would load it
 (`NotImplementedError`; an MTI parent built from the child's columns runs none and is not refused):
 Django's `get()` reads the alias's features there, which no scopeless request answers (Django
@@ -131,8 +134,10 @@ Django's relation descriptors that overrides a method the port replaces (`get_ob
 as they are are pinned by their AST (`tests/support/ported_drift.py`).
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
-ADR-0007 Decision 5), and `get_core`, `QuerySet.get` as a scopeless core (one `Evaluate`; the
-pure halves `get_clone` / `get_limit` / `get_result` in `_django.query`, shared with `engine.read`);
+ADR-0007 Decision 5), and `get_core`, `QuerySet.get` as a scopeless core (one `Evaluate`; with a
+`missing` sentinel, no row returns it instead of raising `DoesNotExist`; the pure halves
+`get_clone` / `get_limit` / `get_result` / `does_not_exist` in `_django.query`, shared with
+`engine.read` and `fetch.forward`);
 `engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache
 shortcuts, the `MAX_GET_RESULTS` bound, the `select_for_update` limit read from the compile-only
 wrapper's `features`). `asyncopation.query.AsyncObjects` is the `aobjects` descriptor (not a Django

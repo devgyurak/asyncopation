@@ -53,6 +53,7 @@ __all__ = [
     "col_count",
     "compile_copy",
     "copy_filter_sticky",
+    "does_not_exist",
     "first_queryset",
     "from_db_callable",
     "get_clone",
@@ -331,6 +332,11 @@ def get_limit(clone: Any, *, supports_limit: bool | None) -> int | None:
     return limit
 
 
+def does_not_exist(model: Any) -> Exception:
+    """The ``DoesNotExist`` Django's ``get()`` raises for no row of ``model``, with its message."""
+    return model.DoesNotExist(f"{model._meta.object_name} matching query does not exist.")
+
+
 def get_result(model: Any, rows: list[Any], limit: int | None) -> Any:
     """``get()`` after ``num = len(clone)``: the one object, or Django's ``DoesNotExist`` /
     ``MultipleObjectsReturned`` with its messages."""
@@ -338,7 +344,7 @@ def get_result(model: Any, rows: list[Any], limit: int | None) -> Any:
     if num == 1:
         return rows[0]
     if not num:
-        raise model.DoesNotExist(f"{model._meta.object_name} matching query does not exist.")
+        raise does_not_exist(model)
     returned = num if not limit or num < limit else f"more than {limit - 1}"
     raise model.MultipleObjectsReturned(
         f"get() returned more than one {model._meta.object_name} -- it returned {returned}!"

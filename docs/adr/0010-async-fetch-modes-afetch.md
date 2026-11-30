@@ -30,17 +30,19 @@
   6.1.3's), Decision 2 (subclasses overriding a ported method and select-for-update base managers
   are refused; the Result narrowed for them), Decision 6 (the single-level prefetch core refuses
   both), Consequences (the divergences), Decision 8 (how `afetch` meets an instance the load
-  skipped: `__get__` again with the call's mode, the question the PR #86 amendment left open; a
-  `DoesNotExist` of the forward one-path's `get()` re-checked as its assignment is), Decision 9 (a
-  port adapted to hold on two patch releases of the pinned minor; the reverse-FK / M2M /
-  `GenericRelation` dispatch pinned by subclass checks instead of imports) and new Validation items
-  (the skipped instance, the stale-key `DoesNotExist`, the gate, the dispatch pins, the refusals,
-  the statement comparison until #79, the `FETCH_ONE` comparison through a peers-tracking
-  `FetchOne`) and the differential Validation item; approved by: to be confirmed in the PR review;
-  architect verdict: APPROVE WITH CHANGES (design check 2026-11-30, 10 required changes applied;
-  amendment review 2026-12-01, 6 required changes applied; review-round-1 amendment review
-  2026-12-01, 4 required changes applied; final-wording re-review 2026-12-01, 1 required change
-  applied; stale-key `DoesNotExist` review 2026-12-01, 2 required changes applied)
+  skipped: `__get__` again with the call's mode, the question the PR #86 amendment left open; the
+  no-row outcome of the forward one-path's `get()` re-checked as its assignment is; a relation
+  another task cached during the one-path read through the pre-checks), Decision 9 (a port adapted
+  to hold on two patch releases of the pinned minor; the reverse-FK / M2M / `GenericRelation`
+  dispatch pinned by subclass checks instead of imports) and new Validation items (the skipped
+  instance, the stale-key `DoesNotExist`, the gate, the dispatch pins, the refusals, the statement
+  comparison until #79, the `FETCH_ONE` comparison through a peers-tracking `FetchOne`) and the
+  differential Validation item; approved by: to be confirmed in the PR review; architect verdict:
+  APPROVE WITH CHANGES (design check 2026-11-30, 10 required changes applied; amendment review
+  2026-12-01, 6 required changes applied; review-round-1 amendment review 2026-12-01, 4 required
+  changes applied; final-wording re-review 2026-12-01, 1 required change applied; stale-key
+  `DoesNotExist` review 2026-12-01, 2 required changes applied; one-path re-read and no-row sentinel
+  review 2026-12-01, 4 required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -407,28 +409,29 @@ Banned (non-negotiable 1; ADR-0007 option B).
      again with the call's `mode` (pre-checks, then Decision 2's dispatch over the live peers still
      missing) and repeats this while the key keeps changing during its awaits; the result is what
      `obj.<name>` returns or raises at that point under the matching Django mode, so Decision 2's
-     Result is unchanged. A repetition happens only after another task changed the key during an
-     await of the call (the key read right after the iteration's pre-checks differs from the key
-     after its load), so the loop never repeats without an await and a cancellation ends it; an
-     instance that is still uncached with an unchanged key (only reachable when it is missing from
-     its own peers list) gets the `KeyError` Django's `get_cached_value` raises after `fetch()`. The
-     one-path (`fetch_one`) re-checks the same way: a relation cached meanwhile is kept, a changed
-     key leaves the instance uncached, and the core reports whether it assigned; when it did not
-     (another task cached the relation, key unchanged), `afetch` reads it through the pre-checks of
-     a new iteration (null check included, no query) instead of the post-fetch read, which answers
-     only for a relation the call's own load cached (Django 6.1.3's unchecked read after `fetch()`
-     keeps its first-access `None` for the many-path only). The forward one-path re-checks the
-     no-row outcome of its `get()` (Django's `DoesNotExist`; `get_core` returns a sentinel for it)
-     the same way before raising it: when the relation became cached or the key changed during the
-     await, the core drops the error and leaves the instance as it is, so `afetch` returns the
-     cached relation or runs `__get__` again for the new key, instead of raising for a key the
-     instance no longer has; otherwise the error propagates, as in Django. Only that outcome is
-     re-checked: a related model's `DoesNotExist` raised while the rows are materialized (user
-     `from_db()` code), `MultipleObjectsReturned` (a non-unique target, which Django's checks
-     reject), `NotImplementedError`, driver errors and cancellation propagate unchanged. The
-     many-path needs no re-check (the single-level prefetch core caches `None` for a missing row and
-     never raises it), nor does the reverse one-path (its `fetch_one` catches `DoesNotExist` itself,
-     as Django's does, before the same re-check).*
+     Result is unchanged. A repetition happens only after another task, during an await of the call,
+     changed the key (the key read right after the iteration's pre-checks differs from the key after
+     its load) or, on the one-path, cached the relation (the core did not assign); only the first
+     loads again, the second is answered by the pre-checks without a query, so the loop never
+     repeats without an await and a cancellation ends it; an instance that is still uncached with an
+     unchanged key (only reachable when it is missing from its own peers list) gets the `KeyError`
+     Django's `get_cached_value` raises after `fetch()`. The one-path (`fetch_one`) re-checks the
+     same way: a relation cached meanwhile is kept, a changed key leaves the instance uncached, and
+     the core reports whether it assigned; when it did not (another task cached the relation, key
+     unchanged), `afetch` reads it through the pre-checks of a new iteration (null check included,
+     no query) instead of the post-fetch read, which answers only for a relation the call's own load
+     cached (Django 6.1.3's unchecked read after `fetch()` keeps its first-access `None` for the
+     many-path only). The forward one-path re-checks the no-row outcome of its `get()` (Django's
+     `DoesNotExist`; `get_core` returns a sentinel for it) the same way before raising it: when the
+     relation became cached or the key changed during the await, the core drops the error and leaves
+     the instance as it is, so `afetch` returns the cached relation or runs `__get__` again for the
+     new key, instead of raising for a key the instance no longer has; otherwise the error
+     propagates, as in Django. Only that outcome is re-checked: a related model's `DoesNotExist`
+     raised while the rows are materialized (user `from_db()` code), `MultipleObjectsReturned` (a
+     non-unique target, which Django's checks reject), `NotImplementedError`, driver errors and
+     cancellation propagate unchanged. The many-path needs no re-check (the single-level prefetch
+     core caches `None` for a missing row and never raises it), nor does the reverse one-path (its
+     `fetch_one` catches `DoesNotExist` itself, as Django's does, before the same re-check).*
    - **Cancellation.** A cancelled `afetch` leaves every relation cache and field value of the
      parents unchanged; the `_prefetched_objects_cache = {}` that Django's prepare loop sets on the
      missing peers before the first statement may remain (it is empty, as after a sync prefetch that
@@ -610,12 +613,15 @@ Banned (non-negotiable 1; ADR-0007 option B).
   under `AFETCH_ONE` and under `AFETCH_PEERS` with one live peer, a forward relation whose `get()`
   finds no row while another task changes the key during the await is loaded again for the new key
   (two statements: the new key's object is returned, or its `DoesNotExist` raised); one whose
-  relation another task cached during that await with the key unchanged returns the cached object
-  after one statement; one whose key and relation did not change raises the related model's
-  `DoesNotExist` after one statement; a `MultipleObjectsReturned` with a changed key propagates, and
-  so does a related model's `DoesNotExist` that `from_db()` raises for an existing row; a `None`
-  another task caches on the non-null relation during the one-path (key unchanged, row or no row)
-  raises `RelatedObjectDoesNotExist` after one statement, on Django 6.1.3 as on 6.1.4.
+  relation another task cached during that await, with the key unchanged or with another key,
+  returns the cached object after one statement; one whose key and relation did not change raises
+  the related model's `DoesNotExist` after one statement; a `MultipleObjectsReturned` with a changed
+  key propagates, and so does a related model's `DoesNotExist` that `from_db()` raises for an
+  existing row; a `None` another task caches on the non-null relation during the one-path (key
+  unchanged, row or no row) raises `RelatedObjectDoesNotExist` after one statement, on Django 6.1.3
+  as on 6.1.4; a descriptor whose overridden `is_cached` answers True for an empty cache gets
+  Django's `DoesNotExist` after one statement (the re-check reads the relation cache the pre-checks
+  read).
 - *Added 2026-12-01 (#15, PR #91):* unit (`tests/unit/fetch/test_get_variants.py`): both variants of
   the ported `ForwardManyToOneDescriptor.__get__` on the locked Django and the version parsing of
   the gate; drift (`tests/unit/django_drift/test_fetch_dispatch_drift.py`): the installed digest is

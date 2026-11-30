@@ -1,0 +1,401 @@
+# ADR-0011: `async_atomic` - nested savepoints, rollback marking and awaitable `on_commit`
+
+- Status: Accepted
+- Date: 2026-11-30
+- Deciders: maintainer (@devgyurak) - directions D1-D8 agreed 2026-11-30 on #19; the ADR-0001
+  Decision 10b amendment and the plain `async def` shape of `on_commit` chosen 2026-11-30 after
+  the architect design check; accepted by: maintainer (@devgyurak), 2026-11-30 in the PR #78 review
+- Architect review: design check 2026-11-30: APPROVE WITH CHANGES (11 points, required changes
+  applied); review of the draft 2026-11-30: APPROVE WITH CHANGES (15 changes applied); final
+  review 2026-11-30: APPROVE WITH CHANGES (2 changes applied); Decision 7 D3 scope sentence
+  (PR #78 review) 2026-11-30: APPROVE WITH CHANGES (3 changes applied; final: APPROVE);
+  ADR-0001 / ADR-0003 / ADR-0007 amendment verdicts on their own Amended lines
+- Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
+  ADR-0007 Option D and Decisions 1 and 5
+
+## Context
+Django 6.1.3 has no async transaction API: `django/db/transaction.py` and
+`django/db/backends/base/base.py` contain no `async def`, and `ContextDecorator` (used by `atomic`
+as a decorator) has no coroutine handling, so `@atomic` on an `async def` returns a sync function
+that enters and leaves the block around creating the coroutine (on the event loop's thread it
+raises `SynchronousOnlyOperation` from `ensure_connection`), and Django's handler sees a sync view.
+Plan §1.3 lists the missing async `transaction.atomic`; issue #19 asks for nested savepoints,
+`durable`, rollback on error, async `on_commit` with Django's ordering, and rollback plus
+connection release on cancellation.
+
+What already exists (ADR-0001, #5): `connection.executor.pin(alias)` pins one pooled connection to
+the task that opened it; `PinnedExecutor` passes `begin` / `commit` / `rollback` / `savepoint` /
+`release_savepoint` / `rollback_to_savepoint` to the connection after the owner, re-entrancy and
+broken checks; a cancelled statement inside a transaction marks it `broken` (later statements
+raise Django's `TransactionManagementError`, `rollback()` is a no-op, the driver has already
+discarded the connection). ADR-0001 Decision 10b leaves nesting, `durable`, `on_commit` and
+`needs_rollback` to this issue. Every call to a connection emits ADR-0005 events (BEGIN / COMMIT /
+ROLLBACK as `transaction`, savepoint statements as `query`). When a pooled connection is returned,
+the psycopg driver's `PostgresConnection.reset()` rolls back an open transaction or discards the
+connection (`src/asyncopation/drivers/postgresql/connection.py`); no ADR states that contract yet.
+
+Django facts (6.1.3; `T` = `django/db/transaction.py`, `B` = `django/db/backends/base/base.py`):
+
+- `Atomic.__enter__` (T:193-233): the durable check (T:196-204: `durable and
+  connection.atomic_blocks and not atomic_blocks[-1]._from_testcase` raises
+  `RuntimeError("A durable atomic block cannot be nested within another atomic block.")`); the
+  outermost block resets `commit_on_exit` / `needs_rollback` and, when autocommit is off, takes the
+  non-autocommit entry branch (T:209-214); a nested block creates a savepoint only when
+  `self.savepoint and not connection.needs_rollback` and appends `None` otherwise (T:221-225); the
+  outermost one calls `set_autocommit(False)` (BEGIN).
+- `Atomic.__exit__` (T:235-324): `closed_in_transaction` -> nothing at every level; normal exit
+  without `needs_rollback` -> RELEASE SAVEPOINT (on `DatabaseError`: ROLLBACK TO + RELEASE, an
+  `Error` there sets `needs_rollback`, then re-raise) or COMMIT (on `DatabaseError`: ROLLBACK, an
+  `Error` there closes the connection, then re-raise); otherwise `needs_rollback = False` first
+  (T:286; savepoint SQL goes through the cursor and would be refused), then a nested block without
+  a savepoint re-marks `needs_rollback`, one with a savepoint rolls back to it and releases it (an
+  `Error` sets `needs_rollback` and is swallowed), and the outermost block rolls back (an `Error`
+  closes the connection and is swallowed). The outermost `finally` restores autocommit, which runs
+  the commit hooks (B:490-492). A block that exits **without** an exception while `needs_rollback`
+  is set rolls back silently.
+- `validate_no_broken_transaction` (B:519-524) runs for every cursor statement, savepoint SQL
+  included, but not for BEGIN / COMMIT / ROLLBACK: `TransactionManagementError("An error occurred
+  in the current transaction. You can't execute queries until the end of the 'atomic' block.")`,
+  raised `from self.rollback_exc` (set only by `mark_for_rollback_on_error`, never cleared).
+- `on_commit` (B:727-747): `TypeError("on_commit()'s callback must be a callable.")`; inside a
+  block it appends `(set(savepoint_ids), func, robust)`; outside it runs the callback now (robust:
+  `except Exception` logged as `"Error calling %s in on_commit() (%s)."`). `savepoint_rollback`
+  drops every hook whose sid set contains the rolled-back sid once the statement has succeeded
+  (B:416-420); `rollback()` clears all hooks and `needs_rollback` (B:340-341).
+  `run_and_clear_commit_hooks` (B:749-766) swaps the list out, runs it FIFO, logs robust failures
+  as `"Error calling %s in on_commit() during transaction (%s)."` with `logger.exception` on the
+  logger `django.db.backends.base` (the name is `getattr(func, "__qualname__", func)`), and a
+  non-robust failure propagates and drops the remaining hooks. Savepoint ids are
+  `"s%s_x%d" % (thread id, counter)` (B:397).
+
+Upstream async work (read 2026-11-30): Django PR #19576 (open, unmerged; ticket #35629 leaves
+`atomic` out of scope) and django-async-backend (v6.1.5) both provide `async_atomic(using=None,
+savepoint=True, durable=False)` as an async context manager and decorator and an awaitable
+`await connection.on_commit(func, robust=False)` (a connection method) that accepts sync and
+async callables (`await_maybe(func())`) and awaits the callback inline outside a transaction.
+Both run the hooks inside the outermost `__aexit__` while the connection is still held, keep
+Django's silent rollback, accept a sync function under the decorator (it fails when awaited) and
+build savepoint ids from the thread id.
+
+Layering: `asyncopation.transaction` (layer 3) sits below `engine` and above `connection`, so it
+cannot use the engine runners `run_core` / `run_scopeless_core` (ADR-0007 Decision 1). It may import `connection` and `_django`.
+
+## Options
+### A - `async def` port of `Atomic` (django-async-backend, Django PR #19576)
++ direct, closest to upstream. - mixes our I/O into ported logic, testable only against a database,
+against ADR-0007 (ported orchestration is a sans-I/O core).
+
+### B - Sans-I/O cores in `transaction`, driven by that layer's own loop; state on the pin
++ the `Atomic` / `BaseDatabaseWrapper` logic is written once, with Django's structure and branch
+order, and unit-testable over a recording driver or a sync runner; the layering stays as it is.
+- another drive loop beside the engine's `run_core` / `run_scopeless_core` that must keep the same
+contract;
+ADR-0007 Option D and Decisions 1 and 5 need an amendment.
+
+### C - Sans-I/O cores served by the engine runner
++ one runner. - `async_atomic` would have to move above `engine` (a layer-order change), and the
+engine's own future `Atomic` / `Savepoint` requests (get_or_create, ADR-0007) would then be served
+by a layer above it; the transaction-control requests need none of `run_core`'s machinery
+(`compile_scope`, `Compile`, `Convert`).
+
+## Decision
+**B.**
+
+1. **Public API.** `asyncopation.transaction` exports (`__all__`) `async_atomic` and `on_commit`;
+   the package root re-exports both lazily (PEP 562, like `observe`), so `import asyncopation`
+   still imports neither Django nor a driver. No new public exception type.
+   - `async_atomic(using=None, savepoint=True, durable=False)` returns an `AsyncAtomic`: an async
+     context manager and a decorator for coroutine functions. `using=None` is
+     `django.db.DEFAULT_DB_ALIAS` (no router, as in Django). The bare form `@async_atomic` (a
+     callable passed as `using`) works as Django's `atomic()`. Decorating anything that is not a
+     coroutine function - a sync function, an async generator function - raises `TypeError` when
+     the decorator is applied (D4; upstream accepts it and fails when awaited). The wrapper is an
+     `async def` with `functools.wraps`, so `inspect.iscoroutinefunction(wrapper)` stays true
+     (Django's handler still sees an async view), and each call enters a fresh `AsyncAtomic` with
+     the same arguments (as `contextlib._GeneratorContextManager._recreate_cm` does; Django's
+     `Atomic` keeps `ContextDecorator._recreate_cm`, which returns `self`).
+   - `async def on_commit(func, using=None, robust=False)` must be awaited (D1): outside a
+     transaction an async callback is awaited inline, and fire-and-forget tasks are banned
+     (async-correctness rule 6). The shape is upstream's (a plain coroutine function); a call
+     without `await` registers nothing, and the only signal is Python's "coroutine was never
+     awaited" `RuntimeWarning` - documented prominently in the README (maintainer decision
+     2026-11-30; registering at call time was considered and rejected because the callback would
+     still run only when awaited outside a transaction).
+   - Out of scope (D6): `set_rollback` / `get_rollback`, the manual savepoint API
+     (`savepoint()`, `savepoint_commit()`, `savepoint_rollback()`, `clean_savepoints()`) and
+     `mark_for_rollback_on_error` (#20 / #21).
+
+2. **Layout and port.** `transaction/core.py` holds the sans-I/O part: the state class
+   `AtomicState`, the enter and exit cores ported from `Atomic.__enter__` / `Atomic.__exit__`
+   (structure, names and branch order kept), the hook registration and pruning ported from
+   `BaseDatabaseWrapper.on_commit` / `savepoint_rollback` / `rollback`, and private control
+   requests (`_Begin`, `_Commit`, `_Rollback`, `_SavepointCreate`, `_SavepointRelease`,
+   `_SavepointRollback`; not exported - ADR-0007 reserves `Savepoint` / `Atomic` for engine
+   requests). `transaction/atomic.py` holds the I/O part: `AsyncAtomic`, `async_atomic()`,
+   `on_commit()`, the drive loop and the async port of `run_and_clear_commit_hooks`. Both files
+   carry `# Ported from django/db/transaction.py` and `# Ported from
+   django/db/backends/base/base.py` headers and `ported = true` ledger rows. The port drops (D5)
+   `_from_testcase`, the non-autocommit entry branch (`commit_on_exit = False`; a pinned
+   connection is always in autocommit before its outermost block) and Django's `close()` of a
+   connection whose ROLLBACK failed (see Decision 9). The cores contain no `await` and no I/O.
+   Their only Django imports are the exception classes they catch or raise (`django.db.DatabaseError`
+   and `django.db.Error`, both public; `TransactionManagementError` through
+   `asyncopation._django.transaction`). They never swallow `GeneratorExit`: an
+   `except BaseException` re-raises.
+
+3. **The drive loop** (the ADR-0007 amendment). `transaction`'s own loop serves the six control
+   requests against the `PinnedExecutor` passthroughs with `run_core`'s contract: an `Exception`
+   raised while serving a request is thrown into the core with `generator.throw()` (Django's
+   `except DatabaseError: ... rollback(); raise` keeps its shape); a `BaseException`
+   (cancellation) is not thrown in - the loop calls `core.close()`, attaches an `Exception` from
+   `close()` to the original as a note and re-raises the original. It opens no `compile_scope`:
+   the cores run no Django code and read no connection. Before serving `_Commit`,
+   `_SavepointRelease` or `_SavepointRollback` it calls `PinnedExecutor.close_streams()`, so a
+   stream left open never makes the closing statement fail (the busy rule refuses a SAVEPOINT
+   while a stream is open, so a stream open at an exit that sends one of these requests was opened
+   inside the exiting block, possibly in a nested block without a savepoint). A failure of
+   `close_streams()` counts as the failure of the request it precedes. An outermost `_Rollback`
+   closes the streams itself (`PinnedExecutor.rollback()`).
+
+4. **State on the pin, not in a contextvar.** The outermost block creates one `AtomicState` per
+   transaction: the stack of open blocks, `savepoint_ids`, `needs_rollback`, `rollback_exc` (the
+   exception that set `needs_rollback`, Decision 8), `run_on_commit` (`(sids, func, robust)`
+   tuples), the savepoint counter and a `committed` flag. It is attached to the pinned executor
+   through the `PinnedExecutor.transaction` slot (the ADR-0001 Decision 10b amendment), typed by a
+   `TransactionState` Protocol with two read-only properties, `needs_rollback: bool` and
+   `rollback_exc: BaseException | None`, defined in `connection/executor.py` so nothing imports
+   upwards, and set back to `None` before the pin exits. The executor reads the state directly;
+   nothing is copied. "Outermost" means `executor.transaction is None`, not `executor.depth`, so
+   a raw `pin()` around a block still works. Savepoint ids are `f"s_x{n}"` with `n` from the
+   state's counter (D5: Django's format without the thread id; unique within the transaction); the
+   drivers quote them.
+
+5. **Pinning and entry** (port of `__enter__`). Every level enters `pin(alias)`, which already
+   implements the owner rule (a same-alias block in a non-owner task raises
+   `ConcurrentQueryError`), `drivers_closed` and `depth`; another alias is independent. The durable
+   check runs after the pin is entered and before any state change (so the pin exits with the
+   `RuntimeError` and restores its depth), with Django's exact message; it cannot fail at the
+   outermost level, so no connection is acquired only to raise. The outermost block resets the
+   state and yields `_Begin`. A nested block yields `_SavepointCreate(sid)` only when
+   `savepoint and not needs_rollback and not broken` and appends `None` otherwise (a broken
+   executor is Django's `closed_in_transaction`: `close()` sets `needs_rollback`). A failed BEGIN
+   or SAVEPOINT leaves the pin with that exception (an outermost state is detached first).
+   Open blocks are recorded per task (`AsyncAtomic` keeps a mapping from a weak reference of the
+   task to a LIFO list of records: the pin context manager, the executor, the state, the sid), so
+   one instance shared by concurrent tasks (Django's documented `oa = atomic("other")` reuse, a
+   module-level instance under ASGI) and nested reuse in one task both work. `__aexit__` pops the
+   current task's last record; when the current task has none (an async generator finalized in
+   another task) and exactly one record of this instance is open on the running loop, it uses
+   that one. Otherwise it raises `RuntimeError` (naming `contextlib.aclosing` as the fix) and
+   touches no record. The abandoned block's pin is then released only when its owner task ends and
+   is garbage-collected: the mapping holds tasks weakly, so the loop's async-generator hook
+   finalizes the suspended `pin()`. Its transaction is ended by the driver reset (Decision 9). The
+   README documents that an async generator holding a shared instance must be closed in its own
+   task.
+
+6. **Exit** (port of `__exit__`). The drive loop passes a snapshot of `executor.broken` into the
+   exit core.
+   - **Broken** (a cancelled statement or a lost connection, ADR-0001 6c): Django's
+     `closed_in_transaction` branch - no request at any level, not even the outermost ROLLBACK;
+     the connection is already closed by the driver and the pool drops it when the pin exits.
+   - **Normal exit, not marked for rollback**: nested with a sid -> `_SavepointRelease`; on a
+     `DatabaseError`, `_SavepointRollback` + `_SavepointRelease` (an `Error` there sets
+     `needs_rollback`) and re-raise. Nested without a sid -> nothing. Outermost -> `_Commit`, and
+     `committed` is set when it returns; on a `DatabaseError`, `_Rollback` (an `Error` there is
+     swallowed, see Decision 9) and re-raise.
+   - **Exception, or marked for rollback**: `needs_rollback = False` first (as T:286; the
+     savepoint statements are gated, Decision 8), then nested without a sid -> `needs_rollback =
+     True`; nested with a sid -> `_SavepointRollback` + `_SavepointRelease` (an `Error` sets
+     `needs_rollback` and is swallowed; hooks are dropped as below); outermost -> `_Rollback`
+     (an `Error` is swallowed) and all hooks are dropped.
+   - Whenever a `_SavepointRollback` returns, in either branch, the hooks registered under that
+     sid are dropped (Django does this in `savepoint_rollback`, B:416-420, after the statement
+     succeeded). A failed `_SavepointRollback` drops nothing.
+   - The outermost block detaches the state, then exits the pin (the connection goes back to the
+     pool, ADR-0001 Decision 5), then runs the hooks (Decision 10).
+
+7. **A marked or broken block that exits without an exception raises** (D3). When a block exits
+   without an exception but its transaction is marked for rollback or broken, it first does exactly
+   what Django does at that level (rolls back to its savepoint, re-marks the outer block, rolls
+   back the transaction, or nothing when broken) and then raises Django's
+   `TransactionManagementError("The atomic block ended without an exception, but an earlier error
+   marked its transaction for rollback; its changes were not committed.")` from `rollback_exc` (or
+   from nothing when broken). This holds at **every** level: a nested block that silently loses its
+   writes is the same bug as an outermost one, and an outer block can catch the error. At the
+   outermost level the error is raised after the pin has exited. A realistic broken case is an
+   `asyncio.timeout` inside the block whose `TimeoutError` the block catches. Django passes
+   silently here; upstream keeps Django's behaviour. D3 applies to a rollback mark that an error
+   left (the exception of an inner block without a savepoint, a failed ROLLBACK TO SAVEPOINT or
+   RELEASE SAVEPOINT, or the exception of Decision 9; Decision 6) and to a broken executor; how a
+   block exits after a deliberate `set_rollback(True)` (D6, #20 / #21) is decided when that API is
+   introduced.
+
+8. **The rollback gate** (Django's `validate_no_broken_transaction`, the ADR-0001 Decision 10b
+   amendment). While `executor.transaction.needs_rollback` is true, every statement (`fetch_all`,
+   `execute`, `execute_many`), every stream (`stream()` and entering it) and every savepoint call
+   raises `TransactionManagementError` with Django's message, raised `from rollback_exc`, before
+   `_run` (so no ADR-0005 event is emitted). The check sits after the owner, closed and busy checks
+   and next to the broken check, so a child task still gets `ConcurrentQueryError`. BEGIN /
+   COMMIT / ROLLBACK are not gated (Django's PEP 249 methods are not either). Reads through
+   `aq()` / `aobjects`, `aiterator` and raw SQL on the executor all hit it. Django 6.1 sets
+   `rollback_exc` only in `mark_for_rollback_on_error` and never clears it. The port sets it with
+   every `needs_rollback = True`: to the exception of a nested block without a
+   savepoint, to the `Error` of a failed ROLLBACK TO SAVEPOINT or RELEASE SAVEPOINT, or to the
+   exception of Decision 9. A block that exits without an exception while
+   marked keeps the earlier value. It is cleared when the transaction is healthy again (a savepoint
+   rollback returned) or has ended. The reset at T:286 holds the value until the branch re-marks or
+   clears it. Only `__cause__` differs from Django.
+
+9. **Errors on the exit path never replace the block's exception** (async-correctness rule 4).
+   When the block raised, an `Exception` raised by an exit request - including
+   `ConcurrentQueryError` from an exit in another task (finalizer) or after `close()` gave up on the
+   pin - is attached to the block's exception as a note and the block's exception propagates;
+   Django's own `except Error` clauses swallow what they swallow. A `BaseException` (a nested
+   cancellation) propagates. On a normal exit, a failing COMMIT or RELEASE raises, as in Django.
+   A nested exit that ends with an exception the ported clauses do not handle (an `Exception` that
+   is not a `django.db.Error`, or a `BaseException`) first sets `needs_rollback = True` and
+   `rollback_exc` to that exception, before the exception propagates or becomes a note. So no
+   enclosing block can COMMIT the writes of a block whose savepoint was neither rolled back nor
+   released. (In the core this is an `except BaseException` that re-raises, which ADR-0007 allows. For a
+   `BaseException` the drive loop ends the core with `close()`, so the core sees only
+   `GeneratorExit`; the drive loop then sets `rollback_exc` to the original exception.)
+   Django closes a connection whose ROLLBACK failed; the port has no such request: an outermost
+   exit that did not end its transaction relies on the driver's reset when the pin returns the
+   connection (the psycopg driver's `PostgresConnection.reset()` rolls back an open transaction or
+   discards the connection). This change makes it a contract item of every driver, the asyncmy
+   driver of #7 included (ADR-0003 Decision 7 amendment).
+
+10. **Commit hooks** (D2). `on_commit` checks `callable(func)` first (Django's `TypeError`), then
+    the alias: an unknown `using` raises the same `ImproperlyConfigured` as `async_atomic`,
+    checked without opening the alias. Then it looks at `current_executor(using)`: a pinned
+    executor is checked with `PinnedExecutor.check_owner()` (the closed and owner checks, not the
+    busy check: as in Django, a hook may be registered while a stream is open; made public by the
+    ADR-0001 amendment), so a call from a child task, or on a pin whose block has exited, raises
+    `ConcurrentQueryError` (it is a use of the pinned executor, ADR-0001 Decisions 3 and 5); with
+    a `transaction` slot it appends `(set(savepoint_ids), func, robust)`; otherwise (a borrowed
+    executor, or a raw pin without a transaction) it runs the callback now: `result = func()`,
+    awaited when `inspect.isawaitable(result)`; robust wraps both the call and the await in
+    `except Exception` (logged, never a `CancelledError`). After the outermost block has exited its
+    pin, and only if `committed` is set (the COMMIT returned normally - not "the list is
+    non-empty"), the hooks run sequentially in registration order on the event loop of the block,
+    with no connection held by the block: the list is swapped out first, each result is awaited
+    when awaitable, a robust failure is logged and the next hook runs, a non-robust failure or a
+    cancellation propagates out of `__aexit__` and drops the remaining hooks (as Django). An
+    `on_commit` inside a hook runs at once (no pin remains); a hook that queries borrows a
+    connection. Logging uses `logger.exception` on `django.db.backends.base`, with
+    `getattr(func, "__qualname__", func)` as the name and Django's two messages, so existing
+    logging configuration applies. Hooks are at-most-once: a cancellation during the pin exit or
+    during a hook drops the remaining hooks although the data is committed, and a cancelled COMMIT
+    (outcome unknown, ADR-0001 6c) runs none. Hooks run after the pin's in-flight unit ended, so
+    `close(timeout)` does not wait for them (each borrowed query of a hook counts for itself,
+    ADR-0001 D10a).
+
+11. **Cancellation.** A `CancelledError` is never thrown into a core and never swallowed.
+    (i) A statement cancelled in the body marks the executor broken (ADR-0001 6c); the exit sends
+    nothing (Decision 6), the pin exits and the pool drops the closed connection. (ii) A
+    cancellation between statements reaches `__aexit__` as the block's exception: the exit core
+    sends ROLLBACK (or ROLLBACK TO + RELEASE for a nested block) and `CancelledError` propagates.
+    (iii) A second cancellation during that ROLLBACK is handled by the driver (it discards the
+    connection, ADR-0003), marks the executor broken, ends the drive loop with `close()` and
+    propagates; the pin exits. A cancellation during BEGIN or SAVEPOINT on entry leaves the pin
+    with that exception. In every case the pool statistics return to their value before the block
+    and no hook runs.
+
+12. **Events and backends.** No new ADR-0005 event kind: BEGIN / COMMIT / ROLLBACK stay
+    `transaction` events and SAVEPOINT / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT `query` events,
+    emitted by the executor passthroughs. The semantics are backend-neutral; MySQL and MariaDB
+    are validated once the asyncmy driver (#7) is on `develop` (until then the integration
+    tests follow the `XFAIL_UNTIL_ASYNCMY` pattern).
+
+### Divergences from Django's `Atomic` (all deliberate)
+
+| Topic | Django 6.1 / upstream async | `async_atomic` |
+|---|---|---|
+| `on_commit` | sync; upstream: awaitable connection method | awaitable module function, sync or async callables |
+| When hooks run | inside the outermost exit, connection held | after the pin returned the connection (D2) |
+| Marked/broken block exits without an exception | silent rollback | rollback, then `TransactionManagementError` (D3) |
+| Decorator on a non-coroutine function | Django: a sync wrapper; upstream: fails when awaited | `TypeError` at decoration (D4) |
+| Savepoint id | thread id + per-connection counter | per-transaction counter (D5) |
+| Non-autocommit entry, `_from_testcase` | supported | dropped (D5) |
+| Failed outermost ROLLBACK | `connection.close()` | the driver's reset on return (Decision 9) |
+| Use from another task | Django: connections are per thread; django-async-backend: `RuntimeError` from `validate_task_sharing` | `ConcurrentQueryError` (ADR-0001) |
+| `rollback_exc` | set by `mark_for_rollback_on_error` only, never cleared | set with every `needs_rollback = True`, cleared when healthy again |
+| Stream open at a nested block's normal exit | server-side cursor survives RELEASE SAVEPOINT | closed before RELEASE; a later read raises |
+| Nested exit failing with a non-`Error` exception | not handled (the savepoint stays) | marks the transaction for rollback (Decision 9) |
+
+## Consequences
++ Django's nesting, `durable`, `needs_rollback` and `on_commit` semantics on the pinned executor,
+  with the ported logic unit-testable without a database.
++ Hooks never hold the block's pooled connection, so a slow hook does not pin a connection.
++ A silent loss of writes becomes an error (D3).
+- `await on_commit(fn)` is required; a missing `await` registers nothing (only a `RuntimeWarning`).
+- Hooks are at-most-once around cancellations after COMMIT; a hook that must run reliably belongs
+  in an outbox, as with Django.
+- A third drive loop must keep the engine runners' contract; all three are tested against one table
+  of cases.
+- The pinned `_check` reads one more attribute (`transaction`), on every pinned statement.
+- Work inside a block stays in its task (ADR-0001): `gather` children that query, nest a block or
+  call `on_commit` raise `ConcurrentQueryError`.
+- An async generator that holds a shared `AsyncAtomic` and is finalized in another task while the
+  instance has several open records cannot be exited there; its pin is released only when its
+  owner task is collected (Decision 5).
+
+## Validation
+- unit (`tests/unit/transaction/`): request sequences of the enter and exit cores for every branch
+  - normal and exception exit x outermost and nested x sid and `None` x broken; RELEASE failure ->
+  ROLLBACK TO + RELEASE then raise, the sid's hooks dropped and the outer block commits without
+  them; ROLLBACK TO failure -> `needs_rollback`, original raised; RELEASE failure after a successful
+  ROLLBACK TO -> `needs_rollback`, the sid's hooks dropped; COMMIT `DatabaseError` ->
+  ROLLBACK then raise; ROLLBACK failure -> original raised; entry with `needs_rollback` or broken
+  sends no SAVEPOINT; durable nested -> the exact `RuntimeError` and no request; hook pruning on
+  savepoint rollback and clearing on rollback; D3 at nested and outermost levels; a nested exit
+  failing with a non-`Error` exception marks the transaction; `rollback_exc` set, kept and cleared
+  as Decision 8 says.
+- unit: `TypeError` for a non-callable `on_commit` callback and for `@async_atomic` on a sync
+  function and an async generator function; bare `@async_atomic`;
+  `inspect.iscoroutinefunction(wrapper)`; `on_commit` with an unknown alias raises
+  `ImproperlyConfigured`.
+- unit: the drive loop, `run_core` and `run_scopeless_core` pass the same throw / close / note
+  contract cases (one shared table in `tests/support/`): no `CancelledError` thrown into a core, an `Exception` from `close()`
+  noted, an exit-path `Exception` a note on the block's exception.
+- unit (drift): a source drift test pins Django's durable and `on_commit` messages, the
+  broken-transaction message and the logger name.
+- differential: the same cores over the sync runner (`tests/support/sync_runner.py`, which gains
+  the six control requests) against Django's `transaction.atomic` on Django's connection -
+  `savepoint_ids` compared by shape (a sid or `None`), `needs_rollback` and the hook list after
+  each step, cases taken from Django's `tests/transactions` and `tests/transaction_hooks`.
+- integration (PostgreSQL; MySQL / MariaDB after #7): the same scenarios through sync `atomic` and
+  `async_atomic` on a scratch table with raw SQL on the executor (no write API before #20) give the
+  same final rows, the same hook order and the same BEGIN / SAVEPOINT / RELEASE / ROLLBACK TO /
+  COMMIT event sequence.
+- integration: the gate - after a caught `savepoint=False` failure an `aobjects` read, an
+  `aiterator` and raw SQL raise `TransactionManagementError` whose `__cause__` is `rollback_exc`
+  and emit no event (a `gather` child gets `ConcurrentQueryError` instead); `rollback_exc` is
+  cleared after a successful savepoint rollback; BEGIN / COMMIT / ROLLBACK are not gated; D3 with
+  `needs_rollback` and with a broken executor (`asyncio.timeout` caught inside the block).
+- integration: a stream left open at a nested and at the outermost exit is closed first and the
+  block commits; reading it afterwards raises; `on_commit` works while a stream is open.
+- integration: cancellation (i)-(iii), during BEGIN, during SAVEPOINT on entry, during COMMIT
+  (no hook runs) and during a hook (the rest dropped, rows committed); pool statistics at their
+  baseline after each.
+- integration: an async generator finalized in another task exits the block - no COMMIT, the
+  original exception preserved, the pin released, the next borrower in autocommit, pool
+  statistics at baseline; one holding a nested block leaves the outer block marked, so it cannot
+  COMMIT; the ambiguous fallback raises `RuntimeError` and the pool statistics return to baseline
+  once the owner task is collected; a `ConcurrentQueryError` at COMMIT leaves no open transaction
+  on the pooled connection; `close(timeout)` with an open block.
+- integration: inside a block, a `gather` child's query, nested block and `on_commit` raise
+  `ConcurrentQueryError`; a child's `on_commit` after the block exited raises; another alias nests
+  independently, `on_commit(using=other)` included; an `aobjects` read inside the block sees the
+  block's uncommitted writes.
+- integration: hooks - robust failures logged (logger name and messages through `caplog`), a
+  non-robust failure propagates from `__aexit__` with the rows committed, `on_commit` inside a hook
+  runs at once, a hook that queries uses a borrowed connection; one shared instance used by N
+  concurrent tasks and nested in one task; N concurrent calls of one decorated function use N
+  connections.
+- e2e: an async view decorated with `@async_atomic` writes and registers a hook; concurrent
+  requests through one module-level instance (with `acreate`, #20; until then the scenario stays a
+  strict xfail that needs only #20).
+- bench-micro: `transaction.empty_block`, `transaction.nested_savepoint`,
+  `transaction.on_commit_x10`; pinned `asyncopation.list20` inside a block within noise of
+  `develop` (the gate's cost).

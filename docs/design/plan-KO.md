@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=9ceb033d5db5 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=3eb63332e77e -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -301,6 +301,10 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] Django 6.1 fetch-mode 내부 조사(fetcher 네 가지, 단일 레벨 prefetch 경로, 스파이크 두 개)와 `afetch()` 형태, 기본 `FETCH_RAISE_PEERS`, reuse/port 분할, 버전 고정 영향 결정 (#14, [ADR-0010](../adr/0010-async-fetch-modes-afetch.md))
 - [ ] `afetch()` / `AsyncFetch`와 `AFETCH_ONE` / `AFETCH_PEERS`, 기본 `FETCH_RAISE_PEERS`, 정방향 FK / O2O, 역방향 O2O, GenericForeignKey, deferred 필드, 단일 레벨 prefetch 코어와 `Evaluate` (#15)
 - [ ] N+1 벤치마크: `afetch` peers 대 `prefetch_related` (#16)
+
+### Phase 5 체크리스트 (쓰기와 트랜잭션)
+
+- [ ] `async_atomic` (중첩 savepoint, `durable`, 롤백 표시)과 await하는 `on_commit` (sync / async 콜백, pin이 연결을 반환한 뒤 실행), 취소 시 롤백하고 연결 반환 (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted)
 
 ---
 

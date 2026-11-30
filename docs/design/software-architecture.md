@@ -1,6 +1,6 @@
 # Software architecture proposal - contracts, seams and lifecycle
 
-- Status: **Research record.** The decisions are ADR-0001..0007 (Accepted), ADR-0008 (Accepted) and ADR-0009 (Accepted; partially supersedes ADR-0006 Decision 3).
+- Status: **Research record.** The decisions are ADR-0001..0007 (Accepted), ADR-0008 (Accepted) and ADR-0009 (Accepted; partially supersedes ADR-0006 Decision 3), ADR-0010 (Accepted; async fetch modes, partially supersedes the `FETCH_RAISE` of ADR-0006 and ADR-0009); ADR-0011 (Accepted; `async_atomic`).
   Where this document and an ADR differ, the ADR wins; the architect review refined several points
   below (layer order, owner rule, observer style, `aobjects` shape, `_django` enforcement).
 - Date: 2026-11-24
@@ -244,6 +244,8 @@ facade. The facade sits at the top because evaluation runs prefetch and `adelete
 | 0006 | Public API attachment (`aq` composition, `aobjects` descriptor) | Phase 1 `aobjects` |
 | 0007 | Sans-I/O cores for ported orchestration; `_django` boundary + drift tests | Phase 4/5 |
 | 0009 (Accepted) | Manager-level `aobjects` (async manager methods + manager proxy); supersedes 0006 Decision 3 | Phase 1 `aobjects` (#72) |
+| 0010 (Accepted) | Async fetch modes: `afetch()`, `FETCH_RAISE_PEERS` by default, the reuse/port split of Django's fetchers; partially supersedes the `FETCH_RAISE` of 0006 and 0009, amends 0007 | Phase 3 `afetch` (#15) |
+| 0011 (Accepted) | `async_atomic` (sans-I/O port of `Atomic`, state on the pin, rollback gate, D3 error) and awaitable `on_commit` after the pin is released; amends 0001 Decisions 7 and 10b, 0003 Decision 7 and 0007 Option D and Decisions 1 and 5 | Phase 5 `async_atomic` (#19) |
 
 ## 7. Sources
 

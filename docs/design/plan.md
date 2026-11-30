@@ -302,6 +302,10 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [ ] `afetch()` / `AsyncFetch` with `AFETCH_ONE` / `AFETCH_PEERS`, `FETCH_RAISE_PEERS` by default, forward FK / O2O, reverse O2O, GenericForeignKey and deferred fields, the single-level prefetch core and `Evaluate` (#15)
 - [ ] N+1 benchmark: `afetch` peers vs `prefetch_related` (#16)
 
+### Phase 5 checklist (writes and transactions)
+
+- [ ] `async_atomic` (nested savepoints, `durable`, rollback marking) and awaitable `on_commit` (sync or async callbacks, run after the pin returned its connection), cancellation rolling back and releasing the connection (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted)
+
 ---
 
 ## 7. Code to read first

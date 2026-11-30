@@ -14,6 +14,9 @@ ADR-0010 (async fetch modes, Accepted; #14) decides `afetch()`, the `FETCH_RAISE
 partially supersedes the `FETCH_RAISE` of ADR-0006 Decisions 2 and 4 and of ADR-0009 Decision 4,
 which Django fetcher code is called or ported, and amends ADR-0007 (`Evaluate` / `BatchSize` in
 Phase 3); its implementation is #15, so the code below still applies `FETCH_RAISE`.
+ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted; it comes
+with amendments to ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7 and ADR-0007 Option D and
+Decisions 1 and 5, and is not implemented yet.
 The plan behind it: [design/plan.md](design/plan.md). Decisions: [adr/](adr/).
 
 ## The split

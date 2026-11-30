@@ -13,6 +13,7 @@ from typing import Any
 
 from django.db.models import FETCH_PEERS, FETCH_RAISE, F, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
 
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from harness.catalog.models import Author, Book, Category, Place, Restaurant
 from tests.support.seeded import books_manager_of
 
@@ -89,6 +90,10 @@ QUERYSETS: dict[str, Builder] = {
     "book_only_title": lambda a: Book.objects.using(a).only("title"),
     "book_peers": lambda a: Book.objects.using(a).fetch_mode(FETCH_PEERS),
     "book_only_raise": lambda a: Book.objects.using(a).only("title").fetch_mode(FETCH_RAISE),
+    "book_raise_peers": lambda a: Book.objects.using(a).fetch_mode(FETCH_RAISE_PEERS),
+    "book_only_raise_peers": lambda a: (
+        Book.objects.using(a).only("title").fetch_mode(FETCH_RAISE_PEERS)
+    ),
     "author_select_related_publisher": lambda a: Author.objects.using(a).select_related(
         "publisher"
     ),
@@ -144,6 +149,8 @@ ROWS: dict[str, Rows] = {
     "book_only_title": [(1, "alpha"), (2, "beta")],
     "book_peers": BOOK_ROWS,
     "book_only_raise": [(1, "alpha"), (2, "beta")],
+    "book_raise_peers": BOOK_ROWS,
+    "book_only_raise_peers": [(1, "alpha"), (2, "beta")],
     "author_select_related_publisher": _joined(_author_rows(), PUBLISHER_COLUMNS[:2]),
     "author_books": BOOK_ROWS,
     "author_books_select_related": _joined(BOOK_ROWS, AUTHOR_COLUMNS),

@@ -15,7 +15,6 @@ from enum import Enum
 from typing import Any
 
 from django.db import NotSupportedError
-from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query import (
     MAX_GET_RESULTS,  # ty: ignore[missing-module-member] - missing from django-types
     FlatValuesListIterable,
@@ -29,6 +28,8 @@ from django.db.models.query import (
 from django.db.models.sql.compiler import SQLAggregateCompiler
 from django.db.models.utils import create_namedtuple_class  # ty: ignore[missing-module-member] - missing from django-types
 from django.utils.connection import ConnectionDoesNotExist
+
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 
 __all__ = [
     "MAX_GET_RESULTS",
@@ -116,13 +117,14 @@ def set_fetch_mode(queryset: Any, mode: Any) -> None:
 
 
 def raise_on_fetch(queryset: Any) -> Any:
-    """Make an engine-built clone ``FETCH_RAISE`` in place (it saves one clone: the clone is ours,
-    never shared) and return it.
+    """Make an engine-built clone ``FETCH_RAISE_PEERS`` in place (it saves one clone: the clone is
+    ours, never shared) and return it.
 
     The wrapper may share a filled-cache QuerySet in a user fetch mode (ADR-0006), and a clone of it
-    inherits that mode; the instances the engine itself loads must never lazy-load synchronously.
+    inherits that mode; the instances the engine itself loads must never lazy-load synchronously
+    (ADR-0010 Decision 1: they are peers of each other, as ``alist()`` instances are).
     """
-    set_fetch_mode(queryset, FETCH_RAISE)
+    set_fetch_mode(queryset, FETCH_RAISE_PEERS)
     return queryset
 
 

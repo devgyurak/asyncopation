@@ -4,9 +4,9 @@ import copy
 import pickle
 
 import pytest
-from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation import aq
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.errors import SyncEvaluationError
 from asyncopation.query import AsyncQuerySet
 from harness.catalog.models import Book
@@ -66,13 +66,13 @@ def test_copying_a_wrapper_returns_another_wrapper(no_sql, duplicate):
 
 
 @pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy])
-def test_copying_a_wrapper_keeps_the_raise_fetch_mode(no_sql, duplicate):
+def test_copying_a_wrapper_keeps_the_raise_peers_fetch_mode(no_sql, duplicate):
     # given
     wrapper = aq(fresh_books())
     # when
     duplicated = duplicate(wrapper)
     # then
-    assert duplicated.queryset._fetch_mode is FETCH_RAISE
+    assert duplicated.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 @pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy])
@@ -169,14 +169,16 @@ def test_shallow_copy_of_a_wrapper_with_a_result_cache_drops_the_cache(no_sql):
 
 
 @pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy])
-def test_copying_a_wrapper_over_a_cached_queryset_keeps_the_raise_fetch_mode(no_sql, duplicate):
+def test_copying_a_wrapper_over_a_cached_queryset_keeps_the_raise_peers_fetch_mode(
+    no_sql, duplicate
+):
     # given
     wrapper = cached_wrapper()
     # when
     duplicated = duplicate(wrapper)
     # then
     assert isinstance(duplicated, AsyncQuerySet)
-    assert duplicated.queryset._fetch_mode is FETCH_RAISE
+    assert duplicated.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 @pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy])

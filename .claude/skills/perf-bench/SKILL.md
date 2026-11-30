@@ -56,6 +56,19 @@ ADR-0005 Validation bound is a total, not a per-change allowance: against the ho
 names (`0b8c93a`), each `s0` case adds at most 0.1 µs per call at p50; `s1` cases are
 skipped where `asyncopation.observe` does not exist.
 
+### Fetch-mode cases (ADR-0010)
+`bench/fetch_mode_micro.py` adds `fetch_mode.<what>1000.<mode>` (`--only alist1000` selects both
+modes): `alist1000` is `engine.evaluate.evaluate_list` of a fresh 1000-row QuerySet (ten
+`UNION ALL` copies of the 100 seeded books), `materialize1000` is `engine.materialize` alone over
+rows fetched once (no I/O), each in Django's `FETCH_RAISE` (`raise`) and in `FETCH_RAISE_PEERS`
+(`raise_peers`). Both modes go through the engine directly, because `aq()` clones a `FETCH_RAISE`
+QuerySet into `FETCH_RAISE_PEERS`. Rounds are interleaved (`--fetch-mode-calls`, default 10 calls
+per batch; `--fetch-mode-rounds`, default 21); the `raise_peers` rows carry the paired ratio
+(per-round peers / raise, median and IQR) and, for `alist1000`, the ADR-0010 gate verdict: a
+median above 1.10x reopens the decision (peers only on request). Under load, raise the rounds
+and calls (`--fetch-mode-calls 30 --fetch-mode-rounds 61`) and trust `materialize1000` for the
+weakref cost itself.
+
 Compare ratios, not absolute times, and rerun when the load is high. Real-DB ratios within about
 +-5% are noise. Driver overhead (driver minus `getconn`), as ranges: `noio` (plain fake) about
 0.5-0.7 us/op, `noio-yield` about 0.6-1.4 us/op (the IQR reaches about 2.4 us under load, so

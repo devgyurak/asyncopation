@@ -3,9 +3,10 @@ manager-level object bound to the model and its default manager."""
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import FETCH_RAISE, Manager  # ty: ignore[missing-module-member]
+from django.db.models import Manager
 
 from asyncopation import AsyncObjects, aq
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.query import AsyncQuerySet
 from asyncopation.query.objects import EVALUATORS
 from tests.support.aq_wrapper import call_named, has_attribute, read_attribute
@@ -115,7 +116,7 @@ def test_aobjects_all_carries_fetch_raise_so_attribute_access_never_does_io():
     # when
     wrapper = Plain.aobjects.all()
     # then
-    assert fetch_mode_of(wrapper) is FETCH_RAISE
+    assert fetch_mode_of(wrapper) is FETCH_RAISE_PEERS
 
 
 def test_aobjects_access_and_all_run_no_query(no_sql):
@@ -433,11 +434,11 @@ def test_attach_leaves_the_model_managers_alone(attached_content_type):
     assert names == ["objects"]
 
 
-def test_attach_applies_fetch_raise(attached_content_type):
+def test_attach_applies_fetch_raise_peers(attached_content_type):
     # when
     mode = fetch_mode_of(attached_content_type.aobjects.all())
     # then
-    assert mode is FETCH_RAISE
+    assert mode is FETCH_RAISE_PEERS
 
 
 def test_attach_with_a_name_reports_it_as_the_name(attached_plain_name):

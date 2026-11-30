@@ -1,16 +1,16 @@
 """How `Model.aobjects` resolves a name (ADR-0009 Decisions 3 to 5 and 7): Django's QuerySet copies
 go to `aq(manager)`, names the manager defines come from the manager, and every QuerySet comes back
-as an `AsyncQuerySet` in `FETCH_RAISE`."""
+as an `AsyncQuerySet` in `FETCH_RAISE_PEERS`."""
 
 import pytest
 from django.db import models
-from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member]
 from django.db.models.query import RawQuerySet
 
 from asyncopation import AsyncObjects, aq
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation._django.managers import is_queryset_copy
 from asyncopation.query import AsyncQuerySet
-from tests.support.aq_wrapper import has_attribute
+from tests.support.aq_wrapper import RAISING_MODES, has_attribute
 from tests.support.manager_models import (
     AliasItem,
     AliasManager,
@@ -26,6 +26,7 @@ from tests.support.manager_models import (
     ItemManager,
     ModelAsyncObjects,
     OwnedItem,
+    RaisingItem,
     Root,
     StoredItem,
     aq_manager_hook,
@@ -38,6 +39,7 @@ from tests.support.manager_models import (
     queryset_fetch_mode,
     set_instance_all,
     store_querysets,
+    store_raising_queryset,
     unset_instance_all,
 )
 from tests.support.object_models import Plain, Widget, fetch_mode_of, where_conditions
@@ -48,6 +50,14 @@ def stored():
     """A fresh unevaluated (`shared`) and a filled-cache (`filled`) QuerySet that `StoredItem`'s
     manager methods hand out, held by the test."""
     yield store_querysets()
+    clear_stored()
+
+
+@pytest.fixture(params=RAISING_MODES)
+def raising(request):
+    """The QuerySet `RaisingItem`'s manager hands out from `get_queryset()`, already in Django's
+    `FETCH_RAISE` or in `FETCH_RAISE_PEERS`, held by the test."""
+    yield store_raising_queryset(request.param)
     clear_stored()
 
 
@@ -73,7 +83,7 @@ def test_a_copied_queryset_method_returns_a_fetch_raise_queryset():
     # when
     chained = Plain.aobjects.filter(name="x")
     # then
-    assert fetch_mode_of(chained) is FETCH_RAISE
+    assert fetch_mode_of(chained) is FETCH_RAISE_PEERS
 
 
 def test_a_copied_queryset_method_keeps_the_filter_of_the_default_manager():
@@ -88,7 +98,7 @@ def test_a_user_queryset_method_copied_by_from_queryset_returns_a_fetch_raise_as
     chained = Item.aobjects.cheap()
     # then
     assert isinstance(chained, AsyncQuerySet)
-    assert fetch_mode_of(chained) is FETCH_RAISE
+    assert fetch_mode_of(chained) is FETCH_RAISE_PEERS
 
 
 @pytest.mark.parametrize(
@@ -121,7 +131,7 @@ def test_a_manager_only_chaining_method_returns_a_fetch_raise_queryset():
     # when
     chained = Item.aobjects.published()
     # then
-    assert fetch_mode_of(chained) is FETCH_RAISE
+    assert fetch_mode_of(chained) is FETCH_RAISE_PEERS
 
 
 def test_a_manager_only_chaining_method_chains_further():
@@ -160,7 +170,7 @@ def test_get_queryset_returns_a_fetch_raise_async_queryset():
     queryset = Plain.aobjects.get_queryset()
     # then
     assert isinstance(queryset, AsyncQuerySet)
-    assert fetch_mode_of(queryset) is FETCH_RAISE
+    assert fetch_mode_of(queryset) is FETCH_RAISE_PEERS
 
 
 def test_all_returns_a_fetch_raise_async_queryset():
@@ -168,7 +178,7 @@ def test_all_returns_a_fetch_raise_async_queryset():
     queryset = Plain.aobjects.all()
     # then
     assert isinstance(queryset, AsyncQuerySet)
-    assert fetch_mode_of(queryset) is FETCH_RAISE
+    assert fetch_mode_of(queryset) is FETCH_RAISE_PEERS
 
 
 def test_a_manager_method_returning_a_raw_queryset_returns_it_unchanged(no_sql):
@@ -234,7 +244,7 @@ def test_aq_of_aobjects_is_a_fetch_raise_async_queryset_of_the_model():
     wrapper = aq(Plain.aobjects)
     # then
     assert isinstance(wrapper, AsyncQuerySet)
-    assert fetch_mode_of(wrapper) is FETCH_RAISE
+    assert fetch_mode_of(wrapper) is FETCH_RAISE_PEERS
     assert wrapper.model is Plain
 
 
@@ -267,7 +277,7 @@ def test_aq_of_a_db_manager_uses_its_alias():
     wrapper = aq(Plain.aobjects.db_manager("other"))
     # then
     assert isinstance(wrapper, AsyncQuerySet)
-    assert fetch_mode_of(wrapper) is FETCH_RAISE
+    assert fetch_mode_of(wrapper) is FETCH_RAISE_PEERS
     assert queryset_db(wrapper) == "other"
 
 
@@ -347,7 +357,7 @@ def test_a_shared_queryset_from_a_manager_method_is_cloned(stored):
     wrapper = StoredItem.aobjects.shared()
     # then
     assert wrapper.queryset is not stored["shared"]
-    assert fetch_mode_of(wrapper) is FETCH_RAISE
+    assert fetch_mode_of(wrapper) is FETCH_RAISE_PEERS
 
 
 def test_a_shared_queryset_from_a_manager_method_keeps_its_fetch_mode(stored):
@@ -380,6 +390,36 @@ def test_an_all_set_on_the_manager_instance_leaves_the_fetch_mode_alone(instance
     StoredItem.aobjects.all()
     # then
     assert queryset_fetch_mode(instance_all["shared"]) is before
+
+
+# -- a fresh QuerySet that is already in a raising mode may be shared (ADR-0010 Decision 1) ---------
+
+
+@pytest.mark.parametrize(
+    "reach",
+    [
+        pytest.param(lambda objects: objects.all(), id="all"),
+        pytest.param(lambda objects: objects.filter(name="x"), id="copied-method"),
+        pytest.param(lambda objects: objects.get_queryset(), id="get_queryset"),
+    ],
+)
+def test_a_fresh_queryset_already_in_a_raising_mode_is_cloned_into_fetch_raise_peers(
+    raising, reach
+):
+    # when
+    wrapper = reach(RaisingItem.aobjects)
+    # then
+    assert wrapper.queryset is not raising
+    assert fetch_mode_of(wrapper) is FETCH_RAISE_PEERS
+
+
+def test_a_fresh_queryset_already_in_a_raising_mode_is_never_switched_in_place(raising):
+    # given
+    before = queryset_fetch_mode(raising)
+    # when
+    RaisingItem.aobjects.all()
+    # then
+    assert queryset_fetch_mode(raising) is before
 
 
 # -- managers handed out -------------------------------------------------------------------------

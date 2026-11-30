@@ -125,6 +125,24 @@ def test_materialize_shares_one_peer_list_under_fetch_peers(alias):
     assert ours == django == (1, 3, True)
 
 
+def test_materialize_shares_one_peer_list_under_fetch_raise_peers(alias):
+    # when
+    ours, django = (
+        peer_shape(materialized("book_raise_peers", alias)),
+        peer_shape(django_materialized("book_raise_peers", alias)),
+    )
+    # then
+    assert ours == django == (1, 3, True)
+
+
+def test_materialize_blocks_deferred_access_under_fetch_raise_peers(alias):
+    # when
+    ours = access_error(materialized("book_only_raise_peers", alias), "price")
+    django = access_error(django_materialized("book_only_raise_peers", alias), "price")
+    # then
+    assert ours == django == "FieldFetchBlocked"
+
+
 def test_materialize_has_no_peers_under_the_default_fetch_mode(alias):
     # when
     shape = peer_shape(materialized("book_all", alias))

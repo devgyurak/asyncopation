@@ -15,9 +15,10 @@ import inspect
 from collections.abc import AsyncIterator
 from typing import Any
 
-from django.db.models import FETCH_RAISE, Manager, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import Manager, QuerySet
 
 from asyncopation._django import query as dq
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
 from asyncopation.engine.evaluate import evaluate_list
 from asyncopation.engine.read import evaluate_count, evaluate_exists, evaluate_first, evaluate_get
 from asyncopation.errors import SyncEvaluationError
@@ -178,8 +179,8 @@ class AsyncQuerySet:
         return wrapped
 
     def __copy__(self) -> AsyncQuerySet:
-        # A clone (copy.copy would evaluate the QuerySet) that keeps FETCH_RAISE and the pending
-        # sticky filter, like the wrapper it copies.
+        # A clone (copy.copy would evaluate the QuerySet) that keeps FETCH_RAISE_PEERS and the
+        # pending sticky filter, like the wrapper it copies.
         return AsyncQuerySet(_raise_clone(self._queryset), fresh=self._fresh)
 
     def __deepcopy__(self, memo: dict[int, Any]) -> AsyncQuerySet:
@@ -292,9 +293,9 @@ def _unwrap(value: Any) -> Any:
 
 def _wrap(value: Any, *operands: Any, own_method: bool = True) -> Any:
     """Re-wrap what a proxied method returned. Django's chaining methods hand back a fresh clone,
-    so a ``FETCH_RAISE`` result is wrapped as it is; any other QuerySet is cloned into that mode,
-    and so is anything a user-defined method (``own_method=False``) returned: it may be a QuerySet
-    that the method stores.
+    so a ``FETCH_RAISE_PEERS`` result is wrapped as it is; any other QuerySet (Django's
+    ``FETCH_RAISE`` included) is cloned into that mode, and so is anything a user-defined method
+    (``own_method=False``) returned: it may be a QuerySet that the method stores.
 
     A result that IS one of ``operands`` (wrappers or QuerySets: the receiver or an argument) is
     cloned whatever its mode: ``none() | qs`` and ``none().union(qs)`` return ``qs`` itself, and a
@@ -309,18 +310,18 @@ def _wrap(value: Any, *operands: Any, own_method: bool = True) -> Any:
     operands_held = [operand for operand in operands if value is _unwrap(operand)]
     if dq.cached_result(value) is not None:
         return AsyncQuerySet(value)
-    if operands_held or not own_method or dq.queryset_fetch_mode(value) is not FETCH_RAISE:
+    if operands_held or not own_method or dq.queryset_fetch_mode(value) is not FETCH_RAISE_PEERS:
         return AsyncQuerySet(_raise_clone(value))
     return AsyncQuerySet(value)
 
 
 def _raise_clone(queryset: Any) -> Any:
-    """A ``FETCH_RAISE`` clone of ``queryset`` that keeps its pending sticky-filter state.
+    """A ``FETCH_RAISE_PEERS`` clone of ``queryset`` that keeps its pending sticky-filter state.
 
     ``QuerySet.fetch_mode()`` is a chain, which consumes ``query.filter_is_sticky``; ``t.books.all()``
     followed by ``.filter(tags__name=x)`` must behave as it does without the clone.
     """
-    clone = queryset.fetch_mode(FETCH_RAISE)
+    clone = queryset.fetch_mode(FETCH_RAISE_PEERS)
     dq.copy_filter_sticky(clone, queryset)
     return clone
 
@@ -328,12 +329,14 @@ def _raise_clone(queryset: Any) -> Any:
 def aq(obj: Any) -> AsyncQuerySet:
     """Wrap a QuerySet or Manager (related managers included) for asynchronous evaluation.
 
-    ``aq(aq(x))`` is ``aq(x)``. The QuerySet gets ``FETCH_RAISE`` so attribute access never does
-    synchronous I/O. A real ``Manager``'s own fresh ``get_queryset()`` result is switched in place,
+    ``aq(aq(x))`` is ``aq(x)``. The QuerySet gets ``FETCH_RAISE_PEERS`` (ADR-0010 Decision 1) so
+    attribute access never does synchronous I/O, and the instances of one evaluation are peers that
+    ``afetch()`` can load together. A real ``Manager``'s own fresh ``get_queryset()`` result is switched in place,
     because ``QuerySet.fetch_mode()`` would clone it and a clone consumes the pending sticky filter
     of a many-to-many related manager (``aq(tag.books).filter(tags__name=x)`` would then differ
     from Django's). This assumes ``Manager.get_queryset()`` returns a fresh QuerySet, as Django's
-    and related managers do; one that is already ``FETCH_RAISE`` may be shared and is cloned.
+    and related managers do; one that is already in a raising mode (Django's ``FETCH_RAISE`` or
+    ``FETCH_RAISE_PEERS``) may be shared and is cloned.
     Everything else (a QuerySet you pass, or what a duck-typed ``get_queryset()`` returns) may be
     shared, so it is cloned and never touched; the clone keeps the sticky state. The one exception
     is a QuerySet whose result cache is filled (a related manager after ``prefetch_related``): it is
@@ -358,20 +361,21 @@ def aq(obj: Any) -> AsyncQuerySet:
 
 def manager_queryset(queryset: Any) -> AsyncQuerySet:
     """Wrap a real ``Manager``'s own fresh ``get_queryset()`` result (or Django's ``all()``, which
-    returns it unchained): ``FETCH_RAISE`` is set in place (ADR-0006 Decision 4); a QuerySet that is
-    already ``FETCH_RAISE`` may be shared and is cloned; a filled cache is wrapped as it is."""
+    returns it unchained): ``FETCH_RAISE_PEERS`` is set in place (ADR-0006 Decision 4, ADR-0010
+    Decision 1); a QuerySet that is already in a raising mode (Django's ``FETCH_RAISE`` or
+    ``FETCH_RAISE_PEERS``) may be shared and is cloned; a filled cache is wrapped as it is."""
     _require_queryset(queryset)
     if dq.cached_result(queryset) is not None:
         return AsyncQuerySet(queryset, fresh=True, prefetched=True)
-    if dq.queryset_fetch_mode(queryset) is FETCH_RAISE:
+    if is_raising(dq.queryset_fetch_mode(queryset)):
         return AsyncQuerySet(_raise_clone(queryset), fresh=True)
-    dq.set_fetch_mode(queryset, FETCH_RAISE)
+    dq.set_fetch_mode(queryset, FETCH_RAISE_PEERS)
     return AsyncQuerySet(queryset, fresh=True)
 
 
 def wrap_result(value: Any) -> Any:
     """Re-wrap what a user-defined method returned (ADR-0006 Decision 4): a QuerySet is cloned into
-    ``FETCH_RAISE`` unless its cache is filled; anything else is returned as it is."""
+    ``FETCH_RAISE_PEERS`` unless its cache is filled; anything else is returned as it is."""
     return _wrap(value, own_method=False)
 
 

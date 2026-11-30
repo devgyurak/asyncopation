@@ -3,7 +3,7 @@
 Relations: FK (Book.author, Author.publisher), O2O (AuthorProfile.author), M2M (Book.tags),
 reverse FK (Author.books), GenericForeignKey (Comment.target), self-referential FK
 (Category.parent), multi-table inheritance (Restaurant extends Place, whose FK Place.owner the
-child inherits).
+child inherits), an FK without a database constraint whose seeded value may dangle (Review.book).
 Composite primary key: BookEdition (book FK + number).
 FieldZoo exists to catch per-driver type conversion differences (datetime/Decimal/JSON/UUID/bytes).
 """
@@ -192,3 +192,19 @@ class Restaurant(Place):
 
     serves_pizza = models.BooleanField()
     seats = models.PositiveSmallIntegerField(null=True)
+
+
+class Review(models.Model):
+    """A non-null FK without a database constraint (`db_constraint=False`): the seed points some
+    reviews at a Book that does not exist, the dangling key on which Django's `fetch_one` and
+    `fetch_many` differ (ADR-0010 Context: `DoesNotExist` vs. `None` cached)."""
+
+    aobjects = AsyncObjects()
+
+    book = models.ForeignKey(
+        Book, on_delete=models.DO_NOTHING, db_constraint=False, related_name="reviews"
+    )
+    rating = models.PositiveSmallIntegerField()
+
+    class Meta:
+        ordering = ["pk"]

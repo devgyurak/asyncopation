@@ -1,0 +1,150 @@
+"""The fetch cores three ways (ADR-0007 and ADR-0010 Validation): Django's own
+``descriptor.fetch_one(instance)`` / ``fetch_many(instances)``, our ``fetch_one_core`` /
+``fetch_many_core`` on the sync runner, and the same cores on ``run_scopeless_core``. Each side
+loads its own parents with the sync ORM in ``FETCH_PEERS``, runs the load, and is compared by the
+parents' state (``afetch_differential.state_of``: snapshots with every cached relation, the modes
+and peers of the loaded objects, under Decision 3's ``FETCH_RAISE_PEERS`` name on Django's side),
+the error (type and message) and the statements."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from django.db.models import FETCH_PEERS  # ty: ignore[missing-module-member] - missing from django-types
+
+from asyncopation._django import fetch
+from asyncopation.engine.runner import Core, run_scopeless_core
+from asyncopation.fetch import forward, reverse
+from harness.catalog.models import Author, AuthorProfile, Book, Place, Restaurant, Review
+from tests.support.afetch_differential import (
+    ALIAS,
+    Statements,
+    async_statements,
+    error_of,
+    state_of,
+    sync_statements,
+)
+from tests.support.backends import XFAIL_UNTIL_ASYNCMY
+from tests.support.seeded import in_sync
+from tests.support.sync_runner import run_core_sync
+
+
+@dataclass(frozen=True)
+class FetchCase:
+    build: Callable[[], Any]  # a QuerySet, evaluated in FETCH_PEERS
+    name: str
+    path: str  # "one": fetch_one of the instance at `index`; "many": fetch_many of all of them
+    index: int = 0
+
+
+CASES: dict[str, FetchCase] = {
+    "book-author-one": FetchCase(lambda: Book.objects.order_by("pk")[:4], "author", "one"),
+    "book-author-many": FetchCase(lambda: Book.objects.order_by("pk")[:6], "author", "many"),
+    "review-dangling-book-one": FetchCase(
+        lambda: Review.objects.order_by("pk"), "book", "one", index=1
+    ),
+    "review-dangling-book-many": FetchCase(lambda: Review.objects.order_by("pk"), "book", "many"),
+    "profile-author-one": FetchCase(lambda: AuthorProfile.objects.order_by("pk"), "author", "one"),
+    "profile-author-many": FetchCase(
+        lambda: AuthorProfile.objects.order_by("pk"), "author", "many"
+    ),
+    "restaurant-place-ptr-one": FetchCase(
+        lambda: Restaurant.objects.order_by("pk"), "place_ptr", "one"
+    ),
+    "restaurant-deferred-place-ptr-one": FetchCase(
+        lambda: Restaurant.objects.defer("name").order_by("pk"), "place_ptr", "one"
+    ),
+    "restaurant-place-ptr-many": FetchCase(
+        lambda: Restaurant.objects.order_by("pk"), "place_ptr", "many"
+    ),
+    "author-profile-one": FetchCase(lambda: Author.objects.order_by("pk")[:4], "profile", "one"),
+    "author-missing-profile-one": FetchCase(
+        lambda: Author.objects.order_by("pk")[:4], "profile", "one", index=1
+    ),
+    "author-profile-many": FetchCase(lambda: Author.objects.order_by("pk")[:6], "profile", "many"),
+    "place-restaurant-many": FetchCase(lambda: Place.objects.order_by("pk"), "restaurant", "many"),
+}
+# Built from the child's loaded columns: no query, so no driver needed on MySQL / MariaDB either.
+_NO_IO = frozenset({"restaurant-place-ptr-one"})
+CASE_NAMES = [
+    pytest.param(name, id=name, marks=() if name in _NO_IO else XFAIL_UNTIL_ASYNCMY)
+    for name in CASES
+]
+_CORES = {fetch.Kind.FORWARD: forward, fetch.Kind.REVERSE: reverse}
+
+
+@dataclass(frozen=True)
+class FetchTrio:
+    django: Any
+    sync_runner: Any
+    async_runner: Any
+    django_statements: Statements
+    sync_statements: Statements
+    async_statements: Statements
+
+
+def _load(case: FetchCase) -> list[Any]:
+    return list(case.build().fetch_mode(FETCH_PEERS))
+
+
+def _django_load(case: FetchCase, instances: list[Any]) -> None:
+    descriptor = getattr(type(instances[0]), case.name)
+    if case.path == "one":
+        descriptor.fetch_one(instances[case.index])
+    else:
+        descriptor.fetch_many(instances)
+
+
+def _core(case: FetchCase, instances: list[Any]) -> Core[None]:
+    fetcher = fetch.resolve(instances[0], case.name)
+    cores = _CORES[fetcher.kind]
+    if case.path == "one":
+        return cores.fetch_one_core(fetcher, instances[case.index])
+    return cores.fetch_many_core(fetcher, fetch.missing_instances(fetcher, instances))
+
+
+def _outcome(run: Callable[[], Any], instances: list[Any], *, django: bool) -> Any:
+    try:
+        run()
+    except Exception as exc:
+        return error_of(exc)
+    return state_of(instances, django=django)
+
+
+def _django_side(name: str) -> tuple[Any, Statements]:
+    case = CASES[name]
+    instances = _load(case)
+    with sync_statements() as log:
+        outcome = _outcome(lambda: _django_load(case, instances), instances, django=True)
+    return outcome, log
+
+
+def _sync_runner_side(name: str) -> tuple[Any, Statements]:
+    case = CASES[name]
+    instances = _load(case)
+    with sync_statements() as log:
+        outcome = _outcome(
+            lambda: run_core_sync(_core(case, instances), ALIAS), instances, django=False
+        )
+    return outcome, log
+
+
+async def _async_side(name: str) -> tuple[Any, Statements]:
+    case = CASES[name]
+    instances = await in_sync(lambda: _load(case))
+    with async_statements() as log:
+        try:
+            await run_scopeless_core(_core(case, instances))
+        except Exception as exc:
+            return error_of(exc), log
+    return state_of(instances, django=False), log
+
+
+async def fetch_trio(name: str) -> FetchTrio:
+    django, django_log = await in_sync(lambda: _django_side(name))
+    sync_runner, sync_log = await in_sync(lambda: _sync_runner_side(name))
+    async_runner, async_log = await _async_side(name)
+    return FetchTrio(django, sync_runner, async_runner, django_log, sync_log, async_log)

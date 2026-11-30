@@ -42,3 +42,25 @@ def run_snippets(snippets: list[str]) -> SnippetRun:
         except Exception as exc:
             return SnippetRun(exc)
     return SnippetRun(None)
+
+
+def names_imported_from(snippets: list[str], module: str) -> list[str]:
+    """The names the snippets import with ``from <module> import ...``."""
+    return [
+        alias.name
+        for snippet in snippets
+        for node in ast.walk(ast.parse(snippet))
+        if isinstance(node, ast.ImportFrom) and node.module == module
+        for alias in node.names
+    ]
+
+
+def compile_errors(snippets: list[str]) -> list[str]:
+    """The syntax errors of the snippets (top-level ``await`` allowed)."""
+    errors: list[str] = []
+    for snippet in snippets:
+        try:
+            compile(snippet, "<readme>", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        except SyntaxError as exc:
+            errors.append(str(exc))
+    return errors

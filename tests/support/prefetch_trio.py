@@ -19,7 +19,7 @@ from django.db.models import FETCH_PEERS, prefetch_related_objects  # ty: ignore
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import run_scopeless_core
-from harness.catalog.models import Author, Book, Category, Restaurant
+from harness.catalog.models import Author, AuthorProfile, Book, Category, Place, Restaurant, Review
 from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_row
@@ -59,6 +59,12 @@ CASES: dict[str, tuple[Build, str]] = {
     "restaurant-inherited-fk": (lambda: list(Restaurant.objects.order_by("pk")), "owner"),
     "partly-cached": (_partly_cached_books, "author"),
     "dangling-author": (_books_with_a_dangling_author, "author"),
+    "review-dangling-book": (lambda: list(Review.objects.order_by("pk")), "book"),
+    # one-to-ones (#15, PR 3): their `get_prefetch_querysets` is ported split before evaluation
+    "profile-author": (lambda: list(AuthorProfile.objects.order_by("pk")), "author"),
+    "restaurant-place-ptr": (lambda: list(Restaurant.objects.order_by("pk")), "place_ptr"),
+    "author-profile": (lambda: list(Author.objects.order_by("pk")), "profile"),
+    "place-restaurant": (lambda: list(Place.objects.order_by("pk")), "restaurant"),
     "no-instance": (lambda: [], "author"),
     "unknown-name": (lambda: list(Book.objects.order_by("pk")[:2]), "nothing"),
     "not-a-relation": (lambda: list(Book.objects.order_by("pk")[:2]), "title"),

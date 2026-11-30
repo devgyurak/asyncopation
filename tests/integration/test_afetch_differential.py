@@ -1,0 +1,56 @@
+"""`await afetch(obj, name)` against Django's `getattr(obj, name)` (ADR-0010 Decision 2): forward
+foreign keys, forward one-to-ones (the MTI parent link included) and reverse one-to-ones, under
+`AFETCH_PEERS` / `FETCH_PEERS` and `AFETCH_ONE` / `FETCH_ONE`. The outcome (value and type, or the
+exception's type and message), the state of every parent and peer and the statements must be the
+same; every object `afetch()` loads is `FETCH_RAISE_PEERS` (Decision 3). Cases that query need the
+asyncmy driver on MySQL / MariaDB (#70); the ones answered without a query pass on every backend."""
+
+import pytest
+from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
+
+from tests.support.afetch_differential import (
+    ALL_CASE_NAMES,
+    CASE_NAMES,
+    FETCH_ONE_TRACKING,
+    afetch_differential,
+    django_read,
+    without_peers,
+)
+
+
+@pytest.mark.parametrize("mode", ["peers", "one"])
+@pytest.mark.parametrize("name", CASE_NAMES)
+async def test_afetch_returns_or_raises_what_attribute_access_does(async_env, name, mode):
+    # when
+    differential = await afetch_differential(name, mode)
+    # then
+    assert differential.afetch.outcome == differential.django.outcome
+
+
+@pytest.mark.parametrize("mode", ["peers", "one"])
+@pytest.mark.parametrize("name", CASE_NAMES)
+async def test_afetch_leaves_every_parent_and_peer_as_attribute_access_does(async_env, name, mode):
+    # when
+    differential = await afetch_differential(name, mode)
+    # then
+    assert differential.afetch.state == differential.django.state
+
+
+@pytest.mark.parametrize("mode", ["peers", "one"])
+@pytest.mark.parametrize("name", CASE_NAMES)
+async def test_afetch_runs_the_statements_attribute_access_runs(async_env, name, mode):
+    # when
+    differential = await afetch_differential(name, mode)
+    # then
+    assert differential.afetch.statements == differential.django.statements
+
+
+@pytest.mark.parametrize("name", ALL_CASE_NAMES)
+async def test_fetch_one_tracking_matches_fetch_one(async_env, name):
+    # when: the self-check of the Django mode `AFETCH_ONE` is compared with
+    tracking, plain = (
+        await django_read(name, FETCH_ONE_TRACKING),
+        await django_read(name, FETCH_ONE),
+    )
+    # then: the same loads, only the peers lists differ
+    assert without_peers(tracking) == without_peers(plain)

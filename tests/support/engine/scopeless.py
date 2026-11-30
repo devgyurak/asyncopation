@@ -29,7 +29,7 @@ from asyncopation.engine.runner import (
     run_core,
     run_scopeless_core,
 )
-from harness.catalog.models import Author, AuthorProfile, Book
+from harness.catalog.models import Author, AuthorProfile, Book, Comment
 from tests.support import connection_entry
 from tests.support.engine.evaluate import ALIAS, CompileEnv
 
@@ -391,6 +391,83 @@ def requests_of(core: Core[Any], answers: list[Any]) -> list[Any]:
         return requests
 
 
+# -- one-to-ones and the loaded objects' mode -----------------------------------------------
+
+PROFILE_ROWS = [(1, 10, "bio of ann", "")]  # author 11 has no profile
+
+
+def saved_author(pk: int) -> Author:
+    author = Author(pk=pk, name=f"author-{pk}", email=f"{pk}@example.com")
+    author._state.adding = False
+    author._state.db = ALIAS
+    return author
+
+
+def saved_profile(pk: int, author_id: int) -> AuthorProfile:
+    profile = AuthorProfile(pk=pk, author_id=author_id, bio="", website="")
+    profile._state.adding = False
+    profile._state.db = ALIAS
+    return profile
+
+
+@dataclass(frozen=True)
+class OneToOneState:
+    related_pks: tuple[int | str | None, ...]  # "<missing>": not cached
+    back_pointers: tuple[bool, ...]  # each loaded object's reverse cache is its instance
+
+
+def _cached(obj: Any, name: str) -> Any:
+    return obj._state.fields_cache.get(name, "<missing>")
+
+
+async def prefetch_profiles(env: CompileEnv, authors: list[Author]) -> OneToOneState:
+    """Prefetch ``profile`` (the reverse one-to-one) of ``authors``; only author 10 has one."""
+    env.default.queue(list(PROFILE_ROWS))
+    await run_scopeless_core(prefetch_level_core(authors, "profile"))
+    loaded = [_cached(author, "profile") for author in authors]
+    return OneToOneState(
+        tuple(getattr(profile, "pk", profile) for profile in loaded),
+        tuple(
+            _cached(profile, "author") is author
+            for author, profile in zip(authors, loaded, strict=True)
+            if isinstance(profile, AuthorProfile)
+        ),
+    )
+
+
+async def prefetch_profile_authors(env: CompileEnv, profiles: list[AuthorProfile]) -> OneToOneState:
+    """Prefetch ``author`` (the forward one-to-one) of ``profiles``."""
+    env.default.queue(list(AUTHOR_ROWS))
+    await run_scopeless_core(prefetch_level_core(profiles, "author"))
+    loaded = [_cached(profile, "author") for profile in profiles]
+    return OneToOneState(
+        tuple(getattr(author, "pk", author) for author in loaded),
+        tuple(
+            _cached(author, "profile") is profile
+            for profile, author in zip(profiles, loaded, strict=True)
+            if isinstance(author, Author)
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class LoadedModes:
+    modes: tuple[str, ...]
+    shared_peers: bool  # every loaded object holds the same peers list, of all of them
+
+
+async def prefetched_author_modes(env: CompileEnv, mode: Any) -> LoadedModes:
+    """The modes and peers of the authors the core loads for `FETCH_ONE` books, given ``mode``."""
+    env.default.queue(list(AUTHOR_ROWS))
+    loaded = await run_scopeless_core(prefetch_level_core(three_books(), "author", mode=mode))
+    peers = {id(author._state.peers) for author in loaded}
+    members = [ref() for ref in loaded[0]._state.peers]
+    return LoadedModes(
+        tuple(type(author._state.fetch_mode).__name__ for author in loaded),
+        len(peers) == 1 and members == loaded,
+    )
+
+
 # -- refusals ---------------------------------------------------------------------------------
 
 _registry = Apps()
@@ -438,27 +515,21 @@ def _books_deferring(attname: str) -> list[Book]:
     return books
 
 
-_PLAIN_FK_ONLY = "only a plain forward foreign key is supported"
+_SINGLE_VALUED_ONLY = "only a forward foreign key or one-to-one and a reverse one-to-one"
 
 # name -> (instances, lookup, the error `prepare_level` raises before any I/O, a part of its message)
 REFUSALS: dict[str, tuple[Callable[[], list[Any]], str, str, str]] = {
-    "forward-one-to-one": (
-        lambda: [_saved(AuthorProfile(pk=1, author_id=10))],
-        "author",
-        "NotImplementedError",
-        _PLAIN_FK_ONLY,
-    ),
-    "reverse-one-to-one": (
-        lambda: [_saved(Author(pk=10))],
-        "profile",
-        "NotImplementedError",
-        _PLAIN_FK_ONLY,
-    ),
     "many-valued": (
         lambda: [_saved(Author(pk=10))],
         "books",
         "NotImplementedError",
-        _PLAIN_FK_ONLY,
+        _SINGLE_VALUED_ONLY,
+    ),
+    "generic-foreign-key": (
+        lambda: [_saved(Comment(pk=1, content_type_id=1, object_id=10))],
+        "target",
+        "NotImplementedError",
+        _SINGLE_VALUED_ONLY,
     ),
     "nested-lookup": (three_books, "author__publisher", "NotImplementedError", "nested lookup"),
     "base-manager-with-prefetch-lookups": (

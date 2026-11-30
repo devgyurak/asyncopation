@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain and `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, `afetch()` loads forward foreign keys, one-to-ones and reverse one-to-ones of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain and `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -88,7 +88,7 @@ fresh QuerySet, as Django's and related managers do). `aq()` and `aobjects` appl
 unloaded relation or a deferred field raises
 `FieldFetchBlocked` (Django's message, plus a note naming `afetch()`) instead of querying synchronously.
 The mode is Django's `FETCH_RAISE` that also tracks peers, like `FETCH_PEERS` (internal: `FETCH_RAISE_PEERS`, ADR-0010):
-the instances one query loads share a peers list, so the upcoming `afetch()` (#15) can load a relation for all of them in
+the instances one query loads share a peers list, so `afetch()` (below) loads a relation for all of them in
 one query. Instances pickle the mode as a reference to `asyncopation._django.fetch_modes`, so unpickling them needs
 Asyncopation installed. A QuerySet you pass in Django's `FETCH_RAISE` is cloned into that mode. Synchronous evaluators (`list(aq(qs))`,
 `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, a slice with a step such as `aq(qs)[::2]`) raise
@@ -175,6 +175,55 @@ An async `create_user` becomes possible with the write API (#20), as a subclass 
 hashes on the event loop, blocking it for the hash's CPU time.
 
 `aobjects` does not refuse a swapped-out model; attach it to the model in use.
+
+## Loading relations: `afetch()` (PostgreSQL)
+
+Reading a relation that `aq()` / `aobjects` did not load raises `FieldFetchBlocked`. Load it with
+`afetch()` (ADR-0010); afterwards plain attribute access works:
+
+```python
+from asyncopation import AFETCH_ONE, AsyncFetch, AsyncObjects, afetch
+
+
+class Book(models.Model):
+    aobjects = AsyncObjects()
+    afetch = AsyncFetch()  # optional: `await book.afetch("author")`
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+
+
+books = await Book.aobjects.filter(published=True).alist()
+author = await afetch(books[0], "author")  # the authors of every book in `books`: one query
+books[1].author  # already loaded: no query, no error
+profile = await afetch(author, "profile", mode=AFETCH_ONE)  # this author only
+AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
+```
+
+- `await afetch(instance, name)` returns, or raises, what `instance.<name>` does under Django's
+  `FETCH_PEERS` (the default, `AFETCH_PEERS`) or `FETCH_ONE` (`AFETCH_ONE`), Django's exceptions and
+  their messages included (`RelatedObjectDoesNotExist`, the `DoesNotExist` of a key whose row is
+  gone).
+- `AFETCH_PEERS` loads the relation of every peer that does not have it yet, in one query, when the
+  instance has other live peers: the instances of one `alist()`, of one `select_related` level or of
+  one earlier `afetch()` load, and the instances the sync ORM loaded in `FETCH_PEERS`. Otherwise it
+  loads the instance's own relation (an `aget()` result, an unpickled instance, an MTI parent built
+  from its child). Like Django, the two paths differ for a key whose row is gone: with peers the
+  relation is cached as None (Django 6.1.3 returns None on that read and raises on the next; 6.1.4
+  raises on both), alone it raises `DoesNotExist` and caches nothing.
+- Supported names: forward foreign keys and one-to-ones (the MTI parent link too, which
+  `AFETCH_ONE` builds from the child's columns without a query) and reverse one-to-ones. A relation
+  that is already loaded (`select_related`, an earlier `afetch()`, an assignment) costs no query.
+  Reverse foreign keys, many-to-many and `GenericRelation` raise `TypeError`: evaluate
+  `aq(instance.<name>)` instead. Fields (`afetch(book, "title")`), `GenericForeignKey` and a relation
+  whose key column is deferred raise `NotImplementedError` for now (#15).
+- Every object `afetch()` loads raises on access too, whatever the mode of the instance it was
+  called on, and the objects one query loads are peers of each other, so the next `afetch()` on
+  them batches as well.
+- With other tasks: a relation another task caches while the query runs is kept and returned; if
+  another task changes the instance's key meanwhile, `afetch()` loads again for the new key; a
+  cancelled `afetch()` leaves every relation cache as it was.
+- Not supported: a related model whose base manager selects for update (`NotImplementedError`;
+  Django needs a transaction there). A subclass of Django's relation descriptors is dispatched like
+  its base class; its own `__get__` is not called.
 
 ## Concurrency and transactions
 

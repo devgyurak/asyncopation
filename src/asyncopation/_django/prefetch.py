@@ -6,15 +6,18 @@ everything before it (the preparation loop, ``get_prefetcher``, the second ``is_
 and the prefetcher's ``get_prefetch_querysets``), :func:`assign_level` everything after it. The
 generator that yields the evaluation lives in ``asyncopation.engine.prefetch_level``.
 
-No awaits, and no I/O on the paths it accepts: the plain forward foreign key's
-``get_prefetch_querysets`` only builds its QuerySet (it reads the instances' FK attnames, so a
-deferred one is refused first: ``afetch()`` loads it beforehand, ADR-0010 Decision 2), and a
-deferred concrete field named as the lookup is refused with Django's own ``ValueError`` without
-being loaded. Relations whose ``get_prefetch_querysets`` evaluate inside (one-to-one, reverse
-one-to-one, GenericForeignKey) and the many-valued ones (#17) are refused before any I/O. Other
-attributes named as the lookup are read with ``getattr`` as Django's ``get_prefetcher`` reads them:
-a related manager is built (no I/O), a property runs user code. These Django functions are called
-as they are and pinned by their AST (tests/support/ported_drift.py ``REUSED``).
+No awaits, and no I/O on the paths it accepts: the forward foreign key and one-to-one (MTI parent
+link included) and the reverse one-to-one, whose ``get_prefetch_querysets`` are ported split right
+before they evaluate their QuerySet (``for rel_obj in queryset``): the part before builds the
+QuerySet, the loop after it (the reverse cache of each loaded object) is the level's
+``after_evaluation``, run first by :func:`assign_level`. They read the instances' key attnames, so
+instances where one is deferred are refused first (``afetch()`` will load them beforehand, ADR-0010
+Decision 2), and a deferred concrete field named as the lookup is refused with Django's own
+``ValueError`` without being loaded. GenericForeignKey and the many-valued relations (#17) are
+refused before any I/O. Other attributes named as the lookup are read with ``getattr`` as Django's
+``get_prefetcher`` reads them: a related manager is built (no I/O), a property runs user code. The
+Django functions called as they are are pinned by their AST (tests/support/ported_drift.py
+``REUSED``).
 """
 
 # Ported from django/db/models/query.py::prefetch_related_objects, prefetch_one_level @ 6.1.3
@@ -22,14 +25,22 @@ as they are and pinned by their AST (tests/support/ported_drift.py ``REUSED``).
 # auto lookups and the descent to deeper levels are #17's. The `else` branch of an already fetched
 # level is not ported: at the last level its list is discarded. `list(rel_qs)` is the caller's
 # (an `Evaluate` request); `prefetch_one_level` is split around it. A QuerySet with its own
-# `prefetch_related` lookups, a `single=False` prefetcher and a prefetcher other than a plain
-# forward foreign key raise NotImplementedError before any I/O, and so do instances whose FK attname
-# is deferred; a deferred concrete field named as the lookup raises Django's ValueError without being
+# `prefetch_related` lookups, a `single=False` prefetcher and a prefetcher other than a forward
+# foreign key / one-to-one or a reverse one-to-one raise NotImplementedError before any I/O, and so
+# do instances whose key attname is deferred; a deferred concrete field named as the lookup raises Django's ValueError without being
 # loaded (Django loads it, then raises). Assignment skips an instance whose relation was cached, or
 # whose key changed, while the evaluation was awaited (ADR-0010 Decision 8): it is never
 # overwritten, and a re-keyed one is left uncached instead of getting `None` for a new key the batch
 # did not fetch. Branches only #17 reaches (`single=False`, `to_attr`, a descriptor cache name) are
 # kept for structure and untested until then.
+# Ported from django/db/models/fields/related_descriptors.py::ForwardManyToOneDescriptor.get_prefetch_querysets, ReverseOneToOneDescriptor.get_prefetch_querysets @ 6.1.3
+# Changes: split before `for rel_obj in queryset` (Django evaluates there, for a one-to-one): the
+# QuerySet is returned unevaluated with the loop as `after_evaluation(rel_objs)`, which
+# `assign_level` runs on the evaluated objects before the assignment, as Django runs it before
+# `prefetch_one_level` assigns. The loop sets the reverse cache of every loaded object, also of one
+# whose instance the assignment then skips (Decision 8): that object is dropped, so its
+# back-pointer reaches nothing. The plain foreign key goes through the same port (its loop does not
+# run). The `querysets` branch (a `Prefetch` queryset) is #17's, kept for structure.
 
 from __future__ import annotations
 
@@ -39,9 +50,16 @@ from typing import Any
 
 from django.core import exceptions
 from django.db.models.constants import LOOKUP_SEP
-from django.db.models.fields.related_descriptors import ForwardManyToOneDescriptor
+from django.db.models.expressions import ColPairs  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.fields.related_descriptors import (
+    ForwardManyToOneDescriptor,
+    ReverseOneToOneDescriptor,
+)
+from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-not-found] - missing from django-types
 from django.db.models.query import get_prefetcher, normalize_prefetch_lookups  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
+
+from asyncopation._django.fetch import read_attnames
 
 __all__ = ["Level", "assign_level", "prepare_level"]
 
@@ -62,26 +80,25 @@ class Level:
     lookup: Any
     level: int
     is_fetched: Callable[[Any], bool]
+    # The rest of `get_prefetch_querysets` after its evaluation (the loaded objects' reverse cache).
+    after_evaluation: Callable[[list[Any]], None]
 
 
 def _refuse_unsupported(prefetcher: Any, lookup: Any, instances: list[Any]) -> None:
-    """Only the plain forward foreign key is ported so far: its ``get_prefetch_querysets`` builds a
-    QuerySet without evaluating it (ADR-0010 Decision 6), from the instances' FK attnames, which
-    must be loaded (a deferred one would be fetched through the instance's fetch mode)."""
-    plain_fk = (
-        isinstance(prefetcher, ForwardManyToOneDescriptor)
-        and prefetcher.field.remote_field.multiple
-    )
-    if not plain_fk:
+    """Only the single-valued relations whose ``get_prefetch_querysets`` is ported here are
+    supported (ADR-0010 Decision 6): a forward foreign key or one-to-one and a reverse one-to-one.
+    Their QuerySet is built from the instances' key attnames, which must be loaded (a deferred one
+    would be fetched through the instance's fetch mode)."""
+    if not isinstance(prefetcher, ForwardManyToOneDescriptor | ReverseOneToOneDescriptor):
         raise NotImplementedError(
-            f"asyncopation cannot prefetch {lookup.prefetch_through!r} yet: only a plain forward"
-            " foreign key is supported (issue #15)"
+            f"asyncopation cannot prefetch {lookup.prefetch_through!r} yet: only a forward foreign"
+            " key or one-to-one and a reverse one-to-one are supported (issues #15, #17)"
         )
-    attnames = {field.attname for field in prefetcher.field.local_related_fields}
+    attnames = read_attnames(prefetcher)
     if any(attnames & instance.get_deferred_fields() for instance in instances):
         raise NotImplementedError(
             f"asyncopation cannot prefetch {lookup.prefetch_through!r} of instances whose"
-            f" {sorted(attnames)} is deferred: load it first (afetch() does, issue #15)"
+            f" {sorted(attnames)} is deferred: load it first (afetch() will, issue #15)"
         )
 
 
@@ -147,14 +164,22 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
 
     # prefetch_one_level, up to `list(rel_qs)`.
     _refuse_unsupported(prefetcher, lookup, obj_to_fetch)
+    get_prefetch_querysets = (
+        _reverse_prefetch_querysets
+        if isinstance(prefetcher, ReverseOneToOneDescriptor)
+        else _forward_prefetch_querysets
+    )
     (
-        rel_qs,
-        rel_obj_attr,
-        instance_attr,
-        single,
-        cache_name,
-        is_descriptor,
-    ) = prefetcher.get_prefetch_querysets(obj_to_fetch, lookup.get_current_querysets(level))
+        (
+            rel_qs,
+            rel_obj_attr,
+            instance_attr,
+            single,
+            cache_name,
+            is_descriptor,
+        ),
+        after_evaluation,
+    ) = get_prefetch_querysets(prefetcher, obj_to_fetch, lookup.get_current_querysets(level))
     # Django merges a manager's own prefetch_related lookups into the next levels (#17).
     if getattr(rel_qs, "_prefetch_related_lookups", ()):
         raise NotImplementedError(
@@ -177,7 +202,114 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
         lookup=lookup,
         level=level,
         is_fetched=is_fetched,
+        after_evaluation=after_evaluation,
     )
+
+
+def _forward_prefetch_querysets(
+    self: Any, instances: list[Any], querysets: Any = None
+) -> tuple[tuple[Any, ...], Callable[[list[Any]], None]]:
+    """``ForwardManyToOneDescriptor.get_prefetch_querysets`` up to its evaluation, and the loop
+    after it."""
+    _cloning_disabled = False
+    if querysets:
+        if len(querysets) != 1:
+            raise ValueError(
+                "querysets argument of get_prefetch_querysets() should have a length of 1."
+            )
+        queryset = querysets[0]
+        queryset._add_hints(instance=instances[0])
+    else:
+        _cloning_disabled = True
+        queryset = self.get_queryset(instance=instances[0])._disable_cloning()
+
+    rel_obj_attr = self.field.get_foreign_related_value
+    instance_attr = self.field.get_local_related_value
+    instances_dict = {instance_attr(inst): inst for inst in instances}
+    remote_field = self.field.remote_field
+    related_fields = [
+        queryset.query.resolve_ref(field.name).target for field in self.field.foreign_related_fields
+    ]
+    queryset = queryset.filter(
+        TupleIn(
+            ColPairs(
+                queryset.model._meta.db_table,
+                related_fields,
+                related_fields,
+                self.field,
+            ),
+            list(instances_dict),
+        )
+    )
+    # There can be only one object prefetched for each instance so clear ordering if the query
+    # allows it without side effects.
+    queryset.query.clear_ordering()
+    # Restore subsequent cloning operations.
+    if _cloning_disabled:
+        queryset._enable_cloning()
+
+    def after_evaluation(rel_objs: list[Any]) -> None:
+        # Since we're going to assign directly in the cache, we must manage the reverse relation
+        # cache manually.
+        if not remote_field.multiple:
+            for rel_obj in rel_objs:
+                instance = instances_dict[rel_obj_attr(rel_obj)]
+                remote_field.set_cached_value(rel_obj, instance)
+
+    return (
+        queryset,
+        rel_obj_attr,
+        instance_attr,
+        True,
+        self.field.cache_name,
+        False,
+    ), after_evaluation
+
+
+def _reverse_prefetch_querysets(
+    self: Any, instances: list[Any], querysets: Any = None
+) -> tuple[tuple[Any, ...], Callable[[list[Any]], None]]:
+    """``ReverseOneToOneDescriptor.get_prefetch_querysets`` up to its evaluation, and the loop
+    after it."""
+    _cloning_disabled = False
+    if querysets:
+        if len(querysets) != 1:
+            raise ValueError(
+                "querysets argument of get_prefetch_querysets() should have a length of 1."
+            )
+        queryset = querysets[0]
+        queryset._add_hints(instance=instances[0])
+    else:
+        _cloning_disabled = True
+        queryset = self.get_queryset(instance=instances[0])._disable_cloning()
+
+    rel_obj_attr = self.related.field.get_local_related_value
+    instance_attr = self.related.field.get_foreign_related_value
+    instances_dict = {instance_attr(inst): inst for inst in instances}
+    query = {f"{self.related.field.name}__in": instances}
+    queryset = queryset.filter(**query)
+    # There can be only one object prefetched for each instance so clear ordering if the query
+    # allows it without side effects.
+    queryset.query.clear_ordering()
+    # Restore subsequent cloning operations.
+    if _cloning_disabled:
+        queryset._enable_cloning()
+
+    def after_evaluation(rel_objs: list[Any]) -> None:
+        # Since we're going to assign directly in the cache, we must manage the reverse relation
+        # cache manually.
+        for rel_obj in rel_objs:
+            instance = instances_dict[rel_obj_attr(rel_obj)]
+            self.related.field.set_cached_value(rel_obj, instance)
+
+    return (
+        queryset,
+        rel_obj_attr,
+        instance_attr,
+        True,
+        self.related.cache_name,
+        False,
+    ), after_evaluation
 
 
 def assign_level(level: Level, all_related_objects: list[Any]) -> list[Any]:
@@ -192,6 +324,7 @@ def assign_level(level: Level, all_related_objects: list[Any]) -> list[Any]:
     may exist (and a new key a peer had would get that object); a re-keyed instance is left uncached
     in both cases, so a later load fetches its current key (ADR-0010 Decision 8).
     """
+    level.after_evaluation(all_related_objects)  # the end of `get_prefetch_querysets`
     rel_obj_cache: dict[Any, list[Any]] = {}
     for rel_obj in all_related_objects:
         rel_attr_val = level.rel_obj_attr(rel_obj)

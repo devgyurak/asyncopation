@@ -1,0 +1,51 @@
+"""The forward many-to-one / one-to-one fetcher's cores (ADR-0010 Decisions 5 and 8).
+
+``fetch_one_core`` is ``ForwardManyToOneDescriptor.fetch_one`` (with ``get_object``, the
+``ForwardOneToOneDescriptor`` parent-link branch included) and ``fetch_many_core`` is ``fetch_many``
+(the single-level prefetch core). Both yield only ``Evaluate`` and are driven by
+``engine.runner.run_scopeless_core``; their pure halves live in ``asyncopation._django.fetch``.
+"""
+
+# Ported from django/db/models/fields/related_descriptors.py::ForwardManyToOneDescriptor.fetch_one, ForwardManyToOneDescriptor.fetch_many, ForwardManyToOneDescriptor.get_object, ForwardOneToOneDescriptor.get_object @ 6.1.3
+# Changes: `qs.get()` is `get_core` (one `Evaluate`); the assignment after it re-checks the relation
+# and the key (ADR-0010 Decision 8). `fetch_many` gets the missing instances from its caller
+# (`_django.fetch.missing_instances`, its first line) and passes `FETCH_RAISE_PEERS` to the prefetch
+# core (Decision 3).
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+from asyncopation._django import fetch
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation.engine.cores import get_core
+from asyncopation.engine.prefetch_level import prefetch_level_core
+from asyncopation.engine.runner import Core
+
+__all__ = ["fetch_many_core", "fetch_one_core"]
+
+
+def get_object(fetcher: fetch.Fetcher, instance: Any) -> Core[Any]:
+    """``get_object``: the MTI parent built from the child's columns, else one ``get()``."""
+    rel_obj = fetch.parent_from_columns(fetcher, instance)  # ForwardOneToOneDescriptor's branch
+    if rel_obj is not None:
+        return rel_obj
+    descriptor = fetcher.descriptor
+    qs = descriptor.get_queryset(instance=instance)
+    # Assuming the database enforces foreign keys, this won't fail.
+    return (yield from get_core(qs, (descriptor.field.get_reverse_related_filter(instance),), {}))
+
+
+def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[None]:
+    """``fetch_one``: load the related object of ``instance`` and cache it."""
+    key = fetcher.key(instance)
+    rel_obj = yield from get_object(fetcher, instance)
+    fetch.forward_fetch_one_assign(fetcher, instance, key, rel_obj)
+
+
+def fetch_many_core(fetcher: fetch.Fetcher, missing_instances: Sequence[Any]) -> Core[None]:
+    """``fetch_many`` for the peers whose relation is missing: one query for all of them."""
+    yield from prefetch_level_core(
+        missing_instances, fetcher.descriptor.field.name, mode=FETCH_RAISE_PEERS
+    )

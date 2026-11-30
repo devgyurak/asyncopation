@@ -19,6 +19,7 @@ from django.db.models import Manager, QuerySet
 
 from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
+from asyncopation._django.managers import BaseManager
 from asyncopation.deletion.api import delete_queryset
 from asyncopation.engine.evaluate import evaluate_list
 from asyncopation.engine.read import evaluate_count, evaluate_exists, evaluate_first, evaluate_get
@@ -380,9 +381,11 @@ def aq(obj: Any) -> AsyncQuerySet:
     from_source = not isinstance(obj, QuerySet) and hasattr(obj, "get_queryset")
     queryset = obj.get_queryset() if from_source else obj
     _require_queryset(queryset)
+    # A `BaseManager.from_queryset(...)` manager that is no `Manager` has no `delete()` either.
+    manager = from_source and isinstance(obj, BaseManager)
     if dq.cached_result(queryset) is not None:
-        return AsyncQuerySet(queryset)
-    return AsyncQuerySet(_raise_clone(queryset))
+        return AsyncQuerySet(queryset, manager=manager)
+    return AsyncQuerySet(_raise_clone(queryset), manager=manager)
 
 
 def manager_queryset(queryset: Any, *, manager: bool = False) -> AsyncQuerySet:

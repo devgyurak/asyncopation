@@ -12,7 +12,7 @@ from asyncopation import aq
 from asyncopation._django.managers import is_queryset_only
 from harness.catalog.models import Hub
 from tests.support.aq_wrapper import related_books_manager
-from tests.support.deletion.models import Purgeable, StrictPurgeable
+from tests.support.deletion.models import Purgeable, StrictPurgeable, base_manager_of_hub
 
 
 @pytest.mark.parametrize(
@@ -22,6 +22,7 @@ from tests.support.deletion.models import Purgeable, StrictPurgeable
         pytest.param(lambda: aq(related_books_manager()), id="related-manager"),
         pytest.param(lambda: copy.copy(aq(Hub.objects)), id="copy-of-a-manager-wrapper"),
         pytest.param(lambda: copy.deepcopy(aq(Hub.objects)), id="deepcopy-of-a-manager-wrapper"),
+        pytest.param(lambda: aq(base_manager_of_hub()), id="a-base-manager-that-is-no-manager"),
     ],
 )
 async def test_adelete_of_a_manager_wrapper_raises_attribute_error(no_sql, no_thread_hop, wrap):

@@ -378,9 +378,10 @@ names = [
     "annotations",
     "get_initial_alias",
     "exists",
+    "clear_deferred_loading",
 ]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py"]
-reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly"
+reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `delete_query_of` clears the delete query's deferred loading, ADR-0013 Decision 1; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -985,4 +986,11 @@ owner = "django.db.backends.base.features.BaseDatabaseFeatures"
 names = ["can_defer_constraint_checks"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "CASCADE's nullable-FK `None` update on MySQL / MariaDB, read once from the compile-only wrapper by the deletion entry function (ADR-0013 Decision 4)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.manager.Manager"
+names = ["_queryset_class"]
+used_by = ["src/asyncopation/_django/managers.py"]
+reason = "The QuerySet class `BaseManager.from_queryset()` builds a manager class from: Django keeps its `queryset_only` methods off the manager (`is_queryset_only`, ADR-0013 Decision 1)"
 verified_against = "6.1.3"

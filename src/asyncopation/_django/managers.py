@@ -89,20 +89,21 @@ def is_queryset_only(manager: Any, name: str) -> bool:
     """Whether Django keeps the QuerySet method ``name`` off ``manager`` (``queryset_only = True``
     on the manager's QuerySet class or a base: ``delete``, ``adelete``, ``as_manager``...)."""
     queryset_class = getattr(type(manager), "_queryset_class", None) or QuerySet
-    key = (queryset_class, name)
-    known = _QUERYSET_ONLY.get(key)
-    if known is None:
-        known = _QUERYSET_ONLY[key] = _queryset_only(queryset_class, name)
-    return known
+    names = _QUERYSET_ONLY.get(queryset_class)
+    if names is None:
+        names = _QUERYSET_ONLY[queryset_class] = _queryset_only_names(queryset_class)
+    return name in names
 
 
-_QUERYSET_ONLY: dict[tuple[type, str], bool] = {}
-"""``is_queryset_only`` per (QuerySet class, name): ``AsyncObjects.__getattr__`` asks on every
+_QUERYSET_ONLY: weakref.WeakKeyDictionary[type, frozenset[str]] = weakref.WeakKeyDictionary()
+"""The ``queryset_only`` names of each QuerySet class: ``AsyncObjects.__getattr__`` asks on every
 proxied name."""
 
 
-def _queryset_only(queryset_class: type, name: str) -> bool:
-    for klass in queryset_class.__mro__:
-        if name in vars(klass):
-            return bool(getattr(vars(klass)[name], "queryset_only", False))
-    return False
+def _queryset_only_names(queryset_class: type) -> frozenset[str]:
+    """The names whose nearest definition in ``queryset_class``'s MRO is marked ``queryset_only``."""
+    names: dict[str, bool] = {}
+    for klass in reversed(queryset_class.__mro__):
+        for attribute, value in vars(klass).items():
+            names[attribute] = bool(getattr(value, "queryset_only", False))
+    return frozenset(attribute for attribute, only in names.items() if only)

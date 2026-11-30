@@ -151,3 +151,16 @@ class Purgeable(_Labelled):
 class StrictPurgeable(_Labelled):
     objects = StrictPurgeQuerySet.as_manager()
     aobjects = AsyncObjects()
+
+
+def base_manager_of_hub() -> Any:
+    """A ``BaseManager.from_queryset(QuerySet)`` manager (a manager that is no ``Manager``) bound to
+    ``Hub``: it has no ``delete()`` either."""
+    from django.db.models import QuerySet
+    from django.db.models.manager import BaseManager
+
+    from harness.catalog.models import Hub
+
+    manager = BaseManager.from_queryset(QuerySet)()
+    manager.model = Hub
+    return manager

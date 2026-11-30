@@ -17,7 +17,7 @@ from tests.support.manager_models import (
     is_open,
     refusal_of,
     remove_pending_coroutine,
-    state_after_a_turn,
+    state_after_two_turns,
     store_pending_coroutine,
 )
 from tests.support.object_models import Plain
@@ -228,4 +228,4 @@ async def test_a_future_returned_by_a_sync_manager_method_is_left_pending(
     # when
     refusal_of(lambda: call_named(bound, name), name)
     # then
-    assert await state_after_a_turn(handed_out_future()) == "pending"
+    assert await state_after_two_turns(handed_out_future()) == "pending"

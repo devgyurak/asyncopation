@@ -628,14 +628,33 @@ async def discard_handed_out() -> None:
     clear_stored()
 
 
-async def state_after_a_turn(future: Any) -> str:
-    """Let the loop run a few steps, then report the future as `pending`, `cancelled` or `done`;
-    it is left as it is (the `handed_out` fixture cleans it up)."""
+async def state_after_two_turns(future: Any) -> str:
+    """Let the loop run two turns, then report the future as `pending`, `cancelled` or `done`; it
+    is left as it is (the `handed_out` fixture cleans it up). A task cancelled synchronously shows
+    as cancelled after one turn, so two also catch a cancel deferred by one `call_soon`."""
     await asyncio.sleep(0)
     await asyncio.sleep(0)
     if future.cancelled():
         return "cancelled"
     return "done" if future.done() else "pending"
+
+
+def cancelled_right_away(kind: str) -> Any:
+    """A pending `future` or not-yet-started `task`, cancelled synchronously (needs a running
+    loop): the positive control of `state_after_two_turns`."""
+    if kind == "task":
+        future = asyncio.ensure_future(asyncio.Event().wait())
+    else:
+        future = asyncio.get_running_loop().create_future()
+    future.cancel()
+    return future
+
+
+def resolved_future() -> Any:
+    """A future whose result is already set (needs a running loop)."""
+    future = asyncio.get_running_loop().create_future()
+    future.set_result(None)
+    return future
 
 
 # -- reading results -------------------------------------------------------------------------------

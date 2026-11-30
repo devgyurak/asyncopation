@@ -237,8 +237,11 @@ class). The new requirement (async manager methods) does not change any of these
        does not own it, the user's code does (a task the method shares has other awaiters, and
        cancelling a future another party completes makes that producer's `set_result` raise
        `InvalidStateError`), and any work behind it (a task's steps, an executor job) is user
-       code, not `src/`; only a coroutine (`inspect.iscoroutine`) a call returns is closed, and
-       any other returned awaitable, a future or task included, is refused and left as it is;
+       code, not `src/`, so a task the method orphans keeps running (and may be logged as
+       destroyed while pending), which is the user's code to handle; only a coroutine
+       (`inspect.iscoroutine`) a call returns is closed, as a call result `aobjects` takes over
+       (one the method just created has not started, so no thread has), and any other returned
+       awaitable, a future or task included, is not;
        an awaitable or async generator that is an attribute of the manager (not a call result)
        is refused without being closed, because the manager owns it;*
      - an async generator (`inspect.isasyncgen`; a sync method returning

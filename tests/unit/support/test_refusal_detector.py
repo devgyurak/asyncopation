@@ -1,11 +1,17 @@
-"""Positive controls for `refusal_of` (tests/support/manager_models.py): its detectors do report a
-coroutine dropped unclosed and a thread started, so an empty report in the refusal tests means
-something."""
+"""Positive controls for `refusal_of` and `state_after_two_turns` (tests/support/manager_models.py):
+its detectors do report a coroutine dropped unclosed and a thread started, and a cancelled or
+resolved future is not reported as pending, so an empty report or a `pending` state in the refusal
+tests means something."""
+
+import pytest
 
 from tests.support.manager_models import (
+    cancelled_right_away,
     leak_a_coroutine_and_refuse,
     refusal_of,
+    resolved_future,
     start_a_thread_and_refuse,
+    state_after_two_turns,
 )
 
 
@@ -31,3 +37,22 @@ def test_refusal_of_counts_a_started_thread():
     # then
     assert refusal.message == "refused after starting a thread"
     assert refusal.thread_starts == 1
+
+
+@pytest.mark.parametrize("kind", ["future", "task"])
+async def test_state_after_two_turns_reports_a_synchronously_cancelled_future_as_cancelled(kind):
+    # given
+    future = cancelled_right_away(kind)
+    # when
+    state = await state_after_two_turns(future)
+    # then
+    assert state == "cancelled"
+
+
+async def test_state_after_two_turns_reports_a_resolved_future_as_done():
+    # given
+    future = resolved_future()
+    # when
+    state = await state_after_two_turns(future)
+    # then
+    assert state == "done"

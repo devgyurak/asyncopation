@@ -7,7 +7,9 @@ driver and xfails there until the asyncmy driver (#7).
 """
 
 import pytest
+from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
 
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from tests.support.alist_cases import (
     alist_of_a_prefetched_manager,
     alist_of_all_of_a_prefetched_manager,
@@ -135,7 +137,7 @@ async def test_read_of_a_prefetched_orders_manager_matches_django_when_it_querie
     assert outcome.async_result == outcome.sync_result
 
 
-# (subject, read): the engine builds a clone and queries, so its instances are FETCH_RAISE
+# (subject, read): the engine builds a clone and queries, so its instances are FETCH_RAISE_PEERS
 # although the wrapper shares a cache filled in a user fetch mode.
 _ENGINE_CLONES = [
     ("prefetched-books", "aget"),
@@ -168,13 +170,13 @@ async def test_a_relation_of_an_instance_an_engine_built_clone_loads_is_blocked(
 
 @XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "read"), _ENGINE_CLONES)
-async def test_an_instance_an_engine_built_clone_loads_is_fetch_raise(
+async def test_an_instance_an_engine_built_clone_loads_raises_on_fetch(
     async_env, writable_db, subject, read
 ):
     # when
     mode = await instance_mode_after_a_read_over_a_shared_cache(subject, read)
     # then
-    assert mode == "FetchRaise"
+    assert mode is FETCH_RAISE_PEERS
 
 
 @pytest.mark.parametrize(("subject", "read"), _CACHE_READS)
@@ -184,4 +186,4 @@ async def test_an_instance_read_from_the_shared_cache_keeps_its_fetch_mode(
     # when
     mode = await instance_mode_after_a_read_over_a_shared_cache(subject, read)
     # then
-    assert mode == "FetchOne"
+    assert mode is FETCH_ONE

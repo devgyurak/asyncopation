@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=27d722371fc5 -->
+<!-- i18n: source=README.md source-sha256=88e4c4993e2b -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싼다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -72,8 +72,12 @@ how_many = await Book.aobjects.filter(published=True).acount()
 titles = await aq(Book.objects.values_list("title", flat=True)).alist()
 ```
 
-`aq()`는 넘겨받은 QuerySet의 복제본을 감싼다(예외는 결과 캐시가 이미 채워진 QuerySet이며, `alist()`는 그 캐시를 읽기만 한다. prefetch된 관계 매니저나 사용자 정의 메서드가 돌려주는 보관된 QuerySet이 여기에 해당한다). 따라서 `alist()`는 래퍼 자신의 캐시를 채울 뿐 사용자의 QuerySet은 건드리지 않는다. 클래스 속성에 보관한 QuerySet이 이후 요청에 오래된 행을 돌려주는 일이 없다. 조합에도 같은 규칙이 적용된다(`aq(Book.objects.none()) | qs`, `.union(qs)`는 Django가 `qs` 자체를 돌려주지만 결과는 복제본이다). 사용자 정의 체이닝 메서드는 새 QuerySet을 돌려줘야 한다. 인자 안에 중첩된 래퍼(`Prefetch(queryset=aq(...))`, 리스트, `Q`)는 풀리지 않으며 지원하지 않는다. 대신 `.queryset`을 넘긴다. `|`, `&`, `^`에서는 래퍼를 왼쪽에 두어야 한다. `QuerySet | aq(...)`는 래퍼에 위임하지 않는 Django 연산자를 그대로 실행하므로 `aq()`가 `FETCH_RAISE`를 적용하지 않은 일반 QuerySet을 돌려준다. 결과 캐시가 이미 채워진 QuerySet(prefetch된 관계 매니저, 동기로 평가된 QuerySet)을 감싸면 그 캐시의 인스턴스는 처음 로드될 때의 fetch 모드를 유지하며, 이는 `FETCH_RAISE`가 아니다. Manager가 막 만든 QuerySet은 그대로 사용한다(`Manager.get_queryset()`은 Django의 매니저와 관계 매니저처럼 새 QuerySet을 돌려준다고 가정한다). `aq()`와 `aobjects`는 `FETCH_RAISE`를 적용한다. 로드되지 않은 관계나 deferred 필드에 접근하면 동기 쿼리를
-실행하는 대신 `FieldFetchBlocked`가 발생한다. 동기 평가(`list(aq(qs))`, `aq(qs).get()`,
+`aq()`는 넘겨받은 QuerySet의 복제본을 감싼다(예외는 결과 캐시가 이미 채워진 QuerySet이며, `alist()`는 그 캐시를 읽기만 한다. prefetch된 관계 매니저나 사용자 정의 메서드가 돌려주는 보관된 QuerySet이 여기에 해당한다). 따라서 `alist()`는 래퍼 자신의 캐시를 채울 뿐 사용자의 QuerySet은 건드리지 않는다. 클래스 속성에 보관한 QuerySet이 이후 요청에 오래된 행을 돌려주는 일이 없다. 조합에도 같은 규칙이 적용된다(`aq(Book.objects.none()) | qs`, `.union(qs)`는 Django가 `qs` 자체를 돌려주지만 결과는 복제본이다). 사용자 정의 체이닝 메서드는 새 QuerySet을 돌려줘야 한다. 인자 안에 중첩된 래퍼(`Prefetch(queryset=aq(...))`, 리스트, `Q`)는 풀리지 않으며 지원하지 않는다. 대신 `.queryset`을 넘긴다. `|`, `&`, `^`에서는 래퍼를 왼쪽에 두어야 한다. `QuerySet | aq(...)`는 래퍼에 위임하지 않는 Django 연산자를 그대로 실행하므로 `aq()`의 예외 발생 fetch 모드가 적용되지 않은 일반 QuerySet을 돌려준다. 결과 캐시가 이미 채워진 QuerySet(prefetch된 관계 매니저, 동기로 평가된 QuerySet)을 감싸면 그 캐시의 인스턴스는 처음 로드될 때의 fetch 모드를 유지하며, 그 모드는 동기로 지연 로드할 수 있다(`aq()`의 예외 발생 모드가 아니다). Manager가 막 만든 QuerySet은 그대로 사용한다(`Manager.get_queryset()`은 Django의 매니저와 관계 매니저처럼 새 QuerySet을 돌려준다고 가정한다). `aq()`와 `aobjects`는 예외를 내는 fetch 모드를 적용한다. 로드되지 않은 관계나 deferred 필드에 접근하면 동기 쿼리를
+실행하는 대신 `FieldFetchBlocked`(Django의 메시지에 `afetch()`를 안내하는 note가 붙는다)가 발생한다.
+이 모드는 `FETCH_PEERS`처럼 peers도 추적하는 Django의 `FETCH_RAISE`다(내부 이름 `FETCH_RAISE_PEERS`, ADR-0010).
+한 쿼리가 로드한 인스턴스는 peers 리스트를 공유하므로, 앞으로 추가될 `afetch()`(#15)는 그 인스턴스 전체의 관계를 쿼리 한 번으로
+로드할 수 있다. 인스턴스를 pickle하면 모드는 `asyncopation._django.fetch_modes`에 대한 참조로 저장되므로, unpickle하려면
+Asyncopation이 설치돼 있어야 한다. Django의 `FETCH_RAISE`인 QuerySet을 넘기면 이 모드로 복제된다. 동기 평가(`list(aq(qs))`, `aq(qs).get()`,
 `len(...)`, `aq(qs).iterator()`, `aq(qs)[::2]` 같은 step 슬라이스)는
 `asyncopation.SyncEvaluationError`를 내고, 아직 구현되지 않은 `a*` 메서드(`acreate`, `aiterator` 등)와
 `raw()`(래핑되지 않은 `RawQuerySet`을 돌려주게 된다)는 `NotImplementedError`를 낸다. 일치할 수 없는

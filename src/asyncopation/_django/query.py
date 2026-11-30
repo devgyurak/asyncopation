@@ -6,9 +6,14 @@ upgrade breaks in one place. Nothing in this module runs I/O: the compiler is on
 state that ``as_sql()`` has already computed.
 """
 
-# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate @ 6.1.3
 # Changes: the part of get() / first() before the evaluation, without `connections[...]` (get_clone,
-# first_queryset); see engine/read.py for the rest.
+# first_queryset); see engine/read.py for the rest. RelatedPopulator.populate (`_populate`) is
+# installed only on the populators of a model that overrides from_db() (deprecated or not), and a
+# None that from_db() returns is not added to the peers list: Django's raises TypeError
+# (`weak_ref(None)`) under a mode that tracks peers, while the None passes through, cached on the
+# parent, under one that does not (#15, ADR-0006 Decision 4). Otherwise identical (an AST test pins
+# it against Django's).
 
 from __future__ import annotations
 
@@ -16,9 +21,10 @@ from collections.abc import Callable
 from enum import Enum
 from functools import partial
 from typing import Any
+from weakref import ref as weak_ref
 
 from django.db import NotSupportedError
-from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import Model
 from django.db.models.query import (
     MAX_GET_RESULTS,  # ty: ignore[missing-module-member] - missing from django-types
     FlatValuesListIterable,
@@ -32,6 +38,8 @@ from django.db.models.query import (
 from django.db.models.sql.compiler import SQLAggregateCompiler
 from django.db.models.utils import create_namedtuple_class  # ty: ignore[missing-module-member] - missing from django-types
 from django.utils.connection import ConnectionDoesNotExist
+
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 
 __all__ = [
     "MAX_GET_RESULTS",
@@ -119,13 +127,14 @@ def set_fetch_mode(queryset: Any, mode: Any) -> None:
 
 
 def raise_on_fetch(queryset: Any) -> Any:
-    """Make an engine-built clone ``FETCH_RAISE`` in place (it saves one clone: the clone is ours,
-    never shared) and return it.
+    """Make an engine-built clone ``FETCH_RAISE_PEERS`` in place (it saves one clone: the clone is
+    ours, never shared) and return it.
 
     The wrapper may share a filled-cache QuerySet in a user fetch mode (ADR-0006), and a clone of it
-    inherits that mode; the instances the engine itself loads must never lazy-load synchronously.
+    inherits that mode; the instances the engine itself loads must never lazy-load synchronously
+    (ADR-0010 Decision 1: they are peers of each other, as ``alist()`` instances are).
     """
-    set_fetch_mode(queryset, FETCH_RAISE)
+    set_fetch_mode(queryset, FETCH_RAISE_PEERS)
     return queryset
 
 
@@ -216,16 +225,53 @@ def from_db_callable(model_cls: Any, fetch_mode: Any) -> Any:
 
 def related_populators(klass_info_: Any, select_: Any, db: str, fetch_mode: Any) -> list[Any]:
     """The ``select_related`` populators, with each ``from_db`` bound as in
-    :func:`from_db_callable`, nested populators included."""
+    :func:`from_db_callable` and the ported ``populate`` on those of a ``from_db()`` override,
+    nested populators included."""
     populators = get_related_populators(klass_info_, select_, db, fetch_mode)
-    _bind_fetch_mode(populators, fetch_mode)
+    _adapt_populators(populators, fetch_mode)
     return populators
 
 
-def _bind_fetch_mode(populators: list[Any], fetch_mode: Any) -> None:
+def _adapt_populators(populators: list[Any], fetch_mode: Any) -> None:
+    """Give each populator, nested ones included, a ``from_db`` that sets ``fetch_mode`` on a
+    deprecated binding's instances and, for a model that overrides ``from_db()``, the ported
+    ``populate`` that keeps a None out of the peers list."""
     for populator in populators:
         populator.from_db = _with_fetch_mode(populator.from_db, fetch_mode)
-        _bind_fetch_mode(populator.related_populators, fetch_mode)
+        if _overrides_from_db(populator.model_cls):
+            # An override (deprecated or not) may return None, which must not become a peer.
+            populator.populate = partial(_populate, populator)
+        _adapt_populators(populator.related_populators, fetch_mode)
+
+
+def _overrides_from_db(model_cls: Any) -> bool:
+    """Whether ``model_cls`` overrides ``Model.from_db`` (only an override can return None)."""
+    return getattr(model_cls.from_db, "__func__", None) is not Model.from_db.__func__
+
+
+def _populate(self: Any, row: Any, from_obj: Any) -> None:
+    """``RelatedPopulator.populate`` of a model that overrides ``from_db()``: a None it returns is
+    cached on the parent without becoming a peer (see the port header)."""
+    if self.reorder_for_init:
+        obj_data = self.reorder_for_init(row)
+    else:
+        obj_data = row[self.cols_start : self.cols_end]
+    if obj_data[self.pk_idx] is None:
+        obj = None
+    else:
+        obj = self.from_db(
+            self.db,
+            self.init_list,
+            obj_data,
+        )
+        if self.fetch_mode.track_peers and obj is not None:
+            self.peers.append(weak_ref(obj))
+            obj._state.peers = self.peers
+        for rel_iter in self.related_populators:
+            rel_iter.populate(row, obj)
+    self.local_setter(from_obj, obj)
+    if obj is not None:
+        self.remote_setter(obj, from_obj)
 
 
 def _with_fetch_mode(from_db: Any, fetch_mode: Any) -> Any:

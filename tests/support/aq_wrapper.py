@@ -8,7 +8,15 @@ from typing import Any
 import pytest
 from django.db.models import FETCH_RAISE, Manager, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
 
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from harness.catalog.models import Book
+
+# The modes that raise on access: a Manager's fresh QuerySet already in one may be shared, so `aq()`
+# clones it (ADR-0006 Decision 4, ADR-0010 Decision 1).
+RAISING_MODES = [
+    pytest.param(FETCH_RAISE, id="django-fetch-raise"),
+    pytest.param(FETCH_RAISE_PEERS, id="fetch-raise-peers"),
+]
 
 IMPLEMENTED_ASYNC_METHODS = frozenset({"alist", "aget", "afirst", "acount", "aexists"})
 
@@ -117,19 +125,23 @@ class SharedQuerysetManager(Manager):
 CACHED_ROW = object()
 
 
-def prefilled_manager() -> SharedQuerysetManager:
+def prefilled_manager(mode: Any = None) -> SharedQuerysetManager:
     """A real Manager whose QuerySet already has its result cache, holding the one `CACHED_ROW` (a
-    related manager after `prefetch_related`)."""
+    related manager after `prefetch_related`), in the fetch `mode` it was filled in (Django's
+    default when `None`)."""
     manager = SharedQuerysetManager()
+    if mode is not None:
+        manager.shared = manager.shared.fetch_mode(mode)
     manager.shared._result_cache = [CACHED_ROW]
     return manager
 
 
-def raise_mode_manager() -> SharedQuerysetManager:
-    """A real Manager whose `get_queryset()` returns ONE shared QuerySet that is already FETCH_RAISE
-    (what a custom manager returning a class-level QuerySet of an `aq()` user looks like)."""
+def raise_mode_manager(mode: Any = FETCH_RAISE_PEERS) -> SharedQuerysetManager:
+    """A real Manager whose `get_queryset()` returns ONE shared QuerySet that is already in the
+    raising `mode` (what a custom manager returning a class-level QuerySet of an `aq()` user looks
+    like)."""
     manager = SharedQuerysetManager()
-    manager.shared = manager.shared.fetch_mode(FETCH_RAISE)
+    manager.shared = manager.shared.fetch_mode(mode)
     return manager
 
 
@@ -147,18 +159,19 @@ def prefilled_duck_source() -> Any:
     return source
 
 
-def raise_mode_books() -> QuerySet[Book]:
-    """A Book QuerySet that already carries FETCH_RAISE."""
-    return Book.objects.all().fetch_mode(FETCH_RAISE)
+def raise_mode_books(mode: Any = FETCH_RAISE_PEERS) -> QuerySet[Book]:
+    """A Book QuerySet that already carries the raising `mode`."""
+    return Book.objects.all().fetch_mode(mode)
 
 
 def foreign_mode_queryset() -> QuerySet[Book]:
     """A QuerySet whose user methods return QuerySets it stores (one in another fetch mode, one in
-    FETCH_RAISE, two with a filled cache): a user method is not a Django chaining method, so its
+    FETCH_RAISE_PEERS, one in Django's FETCH_RAISE, two with a filled cache): a user method is not a Django chaining method, so its
     result is not a fresh clone. The stored QuerySets belong to this call's class, so a clone of
     the QuerySet still reaches them and no test shares them with another."""
     other_mode = Book.objects.all()
     raise_mode = raise_mode_books()
+    django_raise_mode = raise_mode_books(FETCH_RAISE)
     cached = raise_mode_books()
     cached._result_cache = [CACHED_ROW]
     cached_other_mode = Book.objects.all()
@@ -171,6 +184,9 @@ def foreign_mode_queryset() -> QuerySet[Book]:
         def shared_raise_mode(self) -> QuerySet[Book]:
             return raise_mode
 
+        def shared_django_raise_mode(self) -> QuerySet[Book]:
+            return django_raise_mode
+
         def shared_cached(self) -> QuerySet[Book]:
             return cached
 
@@ -181,7 +197,7 @@ def foreign_mode_queryset() -> QuerySet[Book]:
 
 
 def stored_raise_mode_wrapper() -> Any:
-    """A wrapper whose user method returns a stored FETCH_RAISE QuerySet."""
+    """A wrapper whose user methods return stored QuerySets (`foreign_mode_queryset`)."""
     return aq_of(foreign_mode_queryset())
 
 
@@ -214,15 +230,15 @@ class IdentityQuerySet(QuerySet):
 
 
 def identity_queryset() -> QuerySet[Book]:
-    return IdentityQuerySet(model=Book).fetch_mode(FETCH_RAISE)
+    return IdentityQuerySet(model=Book).fetch_mode(FETCH_RAISE_PEERS)
 
 
 def combination_operands() -> tuple[Any, Any, Any, Any]:
-    """Two user-held FETCH_RAISE QuerySets (one empty) and the wrappers `aq()` makes of them."""
+    """Two user-held FETCH_RAISE_PEERS QuerySets (one empty) and the wrappers `aq()` makes of them."""
     from asyncopation import aq
 
-    empty = Book.objects.none().order_by().fetch_mode(FETCH_RAISE)
-    other = Book.objects.filter(published=True).order_by().fetch_mode(FETCH_RAISE)
+    empty = Book.objects.none().order_by().fetch_mode(FETCH_RAISE_PEERS)
+    other = Book.objects.filter(published=True).order_by().fetch_mode(FETCH_RAISE_PEERS)
     return empty, other, aq(empty), aq(other)
 
 
@@ -371,7 +387,7 @@ def all_then_filter(wrapper: Any) -> Any:
 
 
 def foreign_mode_identity_wrapper() -> Any:
-    """A wrapper built by hand over a QuerySet that is NOT in FETCH_RAISE (`aq()` never makes one);
+    """A wrapper built by hand over a QuerySet that is NOT in FETCH_RAISE_PEERS (`aq()` never makes one);
     its user method returns the receiver."""
     from asyncopation.query import AsyncQuerySet
 
@@ -383,7 +399,7 @@ def prefetched_operands() -> tuple[Any, Any, Any, Any]:
     from asyncopation import aq
 
     manager = prefilled_manager()
-    empty = Book.objects.none().fetch_mode(FETCH_RAISE)
+    empty = Book.objects.none().fetch_mode(FETCH_RAISE_PEERS)
     return manager, aq(manager), aq(empty), empty
 
 
@@ -413,8 +429,8 @@ def prefetched_identity_manager() -> SharedQuerysetManager:
 
 
 def overriding_queryset(method: str, *, cached: bool = False) -> tuple[Any, QuerySet[Book]]:
-    """A FETCH_RAISE QuerySet of a subclass that overrides `method` (`all`, `__or__`, `__and__`,
-    `__xor__`, `__getitem__` or `filter`) to return a stored FETCH_RAISE QuerySet (unevaluated, or
+    """A FETCH_RAISE_PEERS QuerySet of a subclass that overrides `method` (`all`, `__or__`, `__and__`,
+    `__xor__`, `__getitem__` or `filter`) to return a stored FETCH_RAISE_PEERS QuerySet (unevaluated, or
     with a filled cache when `cached`), and that stored QuerySet."""
     stored = raise_mode_books()
     if cached:
@@ -425,12 +441,21 @@ def overriding_queryset(method: str, *, cached: bool = False) -> tuple[Any, Quer
 
     override.__name__ = method  # a method is known by its name, as a def would give it
     subclass = type("OverridingQuerySet", (QuerySet,), {method: override})
-    return subclass(model=Book).fetch_mode(FETCH_RAISE), stored
+    return subclass(model=Book).fetch_mode(FETCH_RAISE_PEERS), stored
 
 
-def counting_queryset() -> tuple[Any, list[int]]:
-    """A FETCH_RAISE QuerySet that Django chains as usual, and the list that records each
-    `fetch_mode()` call made on it or on its clones (an extra clone into FETCH_RAISE shows up)."""
+def hand_built_wrapper(queryset: QuerySet[Any]) -> Any:
+    """A wrapper built directly over `queryset`, whatever its mode (`aq()` never makes one that is
+    not in FETCH_RAISE_PEERS)."""
+    from asyncopation.query import AsyncQuerySet
+
+    return AsyncQuerySet(queryset)
+
+
+def counting_queryset(mode: Any = FETCH_RAISE_PEERS) -> tuple[Any, list[int]]:
+    """A QuerySet in `mode` that Django chains as usual, and the list that records each
+    `fetch_mode()` call made on it or on its clones (an extra clone into FETCH_RAISE_PEERS shows
+    up)."""
     calls: list[int] = []
 
     class CountingQuerySet(QuerySet):
@@ -441,7 +466,7 @@ def counting_queryset() -> tuple[Any, list[int]]:
             calls.append(1)
             return super().fetch_mode(mode)
 
-    return CountingQuerySet(model=Book).fetch_mode(FETCH_RAISE), calls
+    return CountingQuerySet(model=Book).fetch_mode(mode), calls
 
 
 # (overridden method, how a wrapper of that QuerySet reaches it)

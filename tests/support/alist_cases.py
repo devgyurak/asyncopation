@@ -96,7 +96,8 @@ async def tag_as_loaded_by_sync(tag: Any) -> Any:
 
 
 async def tag_as_loaded_by_aq(tag: Any) -> Any:
-    """The same tag read through `aq()`: its instance carries FETCH_RAISE, and so does its manager."""
+    """The same tag read through `aq()`: its instance carries FETCH_RAISE_PEERS, and so does its
+    manager."""
     from asyncopation import aq
     from harness.catalog.models import Tag
 
@@ -477,7 +478,7 @@ async def _instance_read_over_a_shared_cache(subject: str, read: str) -> tuple[A
 
 async def relation_access_after_a_read_over_a_shared_cache(subject: str, read: str) -> str:
     """`ok` or the exception name of reading a relation of the instance the read returned: the
-    engine's own clones are FETCH_RAISE, whatever mode the shared cache was filled in."""
+    engine's own clones are FETCH_RAISE_PEERS, whatever mode the shared cache was filled in."""
     instance, relation = await _instance_read_over_a_shared_cache(subject, read)
     try:
         getattr(instance, relation)
@@ -486,10 +487,10 @@ async def relation_access_after_a_read_over_a_shared_cache(subject: str, read: s
     return "ok"
 
 
-async def instance_mode_after_a_read_over_a_shared_cache(subject: str, read: str) -> str:
-    """The fetch mode class name of the instance the read returned, without touching a relation."""
+async def instance_mode_after_a_read_over_a_shared_cache(subject: str, read: str) -> Any:
+    """The fetch mode of the instance the read returned, without touching a relation."""
     instance, _ = await _instance_read_over_a_shared_cache(subject, read)
-    return type(instance._state.fetch_mode).__name__
+    return instance._state.fetch_mode
 
 
 async def _first_of(awaitable: Any) -> Any:

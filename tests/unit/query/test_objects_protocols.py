@@ -5,9 +5,9 @@ import copy
 import pickle
 
 import pytest
-from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member]
 
 from asyncopation import AsyncObjects
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.query.objects import EVALUATORS
 from tests.support.aq_wrapper import has_attribute, read_attribute
 from tests.support.manager_models import (
@@ -147,7 +147,7 @@ def test_repr_of_aobjects_runs_no_sql(no_sql):
 
 
 @pytest.mark.parametrize("name", EVALUATORS)
-async def test_an_evaluator_runs_on_a_fetch_raise_queryset_of_the_bound_model(
+async def test_an_evaluator_runs_on_a_fetch_raise_peers_queryset_of_the_bound_model(
     evaluator_calls, name
 ):
     # given
@@ -157,7 +157,7 @@ async def test_an_evaluator_runs_on_a_fetch_raise_queryset_of_the_bound_model(
     # then
     assert result == ("default", name, (), {})
     assert evaluator_calls[0].queryset.model is Widget
-    assert fetch_mode_of(evaluator_calls[0]) is FETCH_RAISE
+    assert fetch_mode_of(evaluator_calls[0]) is FETCH_RAISE_PEERS
     assert where_conditions(evaluator_calls[0]) == [("active", "exact")]
 
 

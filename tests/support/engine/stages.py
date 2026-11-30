@@ -126,6 +126,23 @@ def peer_shape(result: list[Any]) -> tuple[int, int, bool]:
     )
 
 
+def fetch_mode_names(result: list[Any], *path: str) -> list[str]:
+    """The class name of the fetch mode of each instance, or of the object cached along `path`
+    (`select_related` names, one per level) on each instance."""
+    return [type(_cached_along(obj, path)._state.fetch_mode).__name__ for obj in result]
+
+
+def related_objects(result: list[Any], *path: str) -> list[Any]:
+    """The object cached along `path` (`select_related` names) on each instance."""
+    return [_cached_along(obj, path) for obj in result]
+
+
+def _cached_along(obj: Any, path: tuple[str, ...]) -> Any:
+    for name in path:
+        obj = obj._state.fields_cache[name]
+    return obj
+
+
 def access_error(result: list[Any], attribute: str) -> str:
     """Class name of the error that reading `attribute` of the first instance raises, or "none"."""
     try:

@@ -95,6 +95,21 @@ read API still opens the alias's pool first (ADR-0004).
 The read API on PostgreSQL is `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()` and `async for`
 (no `prefetch_related` yet; MySQL/MariaDB follow).
 
+Some Django deprecation warnings raised through `aq()` or `aobjects` point at an Asyncopation file
+instead of your line: `select_related()` without arguments, a `%` in a column alias, JSONField
+`exact=None` and a `from_db()` override without `fetch_mode`. For the first two, a QuerySet or
+manager method of your own that makes the deprecated call is not affected; the warning points at
+it, as in Django. The message and the category are Django's. When you turn these warnings on
+(`-W default`, `python -X dev`), every call site shares that one location, so the warning is shown
+once per process (once per model for the `from_db()` one) instead of once per call site, and a
+`filterwarnings` rule scoped to your module does not match it. Filter by message or category
+instead, and run with `-W error` to get a traceback that includes your line. This is a known
+limitation (ADR-0006 Decision 2, #84).
+Instances of such a `from_db()` override still get the raising fetch mode through `aq()` and
+`aobjects`, replacing a mode the override sets itself, so a lazy access raises `FieldFetchBlocked`
+(the sync ORM leaves them in `FETCH_ONE`). An override that accepts `fetch_mode` must pass it on to
+`super().from_db()`; otherwise its instances stay in `FETCH_ONE`, as in Django.
+
 ### `aobjects`: the manager level
 
 A model that declares `aobjects = AsyncObjects()` (a third-party one gets it with

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=4f15ee5209ca -->
+<!-- i18n: source=docs/design/plan.md source-sha256=49dc155c30a3 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -300,6 +300,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 - [x] `values()` / `values_list()` / `flat` / `named` 행이 PostgreSQL에서 sync ORM과 일치 (MySQL/MariaDB는 #7과 함께; 이터러블은 #6, PR #65에서 이식): 모든 FieldZoo 열(PostgreSQL에서는 PgFieldZoo의 hstore / citext 포함), JSON 키 변환, 표현식(산술, `Cast`, `TruncDate` / `TruncMonth`, 그룹별 집계), nullable 조인 경로, 다시 체이닝한 투영, 빈 결과, 인자 `TypeError`, Django 6.1의 필드 없는 `values_list(flat=True)` deprecation에 대한 차등 테스트; 스냅샷은 이제 같다고 비교되지만 다르게 읽히는 값(Decimal 지수, float 부호, tzinfo, dict 키 순서)을 구별한다; Hypothesis `zoo_projection_specs()` / `expression_projection_specs()` (#13) - `tests/integration/test_values_differential.py`, `test_values_before_io.py`
 - [x] `select_related` 인스턴스가 PostgreSQL에서 sync ORM과 일치 (MySQL/MariaDB는 #7과 함께; `RelatedPopulator`는 #6, PR #65부터 재사용): 다른 루트 모델, 역방향 일대일, NULL FK, 두 갈래, composite pk `BookEdition`에서 세 단계, `Comment.content_type`, `FilteredRelation`, annotate / distinct / union 조합, `select_related(None)`, 알 수 없는 이름·다대다·역방향 FK 이름의 `FieldError`, Django 6.1의 인자 없는 `select_related()` deprecation에 대한 차등 테스트; 새 하네스 모델 `Category`(자기 참조 FK, 첫째 또는 둘째 단계에서 NULL)와 `Place` -> `Restaurant`(다중 테이블 상속: 자식, 부모에서 자식, 자식에서 부모의 FK); 다중 테이블 자식의 `aobjects`, union / `values()` 뒤 select_related의 `NotSupportedError` / `TypeError`; Hypothesis `rooted_select_related_specs()` (#12) - `tests/integration/test_select_related_differential.py`, `test_select_related_before_io.py`
+- [x] `aq()` / `aobjects`를 거쳐 발생한 Django deprecation 경고의 위치 결정: 경고는 Asyncopation 프레임을 가리키며(인자 없는 `select_related()`와 `%` 별칭은 프록시, JSONField `exact=None`은 컴파일 단계, `fetch_mode`를 받지 않는 `from_db()` 오버라이드는 `from_db()` 바인딩), 이를 수용하고 문서화했다(ADR-0006 Decision 2 개정, README); 경로별로 파일을 고정한다; Django 위치 계산 헬퍼 패치는 #84로 미룬다; `fetch_mode`를 받지 않는 `from_db()` 오버라이드의 인스턴스가 이제 예외를 내는 fetch mode를 유지한다 (#81) - `tests/unit/query/test_warning_location.py`, `tests/integration/test_warning_location.py`, `tests/integration/test_legacy_from_db_fetch_mode.py`
 
 ### Phase 3 체크리스트 (async fetch modes)
 

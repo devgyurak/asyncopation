@@ -73,7 +73,10 @@ current executor, trimmed to `col_count` for `extra(select=...)`; EMPTY does no 
 `values()` rows are read before `as_sql()` (`CompiledQuery.values_names`).
 Materialization runs outside `compile_scope`: converters, `from_db_value` and `Model.from_db` must
 not see the compile-only wrapper (ADR-0008 Decision 2), which the integration tests check by
-counting sync connection attempts.
+counting sync connection attempts. A `from_db()` override that does not accept `fetch_mode`
+(deprecated in Django 6.1) is bound without the mode by Django; `_django.query` wraps that binding
+(root and `select_related` populators) so its instances still get the QuerySet's fetch mode
+(ADR-0006 Decision 4, #81).
 
 Beyond `alist` (#6, PR #67): `engine.runner` is the sans-I/O runner (`Compile`, `Execute` and
 `Convert` requests, `run_core(core, alias)`: it opens the alias, resolves the executor and the

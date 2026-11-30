@@ -24,7 +24,8 @@
   whose key changed during the awaits and leaves it uncached), Consequences (the deliberate
   divergence of the re-checks covers it) and a new Validation item (an instance re-keyed during the
   await stays uncached); approved by: to be confirmed in the PR review; architect verdict: APPROVE
-  WITH CHANGES (architect review 2026-11-30, 1 required change applied)
+  (architect review 2026-11-30: APPROVE WITH CHANGES, 1 required change applied; re-review
+  2026-11-30 after the rationale correction: APPROVE)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -352,10 +353,13 @@ Banned (non-negotiable 1; ADR-0007 option B).
      too and left uncached: the key the level's QuerySet was built from (`instance_attr(obj)` of
      `get_prefetch_querysets`, recorded then) is compared with the key at assignment, and when they
      differ (a sibling task's `book.author_id = x`, which caches nothing) the instance is not
-     assigned, because the rows were fetched for the old key and assigning would cache a wrong
-     object or `None`. This is the single-level core's behaviour and does not narrow Decision 2's
-     Result for the instance `afetch` is called on: how `afetch` meets it when the core skipped that
-     instance is decided with `afetch` in a later #15 PR, which amends Decision 2 if it diverges.*
+     assigned: the rows were fetched for the old keys, so the new key's object is among them only
+     when a peer had that key, and the assignment, which reads the key at assignment as Django's
+     loop does, would otherwise cache `None` for a related row that may exist; the core leaves the
+     instance uncached in both cases, so a later load fetches the current key. This is the
+     single-level core's behaviour and does not narrow Decision 2's Result for the instance
+     `afetch` is called on: how `afetch` meets it when the core skipped that instance is decided
+     with `afetch` in a later #15 PR, which amends Decision 2 if it diverges.*
    - **Cancellation.** A cancelled `afetch` leaves every relation cache and field value of the
      parents unchanged; the `_prefetched_objects_cache = {}` that Django's prepare loop sets on the
      missing peers before the first statement may remain (it is empty, as after a sync prefetch that
@@ -422,8 +426,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   values set during the awaits; a missing ContentType row raises instead of being created; the extra
   ContentType statement of the multi-database GFK case.
   *Amended 2026-11-30 (#15, PR #86): the assignment re-checks also leave an instance uncached
-  whose key changed during the awaits (Decision 8), where Django, which cannot observe the change,
-  would assign the object fetched for the old key.*
+  whose key changed during the awaits (Decision 8), where Django's loop, which reads the key at
+  assignment, would cache `None` for a new key the batch did not fetch (or the new key's object
+  when a peer had it).*
 - A loaded GFK still queries ContentType synchronously when its cache was cleared (Django
   behaviour; in an async context it raises `SynchronousOnlyOperation`).
 

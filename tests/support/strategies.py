@@ -37,7 +37,17 @@ from django.db.models.query import (
 from hypothesis import find
 from hypothesis import strategies as st
 
-from harness.catalog.models import Book, FieldZoo
+from harness.catalog.models import (
+    Author,
+    AuthorProfile,
+    Book,
+    BookEdition,
+    Category,
+    Comment,
+    FieldZoo,
+    Place,
+    Restaurant,
+)
 from tests.support.differential import error_name
 
 _FILTERS: dict[str, st.SearchStrategy[Any]] = {
@@ -159,6 +169,13 @@ def _lookups(
 def _window(draw: st.DrawFn) -> tuple[int, int]:
     start = draw(st.integers(0, 30))
     return start, start + draw(st.integers(0, 30))
+
+
+@st.composite
+def _window_below(draw: st.DrawFn, count: int) -> tuple[int, int]:
+    """A window that starts on a row of a table of `count` rows (so it is rarely empty)."""
+    start = draw(st.integers(0, count - 1))
+    return start, start + draw(st.integers(0, count))
 
 
 def _orderings(annotations: tuple[str, ...]) -> st.SearchStrategy[tuple[str, ...]]:
@@ -308,6 +325,82 @@ def zoo_projection_specs(draw: st.DrawFn) -> ZooProjectionSpec:
 def build_zoo_queryset(spec: ZooProjectionSpec) -> QuerySet[Any]:
     qs = FieldZoo.objects.filter(**dict(spec.filters)).order_by(*spec.order_by, "pk")
     return project(qs, spec.projection)
+
+
+# select_related from other root models (#12): forward FKs, nullable FKs, reverse one-to-ones
+# (`Author.profile`, the multi-table child `Place.restaurant`), the self-referential
+# `Category.parent` chain, the parent link and the inherited FK of `Restaurant`, the
+# composite-pk `BookEdition` and the generic `Comment.content_type`. Orderings use the root's own
+# columns; `pk` always breaks ties.
+type RootName = Literal[
+    "Author", "AuthorProfile", "BookEdition", "Category", "Comment", "Place", "Restaurant"
+]
+ROOTS: dict[RootName, tuple[type[Any], tuple[str, ...], tuple[str, ...]]] = {
+    # model, select_related paths, orderings
+    "Author": (Author, ("publisher", "profile"), ("name", "-birth_date")),
+    "AuthorProfile": (
+        AuthorProfile,
+        ("author", "author__publisher"),
+        ("bio", "-author__name"),
+    ),
+    "BookEdition": (
+        BookEdition,
+        ("book", "book__author", "book__author__publisher", "book__author__profile"),
+        ("-released", "isbn"),
+    ),
+    "Category": (Category, ("parent", "parent__parent"), ("name", "-parent__name")),
+    "Comment": (Comment, ("content_type",), ("-object_id", "body")),
+    "Place": (Place, ("owner", "restaurant", "owner__publisher"), ("name", "-owner__name")),
+    "Restaurant": (
+        Restaurant,
+        ("owner", "place_ptr", "owner__profile"),
+        ("-seats", "serves_pizza"),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class RootedSelectSpec:
+    root: RootName
+    select_related: tuple[str, ...]
+    order_by: tuple[str, ...]
+    window: tuple[int, int] | None
+
+
+@st.composite
+def rooted_select_related_specs(draw: st.DrawFn) -> RootedSelectSpec:
+    """select_related over a root model other than Book, with an ordering and maybe a window that
+    starts on one of the root's seeded rows."""
+    root = draw(st.sampled_from(sorted(ROOTS)))
+    _model, paths, orderings = ROOTS[root]
+    return RootedSelectSpec(
+        root=root,
+        select_related=tuple(draw(st.lists(st.sampled_from(paths), max_size=2, unique=True))),
+        order_by=tuple(draw(st.lists(st.sampled_from(orderings), max_size=2, unique=True))),
+        window=draw(st.none() | _window_below(root_row_count(root))),
+    )
+
+
+def window_start(spec: RootedSelectSpec) -> int:
+    """The first row of the spec's window (a spec without one is a programming error here)."""
+    if spec.window is None:
+        raise ValueError("the spec has no window")
+    return spec.window[0]
+
+
+def root_row_count(root: RootName) -> int:
+    """How many rows the seed gives the root model."""
+    from harness.seed import EXPECTED_COUNTS
+
+    return EXPECTED_COUNTS[root]
+
+
+def build_rooted_queryset(spec: RootedSelectSpec) -> QuerySet[Any]:
+    model = ROOTS[spec.root][0]
+    qs = model._default_manager.order_by(*spec.order_by, "pk")
+    if spec.select_related:
+        qs = qs.select_related(*spec.select_related)
+    return qs if spec.window is None else qs[spec.window[0] : spec.window[1]]
 
 
 @st.composite

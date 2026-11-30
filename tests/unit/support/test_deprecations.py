@@ -4,7 +4,7 @@ import pytest
 from django.utils.deprecation import RemovedInDjango2028Warning  # ty: ignore[missing-module-member] - missing from django-types
 
 from harness.catalog.models import Book
-from tests.support.deprecations import FLAT_WITHOUT_FIELD, build_recording, recording
+from tests.support.deprecations import FLAT_WITHOUT_FIELD, NO_ARGUMENTS, build_recording, recording
 
 
 def warn_then_fail():
@@ -17,6 +17,13 @@ def test_build_recording_records_the_deprecation_of_a_build():
     _qs, caught = build_recording(lambda: Book.objects.values_list(flat=True))
     # then
     assert caught == (FLAT_WITHOUT_FIELD,)
+
+
+def test_build_recording_records_the_select_related_deprecation():
+    # when
+    _qs, caught = build_recording(Book.objects.select_related)
+    # then
+    assert caught == (NO_ARGUMENTS,)
 
 
 def test_build_recording_returns_what_the_build_returns():

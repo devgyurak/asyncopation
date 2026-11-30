@@ -6,6 +6,7 @@ from tests.support.engine.catalog import known_author
 from tests.support.engine.stages import (
     access_error,
     attribute_values,
+    cached_flags,
     cached_related,
     django_materialized,
     materialized,
@@ -28,6 +29,10 @@ CASES = [
     "author_books",
     "author_books_select_related",
     "author_books_only_title",
+    "category_select_related_grandparent",
+    "place_select_related_restaurant",
+    "restaurant_all",
+    "restaurant_select_related_owner",
 ]
 
 
@@ -70,6 +75,37 @@ def test_materialize_caches_a_null_select_related_as_none(alias):
     # then
     assert none_flags(attribute_values(result, "publisher")) == [False, True]
     assert "publisher" in result[1]._state.fields_cache
+
+
+def test_materialize_caches_a_null_parent_and_a_null_grandparent_as_none(alias):
+    # when
+    result = materialized("category_select_related_grandparent", alias)
+    parents = cached_related(result, "parent")
+    # then: the root has no parent, the child of the root no grandparent (loaded as None)
+    assert none_flags(parents) == [False, False, True]
+    assert none_flags(cached_related(parents[:2], "parent")) == [False, True]
+    assert cached_flags(result, "parent") == [True, True, True]
+    assert cached_flags(parents[:2], "parent") == [True, True]
+
+
+def test_materialize_populates_a_multi_table_child_from_its_parent(alias):
+    # when
+    result = materialized("place_select_related_restaurant", alias)
+    # then
+    assert none_flags(cached_related(result, "restaurant")) == [False, True]
+    assert cached_flags(result, "restaurant") == [True, True]
+    assert result[0].restaurant.serves_pizza is True
+    assert result[0].restaurant.name == "place-1"
+
+
+def test_materialize_populates_the_parent_foreign_key_of_a_multi_table_child(alias):
+    # when
+    result = materialized("restaurant_select_related_owner", alias)
+    owners = cached_related(result, "owner")
+    # then
+    assert none_flags(owners) == [False, True]
+    assert cached_flags(result, "owner") == [True, True]
+    assert owners[0].name == "ann"
 
 
 def test_materialize_applies_field_converters(alias):

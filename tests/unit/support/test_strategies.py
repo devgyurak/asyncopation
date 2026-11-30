@@ -1,13 +1,21 @@
 import pytest
-from hypothesis import given
+from hypothesis import find, given
 
+from tests.support.select_related_cases import (
+    every_root_path,
+    root_path_columns,
+    select_related_paths,
+)
 from tests.support.strategies import (
+    ROOTS,
     ExpressionProjectionSpec,
     QuerySetSpec,
+    RootedSelectSpec,
     ZooProjectionSpec,
     bare_spec,
     build_expression_projection,
     build_queryset,
+    build_rooted_queryset,
     build_zoo_queryset,
     combined_read_queryset_specs,
     expected_deferred_loading,
@@ -21,7 +29,10 @@ from tests.support.strategies import (
     projection_iterable_class,
     queryset_specs,
     read_queryset_specs,
+    root_row_count,
+    rooted_select_related_specs,
     tie_break_is_present,
+    window_start,
     zoo_projection_specs,
 )
 
@@ -318,3 +329,52 @@ def test_zoo_projection_specs_flatten_exactly_one_field(spec: ZooProjectionSpec)
     size = len(spec.projection[1])
     # then
     assert size == 1
+
+
+@given(spec=rooted_select_related_specs())
+def test_build_rooted_queryset_always_orders_by_pk_last(spec: RootedSelectSpec):
+    # when
+    qs = build_rooted_queryset(spec)
+    # then
+    assert qs.query.order_by[-1] == "pk"
+
+
+@given(spec=rooted_select_related_specs())
+def test_build_rooted_queryset_selects_the_spec_relations(spec: RootedSelectSpec):
+    # when
+    qs = build_rooted_queryset(spec)
+    # then
+    assert set(spec.select_related) <= select_related_paths(qs)
+
+
+@given(spec=rooted_select_related_specs())
+def test_build_rooted_queryset_reads_the_spec_root(spec: RootedSelectSpec):
+    # when
+    qs = build_rooted_queryset(spec)
+    # then
+    assert qs.model is ROOTS[spec.root][0]
+
+
+@given(spec=rooted_select_related_specs().filter(lambda spec: spec.window is not None))
+def test_rooted_select_related_specs_start_a_window_on_a_seeded_row(spec: RootedSelectSpec):
+    # when
+    start = window_start(spec)
+    # then
+    assert start < root_row_count(spec.root)
+
+
+@pytest.mark.parametrize("root", sorted(ROOTS))
+def test_rooted_select_related_specs_draw_every_root(root):
+    # when
+    spec = find(rooted_select_related_specs(), lambda spec: spec.root == root)
+    # then
+    assert spec.root == root
+
+
+@pytest.mark.parametrize(("root", "path"), every_root_path())
+def test_every_rooted_select_related_path_compiles(root, path):
+    # when
+    columns = root_path_columns(root, path)
+    # then: never fewer than the root's own (`Restaurant` -> `place_ptr` adds none: a multi-table
+    # child already selects its parent's columns)
+    assert columns >= root_path_columns(root, None)

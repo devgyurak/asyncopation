@@ -10,8 +10,8 @@ and ROWCOUNT, as ``execute_multi`` / ``execute_single`` / ``execute_rowcount`` a
 recorded in the same trace, after the wrapping request), and ``SendSignal`` by ``[]``. An
 ``Exception`` raised while serving is thrown into the core. Scripted answers left over when the core
 returned are a broken script: ``drive_scripted`` raises ``UnusedAnswers`` (when the core raised,
-they are only recorded in ``WriteTrace.unused``). ``test_write_cores_against_run_core.py`` checks
-the driver against ``run_core`` over the recording driver.
+they are only recorded in ``WriteTrace.unused``). ``tests/unit/engine/test_drive_scripted.py``
+checks the driver against ``run_core`` over the recording driver.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from asyncopation.engine.runner import (
     MarkForRollbackOnError,
     SendSignal,
 )
-from asyncopation.engine.write import update_queryset_core
+from asyncopation.engine.write import update_core, update_queryset_core
 from harness.catalog.models import Book, BookEdition, Category, Restaurant
 from tests.support.compile_wrappers import make_wrapper
 from tests.support.engine import routers
@@ -347,3 +347,12 @@ def update_alias_error_of_a_sliced_queryset() -> BaseException:
         except BaseException as error:
             return error
     raise AssertionError("update_alias accepted a sliced QuerySet")
+
+
+def mysql_join_update_trace(alias: str) -> WriteTrace:
+    """``update_core`` of a joined update on the MySQL wrapper: the pk pre-select answers 10 and
+    11, the UPDATE 2 rows."""
+    query = update_query(books_by_author_name(alias), {"pages": 5})
+    return drive_scripted(
+        update_core(query, alias), alias, [pk_rows([10, 11]), 2], wrapper=mysql_wrapper(alias)
+    )

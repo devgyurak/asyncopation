@@ -26,6 +26,7 @@ from tests.support.engine.writes import (
     evaluated_books,
     leaf_categories,
     mariadb_wrapper,
+    mysql_join_update_trace,
     mysql_wrapper,
     no_books,
     no_restaurants,
@@ -234,19 +235,27 @@ def test_update_core_of_a_join_on_mysql_selects_the_pks_first(alias):
     assert trace.sqls[0].startswith("SELECT ")
 
 
-def test_update_core_of_a_join_on_mysql_updates_the_selected_pks(alias):
-    # given
-    query = update_query(books_by_author_name(alias), {"pages": 5})
+def test_update_core_of_a_join_on_mysql_filters_the_update_by_the_selected_pks(alias):
     # when
-    trace = drive_scripted(
-        update_core(query, alias), alias, [pk_rows([10, 11]), 2], wrapper=mysql_wrapper(alias)
-    )
+    trace = mysql_join_update_trace(alias)
     # then
     assert (
         trace.sqls[1]
         == "UPDATE `catalog_book` SET `pages` = %s WHERE `catalog_book`.`id` IN (%s, %s)"
     )
+
+
+def test_update_core_of_a_join_on_mysql_passes_the_selected_pks_as_params(alias):
+    # when
+    trace = mysql_join_update_trace(alias)
+    # then
     assert trace.statements[1].params == (5, 10, 11)
+
+
+def test_update_core_of_a_join_on_mysql_returns_the_update_count(alias):
+    # when
+    trace = mysql_join_update_trace(alias)
+    # then
     assert trace.result == 2
 
 

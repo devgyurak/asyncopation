@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=6844f88f1be5 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=3eb63332e77e -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -304,7 +304,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 ### Phase 5 체크리스트 (쓰기와 트랜잭션)
 
-- [ ] `async_atomic` (중첩 savepoint, `durable`, 롤백 표시)과 await하는 `on_commit` (sync / async 콜백, pin이 연결을 반환한 뒤 실행), 취소 시 롤백하고 연결 반환 (#19, [ADR-0011](../adr/0011-async-atomic.md), Proposed)
+- [ ] `async_atomic` (중첩 savepoint, `durable`, 롤백 표시)과 await하는 `on_commit` (sync / async 콜백, pin이 연결을 반환한 뒤 실행), 취소 시 롤백하고 연결 반환 (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted)
 
 ---
 

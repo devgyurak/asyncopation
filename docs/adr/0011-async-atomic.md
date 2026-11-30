@@ -1,10 +1,10 @@
 # ADR-0011: `async_atomic` - nested savepoints, rollback marking and awaitable `on_commit`
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-30
 - Deciders: maintainer (@devgyurak) - directions D1-D8 agreed 2026-11-30 on #19; the ADR-0001
   Decision 10b amendment and the plain `async def` shape of `on_commit` chosen 2026-11-30 after
-  the architect design check; acceptance: to be confirmed in the PR review
+  the architect design check; accepted by: maintainer (@devgyurak), 2026-11-30 in the PR #78 review
 - Architect review: design check 2026-11-30: APPROVE WITH CHANGES (11 points, required changes
   applied); review of the draft 2026-11-30: APPROVE WITH CHANGES (15 changes applied); final
   review 2026-11-30: APPROVE WITH CHANGES (2 changes applied); Decision 7 D3 scope sentence

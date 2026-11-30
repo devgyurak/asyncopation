@@ -41,5 +41,7 @@ paths:
    ported split at its I/O seam (the `afetch()` / prefetch ports, ADR-0010 Decision 9), or called as
    it is because it runs no I/O on the paths we accept, is also pinned by the digest of its AST in
    `tests/support/ported_drift.py` (`PORTED` / `REUSED`; the module with its `# Ported from` header
-   goes into `PORT_FILES`).
-7. The `django-main` CI canary runs `tests/unit/django_drift tests/unit/compile -m "not django_pin"` (with mysqlclient installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1`, so the MySQL wrapper drift tests cannot skip) and `tests/integration` against Django main. When it breaks, update ports, bump `verified_against` and update the digests in `tests/support/ported_drift.py`. (The `django_pin` tests assert the pinned minor and are skipped there; `uv run --no-sync` is required, a re-sync would restore the locked Django.)
+   goes into `PORT_FILES`). A pin is the set of reviewed digests: the `verified_against` version's
+   first, then upstream ones whose diff was read and found harmless, each with a comment (review
+   date, upstream commit, what changed, why the port or the no-I/O claim still holds).
+7. The `django-main` CI canary runs `tests/unit/django_drift tests/unit/compile -m "not django_pin"` (with mysqlclient installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1`, so the MySQL wrapper drift tests cannot skip) and `tests/integration` against Django main. When it breaks, update ports and bump `verified_against`; for a digest pin in `tests/support/ported_drift.py`, review the upstream diff, then add the digest with its comment (or update the port), and when `verified_against` moves, put the new version's digest first and remove the older versions' digests. (The `django_pin` tests assert the pinned minor and are skipped there; `uv run --no-sync` is required, a re-sync would restore the locked Django.)

@@ -34,11 +34,17 @@ description: Procedure for porting or reusing Django internals (ModelIterable, p
    split at its I/O seam cannot be AST-compared with ours: pin Django's function by digest in
    `tests/support/ported_drift.py` (`PORTED`; a Django function you call as it is because it runs no
    I/O on your paths goes into `REUSED`), and list the module with the header in `PORT_FILES`
-   (`tests/unit/django_drift/test_ported_functions_drift.py` checks both). Compute a digest with
-   `function_digest("<path below django/>", "<qualname>")`.
+   (`tests/unit/django_drift/test_ported_functions_drift.py` checks both). Each pin is the set of
+   reviewed digests, the `verified_against` version's first; compute one with
+   `function_digest("<path below django/>", "<qualname>")` (the same on Python 3.12 and 3.13+).
+   When the `django-main` canary reports an unreviewed digest: read the upstream diff of that
+   function; if the port and the no-I/O claim still hold, add the new digest to its set with a
+   comment (review date, upstream commit, what changed, why it is harmless), computed from that
+   Django source in a scratch directory (never change the locked environment); otherwise update the
+   port. Do not mark the pins `django_pin`: the canary must run them (ADR-0010 Decision 9).
 6. **Verify**: `uv run python -m tools.guards` (no A201/A202/A203), `uv run lint-imports`.
 
 When Django is upgraded: for each ledger entry, diff upstream between the old and new
 `verified_against` versions (`git diff 6.1.3..6.1.4 -- django/db/models/query.py` in a Django
-checkout), apply relevant changes to ports, bump `verified_against` and update the digests in
-`tests/support/ported_drift.py`.
+checkout), apply relevant changes to ports, bump `verified_against`, make the new version's digest
+the first of each set in `tests/support/ported_drift.py` and remove the digests of older versions.

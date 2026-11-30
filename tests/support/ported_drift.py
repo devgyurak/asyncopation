@@ -2,15 +2,26 @@
 
 A ported function is split at its I/O seam, so its AST cannot be compared with ours (the MySQL
 wrapper's ports can, ``mysql_source_drift``). Instead each Django function's AST (no line numbers,
-no comments; docstrings included) is pinned by digest: when a patch release or Django main changes
-one, the drift test fails and names it, so the port is re-read against the upstream diff and the
-digest updated with ``verified_against``. ``PORTED`` holds the functions we ported, ``REUSED`` the
-ones we call as they are because they run no I/O on the paths we accept (a change could add some).
-Django's source is parsed, never executed, so the pins run in the ``django-main`` canary too. The
-dump is the same on every supported Python (3.13 stopped dumping empty fields by default).
+no comments; docstrings included) is pinned by digest. ``PORTED`` holds the functions we ported,
+``REUSED`` the ones we call as they are because they run no I/O on the paths we accept (a change
+could add some). Django's source is parsed, never executed, so the pins run in the ``django-main``
+canary too. The dump is the same on every supported Python (3.13 stopped dumping empty fields by
+default).
 
-To port or rely on another function: add its digest here (``function_digest``), list the module
-that carries its ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger.
+Each pin is the set of digests that have been reviewed: the first is the version the ledger's
+``verified_against`` names (6.1.3), the next ones are upstream (Django main) versions someone read
+the diff of and found harmless for the port or the no-I/O claim. The drift test passes when the
+installed function's digest is in its set and otherwise fails naming the function, so a red canary
+means only an upstream change nobody has reviewed yet.
+
+- Upstream changes a pinned function: read the upstream diff; if the port and the no-I/O claim
+  still hold, add the new digest (``function_digest`` over that Django source, the same on Python
+  3.12 and 3.13+) with a comment: review date, upstream commit, what changed, why it is harmless.
+  If they do not hold, update the port instead (and report it).
+- The ledger's ``verified_against`` moves to a new Django version: make that version's digest the
+  first of each set and remove the digests of older versions.
+- Port or rely on another function: add its pin here, list the module that carries its
+  ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger.
 """
 
 from __future__ import annotations
@@ -29,19 +40,34 @@ _DESCRIPTORS = "db/models/fields/related_descriptors.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
-# (path below the django package, qualified name) -> digest of its AST on Django 6.1.3.
-PORTED: dict[tuple[str, str], str] = {
-    ("db/models/query.py", "prefetch_related_objects"): "56fa6d54d7b718b8",
-    ("db/models/query.py", "prefetch_one_level"): "4636afedc5bd1d80",
+type Pins = dict[tuple[str, str], tuple[str, ...]]
+
+# (path below the django package, qualified name) -> the reviewed digests of its AST, Django 6.1.3
+# (the ledger's `verified_against`) first.
+PORTED: Pins = {
+    ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
+    ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
 }
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
-REUSED: dict[tuple[str, str], str] = {
-    ("db/models/query.py", "get_prefetcher"): "7ecec15d124d64cc",
-    ("db/models/query.py", "normalize_prefetch_lookups"): "5af2f9557f18d99e",
-    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_prefetch_querysets"): "fedfffcb541eb995",
-    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_queryset"): "5d79a247e186d98b",
-    (_DESCRIPTORS, "ForwardManyToOneDescriptor.is_cached"): "03d9517ebb1fc2fb",
+REUSED: Pins = {
+    ("db/models/query.py", "get_prefetcher"): (
+        "7ecec15d124d64cc",
+        # Django main, reviewed 2026-11-30 (main at 7028aa69a231): 816ea69cb8d2 "Refs #30949 --
+        # Replaced django.utils.functional.cached_property with functools.cached_property".
+        # `is_to_attr_fetched` now tests `isinstance(getattr(model, to_attr, None),
+        # (functools.cached_property, functional.cached_property))` instead of Django's own class
+        # alone; nothing else in the function changed (512b92a493f8 only adds a comment). Harmless:
+        # it still reads a class attribute only (no I/O), and for the plain forward FK the class
+        # attribute is the descriptor, which has `get_prefetch_querysets` with `through_attr ==
+        # to_attr`, so `is_fetched` is still `descriptor.is_cached`; `prepare_level` answers a
+        # concrete field before `get_prefetcher` is called.
+        "cdd939f90f9a3b0a",
+    ),
+    ("db/models/query.py", "normalize_prefetch_lookups"): ("5af2f9557f18d99e",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_prefetch_querysets"): ("fedfffcb541eb995",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_queryset"): ("5d79a247e186d98b",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.is_cached"): ("03d9517ebb1fc2fb",),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
@@ -69,9 +95,20 @@ def function_digest(path: str, qualname: str) -> str:
     return hashlib.sha256(dump.encode()).hexdigest()[:16]
 
 
-def digests_of(pins: dict[tuple[str, str], str]) -> dict[tuple[str, str], str]:
-    """The current digests of the functions ``pins`` names."""
-    return {key: function_digest(*key) for key in pins}
+def unreviewed(pins: Pins) -> dict[tuple[str, str], str]:
+    """The functions of ``pins`` whose installed AST has a digest outside their reviewed set, with
+    that digest (empty when every one is reviewed)."""
+    current = {key: function_digest(*key) for key in pins}
+    return {key: digest for key, digest in current.items() if digest not in pins[key]}
+
+
+def without_the_installed_digest(pins: Pins) -> Pins:
+    """``pins`` with the installed digest of each function removed from its reviewed set: what the
+    table looks like when an upstream change has not been reviewed yet."""
+    return {
+        key: tuple(digest for digest in reviewed if digest != function_digest(*key))
+        for key, reviewed in pins.items()
+    }
 
 
 def header_names() -> set[tuple[str, str]]:

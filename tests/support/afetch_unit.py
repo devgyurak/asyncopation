@@ -607,3 +607,30 @@ def drafts(count: int) -> list[Draft]:
             for pk in range(1, count + 1)
         ]
     )
+
+
+class LockedPlace(models.Model):
+    """An MTI parent whose base manager selects for update."""
+
+    name = models.CharField(max_length=50)
+
+    objects = LockingManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class LockedShop(LockedPlace):
+    Meta = _meta()
+
+
+def locked_shops(count: int) -> list[LockedShop]:
+    """Peered MTI children of ``LockedPlace``, 1, 2, ... (their parents' columns loaded)."""
+    return peered(
+        [
+            saved(LockedShop(pk=pk, id=pk, lockedplace_ptr_id=pk, name=f"shop-{pk}"))
+            for pk in range(1, count + 1)
+        ]
+    )

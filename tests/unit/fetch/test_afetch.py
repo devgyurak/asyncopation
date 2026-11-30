@@ -32,6 +32,7 @@ from tests.support.afetch_unit import (
     essays,
     expected_error,
     loaded,
+    locked_shops,
     modes_and_peers,
     outside_its_own_peers,
     override_case,
@@ -648,3 +649,24 @@ async def test_a_foreign_key_marked_parent_link_is_queried_not_built(compile_env
     # then
     assert outcome.value_pk == 7
     assert len(outcome.statements) == 1
+
+
+async def test_an_mti_parent_built_from_columns_through_a_locking_manager_is_not_refused(
+    compile_env,
+):
+    # given: no query loads it, as in Django
+    shops = locked_shops(2)
+    # when
+    outcome = await run(compile_env, shops[0], "lockedplace_ptr", mode=AFETCH_ONE)
+    # then
+    assert (outcome.value_pk, outcome.statements) == (1, [])
+
+
+async def test_an_mti_parent_queried_through_a_locking_manager_is_refused(compile_env):
+    # given: live peers, so AFETCH_PEERS takes the many-path, which would query
+    shops = locked_shops(2)
+    # when
+    outcome = await run(compile_env, shops[0], "lockedplace_ptr")
+    # then
+    assert outcome.error_type == "NotImplementedError"
+    assert outcome.statements == []

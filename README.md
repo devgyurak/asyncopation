@@ -222,8 +222,9 @@ AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
   another task changes the instance's key meanwhile, `afetch()` runs again for the new key (a
   relation that task cached is returned without a query); a
   cancelled `afetch()` leaves every relation cache as it was.
-- Not supported: a related model whose base manager selects for update (`NotImplementedError`;
-  Django needs a transaction there), and a subclass of Django's relation descriptors that overrides
+- Not supported: a related model whose base manager selects for update, wherever a query would load
+  it (`NotImplementedError`; Django needs a transaction there; an MTI parent that `AFETCH_ONE` builds
+  from the child's columns runs no query and is not refused), and a subclass of Django's relation descriptors that overrides
   `get_object`, `fetch_one`, `fetch_many` or `get_prefetch_querysets` (`NotImplementedError`). Any
   other subclass is dispatched like its base class; its own `__get__` is not called.
 

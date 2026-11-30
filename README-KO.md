@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=903a02f8bc67 -->
+<!-- i18n: source=README.md source-sha256=13d8ac489736 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -202,8 +202,9 @@ AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(
   다른 태스크가 인스턴스의 키를 바꾸면 `afetch()`는 새 키로 다시 실행된다(그 태스크가 캐시한 관계는
   쿼리 없이 반환된다). 취소된 `afetch()`는 모든
   관계 캐시를 그대로 둔다.
-- 지원하지 않는 것: 기본 매니저가 select for update를 하는 관계 모델(`NotImplementedError`. Django는
-  그 경우 트랜잭션이 필요하다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
+- 지원하지 않는 것: 기본 매니저가 select for update를 하는 관계 모델을 쿼리로 로드하는 경우
+  (`NotImplementedError`. Django는 그 경우 트랜잭션이 필요하다. `AFETCH_ONE`이 자식의 컬럼으로 만드는 MTI
+  부모는 쿼리를 실행하지 않으므로 거부되지 않는다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
   `get_prefetch_querysets`를 재정의한 Django 관계 디스크립터의 서브클래스(`NotImplementedError`).
   그 밖의 서브클래스는 기반 클래스처럼 처리되며, 그 서브클래스의 `__get__`은 호출되지 않는다.
 

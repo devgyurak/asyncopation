@@ -29,14 +29,19 @@
 - Amended: 2026-11-30 (#15, PR TBD) - Context (the first-access `None` of `fetch_many` is Django
   6.1.3's), Decision 2 (subclasses overriding a ported method and select-for-update base managers
   are refused; the Result narrowed for them), Decision 6 (the single-level prefetch core refuses
-  both), Consequences (the divergences), Decision 8 (how `afetch` meets an instance the load skipped: `__get__` again with the
+  both), Consequences (the divergences), Decision 8 (how `afetch` meets an instance the load
+  skipped: `__get__` again with the
   call's mode, the question the PR #86 amendment left open), Decision 9 (a port adapted to hold on
-  two patch releases of the pinned minor; the reverse-FK / M2M / `GenericRelation` dispatch pinned by
+  two patch releases of the pinned minor; the reverse-FK / M2M / `GenericRelation` dispatch pinned
+  by
   subclass checks instead of imports) and new Validation items (the skipped instance, the gate, the
-  dispatch pins, the refusals, the statement comparison until #79, the `FETCH_ONE` comparison through a
+  dispatch pins, the refusals, the statement comparison until #79, the `FETCH_ONE` comparison
+  through a
   peers-tracking `FetchOne`) and the differential Validation item; approved by: to be confirmed in
   the PR review; architect verdict: APPROVE WITH CHANGES (design check 2026-11-30, 10 required
-  changes applied; amendment review 2026-12-01, 6 required changes applied; review-round-1 amendment review 2026-12-01, 4 required changes applied)
+  changes applied; amendment review 2026-12-01, 6 required changes applied; review-round-1 amendment
+  review 2026-12-01, 4 required changes applied; final-wording re-review 2026-12-01, 1 required
+  change applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -94,7 +99,8 @@ Further facts that shape the port:
   cached object is stale (content type or pk changed) and returns the stale object, `fetch_one`
   refreshes it; the deferred `fetch_one` builds a model instance (`from_db`, `post_init`) while
   `fetch_many` reads value rows.
-  *Amended 2026-11-30 (#15, PR TBD): the first-access `None` is Django 6.1.3's behaviour; the upcoming
+  *Amended 2026-11-30 (#15, PR TBD): the first-access `None` is Django 6.1.3's behaviour; the
+  upcoming
   Django 6.1.4 (Django ticket #37513; c67d872765e0 on main, backported to stable/6.1.x as
   0ad3aec64111) applies the null check after the fetch too, so the
   first access raises `RelatedObjectDoesNotExist`. Decision 2's Result follows the installed Django
@@ -261,7 +267,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
      imports its models, which raises when the app is absent).
      *Amended 2026-11-30 (#15, PR TBD): a subclass that overrides a method the port replaces
      (`get_object`, `fetch_one`, `fetch_many`, `get_prefetch_querysets` of the Django class it
-     derives from) raises `NotImplementedError` before any I/O, because the ported logic would bypass
+     derives from) raises `NotImplementedError` before any I/O, because the ported logic would
+     bypass
      the override silently (`_django.fetch.refuse_overrides`; the single-level prefetch core refuses
      it too); overriding `__get__` stays accepted and not honoured, `get_queryset` and `is_cached`
      are called as they are. A related model whose base manager selects for update raises
@@ -400,13 +407,16 @@ Banned (non-negotiable 1; ADR-0007 option B).
      with `afetch` in a later #15 PR, which amends Decision 2 if it diverges.*
      *Amended 2026-11-30 (#15, PR TBD): when the key of the instance `afetch` was called on changed
      during the await (the load then left it uncached, or another task cached a relation for the new
-     key, which the pre-checks then serve, null check included), `afetch` runs the ported `__get__` again
+     key, which the pre-checks then serve, null check included), `afetch` runs the ported `__get__`
+     again
      with the call's `mode` (pre-checks, then Decision 2's dispatch over the live peers still
      missing) and repeats this while the key keeps changing during its awaits; the result is what
      `obj.<name>` returns or raises at that point under the matching Django mode, so Decision 2's
      Result is unchanged. A repetition happens only after another task changed the key during an
-     await of the call (the key read right after the iteration's pre-checks differs from the key after its load),
-     so the loop never repeats without an await and a cancellation ends it; an instance that is still
+     await of the call (the key read right after the iteration's pre-checks differs from the key
+     after its load),
+     so the loop never repeats without an await and a cancellation ends it; an instance that is
+     still
      uncached with an unchanged key (only reachable when it is missing from its own peers list)
      gets the `KeyError` Django's `get_cached_value` raises after `fetch()`. The one-path
      (`fetch_one`) re-checks the same way: a relation cached meanwhile is kept, a changed key leaves
@@ -461,12 +471,14 @@ Banned (non-negotiable 1; ADR-0007 option B).
    parsed to three integers: Django main deprecates comparing `django.VERSION` with three or more
    components), each variant is unit-tested on the locked Django, the pin holds both reviewed
    digests, and a drift test ties the installed digest to the variant the gate selected. The older
-   variant and its digest go this way: `verified_against` moves to the newer patch only in the change
+   variant and its digest go this way: `verified_against` moves to the newer patch only in the
+   change
    that raises the `django` requirement floor to it (a maintainer decision); that change keeps only
    the newer digest in the pin set (django-porting rule 7) and removes the older variant, the gate
    and `GET_VARIANT_DIGESTS`. The first such port is
    `ForwardManyToOneDescriptor.__get__` (Django 6.1.4, Django ticket #37513, c67d872765e0 / backport
-   0ad3aec64111: the null check after the fetch), in `_django/fetch.py`. `ManyToManyDescriptor` and `ReverseGenericManyToOneDescriptor`
+   0ad3aec64111: the null check after the fetch), in `_django/fetch.py`. `ManyToManyDescriptor` and
+   `ReverseGenericManyToOneDescriptor`
    are not imported: the dispatch relies on their subclassing `ReverseManyToOneDescriptor`, which a
    drift test pins (`tests/unit/django_drift/test_fetch_dispatch_drift.py`), so they have no
    `[[internal]]` entry.*
@@ -500,7 +512,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
   *Amended 2026-11-30 (#15, PR TBD): custom relation descriptor subclasses that override a method
   the port replaces (`get_object`, `fetch_one`, `fetch_many`, `get_prefetch_querysets`) are refused
   with `NotImplementedError` instead of being bypassed, and so is a base manager that selects for
-  update wherever a query would load through it (Decision 2's mark); Django runs both.*
+  update wherever a query would load through it (Decision 2's mark); Django calls the overrides, and
+  runs such a query inside `atomic` (outside it, Django raises `TransactionManagementError`).*
 - A loaded GFK still queries ContentType synchronously when its cache was cleared (Django
   behaviour; in an async context it raises `SynchronousOnlyOperation`).
 
@@ -533,7 +546,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
   peer, same statements in the same order (`asyncopation.testing.assert_num_queries` vs Django's
   `CaptureQueriesContext`). The dangling-FK `fetch_many` case needs a harness model with
   `db_constraint=False` (a `catalog` migration, `EXPECTED_COUNTS` and the strategies updated per the
-  `docs-sync` rule). *Amended 2026-11-30 (#15, PR TBD): until `asyncopation.testing.assert_num_queries`
+  `docs-sync` rule). *Amended 2026-11-30 (#15, PR TBD): until
+  `asyncopation.testing.assert_num_queries`
   lands (#9, PR #79), statements are compared by SQL and parameters through `asyncopation.observe()`
   and Django's `execute_wrapper`; #79 adds the `assert_num_queries` / `CaptureQueriesContext`
   comparison. The `FETCH_ONE` side is `FETCH_ONE_TRACKING`, a `FetchOne` that also tracks peers (see
@@ -542,7 +556,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
   `tests/support/sync_runner.run_core_sync` (which learns `Evaluate` and `BatchSize`) and by the
   async runner both match Django (`tests/support/core_trio.py`), as ADR-0007's Validation requires
   for every prefetch-level core. *Amended 2026-11-30 (#15, PR TBD): the fetch cores' three-way
-  differential is `tests/support/fetch_trio.py` (`tests/integration/test_fetch_cores_differential.py`),
+  differential is `tests/support/fetch_trio.py`
+  (`tests/integration/test_fetch_cores_differential.py`),
   the prefetch core's `tests/support/prefetch_trio.py`.*
 - unit: an already loaded relation or field costs no statement; reverse FK / M2M / `GenericRelation`
   names raise `TypeError` mentioning `aq()`; an unknown name raises `AttributeError`; a bad `mode`
@@ -582,7 +597,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
   descriptor subclass that overrides a ported method and a base manager that selects for update
   raise `NotImplementedError` with no statement under `AFETCH_ONE` and `AFETCH_PEERS` (the one-path
   and the single-level prefetch core); a subclass that overrides only `__get__` is loaded with the
-  ported logic.
+  ported logic; an MTI parent that `AFETCH_ONE` builds from the child's columns is not refused (no
+  query), while `AFETCH_PEERS` over live peers, which queries it, is.
 - *Added 2026-11-30 (#15, PR TBD):* unit (`tests/unit/fetch/test_get_variants.py`): both variants
   of the ported `ForwardManyToOneDescriptor.__get__` on the locked Django and the version parsing
   of the gate; drift (`tests/unit/django_drift/test_fetch_dispatch_drift.py`): the installed
@@ -594,3 +610,4 @@ Banned (non-negotiable 1; ADR-0007 option B).
   peers (`tests/support/afetch_differential.py`), so the peers lists of the loaded objects compare
   too; `test_fetch_one_tracking_matches_fetch_one` shows its loads and statements equal to
   `FETCH_ONE`'s (peers lists aside).
+

@@ -10,7 +10,7 @@
   review 2026-11-30: APPROVE WITH CHANGES (2 changes applied); Decision 7 D3 scope sentence
   (PR #78 review) 2026-11-30: APPROVE WITH CHANGES (3 changes applied; final: APPROVE);
   ADR-0001 / ADR-0003 / ADR-0007 amendment verdicts on their own Amended lines
-- Amended: 2026-11-30 (#19, PR #NN) - Decision 5 (record fields; the cross-task fallback only for
+- Amended: 2026-11-30 (#19, PR #88) - Decision 5 (record fields; the cross-task fallback only for
   an instance entered once, a shared instance always refuses, done tasks' records dropped, the exit
   with no record), Decision 6 (exit out of nesting order), Decisions 7, 8 and 9 (that exit's error
   and mark; the refusal as the one exception to Decision 9), Consequences, the divergence table
@@ -201,7 +201,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    block, whether it is the outermost one and the frame that entered it), so one instance shared by
    concurrent tasks (Django's documented `oa = atomic("other")` reuse, a module-level instance under
    ASGI) and nested reuse in one task both work. `__aexit__` pops the current task's last record
-   *(amended 2026-11-30, PR #NN:* each record keeps the identity and code of the frame that ran
+   *(amended 2026-11-30, PR #88:* each record keeps the identity and code of the frame that ran
    the `async with` - never the frame - through CPython's `sys._getframe`, as ADR-0001 Decision 3.
    The exit takes the current task's record its own frame entered, looking down from the last one
    only past records that async generators entered: such a record above it means a generator
@@ -214,7 +214,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    `contextlib.AsyncExitStack`, or `__aexit__` called from another frame), the task's last record
    is taken - but never for an exiting async generator, which takes the path of an exit from a
    task without records even when its own task is gone).
-   *Amended 2026-11-30 (#19, PR #NN): the rest of this paragraph replaces the earlier fallback
+   *Amended 2026-11-30 (#19, PR #88): the rest of this paragraph replaces the earlier fallback
    ("exactly one record of this instance open on the running loop").* When the current task has no
    record (an async generator finalized in another task), the instance decides by how often it was
    entered in its lifetime (an entry is a successful `__aenter__`, counted when its record is
@@ -238,7 +238,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    generator holding a shared instance must be closed in its own task (a task that closes another
    task's generator holding the same shared instance gets the refusal; its own block stays open).
 
-   *Amended 2026-11-30 (#19, PR #NN) - an outermost block held by a suspended async generator:* a
+   *Amended 2026-11-30 (#19, PR #88) - an outermost block held by a suspended async generator:* a
    block whose body yields inside an async generator leaves its pin in the context of the task that
    iterates the generator, so after `async for ... break` that task's later statements, blocks and
    `on_commit` calls would run in the generator's transaction, which the generator's finalizer then
@@ -250,7 +250,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    block). Once the generator's own exit has ended the block, the task borrows again, as in Django
    after reference counting closed the generator.
 
-6. **Exit** (port of `__exit__`). `__aexit__` (*amended 2026-11-30, PR #NN:* not the drive
+6. **Exit** (port of `__exit__`). `__aexit__` (*amended 2026-11-30, PR #88:* not the drive
    loop; `__aenter__` likewise for the entry core) passes a snapshot of `executor.broken` into the
    exit core.
    - **Broken** (a cancelled statement or a lost connection, ADR-0001 6c): Django's
@@ -271,11 +271,11 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
      succeeded). A failed `_SavepointRollback` drops nothing.
    - The outermost block detaches the state, then exits the pin (the connection goes back to the
      pool, ADR-0001 Decision 5), then runs the hooks (Decision 10). *Amended 2026-11-30 (#19, PR
-     #NN):* it detaches the state only when the exit ended the transaction (committed, rolled back
+     #88):* it detaches the state only when the exit ended the transaction (committed, rolled back
      or broken); an exit whose request was refused (in another task) leaves the state attached and
      marked with that error: until the pin has exited, the owner's statements hit the gate (defence
      in depth).
-   - *Amended 2026-11-30 (#19, PR #NN):* blocks of one transaction exit in the reverse order of
+   - *Amended 2026-11-30 (#19, PR #88):* blocks of one transaction exit in the reverse order of
      entry: before anything else the exit core checks that its block is `atomic_blocks[-1]`. A
      block that is not (a generator holding an inner block left suspended by `async for ...
      break`) sends no other request. The outermost one sends `_Rollback` (not when broken; an
@@ -294,7 +294,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    back the transaction, or nothing when broken) and then raises Django's
    `TransactionManagementError("The atomic block ended without an exception, but an earlier error
    marked its transaction for rollback; its changes were not committed.")` from `rollback_exc` (or
-   from nothing when broken). This holds at **every** level (*amended 2026-11-30, PR #NN:* a block
+   from nothing when broken). This holds at **every** level (*amended 2026-11-30, PR #88:* a block
    exited out of nesting order raises the `RuntimeError` of Decision 6 instead): a nested block that silently loses its
    writes is the same bug as an outermost one, and an outer block can catch the error. At the
    outermost level the error is raised after the pin has exited. A realistic broken case is an
@@ -317,14 +317,14 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    `rollback_exc` only in `mark_for_rollback_on_error` and never clears it. The port sets it with
    every `needs_rollback = True`: to the exception of a nested block without a
    savepoint, to the `Error` of a failed ROLLBACK TO SAVEPOINT or RELEASE SAVEPOINT, to the
-   exception of Decision 9, or (*amended 2026-11-30, PR #NN*) to the `RuntimeError` of a nested
+   exception of Decision 9, or (*amended 2026-11-30, PR #88*) to the `RuntimeError` of a nested
    exit out of nesting order (Decision 6). A block that exits without an exception while
    marked keeps the earlier value. It is cleared when the transaction is healthy again (a savepoint
    rollback returned) or has ended. The reset at T:286 holds the value until the branch re-marks or
    clears it. Only `__cause__` differs from Django.
 
 9. **Errors on the exit path never replace the block's exception** (async-correctness rule 4).
-   (*Amended 2026-11-30, PR #NN:* the one exception is a shared instance refusing an exit from
+   (*Amended 2026-11-30, PR #88:* the one exception is a shared instance refusing an exit from
    another task, Decision 5.) When the block raised, an `Exception` raised by an exit request - including
    `ConcurrentQueryError` from an exit in another task (finalizer) or after `close()` gave up on the
    pin - is attached to the block's exception as a note and the block's exception propagates;
@@ -336,7 +336,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    enclosing block can COMMIT the writes of a block whose savepoint was neither rolled back nor
    released. (In the core this is an `except BaseException` that re-raises, which ADR-0007 allows. For a
    `BaseException` the drive loop ends the core with `close()`, so the core sees only
-   `GeneratorExit`; *amended 2026-11-30, PR #NN:* `__aexit__`, not the drive loop, then sets
+   `GeneratorExit`; *amended 2026-11-30, PR #88:* `__aexit__`, not the drive loop, then sets
    `rollback_exc` to the original exception.)
    Django closes a connection whose ROLLBACK failed; the port has no such request: an outermost
    exit that did not end its transaction relies on the driver's reset when the pin returns the
@@ -348,7 +348,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
     the alias: an unknown `using` raises the same `ImproperlyConfigured` as `async_atomic`,
     checked without opening the alias. Then it looks at `current_executor(using)`: a pinned
     executor is checked with `PinnedExecutor.check_owner()` (the closed, owner and - *amended
-    2026-11-30, PR #NN* - suspended-generator checks, not the busy check: as in Django, a hook may be registered while a stream is open; made public by the
+    2026-11-30, PR #88* - suspended-generator checks, not the busy check: as in Django, a hook may be registered while a stream is open; made public by the
     ADR-0001 amendment), so a call from a child task, or on a pin whose block has exited, raises
     `ConcurrentQueryError` (it is a use of the pinned executor, ADR-0001 Decisions 3 and 5); with
     a `transaction` slot it appends `(set(savepoint_ids), func, robust)`; otherwise (a borrowed
@@ -419,18 +419,18 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   call `on_commit` raise `ConcurrentQueryError`.
 - An async generator that holds a shared `AsyncAtomic` (one entered more than once) and is
   finalized in another task cannot be exited there; its pin is released once the owner task is
-  done (Decision 5, amended 2026-11-30, PR #NN).
+  done (Decision 5, amended 2026-11-30, PR #88).
 - A block opened inside an async generator serves only that generator's body: while the generator
   is suspended (in the `async for` body as well as after `break`), the iterating task's use of that
   alias raises `ConcurrentQueryError` until the generator runs or is closed (Decision 5, amended
-  2026-11-30, PR #NN). Sync Django runs such a loop body in the generator's transaction.
+  2026-11-30, PR #88). Sync Django runs such a loop body in the generator's transaction.
 - A task that has its own open block on a shared instance and closes (`aclose()`) another task's
   generator holding the same instance gets the shared-instance refusal (`RuntimeError`); its own
   block stays open (the exit is matched by its frame). Only an exit from a frame that entered no
   block of the instance (`AsyncExitStack`, a helper calling `__aexit__`) takes the task's last
   block. A generator holding a shared instance must be closed in its own task.
 - An async generator left suspended inside a block (`async for ... break`) makes the enclosing
-  block raise `RuntimeError` instead of committing (Decision 6, amended 2026-11-30, PR #NN).
+  block raise `RuntimeError` instead of committing (Decision 6, amended 2026-11-30, PR #88).
 
 ## Validation
 - unit (`tests/unit/transaction/`): request sequences of the enter and exit cores for every branch
@@ -474,7 +474,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   original exception preserved, the pin released, the next borrower in autocommit, pool
   statistics at baseline; one holding a nested block and finalized before the outer block exits
   leaves the outer block marked, so it cannot
-  COMMIT; *(amended 2026-11-30, PR #NN)* a shared instance refuses an exit from another task with
+  COMMIT; *(amended 2026-11-30, PR #88)* a shared instance refuses an exit from another task with
   `RuntimeError` and touches no record - also while it has a single open record and while another
   task runs a block on it - and the pool statistics return to baseline once the owner task is
   collected, also when `rollback_exc` holds the owner through `asyncio.timeout`; an instance with
@@ -483,7 +483,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   `rollback_exc` via `asyncio.timeout`) is exited by its generator's finalizer: a ROLLBACK attempt,
   the original exception kept, the pool back at baseline; a `ConcurrentQueryError` at COMMIT leaves no open transaction
   on the pooled connection; `close(timeout)` with an open block.
-- unit and integration *(amended 2026-11-30, PR #NN)*: blocks exited out of nesting order - an
+- unit and integration *(amended 2026-11-30, PR #88)*: blocks exited out of nesting order - an
   outer block around `async for ... break` over a generator that holds a nested block rolls back
   and raises `RuntimeError` (no COMMIT, no hook, the pin returned); a nested block exited before an
   inner one marks the transaction, nulls the sids above it and raises, and every enclosing block
@@ -498,7 +498,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   later block of its own task leaves its own record (the transaction is marked, no COMMIT); an
   exit whose `__aexit__` is called from a helper frame (`AsyncExitStack`, a helper coroutine)
   leaves the task's last record, also live.
-- unit and integration *(amended 2026-11-30, PR #NN)*: an outermost block held by a suspended
+- unit and integration *(amended 2026-11-30, PR #88)*: an outermost block held by a suspended
   async generator - in the `async for` body and after `break`, a statement, a new block and
   `on_commit` raise `ConcurrentQueryError` and send nothing, no row is committed; nested generators
   (the outer one's body while the inner one holding the block is suspended raises); after a shared

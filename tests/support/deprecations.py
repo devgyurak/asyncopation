@@ -13,6 +13,7 @@ reports (#81, accepted in ADR-0006 Decision 2).
 
 from __future__ import annotations
 
+import dataclasses
 import warnings
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
@@ -153,7 +154,7 @@ def _recorded_evaluator(evaluator: Evaluator, sink: list[tuple[str, str]]) -> Ev
         with recording(sink):
             return await evaluator.async_(qs)
 
-    return Evaluator(evaluator.name, sync, async_)
+    return dataclasses.replace(evaluator, sync=sync, async_=async_)
 
 
 async def differential_allowing_warnings(

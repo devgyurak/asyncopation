@@ -5,14 +5,15 @@ executor's own control calls, on a pinned executor (`tests.support.capture.parit
 import pytest
 
 from tests.support.capture.parity import (
-    FORMS,
+    SCRIPT_FORMS,
     asserted_with_django_count,
     parity,
+    refused_in_a_marked_transaction,
     sync_orm_captured,
 )
 
 ENDINGS = pytest.mark.parametrize("rolled_back", [False, True], ids=["commit", "rollback"])
-IN_EACH_FORM = pytest.mark.parametrize("form", FORMS)
+IN_EACH_FORM = pytest.mark.parametrize("form", SCRIPT_FORMS)
 
 
 @IN_EACH_FORM
@@ -50,3 +51,12 @@ async def test_the_sync_orm_run_in_a_thread_is_not_captured(async_env):
     # then
     assert captured.count > 0
     assert len(captured.capture) == 0
+
+
+async def test_a_read_refused_in_a_marked_transaction_is_counted_by_django_only(async_env):
+    # when: a read after a nested block without a savepoint raised, on both sides
+    result = await refused_in_a_marked_transaction()
+    # then: Django logs the refused read; async_atomic refuses it before any event (ADR-0011 D8)
+    assert result.sync_error == result.async_error == "TransactionManagementError"
+    assert result.sync_count == 3
+    assert result.async_shapes == ["BEGIN", "ROLLBACK"]

@@ -32,7 +32,7 @@ from tests.support.seeded import in_sync
 ALIAS = "default"
 
 type Form = Literal["async_atomic", "executor"]
-FORMS: tuple[Form, ...] = ("async_atomic", "executor")
+SCRIPT_FORMS: tuple[Form, ...] = ("async_atomic", "executor")
 
 
 class Undo(Exception):
@@ -142,16 +142,73 @@ async def parity(form: Form, *, rolled_back: bool) -> Parity:
     )
 
 
-async def asserted_with_django_count(form: Form, *, rolled_back: bool) -> BaseException | None:
+async def asserted_with_django_count(form: Form, *, rolled_back: bool) -> AssertionError | None:
     """`assert_num_queries(<Django's count>)` around the async script: what it raised, if
     anything."""
     expected = len(await django_capture(rolled_back=rolled_back))
     try:
         async with assert_num_queries(expected, using=ALIAS):
             await _async_script(form, rolled_back=rolled_back)
-    except BaseException as exc:
+    except AssertionError as exc:  # all `assert_num_queries` raises at a clean exit
         return exc
     return None
+
+
+class Marked(Exception):
+    """Raised in a nested block without a savepoint: the outer transaction needs a rollback."""
+
+
+@dataclass(frozen=True)
+class Refused:
+    """A read refused in a transaction marked for rollback, on each side."""
+
+    sync_count: int  # Django's log text of the refused statement is not the SQL: count only
+    async_shapes: list[str]
+    sync_error: str | None
+    async_error: str | None
+
+
+def _refused_sync() -> str | None:
+    with transaction.atomic(using=ALIAS):
+        with contextlib.suppress(Marked), transaction.atomic(using=ALIAS, savepoint=False):
+            raise Marked
+        try:
+            Book.objects.count()
+        except transaction.TransactionManagementError as exc:
+            return type(exc).__name__
+    return None
+
+
+async def _refused_async() -> str | None:
+    error: str | None = None
+    with contextlib.suppress(transaction.TransactionManagementError):  # D3: the exit raises too
+        async with async_atomic(using=ALIAS):
+            with contextlib.suppress(Marked):
+                async with async_atomic(using=ALIAS, savepoint=False):
+                    raise Marked
+            try:
+                await aq(Book.objects.all()).acount()
+            except transaction.TransactionManagementError as exc:
+                error = type(exc).__name__
+    return error
+
+
+async def refused_in_a_marked_transaction() -> Refused:
+    """Django logs a statement its rollback gate refuses (`debug_sql` writes the log entry in a
+    `finally`), so `assertNumQueries` counts it; `async_atomic` refuses it before the executors'
+    `_run` (ADR-0011 Decision 8), so no event is sent and `capture_queries` does not."""
+
+    def run() -> tuple[list[str], str | None]:
+        with fresh_capture(ALIAS) as captured:
+            error = _refused_sync()
+        return [query["sql"] for query in captured], error
+
+    sync_sqls, sync_error = await in_sync(run)
+    with capture_queries(ALIAS) as captured:
+        async_error = await _refused_async()
+    return Refused(
+        len(sync_sqls), [shape(query.sql) for query in captured], sync_error, async_error
+    )
 
 
 @dataclass(frozen=True)

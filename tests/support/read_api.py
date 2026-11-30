@@ -201,6 +201,12 @@ class Gathered:
     peak_on_the_server: int  # the most of the three statements seen running on the server at once
     in_use_after: int
 
+    @property
+    def errors(self) -> tuple[tuple[str, str] | None, ...]:
+        """The error of each read (each child counts its read, so a failure is a reading, not an
+        exception out of the gather)."""
+        return tuple(reading.error for reading in self.results)
+
 
 def _slow(build: Build, token: str | None = None) -> Build:
     where = sleep_sql(token or new_token())

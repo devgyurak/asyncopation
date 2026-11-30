@@ -13,7 +13,7 @@ from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
-from tests.support.capture.counts import fill_worker_query_log
+from tests.support.capture.counts import capture_after_a_later_one, fill_worker_query_log
 from tests.support.deferred_queries import (
     count_deferred_markers,
     deferred_field_names,
@@ -528,3 +528,11 @@ async def test_the_differential_counts_correctly_after_a_full_sync_query_log(
     # then
     assert result.sync_outcome.queries == ONE_QUERY
     assert result.async_outcome.queries == ONE_QUERY
+
+
+async def test_a_sync_capture_keeps_its_queries_after_a_later_one(readonly_db):
+    # when: Django's capture slices the live log, which the next fresh capture empties
+    kept = await capture_after_a_later_one()
+    # then
+    assert len(kept.before) == 1
+    assert kept.after == kept.before

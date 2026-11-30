@@ -28,6 +28,7 @@ from harness.seed import (
     N_RESTAURANTS,
     N_REVIEWS,
 )
+from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_row
 from tests.support.sync_runner import run_core_sync
@@ -313,6 +314,31 @@ class RequestTrio:
     django: Any
     sync_runner: Any
     async_runner: Any
+    queries: tuple[Counts, Counts, Counts]  # (#9) Django's, the sync runner's, the async runner's
+
+
+def _counted_sync(run: Callable[[], Any]) -> tuple[Any, Counts]:
+    with SyncCounter() as counter:
+        value = run()
+    return value, counter.counts
+
+
+async def _counted_async(run: Callable[[], Any]) -> tuple[Any, Counts]:
+    with AsyncCounter() as counter:
+        value = await run()
+    return value, counter.counts
+
+
+async def _request_trio(
+    django: Callable[[], Any], sync_runner: Callable[[], Any], async_runner: Callable[[], Any]
+) -> RequestTrio:
+    """Each side counted in the thread or task that runs it (`tests.support.capture.counts`)."""
+    django_value, django_queries = await in_sync(lambda: _counted_sync(django))
+    sync_value, sync_queries = await in_sync(lambda: _counted_sync(sync_runner))
+    async_value, async_queries = await _counted_async(async_runner)
+    return RequestTrio(
+        django_value, sync_value, async_value, (django_queries, sync_queries, async_queries)
+    )
 
 
 async def batch_size_trio(name: str, count: int) -> RequestTrio:
@@ -321,17 +347,17 @@ async def batch_size_trio(name: str, count: int) -> RequestTrio:
     def django() -> int:
         return connections[ALIAS].ops.bulk_batch_size(list(fields()), list(range(count)))
 
-    return RequestTrio(
-        await in_sync(django),
-        await in_sync(lambda: run_core_sync(_batch_size_core(fields(), count), ALIAS)),
-        await run_scopeless_core(_batch_size_core(fields(), count)),
+    return await _request_trio(
+        django,
+        lambda: run_core_sync(_batch_size_core(fields(), count), ALIAS),
+        lambda: run_scopeless_core(_batch_size_core(fields(), count)),
     )
 
 
 async def evaluate_trio(name: str) -> RequestTrio:
     build = EVALUATIONS[name]
-    return RequestTrio(
-        await in_sync(lambda: [snapshot_row(row) for row in build()]),
-        await in_sync(lambda: run_core_sync(_evaluate_core(build), ALIAS)),
-        await run_scopeless_core(_evaluate_core(build)),
+    return await _request_trio(
+        lambda: [snapshot_row(row) for row in build()],
+        lambda: run_core_sync(_evaluate_core(build), ALIAS),
+        lambda: run_scopeless_core(_evaluate_core(build)),
     )

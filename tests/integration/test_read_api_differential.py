@@ -391,11 +391,11 @@ async def test_aexists_matches_sync(async_env, build):
     assert pair.async_ == pair.sync
 
 
-# -- inside and outside a pinned connection ------------------------------------------------------
+# -- in async_atomic, in a pin alone, outside a pin ------------------------------------------------
 
 
 @pytest.mark.parametrize("op", ["acount", "aexists"])
-async def test_a_locking_read_in_a_pinned_transaction_matches_sync_in_a_transaction(async_env, op):
+async def test_a_locking_read_in_async_atomic_matches_sync_in_a_transaction(async_env, op):
     # when
     pair = await compare_in_transaction(locked_sliced, op)
     # then
@@ -706,6 +706,7 @@ async def test_gathered_reads_run_concurrently(async_env, book_pk):
     # when
     gathered = await gathered_reads(partial(Book.objects.filter, pk=book_pk))
     # then
+    assert gathered.errors == (None, None, None)
     assert gathered.peak_on_the_server == 3
 
 
@@ -729,6 +730,7 @@ async def test_gathered_reads_release_every_connection(async_env, book_pk):
     # when
     gathered = await gathered_reads(partial(Book.objects.filter, pk=book_pk))
     # then
+    assert gathered.errors == (None, None, None)
     assert gathered.in_use_after == 0
 
 

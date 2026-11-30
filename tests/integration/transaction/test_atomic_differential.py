@@ -46,6 +46,22 @@ async def test_async_atomic_runs_as_many_queries_as_sync_atomic(table, name):
     assert result.async_.queries == result.sync.queries
 
 
+async def test_an_empty_async_atomic_block_counts_begin_and_commit_like_sync(table):
+    # when
+    result = await atomic_differential("empty-block", table)
+    # then
+    assert result.sync.queries == (("default", 2),)
+    assert result.async_.queries == result.sync.queries
+
+
+async def test_a_caught_nested_failure_counts_every_statement_like_sync(table):
+    # when: BEGIN, INSERT, SAVEPOINT, INSERT, ROLLBACK TO, RELEASE, INSERT, COMMIT
+    result = await atomic_differential("nested-failure-caught", table)
+    # then
+    assert result.sync.queries == (("default", 8),)
+    assert result.async_.queries == result.sync.queries
+
+
 @pytest.mark.parametrize("name", SAME_ERROR_SCENARIOS)
 async def test_async_atomic_raises_what_sync_atomic_raises(table, name):
     # when

@@ -81,6 +81,14 @@ async def test_a_batch_size_request_is_answered_like_django_on_both_runners(asyn
     assert trio.async_runner == trio.django
 
 
+@pytest.mark.parametrize("name", ["book-pk", "no-field"])
+async def test_a_batch_size_request_runs_no_query_on_any_side(async_env, name):
+    # when
+    trio = await batch_size_trio(name, 1)
+    # then
+    assert trio.queries == ((("default", 0),),) * 3
+
+
 @pytest.mark.parametrize(
     "name", ["instances", "values", "values-list", "values-list-flat", "empty"]
 )
@@ -90,3 +98,18 @@ async def test_an_evaluate_request_is_answered_like_django_on_both_runners(async
     # then
     assert trio.sync_runner == trio.django
     assert trio.async_runner == trio.django
+
+
+@pytest.mark.parametrize("name", ["instances", "values", "values-list", "values-list-flat"])
+async def test_an_evaluate_request_runs_one_query_like_django_on_both_runners(async_env, name):
+    # when
+    trio = await evaluate_trio(name)
+    # then
+    assert trio.queries == ((("default", 1),),) * 3
+
+
+async def test_an_evaluate_request_of_an_empty_queryset_runs_no_query_on_any_side(async_env):
+    # when
+    trio = await evaluate_trio("empty")
+    # then
+    assert trio.queries == ((("default", 0),),) * 3

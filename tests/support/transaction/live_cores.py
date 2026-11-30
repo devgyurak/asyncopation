@@ -19,8 +19,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django.db import connections, transaction
-from django.test.utils import CaptureQueriesContext
 
+from tests.support.capture.counts import fresh_capture
 from tests.support.seeded import in_sync
 from tests.support.transaction.live_sql import ALIAS, ScenarioError, django_controls, error_name
 
@@ -260,10 +260,9 @@ def _our_trace(script: tuple[str, ...]) -> list[Step]:
 
 # --------------------------------------------------------------------------- both
 def _traces(script: tuple[str, ...]) -> CoreTrace:
-    connection = connections[ALIAS]
-    with CaptureQueriesContext(connection) as django_log:
+    with fresh_capture(ALIAS) as django_log:
         django = _django_trace(script)
-    with CaptureQueriesContext(connection) as our_log:
+    with fresh_capture(ALIAS) as our_log:
         ours = _our_trace(script)
     return CoreTrace(
         django,

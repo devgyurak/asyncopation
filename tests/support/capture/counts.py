@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from types import TracebackType
 
 from asgiref.sync import sync_to_async
@@ -38,10 +39,33 @@ def fresh_capture(alias: str) -> CaptureQueriesContext:
     thread, whose connection object (and its `queries_log`, a `deque(maxlen=9000)` nothing else
     clears) lives for the whole session: once 9000 queries were logged, a capture would see a
     full log (Django warns, `filterwarnings = error` fails the test, or the count comes out
-    short). Django's `TransactionTestCase` clears it after every test for the same reason."""
+    short). Django's `TransactionTestCase` clears it after every test for the same reason.
+
+    The capture keeps its queries when the block exits (`_FrozenCapture`): Django's slices the
+    live log by index, so the next `fresh_capture` would change what an earlier one reports."""
     connection = connections[alias]
     connection.queries_log.clear()
-    return CaptureQueriesContext(connection)
+    return _FrozenCapture(connection)
+
+
+class _FrozenCapture(CaptureQueriesContext):
+    """`CaptureQueriesContext` whose `captured_queries` (and so `len()`, iteration and indexing)
+    are copied from the log at exit, also when the block raised."""
+
+    _frozen: list[dict[str, str]] | None = None
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        super().__exit__(exc_type, exc_value, traceback)
+        self._frozen = list(super().captured_queries)
+
+    @property
+    def captured_queries(self) -> list[dict[str, str]]:
+        return super().captured_queries if self._frozen is None else self._frozen
 
 
 class SyncCounter:
@@ -131,3 +155,28 @@ async def fill_worker_query_log() -> None:
         connection.queries_log.extend([{"sql": "-", "time": "0.000"}] * connection.queries_limit)
 
     await sync_to_async(fill)()
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What an earlier `fresh_capture` reports before and after a later one emptied the log."""
+
+    before: list[str]
+    after: list[str]
+
+
+async def capture_after_a_later_one() -> Kept:
+    """One `SELECT 1` captured, then a second capture with two statements and no reconnect in
+    between (the log the first one sliced is emptied and refilled)."""
+
+    def run() -> Kept:
+        connection = connections["default"]
+        with fresh_capture("default") as first, connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+        before = [query["sql"] for query in first]
+        with fresh_capture("default"), connection.cursor() as cursor:
+            cursor.execute("SELECT 2")
+            cursor.execute("SELECT 3")
+        return Kept(before, [query["sql"] for query in first])
+
+    return await sync_to_async(run)()

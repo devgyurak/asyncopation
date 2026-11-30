@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=16a2cdd8d6e0 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=75534a828b19 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -277,7 +277,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 테스트용 모델 세트 (FK, O2O, M2M, reverse FK, GenericForeignKey, composite pk, 자기 참조 FK, 다중 테이블 상속, 다양한 필드 타입) - `harness/catalog`
 - [x] 차등 테스트 러너: 같은 QuerySet을 sync / async로 실행하고 결과(인스턴스 필드, 순서, 타입)를 비교 - `tests/support/differential.py`
 - [x] Hypothesis 쿼리셋 생성 전략 (filter / exclude / order_by / select_related / slicing / annotate / 역방향 FK editions / only()와 defer() 조합 / Book, FieldZoo, 표현식에 대한 values()와 values_list() 투영) - `tests/support/strategies.py`
-- [ ] async 쪽 쿼리 캡처 유틸 (`assertNumQueries`의 async 버전, 실행 SQL 기록) - Phase 1의 드라이버 계측 훅 위에 구축 (#9; 훅은 #4, PR #74 / #76)
+- [x] async 쪽 쿼리 캡처 유틸 (`assertNumQueries`의 async 버전, 실행 SQL 기록) - Phase 1의 드라이버 계측 훅 위에 구축 (#9, PR #79; 훅은 #4, PR #74 / #76): `asyncopation.testing.capture_queries()` / `assert_num_queries(n)`, 그리고 모든 차등 테스트가 쿼리 수를 비교한다. PostgreSQL, MySQL, MariaDB에서 검증했으며, ADR-0005 savepoint 동등성 검사는 `async_atomic`으로 실행한다
 - [x] CI 매트릭스: PostgreSQL / MySQL / MariaDB × 지원 Django 버전 (+ Django main 카나리아)
 - [x] E2E 하네스(uvicorn + 하네스 사이트)와 벤치마크 하네스(micro + k6)
 

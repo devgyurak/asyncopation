@@ -13,6 +13,7 @@ from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
+from tests.support.capture.counts import fill_worker_query_log
 from tests.support.deferred_queries import (
     count_deferred_markers,
     deferred_field_names,
@@ -468,3 +469,62 @@ def test_deferred_querysets_defer_exactly_the_requested_fields(readonly_db, buil
     names = deferred_field_names(build)
     # then
     assert names == expected
+
+
+# -- query counts (#9): a broken counter must not pass as 0 == 0 ----------------------------------
+ONE_QUERY = (("default", 1),)
+
+
+@pytest.mark.parametrize("op", ["list", "count", "first", "exists"])
+async def test_the_differential_counts_one_query_on_each_side_of_a_reference_read(
+    readonly_db, reference_differential, op
+):
+    # when
+    result = await reference_differential(Book.objects.all, op)
+    # then
+    assert result.sync_outcome.queries == ONE_QUERY
+    assert result.async_outcome.queries == ONE_QUERY
+
+
+async def test_the_differential_counts_two_queries_on_each_side_of_a_prefetch(
+    readonly_db, reference_differential
+):
+    # when
+    result = await reference_differential(lambda: Author.objects.prefetch_related("books"))
+    # then
+    assert result.sync_outcome.queries == (("default", 2),)
+    assert result.async_outcome == result.sync_outcome
+
+
+async def test_the_differential_counts_no_query_on_each_side_of_an_empty_queryset(
+    readonly_db, reference_differential
+):
+    # when
+    result = await reference_differential(Book.objects.none)
+    # then
+    assert result.sync_outcome.queries == (("default", 0),)
+    assert result.async_outcome.queries == (("default", 0),)
+
+
+async def test_the_differential_counts_the_failed_query_of_a_missing_object(
+    readonly_db, reference_differential
+):
+    # given
+    build = partial(Book.objects.filter, title="missing")
+    # when
+    result = await reference_differential(build, "get")
+    # then
+    assert result.sync_outcome.queries == ONE_QUERY
+    assert result.async_outcome == result.sync_outcome
+
+
+async def test_the_differential_counts_correctly_after_a_full_sync_query_log(
+    readonly_db, reference_differential
+):
+    # given: a long session filled the sync worker thread's query log (9000 entries)
+    await fill_worker_query_log()
+    # when
+    result = await reference_differential(Book.objects.all)
+    # then
+    assert result.sync_outcome.queries == ONE_QUERY
+    assert result.async_outcome.queries == ONE_QUERY

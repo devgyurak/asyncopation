@@ -27,12 +27,23 @@ Asyncopation must give identical snapshots on every backend.
   datetime, `memoryview` vs `bytes`, JSON decoding). Values that compare equal but read
   differently are recorded canonically and so differ too: a Decimal keeps its exponent, a float
   its sign (`hex()`), a datetime / time its tzinfo, a `values()` dict its key order.
-- `differential.py` - `Outcome(snapshot, error)` (`.rows` for list results) and `run_differential(build, evaluator)`.
-  `build` is a zero-arg callable returning a **fresh** QuerySet (never share a QuerySet between
-  the two sides: result caches would leak). Exceptions are captured by type, so
-  `DoesNotExist` on one side and a row on the other is a mismatch.
-- `evaluators.py` - `asyncopation_evaluator` (the subject) and `reference_evaluator`
-  (Django core async API; used for the harness self-check).
+- `differential.py` - `Outcome(snapshot, error, queries)` (`.rows` for list results),
+  `run_differential(build, evaluator)` and `outcome_of(run)` (one counted async outcome, e.g.
+  inside a `gather` child). `build` is a zero-arg callable returning a **fresh** QuerySet (never
+  share a QuerySet between the two sides: result caches would leak). Exceptions are captured by
+  type, so `DoesNotExist` on one side and a row on the other is a mismatch.
+- **Query counts are compared by default** (#9): `Outcome.queries` (and `Reading.queries` in
+  `read_api.py`) is `((alias, n), ...)` per configured alias, so `async_outcome == sync_outcome`
+  also compares how many queries each side ran, on error paths too. The sync side is counted
+  with Django's `CaptureQueriesContext` in its worker thread, asyncopation with
+  `asyncopation.testing.capture_queries` in the evaluating task, Django core async (`REFERENCE`,
+  `counted_in_thread`) in the thread-sensitive worker thread (`tests/support/capture/counts.py`).
+  Both sides count BEGIN / COMMIT / ROLLBACK and savepoints (Django 6.1 logs them), so the async
+  side of an `atomic()` comparison runs `async_atomic` (`read_api.compare_in_transaction`). A
+  count mismatch is a finding: investigate it, never drop the count from the comparison. Counts
+  only, never SQL text (placeholders and savepoint text differ).
+- `evaluators.py` - `ASYNCOPATION` (the subject) and `REFERENCE` (Django core async API; used
+  for the harness self-check; `counted_in_thread=True`).
 - `strategies.py` - Hypothesis strategies producing `QuerySetSpec`s (filters, excludes,
   ordering, slicing, select_related, annotations picked by name from `ANNOTATIONS` and usable in
   the ordering, the `Book.editions` reverse FK - `Count("editions")` without `distinct` because

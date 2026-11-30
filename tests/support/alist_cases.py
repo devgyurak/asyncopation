@@ -17,13 +17,13 @@ from tests.support.differential import (
     DifferentialResult,
     Outcome,
     error_name,
+    outcome_of,
     run_differential,
     run_sync,
 )
 from tests.support.evaluators import ASYNCOPATION, Evaluator
 from tests.support.seeded import books_manager_of, in_sync
 from tests.support.slow_sql import new_token, sleep_sql, statements_running
-from tests.support.snapshot import snapshot_result
 
 ALIAS = "default"
 
@@ -157,21 +157,12 @@ async def gathered_alists() -> GatherOutcome:
         await run_sync(builds[0], ASYNCOPATION["list"]),
         await run_sync(builds[1], ASYNCOPATION["list"]),
     )
-    first, second = await asyncio.gather(
-        aq(builds[0]()).alist(), aq(builds[1]()).alist(), return_exceptions=True
+    first, second = await asyncio.gather(  # each outcome counted inside its own gather child
+        outcome_of(lambda: aq(builds[0]()).alist()),
+        outcome_of(lambda: aq(builds[1]()).alist()),
     )
     await wait_pool_settled()
-    return GatherOutcome(
-        sync,
-        (_outcome(first), _outcome(second)),
-        pool_in_use(),
-    )
-
-
-def _outcome(value: Any) -> Outcome:
-    if isinstance(value, BaseException):
-        return Outcome(None, type(value).__name__)
-    return Outcome(snapshot_result(value), None)
+    return GatherOutcome(sync, (first, second), pool_in_use())
 
 
 @dataclass(frozen=True)
@@ -259,10 +250,12 @@ async def gathered_union_values_on_one_wrapper() -> GatheredUnionOutcome:
     sync = await run_sync(_union_values, ASYNCOPATION["list"])
     wrapper = aq(_union_values())
     before = dict(wrapper.queryset.query.selected or {})
-    first, second = await asyncio.gather(wrapper.alist(), wrapper.alist(), return_exceptions=True)
+    first, second = await asyncio.gather(  # each one counted inside its own gather child
+        outcome_of(wrapper.alist), outcome_of(wrapper.alist)
+    )
     return GatheredUnionOutcome(
         sync,
-        (_outcome(first), _outcome(second)),
+        (first, second),
         before,
         dict(wrapper.queryset.query.selected or {}),
     )
@@ -533,10 +526,9 @@ async def _pks_of(wrapper: Any) -> list[int]:
 
 
 def _statements_of(run: Callable[[], Any]) -> int:
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
+    from tests.support.capture.counts import fresh_capture
 
-    with CaptureQueriesContext(connection) as captured:
+    with fresh_capture(ALIAS) as captured:
         run()
     return len(captured.captured_queries)
 
@@ -564,12 +556,11 @@ def _filled_operand_books() -> QuerySet[Book]:
 
 
 def _sync_filled_operand(shape: Callable[[Any, Any], Any]) -> tuple[int, list[int]]:
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
+    from tests.support.capture.counts import fresh_capture
 
     filled = _filled_operand_books()
     list(filled)
-    with CaptureQueriesContext(connection) as captured:
+    with fresh_capture(ALIAS) as captured:
         rows = list(shape(Book.objects.none(), filled))
     return len(captured.captured_queries), [row.pk for row in rows]
 
@@ -665,11 +656,10 @@ def _filled_identity_manager() -> Any:
 
 
 def _sync_same_all() -> tuple[int, list[int]]:
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
+    from tests.support.capture.counts import fresh_capture
 
     manager = _filled_identity_manager()
-    with CaptureQueriesContext(connection) as captured:
+    with fresh_capture(ALIAS) as captured:
         rows = list(manager.get_queryset().same().all())
     return len(captured.captured_queries), [row.pk for row in rows]
 

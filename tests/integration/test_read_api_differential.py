@@ -29,6 +29,7 @@ from tests.support.read_api import (
     compare,
     compare_aobjects,
     compare_chained_aobjects,
+    compare_in_pin,
     compare_in_transaction,
     compare_manager_method,
     gathered_aget_and_iteration,
@@ -206,6 +207,32 @@ async def test_aget_with_select_related_matches_sync(async_env, book_pk):
     assert pair.async_ == pair.sync
 
 
+@pytest.mark.parametrize("op", ["acount", "afirst", "aexists"])
+async def test_a_read_and_its_sync_counterpart_each_count_one_query(async_env, op):
+    # when
+    pair = await compare(Book.objects.all, op)
+    # then: a broken counter must not pass as 0 == 0 (#9)
+    assert pair.sync.queries == (("default", 1),)
+    assert pair.async_.queries == (("default", 1),)
+
+
+async def test_a_read_in_a_transaction_counts_begin_and_commit_like_sync(async_env, book_pk):
+    # when
+    pair = await compare_in_transaction(Book.objects.select_for_update, "aget", pk=book_pk)
+    # then: BEGIN, SELECT ... FOR UPDATE, COMMIT, as Django 6.1 counts them
+    assert pair.sync.queries == (("default", 3),)
+    assert pair.async_.queries == pair.sync.queries
+
+
+async def test_a_failing_read_in_a_transaction_counts_begin_and_rollback_like_sync(async_env):
+    # when: no book has this pk, so both transactions roll back
+    pair = await compare_in_transaction(Book.objects.select_for_update, "aget", pk=-1)
+    # then: BEGIN, SELECT ... FOR UPDATE, ROLLBACK
+    assert pair.sync.error_type == "harness.catalog.models.Book.DoesNotExist"
+    assert pair.sync.queries == (("default", 3),)
+    assert pair.async_ == pair.sync
+
+
 async def test_aget_with_select_for_update_in_a_transaction_matches_sync(async_env, book_pk):
     # when
     pair = await compare_in_transaction(Book.objects.select_for_update, "aget", pk=book_pk)
@@ -368,12 +395,32 @@ async def test_aexists_matches_sync(async_env, build):
 
 
 @pytest.mark.parametrize("op", ["acount", "aexists"])
-async def test_a_locking_read_inside_a_pin_matches_sync_in_a_transaction(async_env, op):
+async def test_a_locking_read_in_a_pinned_transaction_matches_sync_in_a_transaction(async_env, op):
     # when
     pair = await compare_in_transaction(locked_sliced, op)
     # then
     assert pair.sync.error is None
     assert pair.async_ == pair.sync
+
+
+@pytest.mark.parametrize("op", ["acount", "aexists"])
+async def test_a_locking_read_inside_a_pin_alone_returns_the_sync_value_of_a_transaction(
+    async_env, op
+):
+    # when
+    pair = await compare_in_pin(locked_sliced, op)
+    # then
+    assert pair.sync.error is None
+    assert (pair.async_.value, pair.async_.error) == (pair.sync.value, pair.sync.error)
+
+
+@pytest.mark.parametrize("op", ["acount", "aexists"])
+async def test_a_locking_read_inside_a_pin_alone_runs_only_the_read(async_env, op):
+    # when
+    pair = await compare_in_pin(locked_sliced, op)
+    # then: no BEGIN / COMMIT on the async side, the sync transaction counts both
+    assert pair.async_.queries == (("default", 1),)
+    assert pair.sync.queries == (("default", 3),)
 
 
 async def test_aexists_of_a_locking_queryset_outside_a_pin_raises_like_sync(async_env):

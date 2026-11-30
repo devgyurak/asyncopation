@@ -8,12 +8,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from django.db import connections
-from django.test.utils import CaptureQueriesContext
-
 from asyncopation.engine.compiled import ResultKind
 from asyncopation.engine.cores import aggregation_core, count_core, exists_core
 from asyncopation.engine.runner import Core, Execute, run_core
+from tests.support.capture.counts import fresh_capture
 from tests.support.core_cases import (
     AGGREGATES,
     ANNOTATION_AGGREGATES,
@@ -78,7 +76,7 @@ def traced[T](core: Core[T], log: Statements) -> Core[T]:
 
 def captured_sql(function: Callable[[], Any]) -> tuple[Any, list[str]]:
     """The outcome of `function` and the SQL Django's connection logged while it ran."""
-    with CaptureQueriesContext(connections[ALIAS]) as queries:
+    with fresh_capture(ALIAS) as queries:
         outcome = captured(function)
     return outcome, [query["sql"] for query in queries.captured_queries]
 

@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, `afetch()` loads forward foreign keys, one-to-ones and reverse one-to-ones of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain and `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, `afetch()` loads forward foreign keys, one-to-ones and reverse one-to-ones of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests and `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -403,6 +403,47 @@ async def no_writes(execute, sql, params, many, context):
 with asyncopation.intercept(no_writes):
     books = await Book.aobjects.filter(published=True).alist()
 ```
+
+## Counting queries in tests
+
+`asyncopation.testing.capture_queries()` and `assert_num_queries(n)` are the async counterparts of
+Django's `CaptureQueriesContext` and `assertNumQueries`, built on the observers. Both work with
+`with` and with `async with`. They count what Django 6.1 counts: every statement and stream, every
+SAVEPOINT / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT and every BEGIN / COMMIT / ROLLBACK,
+including a failed query and one an interceptor answered. `assert_num_queries` raises
+`AssertionError` with the text Django's `assertNumQueries` raises (`"2 != 1 : 2 queries executed,
+1 expected\nCaptured queries were:\n1. ..."`) unless the block raised, in which case its own
+exception propagates.
+
+```python
+from asyncopation.testing import assert_num_queries, capture_queries
+
+
+async def test_book_list_runs_one_query():
+    async with assert_num_queries(1):
+        books = await Book.aobjects.filter(published=True).alist()
+
+    with capture_queries(params=True) as captured:  # using="default"
+        await Book.aobjects.aget(pk=books[0].pk)
+    assert len(captured) == 1
+    assert captured[0].params is not None
+```
+
+Each entry is a frozen `CapturedQuery` (`sql`, `params`, `many`, `rowcount`, `error`, `time`).
+Differences from Django:
+
+- The scope is the task tree of the block, not a connection: queries of `gather` children are
+  captured, and a capture inside a child sees only that child.
+- Only queries asyncopation runs are captured. The sync ORM and Django core async (`aget()` on a
+  plain QuerySet runs the sync ORM in a thread) are not.
+- `sql` is the statement with its placeholders, and transaction control has a descriptive text
+  (`SAVEPOINT s1`). Compare counts, not SQL text, with Django.
+- `params` is `None` unless you pass `params=True` (or `settings.DEBUG` is true).
+- The capture is frozen when the block exits, also when it raised. A stream still open at exit
+  counts once, with `time` and `rowcount` left `None`.
+- A capture is single use (entering it again raises `RuntimeError`). An alias missing from
+  `DATABASES` raises `ConnectionDoesNotExist`. `using` is keyword-only in `assert_num_queries`,
+  and the callable form `assertNumQueries(n, func)` is not provided.
 
 ## Testing upper layers without a database
 

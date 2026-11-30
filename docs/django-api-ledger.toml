@@ -287,8 +287,8 @@ signatures = { _get_from_db = "(model_cls, fetch_mode)", get_related_populators 
 [[internal]]
 module = "django.utils.connection"
 names = ["ConnectionDoesNotExist"]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/evaluate.py"]
-reason = "Raised by `alist()` for an alias that is not configured, as `connections[alias]` does in the sync ORM, so error handling carries over"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/evaluate.py", "src/asyncopation/testing/capture.py"]
+reason = "Raised by `alist()` and by `capture_queries()` / `assert_num_queries()` for an alias that is not configured, as `connections[alias]` does in the sync ORM, so error handling carries over"
 verified_against = "6.1.3"
 
 [[internal]]

@@ -2,6 +2,8 @@
 
 Unlike `run_differential`, an error is compared by type **and message**: the messages of
 `DoesNotExist` / `MultipleObjectsReturned` are part of Django's contract (control flow lives here).
+Every reading carries the number of queries it ran per alias (`tests.support.capture.counts`), so
+comparing two readings compares query counts too (#9).
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from harness.settings import VENDOR
 from tests.support.aio import collect, gather_or_stop_all, stop_all, wait_until
 from tests.support.alist_cases import ALIAS, pool_in_use, wait_pool_settled
 from tests.support.alist_probe import recorded_statements
+from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.connect_counter import count_sync_connection_attempts
 from tests.support.seeded import in_sync
 from tests.support.slow_sql import (
@@ -48,10 +51,11 @@ SYNC_NAMES = {
 
 @dataclass(frozen=True)
 class Reading:
-    """A result (as a snapshot) or an error (type and message)."""
+    """A result (as a snapshot) or an error (type and message), and the queries it ran."""
 
     value: Snapshot | None
     error: tuple[str, str] | None
+    queries: Counts
 
     @property
     def error_type(self) -> str | None:
@@ -80,20 +84,28 @@ def _sync_call(build: Build, op: str, args: tuple[Any, ...], kwargs: dict[str, A
 
 
 async def sync_reading(function: Callable[[], Any]) -> Reading:
+    """`function()` (sync ORM) in a worker thread, counted there with `CaptureQueriesContext`."""
+
     def evaluate() -> Reading:
-        try:
-            return Reading(snapshot_result(function()), None)
-        except Exception as exc:
-            return Reading(None, _error(exc))
+        with SyncCounter() as counter:
+            try:
+                value, error = snapshot_result(function()), None
+            except Exception as exc:
+                value, error = None, _error(exc)
+        return Reading(value, error, counter.counts)
 
     return await in_sync(evaluate)
 
 
 async def async_reading(function: Callable[[], Any]) -> Reading:
-    try:
-        return Reading(snapshot_result(await function()), None)
-    except Exception as exc:
-        return Reading(None, _error(exc))
+    """`await function()` (asyncopation), counted with `capture_queries` in this task - inside a
+    `gather` child, the queries of that child only."""
+    with AsyncCounter() as counter:
+        try:
+            value, error = snapshot_result(await function()), None
+        except Exception as exc:
+            value, error = None, _error(exc)
+    return Reading(value, error, counter.counts)
 
 
 async def compare(build: Build, op: str, *args: Any, **kwargs: Any) -> Pair:
@@ -111,12 +123,38 @@ def _locked_sync(build: Build, op: str, args: tuple[Any, ...], kwargs: dict[str,
 async def _locked_async(
     build: Build, op: str, args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> Any:
+    """The stand-in for `async_atomic` (#19): `begin()` / `commit()` (`rollback()` when the read
+    raised) on the pinned connection, the calls Django's outermost `atomic()` makes."""
+    async with pin(ALIAS) as executor:
+        await executor.begin()
+        try:
+            result = await getattr(aq(build()), op)(*args, **kwargs)
+        except BaseException:
+            await executor.rollback()
+            raise
+        await executor.commit()
+        return result
+
+
+async def _pinned_async(
+    build: Build, op: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> Any:
     async with pin(ALIAS):
         return await getattr(aq(build()), op)(*args, **kwargs)
 
 
+async def compare_in_pin(build: Build, op: str, *args: Any, **kwargs: Any) -> Pair:
+    """The sync side inside `transaction.atomic()`, the async side on a pinned connection with no
+    transaction (`pin()` alone: locking reads compile for a non-autocommit connection). The sync
+    side counts BEGIN and COMMIT more."""
+    sync = await sync_reading(lambda: _locked_sync(build, op, args, kwargs))
+    async_ = await async_reading(lambda: _pinned_async(build, op, args, kwargs))
+    return Pair(sync, async_)
+
+
 async def compare_in_transaction(build: Build, op: str, *args: Any, **kwargs: Any) -> Pair:
-    """The sync side inside `transaction.atomic()`, the async side inside `pin()`."""
+    """The sync side inside `transaction.atomic()`, the async side in a transaction on a pinned
+    connection (`pin()` + `begin()` / `commit()`); both count BEGIN and COMMIT (or ROLLBACK)."""
     sync = await sync_reading(lambda: _locked_sync(build, op, args, kwargs))
     async_ = await async_reading(lambda: _locked_async(build, op, args, kwargs))
     return Pair(sync, async_)
@@ -188,12 +226,12 @@ async def gathered_reads(build: Build) -> Gathered:
     statement for `SLEEP_SECONDS`: all three must run on the server together, on separate
     connections. They share one token and are counted on the server, not in the executor: a task
     counts as in flight before it borrows a connection, so three tasks queued on one connection
-    would look concurrent there."""
+    would look concurrent there. Each reading is counted inside its own child task."""
     token = new_token()
     children = [
-        asyncio.ensure_future(aq(_slow(build, token)()).acount()),
-        asyncio.ensure_future(aq(_slow(build, token)()).afirst()),
-        asyncio.ensure_future(aq(_slow(build, token)()).aexists()),
+        asyncio.ensure_future(async_reading(lambda: aq(_slow(build, token)()).acount())),
+        asyncio.ensure_future(async_reading(lambda: aq(_slow(build, token)()).afirst())),
+        asyncio.ensure_future(async_reading(lambda: aq(_slow(build, token)()).aexists())),
     ]
     peak = 0
 
@@ -209,9 +247,8 @@ async def gathered_reads(build: Build) -> Gathered:
     except BaseException:
         await stop_all(children)  # never leave the statements running behind a failed wait
         raise
-    count, first, exists = await _gather_children(children)
+    results = tuple(await _gather_children(children))
     await wait_pool_settled()
-    results = tuple(Reading(snapshot_result(value), None) for value in (count, first, exists))
     return Gathered(results, peak, pool_in_use())
 
 
@@ -477,9 +514,13 @@ async def sync_trio(build: Build) -> tuple[Reading, ...]:
 
 
 async def gathered_aget_and_iteration(build: Build, pk: int) -> tuple[Reading, Reading]:
-    """`aget(pk=pk)` and an `async for` pass over `build()` at once, as snapshots."""
-    got, rows = await asyncio.gather(aq(build()).aget(pk=pk), collect(aq(build())))
-    return Reading(snapshot_result(got), None), Reading(snapshot_result(rows), None)
+    """`aget(pk=pk)` and an `async for` pass over `build()` at once, as readings (each counted
+    inside its own gather child)."""
+    got, rows = await asyncio.gather(
+        async_reading(lambda: aq(build()).aget(pk=pk)),
+        async_reading(lambda: collect(aq(build()))),
+    )
+    return got, rows
 
 
 async def sync_aget_and_list(build: Build, pk: int) -> tuple[Reading, Reading]:
@@ -536,9 +577,10 @@ class GatheredOnOne:
 async def gathered_on_one_bound_object(model: Any) -> GatheredOnOne:
     bound = model.aobjects
     with recorded_statements() as log:
-        rows, count = await asyncio.gather(bound.alist(), bound.acount())
-    readings = (Reading(snapshot_result(rows), None), Reading(snapshot_result(count), None))
-    return GatheredOnOne(readings, len(log))
+        rows, count = await asyncio.gather(  # each reading counted inside its own gather child
+            async_reading(bound.alist), async_reading(bound.acount)
+        )
+    return GatheredOnOne((rows, count), len(log))
 
 
 async def sync_list_and_count(model: Any) -> tuple[Reading, Reading]:

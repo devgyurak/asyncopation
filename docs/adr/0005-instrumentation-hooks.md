@@ -6,6 +6,7 @@
 - Architect review: APPROVE WITH CHANGES (2026-11-24); required changes incorporated
 - Amended: 2026-11-26, bench-micro bound revised 2026-11-30 (#4, PR #74) - Decision preamble (subscribers live in `connection.hooks`, not the `(alias, loop)` registry), Decision 1 (event type `QueryEvent`; `query_started` fires after the connection is acquired, right before the driver call, a call that never reaches the driver emits nothing, pinned `queue_time` is 0; subscribers snapshotted at call start and `query_finished` delivered to that snapshot; rowcount per call; descriptive SQL of transaction control; `many` only for `execute_many`; failing observers logged with the event name while a `BaseException` from an observer propagates after the other observers got the event (one from `query_started` stops the call and still delivers `query_finished`; it never breaks a pinned transaction (except a cancellation leaving the block of an open pinned stream, which reaches the driver), which learns what the driver itself did from a per-call `Outcome`, and a control call it stopped before the driver changes no transaction state; on a failed call it becomes a note on the original, and further `BaseException`s of the same event become notes on the first); an observer returning an awaitable is logged and never awaited; `query_time` excludes the time of `query_started` observers), Decision 2 (SAVEPOINT event text is descriptive), Decision 3 (what a stream `error` is; `GeneratorExit` and consumer errors are a normal close; stream `query_time` runs from open to close), Decision 5 (parameters per observer opt-in `observe(fn, params=True)` or `settings.DEBUG`, unconfigured settings counting as off; never to observers that did not opt in), Decision 6 (`observe()` is a single-use context manager - re-entry raises `RuntimeError`, a coroutine function `TypeError` (also from `add_observer`) - whose exit removes its registration by identity and marks it exited instead of a token reset, so a task started inside the block reports to it only until the block exits; global `add_observer` / `remove_observer` in `asyncopation.connection`, a startup-time call); Validation (scope of "a failing observer": raising an `Exception`; an exception an observer raises never breaks a transaction) and new Validation items (snapshot, params opt-in, pool timeout, scope isolation, bench-micro `hooks.*` cases with 0 observers: at most 0.1 µs per call added in total against the hook-free `src/` of PR #74's base `0b8c93a`, `asyncopation.list20` within noise); approved by: maintainer (@devgyurak), 2026-11-26 (the three clarifications of Decisions 1 and 5: start timing, snapshot, params opt-in), and maintainer (@devgyurak), 2026-11-30 in the PR #74 review (all other items - rowcount and the other details from the architect design check, the preamble relocation, the `BaseException` semantics (including a `query_started` observer stopping the call), `query_time` excluding observer time, the awaitable-returning observer, `DEBUG` off for unconfigured settings, the Decision 6 exit semantics (no token reset; a task started inside the block stops reporting when it exits) and the per-call `Outcome` semantics (an observer's exception never breaks a pinned transaction; a BEGIN / COMMIT / ROLLBACK an observer stopped before the driver changes no transaction state; later `BaseException`s of the same event, and those raised on a failed call, become notes) and the bench-micro bound (at most 0.1 µs per call added by the zero-observer `hooks.*` cases, replacing "within noise" for them)); architect verdict: APPROVE (architect review 2026-11-30, final PR #74 text d0f7235: zero-observer bench bound as a total against 0b8c93a, replacing the earlier 2026-11-30 verdicts)
 - Amended: 2026-11-26 (#4, PR #76) - Decision 1 (with interceptors `query_started` fires before the chain, so a suppressed query emits both events without reaching the driver; the bounded-queue observer is `QueueObserver(maxsize=1000)`: drops the incoming event when full and counts it, bound to the loop it was created in), Decision 4 (dispatch on `context["method"]`, context keys `alias` / `method` / `pinned`; order: global outside scoped, first registered outermost; streams and transaction control including savepoints not interceptable; observers wrap the chain - original SQL, `query_time` / `total_time` include the interceptors (`queue_time` does not), rowcount from the returned result; an interceptor running its own query is intercepted again and holds its connection while borrowing another; the connection is acquired before the chain runs; `TypeError` for a `many` / method mismatch, a `context` that is not a mapping, a non-awaitable interceptor result or a wrong result type; `ConcurrentQueryError` for an `execute` call from another task, `RuntimeError` for one after the query, a sequential retry allowed; a `context["method"]` change only between `execute` and `execute_many`, refused before the driver; an interceptor's exception or cancellation never breaks a pinned transaction, while a driver failure an interceptor swallowed, on any attempt, still does), Decision 6 (`intercept()` and `add_interceptor` / `remove_interceptor` follow `observe()` / `add_observer`; observers and interceptors share the tuples, so the fast path stays two checks) and a new Validation item (interceptor cancellation before / after `execute` inside a transaction, a swallowed driver cancellation still breaking it, `execute` from another task, a refused `context["method"]` change never reaching the driver); approved by: maintainer (@devgyurak), 2026-11-26 (scope: interceptors and the bounded-queue observer in this second PR of #4), and maintainer (@devgyurak), 2026-11-30 in the PR #76 review (the details listed here); architect verdict: APPROVE (architect review 2026-11-26, final PR #76 text, replacing the earlier verdict whose changes were applied)
+- Amended: 2026-11-30 (#9, PR #79) - Context (Django 6.1's `CaptureQueriesContext` also counts connection-level BEGIN / COMMIT / ROLLBACK, which it logs through `debug_transaction`), Decision 2 (the capture counts both event kinds - every call that passes the executors' `_run` - so its counts match Django 6.1; `kind` still tells them apart), Decision 7 (the `asyncopation.testing` API: `capture_queries(using="default", *, params=False)` and `assert_num_queries(n, *, using="default")` returning a single-use `QueryCapture` for `with` and `async with`, frozen `CapturedQuery` entries; an entry is recorded on `query_started` and completed from the `query_finished` that carries the same `sql`, `params` and `queue_time` objects; the capture is frozen when the block exits, also on an exception, and a stream still open then counts once, unfinished; the scope is the task tree of the block and only asyncopation's queries; `assert_num_queries` raises the text of Django's `assertNumQueries` failure (`assertEqual` with `longMessage`) and does not assert when the block raised; `n` must be an `int` >= 0; an alias missing from `settings.DATABASES` raises `ConnectionDoesNotExist`), the integration Validation item (marked: checked with a `pin()` stand-in until `async_atomic`, re-run by #19) and new Validation items (the unit capture rules; the integration item checked with `pin()` and explicit control calls until `async_atomic`, then re-run by #19; every differential compares query counts); approved by: maintainer (@devgyurak), 2026-11-30 (`with` and `async with`; the API shape recorded as this in-place amendment of Decision 7; every differential test compares query counts; BEGIN / COMMIT / ROLLBACK counted as Django 6.1 counts them, with the Context and Decision 2 corrected), to be confirmed in the PR #79 review (all other details listed here); architect verdict: APPROVE (architect review 2026-11-30, final PR #79 text with the Context mark citing `debug_transaction` in `django/db/backends/utils.py`, called from `base/base.py`: BEGIN / COMMIT / ROLLBACK counted as Django 6.1's `debug_transaction` logs them, Context and Decision 2 corrected; the swap limit narrowed to overlapping calls on pinned connections of sibling tasks; `assert_num_queries` raises the exact `assertNumQueries` text; the original integration item marked for the `pin()` stand-in until #19; replacing the earlier 2026-11-30 verdicts)
 
 ## Context
 `asyncopation.testing` (top layer) needs to capture executed SQL (`assert_num_queries`, issue
@@ -13,7 +14,10 @@
 monkeypatching executors from the top would be fragile. Django's sync path offers
 `connection.execute_wrapper()` (`wrapper(execute, sql, params, many, context)`,
 `django/db/backends/utils.py`) and `CaptureQueriesContext`, which counts SAVEPOINT statements but
-not connection-level BEGIN/COMMIT.
+not connection-level BEGIN/COMMIT. *Amended 2026-11-30 (#9, PR #79): it counts them too - Django
+6.1 logs connection-level BEGIN / COMMIT / ROLLBACK in `connection.queries` through
+`debug_transaction` (defined in `django/db/backends/utils.py`, called from
+`django/db/backends/base/base.py`), so `assertNumQueries` counts them.*
 
 Prior art:
 - EF Core separates diagnostics (observe only) from interceptors (`IDbCommandInterceptor`, can
@@ -86,7 +90,12 @@ since an observer is not tied to an alias or a loop):
 2. **Counting semantics** match `CaptureQueriesContext`: SAVEPOINT statements have `kind=query`;
    connection-level BEGIN/COMMIT/ROLLBACK have `kind=transaction`. *Amended 2026-11-26 (#4, PR
    #74):* the `sql` of a SAVEPOINT event is the descriptive text of Decision 1, not the quoted
-   statement the backend ran.
+   statement the backend ran. *Amended 2026-11-30 (#9, PR #79):* the counts of
+   `asyncopation.testing` (Decision 7) cover both kinds - every call that passes the executors'
+   `_run`: statements, streams, savepoints and BEGIN / COMMIT / ROLLBACK - because that is what
+   Django 6.1's `CaptureQueriesContext` counts (see Context); `kind` still separates them for an
+   observer that wants statements only. The server-info probe does not pass `_run` and is not
+   counted (Django's capture opens its connection before it starts counting).
 3. **Streams:** `query_started` fires when the stream opens; `query_finished` when it closes, with
    the total number of rows read as `rowcount`. *Amended 2026-11-26 (#4, PR #74):* a stream's
    `error` is a failure of the driver (opening, reading a chunk, closing) or a cancellation; an
@@ -148,7 +157,32 @@ since an observer is not tied to an alias or a loop):
    `asyncopation.connection`); observers and interceptors share the two tuples, so the
    zero-subscriber path stays two empty-tuple checks.
 7. `asyncopation.testing` is built only on these APIs. Materialization (`decode`) timing is not part
-   of v1 events.
+   of v1 events. *Amended 2026-11-30 (#9, PR #79):* the API is
+   `capture_queries(using="default", *, params=False)` and `assert_num_queries(n, *,
+   using="default")` (keyword-only `using`, as in Django's `assertNumQueries`; the callable form
+   `assertNumQueries(n, func, *args)` is not in v1). Both return a `QueryCapture`, a single-use
+   context manager for `with` and `async with` (`__aenter__` / `__aexit__` delegate to the
+   synchronous methods: entering and exiting do no I/O; entering twice raises `RuntimeError`, as
+   `observe()` does) that registers `observe(fn, params=params)` and records the events of its
+   alias. `len()`, iteration, indexing and `captured_queries` give frozen `CapturedQuery` entries
+   (`sql`, `params`, `many`, `rowcount`, `error`, `time` = `query_time`), in start order. An entry
+   is recorded on `query_started` and completed from the `query_finished` that carries the same
+   `sql`, `params` and `queue_time` objects as its start (the finished event copies them; calls on
+   pinned connections of sibling tasks share the `queue_time` object `0.0`, so two such calls with
+   the same SQL object that overlap may swap their details, never the count). The capture is frozen when the block exits, also when it raised (Django's
+   view of a block that raised keeps growing): a stream still open then counts once with `time`
+   and `rowcount` `None`, and a later `query_finished` is ignored. The scope is the task tree of
+   the block (Decision 6), not a connection: queries of `gather` children are captured, a capture
+   inside a child sees only that child, and queries the sync ORM or Django core async run are not
+   captured. `sql` is the statement as passed (placeholders unsubstituted) and transaction control
+   has the descriptive text of Decision 1, so only counts compare with Django.
+   `assert_num_queries` raises `AssertionError` with the text Django's `assertNumQueries` raises
+   (its `assertEqual` with `longMessage`: `"%d != %d : %d queries executed, %d
+   expected\nCaptured queries were:\n"` and one `"%d. %s"` line per query) and asserts nothing
+   when the block raised (its exception propagates). `n` must be an `int` >= 0 (`TypeError` /
+   `ValueError`); an alias that is not a `str` raises `TypeError`, one missing from
+   `settings.DATABASES` (read only once settings are configured) `ConnectionDoesNotExist`, the
+   error of `connections[alias]`.
 
 ## Consequences
 + Unblocks #9 without layer violations. + OpenTelemetry integration is an observer, not core code.
@@ -164,7 +198,8 @@ and scoped), benchmarked.
   pinned stream (thrown into the driver's stream, which discards the connection).
 - unit: interceptor suppression returns the supplied rows and the driver is never called.
 - integration: `assert_num_queries` counts equal Django's `assertNumQueries` for an atomic block
-  with savepoints.
+  with savepoints. *Amended 2026-11-30 (#9, PR #79): until `async_atomic` (#19) it is checked
+  with a `pin()` stand-in, and #19 re-runs it with `async_atomic` (see the #9 item below).*
 - bench-micro: `alist` overhead with zero subscribers within noise of the hook-free baseline.
 - *Amended 2026-11-26 (#4, PR #74; bench-micro bound revised 2026-11-30), added:* unit: a borrowed
   call whose connection is never acquired (pool timeout) emits no event; a stream opened inside
@@ -182,3 +217,20 @@ and scoped), benchmarked.
   still breaks it, also when an interceptor swallows it; an interceptor that runs `execute` in
   another task gets `ConcurrentQueryError` and the connection is not used after the chain
   returned; a refused `context["method"]` change never reaches the driver.
+- *Amended 2026-11-30 (#9, PR #79), added:* unit (`RecordingDriver`): every statement, stream,
+  savepoint and BEGIN / COMMIT / ROLLBACK is captured, also a failed call, a query an interceptor
+  answered and a call an observer stopped before the driver; only the captured alias; parameters
+  only with `params=True`; a stream closed inside the block is complete, one still open at exit
+  counts once unfinished and stays so; overlapping calls with the same SQL object keep their own
+  rowcount; a parent capture sees its `gather` children, a capture in a child sees neither its
+  parent nor a sibling; the capture is frozen at exit, also when the block raised; a second entry
+  raises `RuntimeError` (`with` and `async with`); `assert_num_queries` raises Django's `assertNumQueries` text and
+  skips the assertion when the block raised; argument checks; a finished event carries the same
+  `sql`, `params` and `queue_time` objects as its start. integration: until `async_atomic` (#19)
+  the integration item on an atomic block with savepoints is checked with `pin()` and the calls
+  Django's nested `atomic()` blocks make
+  (`begin()`; `savepoint()` / `release_savepoint()`; `rollback_to_savepoint()` then
+  `release_savepoint()` for a block that raised; `commit()` or `rollback()`) against the same
+  script under Django's `CaptureQueriesContext` in autocommit: equal counts and the same
+  statement types in order; #19 re-runs it with `async_atomic`. Every differential test of the
+  harness compares the query counts of both sides, on error paths too.

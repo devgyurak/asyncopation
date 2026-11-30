@@ -98,6 +98,9 @@ tzinfo, a `values()` dict's key order. Deferred fields
 (`only()`/`defer()`) are never loaded by the snapshot (in any fetch mode); they are compared as a
 `"<deferred>"` marker. `_prefetched_objects_cache` (multi-valued prefetch: reverse FK, M2M,
 GenericRelation) is out of scope until #17.
+Every differential outcome also carries its **query count** per alias, so comparing outcomes
+compares counts by default (#9; Django 6.1 counting, BEGIN / COMMIT / ROLLBACK and savepoints
+included). A count mismatch is investigated, never compared away.
 Add Hypothesis strategies when adding QuerySet features. Generated `only()`/`defer()` specs may
 be invalid (`FieldError`, same type on both sides); use `valid_deferred_specs()` when rows are needed.
 

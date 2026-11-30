@@ -5,6 +5,11 @@ description: End-to-end tests against a real uvicorn process serving the harness
 # E2E harness
 
 - Site: `harness/site` (urls in `urls.py`, scenarios in `views.py`, variants `/sync`, `/core`, `/aopt`).
+  `harness/site/aopt_orders.py` holds the `/aopt` pieces of `orders/` (ADR-0011): one
+  module-level `async_atomic()` instance shared by every request (the sync twin is
+  `views.SYNC_ORDER_BLOCK`); each variant's view is decorated with `@atomic` / `@async_atomic`,
+  writes in a savepoint of that instance and registers a commit hook that sets the
+  `X-Order-Hooked: true` response header (`tests/support/transaction/live_orders.py` reads it).
 - Fixture: `live_server_url` (tests/e2e/conftest.py) starts
   `uvicorn harness.site.asgi:application` on a free port with `ASYNCOPATION_DB_NAME` pointing at
   the pytest test database (seeded and committed), waits for `/health/`, and stops it after the

@@ -15,7 +15,9 @@ paths:
    per query and return it in `finally`/`async with` (buffered results: release before
    materialization). Inside `async_atomic` the connection is pinned to the task that opened it;
    use from any other task, or re-entrant use while a statement/stream is in flight, raises
-   `ConcurrentQueryError` - never serialize with a lock. The pinned executor is invalidated on
+   `ConcurrentQueryError` - never serialize with a lock. A pin opened inside an async generator
+   (not one driven by `asynccontextmanager`) serves only that generator's body: while it is
+   suspended, use raises too (ADR-0001 Decision 3 amendment). The pinned executor is invalidated on
    exit (use afterwards raises), a pin counts as one in-flight unit, an executor starts its unit
    right after `ensure_driver` returns (no `await` between) and finishes it exactly once, and
    closing a stream is exempt from the owner check. A cancelled statement inside a transaction
@@ -30,7 +32,11 @@ paths:
    included, is attached as a note; a BaseException from it, and an error entering or leaving the
    runner's own compile_scope, propagate. Elsewhere a cleanup call either does not raise in
    practice (psycopg close(), pool putconn() / close()) or its error is suppressed or logged,
-   never raised over the original.
+   never raised over the original. The one exception: a shared `AsyncAtomic` (entered more than
+   once) refuses an exit from a task that holds none of its records, or whose frame entered another
+   task's record (that task's generator closed here), with `RuntimeError`, which
+   replaces the exit's exception (usually a finalizer's `GeneratorExit`; ADR-0011 Decisions 5
+   and 9).
 5. **No hidden global state.** Drivers and pools live in the registry keyed by `(alias, loop)`
    and are created inside the running loop; server info is probed once per alias. Never create
    pools at import time, never store them in a contextvar (ADR-0004).

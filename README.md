@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, `asyncopation.observe()` reports every query to synchronous observers and `asyncopation.intercept()` wraps statements in an async chain; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain and `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -178,14 +178,66 @@ hashes on the event loop, blocking it for the hash's CPU time.
 
 ## Concurrency and transactions
 
-`async_atomic` (#19) is not available yet: what follows is the ownership
-model it will build on (ADR-0001). Outside a transaction every statement will borrow its own
-pooled connection, so statements run under `asyncio.gather` execute in parallel. Inside an
-`async_atomic` block one connection will be pinned to the task that opened it: using it from
-another task (a `gather` or `TaskGroup` child, a task created inside the block), re-entrantly
-while a statement or stream is in flight, or after the block ended raises
-`asyncopation.ConcurrentQueryError` (a `RuntimeError`, not a `DatabaseError`, so retry loops do
-not swallow it). Run concurrent work outside the transaction.
+Outside a transaction every statement borrows its own pooled connection, so statements run under
+`asyncio.gather` execute in parallel. `async_atomic` is the async `transaction.atomic`
+([ADR-0011](docs/adr/0011-async-atomic.md)): nested blocks use savepoints, `savepoint=False` and
+`durable=True` behave as in Django, and an exception rolls the block back.
+
+```python
+from asyncopation import async_atomic, on_commit
+
+
+async def transfer(request):
+    async with async_atomic():  # BEGIN ... COMMIT, one pinned connection
+        ...  # aq() / aobjects reads see the block's own writes
+        async with async_atomic():  # SAVEPOINT ... RELEASE SAVEPOINT
+            ...
+        await on_commit(notify)  # sync or async callable; must be awaited
+
+
+@async_atomic  # or @async_atomic(using="other", durable=True)
+async def create_order(payload): ...
+```
+
+The async write API (`acreate()`, `asave()`, ...) arrives with #20; until then a block groups the
+reads of `aq()` / `aobjects` and the commit hooks.
+
+- One connection is pinned to the task that opened the block. Using it from another task (a
+  `gather` or `TaskGroup` child, a task created inside the block), re-entrantly while a statement
+  or stream is in flight, or after the block ended raises `asyncopation.ConcurrentQueryError` (a
+  `RuntimeError`, not a `DatabaseError`, so retry loops do not swallow it). Run concurrent work
+  outside the transaction. Another alias has its own, independent block.
+- `@async_atomic` only decorates coroutine functions (`async def`); anything else raises
+  `TypeError`. Each call of the decorated function is its own block.
+- `await on_commit(fn, using=None, robust=False)` registers `fn` for after the outermost block
+  commits, or runs it now outside a transaction. **It must be awaited**: `on_commit(fn)` without
+  `await` registers nothing (Python only warns that the coroutine was never awaited). Hooks run in
+  registration order once the block has returned its connection to the pool, one at a time, and an
+  awaitable result is awaited; hooks registered inside a savepoint that rolls back are dropped. A
+  failing hook propagates out of the block (the data is already committed) and the remaining hooks
+  do not run; with `robust=True` its `Exception` is logged on `django.db.backends.base` and the next
+  one runs. Hooks are at most once: a cancellation after the COMMIT drops the hooks not yet run.
+- **Divergence from Django:** a block that ends *without* an exception although an earlier error
+  marked its transaction for rollback (an inner `async_atomic(savepoint=False)` that failed and
+  whose exception you caught, or a statement that was cancelled) is rolled back as in Django and
+  then raises `TransactionManagementError` - Django rolls back silently. While the transaction is
+  marked, queries raise `TransactionManagementError`, as in Django.
+- Cancellation inside a block rolls it back and returns (or discards) the connection; it is never
+  swallowed.
+- An async generator that holds a block must be closed in the task that iterates it (`async with
+  contextlib.aclosing(gen()) as rows:`). `async for ... break` does not close it: a generator left
+  suspended inside its block makes the enclosing block roll back and raise `RuntimeError` instead of
+  committing, a block the generator opened serves only the generator's body (while the generator is
+  suspended - in the `async for` body too, unlike sync Django - and until it is closed, the
+  iterating task's queries, blocks and `on_commit` calls on that alias raise `ConcurrentQueryError`;
+  to use the alias in the loop body, wrap the loop in an outer `async_atomic()` block - the
+  generator's block becomes a savepoint of it - and still close the generator with `aclosing`), and
+  one finalized by the event loop in another task leaves its block without committing. A block in an
+  `@asynccontextmanager` generator is not affected: its `async with` body runs inside the block. A
+  shared instance (a module-level `async_atomic()` used by several requests) cannot be exited from
+  another task at all: its connection is returned only once the task that opened the block has
+  ended. Closing another task's generator that holds the same shared instance, even from inside your
+  own block on it, raises that `RuntimeError` too; your block stays open.
 
 ## Observing queries
 

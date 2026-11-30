@@ -5,8 +5,9 @@ Status: Phase 1 in progress. The driver layer and the registry/lifecycle (`setup
 the recording driver, and so are the executors (borrowed/pinned connection ownership, #5), the first read path
 (`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the manager-level
 `aobjects`: the same evaluators except `async for`, #72) and the
-query observers and interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005); the
-MySQL/asyncmy driver and transactions (`async_atomic`) are still contracts only.
+query observers and interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005) and
+transactions (`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/asyncmy driver is still a
+contract only.
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
 `aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.
@@ -16,9 +17,9 @@ which Django fetcher code is called or ported, and amends ADR-0007 (`Evaluate` /
 Phase 3). #15 implements it in stacked PRs: `aq()`, `aobjects` and the engine-built clones already apply
 `FETCH_RAISE_PEERS` (`_django.fetch_modes`), so the instances of one evaluation are peers; `afetch()` itself is not
 implemented yet.
-ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted; it comes
-with amendments to ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7 and ADR-0007 Option D and
-Decisions 1 and 5, and is not implemented yet.
+ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
+(see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
+and ADR-0007 Option D and Decisions 1 and 5.
 The plan behind it: [design/plan.md](design/plan.md). Decisions: [adr/](adr/).
 
 ## The split
@@ -50,7 +51,7 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector`, async `prefetch_related` as sans-I/O cores | import each other |
 | 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`), the per-fetcher sans-I/O cores (forward FK / O2O, reverse O2O, GenericForeignKey, deferred fields); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes` (implemented), because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md); the rest is planned, #15) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
 | 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` requests and the single-level prefetch core (`engine.prefetch_level`, plain forward foreign key so far) that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15) | import the public facade |
-| 3 | `asyncopation.transaction` | `async_atomic`, savepoints, async `on_commit` | - |
+| 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
 | 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
@@ -223,8 +224,8 @@ Per-query borrowing outside transactions, pinning inside `async_atomic`; use of 
 connection from another task raises `ConcurrentQueryError`:
 [ADR-0001](adr/0001-connection-ownership.md).
 
-Implementation (`asyncopation.connection.executor`, internal until `async_atomic` #19 and the engine
-#6 use it): both executors implement the `Executor` protocol (`alias`, `pinned`, `fetch_all`,
+Implementation (`asyncopation.connection.executor`, internal; used by `async_atomic` and the
+engine): both executors implement the `Executor` protocol (`alias`, `pinned`, `fetch_all`,
 `execute`, `execute_many`, `stream`) on driver-level types only. `BorrowedExecutor` runs
 `ensure_driver` -> `statement_started` (no `await` between) -> `driver.connection()` -> statement ->
 release -> `statement_finished` (in `finally`, also on cancellation); a stream holds the connection
@@ -239,13 +240,52 @@ it closes the drivers); it marks itself `broken` when a statement is cancelled i
 (later statements raise Django's `TransactionManagementError`, `rollback()` is a no-op, the driver
 has already discarded the connection - ADR-0003); closing a stream is exempt from the owner check
 and pin exit closes the streams still open. It passes `begin` / `commit` / `rollback` / savepoint
-calls through with no policy (#19). `current_executor(alias)` returns the contextvar's pinned executor
+calls through with no policy; the one flag of `async_atomic`'s policy it enforces is the rollback
+gate: while its `transaction` slot (a read-only `TransactionState` protocol, set by the outermost
+block) has `needs_rollback`, statements, streams and savepoint calls raise
+`TransactionManagementError` from `rollback_exc`, after the owner, closed and busy checks and before
+`_run` (no event), while BEGIN / COMMIT / ROLLBACK are not gated (ADR-0001 Decision 10b amendment).
+`check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
+`async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its
 own block ended) or the alias's borrowed executor. Every call to a connection - statements,
 streams and transaction control - passes one internal function, `_run`, the ADR-0005 hook point.
 `ConcurrentQueryError` lives in
 `asyncopation.errors`, a module that imports nothing (import-linter contract), and is re-exported at
 the package root.
+
+## Transactions
+
+`async_atomic` / `on_commit` ([ADR-0011](adr/0011-async-atomic.md), `asyncopation.transaction`):
+`transaction.core` holds `AtomicState` (Django's per-connection `atomic_blocks`, `savepoint_ids`,
+`needs_rollback`, `rollback_exc`, `run_on_commit` and savepoint counter, one per transaction) and
+the sans-I/O `enter_core` / `exit_core`, ported from `Atomic.__enter__` / `__exit__` with private
+control requests (`_Begin`, `_Commit`, `_Rollback`, `_SavepointCreate`, `_SavepointRelease`,
+`_SavepointRollback`). `transaction.atomic.drive` serves them on the `PinnedExecutor` with
+`run_core`'s throw / close / note contract and no `compile_scope`, closing open streams before
+COMMIT, RELEASE and ROLLBACK TO. Every block level enters `pin(alias)`; the outermost one creates
+the state and attaches it to the executor's `transaction` slot (removed before the pin exits). A
+broken executor takes Django's `closed_in_transaction` branch (no request); a block that exits
+without an exception while marked or broken rolls back and raises `TransactionManagementError`
+(after the pin exited at the outermost level). `AsyncAtomic` keeps its open blocks per task (a weak
+mapping), so one instance serves concurrent tasks, and an exit leaves the record its own frame
+entered (an exit no record matches - `AsyncExitStack`, a helper calling `__aexit__` - leaves the
+last record entered inside the exiting side's innermost async generator, else the last record not
+entered inside a suspended async generator; an exit of another scope's block run inside such a
+generator leaves the generator's record instead and fails loudly, out of nesting order); an exit in
+a task without a record (an async generator finalized elsewhere) is served only by an instance
+entered once, a shared instance refuses it, and it also refuses an exit whose frame entered another
+task's record, or that runs inside an async generator in which another task's record was entered
+(closing that task's generator inside a block of this task, directly or through an `AsyncExitStack`
+or a helper, leaves this task's block open). A pin opened inside an async generator (not one driven
+by `asynccontextmanager`) serves only that generator's body: while the generator is suspended, its
+use from the iterating task raises `ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit
+core checks that its block is the innermost open one: a block left out of nesting order (a generator
+suspended inside it) rolls back or marks the transaction and raises `RuntimeError`. Commit hooks run
+after the outermost pin returned its connection, only when the COMMIT returned, FIFO, awaiting
+awaitable results; logging uses Django's `django.db.backends.base` logger. `on_commit` decides
+through `current_executor`: a pinned executor is owner-checked (`ConcurrentQueryError` for a child
+task or an exited block).
 
 ## Instrumentation hooks
 

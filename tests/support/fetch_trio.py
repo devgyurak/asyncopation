@@ -105,7 +105,7 @@ def _django_load(case: FetchCase, instances: list[Any]) -> None:
         descriptor.fetch_many(instances)
 
 
-def _core(case: FetchCase, instances: list[Any]) -> Core[None]:
+def _core(case: FetchCase, instances: list[Any]) -> Core[Any]:
     fetcher = fetch.resolve(instances[0], case.name)
     cores = _CORES[fetcher.kind]
     if case.path == "one":

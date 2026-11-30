@@ -368,19 +368,21 @@ def skips_assignment(fetcher: Fetcher, instance: Any, key: Any) -> bool:
     return fetcher.descriptor.is_cached(instance) or fetcher.key(instance) != key
 
 
-def forward_fetch_one_assign(fetcher: Fetcher, instance: Any, key: Any, rel_obj: Any) -> None:
+def forward_fetch_one_assign(fetcher: Fetcher, instance: Any, key: Any, rel_obj: Any) -> bool:
     """``ForwardManyToOneDescriptor.fetch_one`` after ``get_object``: cache ``rel_obj`` on
     ``instance`` (and the instance on a one-to-one's ``rel_obj``), unless the relation was cached or
-    the key changed while the query was awaited (Decision 8: kept, or left uncached)."""
+    the key changed while the query was awaited (Decision 8: kept, or left uncached). Whether it
+    assigned."""
     descriptor = fetcher.descriptor
     if skips_assignment(fetcher, instance, key):
-        return
+        return False
     descriptor.field.set_cached_value(instance, rel_obj)
     # If this is a one-to-one relation, set the reverse accessor cache on the related object to the
     # current instance to avoid an extra SQL query if it's accessed later on.
     remote_field = descriptor.field.remote_field
     if not remote_field.multiple:
         remote_field.set_cached_value(rel_obj, instance)
+    return True
 
 
 # -- reverse one-to-one ------------------------------------------------------------------------
@@ -422,12 +424,13 @@ def _reverse_checked(descriptor: Any, instance: Any, rel_obj: Any) -> Any:
     return rel_obj
 
 
-def reverse_fetch_one_assign(fetcher: Fetcher, instance: Any, key: Any, rel_obj: Any) -> None:
+def reverse_fetch_one_assign(fetcher: Fetcher, instance: Any, key: Any, rel_obj: Any) -> bool:
     """``ReverseOneToOneDescriptor.fetch_one`` after its ``get()`` (``rel_obj`` is None when it
-    raised ``DoesNotExist``), with Decision 8's re-checks."""
+    raised ``DoesNotExist``), with Decision 8's re-checks. Whether it assigned."""
     descriptor = fetcher.descriptor
     if rel_obj is not None:
         descriptor.related.field.set_cached_value(rel_obj, instance)
     if skips_assignment(fetcher, instance, key):
-        return  # the loaded object is dropped; its back-pointer above reaches nothing
+        return False  # the loaded object is dropped; its back-pointer above reaches nothing
     descriptor.related.set_cached_value(instance, rel_obj)
+    return True

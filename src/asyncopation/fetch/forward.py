@@ -7,9 +7,10 @@
 """
 
 # Ported from django/db/models/fields/related_descriptors.py::ForwardManyToOneDescriptor.fetch_one, ForwardManyToOneDescriptor.fetch_many, ForwardManyToOneDescriptor.get_object, ForwardOneToOneDescriptor.get_object @ 6.1.3
-# Changes: `qs.get()` is `get_core` (one `Evaluate`); the assignment after it, and a `DoesNotExist`
-# of the related model that it raises, re-check the relation and the key (ADR-0010 Decision 8: the
-# error propagates only when neither changed during the await). `fetch_many` gets the missing instances from its caller
+# Changes: `qs.get()` is `get_core` (one `Evaluate`); the assignment after it, and its no-row
+# outcome (Django's `DoesNotExist`), re-check the relation and the key (ADR-0010 Decision 8: the
+# error is raised only when neither changed during the await); `fetch_one` returns whether it
+# assigned. `fetch_many` gets the missing instances from its caller
 # (`_django.fetch.missing_instances`, its first line) and passes `FETCH_RAISE_PEERS` to the prefetch
 # core (Decision 3).
 
@@ -19,6 +20,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from asyncopation._django import fetch
+from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.cores import get_core
 from asyncopation.engine.prefetch_level import prefetch_level_core
@@ -27,29 +29,35 @@ from asyncopation.engine.runner import Core
 __all__ = ["fetch_many_core", "fetch_one_core"]
 
 
-def get_object(fetcher: fetch.Fetcher, instance: Any) -> Core[Any]:
-    """``get_object``: the MTI parent built from the child's columns, else one ``get()``."""
+_NO_ROW = object()
+
+
+def get_object(fetcher: fetch.Fetcher, instance: Any, *, missing: object = None) -> Core[Any]:
+    """``get_object``: the MTI parent built from the child's columns, else one ``get()`` (which
+    returns ``missing`` for no row when it is given)."""
     rel_obj = fetch.parent_from_columns(fetcher, instance)  # ForwardOneToOneDescriptor's branch
     if rel_obj is not None:
         return rel_obj
     descriptor = fetcher.descriptor
     qs = descriptor.get_queryset(instance=instance)
     # Assuming the database enforces foreign keys, this won't fail.
-    return (yield from get_core(qs, (descriptor.field.get_reverse_related_filter(instance),), {}))
+    filter_ = descriptor.field.get_reverse_related_filter(instance)
+    return (yield from get_core(qs, (filter_,), {}, missing=missing))
 
 
-def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[None]:
-    """``fetch_one``: load the related object of ``instance`` and cache it."""
+def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[bool]:
+    """``fetch_one``: load the related object of ``instance`` and cache it; whether it did (not
+    when another task changed the key or cached the relation during the await)."""
     key = fetcher.key(instance)
-    try:
-        rel_obj = yield from get_object(fetcher, instance)
-    except fetcher.descriptor.field.remote_field.model.DoesNotExist:
+    rel_obj = yield from get_object(fetcher, instance, missing=_NO_ROW)
+    if rel_obj is _NO_ROW:
         if fetch.skips_assignment(fetcher, instance, key):
-            # Decision 8: raised for a key the instance no longer has, or the relation was cached
-            # meanwhile; `afetch` returns the cached relation or runs `__get__` for the new key.
-            return
-        raise
-    fetch.forward_fetch_one_assign(fetcher, instance, key, rel_obj)
+            # Decision 8: no row for a key the instance no longer has, or the relation was cached
+            # meanwhile; `afetch` reads it through `__get__`'s pre-checks or loads the new key.
+            return False
+        # Django's `get()` raises here: the same `DoesNotExist` and message.
+        dq.get_result(fetcher.descriptor.field.remote_field.model, [], None)
+    return fetch.forward_fetch_one_assign(fetcher, instance, key, rel_obj)
 
 
 def fetch_many_core(fetcher: fetch.Fetcher, missing_instances: Sequence[Any]) -> Core[None]:

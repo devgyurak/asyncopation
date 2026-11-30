@@ -61,10 +61,14 @@ def exists_core(query: Any) -> Core[bool]:
     return bool(row)
 
 
-def get_core(queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Core[Any]:
+def get_core(
+    queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any], *, missing: object = None
+) -> Core[Any]:
     """``QuerySet.get(*args, **kwargs)``: the one matching object, or Django's ``DoesNotExist`` /
-    ``MultipleObjectsReturned``. A select-for-update QuerySet raises ``NotImplementedError`` before
-    any request."""
+    ``MultipleObjectsReturned``. With ``missing`` (a sentinel), no row returns it instead of
+    raising, so a caller can tell the no-row outcome from a ``DoesNotExist`` raised while the rows
+    were materialized. A select-for-update QuerySet raises ``NotImplementedError`` before any
+    request."""
     clone = dq.get_clone(queryset, args, kwargs)
     if dq.select_for_update(clone):
         raise NotImplementedError(
@@ -74,4 +78,6 @@ def get_core(queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Co
         )
     limit = dq.get_limit(clone, supports_limit=None)
     rows = yield Evaluate(clone)
+    if not rows and missing is not None:
+        return missing
     return dq.get_result(queryset.model, rows, limit)

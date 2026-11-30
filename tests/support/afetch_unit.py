@@ -19,7 +19,7 @@ from django.db.models.fields.related_descriptors import (
     ReverseOneToOneDescriptor,
 )
 
-from asyncopation import AFETCH_PEERS, AsyncFetch, afetch
+from asyncopation import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
 from asyncopation._django import fetch
 from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
@@ -28,6 +28,7 @@ from tests.support import connection_entry
 from tests.support.engine.evaluate import ALIAS, CompileEnv
 
 AUTHOR_ROWS = {
+    99: (99, "dee", "dee@example.com", None, None),
     10: (10, "ann", "ann@example.com", date(1980, 5, 6), 5),
     11: (11, "bob", "bob@example.com", None, None),
     12: (12, "cyd", "cyd@example.com", None, None),
@@ -639,6 +640,20 @@ def locked_shops(count: int) -> list[LockedShop]:
 # -- a one-path `get()` that finds no row while another task acts (Decision 8) -----------------
 
 
+async def run_while_another_task_caches_another_key(
+    env: CompileEnv, instance: Book, mode: Any
+) -> tuple[Run, Author]:
+    """``afetch(instance, "author")`` whose `get()` finds no row; during it another task assigns
+    an author with another key (``book.author = x`` sets the key and caches ``x``)."""
+    assigned = Author(pk=12, name="assigned meanwhile")
+
+    async def assign() -> None:
+        instance.author = assigned
+
+    env.default.during = assign
+    return await run(env, instance, "author", [], mode=mode), assigned
+
+
 async def run_while_another_task_caches_the_same_key(
     env: CompileEnv, instance: Book, mode: Any
 ) -> tuple[Run, Author]:
@@ -678,13 +693,68 @@ def fetch_one_core_after_a_miss(*, rekey: bool) -> CoreEnd:
     raise AssertionError("the core asked for another request")
 
 
-def assignments_with_the_check_forced(monkeypatch: Any) -> tuple[bool, bool]:
-    """Whether the forward and reverse one-path assignments cache anything when
-    `skips_assignment` always answers True (they must use that one check)."""
+def skip_every_assignment(monkeypatch: Any) -> None:
+    """Make `_django.fetch.skips_assignment` answer True whatever happened during the await."""
     monkeypatch.setattr(fetch, "skips_assignment", lambda *args: True)
+
+
+def both_one_path_assignments() -> tuple[bool, bool]:
+    """Whether the forward and the reverse one-path assignment cache what they are given (an
+    instance whose relation and key did not change)."""
     book = books(10)[0]
     fetch.forward_fetch_one_assign(fetch.resolve(book, "author"), book, (10,), Author(pk=10))
     author = authors(10)[0]
     profile = AuthorProfile(pk=1, author_id=10)
     fetch.reverse_fetch_one_assign(fetch.resolve(author, "profile"), author, (10,), profile)
     return cached(book, "author") != "<missing>", cached(author, "profile") != "<missing>"
+
+
+async def run_while_another_task_caches_none(
+    env: CompileEnv, instance: Book, rows: list[Any], mode: Any
+) -> Run:
+    """``afetch(instance, "author")`` on the one-path; during its `get()` another task caches None
+    on the non-null relation without changing the key (as another task's many-path does for a
+    dangling key)."""
+
+    async def cache_none() -> None:
+        Book.author.field.set_cached_value(instance, None)  # ty: ignore[missing-attribute]
+
+    env.default.during = cache_none
+    return await run(env, instance, "author", rows, mode=mode)
+
+
+class FragileWriter(models.Model):
+    """A model whose `from_db()` raises its own `DoesNotExist` (user code while rows are
+    materialized)."""
+
+    name = models.CharField(max_length=50)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.name
+
+    @classmethod
+    def from_db(cls, db: Any, field_names: Any, values: Any, **kwargs: Any) -> Any:
+        raise cls.DoesNotExist("raised while materializing")
+
+
+class Memo(models.Model):
+    writer = models.ForeignKey(FragileWriter, on_delete=models.CASCADE, related_name="+")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"memo {self.pk}"
+
+
+async def run_a_materialization_error_while_another_task_rekeys(env: CompileEnv) -> Run:
+    """``afetch(memo, "writer", mode=AFETCH_ONE)``: its row exists, but `from_db()` raises the
+    related model's `DoesNotExist`; meanwhile another task changes the key."""
+    memo = saved(Memo(pk=1, writer_id=7))
+
+    async def rekey() -> None:
+        memo.writer_id = 8
+
+    env.default.during = rekey
+    return await run(env, memo, "writer", [WRITER_ROW], mode=AFETCH_ONE)

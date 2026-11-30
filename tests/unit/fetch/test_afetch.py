@@ -22,9 +22,9 @@ from tests.support.afetch_unit import (
     Essay,
     Gathered,
     Note,
-    assignments_with_the_check_forced,
     authors,
     books,
+    both_one_path_assignments,
     cached,
     cached_pks,
     cancelled_run,
@@ -45,15 +45,19 @@ from tests.support.afetch_unit import (
     restaurants,
     rows_for,
     run,
+    run_a_materialization_error_while_another_task_rekeys,
     run_on,
     run_while_another_task_assigns,
     run_while_another_task_assigns_a_profile,
+    run_while_another_task_caches_another_key,
+    run_while_another_task_caches_none,
     run_while_another_task_caches_the_same_key,
     run_while_another_task_changes_the_pk,
     run_while_another_task_rekeys,
     run_while_another_task_sets_none,
     saved,
     share_one_peers_list,
+    skip_every_assignment,
     sql_of,
     two_gathered_afetches,
     without,
@@ -702,9 +706,13 @@ async def test_a_missing_row_for_both_keys_raises_does_not_exist_for_the_new_key
     book = books(10)[0]
     # when
     outcome = await run_while_another_task_rekeys(compile_env, book, [12], [[], []], mode)
-    # then
-    assert outcome.error_type == "DoesNotExist"
+    # then: the related model's error, nothing cached
+    assert (outcome.error_type, outcome.message) == (
+        "DoesNotExist",
+        "Author matching query does not exist.",
+    )
     assert outcome.params == [(10,), (12,)]
+    assert cached(book, "author") == "<missing>"
 
 
 @pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
@@ -720,15 +728,30 @@ async def test_a_relation_cached_with_the_same_key_during_a_missing_row_is_retur
     assert len(outcome.statements) == 1
 
 
-async def test_multiple_objects_returned_propagates_even_when_the_key_changed(compile_env):
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_multiple_objects_returned_propagates_even_when_the_key_changed(compile_env, mode):
     # given
     book = books(10)[0]
     # when: two rows for one key; the key changes meanwhile
     outcome = await run_while_another_task_rekeys(
-        compile_env, book, [12], [[AUTHOR_ROWS[10], AUTHOR_ROWS[10]]], AFETCH_ONE
+        compile_env, book, [12], [[AUTHOR_ROWS[10], AUTHOR_ROWS[10]]], mode
     )
     # then
     assert outcome.error_type == "MultipleObjectsReturned"
+    assert len(outcome.statements) == 1
+    assert cached(book, "author") == "<missing>"
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_relation_cached_with_another_key_during_a_missing_row_is_returned(
+    compile_env, mode
+):
+    # given
+    book = books(10)[0]
+    # when: `book.author = x` (key 12) while the `get()` for key 10 finds no row
+    outcome, assigned = await run_while_another_task_caches_another_key(compile_env, book, mode)
+    # then: the re-run's pre-checks serve it, no second statement
+    assert outcome.value is assigned
     assert len(outcome.statements) == 1
 
 
@@ -746,8 +769,48 @@ def test_the_forward_fetch_one_core_drops_a_missing_row_only_when_the_key_change
     assert end == expected
 
 
-def test_both_one_path_assignments_use_the_one_re_check(monkeypatch):
+def test_both_one_path_assignments_skip_when_skips_assignment_answers_true(monkeypatch):
+    # given
+    skip_every_assignment(monkeypatch)
     # when
-    cached_flags = assignments_with_the_check_forced(monkeypatch)
+    cached_flags = both_one_path_assignments()
     # then
     assert cached_flags == (False, False)
+
+
+def test_the_forward_fetch_one_core_drops_a_miss_when_skips_assignment_answers_true(monkeypatch):
+    # given: the key does not change, only the shared check says to skip
+    skip_every_assignment(monkeypatch)
+    # when
+    end = fetch_one_core_after_a_miss(rekey=False)
+    # then
+    assert end == CoreEnd(None, False)
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+@pytest.mark.parametrize(
+    "rows", [pytest.param([], id="no-row"), pytest.param([AUTHOR_ROWS[99]], id="row")]
+)
+async def test_a_none_another_task_caches_on_a_non_null_relation_during_the_one_path_raises(
+    compile_env, mode, rows
+):
+    # given: one live peer, so both modes take the one-path
+    book = books(99)[0]
+    # when: another task caches None (key unchanged) during the `get()`
+    outcome = await run_while_another_task_caches_none(compile_env, book, rows, mode)
+    # then: what `book.author` raises now, on Django 6.1.3 as on 6.1.4
+    assert (outcome.error_type, outcome.message) == (
+        "RelatedObjectDoesNotExist",
+        "Book has no author.",
+    )
+    assert len(outcome.statements) == 1
+
+
+async def test_a_does_not_exist_raised_while_materializing_propagates_even_after_a_key_change(
+    compile_env,
+):
+    # when: the row exists, `from_db()` raises the related model's `DoesNotExist`
+    outcome = await run_a_materialization_error_while_another_task_rekeys(compile_env)
+    # then: only the no-row outcome is re-checked
+    assert (outcome.error_type, outcome.message) == ("DoesNotExist", "raised while materializing")
+    assert len(outcome.statements) == 1

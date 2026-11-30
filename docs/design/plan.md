@@ -212,7 +212,7 @@ await afetch(books[0], "title", mode=AFETCH_ONE)  # free function; deferred fiel
   - `book.author.name` would break even when `select_related` already loaded it;
   - for reference, SQLAlchemy separated `awaitable_attrs` and `lazy="raise"` for the same reason.
 - `afetch` follows the semantics of Django 6.1 fetch modes (`AFETCH_ONE` / `AFETCH_PEERS`): it returns or raises what the attribute access returns under `FETCH_ONE` / `FETCH_PEERS`; the objects it loads are `FETCH_RAISE_PEERS`.
-- The fetchers' `fetch_one` / `fetch_many` do sync I/O in the middle, so they are ported as sans-I/O cores (ADR-0007); the peers path needs a **single-level prefetch core**, built in Phase 3 (#15) and extended by Phase 4 (#17). `Evaluate` requests and the async ContentType warm-up arrive with it.
+- The fetchers' `fetch_one` / `fetch_many` do sync I/O in the middle, so they are ported as sans-I/O cores (ADR-0007); the peers path needs a **single-level prefetch core**, built in Phase 3 (#15) and extended by Phase 4 (#17). `Evaluate` requests and the by-id ContentType loads of the GFK fetch arrive with it; the natural-key ContentType priming shipped in #18 (`aprime_content_types()`, ADR-0012) and #15 extends its `_django.contenttypes` halves.
 - Version pinning: the `django>=6.1,<6.2` pin, the ledger and the drift suite (with AST pins of every ported Django function, also run by the `django-main` canary); no per-version test matrix (ADR-0010 Decision 9).
 
 ### 4.6 Eager loading
@@ -229,7 +229,7 @@ from asyncopation import aq
 books = await aq(author.book_set.filter(published=True)).alist()
 ```
 
-`aq()` stays the adapter for related managers; the manager-level `aobjects` covers the default manager only (ADR-0009).
+`aq()` stays the adapter for related managers; the manager-level `aobjects` covers the default manager only (ADR-0009). A generic relation's descriptor looks its ContentType up synchronously before `aq()` runs, so a coroutine first fills Django's ContentType cache with `await asyncopation.aprime_content_types(...)` (ADR-0012, #18); the GenericForeignKey prefetch of #17 meets the same cache and reuses `_django.contenttypes`.
 
 ---
 
@@ -301,6 +301,11 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] Research Django 6.1 fetch-mode internals (four fetchers, single-level prefetch path, two spikes) and decide the `afetch()` shape, the `FETCH_RAISE_PEERS` default, the reuse/port split and the pinning consequences (#14, [ADR-0010](../adr/0010-async-fetch-modes-afetch.md))
 - [ ] `afetch()` / `AsyncFetch` with `AFETCH_ONE` / `AFETCH_PEERS`, `FETCH_RAISE_PEERS` by default, forward FK / O2O, reverse O2O, GenericForeignKey and deferred fields, the single-level prefetch core and `Evaluate` (#15)
 - [ ] N+1 benchmark: `afetch` peers vs `prefetch_related` (#16)
+
+### Phase 4 checklist (async prefetch_related)
+
+- [ ] Async port of `prefetch_related` (`Prefetch` objects, `to_attr`, nested lookups, GenericForeignKey through the ContentType cache halves of `_django.contenttypes`) (#17)
+- [x] `aq()` of related managers matches the sync managers on PostgreSQL (MySQL/MariaDB with #7): reverse FK, many-to-many both ways, composite-pk reverse FK, empty and generic relations, every evaluator and filter chaining, unsaved instances, prefetched M2M and generic caches read without a statement; `aprime_content_types()` fills Django's ContentType cache on our executor, the cold-cache limits pinned (#18, [ADR-0012](../adr/0012-content-type-cache-priming.md))
 
 ### Phase 5 checklist (writes and transactions)
 

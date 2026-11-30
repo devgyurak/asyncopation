@@ -17,6 +17,7 @@ from tests.support.alist_cases import (
     relation_access_after_a_read_over_a_shared_cache,
 )
 from tests.support.backends import XFAIL_UNTIL_ASYNCMY
+from tests.support.related_managers import prefetched_identity
 
 
 async def test_alist_of_a_prefetched_related_manager_issues_no_statement(async_env):
@@ -56,10 +57,53 @@ async def test_alist_of_all_of_all_of_a_prefetched_related_manager_queries_as_dj
     assert outcome.statements == outcome.sync_statements
 
 
-# (subject, read, the statements Django runs): an ordered manager reads the cache; `get()` and an
-# unordered `first()` query again (MySQL/MariaDB need the driver for those). The `orders` subject
-# inserts two orders, so it runs under `writable_db`; the others only read (`readonly_db`).
+PREFETCHED_RELATIONS = ["tags", "tag-books", "author-comments", "book-comments"]
+
+
+@pytest.mark.parametrize("read", ["alist", "all-alist"])
+@pytest.mark.parametrize("subject", PREFETCHED_RELATIONS)
+async def test_aq_of_a_prefetched_many_to_many_or_generic_manager_issues_no_statement(
+    async_env, subject, read
+):
+    # when
+    outcome = await prefetched_identity(subject, read)
+    # then
+    assert outcome.statements == []
+
+
+@pytest.mark.parametrize("read", ["alist", "all-alist"])
+@pytest.mark.parametrize("subject", PREFETCHED_RELATIONS)
+async def test_aq_of_a_prefetched_many_to_many_or_generic_manager_returns_the_cached_instances(
+    async_env, subject, read
+):
+    # when
+    outcome = await prefetched_identity(subject, read)
+    # then
+    assert outcome.count > 0
+    assert outcome.same_objects == [True] * outcome.count
+
+
+# (subject, read, the statements Django runs): an ordered manager (every subject but `orders`)
+# reads the cache; `get()` and an unordered `first()` query again (MySQL/MariaDB need the driver
+# for those). The `orders` subject inserts two orders, so it runs under `writable_db`; the others
+# only read (`readonly_db`).
 _CACHED_READ = [
+    ("tags", "acount", 0),
+    ("tags", "aexists", 0),
+    ("tags", "afirst", 0),
+    ("tags", "async for", 0),
+    ("tag-books", "acount", 0),
+    ("tag-books", "aexists", 0),
+    ("tag-books", "afirst", 0),
+    ("tag-books", "async for", 0),
+    ("author-comments", "acount", 0),
+    ("author-comments", "aexists", 0),
+    ("author-comments", "afirst", 0),
+    ("author-comments", "async for", 0),
+    ("book-comments", "acount", 0),
+    ("book-comments", "aexists", 0),
+    ("book-comments", "afirst", 0),
+    ("book-comments", "async for", 0),
     ("books", "acount", 0),
     ("books", "aexists", 0),
     ("books", "afirst", 0),
@@ -74,6 +118,10 @@ _CACHED_WRITE = [
     ("orders", "async for", 0),
 ]
 _QUERIED_READ = [
+    ("tags", "aget", 1),
+    ("tag-books", "aget", 1),
+    ("author-comments", "aget", 1),
+    ("book-comments", "aget", 1),
     ("books", "aget", 1),
     ("books", "aget-missing", 1),
     ("empty", "aget-missing", 1),

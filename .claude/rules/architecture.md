@@ -51,7 +51,7 @@ errors         (outside the stack) public exceptions such as ConcurrentQueryErro
 ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycle, 0005 hooks,
 0006 public API attachment, 0007 sans-I/O ports and `_django`, 0008 compile-only wrapper and
 `compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`,
-0011 `async_atomic` and awaitable `on_commit` (`docs/adr/`). Code must follow them;
+0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming (`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)

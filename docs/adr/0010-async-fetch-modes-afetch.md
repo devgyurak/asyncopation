@@ -282,6 +282,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
    that yield requests in `asyncopation/fetch/` (one per fetcher kind) and `asyncopation/engine/`
    (the single-level prefetch core, Decision 6). `FetchPeers.fetch`'s dispatch is ported into
    `afetch` (it cannot call `FetchMode.fetch`, which calls the sync fetchers).
+   *Clarified 2026-11-30 by [ADR-0012](0012-content-type-cache-priming.md) (#18): `_django/contenttypes.py`
+   exists (the natural-key plan and the cache fill of `aprime_content_types()`); #15 adds the by-id
+   plan next to them and may move `aprime_content_types` onto `run_scopeless_core`.*
    - **Where user code runs.** The `afetch` cores yield only `Evaluate` and `BatchSize` (ADR-0007
      Decision 1 amendment) and are driven by `engine.runner.run_scopeless_core(core)`, which takes
      no alias and runs their synchronous stretches, and the `close()` of a failed or cancelled run
@@ -385,6 +388,12 @@ Banned (non-negotiable 1; ADR-0007 option B).
      comparison with a `FETCH_*` singleton and reads `track_peers` only in the three iterables /
      populator above; `ContentTypeManager._cache` is `dict[alias, dict[id | (app_label, model),
      ContentType]]` and shared by `db_manager()` copies.
+   *Clarified 2026-11-30 by [ADR-0012](0012-content-type-cache-priming.md) (#18): the
+   `django.contrib.contenttypes.models` `ContentType` `[[internal]]` row, the
+   `ContentTypeManager` `_cache` / `_add_to_cache` / `_get_opts` `[[attribute]]` row and the
+   `_cache` behaviour pins (`tests/unit/django_drift/test_contenttypes_drift.py`), and the
+   `ported = true` `ContentTypeManager.get_for_models` entry with its AST pin already exist;
+   #15 extends them (more `used_by`) instead of adding duplicates.*
 
 ## Consequences
 + Peers batching uses Django's own mechanism, so `select_related` objects, related-manager results

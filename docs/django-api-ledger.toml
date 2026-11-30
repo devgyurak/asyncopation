@@ -605,6 +605,32 @@ used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/query/objec
 reason = "The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
 verified_against = "6.1.3"
 
+# --------------------------------------------------------------------------- ContentType cache priming (#18, ADR-0012)
+# #18 is the first consumer of the entries ADR-0010 lists for the GFK loads of #15; #15 extends
+# these rows (more `used_by`, `get_for_id`'s plan) instead of adding duplicates.
+[[internal]]
+module = "django.contrib.contenttypes.models"
+names = ["ContentType"]
+used_by = ["src/asyncopation/_django/contenttypes.py"]
+reason = "`ContentType.objects` is the manager whose process-global cache `aprime_content_types` fills, so that Django's generic-relation descriptors and joins find their ContentType without a synchronous query (ADR-0012). Not `[public]`: importing the module without `django.contrib.contenttypes` installed raises RuntimeError, so the one import is gated inside `_django.contenttypes.manager()`"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.contenttypes.models"
+names = ["ContentTypeManager.get_for_models"]
+used_by = ["src/asyncopation/_django/contenttypes.py"]
+reason = "`plan_natural_keys` ports its grouping of uncached models into one `Q(app_label=..., model__in=...) | ...` condition, without the result dict, without creating missing rows (a write; the helper raises ContentType.DoesNotExist instead) and with the alias resolved once (ADR-0012 Decisions 2, 3 and 5). The port keeps Django's `Q(..., _connector=Q.OR)` call, so it also relies on Q's private `_connector` keyword (pinned with the AST digest of `get_for_models` in tests/unit/django_drift/test_contenttypes_drift.py)"
+verified_against = "6.1.3"
+ported = true
+
+[[attribute]]
+owner = "django.contrib.contenttypes.models.ContentTypeManager"
+names = ["_cache", "_add_to_cache", "_get_opts"]
+used_by = ["src/asyncopation/_django/contenttypes.py"]
+reason = "`_cache` (`{alias: {(app_label, model_name) | id: ContentType}}`, shared by every `db_manager()` copy) is read to skip models already cached; `_add_to_cache(using, ct)` writes both keys of a loaded row without I/O; `_get_opts(model, for_concrete_model)` computes the key exactly as `get_for_model(s)` does (proxies, instances). Pinned by tests/unit/django_drift/test_contenttypes_drift.py (ADR-0012)"
+verified_against = "6.1.3"
+signatures = { _add_to_cache = "(self, using, ct)", _get_opts = "(self, model, for_concrete_model)" }
+
 # --------------------------------------------------------------------------- Runtime dependencies (#49)
 [[dependency]]
 package = "asgiref"

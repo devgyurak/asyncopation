@@ -7,8 +7,9 @@
   the architect design check; acceptance: to be confirmed in the PR review
 - Architect review: design check 2026-11-30: APPROVE WITH CHANGES (11 points, required changes
   applied); review of the draft 2026-11-30: APPROVE WITH CHANGES (15 changes applied); final
-  review 2026-11-30: APPROVE WITH CHANGES (2 changes applied); ADR-0001 / ADR-0003 / ADR-0007
-  amendment verdicts on their own Amended lines
+  review 2026-11-30: APPROVE WITH CHANGES (2 changes applied); Decision 7 D3 scope sentence
+  (PR #78 review) 2026-11-30: APPROVE WITH CHANGES (3 changes applied); ADR-0001 / ADR-0003 /
+  ADR-0007 amendment verdicts on their own Amended lines
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -223,7 +224,11 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    writes is the same bug as an outermost one, and an outer block can catch the error. At the
    outermost level the error is raised after the pin has exited. A realistic broken case is an
    `asyncio.timeout` inside the block whose `TimeoutError` the block catches. Django passes
-   silently here; upstream keeps Django's behaviour.
+   silently here; upstream keeps Django's behaviour. D3 applies to a rollback mark that an error
+   left (the exception of an inner block without a savepoint, a failed ROLLBACK TO SAVEPOINT or
+   RELEASE SAVEPOINT, or the exception of Decision 9; Decision 6) and to a broken executor; how a
+   block exits after a deliberate `set_rollback(True)` (D6, #20 / #21) is decided when that API is
+   introduced.
 
 8. **The rollback gate** (Django's `validate_no_broken_transaction`, the ADR-0001 Decision 10b
    amendment). While `executor.transaction.needs_rollback` is true, every statement (`fetch_all`,
@@ -234,8 +239,9 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    COMMIT / ROLLBACK are not gated (Django's PEP 249 methods are not either). Reads through
    `aq()` / `aobjects`, `aiterator` and raw SQL on the executor all hit it. Django 6.1 sets
    `rollback_exc` only in `mark_for_rollback_on_error` and never clears it. The port sets it with
-   every `needs_rollback = True`: to the block's exception, to the `Error` of a failed savepoint
-   rollback, or to the exception of Decision 9. A block that exits without an exception while
+   every `needs_rollback = True`: to the exception of a nested block without a
+   savepoint, to the `Error` of a failed ROLLBACK TO SAVEPOINT or RELEASE SAVEPOINT, or to the
+   exception of Decision 9. A block that exits without an exception while
    marked keeps the earlier value. It is cleared when the transaction is healthy again (a savepoint
    rollback returned) or has ended. The reset at T:286 holds the value until the branch re-marks or
    clears it. Only `__cause__` differs from Django.
@@ -338,7 +344,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
 - unit (`tests/unit/transaction/`): request sequences of the enter and exit cores for every branch
   - normal and exception exit x outermost and nested x sid and `None` x broken; RELEASE failure ->
   ROLLBACK TO + RELEASE then raise, the sid's hooks dropped and the outer block commits without
-  them; ROLLBACK TO failure -> `needs_rollback`, original raised; COMMIT `DatabaseError` ->
+  them; ROLLBACK TO failure -> `needs_rollback`, original raised; RELEASE failure after a successful
+  ROLLBACK TO -> `needs_rollback`, the sid's hooks dropped; COMMIT `DatabaseError` ->
   ROLLBACK then raise; ROLLBACK failure -> original raised; entry with `needs_rollback` or broken
   sends no SAVEPOINT; durable nested -> the exact `RuntimeError` and no request; hook pruning on
   savepoint rollback and clearing on rollback; D3 at nested and outermost levels; a nested exit

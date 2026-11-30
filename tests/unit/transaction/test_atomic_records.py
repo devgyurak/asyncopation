@@ -4,6 +4,7 @@ recorded per task (ADR-0011 Decision 5)."""
 import pytest
 
 from asyncopation import ConcurrentQueryError
+from asyncopation.connection.executor import _SUSPENDED_HOLDER_MESSAGE
 from asyncopation.transaction.core import MISORDERED_EXIT_MESSAGE
 from tests.support.transaction.unit_atomic import (
     ambiguous_exit_in_another_task,
@@ -16,10 +17,13 @@ from tests.support.transaction.unit_atomic import (
 )
 from tests.support.transaction.unit_records import (
     generator_with_an_exit_stack_consumed_inside_a_shared_block,
+    outer_generator_left_unmatched_over_a_broken_inner_one,
     shared_block_left_unmatched_around_a_broken_async_for,
     shared_instance_entered_by_a_helper_left_directly,
     shared_instance_entered_through_an_exit_stack,
     shared_instance_nested_in_one_frame,
+    unmatched_exit_above_a_helper_entered_block,
+    unmatched_exit_beside_only_suspended_generator_records,
 )
 
 
@@ -133,7 +137,7 @@ async def test_an_inner_block_entered_by_a_helper_and_left_directly_exits_in_rev
     assert in_flight == 0
 
 
-@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
+@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack", "helper"])
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
 async def test_a_block_left_without_a_frame_match_skips_a_suspended_generators_record(
     execenv, how, generator_entry
@@ -155,9 +159,23 @@ async def test_a_block_left_without_a_frame_match_skips_a_suspended_generators_r
     ]
 
 
-@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
+@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack", "helper"])
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
-async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing_and_the_pin_returns(
+async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing(
+    execenv, how, generator_entry
+):
+    # when
+    left = await shared_block_left_unmatched_around_a_broken_async_for(
+        execenv, how, generator_entry
+    )
+    # then: its block's transaction already ended with the outer block
+    assert left.close_error is None
+    assert left.logged_after_close == left.logged
+
+
+@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack", "helper"])
+@pytest.mark.parametrize("how", ["exit_stack", "helper"])
+async def test_the_pin_returns_once_the_generator_after_an_unmatched_exit_is_closed(
     execenv, how, generator_entry
 ):
     # when
@@ -165,6 +183,63 @@ async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing_and_th
         execenv, how, generator_entry
     )
     # then
+    assert left.in_flight == 0
+
+
+async def test_an_unmatched_exit_beside_only_suspended_generator_records_leaves_the_last_one(
+    execenv,
+):
+    # when: the task's only record was entered by a suspended generator; a helper runs S.__aexit__
+    left = await unmatched_exit_beside_only_suspended_generator_records(execenv)
+    # then: the fallback leaves that record: its COMMIT is refused by the suspended holder, and
+    # the pin is returned (the driver's reset rolls back)
+    assert type(left.error) is ConcurrentQueryError
+    assert str(left.error) == _SUSPENDED_HOLDER_MESSAGE
+    assert left.logged == [
+        ("begin", None),
+        ("commit", None),  # the earlier block that made the instance shared
+        ("begin", None),
+        ("rollback", None),
+    ]
+    assert left.in_flight == 0
+
+
+async def test_closing_a_generator_whose_record_an_unmatched_exit_left_is_refused_and_sends_nothing(
+    execenv,
+):
+    # when
+    left = await unmatched_exit_beside_only_suspended_generator_records(execenv)
+    # then: no record of the task is left for the generator's own exit (the shared refusal)
+    assert type(left.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(left.close_error)
+    assert left.logged_after_close == left.logged
+
+
+async def test_an_unmatched_exit_leaves_the_last_record_outside_a_suspended_generator(execenv):
+    # when: records [outer (frame-matched), inner (helper-entered), suspended generator's]; a helper
+    # runs S.__aexit__
+    left = await unmatched_exit_above_a_helper_entered_block(execenv)
+    # then: the inner block is left out of nesting order (a nested one: marked, nothing sent); had
+    # the outer one been left, its ROLLBACK would be logged here
+    assert type(left.inner_error) is RuntimeError
+    assert str(left.inner_error) == MISORDERED_EXIT_MESSAGE
+    assert left.logged_after_inner == [
+        ("begin", None),
+        ("execute", "INSERT outer"),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT inner"),
+        ("savepoint", "s_x2"),
+    ]
+
+
+async def test_the_outer_block_after_an_unmatched_inner_exit_rolls_back_once(execenv):
+    # when
+    left = await unmatched_exit_above_a_helper_entered_block(execenv)
+    # then: the outer block, still open, is left by its own frame out of nesting order; the
+    # generator's block closes afterwards without a request; the pin is returned
+    assert type(left.outer_error) is RuntimeError
+    assert str(left.outer_error) == MISORDERED_EXIT_MESSAGE
+    assert left.logged == [*left.logged_after_inner, ("rollback", None)]
     assert left.close_error is None
     assert left.logged_after_close == left.logged
     assert left.in_flight == 0
@@ -189,3 +264,34 @@ async def test_a_generator_entering_through_an_exit_stack_consumed_inside_the_bl
         ("commit", None),
     ]
     assert in_flight == 0
+
+
+@pytest.mark.parametrize("how", ["exit_stack", "helper"])
+async def test_an_outer_generators_unmatched_exit_over_a_broken_inner_one_leaves_out_of_order(
+    execenv, how
+):
+    # when: the outer generator broke out of an inner one entering S through an AsyncExitStack;
+    # the outer one's own exit matches no frame
+    left = await outer_generator_left_unmatched_over_a_broken_inner_one(execenv, how)
+    # then: the inner record is held by the suspended inner generator (the innermost one), so the
+    # exit leaves the outer record out of nesting order - not the inner savepoint
+    assert type(left.error) is RuntimeError
+    assert str(left.error) == MISORDERED_EXIT_MESSAGE
+    assert left.logged == [
+        ("begin", None),
+        ("execute", "INSERT outer"),
+        ("savepoint", "s_x1"),
+        ("rollback", None),
+    ]
+
+
+@pytest.mark.parametrize("how", ["exit_stack", "helper"])
+async def test_the_inner_generator_closed_after_its_outer_ones_unmatched_exit_sends_nothing(
+    execenv, how
+):
+    # when
+    left = await outer_generator_left_unmatched_over_a_broken_inner_one(execenv, how)
+    # then: its savepoint went with the outer block's rollback; the pin is returned
+    assert left.close_error is None
+    assert left.logged_after_close == left.logged
+    assert left.in_flight == 0

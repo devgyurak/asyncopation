@@ -245,7 +245,8 @@ broken executor takes Django's `closed_in_transaction` branch (no request); a bl
 without an exception while marked or broken rolls back and raises `TransactionManagementError`
 (after the pin exited at the outermost level). `AsyncAtomic` keeps its open blocks per task (a weak
 mapping), so one instance serves concurrent tasks, and an exit leaves the record its own frame
-entered; an exit in a task without a record (an async
+entered (an exit no record matches - `AsyncExitStack`, a helper calling `__aexit__` - leaves the
+last record not entered inside a suspended async generator); an exit in a task without a record (an async
 generator finalized elsewhere) is served only by an instance entered once, a shared instance
 refuses it, and it also refuses an exit whose frame entered another task's record (closing that
 task's generator inside a block of this task leaves this task's block open). A pin opened inside an async generator (not one driven by `asynccontextmanager`)

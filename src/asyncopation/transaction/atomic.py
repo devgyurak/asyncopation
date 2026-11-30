@@ -303,7 +303,8 @@ class AsyncAtomic:
         # being closed here, whose own record (if any) belongs to another task.
         generator = bool(caller[1].co_flags & inspect.CO_ASYNC_GENERATOR)
         if stack and (
-            index is not None or (not generator and not self._entered_elsewhere(caller, current))
+            index is not None
+            or (not generator and not self._entered_elsewhere(caller, current, running))
         ):
             owner = current
             if index is None:
@@ -311,8 +312,9 @@ class AsyncAtomic:
         else:
             # The error the foreign path may raise keeps this frame alive through its traceback:
             # it must not hold this task's records (and pins) either.
+            current_id = id(current)
             stack = current = None
-            found = self._foreign_record(caller)
+            found = self._foreign_record(caller, running, current_id)
             if found is None:
                 return None
             owner, stack = found
@@ -325,25 +327,27 @@ class AsyncAtomic:
         return record
 
     def _entered_elsewhere(
-        self, caller: tuple[int, CodeType], current: asyncio.Task[Any] | None
+        self, caller: tuple[int, CodeType], current: asyncio.Task[Any] | None, running: Frames
     ) -> bool:
-        """Another task holds a record the exiting frame entered: an async generator of that task
-        is being closed here, inside a block of this task (it must not leave this task's block)."""
+        """Another task holds a record the exiting frame entered, or one entered inside an async
+        generator that is running here: that task's generator is being closed here, inside a
+        block of this task (directly, or through an ``AsyncExitStack`` or a helper it awaits), and
+        must not leave this task's block."""
         return any(
-            record.caller == caller
+            record.caller == caller or (record.holder is not None and record.holder in running)
             for task, records in list(self._records.items())
             if task is not current and not task.done()
             for record in records
         )
 
     def _foreign_record(
-        self, caller: tuple[int, CodeType]
+        self, caller: tuple[int, CodeType], running: Frames, current_id: int
     ) -> tuple[asyncio.Task[Any], list[_Record]] | None:
         if self._entries > 1:
             # The traceback of this error keeps this frame alive: no local may hold an owner
             # task or a record, or its pin would never be released.
             self._drop_done()
-            self._holders_end_here(caller)
+            self._holders_end_here(caller, running, current_id)
             raise RuntimeError(_FOREIGN_EXIT)
         loop = asyncio.get_running_loop()
         for task, records in list(self._records.items()):
@@ -351,14 +355,21 @@ class AsyncAtomic:
                 return task, records  # entered once: this is the only record there ever was
         return None
 
-    def _holders_end_here(self, caller: tuple[int, CodeType]) -> None:
+    def _holders_end_here(
+        self, caller: tuple[int, CodeType], running: Frames, current_id: int
+    ) -> None:
         """A refused exit runs in the generator that entered the record (it is being closed
         here): when that generator also holds the record's pin, the pin outlives its holder frame
-        and must refuse the owner for good. Only records the exiting frame entered are touched:
-        another generator on the stack (one that closes this one) keeps its pin."""
-        for records in list(self._records.values()):
+        and must refuse the owner for good. Only the records of other tasks that the exiting frame
+        entered, or that were entered inside a generator running here, are touched: the closing
+        task's own records (a generator closing this one) keep their pins."""
+        for task, records in list(self._records.items()):
+            if id(task) == current_id:
+                continue
             for record in records:
-                if record.caller == caller:
+                if record.caller == caller or (
+                    record.holder is not None and record.holder in running
+                ):
                     record.executor.holder_ends_here()
 
     def _drop_done(self) -> None:

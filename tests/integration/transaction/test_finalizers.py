@@ -20,7 +20,9 @@ from tests.support.transaction.live_finalizers import (
     entered_once_owner_done,
     generator_exhausted_in_another_task,
     generator_finalized_in_another_task,
+    generator_with_an_exit_stack_consumed_inside_a_shared_block,
     inner_block_entered_by_a_helper_left_directly,
+    loop_body_inside_an_enclosing_block,
     nested_generator_finalized_in_another_task,
     outer_block_around_a_broken_off_generator,
     outer_block_left_while_a_generator_block_is_open,
@@ -38,6 +40,9 @@ from tests.support.transaction.live_finalizers import (
 pytestmark = XFAIL_UNTIL_ASYNCMY
 
 HOW = pytest.mark.parametrize("how", ["aclose", "athrow"])
+# How a generator enters S: "exit_stack" / "helper" (AsyncExitStack.enter_async_context or a
+# helper coroutine running S.__aenter__()) leave no exit frame matching its record.
+GENERATOR_ENTRY = pytest.mark.parametrize("generator_entry", ["direct", "exit_stack", "helper"])
 
 
 # --------------------------------------------------------------------------- finalized elsewhere
@@ -194,25 +199,34 @@ async def test_a_refused_shared_exit_touches_no_record(table, case, rows):
     assert outcome.rows == rows
 
 
-async def test_closing_a_shared_generator_inside_another_tasks_block_raises_runtime_error(table):
+@GENERATOR_ENTRY
+async def test_closing_a_shared_generator_inside_another_tasks_block_raises_runtime_error(
+    table, generator_entry
+):
     # when: task B, inside its own `async with S:`, closes task A's generator that holds S
-    outcome = await shared_holder_closed_inside_another_block(table)
+    outcome = await shared_holder_closed_inside_another_block(table, generator_entry)
     # then: the shared-instance refusal, naming contextlib.aclosing
     assert type(outcome.close_error) is RuntimeError
     assert "contextlib.aclosing" in str(outcome.close_error)
 
 
-async def test_after_a_refused_close_the_closing_task_keeps_writing_in_its_own_transaction(table):
+@GENERATOR_ENTRY
+async def test_after_a_refused_close_the_closing_task_keeps_writing_in_its_own_transaction(
+    table, generator_entry
+):
     # when
-    outcome = await shared_holder_closed_inside_another_block(table)
+    outcome = await shared_holder_closed_inside_another_block(table, generator_entry)
     # then: same session, still inside a transaction (no borrowed autocommit connection)
     assert outcome.statement_error is None
     assert (outcome.in_transaction_after, outcome.same_session) == (True, True)
 
 
-async def test_the_block_of_a_task_that_refused_a_close_commits_only_its_own_writes(table):
+@GENERATOR_ENTRY
+async def test_the_block_of_a_task_that_refused_a_close_commits_only_its_own_writes(
+    table, generator_entry
+):
     # when
-    outcome = await shared_holder_closed_inside_another_block(table)
+    outcome = await shared_holder_closed_inside_another_block(table, generator_entry)
     # then: A's BEGIN, B's BEGIN and COMMIT; A's "a" stays uncommitted
     assert (outcome.block_error, outcome.owner_error) == (None, None)
     assert outcome.controls == ["BEGIN", "BEGIN", "COMMIT"]
@@ -241,11 +255,12 @@ async def test_the_block_closing_a_generator_whose_owner_ended_commits_both_its_
     assert outcome.pool_after == outcome.pool_before
 
 
+@GENERATOR_ENTRY
 async def test_the_owner_pin_of_a_generator_refused_elsewhere_is_returned_once_the_owner_is_gone(
-    table,
+    table, generator_entry
 ):
     # when
-    outcome = await shared_holder_closed_inside_another_block(table)
+    outcome = await shared_holder_closed_inside_another_block(table, generator_entry)
     # then: held while A lives; returned (A's write rolled back) once A is collected. B's
     # connection stays idle in the pool, so only the busy counters are compared
     after = outcome.pool_after_collection
@@ -567,7 +582,7 @@ async def test_an_inner_block_entered_by_a_helper_returns_the_pool_to_its_baseli
 
 
 # --------------------------------------------------------------------------- unmatched exit
-@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
+@GENERATOR_ENTRY
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
 async def test_a_block_left_without_a_frame_match_around_a_broken_async_for_rolls_back(
     table, how, generator_entry
@@ -583,7 +598,7 @@ async def test_a_block_left_without_a_frame_match_around_a_broken_async_for_roll
     assert outcome.rows == []
 
 
-@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
+@GENERATOR_ENTRY
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
 async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing(
     table, how, generator_entry
@@ -597,7 +612,7 @@ async def test_the_generator_closed_after_an_unmatched_exit_sends_nothing(
     assert outcome.controls_after_close == outcome.controls
 
 
-@pytest.mark.parametrize("generator_entry", ["direct", "exit_stack"])
+@GENERATOR_ENTRY
 @pytest.mark.parametrize("how", ["exit_stack", "helper"])
 async def test_an_unmatched_exit_around_a_broken_async_for_returns_the_pool_to_its_baseline(
     table, how, generator_entry
@@ -606,5 +621,38 @@ async def test_an_unmatched_exit_around_a_broken_async_for_returns_the_pool_to_i
     outcome = await shared_block_left_unmatched_around_a_broken_async_for(
         table, how, generator_entry
     )
+    # then
+    assert outcome.pool_after == outcome.pool_before
+
+
+# --------------------------------------------------------------------------- consumed inside a block
+async def test_a_loop_body_inside_an_enclosing_block_writes_in_its_transaction_and_commits(table):
+    # when: the documented workaround - an outer block around `async with aclosing(gen())`
+    outcome = await loop_body_inside_an_enclosing_block(table)
+    # then: the generator's block is a savepoint; every write of the loop body commits
+    assert outcome.error is None
+    assert outcome.controls == ["BEGIN", "SAVEPOINT sp1", "RELEASE SAVEPOINT sp1", "COMMIT"]
+    assert outcome.rows == ["r1", "r2"]
+
+
+async def test_a_loop_body_inside_an_enclosing_block_returns_the_pool_to_its_baseline(table):
+    # when
+    outcome = await loop_body_inside_an_enclosing_block(table)
+    # then
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_a_generator_entering_through_an_exit_stack_consumed_inside_the_block_commits(table):
+    # when: the generator's own exit (from AsyncExitStack.__aexit__) runs while it is running
+    outcome = await generator_with_an_exit_stack_consumed_inside_a_shared_block(table)
+    # then: a plain nested block - savepoint released, the outer block commits every write
+    assert outcome.error is None
+    assert outcome.controls == ["BEGIN", "SAVEPOINT sp1", "RELEASE SAVEPOINT sp1", "COMMIT"]
+    assert outcome.rows == ["a", "g", "r1", "r2"]
+
+
+async def test_a_generator_with_an_exit_stack_consumed_inside_the_block_returns_the_pool(table):
+    # when
+    outcome = await generator_with_an_exit_stack_consumed_inside_a_shared_block(table)
     # then
     assert outcome.pool_after == outcome.pool_before

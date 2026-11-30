@@ -32,7 +32,7 @@ from contextlib import (
 )
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 from unittest import mock
 
 from tests.support.aio import wait_until
@@ -54,6 +54,74 @@ from tests.support.transaction.live_sql import (
     settled_snapshot,
     visible_names,
 )
+
+GeneratorEntry = Literal["direct", "exit_stack", "helper"]
+"""How a generator enters its block: ``async with`` (``"direct"``),
+``AsyncExitStack.enter_async_context`` (``"exit_stack"``: left from ``AsyncExitStack.__aexit__``),
+or a helper coroutine running ``__aenter__()`` (``"helper"``: left by another one running
+``__aexit__``) - in the last two, no exit frame matches the record."""
+
+UnmatchedHow = Literal["exit_stack", "helper"]
+"""How a task enters (and leaves) a block so that no exit frame matches its record."""
+
+
+async def _held_directly(block: Any, write: Callable[[], Awaitable[None]]) -> AsyncGenerator[int]:
+    async with block:
+        await write()
+        yield 1
+        yield 2
+
+
+async def _held_through_a_stack(
+    block: Any, write: Callable[[], Awaitable[None]]
+) -> AsyncGenerator[int]:
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(block)
+        await write()
+        yield 1
+        yield 2
+
+
+async def _enter(block: Any) -> None:
+    await block.__aenter__()
+
+
+async def _leave(block: Any, error: BaseException | None) -> None:
+    if error is None:
+        await block.__aexit__(None, None, None)
+    else:
+        await block.__aexit__(type(error), error, error.__traceback__)
+
+
+async def _held_through_a_helper(
+    block: Any, write: Callable[[], Awaitable[None]]
+) -> AsyncGenerator[int]:
+    """The block entered and left by helper coroutines, the generator's exception passed on as
+    ``async with`` would."""
+    await _enter(block)
+    try:
+        await write()
+        yield 1
+        yield 2
+    except BaseException as error:
+        await _leave(block, error)
+        raise
+    await _leave(block, None)
+
+
+_HELD = {
+    "direct": _held_directly,
+    "exit_stack": _held_through_a_stack,
+    "helper": _held_through_a_helper,
+}
+
+
+def held_rows(
+    block: Any, entry: GeneratorEntry, write: Callable[[], Awaitable[None]]
+) -> AsyncGenerator[int]:
+    """A generator yielding two rows inside ``block``, entered as ``entry`` says; ``write`` runs
+    right after the entry."""
+    return _HELD[entry](block, write)
 
 
 async def _awaited(awaitable: Awaitable[Any]) -> Any:
@@ -123,7 +191,9 @@ async def _next_borrower(table: str) -> tuple[bool | None, list[str] | None]:
         return None, None
 
 
-async def generator_finalized_in_another_task(table: str, *, how: str) -> Finalized:
+async def generator_finalized_in_another_task(
+    table: str, *, how: Literal["aclose", "athrow"]
+) -> Finalized:
     """``async with async_atomic(): insert; on_commit; yield`` advanced in this task, then
     finalized in a child task by ``aclose()`` (``how="aclose"``) or ``athrow(ScenarioError)``
     (``how="athrow"``)."""
@@ -401,11 +471,14 @@ class ClosedInsideAnotherBlock:
     rows_after_collection: list[str]
 
 
-async def shared_holder_closed_inside_another_block(table: str) -> ClosedInsideAnotherBlock:
+async def shared_holder_closed_inside_another_block(
+    table: str, generator_entry: GeneratorEntry = "direct"
+) -> ClosedInsideAnotherBlock:
     """Task A takes one row of a generator that holds the shared instance ``S`` (A's outermost
     block; it wrote "a") and stays alive; task B, inside its own ``async with S:``, writes "b1",
     ``aclose()``s A's generator (refused: ``RuntimeError``), writes "b2" and leaves its block. Then
-    A ends and is collected (Decision 5, amended 2026-11-30)."""
+    A ends and is collected (Decision 5, amended 2026-11-30). ``generator_entry``: how the
+    generator enters ``S`` (``GeneratorEntry``)."""
     from asyncopation import async_atomic
     from asyncopation.connection import registry
 
@@ -413,17 +486,11 @@ async def shared_holder_closed_inside_another_block(table: str) -> ClosedInsideA
     recorder = Recorder()
     shared = async_atomic()
     handed, finish = asyncio.Event(), asyncio.Event()
-    kept: list[AsyncGenerator[None]] = []
+    kept: list[AsyncGenerator[int]] = []
     seen: dict[str, Any] = {}
 
-    async def held() -> AsyncGenerator[None]:
-        async with shared:
-            await insert("a", table)
-            yield
-            yield
-
     async def owner_body() -> None:
-        rows = held()
+        rows = held_rows(shared, generator_entry, partial(insert, "a", table))
         await anext(rows)
         kept.append(rows)
         handed.set()
@@ -736,7 +803,10 @@ async def _beside_holder(what: str, table: str, ran: list[str]) -> None:
 
 
 async def write_beside_a_suspended_holder(
-    table: str, *, where: str, what: str = "write"
+    table: str,
+    *,
+    where: Literal["inside", "after"],
+    what: Literal["write", "block", "stream", "on_commit"] = "write",
 ) -> WriteAfterBreak:
     """``async for _ in gen(): ...; break`` where ``gen`` holds the outermost block (it wrote "a"); a
     use of the database in the iterating task (``what``: ``"write"``, ``"block"``, ``"stream"``,
@@ -1132,15 +1202,15 @@ class UnmatchedExit:
 
 
 async def shared_block_left_unmatched_around_a_broken_async_for(
-    table: str, how: str, generator_entry: str = "direct"
+    table: str, how: UnmatchedHow, generator_entry: GeneratorEntry = "direct"
 ) -> UnmatchedExit:
     """A shared instance ``S`` (entered once before) entered through ``how`` - ``"exit_stack"``
     or ``"helper"`` (``S.__aenter__()`` / ``S.__aexit__()`` run by helper coroutines) - so no exit
     frame matches its record; inside, ``insert "a"`` and ``async for ... break`` over a generator
     that enters ``S`` and writes ``"g"``. The outer exit must not take the generator's record
     (ADR-0011 Decision 5): it leaves out of nesting order, rolls back and raises. The generator is
-    closed afterwards in the same task. ``generator_entry``: the generator enters ``S`` with
-    ``async with`` (``"direct"``) or through an ``AsyncExitStack`` (``"exit_stack"``)."""
+    closed afterwards in the same task. ``generator_entry``: how the generator enters ``S``
+    (``GeneratorEntry``)."""
     from asyncopation import async_atomic
 
     baseline = await baseline_snapshot()
@@ -1149,20 +1219,7 @@ async def shared_block_left_unmatched_around_a_broken_async_for(
     async with shared:
         pass
 
-    async def held() -> AsyncGenerator[int]:
-        async with shared:
-            await insert("g", table)
-            yield 1
-            yield 2
-
-    async def held_through_a_stack() -> AsyncGenerator[int]:
-        async with AsyncExitStack() as stack:
-            await stack.enter_async_context(shared)
-            await insert("g", table)
-            yield 1
-            yield 2
-
-    rows = held() if generator_entry == "direct" else held_through_a_stack()
+    rows = held_rows(shared, generator_entry, partial(insert, "g", table))
 
     async def begin() -> None:
         await shared.__aenter__()
@@ -1196,6 +1253,77 @@ async def shared_block_left_unmatched_around_a_broken_async_for(
         await committed_names(table),
         close_error,
         controls_after_close,
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+# --------------------------------------------------------------------------- consumed inside a block
+@dataclass(frozen=True)
+class ConsumedInsideABlock:
+    error: BaseException | None
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def loop_body_inside_an_enclosing_block(table: str) -> ConsumedInsideABlock:
+    """The documented way to use the alias in an ``async for`` body over a generator that opens a
+    block (ADR-0011 Decision 5): an enclosing ``async_atomic()`` around ``async with
+    aclosing(gen())`` (the generator's block becomes a savepoint of it), a write in the loop body
+    for every row ("r1", "r2")."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+
+    async def names() -> AsyncGenerator[str]:
+        async with async_atomic():
+            yield "r1"
+            yield "r2"
+
+    async def run() -> None:
+        async with async_atomic(), aclosing(names()) as iterated:
+            async for name in iterated:
+                await insert(name, table)
+
+    with registered(recorder):
+        error = await raised_by(run())
+    return ConsumedInsideABlock(
+        error,
+        observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+async def generator_with_an_exit_stack_consumed_inside_a_shared_block(
+    table: str,
+) -> ConsumedInsideABlock:
+    """``async with S: insert "a"; async for _ in gen(): insert "r"`` where ``gen`` enters the same
+    instance ``S`` through an ``AsyncExitStack`` (it writes "g") and is consumed to the end: its
+    exit runs from ``AsyncExitStack.__aexit__`` (no frame match) while it is running - a plain
+    nested block (ADR-0011 Decision 5)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    shared = async_atomic()
+
+    async def run() -> None:
+        async with shared:
+            await insert("a", table)
+            async for row in held_rows(shared, "exit_stack", partial(insert, "g", table)):
+                await insert(f"r{row}", table)
+
+    with registered(recorder):
+        error = await raised_by(run())
+    return ConsumedInsideABlock(
+        error,
+        observed_controls(recorder),
+        await committed_names(table),
         baseline,
         await settled_snapshot(baseline),
     )

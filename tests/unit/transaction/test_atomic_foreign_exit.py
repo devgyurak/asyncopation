@@ -137,19 +137,28 @@ async def test_the_open_pin_of_a_done_owner_is_returned_once_the_owner_is_droppe
 
 
 # -- a shared generator closed inside another task's block on the same instance ---------------
+# "exit_stack" / "helper": A's generator enters S through AsyncExitStack.enter_async_context or a
+# helper coroutine, so its exit (running in B) matches no record by frame.
+GENERATOR_ENTRY = pytest.mark.parametrize("generator_entry", ["direct", "exit_stack", "helper"])
+
+
+@GENERATOR_ENTRY
 async def test_closing_a_shared_generator_inside_another_tasks_block_raises_runtime_error(
-    execenv,
+    execenv, generator_entry
 ):
     # when: task B, inside its own `async with S:`, closes task A's generator that holds S
-    closed = await shared_generator_closed_inside_another_tasks_block(execenv)
+    closed = await shared_generator_closed_inside_another_tasks_block(execenv, generator_entry)
     # then: the shared-instance refusal, naming contextlib.aclosing
     assert type(closed.close_error) is RuntimeError
     assert "contextlib.aclosing" in str(closed.close_error)
 
 
-async def test_a_refused_close_inside_another_tasks_block_leaves_that_block_intact(execenv):
+@GENERATOR_ENTRY
+async def test_a_refused_close_inside_another_tasks_block_leaves_that_block_intact(
+    execenv, generator_entry
+):
     # when
-    closed = await shared_generator_closed_inside_another_tasks_block(execenv)
+    closed = await shared_generator_closed_inside_another_tasks_block(execenv, generator_entry)
     # then: B's next statement runs on B's own pin (no third borrow), and B's block exits cleanly
     assert closed.statement_error is None
     assert closed.same_executor is True
@@ -157,9 +166,12 @@ async def test_a_refused_close_inside_another_tasks_block_leaves_that_block_inta
     assert closed.block_error is None
 
 
-async def test_the_block_of_a_task_that_refused_a_close_commits_its_own_writes(execenv):
+@GENERATOR_ENTRY
+async def test_the_block_of_a_task_that_refused_a_close_commits_its_own_writes(
+    execenv, generator_entry
+):
     # when
-    closed = await shared_generator_closed_inside_another_tasks_block(execenv)
+    closed = await shared_generator_closed_inside_another_tasks_block(execenv, generator_entry)
     # then: A's BEGIN and write; B's BEGIN, both writes and COMMIT; A's block is not left
     assert closed.logged == [
         ("begin", None),
@@ -171,11 +183,12 @@ async def test_the_block_of_a_task_that_refused_a_close_commits_its_own_writes(e
     ]
 
 
+@GENERATOR_ENTRY
 async def test_the_owner_pin_of_a_generator_refused_elsewhere_is_returned_once_the_owner_is_done(
-    execenv,
+    execenv, generator_entry
 ):
     # when
-    closed = await shared_generator_closed_inside_another_tasks_block(execenv)
+    closed = await shared_generator_closed_inside_another_tasks_block(execenv, generator_entry)
     # then: held while A lives; returned (the driver's reset rolls back) once A is done and dropped
     assert closed.in_flight_while_owner_alive == 1
     assert closed.settled is True

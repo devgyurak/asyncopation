@@ -263,9 +263,10 @@ def _seed_ondelete() -> None:
         Venue,
     )
 
+    # The fallbacks after the bulk insert: on MySQL `_bulk_create` re-reads every row in pk order.
+    hubs = _bulk_create(Hub, [Hub(name=f"hub-{i}") for i in range(6)])
     Hub.objects.create(pk=HUB_FALLBACK_DEFAULT, name="fallback-default")
     Hub.objects.create(pk=HUB_FALLBACK_SET, name="fallback-set")
-    hubs = _bulk_create(Hub, [Hub(name=f"hub-{i}") for i in range(6)])
     spoke_counts = {0: 2, 1: 2, 2: 3, 5: 120}
     spokes = _bulk_create(
         Spoke,
@@ -323,8 +324,8 @@ def _seed_ondelete() -> None:
     for i, market in enumerate([markets[0], markets[0], markets[1]]):
         Kiosk.objects.create(name=f"kiosk-{i}", market=market)
     Venue.objects.create(name="venue-plain")
-    DbHub.objects.create(pk=DB_HUB_FALLBACK, name="db-fallback")
     db_hubs = _bulk_create(DbHub, [DbHub(name=f"db-hub-{i}") for i in range(3)])
+    DbHub.objects.create(pk=DB_HUB_FALLBACK, name="db-fallback")
     children = _bulk_create(
         DbChild,
         [

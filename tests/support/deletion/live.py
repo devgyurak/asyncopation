@@ -123,7 +123,7 @@ CHANGING_WITH_RECEIVERS = sorted(set(CHANGING) - NOT_WITH_RECEIVERS)
 REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "mti-child-by-cascade": lambda: Market.objects.filter(name="market-0"),
     "mti-child": lambda: Kiosk.objects.all(),
-    "generic-relation": lambda: Book.objects.filter(pk__in=Book.objects.order_by("pk")[:1]),
+    "generic-relation": lambda: Book.objects.filter(title="book-0"),
 }
 """QuerySets ``adelete()`` refuses until #22's last PR (ADR-0013 Decision 9)."""
 REFUSED_WITH_RECEIVERS: dict[str, Callable[[], QuerySet[Any]]] = {

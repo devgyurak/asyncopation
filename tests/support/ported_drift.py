@@ -13,7 +13,8 @@ Each pin is the set of digests that have been reviewed: the first is the version
 of and found harmless for the port or the no-I/O claim. The drift test passes when the installed
 function's digest is in its set and otherwise fails naming the function and its digest, so a red
 canary means only an upstream change nobody has reviewed yet. When the installed Django is the
-``verified_against`` version, the first digest must be the installed one.
+``verified_against`` version, the first digest must be the installed one, and that version must be
+the Django ``uv.lock`` pins (so a lock bump fails until the ledger and the pins are moved too).
 
 - The canary reports an unreviewed digest (Django main changed a pinned function; leave
   ``verified_against`` alone): read the upstream diff. If the port and the no-I/O claim still hold,

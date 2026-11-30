@@ -5,6 +5,7 @@ import pytest
 from tests.support.deprecations import build_recording, categories
 from tests.support.engine.catalog import known_author
 from tests.support.engine.stages import (
+    WEAK_REF_NONE,
     access_error,
     attribute_values,
     blocked_access,
@@ -12,6 +13,7 @@ from tests.support.engine.stages import (
     cached_related,
     django_materialized,
     fetch_mode_names,
+    installs_ported_populate,
     materialize_error,
     materialized,
     none_flags,
@@ -404,15 +406,24 @@ def test_materialize_passes_through_the_none_a_legacy_from_db_returns_in_fetch_r
 def test_materialize_caches_the_none_a_select_related_legacy_from_db_returns(alias, name):
     # when
     result, _caught = build_recording(lambda: materialized(name, alias))
-    # then
+    # then: cached (not merely missing) as None
+    assert cached_flags(result, "author") == [True, True]
     assert cached_related(result, "author") == [None, None]
 
 
-def test_the_roots_over_a_none_select_related_level_still_share_their_peers_list(alias):
+def test_a_none_select_related_legacy_from_db_matches_django_in_fetch_raise(alias):
     # when
-    shape, _caught = build_recording(
-        lambda: peer_shape(materialized("legacy_none_related_raise_peers", alias))
-    )
+    (ours, django), _caught = build_recording(lambda: snapshots("legacy_none_related_raise", alias))
+    # then
+    assert ours == django
+
+
+@pytest.mark.parametrize(
+    "name", ["legacy_none_related_raise_peers", "current_none_related_raise_peers"]
+)
+def test_the_roots_over_a_none_select_related_level_still_share_their_peers_list(alias, name):
+    # when
+    shape, _caught = build_recording(lambda: peer_shape(materialized(name, alias)))
     # then
     assert shape == (1, 2, True)
 
@@ -424,7 +435,7 @@ def test_django_fetch_peers_fails_on_a_none_from_db(alias, name):
         lambda: materialize_error(lambda: django_materialized(name, alias))
     )
     # then: the deliberate difference above (ADR-0006 Decision 4)
-    assert error == "TypeError"
+    assert error == WEAK_REF_NONE
 
 
 def test_materialize_passes_through_the_none_a_current_from_db_returns_at_the_root(alias):
@@ -434,11 +445,26 @@ def test_materialize_passes_through_the_none_a_current_from_db_returns_at_the_ro
     assert result == [None, None]
 
 
-def test_a_current_from_db_returning_none_at_a_select_related_level_fails_as_in_django(alias):
-    # when: only the populators of a deprecated binding get the guard (ADR-0006 Decision 4, not
-    # covered): Django's own populate adds the None to the peers list
-    error, _caught = build_recording(
-        lambda: materialize_error(lambda: materialized("current_none_related_raise_peers", alias))
+def test_materialize_caches_the_none_a_current_from_db_returns_at_a_select_related_level(alias):
+    # when: every populator of a model that overrides from_db() gets the guard
+    result, _caught = build_recording(
+        lambda: materialized("current_none_related_raise_peers", alias)
     )
     # then
-    assert error == "TypeError"
+    assert cached_flags(result, "author") == [True, True]
+    assert cached_related(result, "author") == [None, None]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        pytest.param("legacy_related_raise_peers", True, id="deprecated-override"),
+        pytest.param("current_none_related_raise_peers", True, id="current-override"),
+        pytest.param("book_select_related_author", False, id="no-override"),
+    ],
+)
+def test_only_the_populators_of_a_from_db_override_get_the_ported_populate(alias, name, expected):
+    # when
+    installed, _caught = build_recording(lambda: installs_ported_populate(name, alias))
+    # then: models without an override keep Django's populate
+    assert installed is expected

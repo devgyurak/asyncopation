@@ -146,11 +146,23 @@ def _cached_along(obj: Any, path: tuple[str, ...]) -> Any:
 
 def access_error(result: list[Any], attribute: str) -> str:
     """Class name of the error that reading `attribute` of the first instance raises, or "none"."""
-    try:
-        getattr(result[0], attribute)
-    except Exception as exc:
-        return type(exc).__name__
-    return "none"
+    return blocked_access(result, attribute)[0]
+
+
+def installs_ported_populate(name: str, alias: str) -> bool:
+    """Whether the first `select_related` populator of case `name` gets the ported `populate`
+    (set on the instance, shadowing Django's method)."""
+    from asyncopation._django import query as dq
+
+    compiled = compile_case(name, alias)
+    queryset = QUERYSETS[name](alias)
+    (populator, *_) = dq.related_populators(
+        dq.klass_info(compiled.compiler),
+        dq.select(compiled.compiler),
+        alias,
+        dq.queryset_fetch_mode(queryset),
+    )
+    return "populate" in vars(populator)
 
 
 def blocked_access(result: list[Any], attribute: str) -> tuple[str, tuple[str, ...]]:
@@ -163,13 +175,17 @@ def blocked_access(result: list[Any], attribute: str) -> tuple[str, tuple[str, .
     return "none", ()
 
 
-def materialize_error(build: Callable[[], Any]) -> str:
-    """Class name of the error `build()` raises, or "none"."""
+def materialize_error(build: Callable[[], Any]) -> tuple[str, str]:
+    """(class name, message) of the error `build()` raises, or ("none", "")."""
     try:
         build()
     except Exception as exc:
-        return type(exc).__name__
-    return "none"
+        return type(exc).__name__, str(exc)
+    return "none", ""
+
+
+# What `weak_ref(None)` raises: Django adds a None from_db() result to the peers list.
+WEAK_REF_NONE = ("TypeError", "cannot create weak reference to 'NoneType' object")
 
 
 def as_sql_calls(name: str, alias: str) -> int:

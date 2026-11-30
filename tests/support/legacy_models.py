@@ -122,6 +122,7 @@ class LegacySelfModeBook(models.Model):
 class LegacyNoneBook(models.Model):
     """A deprecated override that returns None, which Django's iterable passes through."""
 
+    aobjects = AsyncObjects()
     title = models.CharField(max_length=200)
     Meta = _book_meta()
 

@@ -9,10 +9,11 @@ state that ``as_sql()`` has already computed.
 # Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate @ 6.1.3
 # Changes: the part of get() / first() before the evaluation, without `connections[...]` (get_clone,
 # first_queryset); see engine/read.py for the rest. RelatedPopulator.populate (`_populate`) is
-# installed only on the populators of a deprecated from_db() binding (#81), and a None that
-# from_db() returns is not added to the peers list: Django's raises TypeError (`weak_ref(None)`)
-# under a mode that tracks peers, while the None passes through, cached on the parent, under one
-# that does not (#15, ADR-0006 Decision 4).
+# installed only on the populators of a model that overrides from_db() (deprecated or not), and a
+# None that from_db() returns is not added to the peers list: Django's raises TypeError
+# (`weak_ref(None)`) under a mode that tracks peers, while the None passes through, cached on the
+# parent, under one that does not (#15, ADR-0006 Decision 4). Otherwise identical (an AST test pins
+# it against Django's).
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from typing import Any
 from weakref import ref as weak_ref
 
 from django.db import NotSupportedError
+from django.db.models import Model
 from django.db.models.query import (
     MAX_GET_RESULTS,  # ty: ignore[missing-module-member] - missing from django-types
     FlatValuesListIterable,
@@ -232,16 +234,20 @@ def related_populators(klass_info_: Any, select_: Any, db: str, fetch_mode: Any)
 
 def _bind_fetch_mode(populators: list[Any], fetch_mode: Any) -> None:
     for populator in populators:
-        bound = _with_fetch_mode(populator.from_db, fetch_mode)
-        if bound is not populator.from_db:
-            # The deprecated binding: its override may return None, which must not become a peer.
-            populator.from_db = bound
+        populator.from_db = _with_fetch_mode(populator.from_db, fetch_mode)
+        if _overrides_from_db(populator.model_cls):
+            # An override (deprecated or not) may return None, which must not become a peer.
             populator.populate = partial(_populate, populator)
         _bind_fetch_mode(populator.related_populators, fetch_mode)
 
 
+def _overrides_from_db(model_cls: Any) -> bool:
+    """Whether ``model_cls`` overrides ``Model.from_db`` (only an override can return None)."""
+    return getattr(model_cls.from_db, "__func__", None) is not Model.from_db.__func__
+
+
 def _populate(self: Any, row: Any, from_obj: Any) -> None:
-    """``RelatedPopulator.populate`` of a deprecated ``from_db()`` binding: a None it returns is
+    """``RelatedPopulator.populate`` of a model that overrides ``from_db()``: a None it returns is
     cached on the parent without becoming a peer (see the port header)."""
     if self.reorder_for_init:
         obj_data = self.reorder_for_init(row)

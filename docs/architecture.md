@@ -18,7 +18,7 @@ partially supersedes the `FETCH_RAISE` of ADR-0006 Decisions 2 and 4 and of ADR-
 which Django fetcher code is called or ported, and amends ADR-0007 (`Evaluate` / `BatchSize` in
 Phase 3). #15 implements it in stacked PRs: `aq()`, `aobjects` and the engine-built clones apply
 `FETCH_RAISE_PEERS` (`_django.fetch_modes`), so the instances of one evaluation are peers, and `afetch()` loads forward
-foreign keys / one-to-ones and reverse one-to-ones (deferred fields and GenericForeignKey follow in later #15 PRs).
+foreign keys / one-to-ones and reverse one-to-ones on PostgreSQL, MySQL and MariaDB (deferred fields and GenericForeignKey follow in later #15 PRs).
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.

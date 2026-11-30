@@ -15,8 +15,11 @@ from tests.support.manager_models import (
     discard_handed_out,
     handed_out_future,
     is_open,
+    outcome_of_the_started_task,
+    refusal_from_inside_the_returned_coroutine,
     refusal_of,
     remove_pending_coroutine,
+    start_a_waiting_coroutine,
     state_after_two_turns,
     store_pending_coroutine,
 )
@@ -180,6 +183,32 @@ def test_a_coroutine_returned_by_a_sync_manager_method_is_closed(
     # then
     assert refusal.message is not None
     assert refusal.unawaited == []
+
+
+async def test_a_suspended_coroutine_returned_by_a_sync_manager_method_is_refused_and_left_running(
+    handed_out, no_sql, no_thread_hop, no_sync_to_async
+):
+    # given
+    bound = AsyncItem.aobjects
+    await start_a_waiting_coroutine()
+    # when
+    refusal = refusal_of(lambda: call_named(bound, "started"), "_wait_then_finish")
+    # then
+    assert refusal.message is not None
+    assert RETURNED in refusal.message
+    assert await outcome_of_the_started_task() == "finished"
+
+
+async def test_a_running_coroutine_returned_by_a_sync_manager_method_is_refused(
+    handed_out, no_sql, no_thread_hop, no_sync_to_async
+):
+    # given
+    bound = AsyncItem.aobjects
+    # when
+    message = await refusal_from_inside_the_returned_coroutine(bound)
+    # then
+    assert message is not None
+    assert RETURNED in message
 
 
 def test_a_coroutine_stored_as_a_manager_attribute_is_refused(

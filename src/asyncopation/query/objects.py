@@ -261,10 +261,12 @@ def _is_async_value(value: Any) -> bool:
 
 
 def _discard(value: Any) -> None:
-    """Close a refused coroutine a call just returned: it has not started, so no thread has. A
-    future or task is left as it is (its owner is the user's code, and other awaiters or a producer
-    may share it); an unstarted async generator needs nothing."""
-    if inspect.iscoroutine(value):
+    """Close a refused coroutine a call just returned if it has not started (so no thread has).
+    A started or closed one (suspended in a task, running, finished, or closed unstarted) is left
+    as it is, like a future or task: closing a suspended coroutine leaves the task driving it
+    unfinished, and closing a running one raises `ValueError` instead of the refusal. An unstarted
+    async generator needs nothing."""
+    if inspect.iscoroutine(value) and inspect.getcoroutinestate(value) == inspect.CORO_CREATED:
         value.close()
 
 

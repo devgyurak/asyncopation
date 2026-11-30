@@ -185,6 +185,11 @@ class AsyncNamesManager(models.Manager):
         STORED["future"] = asyncio.ensure_future(asyncio.Event().wait())
         return STORED["future"]
 
+    def started(self) -> Any:
+        """A coroutine that has already started (stored by `start_a_waiting_coroutine` or
+        `refusal_from_inside_the_returned_coroutine`)."""
+        return STORED["started"]
+
 
 class StoredResultManager(models.Manager):
     """Manager-defined methods returning QuerySets that the test (not Django) holds."""
@@ -637,6 +642,48 @@ async def state_after_two_turns(future: Any) -> str:
     if future.cancelled():
         return "cancelled"
     return "done" if future.done() else "pending"
+
+
+async def _wait_then_finish(event: asyncio.Event) -> str:
+    await event.wait()
+    return "finished"
+
+
+async def start_a_waiting_coroutine() -> None:
+    """Start a task on a coroutine that waits on an event, so the coroutine is suspended
+    (`CORO_SUSPENDED`): `AsyncNamesManager.started` hands it out, and the `handed_out` fixture
+    cleans the task up."""
+    event = asyncio.Event()
+    coroutine = _wait_then_finish(event)
+    task = asyncio.ensure_future(coroutine)
+    await asyncio.sleep(0)
+    STORED.update(started=coroutine, event=event, future=task)
+
+
+async def outcome_of_the_started_task() -> str:
+    """Set the started coroutine's event and report its task within a second: its result,
+    `pending` (it never finished), `cancelled`, or the type name of the error it raised."""
+    STORED["event"].set()
+    task = STORED["future"]
+    await asyncio.wait([task], timeout=1)
+    if not task.done():
+        return "pending"
+    if task.cancelled():
+        return "cancelled"
+    error = task.exception()
+    return task.result() if error is None else type(error).__name__
+
+
+async def refusal_from_inside_the_returned_coroutine(bound: Any) -> str | None:
+    """Run a coroutine that calls `bound.started()` while `AsyncNamesManager.started` hands out
+    that same coroutine (`CORO_RUNNING`), and return the refusal message the call got."""
+
+    async def calls_started() -> str | None:
+        return refusal_of(lambda: bound.started(), "calls_started").message
+
+    coroutine = calls_started()
+    STORED["started"] = coroutine
+    return await coroutine
 
 
 def cancelled_right_away(kind: str) -> Any:

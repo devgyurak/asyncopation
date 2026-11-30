@@ -9,7 +9,7 @@
   applied; re-review 2026-11-26: APPROVE WITH CHANGES, 4 remaining changes applied; final check
   2026-11-26 at 7eac090: APPROVE; PR #73 review changes re-reviewed 2026-11-26: APPROVE WITH
   CHANGES, 1 change applied; final: APPROVE)
-- Amended: 2026-11-26 (#72, PR #75) - Decision 1 (the binding helper and the binding state use the prefix `_asyncopation_`, and every `_asyncopation_` name is reserved; slots are copied by their stored names) and Decision 4 (a copied method's QuerySet is built when it is called, not when it is read; any `BaseManager` a proxied method returns is re-bound, not only a `Manager`; an awaitable or async generator stored on the manager is refused without being closed; only a coroutine a call returns is closed, and any other returned awaitable, a future or task included, is refused and left as it is; a manager attached to no model raises `TypeError`), new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #75 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-26, changes applied; final: APPROVE; re-reviewed 2026-11-30 after the maintainer changed the future/task item: APPROVE WITH CHANGES, 2 changes applied; final: APPROVE)
+- Amended: 2026-11-26 (#72, PR #75) - Decision 1 (the binding helper and the binding state use the prefix `_asyncopation_`, and every `_asyncopation_` name is reserved; slots are copied by their stored names) and Decision 4 (a copied method's QuerySet is built when it is called, not when it is read; any `BaseManager` a proxied method returns is re-bound, not only a `Manager`; an awaitable or async generator stored on the manager is refused without being closed; only an unstarted coroutine a call returns is closed (`inspect.getcoroutinestate` is `CORO_CREATED`), and any other returned awaitable, a started coroutine, a future or task included, is refused and left as it is (an unstarted coroutine held elsewhere too is still closed); a manager attached to no model raises `TypeError`), new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #75 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-26, changes applied; final: APPROVE; re-reviewed 2026-11-30 after the maintainer changed the future/task item: APPROVE WITH CHANGES, 2 changes applied; final: APPROVE; re-reviewed again 2026-11-30 after the maintainer limited closing to an unstarted coroutine: APPROVE)
 - Supersedes in part: [ADR-0006](0006-public-api-attachment.md) Decision 3 (the `aobjects` shape),
   the first half of its Consequences bullet on manager-only methods and its last Validation item
   (the `AsyncQuerySet` return type); ADR-0006 Decisions 1, 2, 4, 5 and 6 stay in force
@@ -238,10 +238,15 @@ class). The new requirement (async manager methods) does not change any of these
        cancelling a future another party completes makes that producer's `set_result` raise
        `InvalidStateError`), and any work behind it (a task's steps, an executor job) is user
        code, not `src/`, so a task the method orphans keeps running (and may be logged as
-       destroyed while pending), which is the user's code to handle; only a coroutine
-       (`inspect.iscoroutine`) a call returns is closed, as a call result `aobjects` takes over
-       (one the method just created has not started, so no thread has), and any other returned
-       awaitable, a future or task included, is not;
+       destroyed while pending), which is the user's code to handle; only an unstarted coroutine
+       a call returns (`inspect.iscoroutine`, and `inspect.getcoroutinestate` is `CORO_CREATED`)
+       is closed, as a call result `aobjects` takes over (it has not started, so no thread has),
+       and any other returned awaitable is not: a started or already closed coroutine is left as
+       it is like a future or task, because closing one suspended in a task leaves that task unfinished, and
+       closing a running one raises `ValueError` instead of the refusal; the limit is that an
+       unstarted coroutine the method also keeps elsewhere (one stored on the manager and
+       returned by a method) is still closed, since its state cannot show that another party
+       holds it;
        an awaitable or async generator that is an attribute of the manager (not a call result)
        is refused without being closed, because the manager owns it;*
      - an async generator (`inspect.isasyncgen`; a sync method returning
@@ -449,8 +454,12 @@ Implemented in the follow-up issue to #69 (PR 2); every item below is a test the
   (`test_db_manager_of_a_base_manager_default_is_rebound`,
   `test_a_manager_of_another_model_is_rebound_as_the_same_subclass`) and one attached to no model
   is refused (`test_a_manager_attached_to_no_model_is_refused`); a stored async value is refused
-  without being closed and a returned future or task is refused and left as it is
+  without being closed, only an unstarted coroutine a call returns is closed, and a returned
+  started coroutine, future or task is refused and left as it is
   (`test_a_coroutine_stored_as_a_manager_attribute_is_not_closed`,
+  `test_a_coroutine_returned_by_a_sync_manager_method_is_closed`,
+  `test_a_suspended_coroutine_returned_by_a_sync_manager_method_is_refused_and_left_running`,
+  `test_a_running_coroutine_returned_by_a_sync_manager_method_is_refused`,
   `test_a_future_returned_by_a_sync_manager_method_is_refused`,
   `test_a_future_returned_by_a_sync_manager_method_is_left_pending`); private names and slots
   (`test_a_subclass_reusing_a_private_name_*`, `test_a_same_named_subclass_with_a_private_attribute_*`,

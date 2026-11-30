@@ -112,7 +112,7 @@ def test_aobjects_all_gives_a_new_queryset_on_every_call():
     assert first.queryset is not second.queryset
 
 
-def test_aobjects_all_carries_fetch_raise_so_attribute_access_never_does_io():
+def test_aobjects_all_carries_fetch_raise_peers_so_attribute_access_never_does_io():
     # when
     wrapper = Plain.aobjects.all()
     # then

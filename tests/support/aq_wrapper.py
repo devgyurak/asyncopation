@@ -125,10 +125,13 @@ class SharedQuerysetManager(Manager):
 CACHED_ROW = object()
 
 
-def prefilled_manager() -> SharedQuerysetManager:
+def prefilled_manager(mode: Any = None) -> SharedQuerysetManager:
     """A real Manager whose QuerySet already has its result cache, holding the one `CACHED_ROW` (a
-    related manager after `prefetch_related`)."""
+    related manager after `prefetch_related`), in the fetch `mode` it was filled in (Django's
+    default when `None`)."""
     manager = SharedQuerysetManager()
+    if mode is not None:
+        manager.shared = manager.shared.fetch_mode(mode)
     manager.shared._result_cache = [CACHED_ROW]
     return manager
 
@@ -441,8 +444,16 @@ def overriding_queryset(method: str, *, cached: bool = False) -> tuple[Any, Quer
     return subclass(model=Book).fetch_mode(FETCH_RAISE_PEERS), stored
 
 
-def counting_queryset() -> tuple[Any, list[int]]:
-    """A FETCH_RAISE_PEERS QuerySet that Django chains as usual, and the list that records each
+def hand_built_wrapper(queryset: QuerySet[Any]) -> Any:
+    """A wrapper built directly over `queryset`, whatever its mode (`aq()` never makes one that is
+    not in FETCH_RAISE_PEERS)."""
+    from asyncopation.query import AsyncQuerySet
+
+    return AsyncQuerySet(queryset)
+
+
+def counting_queryset(mode: Any = FETCH_RAISE_PEERS) -> tuple[Any, list[int]]:
+    """A QuerySet in `mode` that Django chains as usual, and the list that records each
     `fetch_mode()` call made on it or on its clones (an extra clone into FETCH_RAISE_PEERS shows
     up)."""
     calls: list[int] = []
@@ -455,7 +466,7 @@ def counting_queryset() -> tuple[Any, list[int]]:
             calls.append(1)
             return super().fetch_mode(mode)
 
-    return CountingQuerySet(model=Book).fetch_mode(FETCH_RAISE_PEERS), calls
+    return CountingQuerySet(model=Book).fetch_mode(mode), calls
 
 
 # (overridden method, how a wrapper of that QuerySet reaches it)

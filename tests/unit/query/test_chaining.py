@@ -3,7 +3,7 @@
 import operator
 
 import pytest
-from django.db.models import FETCH_RAISE, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import FETCH_ONE, FETCH_RAISE, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation import aq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
@@ -19,10 +19,12 @@ from tests.support.aq_wrapper import (
     filled_by_alist_wrapper,
     foreign_mode_identity_wrapper,
     fresh_books,
+    hand_built_wrapper,
     identity_queryset,
     overriding_queryset,
     prefetched_identity_manager,
     prefetched_operands,
+    prefilled_manager,
     shared_with,
     stored_raise_mode_wrapper,
 )
@@ -137,7 +139,7 @@ def test_an_overriding_method_that_returns_a_cached_stored_queryset_shares_it(me
 
 
 @pytest.mark.parametrize("reach", REACH_CASES)
-def test_django_own_method_on_a_fetch_raise_queryset_is_wrapped_without_another_clone(reach):
+def test_django_own_method_on_a_fetch_raise_peers_queryset_is_wrapped_without_another_clone(reach):
     # given
     queryset, calls = counting_queryset()
     wrapper = aq(queryset)
@@ -147,6 +149,30 @@ def test_django_own_method_on_a_fetch_raise_queryset_is_wrapped_without_another_
     # then
     assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
     assert calls == []
+
+
+@pytest.mark.parametrize("reach", REACH_CASES)
+def test_django_own_method_on_a_django_fetch_raise_wrapper_is_cloned_into_fetch_raise_peers(reach):
+    # given: re-wrapping keeps only a FETCH_RAISE_PEERS result as it is (ADR-0010 Decision 1)
+    queryset, calls = counting_queryset(FETCH_RAISE)
+    wrapper = hand_built_wrapper(queryset)
+    calls.clear()
+    # when
+    returned = reach(wrapper)
+    # then
+    assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("mode", [FETCH_ONE, FETCH_RAISE], ids=["fetch-one", "django-fetch-raise"])
+def test_a_filter_after_a_prefetched_manager_wrapper_is_cloned_into_fetch_raise_peers(mode):
+    # given: the prefetched cache is shared as it is, in the mode it was filled in
+    wrapper = aq(prefilled_manager(mode))
+    # when
+    filtered = wrapper.filter(published=True)
+    # then
+    assert wrapper.queryset._fetch_mode is mode
+    assert filtered.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_counting_recorder_sees_the_clone_a_user_defined_method_makes():

@@ -492,8 +492,8 @@ signatures = { is_cached = "(self, instance)" }
 [[attribute]]
 owner = "django.db.models.fetch_modes.FetchMode"
 names = ["track_peers"]
-used_by = ["src/asyncopation/engine/materialize.py"]
-reason = "Decides whether the instances of one evaluation share a peers list (FETCH_PEERS and our FETCH_RAISE_PEERS, ADR-0010)"
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch_modes.py"]
+reason = "Decides whether the instances of one evaluation share a peers list (FETCH_PEERS and our FETCH_RAISE_PEERS, ADR-0010); `FetchRaisePeers` overrides it (`track_peers = True`), so a rename would silently disable its peers"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -610,15 +610,30 @@ verified_against = "6.1.3"
 module = "django.db.models.fetch_modes"
 names = ["FetchRaise"]
 signatures = { "FetchRaise.fetch" = "(self, fetcher, instance)", "FetchRaise.__reduce__" = "(self)" }
-used_by = ["src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/query.py", "src/asyncopation/query/queryset.py"]
-reason = """Subclassed by `FetchRaisePeers` (`FETCH_RAISE_PEERS`, ADR-0010 Decision 1): `fetch()` \
+used_by = ["src/asyncopation/_django/fetch_modes.py"]
+reason = """Subclassed by `FetchRaisePeers` (`FETCH_RAISE_PEERS`, ADR-0010 Decision 1; applied by \
+`_django/query.py` `raise_on_fetch` and `query/queryset.py`): `fetch()` \
 raises Django's `FieldFetchBlocked` (our subclass adds a note), `track_peers = True` makes \
 `ModelIterable` / `RelatedPopulator` build the peers lists `afetch()` batches, and `__reduce__` \
 returns the global name so instances pickle the mode by reference. `isinstance(mode, FetchRaise)` \
 (`fetch_modes.is_raising`) marks a Manager's fresh QuerySet that may be shared. Behaviour pins: \
 tests/unit/django_drift/test_fetch_modes_drift.py (pickle path, no identity comparison with a \
 `FETCH_*` singleton in Django's source, `track_peers` read only by the two iterables and the \
-populator)"""
+populator; the class bodies of Django's fetch modes)"""
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.query_utils"
+names = ["DeferredAttribute"]
+used_by = ["src/asyncopation/_django/fetch_modes.py"]
+reason = "`attribute_name` names the attname (`author_id`, not Django's `field.name`) in the `afetch()` note of a blocked deferred-field load (ADR-0010 Decision 1)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.fields.related_descriptors"
+names = ["ReverseOneToOneDescriptor"]
+used_by = ["src/asyncopation/_django/fetch_modes.py"]
+reason = "`attribute_name` names the accessor (`related.accessor_name`, not the related query name Django's message uses) in the `afetch()` note of a blocked reverse one-to-one load (ADR-0010 Decision 1)"
 verified_against = "6.1.3"
 
 # --------------------------------------------------------------------------- Runtime dependencies (#49)

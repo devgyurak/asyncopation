@@ -13,7 +13,7 @@ import pytest
 from django.core.exceptions import FieldFetchBlocked  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation._django import query as dq
-from harness.catalog.models import Author, Book, Comment, Restaurant
+from harness.catalog.models import Author, AuthorProfile, Book, Comment, Restaurant
 
 
 def _saved(instance: Any, mode: Any) -> Any:
@@ -34,6 +34,16 @@ def _book_with_deferred_title(mode: Any) -> Book:
     return book
 
 
+def _book_with_deferred_author_id(mode: Any) -> Book:
+    book = _book(mode)
+    del book.__dict__["author_id"]
+    return book
+
+
+def _profile(mode: Any) -> AuthorProfile:
+    return _saved(AuthorProfile(pk=7, author_id=2), mode)
+
+
 def _author(mode: Any) -> Author:
     return _saved(Author(pk=2, name="a"), mode)
 
@@ -52,10 +62,12 @@ def _restaurant_with_deferred_parent_field(mode: Any) -> Restaurant:
 # an MTI parent (the forward one-to-one parent link `place_ptr` is covered by `Restaurant.place_ptr`).
 FETCHERS = [
     pytest.param(_book, "author", id="forward-fk"),
+    pytest.param(_profile, "author", id="forward-one-to-one"),
     pytest.param(_restaurant_with_deferred_parent_field, "place_ptr", id="mti-parent-link"),
     pytest.param(_author, "profile", id="reverse-one-to-one"),
     pytest.param(_comment, "target", id="generic-foreign-key"),
     pytest.param(_book_with_deferred_title, "title", id="deferred-field"),
+    pytest.param(_book_with_deferred_author_id, "author_id", id="deferred-fk-attname"),
     pytest.param(_restaurant_with_deferred_parent_field, "name", id="deferred-parent-field"),
 ]
 

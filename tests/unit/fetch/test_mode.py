@@ -11,7 +11,6 @@ from tests.support.fetch_modes import (
     FETCHERS,
     blocked_error,
     message_and_notes,
-    pickle_globals,
     unpickled_instance_mode,
     unpickled_queryset_mode,
 )
@@ -31,10 +30,10 @@ def test_fetch_raise_peers_tracks_peers():
     assert tracks is True
 
 
-def test_fetch_raise_peers_has_no_instance_dict():
+def test_fetch_raise_peers_declares_its_own_empty_slots():
     # when
-    slots = FetchRaisePeers.__slots__
-    # then
+    slots = vars(FetchRaisePeers).get("__slots__")
+    # then: without its own `__slots__` the subclass would give the singleton a `__dict__`
     assert slots == ()
     assert not hasattr(FETCH_RAISE_PEERS, "__dict__")
 
@@ -69,11 +68,8 @@ def test_access_under_fetch_raise_peers_suppresses_the_context_as_fetch_raise_do
     assert (error.__cause__, error.__suppress_context__) == (None, True)
 
 
-def test_fetch_raise_peers_pickles_as_a_reference_to_its_global_name():
-    # when
-    references = pickle_globals(FETCH_RAISE_PEERS)
-    # then
-    assert references == ["asyncopation._django.fetch_modes FETCH_RAISE_PEERS"]
+# The pickle reference of the singleton itself is pinned in
+# tests/unit/django_drift/test_fetch_modes_drift.py, which the django-main canary runs too.
 
 
 @pytest.mark.parametrize("duplicate", COPIES)

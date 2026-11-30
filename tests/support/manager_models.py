@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 from unittest import mock
 
+import pytest
 from asgiref.sync import sync_to_async
 from django.apps.registry import Apps
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
@@ -596,6 +597,15 @@ def store_querysets() -> dict[str, Any]:
     STORED["filled"] = models.QuerySet(model=StoredItem)
     STORED["filled"]._result_cache = []
     return dict(STORED)
+
+
+# How `RaisingItem.aobjects` reaches its manager's fresh QuerySet: Django's `all()`, a copied
+# QuerySet method and `get_queryset()` (each ends in `manager_queryset`, ADR-0009 Decision 4).
+RAISING_REACHES = [
+    pytest.param(lambda objects: objects.all(), id="all"),
+    pytest.param(lambda objects: objects.filter(name="x"), id="copied-method"),
+    pytest.param(lambda objects: objects.get_queryset(), id="get_queryset"),
+]
 
 
 def store_raising_queryset(mode: Any) -> Any:

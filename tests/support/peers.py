@@ -7,6 +7,7 @@ level); the shapes are compared with the sync ORM's ``FETCH_PEERS``, which build
 from __future__ import annotations
 
 import operator
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -15,7 +16,8 @@ import pytest
 from django.core.exceptions import FieldFetchBlocked  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models import FETCH_PEERS  # ty: ignore[missing-module-member] - missing from django-types
 
-from harness.catalog.models import Author, Book, Comment, Restaurant
+from asyncopation._django import query as dq
+from harness.catalog.models import Author, AuthorProfile, Book, Comment, Restaurant
 from tests.support.alist_probe import recorded_statements
 from tests.support.connect_counter import count_sync_connection_attempts
 from tests.support.seeded import in_sync
@@ -32,7 +34,7 @@ class PeersLevel:
     members_are_the_objects: bool  # the lists hold exactly these objects, in row order
 
 
-def _level(objects: list[Any]) -> PeersLevel:
+def peers_level(objects: list[Any]) -> PeersLevel:
     present = [obj for obj in objects if obj is not None]
     lists = {id(obj._state.peers): obj._state.peers for obj in present}
     first = next(iter(lists.values()), [])
@@ -44,7 +46,48 @@ def _level(objects: list[Any]) -> PeersLevel:
 def _levels(rows: list[Any], paths: tuple[str, ...]) -> tuple[PeersLevel, ...]:
     getters = [operator.attrgetter(path) if path else (lambda row: row) for path in paths]
     # A nullable relation loaded by `select_related` is cached as `None`: the getter returns it.
-    return tuple(_level([get(row) for row in rows]) for get in getters)
+    return tuple(peers_level([get(row) for row in rows]) for get in getters)
+
+
+def _sharing(objects: list[Any], peers: list[Any]) -> list[Any]:
+    """``objects``, each given the same ``peers`` list of weakrefs."""
+    for obj in objects:
+        dq.set_peers(obj, peers)
+    return objects
+
+
+def _dead_ref() -> weakref.ref[Any]:
+    return weakref.ref(Book(pk=99))  # the Book is collected on return (CPython refcounting)
+
+
+def _shared() -> list[Any]:
+    books = [Book(pk=1), Book(pk=2), Book(pk=3)]
+    return _sharing(books, [weakref.ref(book) for book in books])
+
+
+def _two_lists() -> list[Any]:
+    first, second = Book(pk=1), Book(pk=2)
+    return _sharing([first], [weakref.ref(first)]) + _sharing([second], [weakref.ref(second)])
+
+
+def _wrong_order() -> list[Any]:
+    books = [Book(pk=1), Book(pk=2)]
+    return _sharing(books, [weakref.ref(book) for book in reversed(books)])
+
+
+def _with_a_dead_ref() -> list[Any]:
+    books = [Book(pk=1), Book(pk=2)]
+    return _sharing(books, [weakref.ref(book) for book in books] + [_dead_ref()])
+
+
+# (objects of one level, the PeersLevel `peers_level` reports for them)
+LEVEL_SHAPES = [
+    pytest.param(_shared, PeersLevel(1, 3, True), id="one-shared-list"),
+    pytest.param(_two_lists, PeersLevel(2, 1, True), id="two-lists"),
+    pytest.param(_wrong_order, PeersLevel(1, 2, False), id="wrong-order"),
+    pytest.param(_with_a_dead_ref, PeersLevel(1, 3, False), id="dead-weakref"),
+    pytest.param(lambda: [None, None], PeersLevel(0, 0, True), id="all-none"),
+]
 
 
 def shared_levels(levels: tuple[PeersLevel, ...]) -> tuple[PeersLevel, ...]:
@@ -117,6 +160,7 @@ async def access_after_alist(build: Build, name: str) -> BlockedAccess:
 # (build, attribute needing a fetch): one per Django fetcher, an MTI parent link and deferred fields.
 UNLOADED_ACCESSES = [
     pytest.param(lambda: Book.objects.order_by("pk"), "author", id="forward-fk"),
+    pytest.param(lambda: AuthorProfile.objects.order_by("pk"), "author", id="forward-one-to-one"),
     pytest.param(lambda: Restaurant.objects.order_by("pk"), "place_ptr", id="mti-parent-link"),
     pytest.param(
         lambda: Author.objects.filter(profile__isnull=False).order_by("pk"),
@@ -125,6 +169,9 @@ UNLOADED_ACCESSES = [
     ),
     pytest.param(lambda: Comment.objects.order_by("pk"), "target", id="generic-foreign-key"),
     pytest.param(lambda: Book.objects.only("pk").order_by("pk"), "title", id="deferred-field"),
+    pytest.param(
+        lambda: Book.objects.only("pk").order_by("pk"), "author_id", id="deferred-fk-attname"
+    ),
     pytest.param(
         lambda: Restaurant.objects.only("serves_pizza").order_by("pk"),
         "name",

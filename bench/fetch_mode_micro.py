@@ -7,16 +7,19 @@ than 10% slower with it than with ``FETCH_RAISE``, the decision is reopened.
 Cases are named ``fetch_mode.<what>1000.<mode>``:
 
 * ``alist1000`` - ``engine.evaluate.evaluate_list`` of a fresh 1000-row QuerySet (compile, execute,
-  materialize): the gate. Both modes go through ``evaluate_list`` directly, because ``aq()`` clones
-  a ``FETCH_RAISE`` QuerySet into ``FETCH_RAISE_PEERS``.
+  materialize). Both modes go through ``evaluate_list`` directly, because ``aq()`` clones a
+  ``FETCH_RAISE`` QuerySet into ``FETCH_RAISE_PEERS``.
 * ``materialize1000`` - ``engine.materialize.materialize`` alone over rows fetched once (no I/O):
-  the weakref cost without database noise; informational.
+  the weakref cost without the compile and database time, which would dilute a materialization
+  slowdown in ``alist1000``.
 
-The 1000 rows are ten ``UNION ALL`` copies of the 100 seeded books (``harness.seed.N_BOOKS``), so
+Both are gated: the decision is reopened when either paired median is above 1.10x.
+
+The 1000 rows are ``UNION ALL`` copies of the seeded books (ten of ``harness.seed.N_BOOKS`` = 100), so
 the instances are plain ``Book`` rows built by ``ModelIterable``. Each round times a batch of calls
 per case (interleaved, the order rotated every round); ``p50`` is the median of the per-round means.
 The ``raise_peers`` rows carry the paired ratio (per round: peers mean / raise mean; median and
-IQR over the rounds) and the gate verdict in the ``note`` column.
+IQR over the rounds) and their gate verdict in the ``note`` column.
 """
 
 from __future__ import annotations
@@ -49,8 +52,12 @@ def selected(only: set[str]) -> list[str]:
 
 def _thousand_books(mode: Any) -> Any:
     from harness.catalog.models import Book
+    from harness.seed import N_BOOKS
 
-    copies = [Book.objects.order_by() for _ in range(ROWS // 100)]
+    copies_count, remainder = divmod(ROWS, N_BOOKS)
+    if remainder:
+        raise RuntimeError(f"{ROWS} rows are not a whole number of copies of {N_BOOKS} books")
+    copies = [Book.objects.order_by() for _ in range(copies_count)]
     return copies[0].union(*copies[1:], all=True).fetch_mode(mode)
 
 
@@ -133,7 +140,7 @@ async def run(names: list[str], calls: int, rounds: int) -> dict[str, dict[str, 
         q1, _, q3 = statistics.quantiles(ratios, n=4) if len(ratios) > 1 else [median] * 3
         row = results[f"fetch_mode.{what}.raise_peers"]
         row["paired_ratio"] = {"median": median, "q1": q1, "q3": q3}
-        verdict = ("PASS" if median <= GATE else "FAIL") if what == "alist1000" else "info"
+        verdict = "PASS" if median <= GATE else "FAIL"
         row["note"] = (
             f"paired ratio {median:.3f}x [{q1:.3f}-{q3:.3f}] vs raise; "
             f"gate <= {GATE:.2f}x: {verdict}"

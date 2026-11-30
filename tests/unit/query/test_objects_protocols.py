@@ -147,7 +147,7 @@ def test_repr_of_aobjects_runs_no_sql(no_sql):
 
 
 @pytest.mark.parametrize("name", EVALUATORS)
-async def test_an_evaluator_runs_on_a_fetch_raise_queryset_of_the_bound_model(
+async def test_an_evaluator_runs_on_a_fetch_raise_peers_queryset_of_the_bound_model(
     evaluator_calls, name
 ):
     # given

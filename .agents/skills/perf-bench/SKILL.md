@@ -64,10 +64,10 @@ rows fetched once (no I/O), each in Django's `FETCH_RAISE` (`raise`) and in `FET
 (`raise_peers`). Both modes go through the engine directly, because `aq()` clones a `FETCH_RAISE`
 QuerySet into `FETCH_RAISE_PEERS`. Rounds are interleaved (`--fetch-mode-calls`, default 10 calls
 per batch; `--fetch-mode-rounds`, default 21); the `raise_peers` rows carry the paired ratio
-(per-round peers / raise, median and IQR) and, for `alist1000`, the ADR-0010 gate verdict: a
-median above 1.10x reopens the decision (peers only on request). Under load, raise the rounds
-and calls (`--fetch-mode-calls 30 --fetch-mode-rounds 61`) and trust `materialize1000` for the
-weakref cost itself.
+(per-round peers / raise, median and IQR) and the ADR-0010 gate verdict; both cases are gated
+(`alist1000` alone would dilute a materialization slowdown with compile and database time): a
+median above 1.10x in either reopens the decision (peers only on request). Under load, raise the
+rounds and calls (`--fetch-mode-calls 30 --fetch-mode-rounds 61`).
 
 Compare ratios, not absolute times, and rerun when the load is high. Real-DB ratios within about
 +-5% are noise. Driver overhead (driver minus `getconn`), as ranges: `noio` (plain fake) about

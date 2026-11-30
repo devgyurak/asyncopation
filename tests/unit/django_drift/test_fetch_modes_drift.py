@@ -10,8 +10,11 @@ from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member] - 
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from tests.support.fetch_mode_drift import (
+    FETCH_MODE_CLASSES,
     TRACK_PEERS_READERS,
+    class_surface,
     comparison_lines,
+    fetch_mode_classes,
     mode_comparisons,
     track_peers_readers,
     track_peers_reads,
@@ -40,11 +43,18 @@ def test_django_never_compares_a_fetch_mode_with_one_of_its_modes():
     assert comparisons == []
 
 
-def test_django_reads_track_peers_only_in_the_two_iterables_and_the_populator():
+def test_django_reads_track_peers_once_in_each_iterable_and_in_the_populator():
     # when
     readers = track_peers_readers()
     # then
     assert readers == TRACK_PEERS_READERS
+
+
+def test_django_fetch_mode_classes_keep_their_bases_and_members():
+    # when
+    classes = fetch_mode_classes()
+    # then: a new hook on FetchMode (next to `track_peers`) would bypass FetchRaisePeers
+    assert classes == FETCH_MODE_CLASSES
 
 
 # -- the detectors themselves ---------------------------------------------------------------------
@@ -60,13 +70,20 @@ def test_django_reads_track_peers_only_in_the_two_iterables_and_the_populator():
         "x = isinstance(mode, FetchRaise)",
         "x = isinstance(mode, (fetch_modes.FetchPeers, int))",
         "x = type(mode) is FetchOne",
+        "x = type(mode).__name__ == 'FetchRaise'",
+        "x = mode.__reduce__() == 'FETCH_RAISE'",
+        "x = {FETCH_ONE: 1}[mode]",
+        "from django.db.models import FETCH_RAISE as R\nx = mode is R",
+        "import django.db.models.fetch_modes.FetchPeers as P\nx = isinstance(mode, P)",
+        "match mode:\n    case FetchRaise():\n        pass",
+        "match mode:\n    case fetch_modes.FETCH_RAISE:\n        pass",
     ],
 )
 def test_comparison_lines_finds_a_comparison_that_singles_out_a_mode(source):
     # when
     lines = comparison_lines(ast.parse(source))
     # then
-    assert lines == [1]
+    assert len(lines) == 1
 
 
 @pytest.mark.parametrize(
@@ -87,11 +104,26 @@ class A:
     def f(self):
         def g():
             return getattr(mode, "track_peers")
-        return self.fetch_mode.track_peers
+        return self.fetch_mode.track_peers or other.track_peers
 def h(mode):
     mode.track_peers = True
 """
     # when
     readers = track_peers_reads(ast.parse(source))
     # then
-    assert readers == {"<module>", "A.f", "A.f.<locals>.g"}
+    assert readers == {"<module>": 1, "A.f": 2, "A.f.<locals>.g": 1}
+
+
+def test_class_surface_lists_bases_and_class_body_names():
+    # given
+    source = """
+class A(B, mod.C):
+    x = 1
+    y: int = 2
+    def f(self): pass
+    class D: pass
+"""
+    # when
+    surface = class_surface(ast.parse(source))
+    # then
+    assert surface == {"A": (("B", "C"), ("D", "f", "x", "y"))}

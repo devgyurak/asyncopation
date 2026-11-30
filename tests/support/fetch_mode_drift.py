@@ -1,24 +1,32 @@
 """Behaviour pins of `FETCH_RAISE_PEERS` against Django's source (ADR-0010 Decision 9).
 
 The subclass works because Django only ever calls ``fetch_mode.fetch(...)`` and reads
-``fetch_mode.track_peers``: it never compares a mode with one of its ``FETCH_*`` singletons and
-reads ``track_peers`` in exactly the two iterables and the ``select_related`` populator. The
-Django package is read and parsed (``ast``), never executed, so the pins also run in the
-``django-main`` canary.
+``fetch_mode.track_peers``: it never singles out one of its modes (identity or equality with a
+``FETCH_*`` singleton, ``isinstance`` / ``match`` on a mode class, a dict keyed by a mode, a
+comparison with a mode's name as a string), it reads ``track_peers`` once in each of the two
+iterables and the ``select_related`` populator, and the fetch-mode classes have no other hook
+our subclass would miss. The Django package is read and parsed (``ast``), never executed, so the
+pins also run in the ``django-main`` canary.
+
+Known gaps of the detector (a check written this way would go unnoticed): a mode reached through a
+variable that is neither a mode name nor an import alias of one (``m = FETCH_RAISE`` then
+``x is m``), and ``getattr(models, "FETCH_" + name)``.
 """
 
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
 import django
 
 _ROOT = Path(django.__file__).resolve().parent
+FETCH_MODES_PATH = "db/models/fetch_modes.py"
 
-# The names a comparison would use to single out a mode (`mode is FETCH_RAISE`, `mode ==
-# DEFAULT_FETCH_MODE`, `isinstance(mode, FetchRaise)`, `type(mode) is FetchPeers`).
+# The names a check would use to single out a mode (`mode is FETCH_RAISE`, `mode ==
+# DEFAULT_FETCH_MODE`, `isinstance(mode, FetchRaise)`, `type(mode).__name__ == "FetchPeers"`).
 MODE_NAMES = frozenset(
     {
         "FETCH_ONE",
@@ -33,14 +41,21 @@ MODE_NAMES = frozenset(
 )
 _COMPARISONS = (ast.Is, ast.IsNot, ast.Eq, ast.NotEq, ast.In, ast.NotIn)
 
-# Where Django 6.1.3 reads `track_peers` (outside `fetch_modes.py`, which defines it).
-TRACK_PEERS_READERS = frozenset(
-    {
-        ("db/models/query.py", "ModelIterable.__iter__"),
-        ("db/models/query.py", "RawModelIterable.__iter__"),
-        ("db/models/query.py", "RelatedPopulator.populate"),
-    }
-)
+# Where Django 6.1.3 reads `track_peers`, and how often.
+TRACK_PEERS_READERS = {
+    ("db/models/query.py", "ModelIterable.__iter__"): 1,
+    ("db/models/query.py", "RawModelIterable.__iter__"): 1,
+    ("db/models/query.py", "RelatedPopulator.populate"): 1,
+}
+
+# The classes of Django 6.1.3's `fetch_modes.py`: bases and class-body names. A new hook on a base
+# class (next to `track_peers`) or a new mode shows up here.
+FETCH_MODE_CLASSES = {
+    "FetchMode": ((), ("__slots__", "fetch", "track_peers")),
+    "FetchOne": (("FetchMode",), ("__reduce__", "__slots__", "fetch")),
+    "FetchPeers": (("FetchMode",), ("__reduce__", "__slots__", "fetch", "track_peers")),
+    "FetchRaise": (("FetchMode",), ("__reduce__", "__slots__", "fetch")),
+}
 
 
 def _modules_mentioning(word: str) -> Iterator[tuple[str, ast.Module]]:
@@ -53,40 +68,61 @@ def _modules_mentioning(word: str) -> Iterator[tuple[str, ast.Module]]:
 
 
 def _name_of(node: ast.AST) -> str | None:
+    """The name a node refers to: a name, an attribute or a string constant."""
     if isinstance(node, ast.Name):
         return node.id
     if isinstance(node, ast.Attribute):
         return node.attr
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
     return None
 
 
-def _mentions_a_mode(nodes: list[ast.expr]) -> bool:
+def _mode_names_of(module: ast.Module) -> frozenset[str]:
+    """``MODE_NAMES`` plus the aliases ``module`` imports them under (``import ... as R``)."""
+    aliases = {
+        alias.asname
+        for node in ast.walk(module)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+        if alias.asname and alias.name.rpartition(".")[2] in MODE_NAMES
+    }
+    return MODE_NAMES | aliases
+
+
+def _mentions(nodes: list[ast.AST], names: frozenset[str]) -> bool:
     """Whether a mode name appears anywhere in ``nodes`` (a tuple of modes included)."""
-    return any(_name_of(inner) in MODE_NAMES for node in nodes for inner in ast.walk(node))
+    return any(_name_of(inner) in names for node in nodes for inner in ast.walk(node))
 
 
-def _singles_out_a_mode(node: ast.AST) -> bool:
+def _singles_out_a_mode(node: ast.AST, names: frozenset[str]) -> bool:
     if isinstance(node, ast.Compare) and any(isinstance(op, _COMPARISONS) for op in node.ops):
-        return _mentions_a_mode([node.left, *node.comparators])
+        return _mentions([node.left, *node.comparators], names)
     if isinstance(node, ast.Call) and _name_of(node.func) in {"isinstance", "issubclass"}:
-        return _mentions_a_mode(node.args)
+        return _mentions(list(node.args), names)
+    if isinstance(node, ast.Dict):
+        return _mentions([key for key in node.keys if key is not None], names)
+    if isinstance(node, ast.MatchClass):
+        return _mentions([node.cls], names)
+    if isinstance(node, ast.MatchValue):
+        return _mentions([node.value], names)
     return False
 
 
 def comparison_lines(module: ast.Module) -> list[int]:
-    """The lines of ``module`` with a comparison or ``isinstance`` check that singles out a mode."""
+    """The lines of ``module`` with a check that singles out a mode."""
+    names = _mode_names_of(module)
     return sorted(
         {
             node.lineno
             for node in ast.walk(module)
-            if isinstance(node, ast.Compare | ast.Call) and _singles_out_a_mode(node)
+            if isinstance(node, ast.expr | ast.pattern) and _singles_out_a_mode(node, names)
         }
     )
 
 
 def mode_comparisons() -> list[str]:
-    """``path:line`` of every comparison or ``isinstance`` check in Django's source that singles
-    out a fetch mode."""
+    """``path:line`` of every check in Django's source that singles out a fetch mode."""
     found = {
         f"{relative}:{line}"
         for name in ("FETCH_", "Fetch")
@@ -118,21 +154,48 @@ def _reads_track_peers(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and node.value == "track_peers"
 
 
-def track_peers_reads(module: ast.Module) -> set[str]:
-    """The innermost function (``<module>`` outside any) of every read of ``track_peers``."""
+def track_peers_reads(module: ast.Module) -> Counter[str]:
+    """How often each innermost function (``<module>`` outside any) reads ``track_peers``."""
     owner: dict[int, str] = {}
     for qualname, function in _functions(module):
         owner.update((id(node), qualname) for node in ast.walk(function))
-    return {
+    return Counter(
         owner.get(id(node), "<module>") for node in ast.walk(module) if _reads_track_peers(node)
-    }
+    )
 
 
-def track_peers_readers() -> set[tuple[str, str]]:
-    """``(path, innermost function)`` of every read of ``track_peers`` outside ``fetch_modes.py``."""
+def track_peers_readers() -> dict[tuple[str, str], int]:
+    """``{(path, innermost function): reads}`` of every read of ``track_peers`` in Django."""
     return {
-        (relative, qualname)
+        (relative, qualname): count
         for relative, module in _modules_mentioning("track_peers")
-        if relative != "db/models/fetch_modes.py"
-        for qualname in track_peers_reads(module)
+        for qualname, count in track_peers_reads(module).items()
     }
+
+
+def class_surface(module: ast.Module) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """``{class: (base names, sorted class-body names)}`` of the top-level classes of ``module``."""
+    return {
+        node.name: (
+            tuple(str(_name_of(base)) for base in node.bases),
+            tuple(sorted(_body_names(node))),
+        )
+        for node in module.body
+        if isinstance(node, ast.ClassDef)
+    }
+
+
+def _body_names(node: ast.ClassDef) -> Iterator[str]:
+    for statement in node.body:
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield statement.name
+        elif isinstance(statement, ast.Assign):
+            yield from (str(_name_of(target)) for target in statement.targets)
+        elif isinstance(statement, ast.AnnAssign):
+            yield str(_name_of(statement.target))
+
+
+def fetch_mode_classes() -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """The class surface of Django's ``fetch_modes.py``."""
+    source = (_ROOT / FETCH_MODES_PATH).read_text(encoding="utf-8")
+    return class_surface(ast.parse(source))

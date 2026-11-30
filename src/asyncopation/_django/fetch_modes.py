@@ -17,8 +17,10 @@ from typing import Any
 
 from django.core.exceptions import FieldFetchBlocked  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.fetch_modes import FetchRaise  # ty: ignore[import-not-found] - missing from django-types
+from django.db.models.fields.related_descriptors import ReverseOneToOneDescriptor
+from django.db.models.query_utils import DeferredAttribute
 
-__all__ = ["FETCH_RAISE_PEERS", "FetchRaisePeers", "is_raising"]
+__all__ = ["FETCH_RAISE_PEERS", "FetchRaisePeers", "attribute_name", "is_raising"]
 
 
 class FetchRaisePeers(FetchRaise):
@@ -33,7 +35,9 @@ class FetchRaisePeers(FetchRaise):
             super().fetch(fetcher, instance)
         except FieldFetchBlocked as error:
             # Django's message is kept as it is; only the hint is ours.
-            error.add_note(f'Load it first with: await afetch(instance, "{fetcher.field.name}")')
+            error.add_note(
+                f'Load it first with: await afetch(instance, "{attribute_name(fetcher)}")'
+            )
             raise
 
     def __reduce__(self) -> str:
@@ -41,6 +45,19 @@ class FetchRaisePeers(FetchRaise):
 
 
 FETCH_RAISE_PEERS = FetchRaisePeers()
+
+
+def attribute_name(fetcher: Any) -> str:
+    """The attribute whose access reached ``fetcher`` (what ``afetch()`` takes, ADR-0010 Decision 2).
+
+    Django's message names ``fetcher.field.name``, which is the relation for a deferred FK attname
+    (``book.author_id``) and the related query name for a reverse one-to-one.
+    """
+    if isinstance(fetcher, DeferredAttribute):
+        return fetcher.field.attname
+    if isinstance(fetcher, ReverseOneToOneDescriptor):
+        return fetcher.related.accessor_name
+    return fetcher.field.name
 
 
 def is_raising(mode: Any) -> bool:

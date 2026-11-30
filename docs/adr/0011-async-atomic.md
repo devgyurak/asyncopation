@@ -7,7 +7,8 @@
   the architect design check; acceptance: to be confirmed in the PR review
 - Architect review: design check 2026-11-30: APPROVE WITH CHANGES (11 points, required changes
   applied); review of the draft 2026-11-30: APPROVE WITH CHANGES (15 changes applied); final
-  review: PENDING
+  review 2026-11-30: APPROVE WITH CHANGES (2 changes applied); ADR-0001 / ADR-0003 / ADR-0007
+  amendment verdicts on their own Amended lines
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -76,7 +77,7 @@ Django's silent rollback, accept a sync function under the decorator (it fails w
 build savepoint ids from the thread id.
 
 Layering: `asyncopation.transaction` (layer 3) sits below `engine` and above `connection`, so it
-cannot use `engine.runner.run_core` (ADR-0007 Decision 1). It may import `connection` and `_django`.
+cannot use the engine runners `run_core` / `run_scopeless_core` (ADR-0007 Decision 1). It may import `connection` and `_django`.
 
 ## Options
 ### A - `async def` port of `Atomic` (django-async-backend, Django PR #19576)
@@ -86,7 +87,8 @@ against ADR-0007 (ported orchestration is a sans-I/O core).
 ### B - Sans-I/O cores in `transaction`, driven by that layer's own loop; state on the pin
 + the `Atomic` / `BaseDatabaseWrapper` logic is written once, with Django's structure and branch
 order, and unit-testable over a recording driver or a sync runner; the layering stays as it is.
-- a second drive loop beside `engine.runner.run_core` that must keep the same contract;
+- another drive loop beside the engine's `run_core` / `run_scopeless_core` that must keep the same
+contract;
 ADR-0007 Option D and Decisions 1 and 5 need an amendment.
 
 ### C - Sans-I/O cores served by the engine runner
@@ -248,7 +250,9 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    is not a `django.db.Error`, or a `BaseException`) first sets `needs_rollback = True` and
    `rollback_exc` to that exception, before the exception propagates or becomes a note. So no
    enclosing block can COMMIT the writes of a block whose savepoint was neither rolled back nor
-   released. (In the core this is an `except BaseException` that re-raises, which ADR-0007 allows.)
+   released. (In the core this is an `except BaseException` that re-raises, which ADR-0007 allows. For a
+   `BaseException` the drive loop ends the core with `close()`, so the core sees only
+   `GeneratorExit`; the drive loop then sets `rollback_exc` to the original exception.)
    Django closes a connection whose ROLLBACK failed; the port has no such request: an outermost
    exit that did not end its transaction relies on the driver's reset when the pin returns the
    connection (the psycopg driver's `PostgresConnection.reset()` rolls back an open transaction or
@@ -321,7 +325,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
 - `await on_commit(fn)` is required; a missing `await` registers nothing (only a `RuntimeWarning`).
 - Hooks are at-most-once around cancellations after COMMIT; a hook that must run reliably belongs
   in an outbox, as with Django.
-- A second drive loop must keep `run_core`'s contract; both are tested against one table of cases.
+- A third drive loop must keep the engine runners' contract; all three are tested against one table
+  of cases.
 - The pinned `_check` reads one more attribute (`transaction`), on every pinned statement.
 - Work inside a block stays in its task (ADR-0001): `gather` children that query, nest a block or
   call `on_commit` raise `ConcurrentQueryError`.
@@ -343,8 +348,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   function and an async generator function; bare `@async_atomic`;
   `inspect.iscoroutinefunction(wrapper)`; `on_commit` with an unknown alias raises
   `ImproperlyConfigured`.
-- unit: the drive loop and `run_core` pass the same throw / close / note contract cases (one shared
-  table in `tests/support/`): no `CancelledError` thrown into a core, an `Exception` from `close()`
+- unit: the drive loop, `run_core` and `run_scopeless_core` pass the same throw / close / note
+  contract cases (one shared table in `tests/support/`): no `CancelledError` thrown into a core, an `Exception` from `close()`
   noted, an exit-path `Exception` a note on the block's exception.
 - unit (drift): a source drift test pins Django's durable and `on_commit` messages, the
   broken-transaction message and the logger name.

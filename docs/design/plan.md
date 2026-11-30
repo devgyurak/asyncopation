@@ -190,21 +190,30 @@ setup) and translates exceptions to `django.db`; SQL shape stays with Django's `
 
 ### 4.5 Lazy loading
 
-Python attribute access cannot be awaited, so the approach is **explicit async accessors + `FETCH_RAISE` by default**.
+Python attribute access cannot be awaited, so the approach is **explicit async accessors + a raising fetch mode by default** ([ADR-0010](../adr/0010-async-fetch-modes-afetch.md)).
 
 ```python
-books = await Book.aobjects.filter(...).alist()  # aobjects defaults to FETCH_RAISE
+books = await Book.aobjects.filter(...).alist()  # aobjects defaults to FETCH_RAISE_PEERS
 books[0].author  # not loaded -> FieldFetchBlocked (fail fast)
-await books[0].afetch("author")  # async FETCH_PEERS: fills all peers with one query
+await books[0].afetch("author")  # AFETCH_PEERS: fills all peers with one query
 books[1].author  # already filled, sync access OK
+await afetch(books[0], "title", mode=AFETCH_ONE)  # free function; deferred fields too
 ```
+
+- The default mode is `FETCH_RAISE_PEERS`: it raises like Django's `FETCH_RAISE` but tracks peers
+  (`track_peers = True`), so Django's own `ModelIterable` / `RelatedPopulator` / fetcher
+  propagation build the peers list `afetch()` batches over.
+- `afetch(instance, name, /, *, mode=AFETCH_PEERS)` and the `AsyncFetch` descriptor
+  (`afetch = AsyncFetch()`, `AsyncFetch.attach(Model)`) cover forward FK / one-to-one, reverse
+  one-to-one, GenericForeignKey and deferred fields; one name, one level per call.
 
 - Descriptors returning awaitables (`await book.author`) are **not adopted**:
   - the return type would depend on whether the relation is loaded;
   - `book.author.name` would break even when `select_related` already loaded it;
   - for reference, SQLAlchemy separated `awaitable_attrs` and `lazy="raise"` for the same reason.
-- `afetch` follows the semantics of Django 6.1 fetch modes (`AFETCH_ONE` / `AFETCH_PEERS`).
-- If internal APIs such as Django 6.1's peer tracking (weakref list) are reused, **pin the supported Django versions** and run a per-version test matrix.
+- `afetch` follows the semantics of Django 6.1 fetch modes (`AFETCH_ONE` / `AFETCH_PEERS`): it returns or raises what the attribute access returns under `FETCH_ONE` / `FETCH_PEERS`; the objects it loads are `FETCH_RAISE_PEERS`.
+- The fetchers' `fetch_one` / `fetch_many` do sync I/O in the middle, so they are ported as sans-I/O cores (ADR-0007); the peers path needs a **single-level prefetch core**, built in Phase 3 (#15) and extended by Phase 4 (#17). `Evaluate` requests and the async ContentType warm-up arrive with it.
+- Version pinning: the `django>=6.1,<6.2` pin, the ledger and the drift suite (with AST pins of every ported Django function, also run by the `django-main` canary); no per-version test matrix (ADR-0010 Decision 9).
 
 ### 4.6 Eager loading
 
@@ -253,7 +262,7 @@ Compare the same endpoints in three configurations:
 | 0 | **Test harness**: differential test runner, QuerySet generation strategies, async query capture, CI matrix | Medium | harness, CI |
 | 1 | Driver abstraction + compile-only connection + `aq()` / `aobjects` read API (`alist`/`aget`/`afirst`/`acount`/`aexists`; `async for` on `aq()`) - PG -> MySQL. Refines the harness against the real implementation | Medium | first working version |
 | 2 | `select_related`, `values` / `values_list` | Medium-low | |
-| 3 | **`afetch` + `FETCH_RAISE` by default + async peer loading** (flagship feature) | Medium-high | async fetch modes |
+| 3 | **`afetch` + a raising fetch mode by default (`FETCH_RAISE_PEERS`) + async peer loading** (flagship feature) | Medium-high | async fetch modes |
 | 4 | Async port of `prefetch_related`, `aq()` adapter | High | |
 | 5 | Writes (`acreate`/`asave`/`aupdate`/`adelete`), async `Collector`, `async_atomic`, `Signal.asend` integration | High | |
 | 6 | Benchmarks, docs, first public release | Medium | README comparison table |
@@ -286,6 +295,12 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] First differential test passing (`tests/integration/test_harness_selfcheck.py::test_asyncopation_list_matches_sync`) on PostgreSQL, with `aget` / `afirst` / `acount` / `aexists` / `async for`, the `aobjects` descriptor and the sans-I/O runner with the `get_aggregation` / `has_results` cores (#6, PR #67; MySQL/MariaDB with the MySQL wrapper, #6, PR #68 / #7)
 - [x] Manager-level `aobjects` (ADR-0009): manager-only methods proxied and re-wrapped, async manager methods on an `AsyncObjects` subclass, coroutines a manager defines refused (#72)
 - [ ] Reproduce the same flow on asyncmy; acceptance (#7): the server-info probe builds `MySQLServerInfo(*row)` from the exact `SELECT` whose column order matches Django's `row[n]` contract (ADR-0008 Decision 5; the source drift test pins the field order)
+
+### Phase 3 checklist (async fetch modes)
+
+- [x] Research Django 6.1 fetch-mode internals (four fetchers, single-level prefetch path, two spikes) and decide the `afetch()` shape, the `FETCH_RAISE_PEERS` default, the reuse/port split and the pinning consequences (#14, [ADR-0010](../adr/0010-async-fetch-modes-afetch.md))
+- [ ] `afetch()` / `AsyncFetch` with `AFETCH_ONE` / `AFETCH_PEERS`, `FETCH_RAISE_PEERS` by default, forward FK / O2O, reverse O2O, GenericForeignKey and deferred fields, the single-level prefetch core and `Evaluate` (#15)
+- [ ] N+1 benchmark: `afetch` peers vs `prefetch_related` (#16)
 
 ### Phase 5 checklist (writes and transactions)
 

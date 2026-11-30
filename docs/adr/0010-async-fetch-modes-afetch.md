@@ -1,0 +1,472 @@
+# ADR-0010: Async fetch modes - `afetch()`, a raising mode that tracks peers, and the reuse/port split
+
+- Status: Accepted
+- Date: 2026-11-30
+- Deciders: maintainer (@devgyurak) - directions 1-6 approved 2026-11-30 on #14 as the starting
+  draft; the maintainer asked for an ADR-0006 Decision 4 amendment, which the `docs-and-adr` rule
+  does not allow here (see the end of Context), so accepting this ADR also accepts the change of form
+  to a partial supersession; accepted by: maintainer (@devgyurak), 2026-11-30 (the final wording
+  and the partial-supersession form of ADR-0006 and ADR-0009 Decision 4) in the PR #77 review
+- Architect review: APPROVE WITH CHANGES (architect review 2026-11-30, 16 required changes
+  applied; re-review 2026-11-30: APPROVE WITH CHANGES, 4 remaining changes applied; final: APPROVE)
+- Supersedes in part: [ADR-0006](0006-public-api-attachment.md) Decision 4 and the PR #67 mark of
+  its Decision 2 in so far as they name the mode object `FETCH_RAISE` that `aq()`, `aobjects` and the
+  engine-built clones apply (the raising behaviour stays), and the four ADR-0006 Validation items that
+  pin that object: "copies keep `FETCH_RAISE`" (2026-11-25), "a plain QuerySet that is not in
+  `FETCH_RAISE`" (2026-11-26, PR #65), "the clone of `get_clone` ... and the `order_by("pk")` clone of
+  `first_queryset` are `FETCH_RAISE`" and `test_an_instance_an_engine_built_clone_loads_is_fetch_raise`
+  (2026-11-26, PR #67); every other ADR-0006 Decision and Validation item stays in force.
+  [ADR-0009](0009-async-manager-level-aobjects.md) Decision 4 in so far as it names the mode
+  `FETCH_RAISE` that `aq(manager)`, the fresh `all()` / `get_queryset()` result and re-wrapped
+  user-method results get, and its Validation item "a copied QuerySet method returns an
+  `AsyncQuerySet` in `FETCH_RAISE`"; every other ADR-0009 item stays in force
+
+## Context
+Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
+`aq()` load instances in a raising fetch mode and `await obj.afetch("relation")` loads a relation
+(by default for all peers in one query) after which plain attribute access works. ADR-0006 Decision 4
+already applies `FETCH_RAISE` and states that `afetch()` is explicit and non-recursive. Issue #14
+researches Django 6.1.3's fetch-mode internals before #15 implements it; this ADR records the
+findings (four `django-researcher` reports, one per fetcher, plus one on the single-level prefetch
+path, and two spikes) and the decisions. Paths below are relative to `django/` of Django 6.1.3.
+
+### Fetch modes (`db/models/fetch_modes.py`)
+- `FetchMode` (`track_peers = False`, abstract `fetch(fetcher, instance)`), `FetchOne`
+  (`fetcher.fetch_one(instance)`), `FetchPeers` (`track_peers = True`; dereferences
+  `instance._state.peers`, calls `fetch_many(live)` when more than one peer is alive, else
+  `fetch_one`) and `FetchRaise` (raises `FieldFetchBlocked(f"Fetching of
+  {instance.__class__.__qualname__}.{fetcher.field.name} blocked.") from None`). Each singleton's
+  `__reduce__` returns its global name, so pickling stores a reference, not state.
+- Only the three singletons are exported by `django.db.models`; `FetchMode` and its subclasses are
+  internal. Django never compares a mode by identity: its only reads are `fetch_mode.fetch(...)`
+  in the four fetchers and `fetch_mode.track_peers` in `ModelIterable` (`db/models/query.py:173`),
+  `RawModelIterable` (`:248`) and `RelatedPopulator.populate` (`:3080`).
+- `ModelState.fetch_mode` defaults to `FETCH_ONE` through a non-data descriptor
+  (`db/models/base.py:470-475`); `ModelState.__getstate__` drops `peers` (weakrefs cannot be
+  pickled, `base.py:491-495`). `Model.from_db(..., fetch_mode=)` sets the mode
+  (`base.py:618-630`); `QuerySet.create()` copies the QuerySet's mode (`query.py:753`).
+
+### The four fetchers
+`__get__` of each fetcher does pure pre-checks, then calls `instance._state.fetch_mode.fetch(self,
+instance)`, then reads the cache. The sync I/O is inside `fetch_one` / `fetch_many`.
+
+| Fetcher | Pre-checks before `fetch()` (pure) | `fetch_one` I/O | `fetch_many` I/O | Mode propagated to loaded objects |
+|---|---|---|---|---|
+| `ForwardManyToOneDescriptor` (and `ForwardOneToOneDescriptor`), `fields/related_descriptors.py:234-292`, `:392-410` | cache hit; null local value -> `None` cached, no fetch; value found on a cached ancestor (`_traverse_ancestors`); `RelatedObjectDoesNotExist` for a non-null FK left `None` | `get_object`: `get_queryset(instance=).get(get_reverse_related_filter(instance))` on `_base_manager` (router hint `instance`), then the reverse one-to-one cache. O2O parent link (MTI) builds the parent from the child's columns without a query when none is deferred | `prefetch_related_objects(missing, name)`; for a one-to-one `get_prefetch_querysets` evaluates its QuerySet itself (`:216-219`), for a plain FK `prefetch_one_level` does (`query.py:2924`) | `get_queryset(...).fetch_mode(instance._state.fetch_mode)` (`:172`); MTI parent copies `_state.fetch_mode` but no peers (`:408`) |
+| `ReverseOneToOneDescriptor`, `:527-577` | cache hit (a cached `None` raises `RelatedObjectDoesNotExist`); unsaved instance -> `None` cached, no fetch | `get_queryset(instance=).get(**get_forward_related_filter(instance))`; `DoesNotExist` -> `None` cached; forward cache on the loaded object | `prefetch_related_objects(missing, accessor_name)`; `get_prefetch_querysets` evaluates inside (`:503-505`) | `:473` (as above) |
+| `GenericForeignKeyDescriptor` (6.1 separates it from `GenericForeignKey`), `contrib/contenttypes/fields.py:245-294` | cache hit with matching content type and pk; cached `None` returned as is. **The match check calls `get_content_type(obj=rel_obj)`, which queries ContentType on a cold cache even for a loaded object, in every mode (`:263`, may `get_or_create`)** | `get_for_id` (query on a ContentType cache miss), then `model_class()._base_manager.using(instance._state.db).get(pk=)`; missing row -> `None` cached; mode assigned to the target, no peers | `prefetch_related_objects`; `get_prefetch_querysets` groups by content type, resolves each with `get_for_id` and evaluates one `pk__in` QuerySet per content type inside (`:212-221`, routed without hints); `gfk_key` resolves content types again during assignment | fetch_one assigns `rel_obj._state.fetch_mode` (`:288`); fetch_many `queryset.fetch_mode(instances[0]._state.fetch_mode)` (`:221`), one peers list per content type |
+| `DeferredAttribute`, `db/models/query_utils.py:259-317` | attname in `__dict__`; `_check_parent_chain` (MTI parent pk, no query); unsaved instance -> `AttributeError` | `refresh_from_db(fields=[attname])`: `_base_manager.db_manager(None, hints).filter(pk=).only(attname).get()`, then the write-back loop (`base.py:735-817`: also writes pk / parent-link attnames, copies or clears relation caches, copies `_state.db`) | `field.model._base_manager.using(instances[0]._state.db).values_list(attname, flat=True).in_bulk(pks)` (batched by `connections[db].ops.bulk_batch_size`, `query.py:1247-1350`), `setattr` back; a vanished row stays deferred and the requester gets `DoesNotExist` | neither path changes the instance's mode or peers |
+
+Further facts that shape the port:
+- **`FETCH_RAISE` does no I/O before raising**: nothing is cached and no query runs (spike 1 and
+  all four reports), with one exception independent of the mode: the GFK match check above.
+- **A deferred FK attname** (`only("id")`, then `book.author`) runs the `DeferredAttribute` fetch
+  first, then the relation fetch: two fetches, two queries, two mode decisions. Every other attname a
+  fetcher reads before its query triggers the same nested fetch in the instance's mode: the parent's
+  `to_field` value a reverse one-to-one filters on (`get_foreign_related_value`), the GFK
+  content-type and object-id attnames, and the parent-link attname `_check_parent_chain` reads.
+- **The GFK statements on a cold ContentType cache** interleave: `fetch_one` runs `get_for_id`
+  (one ContentType query) then the target query; `fetch_many` runs, per content type in order of
+  first appearance, one `get_for_id` query then one `pk__in` target query. `get_for_model` (the match
+  check of a cached object) creates a missing ContentType row with `get_or_create`, a write.
+- **`fetch_one` and `fetch_many` differ observably** and a faithful port keeps both: a dangling
+  non-null FK raises `DoesNotExist` from `fetch_one` (nothing cached) but is cached as `None` by
+  `fetch_many`, and `__get__` returns that `None` on the first access (its post-fetch return skips the
+  null check) and raises `RelatedObjectDoesNotExist` on the next; `fetch_many` sets
+  `_prefetched_objects_cache = {}` on every missing peer; the GFK `fetch_many` path drops a peer whose
+  cached object is stale (content type or pk changed) and returns the stale object, `fetch_one`
+  refreshes it; the deferred `fetch_one` builds a model instance (`from_db`, `post_init`) while
+  `fetch_many` reads value rows.
+- **Usable as-is from async code** (no I/O): the descriptors' `get_queryset(instance=)`,
+  `get_forward_related_filter` / `get_reverse_related_filter`, `get_local_related_value` /
+  `get_foreign_related_value` (only when the attnames are loaded), `FieldCacheMixin`
+  `is_cached` / `get_cached_value` / `set_cached_value`, `RelatedObjectDoesNotExist`,
+  `normalize_prefetch_lookups`, `get_prefetcher` for these four kinds, the plain-FK
+  `get_prefetch_querysets`, `ContentType.model_class()`, `ContentTypeManager._add_to_cache` (two
+  dict writes into `_cache[alias]`, keyed by id and by `(app_label, model)`; every `db_manager()` copy
+  shares the dict).
+- **Must be ported** because the I/O sits in the middle: every `__get__` (around `fetch()`), every
+  `fetch_one` / `fetch_many`, both forward descriptors' `get_object` (`qs.get()`),
+  `get_prefetch_querysets` of the one-to-one, reverse one-to-one and GFK descriptors (they evaluate
+  before returning), `prefetch_related_objects` (single-level path, Q:2646-2754) and
+  `prefetch_one_level` (prepare Q:2898-2922, evaluate Q:2924, assign Q:2926-2981), the
+  `refresh_from_db` subset the deferred `fetch_one` uses and the flat branch of `in_bulk`.
+  `Model.arefresh_from_db`, `QuerySet.ain_bulk`, `aget` and `aprefetch_related_objects` are
+  `sync_to_async` wrappers (banned, non-negotiable 1).
+
+### Our side today
+- `engine/materialize.py:84-90` (ported `ModelIterable`) already builds a peers list when the
+  QuerySet's mode has `track_peers`, through `_django.query.set_peers`; Django's `RelatedPopulator`
+  (reused through `_django.query.related_populators`) does the same for `select_related` objects.
+  With `FETCH_RAISE` (`track_peers = False`) no peers list is ever built, so `afetch()` would have
+  no peers to batch.
+- `FETCH_RAISE` is compared by identity in `query/queryset.py:312` (`_wrap`) and `:366`
+  (`manager_queryset`, the in-place switch that `aq(manager)` and the manager-level `aobjects` of
+  ADR-0009 share), set by `_raise_clone` (`:323`), by `manager_queryset` (`:368`) and by
+  `_django.query.raise_on_fetch` (the clones `aget` / a querying `afirst` build, `engine/read.py`);
+  `wrap_result` (`:372`) re-wraps user-method results through `_wrap`; dozens of test lines name it.
+- Layers (`pyproject.toml` import-linter): `query` (7) > `deletion | prefetch` (6) > `fetch` (5) >
+  `engine` (4) > ... > `_django` (0). The mode is needed by `query`, by `engine` (through
+  `_django.query.raise_on_fetch`) and by `fetch`; `fetch` cannot import `prefetch`.
+- `aq()` of a Manager, and the manager-level `aobjects` (ADR-0009 Decision 4: copied QuerySet
+  methods, the fresh `all()` / `get_queryset()` result), switch the manager's fresh QuerySet to the
+  mode in place unless it already is `FETCH_RAISE`, which marks it as possibly shared and gets a
+  clone (ADR-0006 Decision 4, PR #65 mark).
+- ADR-0007 runs every synchronous stretch of a core inside `compile_scope`; ADR-0008 Decision 2
+  keeps model construction, `from_db_value` and other user code outside it.
+
+### Spikes (scratchpad only; not in the repository)
+- Spike 1 (sync ORM, SQLite, harness models plus an MTI pair): a `FetchRaise` subclass with
+  `track_peers = True` and `__reduce__` returning its global name gives one shared peers list per
+  evaluation from `ModelIterable` and per `select_related` level from `RelatedPopulator`; it is
+  propagated by `Model.from_db(fetch_mode=)`, by all four fetchers' QuerySets (the objects
+  `fetch_many` loads become peers of each other, `fetch_one` gives a one-element list, the GFK
+  `fetch_one` target gets the mode without peers), by reverse-FK, M2M and `GenericRelation` managers
+  and by `QuerySet.create()`; access raises the same `FieldFetchBlocked` with no query for every
+  fetcher, MTI parent links and deferred parent fields included; `pickle` keeps the mode's identity
+  (peers dropped), `copy` / `deepcopy` return the singleton, a pickled QuerySet keeps it, and
+  `isinstance(mode, FetchRaise)` holds. A loaded GFK read with a cold ContentType cache ran one sync
+  query.
+- Spike 2 (our engine, PostgreSQL, a session-only database): with the subclass set on the
+  wrapper's QuerySet, `alist()` instances and their `select_related` authors share peers lists
+  (100 rows, one list each) and access still raises; `aget` (`raise_on_fetch`), `_wrap` and `aq()`
+  put `FETCH_RAISE` back, so those identity checks are exactly what #15 changes; an engine-built
+  instance pickles with the mode.
+
+Prior art: Django's own `FETCH_PEERS` (the batching semantics we follow), SQLAlchemy
+`lazy="raise"` + `awaitable_attrs`, Hibernate Reactive `Mutiny.fetch()` (explicit, non-recursive),
+Ecto `Repo.preload` on loaded structs.
+
+### Why ADR-0006 is superseded in part, not amended
+The maintainer asked for an amendment of ADR-0006 Decision 4. The `docs-and-adr` rule allows an
+in-place amendment only when the chosen Option is unchanged **and no Validation item becomes
+invalid**; an amendment "must never drop or contradict" one. The Option (C, composition) is
+unchanged, but four Validation items pin the `FETCH_RAISE` object itself: copies keep
+`FETCH_RAISE`; a reflected operator returns a QuerySet "not in `FETCH_RAISE`" (pinned by
+`tests/unit/query/test_chaining.py`, which would then test nothing); the `get_clone` /
+`first_queryset` clones are `FETCH_RAISE`; and
+`test_an_instance_an_engine_built_clone_loads_is_fetch_raise` asserts the `FetchRaise` class. They
+stop holding, so, as ADR-0009 did for ADR-0006 Decision 3, this ADR supersedes the affected parts and
+its Validation replaces each of them. ADR-0009 (Accepted, implemented in #72) is in the same
+position: its Decision 4 applies `FETCH_RAISE` on the manager-level paths and one of its Validation
+items pins "a copied QuerySet method returns an `AsyncQuerySet` in `FETCH_RAISE`", so it is
+superseded in part the same way.
+
+## Options
+### A - `FETCH_RAISE` stays the default; `afetch()` loads one instance, or takes the list
++ no Django subclass, no change to ADR-0006. - no peers exist, so `await book.afetch("author")`
+cannot batch (the flagship N+1 fix of plan §4.5 is lost) unless the caller passes the parents
+(`afetch_many(books, "author")`), which is `prefetch_related` under another name.
+
+### B - Our own peers registry outside Django (`WeakKeyDictionary` filled by our materializer)
++ the mode stays `FETCH_RAISE`. - duplicates Django's peers mechanism; `RelatedPopulator`, the
+fetchers' propagation and related managers would not fill it, so objects loaded by `select_related`
+or by `afetch` itself have no peers unless each of those paths is ported too.
+
+### C - A raising mode that tracks peers (subclass of `FetchRaise`) + explicit `afetch()`
++ Django's own machinery (`ModelIterable`, `RelatedPopulator`, fetcher propagation, managers,
+pickling) builds and carries the peers unchanged (spikes 1 and 2); access still raises exactly like
+`FETCH_RAISE`. - subclasses an internal class (ledger + drift test); one weakref per loaded instance;
+the identity checks and tests that name `FETCH_RAISE` change; pickles reference our module path.
+
+### D - Awaitable descriptors (`await book.author`)
+Rejected in plan §4.5 (the return type depends on load state; `book.author.name` breaks after
+`select_related`).
+
+### E - Run the sync fetchers through `sync_to_async` or a greenlet
+Banned (non-negotiable 1; ADR-0007 option B).
+
+## Decision
+**C.** The six directions approved on #14 hold after the research; this section fixes their detail.
+
+1. **The default mode is `FETCH_RAISE_PEERS`** (approved direction 1). `FetchRaisePeers(FetchRaise)`
+   with `__slots__ = ()`, `track_peers = True` and `__reduce__` returning `"FETCH_RAISE_PEERS"`, and
+   the singleton `FETCH_RAISE_PEERS`, live in **`asyncopation._django.fetch_modes`**: `FetchRaise` is
+   an internal Django class (ledger, guard A203), and the mode is needed by `query`, `engine` and
+   `fetch`, which all sit above `_django` (`fetch` is above `engine` and below `query`, so it cannot
+   hold the mode). Its `fetch()` raises Django's `FieldFetchBlocked` with Django's message unchanged
+   and adds one note (`add_note`) naming `await afetch(instance, "<name>")`.
+   - It replaces `FETCH_RAISE` wherever ADR-0006 and ADR-0009 apply the mode: `aq()`, every
+     QuerySet `aobjects` returns (ADR-0009's manager-level paths: a copied QuerySet method through
+     `aq(manager)`, the fresh `all()` / `get_queryset()` result switched in place by
+     `manager_queryset`, user-method results cloned by `wrap_result`), the wrapper's re-wrapping
+     (`_wrap`, `_raise_clone`, copies) and the engine-built clones (`raise_on_fetch`: `aget`, a
+     querying `afirst`).
+   - **Shared QuerySets stay protected.** Where ADR-0006 Decision 4 treats a QuerySet that is
+     "already `FETCH_RAISE`" as possibly shared, the test becomes `isinstance(mode, FetchRaise)`:
+     `aq(manager)` and the manager-level `aobjects` (`manager_queryset`), given a fresh QuerySet in
+     Django's `FETCH_RAISE` or in `FETCH_RAISE_PEERS`, clone it and never switch it in place. A
+     re-wrapped result whose mode is not `FETCH_RAISE_PEERS` (Django's `FETCH_RAISE` included) is
+     cloned, as any other mode is.
+   - Not public API: users never need the object (they see `FieldFetchBlocked`). Its import path and
+     name are part of the pickle format of instances and stay stable (a drift test pins them).
+2. **`afetch()` API** (directions 3 and 4).
+   ```python
+   from asyncopation import AFETCH_ONE, AsyncFetch, afetch
+
+
+   class Book(models.Model):
+       aobjects = AsyncObjects()
+       afetch = AsyncFetch()  # bound: await book.afetch(name, *, mode=AFETCH_PEERS)
+
+
+   AsyncFetch.attach(User)  # third-party model, like AsyncObjects.attach
+
+   author = await book.afetch("author")  # AFETCH_PEERS: all peers, one query
+   author = await book.afetch("author", mode=AFETCH_ONE)  # this instance only
+   title = await afetch(book, "title")  # free function, any instance
+   ```
+   - `afetch(instance, name, /, *, mode=AFETCH_PEERS)` lives in `asyncopation.fetch`, with the
+     `AsyncFetch` descriptor (a non-data descriptor returning the bound call; `attach(model,
+     name="afetch")` sets it on a model that cannot declare it), `AFETCH_ONE` and `AFETCH_PEERS`;
+     all four are exported lazily from the package root. `Model` is never patched.
+   - `AFETCH_ONE` / `AFETCH_PEERS` are our own constants, not Django fetch modes, and are never set
+     on a QuerySet or instance; any other `mode` value raises `TypeError`. `AFETCH_PEERS` follows
+     `FetchPeers.fetch`: the live peers of `instance._state.peers` (whatever the instance's own mode,
+     so peers of sync-loaded `FETCH_PEERS` instances count), the many-path when more than one is
+     alive, else the one-path. An `aget` result, an unpickled instance, an MTI parent built from its
+     child and a GFK `fetch_one` target have no peers and take the one-path; so `AFETCH_PEERS` on an
+     MTI parent link of `alist()` results queries (the many-path) where `AFETCH_ONE` builds the parent
+     without a query, as in Django.
+   - `name` is what attribute access uses: a forward FK / one-to-one or GFK name, a reverse
+     one-to-one accessor, or a concrete field name or attname (`"title"`, `"author_id"`). The fetcher
+     is found on the class (`type(instance).<name>`) with `isinstance` against the Django descriptor
+     classes of the Context, in `_django`; subclasses are accepted, but their own `__get__` is not
+     honoured (the ported logic runs). Reverse FK, M2M and `GenericRelation` managers raise
+     `TypeError` pointing to `aq(instance.<name>)`; any other attribute raises `TypeError`; an
+     unknown name raises `AttributeError` as `getattr` does. The GFK classes are imported only when
+     `django.contrib.contenttypes` is installed (`_django.apps.is_installed`; its `fields` module
+     imports its models, which raises when the app is absent).
+   - **Result:** `await afetch(obj, name)` returns, or raises, what `obj.<name>` does under the
+     matching Django mode (`FETCH_PEERS` / `FETCH_ONE`), Django's `fetch_one` / `fetch_many`
+     differences included (Context). The relation `__get__`s are ported with `fetch()` replaced by
+     the awaited load; for a deferred attribute the value is read with `getattr` after the load
+     (the attname is then in `__dict__`, so `FileDescriptor` and other `DeferredAttribute`
+     subclasses wrap it as in sync). Afterwards plain attribute access works for the instance and,
+     on the peers path, for every peer the load filled (a GFK: see Decision 7). A relation that is
+     already loaded (`select_related`, a previous `afetch`) costs no query.
+   - **Non-recursive:** one name, one level per call. **Nested attname loads** that Django runs
+     before a fetcher's query (Context: a deferred FK attname, a reverse one-to-one parent's
+     `to_field` value, the GFK content-type / object-id attnames, the parent-link attname of
+     `_check_parent_chain`) are run first, in Django's order, with the call's `mode`, each as the
+     deferred-field load of Decision 4; so `afetch(book, "author")` on a book whose `author_id` is
+     deferred makes Django's two loads.
+3. **Modes of loaded objects.** Every model instance `afetch` loads for the caller is
+   `FETCH_RAISE_PEERS`, whatever the parent's mode (ADR-0006 Decision 4: the engine never hands out
+   instances that lazy-load synchronously). For parents in `FETCH_RAISE_PEERS` this is exactly
+   Django's propagation; for a parent loaded by the sync ORM in `FETCH_ONE` / `FETCH_PEERS` it is a
+   deliberate divergence. The objects one many-path query loads are peers of each other (a GFK load:
+   one list per content type), so the next `afetch` on them batches too. **One exception:** the
+   `ContentType` rows of Decision 7 are loaded in Django's default `FETCH_ONE`, as `get_for_id` /
+   `get_for_model` load them, because they go into a process-global cache that sync Django code reads
+   (a `FETCH_RAISE_PEERS` ContentType would make `ct.permission_set.all()` and similar raise there).
+4. **Deferred fields** (direction 5) are in #15: `afetch("title")` ports `DeferredAttribute.__get__`,
+   `fetch_one` (the `refresh_from_db(fields=[attname])` subset: queryset, `only()`, `get` shape,
+   write-back loop, cache copy/clear, `_state.db`) and `fetch_many` (the flat `in_bulk` branch,
+   `values_list("pk", attname)` over `pk__in` batches). The batch size is a runner answer: the core
+   yields `BatchSize(alias, fields, count)` for the `db` of the `values_list` QuerySet (Django's
+   `connections[qs.db]`: `using(instances[0]._state.db)`, the router when that is `None`), and
+   the runner answers it after `ensure_driver(alias)` with `bulk_batch_size` of that alias's
+   compile-only wrapper `ops`, read through a `_django` accessor (the precedent is
+   `_django.query.supports_select_for_update_with_limit(wrapper)`). The core never sees a wrapper
+   (ADR-0007 Decision 1) and Django's `connections` stays untouched (guard A102); `bulk_batch_size`
+   reads only settings (PostgreSQL `max_query_params`) or a class attribute (MySQL / MariaDB). A user
+   override of `refresh_from_db` (Django's documented `FETCH_ONE` hook) is not called; that is a
+   recorded divergence.
+5. **Reuse vs port** (ADR-0007 Decisions 4 and 5). Django's pure callables listed in the Context
+   are called; everything listed as "must be ported" is ported structure-preserving with
+   `# Ported from django/<module>.py::<name> @ 6.1.3` headers, split at the I/O seam: the pure
+   halves in `asyncopation/_django/` (`fetch.py` for the fetchers, `prefetch.py` for the
+   `prefetch_related_objects` / `prefetch_one_level` / `get_prefetch_querysets` halves,
+   `contenttypes.py` for the ContentType cache, imported lazily as in Decision 2), the generators
+   that yield requests in `asyncopation/fetch/` (one per fetcher kind) and `asyncopation/engine/`
+   (the single-level prefetch core, Decision 6). `FetchPeers.fetch`'s dispatch is ported into
+   `afetch` (it cannot call `FetchMode.fetch`, which calls the sync fetchers).
+   - **Where user code runs.** The `afetch` cores yield only `Evaluate` and `BatchSize` (ADR-0007
+     Decision 1 amendment) and are driven by `engine.runner.run_scopeless_core(core)`, which takes
+     no alias and runs their synchronous stretches, and the `close()` of a failed or cancelled run
+     (with the existing note rules), **outside** `compile_scope`; it rejects a `Compile`, `Execute`
+     or `Convert` request with `TypeError` (a programming error), so a core extended later, such as
+     #17's, cannot mix the two modes unnoticed. These stretches build QuerySets through user
+     managers (`_base_manager`) and routers (`queryset.db`) and run model `__init__` / `pre_init` /
+     `post_init` (the MTI parent built from its child), descriptor `__set__` (the deferred
+     write-back) and `pk.to_python` (the GFK match check), which must see Django's real connection
+     registry (ADR-0008 Decision 2). Each `Evaluate` compiles inside its own scope, as `alist()`
+     does. The no-query paths (cache hits, the null-value short-circuit, the MTI parent built from
+     loaded columns) are answered by `afetch` before any core starts.
+6. **Single-level prefetch core in #15** (direction 2). The many-path of the three relation fetchers
+   is Django's `prefetch_related_objects(missing, name)` for one plain lookup; #15 ports exactly that
+   path (the `_prefetched_objects_cache = {}` side effect and the second `is_cached` filter
+   included) plus `prefetch_one_level` for `single=True` and the three `get_prefetch_querysets`
+   split before their evaluation. It lives in `asyncopation/engine/prefetch_level.py`: eager loading
+   (`prefetch`, #17) and lazy loading (`fetch`, #15) share it, and keeping it in `engine` lets
+   `prefetch` extend it (nested lookups, `Prefetch` objects, `to_attr`, reverse FK, M2M,
+   `GenericRelation`) without depending on `fetch`. The multi-level `prefetch_related_objects` driver
+   stays #17's, in `prefetch`. A `_base_manager` whose QuerySet has its own `prefetch_related`
+   lookups raises `NotImplementedError` until #17, as `alist()` does today.
+7. **GFK content types.** Every `get_content_type` call of the ported GFK code is preceded by an
+   async load of what it would query on a cache miss, issued at the point and in the order Django
+   issues that query, so the statement count and order match Django's on a cold cache too:
+   - `get_for_id` (fetch_one; fetch_many per content type, interleaved with the target queries):
+     one `Evaluate` of `ContentType` by `pk` on the alias Django uses (the instance's `_state.db`,
+     the router's default for ContentType otherwise), then `_add_to_cache(alias, ct)`; a missing id
+     raises `ContentType.DoesNotExist`, as `get_for_id` does.
+   - `get_for_model` (the match check of an already cached object, on `rel_obj._state.db`, which
+     Django uses whatever `using` is passed): one `Evaluate` by `(app_label, model)` of the concrete
+     model when `for_concrete_model`. A missing row raises `ContentType.DoesNotExist`: Django's
+     `get_or_create` would write it, and writes arrive in Phase 5 (a recorded divergence).
+   - After a load, `afetch` makes sure `_cache[target._state.db]` holds the `(app_label, model)` key
+     of every loaded target's model, loading it from that alias when it differs from the
+     ContentType alias, so the next plain read of the GFK (whose match check uses the target's
+     alias) runs no query. Django runs that statement at the read instead, so it is counted as a
+     recorded difference of the multi-database case only.
+   - The target QuerySets use Django's aliases: the instance's `_state.db` for `fetch_one`, the
+     hint-less router for `fetch_many`.
+   - A plain read of a loaded GFK still queries when the cache was cleared afterwards
+     (`clear_cache()`, `post_migrate`); in an async context that read raises
+     `SynchronousOnlyOperation` (Django's `async_unsafe`), it never blocks the loop. This is a
+     documented limit of Django's `__get__`, not a thread hop of ours.
+8. **Evaluation and connection ownership** (ADR-0007, ADR-0001). The cores yield
+   **`Evaluate(queryset)`**, served by `engine.evaluate.evaluate_list` on the queryset's own alias
+   (resolved once per request with `queryset.db`), because one `afetch` may touch several aliases
+   (GFK), and answered by the materialized result (instances, or the rows of a `values_list()`
+   QuerySet); `alist` keeps calling `evaluate_list` directly. This moves `Evaluate` from Phase 4 to
+   Phase 3 (ADR-0007 Decision 1 amendment).
+   - Every statement runs on `current_executor(alias)`: borrowed per statement outside
+     `async_atomic` (an `afetch` does not pin across its statements, as Django's autocommit does
+     not), the pinned connection inside, so an `afetch` from a non-owner task inside a transaction
+     raises `ConcurrentQueryError` like any query.
+   - The statements of one `afetch` run in Django's order, sequentially (no `Batch`; ADR-0007
+     Decision 2 is unchanged).
+   - **Assignment re-checks.** Relation caches and field values are assigned after the level's last
+     statement, as in `prefetch_one_level`; because other tasks run during the awaits, an instance
+     whose relation became cached or whose attname appeared in `__dict__` meanwhile (a sibling
+     task's `book.author = x`, a concurrent `afetch`) is skipped, never overwritten. This re-check is
+     a deliberate async divergence from `prefetch_one_level` / `fetch_many`, which cannot observe one.
+   - **Cancellation.** A cancelled `afetch` leaves every relation cache and field value of the
+     parents unchanged; the `_prefetched_objects_cache = {}` that Django's prepare loop sets on the
+     missing peers before the first statement may remain (it is empty, as after a sync prefetch that
+     found nothing). Between the attname and the relation stage of Decision 2 the attname stays
+     loaded.
+9. **Version pinning** (direction 6). The `django>=6.1,<6.2` pin, the ledger and the drift suite
+   are enough; no per-version test matrix (this replaces the matrix sentence of plan §4.5). Because a
+   patch release may still change a ported function, #15 pins each ported Django function by its AST
+   (as `tests/unit/django_drift/test_mysql_source_drift.py` does for the MySQL wrapper), and the
+   `django-main` canary runs them. The ledger entries and drift tests #15 adds are at least the
+   following; guards A201 / A202 and arch review remain the source of truth for completeness:
+   - `[[internal]]` imports: `django.db.models.fetch_modes` `FetchRaise` (subclassed);
+     `django.db.models.fields.related_descriptors` `ForwardManyToOneDescriptor`,
+     `ForwardOneToOneDescriptor`, `ReverseOneToOneDescriptor` and the reverse-FK / M2M descriptors
+     (dispatch and the `TypeError`); `django.db.models.query_utils` `DeferredAttribute`;
+     `django.contrib.contenttypes.fields` `GenericForeignKeyDescriptor`, `GenericForeignKey`,
+     `ReverseGenericManyToOneDescriptor`; `django.contrib.contenttypes.models` `ContentType` (the
+     module is not `[public]`); `django.db.models.query` `get_prefetcher`,
+     `normalize_prefetch_lookups`.
+   - `ported = true` entries (with the `# Ported from` header, no `signatures`): `FetchPeers.fetch`
+     (the dispatch), the four `__get__`s, every `fetch_one` / `fetch_many`, both forward descriptors'
+     `get_object`, the three `get_prefetch_querysets` split before evaluation,
+     `prefetch_related_objects` (single-level path), `prefetch_one_level`, `_traverse_ancestors`,
+     `DeferredAttribute._check_parent_chain` (if ported rather than called), `Model.refresh_from_db`
+     (the subset) and `QuerySet.in_bulk` (the flat branch).
+   - `signatures` for every called internal: descriptor `get_queryset` `(self, *, instance)`,
+     `get_prefetcher` `(instance, through_attr, to_attr)`, `GenericForeignKey.get_content_type`
+     `(self, obj=None, id=None, using=None, model=None)`, `ContentTypeManager._add_to_cache`
+     `(self, using, ct)`, `Model._is_pk_set` `(self, meta=None)`.
+   - `[[attribute]]` additions: `ModelState.fetch_mode`, `db`, `adding`, `fields_cache`;
+     `FieldCacheMixin` `get_cached_value`, `set_cached_value`, `delete_cached_value`, `cache_name`;
+     `ForeignObject.get_local_related_value`, `get_foreign_related_value`,
+     `get_forward_related_filter`, `get_reverse_related_filter`; `ForeignObjectRel.multiple`,
+     `parent_link`; `QuerySet._add_hints`, `_disable_cloning`, `_enable_cloning`, `_hints`,
+     `_iterable_class`; `Model._prefetched_objects_cache`, `_base_manager`;
+     `ContentTypeManager._cache` (and `_get_opts` / `_get_from_cache` if used for cache keys);
+     `Options.get_ancestor_link`; `BaseDatabaseOperations.bulk_batch_size`.
+   - Behaviour pins: `FETCH_RAISE_PEERS` pickles as a reference to
+     `asyncopation._django.fetch_modes.FETCH_RAISE_PEERS`; Django's source has no identity
+     comparison with a `FETCH_*` singleton and reads `track_peers` only in the three iterables /
+     populator above; `ContentTypeManager._cache` is `dict[alias, dict[id | (app_label, model),
+     ContentType]]` and shared by `db_manager()` copies.
+
+## Consequences
++ Peers batching uses Django's own mechanism, so `select_related` objects, related-manager results
+  and the objects `afetch` loads are batchable with no extra port.
++ `afetch` semantics are Django's `FETCH_PEERS` / `FETCH_ONE`, so the differential suite compares
+  against the sync ORM directly.
++ The single-level prefetch core and `Evaluate` exist before #17, which only extends them.
+- #15 is larger than the issue states: four fetchers, deferred fields and nested attname loads,
+  the GFK content-type loads, a single-level prefetch core, `Evaluate` and `BatchSize`; and it ports
+  a large surface of Django (ledger and AST pins above), which each Django minor upgrade must
+  re-verify.
+- Every instance `aobjects` / `aq()` loads carries one weakref in a shared list (memory and
+  materialize time on the hot path). If `alist()` materialization of 1000 rows is more than 10%
+  slower with `FETCH_RAISE_PEERS` than with `FETCH_RAISE` in `make bench-micro`, the decision is
+  reopened (e.g. peers only on request).
+- Pickled instances reference `asyncopation._django.fetch_modes`; unpickling needs asyncopation
+  installed (models that declare `aobjects` already import it). Renaming the module is a breaking
+  change for cached pickles.
+- Deliberate divergences to document: loaded objects are always `FETCH_RAISE_PEERS` (ContentType
+  rows excepted); a user `refresh_from_db` override is not called; custom relation descriptor
+  subclasses with their own `__get__` are not honoured; assignment re-checks instead of overwriting
+  values set during the awaits; a missing ContentType row raises instead of being created; the extra
+  ContentType statement of the multi-database GFK case.
+- A loaded GFK still queries ContentType synchronously when its cache was cleared (Django
+  behaviour; in an async context it raises `SynchronousOnlyOperation`).
+
+## Validation
+#15 provides (paths are the intended ones):
+- unit (`tests/unit/fetch/test_mode.py`): `FETCH_RAISE_PEERS` is a `FetchRaise` with
+  `track_peers`, raises `FieldFetchBlocked` with `FETCH_RAISE`'s message plus the `afetch` note,
+  pickles by reference (instance and QuerySet) and survives `copy` / `deepcopy` as the singleton.
+- unit: `aq()`, `aobjects`, `_wrap` re-wrapping, copies, `aget` and a querying `afirst` give
+  `FETCH_RAISE_PEERS` QuerySets and instances; these replace the superseded ADR-0006 items:
+  copies keep `FETCH_RAISE_PEERS`; a copied QuerySet method through `Model.aobjects` returns an
+  `AsyncQuerySet` in `FETCH_RAISE_PEERS` (replaces the ADR-0009 item); `QuerySet | aq(...)`, `&` and
+  `^` with a non-empty left side
+  return a plain QuerySet that is in neither `FETCH_RAISE` nor `FETCH_RAISE_PEERS`; the `get_clone`
+  / `first_queryset` clones are `FETCH_RAISE_PEERS`; and
+  `test_an_instance_an_engine_built_clone_loads_is_fetch_raise` becomes
+  `test_an_instance_an_engine_built_clone_loads_raises_on_fetch`. A `FETCH_RAISE` QuerySet passed
+  to `aq()` is cloned into `FETCH_RAISE_PEERS`, and so is a Manager's fresh QuerySet that is already
+  in Django's `FETCH_RAISE` or in `FETCH_RAISE_PEERS`, through `aq(manager)` and through
+  `Model.aobjects` (never switched in place).
+- integration: `alist()` instances share one peers list and `select_related` objects one per level;
+  unloaded access raises with no statement (all four fetchers, MTI parent link, deferred parent
+  field).
+- differential (`tests/integration/test_afetch_differential.py`, PostgreSQL, MySQL, MariaDB):
+  `await afetch(obj, name)` against `getattr(obj, name)` under `FETCH_PEERS` and `FETCH_ONE` for
+  forward FK, forward O2O (including the MTI parent link), reverse O2O, GFK (mixed content types,
+  missing target, null content type; cold and warm ContentType cache) and deferred fields
+  (including a deferred FK attname, a deferred reverse one-to-one `to_field` value and deferred GFK
+  attnames): same values and types, same exception types and messages, same cached state on every
+  peer, same statements in the same order (`asyncopation.testing.assert_num_queries` vs Django's
+  `CaptureQueriesContext`). The dangling-FK `fetch_many` case needs a harness model with
+  `db_constraint=False` (a `catalog` migration, `EXPECTED_COUNTS` and the strategies updated per the
+  `docs-sync` rule).
+- differential (sync runner): the single-level prefetch core and the fetch cores driven by
+  `tests/support/sync_runner.run_core_sync` (which learns `Evaluate` and `BatchSize`) and by the
+  async runner both match Django (`tests/support/core_trio.py`), as ADR-0007's Validation requires
+  for every prefetch-level core.
+- unit: an already loaded relation or field costs no statement; reverse FK / M2M / `GenericRelation`
+  names raise `TypeError` mentioning `aq()`; an unknown name raises `AttributeError`; a bad `mode`
+  raises `TypeError`; `AsyncFetch.attach` adds the bound method to a model that cannot declare it.
+- unit (recording driver): the cores yield the expected requests in Django's order; `Evaluate` is
+  served on `queryset.db` when that differs from any other alias of the call; a cancellation before
+  the last `Evaluate` leaves every relation cache and field value unchanged; `run_scopeless_core`
+  rejects a `Compile`, `Execute` or `Convert` request with `TypeError` and runs the core's `close()`
+  outside `compile_scope`; a value assigned by
+  another task during the await is kept; the ContentType loads fill `_cache` so the ported GFK
+  code runs no further query; the core's stretches run outside `compile_scope` (user `__init__` /
+  `__set__` see Django's connection registry).
+- integration: `afetch` of a GFK after `ContentType.objects.clear_cache()` opens no sync connection
+  (`tests/support/connect_counter.py`) and leaves the target's `(app_label, model)` cached on its
+  alias; the ContentType rows it cached are `FETCH_ONE`.
+- integration: an `afetch` inside `async_atomic` runs on the pinned connection; one from a gathered
+  child raises `ConcurrentQueryError`.
+- subprocess: with `django.contrib.contenttypes` absent from `INSTALLED_APPS`, `asyncopation.fetch`
+  imports and `afetch` of a forward FK works.
+- drift (`tests/unit/django_drift`): the ledger entries above, the AST pins of every ported
+  function and the behaviour pins of Decision 9.
+- e2e: an `afetch` N+1 scenario through the harness site (all three variants, `/sync`, `/core`,
+  `/aopt`, per the `docs-sync` rule), next to #16's benchmark.
+- bench (`make bench-micro`): `alist()` materialization with `FETCH_RAISE_PEERS` vs `FETCH_RAISE`
+  (the 10% threshold of Consequences), and the N+1 scenario of plan §5.2 (`afetch` peers vs
+  per-instance loads).

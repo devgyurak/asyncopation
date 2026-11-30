@@ -9,9 +9,13 @@ query observers and interceptors (`observe`, `intercept`, `QueueObserver`; #4, A
 MySQL/asyncmy driver and transactions (`async_atomic`) are still contracts only.
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
-`aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3. ADR-0011
-([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Proposed; it comes with
-amendments to ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7 and ADR-0007 Option D and
+`aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.
+ADR-0010 (async fetch modes, Accepted; #14) decides `afetch()`, the `FETCH_RAISE_PEERS` default that
+partially supersedes the `FETCH_RAISE` of ADR-0006 Decisions 2 and 4 and of ADR-0009 Decision 4,
+which Django fetcher code is called or ported, and amends ADR-0007 (`Evaluate` / `BatchSize` in
+Phase 3); its implementation is #15, so the code below still applies `FETCH_RAISE`.
+ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Proposed; it comes
+with amendments to ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7 and ADR-0007 Option D and
 Decisions 1 and 5, and is not implemented yet.
 The plan behind it: [design/plan.md](design/plan.md). Decisions: [adr/](adr/).
 
@@ -42,8 +46,8 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 8 | `asyncopation.testing` | `assert_num_queries` on observers, recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | - |
 | 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)) | fall through to Django's `sync_to_async` methods |
 | 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector`, async `prefetch_related` as sans-I/O cores | import each other |
-| 5 | `asyncopation.fetch` | `afetch()`, async fetch modes, `FETCH_RAISE` default | - |
-| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runner ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import the public facade |
+| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`), the per-fetcher sans-I/O cores (forward FK / O2O, reverse O2O, GenericForeignKey, deferred fields); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md); planned, #15) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
+| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runner ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); planned with #15: the `Evaluate` request and the single-level prefetch core that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | import the public facade |
 | 3 | `asyncopation.transaction` | `async_atomic`, savepoints, async `on_commit` | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |

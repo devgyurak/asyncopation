@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=966197812a48 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=6844f88f1be5 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -190,21 +190,30 @@ AsyncDriver (protocol)                       AsyncDbConnection (protocol)
 
 ### 4.5 Lazy loading
 
-파이썬 속성 접근은 await할 수 없으므로 **명시적 async 접근자 + 기본 `FETCH_RAISE`** 방식을 쓴다.
+파이썬 속성 접근은 await할 수 없으므로 **명시적 async 접근자 + 기본으로 예외를 내는 fetch mode** 방식을 쓴다 ([ADR-0010](../adr/0010-async-fetch-modes-afetch.md)).
 
 ```python
-books = await Book.aobjects.filter(...).alist()  # aobjects는 기본 FETCH_RAISE
+books = await Book.aobjects.filter(...).alist()  # aobjects는 기본 FETCH_RAISE_PEERS
 books[0].author  # 로드 안 됐으면 FieldFetchBlocked (빠르게 실패)
-await books[0].afetch("author")  # async FETCH_PEERS: peers 전체를 쿼리 1번으로 채움
+await books[0].afetch("author")  # AFETCH_PEERS: peers 전체를 쿼리 1번으로 채움
 books[1].author  # 이미 채워져 있으니 sync 접근 OK
+await afetch(books[0], "title", mode=AFETCH_ONE)  # 자유 함수; deferred 필드도 지원
 ```
+
+- 기본 mode는 `FETCH_RAISE_PEERS`다. Django의 `FETCH_RAISE`처럼 예외를 내지만 peers를 추적하므로
+  (`track_peers = True`), Django 자신의 `ModelIterable` / `RelatedPopulator` / fetcher 전파가
+  `afetch()`가 묶어서 읽을 peers 리스트를 만든다.
+- `afetch(instance, name, /, *, mode=AFETCH_PEERS)`와 `AsyncFetch` 디스크립터
+  (`afetch = AsyncFetch()`, `AsyncFetch.attach(Model)`)는 정방향 FK / one-to-one, 역방향
+  one-to-one, GenericForeignKey, deferred 필드를 다룬다. 한 번 호출에 이름 하나, 한 단계만 읽는다.
 
 - `await book.author`처럼 디스크립터가 awaitable을 반환하는 방식은 **채택하지 않는다**.
   - 로드 여부에 따라 반환 타입이 달라진다.
   - `select_related`로 이미 로드된 경우에도 `book.author.name`이 깨진다.
   - 참고: SQLAlchemy도 같은 이유로 `awaitable_attrs`와 `lazy="raise"`를 분리했다.
-- `afetch`는 Django 6.1 fetch modes의 의미를 따른다 (`AFETCH_ONE` / `AFETCH_PEERS`).
-- Django 6.1의 peers 추적(weakref 리스트) 같은 내부 API를 재사용할 경우, **지원 Django 버전을 고정**하고 버전별 테스트 매트릭스를 운영한다.
+- `afetch`는 Django 6.1 fetch modes의 의미를 따른다 (`AFETCH_ONE` / `AFETCH_PEERS`). `FETCH_ONE` / `FETCH_PEERS`에서 속성 접근이 돌려주거나 내는 것을 그대로 돌려주거나 내며, 읽어 온 객체는 `FETCH_RAISE_PEERS`다.
+- fetcher의 `fetch_one` / `fetch_many`는 중간에 sync I/O를 하므로 sans-I/O 코어로 포팅한다(ADR-0007). peers 경로에는 **단일 레벨 prefetch 코어**가 필요하며, Phase 3(#15)에서 만들고 Phase 4(#17)에서 확장한다. `Evaluate` 요청과 비동기 ContentType 캐시 채우기도 이때 함께 들어온다.
+- 버전 고정: `django>=6.1,<6.2` 핀, ledger, drift 스위트(포팅한 Django 함수마다 AST 고정 포함, `django-main` canary에서도 실행)로 충분하며 버전별 테스트 매트릭스는 두지 않는다(ADR-0010 Decision 9).
 
 ### 4.6 Eager loading
 
@@ -253,7 +262,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 | 0 | **테스트 하네스**: 차등 테스트 러너, 쿼리셋 생성 전략, async 쿼리 캡처, CI 매트릭스 | 중 | 하네스, CI |
 | 1 | 드라이버 추상화 + 컴파일 전용 커넥션 + `aq()` / `aobjects` 읽기 API (`alist`/`aget`/`afirst`/`acount`/`aexists`; `async for`는 `aq()`에서) — PG → MySQL. 하네스를 실제 구현에 붙여서 다듬는 단계 | 중 | 첫 동작 버전 |
 | 2 | `select_related`, `values` / `values_list` | 중하 | |
-| 3 | **`afetch` + 기본 `FETCH_RAISE` + async peers 로딩** (대표 기능) | 중상 | async fetch modes |
+| 3 | **`afetch` + 기본으로 예외를 내는 fetch mode(`FETCH_RAISE_PEERS`) + async peers 로딩** (대표 기능) | 중상 | async fetch modes |
 | 4 | `prefetch_related` async 포팅, `aq()` 어댑터 | 상 | |
 | 5 | 쓰기 연산 (`acreate`/`asave`/`aupdate`/`adelete`), async `Collector`, `async_atomic`, `Signal.asend` 연동 | 상 | |
 | 6 | 벤치마크, 문서, 첫 공개 릴리스 | 중 | README 비교표 |
@@ -286,6 +295,12 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 첫 차등 테스트 1개 통과 (`tests/integration/test_harness_selfcheck.py::test_asyncopation_list_matches_sync`): PostgreSQL. `aget` / `afirst` / `acount` / `aexists` / `async for`, `aobjects` 디스크립터, `get_aggregation` / `has_results` 코어가 있는 sans-I/O 러너 포함 (#6, PR #67; MySQL/MariaDB는 MySQL wrapper와 함께, #6, PR #68 / #7)
 - [x] 매니저 수준 `aobjects` (ADR-0009): 매니저 전용 메서드를 프록시하고 다시 래핑, async 매니저 메서드는 `AsyncObjects` 서브클래스에, 매니저가 정의한 코루틴은 거부 (#72)
 - [ ] asyncmy로 같은 흐름 재현; 인수 조건(#7): 서버 정보 프로브는 열 순서가 Django의 `row[n]` 계약과 일치하는 정확한 `SELECT`에서 `MySQLServerInfo(*row)`를 만든다 (ADR-0008 결정 5; 소스 drift 테스트가 필드 순서를 고정한다)
+
+### Phase 3 체크리스트 (async fetch modes)
+
+- [x] Django 6.1 fetch-mode 내부 조사(fetcher 네 가지, 단일 레벨 prefetch 경로, 스파이크 두 개)와 `afetch()` 형태, 기본 `FETCH_RAISE_PEERS`, reuse/port 분할, 버전 고정 영향 결정 (#14, [ADR-0010](../adr/0010-async-fetch-modes-afetch.md))
+- [ ] `afetch()` / `AsyncFetch`와 `AFETCH_ONE` / `AFETCH_PEERS`, 기본 `FETCH_RAISE_PEERS`, 정방향 FK / O2O, 역방향 O2O, GenericForeignKey, deferred 필드, 단일 레벨 prefetch 코어와 `Evaluate` (#15)
+- [ ] N+1 벤치마크: `afetch` peers 대 `prefetch_related` (#16)
 
 ### Phase 5 체크리스트 (쓰기와 트랜잭션)
 

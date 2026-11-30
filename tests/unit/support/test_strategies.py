@@ -2,20 +2,27 @@ import pytest
 from hypothesis import given
 
 from tests.support.strategies import (
+    ExpressionProjectionSpec,
     QuerySetSpec,
+    ZooProjectionSpec,
     bare_spec,
+    build_expression_projection,
     build_queryset,
+    build_zoo_queryset,
     combined_read_queryset_specs,
     expected_deferred_loading,
     expected_iterable_class,
+    expression_projection_specs,
     find_spec_with_combinator,
     find_uncombined_spec_ordered_by_extra,
     get_queryset_specs,
     ordered_by_selected_columns,
     projected_specs,
+    projection_iterable_class,
     queryset_specs,
     read_queryset_specs,
     tie_break_is_present,
+    zoo_projection_specs,
 )
 
 
@@ -225,3 +232,89 @@ def test_read_queryset_specs_output_is_already_ordered_by_selected_columns(spec:
     ordered = ordered_by_selected_columns(spec)
     # then
     assert ordered == spec
+
+
+@given(spec=expression_projection_specs())
+def test_build_expression_projection_applies_the_spec_iterable(spec: ExpressionProjectionSpec):
+    # when
+    qs = build_expression_projection(spec)
+    # then
+    assert qs._iterable_class is projection_iterable_class(spec.kind)
+
+
+@given(spec=expression_projection_specs())
+def test_build_expression_projection_always_orders_by_pk_last(spec: ExpressionProjectionSpec):
+    # when
+    qs = build_expression_projection(spec)
+    # then
+    assert qs.query.order_by[-1] == "pk"
+
+
+@given(spec=expression_projection_specs())
+def test_build_expression_projection_selects_every_field_and_expression(
+    spec: ExpressionProjectionSpec,
+):
+    # when
+    qs = build_expression_projection(spec)
+    # then
+    assert len(qs._fields) == len(spec.fields) + len(spec.expressions)
+
+
+@given(spec=zoo_projection_specs())
+def test_build_zoo_queryset_selects_the_spec_fields(spec: ZooProjectionSpec):
+    # when
+    qs = build_zoo_queryset(spec)
+    # then
+    assert qs._fields == spec.projection[1]
+
+
+@given(spec=expression_projection_specs())
+def test_expression_projection_specs_project_at_least_one_expression(
+    spec: ExpressionProjectionSpec,
+):
+    # when
+    count = len(spec.expressions)
+    # then
+    assert count >= 1
+
+
+@given(spec=expression_projection_specs().filter(lambda spec: spec.kind == "flat"))
+def test_expression_projection_specs_flatten_exactly_one_expression(
+    spec: ExpressionProjectionSpec,
+):
+    # when
+    shape = (len(spec.fields), len(spec.expressions))
+    # then
+    assert shape == (0, 1)
+
+
+@given(spec=expression_projection_specs())
+def test_expression_projection_specs_carry_no_deferral(spec: ExpressionProjectionSpec):
+    # when
+    deferred = spec.base.deferred
+    # then
+    assert deferred is None
+
+
+@given(spec=zoo_projection_specs())
+def test_build_zoo_queryset_applies_the_spec_iterable(spec: ZooProjectionSpec):
+    # when
+    qs = build_zoo_queryset(spec)
+    # then
+    assert qs._iterable_class is projection_iterable_class(spec.projection[0])
+
+
+@given(spec=zoo_projection_specs())
+def test_build_zoo_queryset_always_orders_by_pk_last(spec: ZooProjectionSpec):
+    # when
+    qs = build_zoo_queryset(spec)
+    # then
+    assert qs.query.order_by[-1] == "pk"
+
+
+@given(spec=zoo_projection_specs().filter(lambda spec: spec.projection[0] == "flat"))
+def test_zoo_projection_specs_flatten_exactly_one_field(spec: ZooProjectionSpec):
+    # when
+    size = len(spec.projection[1])
+    # then
+    assert size == 1

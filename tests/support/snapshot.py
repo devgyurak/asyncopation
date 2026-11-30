@@ -3,11 +3,19 @@
 Types are part of every snapshot on purpose: async drivers may return a different Python type
 for the same column (Decimal vs float, memoryview vs bytes, naive vs aware datetime, decoded vs
 raw JSON). Equal values with different types are a mismatch.
+
+Top-level values (a field, an annotation, a `values()` entry, a `values_list()` item) that compare
+equal but read differently are recorded in a canonical form, so they differ too: a Decimal keeps its exponent (`Decimal("2.00")` vs `Decimal("2")`), a float its sign and
+bits (`-0.0` vs `0.0`; `nan` equals itself), a datetime or time its tzinfo (`datetime.UTC` vs
+`ZoneInfo("UTC")`), and a `values()` dict its key order. The contents of a dict or list value
+(JSON, hstore, arrays) are compared as `json.dumps(..., default=str)` text.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+from decimal import Decimal
 from typing import Any, cast
 
 from django.db.models import Model
@@ -25,6 +33,12 @@ def snapshot_value(value: Any, _path: frozenset[int] = frozenset()) -> tuple[str
         return type_name, _snapshot(value, _path)
     if isinstance(value, memoryview):
         return type_name, value.tobytes()
+    if isinstance(value, Decimal):
+        return type_name, str(value)
+    if isinstance(value, float):
+        return type_name, value.hex()
+    if isinstance(value, dt.datetime | dt.time):
+        return type_name, (value.isoformat(), type(value.tzinfo).__name__, str(value.tzinfo))
     if isinstance(value, list) and value and all(isinstance(v, Model) for v in value):
         return type_name, tuple(_snapshot(v, _path) for v in value)  # e.g. Prefetch(to_attr=...)
     if isinstance(value, dict | list):
@@ -127,7 +141,7 @@ def snapshot_row(row: Any) -> Snapshot:
     if isinstance(row, Model):
         return snapshot(row)
     if isinstance(row, dict):
-        return ("dict", tuple(sorted((k, *snapshot_value(v)) for k, v in row.items())))
+        return ("dict", tuple((k, *snapshot_value(v)) for k, v in row.items()))
     return ("value", snapshot_value(row))
 
 

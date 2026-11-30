@@ -1,5 +1,6 @@
-"""The throw / close / note contract shared by every core loop: `engine.runner.run_core` and
-`transaction.atomic.drive` (ADR-0007 Decision 1 amendment, ADR-0011 Decision 3). The table and the
+"""The throw / close / note contract shared by every core loop: `engine.runner.run_core`,
+`engine.runner.run_scopeless_core` and `transaction.atomic.drive` (ADR-0007 Decision 1 amendment,
+ADR-0011 Decision 3). The table and the
 loop adapters live in `tests/support/runner_contract.py`."""
 
 import pytest
@@ -25,5 +26,5 @@ async def test_every_core_loop_keeps_the_throw_close_note_contract(compile_env, 
 def test_the_contract_runs_against_every_core_loop_that_exists():
     # when
     existing = existing_loop_names()
-    # then: a new loop (run_scopeless_core, #15) gets a `Loop` adapter in LOOPS
+    # then: every loop has a `Loop` adapter in LOOPS
     assert existing == contract_loop_names()

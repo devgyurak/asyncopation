@@ -10,11 +10,11 @@ formatted defensively; a ``BaseException`` raised by ``close()`` propagates inst
 A loop is an adapter (``Loop``): a *step* - a sub-generator that yields one request of the kinds the
 loop serves - and a ``run`` coroutine that makes the next served request fail with the scripted
 exception and drives the core. The contract cores (``returning``, ``catching``, ...) are written
-once over any step, so every case runs unchanged against every loop. There are currently two
-adapters: ``engine.runner.run_core`` (a ``Compile`` + ``Execute`` step; the statement fails) and
-``transaction.atomic.drive`` (a ``_SavepointCreate`` step on a pinned executor; the control call
-fails). ``engine.runner.run_scopeless_core`` (#15) is added as one more ``Loop`` in ``LOOPS`` whose
-step yields an ``Evaluate`` request - no case changes.
+once over any step, so every case runs unchanged against every loop. There are three adapters:
+``engine.runner.run_core`` (a ``Compile`` + ``Execute`` step; the statement fails),
+``engine.runner.run_scopeless_core`` (an ``Evaluate`` step; the statement of the evaluation fails)
+and ``transaction.atomic.drive`` (a ``_SavepointCreate`` step on a pinned executor; the control
+call fails).
 """
 
 from __future__ import annotations
@@ -228,6 +228,25 @@ async def _run_engine(
     return await run_core(core, "default")
 
 
+def _scopeless_step() -> Generator[Any, Any, Any]:
+    from asyncopation.engine.runner import Evaluate
+    from harness.catalog.models import Book
+
+    return (yield Evaluate(Book.objects.all()))
+
+
+async def _run_scopeless(
+    env: ExecEnv, build: Callable[[Step], Generator[Any, Any, Any]], failure: BaseException | None
+) -> Any:
+    from asyncopation.engine.runner import run_scopeless_core
+
+    env.default.queue([], [])  # an empty result for each evaluation a contract core asks for
+    if failure is not None:
+        env.default.during = _raise_once(failure)  # the statement of `Evaluate` fails
+    core = build(_scopeless_step)  # referenced: garbage collection must not close it
+    return await run_scopeless_core(core)
+
+
 def _control_step() -> Generator[Any, Any, Any]:
     from asyncopation.transaction.core import _SavepointCreate
 
@@ -256,13 +275,13 @@ class Loop:
 LOOPS = [
     Loop("run_core", _run_engine),
     Loop("drive", _run_drive),
-    # Loop("run_scopeless_core", _run_scopeless) - #15, with an `Evaluate` step
+    Loop("run_scopeless_core", _run_scopeless),
 ]
 
 LOOP_FUNCTIONS = [
     ("asyncopation.engine.runner", "run_core"),
     ("asyncopation.transaction.atomic", "drive"),
-    ("asyncopation.engine.runner", "run_scopeless_core"),  # #15
+    ("asyncopation.engine.runner", "run_scopeless_core"),
 ]
 """Every loop that drives a sans-I/O core, known or announced: ``(module, function)``."""
 

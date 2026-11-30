@@ -23,9 +23,9 @@
 - Amended: 2026-11-30 (#15, PR #86) - Decision 8 (the assignment re-check also skips an instance
   whose key changed during the awaits and leaves it uncached), Consequences (the deliberate
   divergence of the re-checks covers it) and a new Validation item (an instance re-keyed during the
-  await stays uncached); approved by: to be confirmed in the PR review; architect verdict: APPROVE
-  (architect review 2026-11-30: APPROVE WITH CHANGES, 1 required change applied; re-review
-  2026-11-30 after the rationale correction: APPROVE)
+  await stays uncached); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #86 review;
+  architect verdict: APPROVE (architect review 2026-11-30: APPROVE WITH CHANGES, 1 required change
+  applied; re-review 2026-11-30 after the rationale correction: APPROVE)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /

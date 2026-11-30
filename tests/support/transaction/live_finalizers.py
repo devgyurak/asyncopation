@@ -38,10 +38,12 @@ from tests.support.transaction.live_sql import (
     backend_pid,
     baseline_snapshot,
     committed_names,
+    current,
     first_of,
     in_transaction,
     insert,
     observed_controls,
+    select_sql,
     settled_snapshot,
     visible_names,
 )
@@ -459,6 +461,78 @@ async def shared_holder_closed_inside_another_block(table: str) -> ClosedInsideA
 
 
 @dataclass(frozen=True)
+class ClosedAfterItsOwnerEnded:
+    owner_error: BaseException | None
+    """What the owner task raised while it took its row (``None``: the premise holds)."""
+    owner_collected: bool
+    """The owner task was gone (its record dropped, its pin returned) before the closing block."""
+    close_error: BaseException | None
+    """What ``aclose()`` of the ended owner's generator raised in the closing task, inside its block."""
+    statement_error: BaseException | None
+    """What the closing task's write after the refused close raised."""
+    in_transaction_after: bool | None
+    same_session: bool | None
+    block_error: BaseException | None
+    controls: list[str]
+    """The control statements observed while the closing task ran."""
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def shared_holder_closed_in_a_block_after_its_owner_ended(
+    table: str,
+) -> ClosedAfterItsOwnerEnded:
+    """DONEOWNER: task A takes one row of a generator that holds the shared instance ``S`` (it wrote
+    "a") and ends; once A is collected (its record dropped, its pin returned), task B, inside its
+    own ``async with S:``, writes "b1", ``aclose()``s the generator, writes "b2" and leaves its
+    block. The generator holds no record: its exit must not leave B's block (Decision 5, amended
+    2026-11-30)."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    shared = async_atomic()
+    kept: list[AsyncGenerator[None]] = []
+    seen: dict[str, Any] = {}
+
+    async def owner_body() -> None:
+        rows = _holder(shared, "a", table)
+        await anext(rows)
+        kept.append(rows)
+
+    async def closer() -> None:
+        async with shared:
+            await insert("b1", table)
+            session = await backend_pid()
+            seen["close"] = await raised_by(kept.pop().aclose())
+            seen["statement"] = await raised_by(insert("b2", table))
+            seen["in_transaction"] = await in_transaction()
+            seen["same_session"] = await backend_pid() == session
+
+    owner = asyncio.create_task(owner_body())
+    owner_error = await raised_by(owner)
+    owner_ref = weakref.ref(owner)
+    del owner
+    collected, _pool = await _collect_and_settle(owner_ref, baseline)
+    with registered(recorder):
+        block_error = await raised_by(in_child_task(closer()))
+    return ClosedAfterItsOwnerEnded(
+        owner_error,
+        collected,
+        seen.get("close"),
+        seen.get("statement"),
+        seen.get("in_transaction"),
+        seen.get("same_session"),
+        block_error,
+        observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+@dataclass(frozen=True)
 class OnceFinalized:
     error: BaseException | None
     """What ``athrow()`` raised in the finalizing task."""
@@ -638,7 +712,8 @@ class WriteAfterBreak:
 
 async def _beside_holder(what: str, table: str, ran: list[str]) -> None:
     """One use of the database by the task iterating a suspended holder: ``"write"`` - a raw
-    insert, ``"block"`` - a new ``async_atomic`` block that inserts, ``"on_commit"``."""
+    insert, ``"block"`` - a new ``async_atomic`` block that inserts, ``"stream"`` - a streamed
+    read of one chunk, ``"on_commit"``."""
     from asyncopation import async_atomic, on_commit
 
     if what == "write":
@@ -646,6 +721,9 @@ async def _beside_holder(what: str, table: str, ran: list[str]) -> None:
     elif what == "block":
         async with async_atomic():
             await insert("outside", table)
+    elif what == "stream":
+        async with current().stream(select_sql(table), None, 1) as chunks:
+            await anext(chunks)
     else:
         await on_commit(partial(ran.append, "hook"))
 
@@ -654,9 +732,9 @@ async def write_beside_a_suspended_holder(
     table: str, *, where: str, what: str = "write"
 ) -> WriteAfterBreak:
     """``async for _ in gen(): ...; break`` where ``gen`` holds the outermost block (it wrote "a"); a
-    use of the database in the iterating task (``what``: ``"write"``, ``"block"``, ``"on_commit"``)
-    - ``where="inside"`` the loop body, ``"after"`` the break - is refused while the generator is
-    suspended (ADR-0001 Decision 3 amendment; inside the body this diverges from sync Django). The
+    use of the database in the iterating task (``what``: ``"write"``, ``"block"``, ``"stream"``,
+    ``"on_commit"``) - ``where="inside"`` the loop body, ``"after"`` the break - is refused while
+    the generator is suspended (ADR-0001 Decision 3 amendment; inside the body this diverges from sync Django). The
     generator is then closed in this task."""
     from asyncopation import async_atomic
 

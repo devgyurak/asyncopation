@@ -232,8 +232,8 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
 
 ## Validation
 - *Amended 2026-11-30 (#19, PR #NN):* unit and integration: after `async for ... break` over an
-  async generator whose body opened the pin, a statement, a new block and `on_commit` in the
-  iterating task raise `ConcurrentQueryError` and send nothing; a pin opened in an
+  async generator whose body opened the pin, a statement, a stream, a new block and `on_commit` in
+  the iterating task raise `ConcurrentQueryError` and send nothing; a pin opened in an
   `asynccontextmanager` generator serves its `async with` body; statements inside the generator
   between yields run; once the generator is closed the task borrows again; under
   `asyncio.eager_task_factory`, a task created inside an async generator gets its own block (the

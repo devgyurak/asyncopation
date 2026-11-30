@@ -31,6 +31,17 @@ async def _held(block: Any) -> AsyncGenerator[int]:
         yield 2
 
 
+async def _write_close_write(kept: list[AsyncGenerator[int]], seen: dict[str, Any]) -> None:
+    """Inside the closing block: write "INSERT b1", ``aclose()`` the kept generator, write
+    "INSERT b2"; what the close and the second write raised and whether that write ran on the
+    block's pin go to ``seen``."""
+    await current_executor(ALIAS).execute("INSERT b1", None)
+    pinned = current_executor(ALIAS)
+    seen["close"] = await raised_by(kept.pop().aclose())
+    seen["statement"] = await raised_by(current_executor(ALIAS).execute("INSERT b2", None))
+    seen["same"] = isinstance(pinned, PinnedExecutor) and current_executor(ALIAS) is pinned
+
+
 @dataclass(frozen=True)
 class ClosedFromABlock:
     close_error: BaseException | None
@@ -68,11 +79,7 @@ async def _close_from_a_block(
         await finish.wait()
 
     async def body() -> None:
-        await current_executor(ALIAS).execute("INSERT b1", None)
-        pinned = current_executor(ALIAS)
-        seen["close"] = await raised_by(kept.pop().aclose())
-        seen["statement"] = await raised_by(current_executor(ALIAS).execute("INSERT b2", None))
-        seen["same"] = isinstance(pinned, PinnedExecutor) and current_executor(ALIAS) is pinned
+        await _write_close_write(kept, seen)
 
     async def in_a_generator() -> AsyncGenerator[None]:
         async with closer_block:
@@ -121,6 +128,57 @@ async def fresh_generator_closed_inside_another_instances_block(env: ExecEnv) ->
     another fresh instance ``X``, closes it: ``Y``'s only record is left from B (Decision 5)."""
     return await _close_from_a_block(
         env, async_atomic(), async_atomic(), closer_is_a_generator=False
+    )
+
+
+# -- a shared generator closed in a block after its owner task ended (DONEOWNER) -------------
+@dataclass(frozen=True)
+class ClosedAfterItsOwnerEnded:
+    owner_settled: bool
+    """The owner task's records were dropped and its pin returned before the closing block."""
+    close_error: BaseException | None
+    """What ``aclose()`` of the ended owner's generator raised in the closing block."""
+    statement_error: BaseException | None
+    """What the closing block's write after the close raised."""
+    same_executor: bool
+    """That write ran on the executor the closing block pinned (not on a borrow)."""
+    block_error: BaseException | None
+    """What the closing task raised (its block's exit included)."""
+    logged: list[tuple[str, str | None]]
+    in_flight: int
+
+
+async def shared_generator_closed_in_a_block_after_its_owner_ended(
+    env: ExecEnv,
+) -> ClosedAfterItsOwnerEnded:
+    """DONEOWNER: task A takes one row of a generator holding the shared instance ``S`` and ends
+    (its record is dropped, its pin returned); task B, inside its own ``async with S:``, writes
+    "INSERT b1", ``aclose()``s the generator and writes "INSERT b2". The generator holds no record
+    any more: its exit must not fall back to B's block (it takes the foreign path: refused)."""
+    shared = async_atomic()
+    kept: list[AsyncGenerator[int]] = []
+    seen: dict[str, Any] = {}
+
+    async def owner() -> None:
+        rows = _held(shared)
+        await rows.__anext__()
+        kept.append(rows)
+
+    async def closer() -> None:
+        async with shared:
+            await _write_close_write(kept, seen)
+
+    await asyncio.create_task(owner())
+    owner_settled = await settle(in_flight_is(0))
+    block_error = await raised_by(asyncio.create_task(closer()))
+    return ClosedAfterItsOwnerEnded(
+        owner_settled,
+        seen.get("close"),
+        seen.get("statement"),
+        seen.get("same", False),
+        block_error,
+        logged(env),
+        registry.in_flight(ALIAS),
     )
 
 
@@ -242,6 +300,7 @@ async def refused_close_kept_after_the_closing_task_ended(env: ExecEnv, how: str
 
 
 __all__ = [
+    "ClosedAfterItsOwnerEnded",
     "ClosedFromABlock",
     "ClosedInALaterBlock",
     "KeptRefusal",
@@ -249,4 +308,5 @@ __all__ = [
     "generator_closed_inside_a_later_block_of_its_task",
     "refused_close_kept_after_the_closing_task_ended",
     "shared_generator_closed_by_a_generator_of_another_task",
+    "shared_generator_closed_in_a_block_after_its_owner_ended",
 ]

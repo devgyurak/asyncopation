@@ -235,7 +235,12 @@ class AsyncAtomic:
         current = asyncio.current_task()
         stack = self._records.get(current) if current is not None else None
         index = _entered_by(stack, caller) if stack else None
-        if stack and (index is not None or not self._entered_elsewhere(caller, current)):
+        # An async generator's exit never falls back to this task's last record: it is a generator
+        # being closed here, whose own record (if any) belongs to another task.
+        generator = bool(caller[1].co_flags & inspect.CO_ASYNC_GENERATOR)
+        if stack and (
+            index is not None or (not generator and not self._entered_elsewhere(caller, current))
+        ):
             owner = current
             if index is None:
                 index = len(stack) - 1

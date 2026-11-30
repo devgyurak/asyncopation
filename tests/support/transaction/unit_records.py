@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from asyncopation.connection import registry
@@ -470,6 +471,55 @@ async def shared_record_of_a_done_owner(env: ExecEnv) -> DoneOwner:
     return DoneOwner(while_running, once_done, done, registry.in_flight(ALIAS))
 
 
+@dataclass(frozen=True)
+class BesideADoneTask:
+    error: BaseException | None
+    """What leaving the block raised."""
+    logged: list[tuple[str, str | None]]
+    planted_kept: bool
+    """The done task's record was not touched by the exit."""
+    in_flight: int
+    """Registry units in flight once the task that left the block was done."""
+
+
+async def exit_beside_a_done_tasks_record_of_the_same_frame(env: ExecEnv) -> BesideADoneTask:
+    """White box of ``_entered_elsewhere``'s ``not task.done()`` filter. In a task, the shared
+    instance ``S`` (entered twice: one block left, then ``await begin()``, a helper running
+    ``S.__aenter__()``) is left by ``await S.__aexit__(None, None, None)`` from a frame that did
+    not enter it, so the exit falls back to the task's last record. Before that exit a record is
+    planted under a done task that is still referenced (its done callback never ran - the window
+    between a task's end and its callbacks), its caller being the exiting frame: a done task's
+    records are not "entered elsewhere", so the exit must still leave the task's own block."""
+    shared = async_atomic()
+    ended: list[asyncio.Task[None]] = [asyncio.create_task(yield_once())]
+    await ended[0]
+    seen: dict[str, Any] = {}
+
+    async def begin() -> None:
+        await shared.__aenter__()
+
+    async def run() -> None:
+        async with shared:
+            pass
+        await begin()
+        await current_executor(ALIAS).execute("INSERT inner", None)
+        frame = sys._getframe()
+        task = asyncio.current_task()
+        assert task is not None
+        own = shared._records[task]
+        planted = replace(own[-1], caller=(id(frame), frame.f_code))
+        shared._records[ended[0]] = [planted]
+        del frame, own, task
+        await shared.__aexit__(None, None, None)
+        seen["planted_kept"] = shared._records.get(ended[0]) == [planted]
+
+    error = await raised_by(asyncio.create_task(run()))
+    planted_kept = seen.get("planted_kept", False)
+    ended.clear()
+    await settle(in_flight_is(0))
+    return BesideADoneTask(error, logged(env), planted_kept, registry.in_flight(ALIAS))
+
+
 # -- the exit matches the frame that entered (Decision 5) ------------------------------------
 async def shared_instance_nested_in_one_frame(env: ExecEnv) -> list[tuple[str, str | None]]:
     """``async with S: write; async with S: write; write`` - both blocks entered by one frame;
@@ -609,6 +659,7 @@ def records_of(block: AsyncAtomic) -> int:
 
 __all__ = [
     "SETTLE_ROUNDS",
+    "BesideADoneTask",
     "ClosedInsideAnotherBlock",
     "Collected",
     "DoneOwner",
@@ -618,6 +669,7 @@ __all__ = [
     "SharedAroundItsGenerator",
     "SharedFinalized",
     "SharedRefused",
+    "exit_beside_a_done_tasks_record_of_the_same_frame",
     "exit_without_a_record",
     "generator_finalized_after_its_task_was_collected",
     "in_flight_is",

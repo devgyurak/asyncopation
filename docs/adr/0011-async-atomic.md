@@ -212,7 +212,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    the path of an exit from a task without records, below - a shared instance refuses it and this
    task's block stays intact; when no record matches anywhere (an exit through
    `contextlib.AsyncExitStack`, or `__aexit__` called from another frame), the task's last record
-   is taken).
+   is taken - but never for an exiting async generator, which takes the path of an exit from a
+   task without records even when its own task is gone).
    *Amended 2026-11-30 (#19, PR #NN): the rest of this paragraph replaces the earlier fallback
    ("exactly one record of this instance open on the running loop").* When the current task has no
    record (an async generator finalized in another task), the instance decides by how often it was
@@ -492,8 +493,12 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   generator that enters `S` in the same task leaves the outer record (matched by its frame), rolls
   back and raises `RuntimeError`; task B inside its own `async with S:` closing task A's generator
   that holds `S` gets `RuntimeError`, B's block stays open and B's later write commits with it (no
-  autocommit); an exit whose `__aexit__` is called from a helper frame (`AsyncExitStack`) leaves
-  the task's last record.
+  autocommit) - also when the closer is itself a generator with its own block on `S` (it keeps its
+  pin), when task A has already ended, and when the closed generator holds a separate fresh
+  instance; a kept refusal error does not keep the closing task's pin; a generator closed inside a
+  later block of its own task leaves its own record (the transaction is marked, no COMMIT); an
+  exit whose `__aexit__` is called from a helper frame (`AsyncExitStack`, a helper coroutine)
+  leaves the task's last record, also live.
 - unit and integration *(amended 2026-11-30, PR #NN)*: an outermost block held by a suspended
   async generator - in the `async for` body and after `break`, a statement, a new block and
   `on_commit` raise `ConcurrentQueryError` and send nothing, no row is committed; nested generators

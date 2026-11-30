@@ -26,6 +26,7 @@ from tests.support.transaction.live_finalizers import (
     outer_block_left_while_a_generator_block_is_open,
     outer_generator_over_a_suspended_inner_holder,
     shared_block_around_its_own_generator,
+    shared_holder_closed_in_a_block_after_its_owner_ended,
     shared_holder_closed_inside_another_block,
     shared_instance_finalized_elsewhere,
     statement_after_the_holder_was_closed,
@@ -217,6 +218,28 @@ async def test_the_block_of_a_task_that_refused_a_close_commits_only_its_own_wri
     assert outcome.rows == ["b1", "b2"]
 
 
+async def test_closing_a_shared_generator_whose_owner_ended_inside_a_block_raises_runtime_error(
+    table,
+):
+    # when: A's generator holds S and A is gone; task B closes it inside its own `async with S:`
+    outcome = await shared_holder_closed_in_a_block_after_its_owner_ended(table)
+    # then: the generator's exit does not fall back to B's block; the shared-instance refusal
+    assert (outcome.owner_error, outcome.owner_collected) == (None, True)
+    assert type(outcome.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(outcome.close_error)
+
+
+async def test_the_block_closing_a_generator_whose_owner_ended_commits_both_its_writes(table):
+    # when
+    outcome = await shared_holder_closed_in_a_block_after_its_owner_ended(table)
+    # then: b2 ran in B's own transaction on B's session; B commits b1 and b2, A's "a" is gone
+    assert (outcome.statement_error, outcome.block_error) == (None, None)
+    assert (outcome.in_transaction_after, outcome.same_session) == (True, True)
+    assert outcome.controls == ["BEGIN", "COMMIT"]
+    assert outcome.rows == ["b1", "b2"]
+    assert outcome.pool_after == outcome.pool_before
+
+
 async def test_the_owner_pin_of_a_generator_refused_elsewhere_is_returned_once_the_owner_is_gone(
     table,
 ):
@@ -371,7 +394,7 @@ async def test_the_generator_of_a_shared_block_closed_afterwards_sends_no_statem
 
 # --------------------------------------------------------------------------- generator-held pin
 WHERE = pytest.mark.parametrize("where", ["inside", "after"])
-WHAT = pytest.mark.parametrize("what", ["write", "block", "on_commit"])
+WHAT = pytest.mark.parametrize("what", ["write", "block", "stream", "on_commit"])
 
 
 @WHERE

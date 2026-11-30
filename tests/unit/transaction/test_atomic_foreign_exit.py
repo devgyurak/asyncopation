@@ -10,8 +10,10 @@ from tests.support.transaction.unit_closers import (
     fresh_generator_closed_inside_another_instances_block,
     refused_close_kept_after_the_closing_task_ended,
     shared_generator_closed_by_a_generator_of_another_task,
+    shared_generator_closed_in_a_block_after_its_owner_ended,
 )
 from tests.support.transaction.unit_records import (
+    exit_beside_a_done_tasks_record_of_the_same_frame,
     exit_without_a_record,
     generator_finalized_after_its_task_was_collected,
     once_entered_instance_exited_after_its_owner_ended,
@@ -181,6 +183,56 @@ async def test_the_owner_pin_of_a_generator_refused_elsewhere_is_returned_once_t
     assert closed.released == [True, True]
 
 
+# -- a shared generator closed in a block after its owner task ended -------------------------
+async def test_closing_a_shared_generator_whose_owner_ended_inside_a_block_raises_runtime_error(
+    execenv,
+):
+    # when: A's generator holds S, A ends (its record dropped); task B closes it inside `async with S:`
+    closed = await shared_generator_closed_in_a_block_after_its_owner_ended(execenv)
+    # then: the generator's exit does not fall back to B's record; the shared-instance refusal
+    assert closed.owner_settled is True
+    assert type(closed.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(closed.close_error)
+
+
+async def test_the_block_closing_a_generator_whose_owner_ended_commits_both_its_writes(execenv):
+    # when
+    closed = await shared_generator_closed_in_a_block_after_its_owner_ended(execenv)
+    # then: A's BEGIN, write and reset; B's writes both on B's pin, in B's transaction, committed
+    assert closed.statement_error is None
+    assert closed.same_executor is True
+    assert closed.block_error is None
+    assert closed.logged == [
+        ("begin", None),
+        ("execute", "INSERT gen"),
+        ("rollback", None),
+        ("begin", None),
+        ("execute", "INSERT b1"),
+        ("execute", "INSERT b2"),
+        ("commit", None),
+    ]
+    assert closed.in_flight == 0
+
+
+# -- a done task's record never counts as entered elsewhere (white box) ----------------------
+async def test_a_done_tasks_record_of_the_exiting_frame_does_not_stop_the_fallback_to_the_last_record(
+    execenv,
+):
+    # when: a still-referenced done task holds a record entered by the frame leaving the block
+    left = await exit_beside_a_done_tasks_record_of_the_same_frame(execenv)
+    # then: the exit left the current task's own block (committed) and not the done task's record
+    assert left.error is None
+    assert left.logged == [
+        ("begin", None),
+        ("commit", None),
+        ("begin", None),
+        ("execute", "INSERT inner"),
+        ("commit", None),
+    ]
+    assert left.planted_kept is True
+    assert left.in_flight == 0
+
+
 # -- a refused close inside a generator's own block of the same shared instance ---------------
 async def test_a_generator_closing_another_tasks_shared_generator_inside_its_block_is_refused(
     execenv,
@@ -237,7 +289,9 @@ async def test_closing_a_fresh_instances_generator_inside_another_instances_bloc
     assert closed.block_error is None
 
 
-async def test_the_closing_block_keeps_writing_in_its_own_transaction_and_commits(execenv):
+async def test_a_block_closing_a_fresh_instances_generator_keeps_writing_in_its_own_transaction(
+    execenv,
+):
     # when
     closed = await fresh_generator_closed_inside_another_instances_block(execenv)
     # then: Y's block rolled back; B's second write stays on B's pin and B commits both writes

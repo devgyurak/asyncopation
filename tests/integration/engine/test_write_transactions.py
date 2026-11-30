@@ -7,10 +7,7 @@ import pytest
 
 from asyncopation import ConcurrentQueryError
 from harness.seed import EXPECTED_COUNTS
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.engine.live_writes import SHAPES, compare_marks, gathered_in_a_block
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 @pytest.mark.parametrize("shape", SHAPES)

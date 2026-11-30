@@ -4,7 +4,7 @@ a ROWCOUNT `Execute` with `cursor.rowcount` (`None` when EMPTY), `Atomic` with
 `transaction.atomic`, `MarkForRollbackOnError` with `transaction.mark_for_rollback_on_error`,
 `SendSignal` with `Signal.send`.
 
-No async driver is involved, so these run on every backend (no `XFAIL_UNTIL_ASYNCMY`)."""
+No async driver is involved."""
 
 from tests.support.engine.live_writes import sync_served
 

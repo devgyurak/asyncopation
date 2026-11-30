@@ -664,7 +664,7 @@ verified_against = "6.1.3"
 module = "django.db.models.query"
 names = ["prefetch_related_objects", "prefetch_one_level"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/engine/prefetch_level.py"]
-reason = "Ported for one plain lookup and one level, split at `list(rel_qs)` (an `Evaluate` request): the preparation loop with its `_prefetched_objects_cache = {}` side effect, `get_prefetcher`, the second `is_fetched` filter and `get_prefetch_querysets` in `prepare_level`, the assignment of `single=True` with the ADR-0010 Decision 8 re-check in `assign_level`. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
+reason = "Ported for one plain lookup and one level, split at `list(rel_qs)` (an `Evaluate` request): the preparation loop with its `_prefetched_objects_cache = {}` side effect, `get_prefetcher`, the second `is_fetched` filter and `get_prefetch_querysets` in `prepare_level`, the assignment of `single=True` with the ADR-0010 Decision 8 re-checks (relation cached, key changed) in `assign_level`. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
 verified_against = "6.1.3"
 ported = true
 

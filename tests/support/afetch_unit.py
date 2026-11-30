@@ -788,11 +788,11 @@ class Letter(models.Model):
         return f"letter {self.pk}"
 
 
-async def run_a_missing_row_through_a_proxy_queryset(env: CompileEnv) -> Run:
+async def run_a_missing_row_through_a_proxy_queryset(env: CompileEnv) -> tuple[Run, Letter]:
     """``afetch(letter, "writer", mode=AFETCH_ONE)`` whose `get()` (on the proxy's QuerySet) finds
     no row."""
     letter = saved(Letter(pk=1, writer_id=7))
-    return await run(env, letter, "writer", [], mode=AFETCH_ONE)
+    return await run(env, letter, "writer", [], mode=AFETCH_ONE), letter
 
 
 def is_proxy_writer_does_not_exist(error: BaseException | None) -> bool:
@@ -824,3 +824,32 @@ async def run_a_missing_row_with_an_overridden_is_cached(env: CompileEnv) -> Run
     `is_cached` answering True although nothing is cached."""
     postcard = saved(Postcard(pk=1, writer_id=7))
     return await run(env, postcard, "writer", [], mode=AFETCH_ONE)
+
+
+class AlwaysCachedReverseDescriptor(ReverseOneToOneDescriptor):
+    """A reverse one-to-one whose `is_cached` answers True whatever the cache holds."""
+
+    def is_cached(self, instance: Any) -> bool:
+        return True
+
+
+class AlwaysCachedReverseOneToOneField(models.OneToOneField):
+    related_accessor_class = AlwaysCachedReverseDescriptor
+
+
+class Badge(models.Model):
+    # its reverse accessor `Writer.always_badge` answers True from `is_cached`
+    writer = AlwaysCachedReverseOneToOneField(
+        Writer, on_delete=models.CASCADE, related_name="always_badge"
+    )
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"badge {self.pk}"
+
+
+async def run_a_missing_reverse_row_with_an_overridden_is_cached(env: CompileEnv) -> Run:
+    """``afetch(writer, "always_badge", mode=AFETCH_ONE)`` whose `get()` finds no row."""
+    writer = saved(Writer(pk=7, name="wren"))
+    return await run(env, writer, "always_badge", [], mode=AFETCH_ONE)

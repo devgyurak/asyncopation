@@ -32,17 +32,18 @@
   both), Consequences (the divergences), Decision 8 (how `afetch` meets an instance the load
   skipped: `__get__` again with the call's mode, the question the PR #86 amendment left open; the
   no-row outcome of the forward one-path's `get()` re-checked as its assignment is; a relation
-  another task cached during the one-path read through the pre-checks), Decision 9 (a port adapted
-  to hold on two patch releases of the pinned minor; the reverse-FK / M2M / `GenericRelation`
-  dispatch pinned by subclass checks instead of imports) and new Validation items (the skipped
-  instance, the stale-key `DoesNotExist`, the gate, the dispatch pins, the refusals, the statement
-  comparison until #79, the `FETCH_ONE` comparison through a peers-tracking `FetchOne`) and the
-  differential Validation item; approved by: to be confirmed in the PR review; architect verdict:
-  APPROVE WITH CHANGES (design check 2026-11-30, 10 required changes applied; amendment review
-  2026-12-01, 6 required changes applied; review-round-1 amendment review 2026-12-01, 4 required
-  changes applied; final-wording re-review 2026-12-01, 1 required change applied; stale-key
-  `DoesNotExist` review 2026-12-01, 2 required changes applied; one-path re-read and no-row sentinel
-  review 2026-12-01, 4 required changes applied)
+  another task cached during the one-path read through the pre-checks; the one-path re-check reading
+  the pre-checks' relation cache), Decision 9 (a port adapted to hold on two patch releases of the
+  pinned minor; the reverse-FK / M2M / `GenericRelation` dispatch pinned by subclass checks instead
+  of imports) and new Validation items (the skipped instance, the stale-key `DoesNotExist`, the
+  gate, the dispatch pins, the refusals, the statement comparison until #79, the `FETCH_ONE`
+  comparison through a peers-tracking `FetchOne`) and the differential Validation item; approved by:
+  to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (design check
+  2026-11-30, 10 required changes applied; amendment review 2026-12-01, 6 required changes applied;
+  review-round-1 amendment review 2026-12-01, 4 required changes applied; final-wording re-review
+  2026-12-01, 1 required change applied; stale-key `DoesNotExist` review 2026-12-01, 2 required
+  changes applied; one-path re-read and no-row sentinel review 2026-12-01, 4 required changes
+  applied; re-check cache review 2026-12-01, 2 required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -431,7 +432,15 @@ Banned (non-negotiable 1; ADR-0007 option B).
      non-unique target, which Django's checks reject), `NotImplementedError`, driver errors and
      cancellation propagate unchanged. The many-path needs no re-check (the single-level prefetch
      core caches `None` for a missing row and never raises it), nor does the reverse one-path (its
-     `fetch_one` catches `DoesNotExist` itself, as Django's does, before the same re-check).*
+     `fetch_one` catches `DoesNotExist` itself, as Django's does, before the same re-check). The
+     one-path's re-check reads the relation cache that `__get__`'s pre-checks read (the field's or
+     the `OneToOneRel`'s `is_cached`), not an overridable `descriptor.is_cached`, so a skipped
+     assignment always leaves a relation the pre-checks answer or a changed key, and an override
+     that answers True for an empty cache cannot make `afetch` repeat; the `is_cached` calls Django
+     makes (the `fetch_many` filter, the prefetcher's) stay the descriptor's, as Decision 2's mark
+     says, and the single-level prefetch core's re-check keeps them too (an instance such an
+     override skips there gets the `KeyError` after `fetch()`, as in Django, which never prefetches
+     it).*
    - **Cancellation.** A cancelled `afetch` leaves every relation cache and field value of the
      parents unchanged; the `_prefetched_objects_cache = {}` that Django's prepare loop sets on the
      missing peers before the first statement may remain (it is empty, as after a sync prefetch that

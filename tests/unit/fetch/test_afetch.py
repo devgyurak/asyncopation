@@ -47,6 +47,7 @@ from tests.support.afetch_unit import (
     rows_for,
     run,
     run_a_materialization_error_while_another_task_rekeys,
+    run_a_missing_reverse_row_with_an_overridden_is_cached,
     run_a_missing_row_through_a_proxy_queryset,
     run_a_missing_row_with_an_overridden_is_cached,
     run_on,
@@ -822,15 +823,31 @@ async def test_a_does_not_exist_raised_while_materializing_propagates_even_after
 
 async def test_a_missing_row_raises_the_does_not_exist_of_the_queryset_s_model(compile_env):
     # when: a `get_queryset` override hands out a proxy's QuerySet
-    outcome = await run_a_missing_row_through_a_proxy_queryset(compile_env)
-    # then: as Django's `get()` raises it
+    outcome, letter = await run_a_missing_row_through_a_proxy_queryset(compile_env)
+    # then: as Django's `get()` raises it, nothing cached
     assert is_proxy_writer_does_not_exist(outcome.error)
     assert outcome.message == "ProxyWriter matching query does not exist."
+    assert len(outcome.statements) == 1
+    assert cached(letter, "writer") == "<missing>"
 
 
 async def test_an_overridden_is_cached_does_not_keep_afetch_loading(compile_env):
     # when: the descriptor's `is_cached` says True, the relation cache is empty, no row
     outcome = await run_a_missing_row_with_an_overridden_is_cached(compile_env)
     # then: Django's `DoesNotExist` after one statement, no second load
-    assert outcome.error_type == "DoesNotExist"
+    assert (outcome.error_type, outcome.message) == (
+        "DoesNotExist",
+        "Writer matching query does not exist.",
+    )
+    assert len(outcome.statements) == 1
+
+
+async def test_an_overridden_reverse_is_cached_does_not_keep_afetch_loading(compile_env):
+    # when: the reverse descriptor's `is_cached` says True, the relation cache is empty, no row
+    outcome = await run_a_missing_reverse_row_with_an_overridden_is_cached(compile_env)
+    # then: Django's `RelatedObjectDoesNotExist` after one statement, no second load
+    assert (outcome.error_type, outcome.message) == (
+        "RelatedObjectDoesNotExist",
+        "Writer has no always_badge.",
+    )
     assert len(outcome.statements) == 1

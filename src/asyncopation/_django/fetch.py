@@ -161,7 +161,8 @@ def resolve(instance: Any, name: str) -> Fetcher:
 # The methods of Django's relation descriptors that the port replaces (it never calls them): a
 # subclass that overrides one would be silently bypassed. Its own `__get__` is not honoured either
 # (ADR-0010 Decision 2, a recorded divergence); `get_queryset` and `is_cached` are called as they
-# are, so overriding them is fine.
+# are, so overriding them is fine (except in the one-path's Decision 8 re-check, `skips_assignment`,
+# which reads the relation cache the pre-checks read).
 _PORTED_METHODS = ("get_object", "fetch_one", "fetch_many", "get_prefetch_querysets")
 
 

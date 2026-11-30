@@ -181,7 +181,8 @@ hashes on the event loop, blocking it for the hash's CPU time.
 `await aq(qs).adelete()` is `qs.delete()`: it returns `(total, {"app.Model": count, ...})`, follows
 every `on_delete` rule of the models it reaches and sends `pre_delete` / `post_delete`
 ([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). As on a Django manager, the
-manager level has no `adelete()`: filter first.
+manager level has no `adelete()`, and neither has the wrapper of a manager (`aq(Book.objects)`):
+filter first, or call `.all()`.
 
 ```python
 from asyncopation import aq
@@ -214,6 +215,9 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
   (`ConcurrentQueryError`). The instances they get raise on lazy relation access: use `afetch()`.
 - `prefetch_related()` on the deleted QuerySet is ignored (Django runs the prefetch queries and
   discards them). The collected instances' pks are `None` afterwards, as in Django.
+- `.defer()` / `.only()` on the deleted QuerySet are ignored, and a related model whose instances
+  may read a field while they are built (a `post_init` receiver, an `__init__` or `from_db`
+  override) is loaded whole: Django would load such fields with one query per instance.
 
 ## Concurrency and transactions
 

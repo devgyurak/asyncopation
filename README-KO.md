@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=72fda3bc15bd -->
+<!-- i18n: source=README.md source-sha256=2f16de2e7a10 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -163,7 +163,8 @@ password=make_password(password))` 같은 서브클래스 메서드로 만들 �
 `await aq(qs).adelete()`는 `qs.delete()`와 같다. `(total, {"app.Model": count, ...})`를 돌려주고,
 삭제가 닿는 모델의 `on_delete` 규칙을 모두 따르며 `pre_delete` / `post_delete`를 보낸다
 ([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). Django 매니저와 마찬가지로 매니저
-수준에는 `adelete()`가 없으므로 먼저 필터링한다.
+수준에는 `adelete()`가 없고, 매니저를 감싼 래퍼(`aq(Book.objects)`)에도 없으므로 먼저 필터링하거나
+`.all()`을 호출한다.
 
 ```python
 from asyncopation import aq
@@ -196,6 +197,9 @@ Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 OR
   관계 접근 시 예외를 낸다. `afetch()`를 쓰라.
 - 삭제되는 QuerySet의 `prefetch_related()`는 무시된다(Django는 prefetch 쿼리를 실행한 뒤 버린다).
   수집된 인스턴스의 pk는 삭제 후 Django와 마찬가지로 `None`이 된다.
+- 삭제되는 QuerySet의 `.defer()` / `.only()`는 무시되며, 인스턴스가 만들어지는 동안 필드를 읽을 수
+  있는 관련 모델(`post_init` 리시버, `__init__` 또는 `from_db` 오버라이드)은 통째로 로드된다. Django라면
+  그런 필드를 인스턴스마다 쿼리 하나씩으로 로드할 것이다.
 
 ## 동시성과 트랜잭션
 

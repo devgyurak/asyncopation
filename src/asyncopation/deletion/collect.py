@@ -149,7 +149,9 @@ class _Collect:
                 # features are hard to get right. This should only happen in
                 # the rare cases where .related_objects is overridden anyway.
                 if not (
-                    sub_objs.query.select_related or state._has_signal_listeners(related_model)
+                    sub_objs.query.select_related
+                    or state._has_signal_listeners(related_model)
+                    or not state.can_defer(related_model)
                 ):
                     sub_objs = sub_objs.only(*state.referenced_fields(related_model))
                 lazy = kind is OnDelete.SET_NULL or kind is OnDelete.SET_VALUE
@@ -217,6 +219,7 @@ class _Collect:
             state.add_field_update(field, None, sub_objs)
         elif kind is OnDelete.SET_DEFAULT:
             state.add_field_update(field, field.get_default(), sub_objs)
-        else:
-            assert kind is OnDelete.SET_VALUE
+        elif kind is OnDelete.SET_VALUE:
             state.add_field_update(field, value, sub_objs)
+        else:
+            raise AssertionError(f"collect_core: no handler for {kind}")

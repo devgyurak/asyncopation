@@ -74,6 +74,21 @@ result sets to `(type name, repr)` pairs and returns a `RowsComparison`; the tes
 sides are equal, so value *and* type drift both fail. Use it for type conversion, `TIME_ZONE` /
 `USE_TZ` matrices and `OPTIONS` such as `server_side_binding`.
 
+## Write paths (`adelete()` and the engine write cores)
+A write is compared on the same seed, so neither side may leave its changes for the other:
+Django's side runs first in a worker thread (`in_sync`) inside `transaction.atomic()` that is
+rolled back once its result, the rows of every table the case touches (`values_list()` in pk
+order) and its signals were recorded; our side then runs either committed in autocommit (rows read
+back through the sync ORM, `writable_db` re-seeds after the test) or inside an `async_atomic`
+block that reads the rows through our own connection and is rolled back by raising (nothing is
+committed, so a Hypothesis property can run many examples in one test). Compare the result with
+its type, the rows, the error (type, message, protected / restricted objects), the signals
+(origin by type, model and where clause, never identity) and, with both sides inside a block, the
+statement count (`tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). The
+collect core is compared without a database too: Django's `Collector.collect` and ours run over
+the same in-memory rows (`tests/support/deletion/store.py`, `scripted.py`), and the requests, the
+plan and the errors must match.
+
 ## Adding coverage for a new QuerySet feature
 1. Extend `QuerySetSpec` + `queryset_specs()` with the new dimension (keep generation
    deterministic and bounded: small lists, fields from the catalog models only).

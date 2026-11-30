@@ -125,6 +125,8 @@ REUSED: Pins = {
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_prefetch_querysets"): ("fedfffcb541eb995",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_queryset"): ("5d79a247e186d98b",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.is_cached"): ("03d9517ebb1fc2fb",),
+    # Called as it is by the ported Collector (`_django/deletion.py`, ADR-0013): reads `_meta`.
+    ("db/models/deletion.py", "get_candidate_relations_to_delete"): ("6cebc2180138c461",),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.

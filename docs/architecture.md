@@ -6,7 +6,8 @@ the recording driver, and so are the executors (borrowed/pinned connection owner
 (`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the manager-level
 `aobjects`: the same evaluators except `async for`, #72) and the
 query observers and interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005) and
-transactions (`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/asyncmy driver is still a
+transactions (`async_atomic`, `on_commit`; #19, ADR-0011) and deletes (`aq(qs).adelete()`; #22,
+ADR-0013, Proposed); the MySQL/asyncmy driver is still a
 contract only.
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
@@ -142,7 +143,9 @@ Collector without I/O. `deletion.delete.delete_core` (driven by `run_core` on th
 `Collector.delete`: the single-object fast path in `MarkForRollbackOnError`, otherwise one
 `Atomic(savepoint=False)` with `SendSignal` (`pre_delete` / `post_delete`) and the write cores of
 `engine.write`. The entry function resets the pks after the run returned. `Model.aobjects` has no
-`delete` / `adelete` (queryset-only, as on Django's managers; `_django.managers.is_queryset_only`).
+`delete` / `adelete` (queryset-only, as on Django's managers; `_django.managers.is_queryset_only`,
+checked before the blocking tables, partially superseding ADR-0009 Decision 3 step 4), and
+`adelete()` on the wrapper of a manager itself (`aq(Model.objects)`) raises `AttributeError`.
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
 ADR-0007 Decision 5); `engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache

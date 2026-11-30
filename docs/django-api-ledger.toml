@@ -379,8 +379,8 @@ names = [
     "get_initial_alias",
     "exists",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
-reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py"]
+reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -439,7 +439,7 @@ signatures = { _check_ordering_first_last_queryset_aggregation = "(self, method)
 owner = "django.db.models.query.QuerySet"
 names = ["_chain"]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/deletion.py"]
-reason = "Called by `get_clone` for a combinator, exactly where QuerySet.get() calls it (not `all()`, which a QuerySet subclass may override to return itself): the clone `aget` limits and makes FETCH_RAISE_PEERS must never be the wrapper's own QuerySet. Also the fallback of `_own_clone`, which `get_clone` (after `filter()`) and `first_queryset` (after `order_by('pk')`) use when a subclass returns the shared QuerySet itself"
+reason = "Called by `delete_query_of` exactly where QuerySet.delete() calls it (ADR-0013). Called by `get_clone` for a combinator, exactly where QuerySet.get() calls it (not `all()`, which a QuerySet subclass may override to return itself): the clone `aget` limits and makes FETCH_RAISE_PEERS must never be the wrapper's own QuerySet. Also the fallback of `_own_clone`, which `get_clone` (after `filter()`) and `first_queryset` (after `order_by('pk')`) use when a subclass returns the shared QuerySet itself"
 verified_against = "6.1.3"
 signatures = { _chain = "(self)" }
 
@@ -876,7 +876,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.query.QuerySet"
 names = ["_not_support_combined_queries", "_for_write", "_clone"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
-reason = "QuerySet.update's combined-query check and write flag, ported in `update_query`; `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
+reason = "QuerySet.update's and QuerySet.delete's combined-query check and write flag, ported in `update_query` and `delete_query_of`; `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -957,6 +957,7 @@ names = ["create"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "The OR predicate of the ported `Collector.related_objects`"
 verified_against = "6.1.3"
+signatures = { create = "(children=None, connector=None, negated=False)" }
 
 [[attribute]]
 owner = "django.db.models.options.Options"
@@ -970,4 +971,18 @@ owner = "django.db.models.fields.related.ForeignObject"
 names = ["foreign_related_fields"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "The referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.base.ModelBase"
+names = ["_base_manager"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.backends.base.features.BaseDatabaseFeatures"
+names = ["can_defer_constraint_checks"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "CASCADE's nullable-FK `None` update on MySQL / MariaDB, read once from the compile-only wrapper by the deletion entry function (ADR-0013 Decision 4)"
 verified_against = "6.1.3"

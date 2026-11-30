@@ -43,8 +43,14 @@ from harness.catalog.models import (
     Spoke,
     Venue,
 )
-from tests.support.deletion.models import CustomTarget, LookalikeTarget, Target
-from tests.support.deletion.store import Store, deferred_shape, seeded_store, where_shape
+from tests.support.deletion.models import CustomTarget, LookalikeTarget, Node, Target
+from tests.support.deletion.store import (
+    Store,
+    UnsupportedFilter,
+    deferred_shape,
+    seeded_store,
+    where_shape,
+)
 
 deletion: Any = _deletion
 
@@ -78,6 +84,7 @@ COLLECT_CASES: dict[str, Callable[[str], QuerySet[Any]]] = {
     "market-without-kiosks": lambda alias: Market.objects.using(alias).filter(name="market-2"),
     "no-match": lambda alias: Hub.objects.using(alias).filter(name="nothing"),
     "empty": lambda alias: Hub.objects.using(alias).filter(pk__in=[]),
+    "self-dependent": lambda alias: Node.objects.using(alias).filter(pk=2),
 }
 """QuerySets Django's collector and ours must collect alike (the store has their rows)."""
 
@@ -108,6 +115,7 @@ class Variant:
 VARIANTS: dict[str, Variant] = {
     "postgresql": Variant(),
     "mysql": Variant(can_defer=False),
+    "batch-of-1": Variant(batch_size=1),
     "batch-of-2": Variant(batch_size=2),
     "with-receivers": Variant(receivers=True),
 }
@@ -185,6 +193,12 @@ class CollectRun:
     def brief(self) -> list[tuple[Any, ...]]:
         return brief(self.trace)
 
+    @property
+    def error_objects(self) -> tuple[Any, ...] | None:
+        """The protected / restricted objects of the error, as sorted ``(label, pk)``."""
+        view = self.error_view
+        return None if view is None else view[2]
+
 
 def _batch_answer(variant: Variant, count: int) -> int:
     return count if variant.batch_size is None else variant.batch_size
@@ -209,6 +223,20 @@ def receivers_connected(connected: bool) -> Generator[None]:
         signals.post_delete.disconnect(dispatch_uid="deletion-unit-post")
 
 
+@contextlib.contextmanager
+def post_init_on(model: Any) -> Generator[None]:
+    """A no-op ``post_init`` receiver for ``model`` while inside."""
+
+    def receiver(**kwargs: Any) -> None:
+        return None
+
+    signals.post_init.connect(receiver, sender=model, weak=False, dispatch_uid="deletion-unit-init")
+    try:
+        yield
+    finally:
+        signals.post_init.disconnect(sender=model, dispatch_uid="deletion-unit-init")
+
+
 def drive_collect(core: Any, store: Store, variant: Variant) -> CollectRun:
     """Run the collect ``core`` to its end over ``store`` (errors are recorded)."""
     run = CollectRun()
@@ -229,6 +257,8 @@ def drive_collect(core: Any, store: Store, variant: Variant) -> CollectRun:
             request = core.send(answer)
     except StopIteration as stop:
         run.plan = stop.value
+    except UnsupportedFilter:
+        raise  # a broken case, never an outcome to compare
     except Exception as exc:
         run.error = exc
     return run
@@ -305,6 +335,8 @@ def django_collect(case: str, alias: str, variant_name: str = "postgresql") -> C
     ):
         try:
             collector.collect(django_del_query(queryset))
+        except UnsupportedFilter:
+            raise  # a broken case, never an outcome to compare
         except Exception as exc:
             run.error = exc
     run.collector = collector
@@ -410,6 +442,32 @@ def evaluated_attnames(run: CollectRun, label: str) -> set[str]:
     }
 
 
+def evaluate_deferrals(run: CollectRun, label: str) -> set[Any]:
+    """The ``deferred_shape`` of every ``Evaluate`` over ``label``."""
+    return {entry[3] for entry in run.trace if entry[0] == "Evaluate" and entry[1] == label}
+
+
+def collected_with_post_init(case: str, alias: str, model: Any, side: str) -> CollectRun:
+    """``our_collect`` (``side="ours"``) or ``django_collect`` of ``case`` while ``model`` has a
+    ``post_init`` receiver."""
+    with post_init_on(model):
+        if side == "ours":
+            return our_collect(case, alias)
+        return django_collect(case, alias)
+
+
+def can_defer(model: Any, *, post_init: bool = False) -> bool:
+    """``CollectorState.can_defer(model)``, optionally while ``model`` has a ``post_init``
+    receiver."""
+    from asyncopation._django.deletion import CollectorState
+
+    state = CollectorState("default")
+    if not post_init:
+        return state.can_defer(model)
+    with post_init_on(model):
+        return state.can_defer(model)
+
+
 def missing_words(error: BaseException | None, words: tuple[str, ...]) -> list[str]:
     """The ``words`` the error's message does not contain."""
     message = "" if error is None else str(error)
@@ -443,9 +501,12 @@ __all__ = [
     "CollectRun",
     "PlanView",
     "brief",
+    "can_defer",
+    "collected_with_post_init",
     "collector_view",
     "django_collect",
     "django_del_query",
+    "evaluate_deferrals",
     "evaluated_attnames",
     "fast_delete_labels",
     "field_update_values",
@@ -454,6 +515,7 @@ __all__ = [
     "missing_words",
     "our_collect",
     "plan_view",
+    "post_init_on",
     "receivers_connected",
 ]
 
@@ -466,6 +528,9 @@ REFUSED_DELETES: dict[str, Callable[[], QuerySet[Any]]] = {
     "distinct-fields": lambda: Hub.objects.distinct("name"),
     "values": lambda: Hub.objects.values("name"),
     "values-list": lambda: Hub.objects.values_list("pk", flat=True),
+    # several refusals at once: Django's order decides which error (the slice comes first)
+    "sliced-values": lambda: Hub.objects.values("name")[:3],
+    "distinct-values": lambda: Hub.objects.distinct("name").values("name"),
 }
 """QuerySets ``delete()`` refuses before touching a connection (Django's checks, in its order)."""
 
@@ -488,3 +553,38 @@ async def our_delete_error(name: str) -> tuple[str, str] | None:
     except Exception as exc:
         return type(exc).__name__, str(exc)
     return None
+
+
+# -- the delete query (ADR-0013 Decision 1) ------------------------------------------------------
+def queryset_state(queryset: QuerySet[Any]) -> tuple[Any, ...]:
+    """What ``QuerySet.delete``'s preamble may change on a QuerySet: deferred loading, prefetch
+    lookups, fetch mode, ``_for_write``, select_for_update, select_related, ordering."""
+    query = queryset.query
+    return (
+        query.deferred_loading,
+        tuple(queryset._prefetch_related_lookups),
+        type(queryset._fetch_mode).__name__,
+        queryset._for_write,
+        query.select_for_update,
+        query.select_related,
+        query.order_by,
+        query.default_ordering,
+    )
+
+
+def decorated_spokes() -> QuerySet[Any]:
+    """A Spoke QuerySet with everything the delete query drops or switches off."""
+    return (
+        Spoke.objects.only("pk", "hub")
+        .prefetch_related("rims")
+        .select_related("hub")
+        .select_for_update()
+        .order_by("-position")
+        .filter(hub__name="hub-2")
+    )
+
+
+def delete_query_state(queryset: QuerySet[Any]) -> tuple[Any, ...]:
+    from asyncopation._django.deletion import delete_query_of
+
+    return queryset_state(delete_query_of(queryset))

@@ -94,9 +94,13 @@ def sync_evaluator_names() -> list[str]:
 
 def manager_sync_evaluator_names() -> list[str]:
     """The sync evaluators a manager has (Django keeps the queryset-only ``delete`` off managers)."""
-    from asyncopation._django.managers import is_queryset_only
+    from django.db.models import QuerySet
 
-    return [name for name in sync_evaluator_names() if not is_queryset_only(name)]
+    return [
+        name
+        for name in sync_evaluator_names()
+        if not getattr(vars(QuerySet).get(name), "queryset_only", False)
+    ]
 
 
 def related_books_manager() -> Any:

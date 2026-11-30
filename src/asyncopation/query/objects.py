@@ -10,7 +10,9 @@ wins (ADR-0009 Decision 3):
 2. the subclass's own attributes (async manager methods, evaluator overrides);
 3. the evaluators ``alist`` / ``aget`` / ``afirst`` / ``acount`` / ``aexists``, each on a fresh
    ``aq()`` of the bound manager;
-4. the blocking tables of ``query/queryset.py`` (sync evaluators, Django's coroutines, ``raw``);
+4. a name Django marks queryset-only (``delete``, ``adelete``) that the manager does not define:
+   ``AttributeError``, as on Django's manager (ADR-0013 Decision 1); then the blocking tables of
+   ``query/queryset.py`` (sync evaluators, Django's coroutines, ``raw``);
 5. the bound manager: a QuerySet method Django copied onto it goes straight to ``aq(manager)``, a
    name the manager defines itself is proxied and its result re-wrapped (Decision 4).
 
@@ -179,7 +181,7 @@ class AsyncObjects:
         manager = self._asyncopation_manager
         if manager is None:
             raise self._asyncopation_unbound(name)
-        if dm.is_queryset_only(name) and not hasattr(manager, name):
+        if dm.is_queryset_only(manager, name) and not hasattr(manager, name):
             # Django keeps `delete()` / `adelete()` off managers: neither exists here (ADR-0013
             # Decision 1), as `Model.objects.delete` does not.
             raise AttributeError(

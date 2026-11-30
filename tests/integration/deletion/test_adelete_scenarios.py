@@ -9,9 +9,12 @@ from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.deletion.live import (
     REFUSED,
     deleted_then_rolled_back,
+    protected_error_caught_in_a_block,
     refused,
     rows_after_reuse,
     through_aobjects,
+    with_a_querying_default,
+    write_failure_caught_in_a_block,
 )
 from tests.support.deletion.scripted import missing_words
 
@@ -67,3 +70,32 @@ async def test_adelete_resets_the_result_cache_so_the_queryset_reads_again(delet
     # then
     assert count_before == 1
     assert rows_after == []
+
+
+# --------------------------------------------------------------------------- README promises
+async def test_a_protected_error_caught_inside_async_atomic_leaves_the_block_committable(
+    delete_env,
+):
+    # when: the error comes from the collect phase, before any write
+    outcome = await protected_error_caught_in_a_block()
+    # then: the later delete in the same block is committed
+    assert (outcome.caught, outcome.exit_error) == ("ProtectedError", None)
+    assert outcome.later_committed is True
+
+
+async def test_a_failure_after_a_write_caught_inside_async_atomic_fails_the_block_exit(delete_env):
+    # when: a post_delete receiver raises after the hub's DELETE ran in the delete's block
+    outcome = await write_failure_caught_in_a_block()
+    # then: the outer block was marked; its exit raises and rolls back (ADR-0011 Decision 7)
+    assert (outcome.caught, outcome.exit_error) == ("ReceiverError", "TransactionManagementError")
+    assert outcome.rows_unchanged is True
+
+
+async def test_a_set_default_default_that_queries_the_database_raises_synchronous_only(
+    delete_env,
+):
+    # when: Fallback.defaulted's default reads a hub through the sync ORM
+    outcome = await with_a_querying_default("hub-2")
+    # then: raised in the collect phase, nothing written
+    assert type(outcome.error).__name__ == "SynchronousOnlyOperation"
+    assert (outcome.writes, outcome.rows_unchanged) == ([], True)

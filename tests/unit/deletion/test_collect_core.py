@@ -8,15 +8,20 @@ the deleted objects."""
 
 import pytest
 
+from harness.catalog.models import Hub, Spoke
 from tests.support.deletion.deleting import instance_pks
+from tests.support.deletion.models import FromDbOverride, InitOverride
 from tests.support.deletion.scripted import (
     COLLECT_CASE_NAMES,
     FAST_DELETED,
     PLANNED_CASE_NAMES,
     REFUSED_BY_DJANGO,
     VARIANT_NAMES,
+    can_defer,
+    collected_with_post_init,
     collector_view,
     django_collect,
+    evaluate_deferrals,
     evaluated_attnames,
     fast_delete_labels,
     field_update_values,
@@ -28,7 +33,7 @@ from tests.support.deletion.scripted import (
 )
 from tests.support.deletion.store import HUB_PK
 
-HUB_2_REQUESTS = [
+HUB_2_COLLECT_REQUESTS = [
     ("Evaluate", "catalog.Hub"),
     ("BatchSize", ("hub",), 1),  # Spoke.hub (CASCADE)
     ("Evaluate", "catalog.Spoke"),
@@ -83,7 +88,7 @@ def test_collect_core_of_a_hub_asks_for_each_relation_in_turn(alias):
     # when
     run = our_collect("hub-2", alias)
     # then
-    assert run.brief == HUB_2_REQUESTS
+    assert run.brief == HUB_2_COLLECT_REQUESTS
 
 
 @pytest.mark.parametrize("case", FAST_DELETED)
@@ -284,3 +289,60 @@ def test_collect_core_collects_a_market_without_kiosks(alias):
     # then
     assert run.error is None
     assert plan_view(run.plan).data == (("catalog.Market", (802,)),)
+
+
+# --------------------------------------------------------------------------- review additions
+def test_collect_core_gathers_protected_objects_across_batches(alias):
+    # when: one hub per batch; guards protect hub-0 and hub-1 (two batches)
+    run = our_collect("hubs-0-1-protected", alias, "batch-of-1")
+    # then
+    assert run.brief.count(("Evaluate", "catalog.Guard")) == 3
+    assert run.error_objects == (
+        ("catalog.Guard", 400),
+        ("catalog.Guard", 401),
+        ("catalog.Guard", 402),
+    )
+
+
+def test_collect_core_keeps_the_data_order_when_sort_cannot_progress(alias):
+    # when: Node depends on itself (a non-nullable self cascade) and on Leaf (collected because
+    # receivers are connected): sort() places Leaf, then finds no progress and returns early
+    run = our_collect("self-dependent", alias, "with-receivers")
+    # then: the insertion order, not Leaf first
+    assert plan_view(run.plan).data == (
+        ("deletion_unit.Node", (2, 3)),
+        ("deletion_unit.Leaf", (1,)),
+    )
+    assert plan_view(run.plan).dependencies == {
+        "deletion_unit.Node": frozenset({"deletion_unit.Node", "deletion_unit.Leaf"}),
+    }
+
+
+def test_collect_core_loads_every_field_of_a_model_with_post_init_receivers(alias):
+    # when: Spoke has a post_init receiver, which could read a deferred field
+    ours = collected_with_post_init("hub-2", alias, Spoke, "ours")
+    # then: no only() (Django defers and would load a read field with one query per instance)
+    assert evaluate_deferrals(ours, "catalog.Spoke") == {((), True)}
+
+
+def test_django_defers_the_fields_of_a_model_with_post_init_receivers(alias):
+    # when
+    django = collected_with_post_init("hub-2", alias, Spoke, "django")
+    # then: the divergence the test above pins
+    assert evaluate_deferrals(django, "catalog.Spoke") == {(("id",), False)}
+
+
+@pytest.mark.parametrize(
+    ("model", "post_init", "expected"),
+    [
+        pytest.param(Hub, False, True, id="plain-model"),
+        pytest.param(Hub, True, False, id="post-init-receiver"),
+        pytest.param(InitOverride, False, False, id="init-override"),
+        pytest.param(FromDbOverride, False, False, id="from-db-override"),
+    ],
+)
+def test_can_defer_only_when_building_an_instance_reads_no_field(model, post_init, expected):
+    # when
+    deferrable = can_defer(model, post_init=post_init)
+    # then
+    assert deferrable is expected

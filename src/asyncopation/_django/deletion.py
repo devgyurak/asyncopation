@@ -19,7 +19,11 @@ and ``delete_query_of`` is the preamble of ``QuerySet.delete``. No request, no `
 # `clear_restricted_objects_from_queryset` is split into the QuerySet to evaluate and the set
 # clearing; `force_collection` is not ported); the error messages of PROTECT and of `collect` are
 # built by `protect_error` / `protected_error` / `restricted_error` (f-strings, same text); `SET(...)` is recognised by its
-# closure's shape instead of being called (`classify_on_delete`).
+# closure's shape instead of being called (`classify_on_delete`); `related_objects` gives its
+# QuerySet `FETCH_RAISE_PEERS`, and so does `delete_query_of` to the delete query (ADR-0013
+# Decision 10: the collected instances never lazy-load); `delete_query_of` also clears the delete
+# query's deferred loading, and `collect` keeps every field of a model whose instances may read one
+# while they are built (`can_defer`): Django would load such a field with one query per instance.
 
 from __future__ import annotations
 
@@ -37,6 +41,7 @@ from django.db.models import (
     RESTRICT,
     SET_DEFAULT,
     SET_NULL,
+    Model,
     ProtectedError,
     Q,
     QuerySet,
@@ -117,9 +122,11 @@ def delete_query_of(queryset: Any) -> Any:
     del_query.query.select_for_update = False
     del_query.query.select_related = False
     del_query.query.clear_ordering(force=True)
-    # The collected instances do not need prefetched relations (ADR-0013 Decision 1).
-    del_query._prefetch_related_lookups = ()
-    return del_query
+    # The collected instances do not need prefetched relations (ADR-0013 Decision 1), never
+    # lazy-load (Decision 10) and so load every field: Django loads a deferred field the collector
+    # reads (a `to_field` target) with one query per instance.
+    del_query.query.clear_deferred_loading()
+    return del_query.prefetch_related(None).fetch_mode(FETCH_RAISE_PEERS)
 
 
 def can_defer_constraint_checks(wrapper: Any) -> bool:
@@ -161,13 +168,13 @@ class OnDelete(Enum):
     UNKNOWN = "unknown"
 
 
-_BY_IDENTITY = {
-    CASCADE: OnDelete.CASCADE,
-    PROTECT: OnDelete.PROTECT,
-    RESTRICT: OnDelete.RESTRICT,
-    SET_NULL: OnDelete.SET_NULL,
-    SET_DEFAULT: OnDelete.SET_DEFAULT,
-}
+_BY_IDENTITY = (
+    (CASCADE, OnDelete.CASCADE),
+    (PROTECT, OnDelete.PROTECT),
+    (RESTRICT, OnDelete.RESTRICT),
+    (SET_NULL, OnDelete.SET_NULL),
+    (SET_DEFAULT, OnDelete.SET_DEFAULT),
+)
 
 
 def classify_on_delete(handler: Any) -> tuple[OnDelete, Any]:
@@ -178,11 +185,11 @@ def classify_on_delete(handler: Any) -> tuple[OnDelete, Any]:
     and ``deconstruct()``, which gives the value without calling the handler. A callable value is
     ``SET_CALLABLE``; anything else is ``UNKNOWN``.
     """
-    if handler in SKIP_COLLECTION:
+    if any(handler is skipped for skipped in SKIP_COLLECTION):
         return OnDelete.SKIP, None
-    known = _BY_IDENTITY.get(handler)
-    if known is not None:
-        return known, None
+    for builtin, kind in _BY_IDENTITY:
+        if handler is builtin:
+            return kind, None
     if (
         getattr(handler, "__module__", None) == "django.db.models.deletion"
         and getattr(handler, "__qualname__", None) == "SET.<locals>.set_on_delete"
@@ -358,6 +365,17 @@ class CollectorState:
             .fetch_mode(FETCH_RAISE_PEERS)
         )
 
+    def can_defer(self, related_model: Any) -> bool:
+        """Whether ``collect`` may defer the non-referenced fields of ``related_model``: not when
+        building an instance may read one (a ``post_init`` receiver, an ``__init__`` or
+        ``from_db`` override), because the read would load it synchronously, where Django runs one
+        query per instance (ADR-0013 Decision 4: then every field is loaded)."""
+        return not (
+            signals.post_init.has_listeners(related_model)
+            or related_model.__init__ is not Model.__init__
+            or related_model.from_db.__func__ is not Model.from_db.__func__
+        )
+
     def referenced_fields(self, related_model: Any) -> tuple[str, ...]:
         """The attnames ``collect`` keeps when it defers the other fields of ``related_model``."""
         return tuple(
@@ -393,11 +411,6 @@ class CollectorState:
                     set(chain.from_iterable(restricted_objects.values())),
                 )
         return None
-
-    def instances_with_model(self) -> Iterator[tuple[Any, Any]]:
-        for model, instances in self.data.items():
-            for obj in instances:
-                yield model, obj
 
     def sort(self) -> None:
         sorted_models: list[Any] = []

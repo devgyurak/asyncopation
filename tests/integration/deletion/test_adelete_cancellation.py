@@ -1,12 +1,18 @@
 """A cancellation during `adelete()`'s atomic path (ADR-0013 Validation): an async receiver blocks
 at its first call and the task is cancelled there. The block rolls back (nothing is deleted, even
 after a model's rows were), no `post_delete` is sent after the cancellation, the instances keep
-their pks and the pool returns to its baseline."""
+their pks and the pool returns to its baseline. Without receivers, a statement held by an
+interceptor is cancelled: the collect phase's first SELECT, or the hub's DELETE on the atomic
+path after earlier writes of the same block."""
 
 import pytest
 
 from tests.support.backends import XFAIL_UNTIL_ASYNCMY
-from tests.support.deletion.live import cancelled_in_a_receiver
+from tests.support.deletion.live import (
+    STATEMENT_POINTS,
+    cancelled_in_a_receiver,
+    cancelled_in_a_statement,
+)
 
 pytestmark = XFAIL_UNTIL_ASYNCMY
 
@@ -42,12 +48,18 @@ async def test_a_cancelled_adelete_sends_no_post_delete_after_the_cancellation(
     assert outcome.post_delete_calls == expected
 
 
-@pytest.mark.parametrize("point", POINTS)
-async def test_a_cancelled_adelete_leaves_the_instances_pks(delete_env, point):
+@pytest.mark.parametrize(
+    ("point", "seen"),
+    [
+        pytest.param("pre_delete", 1, id="pre_delete"),  # blocked at the hub's own pre_delete
+        pytest.param("post_delete", 7, id="post_delete"),  # the hub, 3 spokes, 3 rims
+    ],
+)
+async def test_a_cancelled_adelete_leaves_the_instances_pks(delete_env, point, seen):
     # when
     outcome = await cancelled_in_a_receiver("hub-2", point)
     # then
-    assert outcome.pks_after != []
+    assert len(outcome.pks_after) == seen
     assert None not in outcome.pks_after
 
 
@@ -55,6 +67,40 @@ async def test_a_cancelled_adelete_leaves_the_instances_pks(delete_env, point):
 async def test_a_cancelled_adelete_returns_the_pool_to_its_baseline(delete_env, point):
     # when
     outcome = await cancelled_in_a_receiver("hub-2", point)
+    # then
+    assert outcome.reached is True
+    assert outcome.pool_after == outcome.pool_before
+
+
+# --------------------------------------------------------------------------- held statements
+@pytest.mark.parametrize("point", sorted(STATEMENT_POINTS))
+async def test_adelete_cancelled_in_a_statement_propagates_the_cancellation(delete_env, point):
+    # when
+    outcome = await cancelled_in_a_statement("hub-2", point)
+    # then
+    assert outcome.reached is True
+    assert (outcome.cancelled, outcome.error) == (True, None)
+
+
+@pytest.mark.parametrize(
+    ("point", "writes"),
+    [
+        pytest.param("collect-select", 0, id="collect-select"),
+        pytest.param("hub-delete", 4, id="hub-delete"),  # rims' delete, three field updates
+    ],
+)
+async def test_adelete_cancelled_in_a_statement_rolls_back_its_writes(delete_env, point, writes):
+    # when
+    outcome = await cancelled_in_a_statement("hub-2", point)
+    # then
+    assert outcome.writes_before == writes
+    assert outcome.rows_unchanged is True
+
+
+@pytest.mark.parametrize("point", sorted(STATEMENT_POINTS))
+async def test_adelete_cancelled_in_a_statement_returns_the_pool_to_its_baseline(delete_env, point):
+    # when
+    outcome = await cancelled_in_a_statement("hub-2", point)
     # then
     assert outcome.reached is True
     assert outcome.pool_after == outcome.pool_before

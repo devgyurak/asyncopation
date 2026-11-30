@@ -92,12 +92,21 @@ class AsyncQuerySet:
     # `_prefetched`: the cache was already filled when `aq()` wrapped it (a prefetched related
     # manager), so `all()` may share it; a cache `alist()` filled later is never shared.
     # Invariant: `_prefetched` implies `_fresh` (only `aq()` sets it, always with `fresh=True`).
-    __slots__ = ("_fresh", "_prefetched", "_queryset")
+    # `_manager`: `aq()` wrapped a Manager itself, which has no queryset-only method (`adelete`).
+    __slots__ = ("_fresh", "_manager", "_prefetched", "_queryset")
 
-    def __init__(self, queryset: Any, *, fresh: bool = False, prefetched: bool = False) -> None:
+    def __init__(
+        self,
+        queryset: Any,
+        *,
+        fresh: bool = False,
+        prefetched: bool = False,
+        manager: bool = False,
+    ) -> None:
         self._queryset = queryset
         self._fresh = fresh
         self._prefetched = prefetched
+        self._manager = manager
 
     @property
     def queryset(self) -> Any:
@@ -134,7 +143,13 @@ class AsyncQuerySet:
     async def adelete(self) -> tuple[int, dict[str, int]]:
         """Delete the rows with Django's cascade rules, as ``QuerySet.delete()`` (ADR-0013): the
         number of deleted rows and the count per model label. ``pre_delete`` / ``post_delete`` are
-        sent with ``Signal.asend``; queryset-only, as in Django (``Model.aobjects`` has none)."""
+        sent with ``Signal.asend``; queryset-only, as in Django: ``Model.aobjects`` has none and the
+        wrapper of a manager (``aq(Model.objects)``) raises ``AttributeError`` (``all()`` first)."""
+        if self._manager:
+            raise AttributeError(
+                "'AsyncQuerySet' of a manager has no adelete(): QuerySet.delete() is "
+                "queryset-only, as Manager.delete does not exist; use aq(manager.all()).adelete()"
+            )
         return await delete_queryset(self._queryset)
 
     async def __aiter__(self) -> AsyncIterator[Any]:
@@ -188,10 +203,14 @@ class AsyncQuerySet:
     def __copy__(self) -> AsyncQuerySet:
         # A clone (copy.copy would evaluate the QuerySet) that keeps FETCH_RAISE_PEERS and the
         # pending sticky filter, like the wrapper it copies.
-        return AsyncQuerySet(_raise_clone(self._queryset), fresh=self._fresh)
+        return AsyncQuerySet(_raise_clone(self._queryset), fresh=self._fresh, manager=self._manager)
 
     def __deepcopy__(self, memo: dict[int, Any]) -> AsyncQuerySet:
-        return AsyncQuerySet(_wrap(copy.deepcopy(self._queryset, memo)).queryset, fresh=self._fresh)
+        return AsyncQuerySet(
+            _wrap(copy.deepcopy(self._queryset, memo)).queryset,
+            fresh=self._fresh,
+            manager=self._manager,
+        )
 
     # -- combining ----------------------------------------------------------------------------
     def __or__(self, other: Any) -> AsyncQuerySet:
@@ -352,7 +371,7 @@ def aq(obj: Any) -> AsyncQuerySet:
     if isinstance(obj, AsyncQuerySet):
         return obj
     if isinstance(obj, Manager):
-        return manager_queryset(obj.get_queryset())
+        return manager_queryset(obj.get_queryset(), manager=True)
     # The manager-level `aobjects` object (ADR-0009 Decision 7), found on its type: its instance
     # `__getattr__` proxies a manager and must not be asked.
     bound_manager = getattr(type(obj), AQ_MANAGER_HOOK, None)
@@ -366,18 +385,18 @@ def aq(obj: Any) -> AsyncQuerySet:
     return AsyncQuerySet(_raise_clone(queryset))
 
 
-def manager_queryset(queryset: Any) -> AsyncQuerySet:
+def manager_queryset(queryset: Any, *, manager: bool = False) -> AsyncQuerySet:
     """Wrap a real ``Manager``'s own fresh ``get_queryset()`` result (or Django's ``all()``, which
     returns it unchained): ``FETCH_RAISE_PEERS`` is set in place (ADR-0006 Decision 4, ADR-0010
     Decision 1); a QuerySet that is already in a raising mode (Django's ``FETCH_RAISE`` or
     ``FETCH_RAISE_PEERS``) may be shared and is cloned; a filled cache is wrapped as it is."""
     _require_queryset(queryset)
     if dq.cached_result(queryset) is not None:
-        return AsyncQuerySet(queryset, fresh=True, prefetched=True)
+        return AsyncQuerySet(queryset, fresh=True, prefetched=True, manager=manager)
     if is_raising(dq.queryset_fetch_mode(queryset)):
-        return AsyncQuerySet(_raise_clone(queryset), fresh=True)
+        return AsyncQuerySet(_raise_clone(queryset), fresh=True, manager=manager)
     dq.set_fetch_mode(queryset, FETCH_RAISE_PEERS)
-    return AsyncQuerySet(queryset, fresh=True)
+    return AsyncQuerySet(queryset, fresh=True, manager=manager)
 
 
 def wrap_result(value: Any) -> Any:

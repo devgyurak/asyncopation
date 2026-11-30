@@ -36,7 +36,7 @@ from harness.catalog.models import (
     Spoke,
     Venue,
 )
-from tests.support.deletion.models import CustomTarget, LookalikeTarget, Target
+from tests.support.deletion.models import CustomTarget, Leaf, LookalikeTarget, Node, Target
 
 
 class UnsupportedFilter(LookupError):
@@ -200,6 +200,11 @@ def _others() -> list[Model]:
         Target(pk=1, name="target"),
         CustomTarget(pk=1),
         LookalikeTarget(pk=1),
+        # a self-reference: node 1 is its own parent; 2 under 1, 3 under 2; a leaf on 3
+        Node(pk=1, parent_id=1),
+        Node(pk=2, parent_id=1),
+        Node(pk=3, parent_id=2),
+        Leaf(pk=1, node_id=3),
     ]
 
 
@@ -225,3 +230,12 @@ __all__ = [
     "seeded_store",
     "where_shape",
 ]
+
+
+def stored(store: Store, model: type[Model], pk: Any) -> Model:
+    """The row object ``store`` holds for ``model`` and ``pk`` (not a copy)."""
+    return next(row for row in store.rows[model] if row.pk == pk)
+
+
+def pks_of(rows: Iterable[Model]) -> list[Any]:
+    return [row.pk for row in rows]

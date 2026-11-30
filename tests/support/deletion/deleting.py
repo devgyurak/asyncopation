@@ -25,7 +25,7 @@ HUB_2_ANSWERS = [3, 1, 1, 1, 1, 3]
 """Row counts of hub-2's statements in order: the Rim fast delete, the three field updates
 (nulled, defaulted, set_to), the Hub and the Spoke deletes."""
 
-HUB_2_REQUESTS = [
+HUB_2_DELETE_REQUESTS = [
     "Atomic",
     *["SendSignal"] * 4,  # pre_delete: the hub, then its 3 spokes
     "Compile", "Execute",  # the Rim fast delete

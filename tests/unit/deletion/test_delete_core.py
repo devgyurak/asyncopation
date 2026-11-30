@@ -7,7 +7,7 @@ as they were (the entry function resets the pks)."""
 
 from tests.support.deletion.deleting import (
     HUB_2_ANSWERS,
-    HUB_2_REQUESTS,
+    HUB_2_DELETE_REQUESTS,
     drive_delete,
     first_atomic_savepoint,
     instance_pks,
@@ -30,7 +30,7 @@ def test_delete_core_runs_a_cascade_in_django_s_order(alias):
     # when
     trace = drive_delete(plan, alias, HUB_2_ANSWERS)
     # then
-    assert trace.request_names == HUB_2_REQUESTS
+    assert trace.request_names == HUB_2_DELETE_REQUESTS
 
 
 def test_delete_core_runs_a_cascade_in_one_atomic_block_without_a_savepoint(alias):
@@ -114,7 +114,7 @@ def test_delete_core_deletes_a_model_kept_without_instances_with_no_statement(al
     assert len(trace.statements_on("DELETE")) == 3
 
 
-def test_delete_core_nulls_a_nullable_cascade_before_deleting_on_mysql(alias):
+def test_delete_core_nulls_a_nullable_cascade_first_when_constraints_cannot_be_deferred(alias):
     # given: the MySQL plan has the Spoke.hub = NULL update first
     plan = planned("hub-2", alias, "mysql")
     # when
@@ -179,3 +179,15 @@ def test_delete_core_takes_the_atomic_path_for_a_single_instance_with_receivers(
         "SendSignal",
     ]
     assert result_items(trace) == (1, [("catalog.Rim", 1)])
+
+
+def test_delete_core_deletes_each_model_s_pks_in_reverse(alias):
+    # given
+    plan = planned("hub-2", alias)
+    # when
+    trace = drive_delete(plan, alias, HUB_2_ANSWERS)
+    # then: Collector.delete reverses every instance list before its delete_batch
+    assert trace.executed[-1] == (
+        'DELETE FROM "catalog_spoke" WHERE "catalog_spoke"."id" IN (%s, %s, %s)',
+        (106, 105, 104),
+    )

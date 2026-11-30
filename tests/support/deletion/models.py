@@ -10,6 +10,7 @@ from typing import Any
 from django.apps.registry import Apps
 from django.db import models
 
+from asyncopation import AsyncObjects
 from tests.support.deletion import lookalike
 
 
@@ -96,3 +97,57 @@ class ByLookalike(_Labelled):
     class Meta:
         app_label = LABEL
         apps = registry
+
+
+class Node(_Labelled):
+    """A self-referencing, non-nullable CASCADE: deleting a node with children makes the model
+    depend on itself, so ``Collector.sort()`` cannot order the data and returns early."""
+
+    parent = models.ForeignKey(
+        "self", on_delete=models.CASCADE, related_name="children", null=False
+    )
+
+
+class Leaf(_Labelled):
+    node = models.ForeignKey(Node, on_delete=models.CASCADE, related_name="leaves")
+
+
+class InitOverride(_Labelled):
+    """Overrides ``__init__``: building an instance may read any field."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+
+
+class FromDbOverride(_Labelled):
+    """Overrides ``from_db``: loading an instance may read any field."""
+
+    @classmethod
+    def from_db(cls, db: Any, field_names: Any, values: Any) -> Any:
+        return super().from_db(db, field_names, values)
+
+
+class PurgeQuerySet(models.QuerySet):
+    """A QuerySet with its own queryset-only method (kept off the manager by Django)."""
+
+    def purge(self) -> Any:
+        return self.filter(pk__in=[])
+
+    purge.queryset_only = True  # ty: ignore[missing-attribute]
+
+    def keep(self) -> Any:
+        return self.all()
+
+
+class StrictPurgeQuerySet(PurgeQuerySet):
+    """Inherits ``purge`` (and its ``queryset_only`` mark)."""
+
+
+class Purgeable(_Labelled):
+    objects = PurgeQuerySet.as_manager()
+    aobjects = AsyncObjects()
+
+
+class StrictPurgeable(_Labelled):
+    objects = StrictPurgeQuerySet.as_manager()
+    aobjects = AsyncObjects()

@@ -15,7 +15,7 @@ import weakref
 from types import CodeType, FunctionType
 from typing import Any
 
-from django.db.models import Manager
+from django.db.models import Manager, QuerySet
 from django.db.models.manager import BaseManager
 
 __all__ = [
@@ -85,10 +85,24 @@ def default_manager(model: Any) -> Any:
     return model._default_manager
 
 
-def is_queryset_only(name: str) -> bool:
-    """Whether Django keeps the QuerySet method ``name`` off managers (``queryset_only = True``:
-    ``delete``, ``adelete``, ``as_manager``...), so a manager has no such attribute."""
-    from django.db.models import QuerySet
+def is_queryset_only(manager: Any, name: str) -> bool:
+    """Whether Django keeps the QuerySet method ``name`` off ``manager`` (``queryset_only = True``
+    on the manager's QuerySet class or a base: ``delete``, ``adelete``, ``as_manager``...)."""
+    queryset_class = getattr(type(manager), "_queryset_class", None) or QuerySet
+    key = (queryset_class, name)
+    known = _QUERYSET_ONLY.get(key)
+    if known is None:
+        known = _QUERYSET_ONLY[key] = _queryset_only(queryset_class, name)
+    return known
 
-    method = vars(QuerySet).get(name)
-    return bool(getattr(method, "queryset_only", False))
+
+_QUERYSET_ONLY: dict[tuple[type, str], bool] = {}
+"""``is_queryset_only`` per (QuerySet class, name): ``AsyncObjects.__getattr__`` asks on every
+proxied name."""
+
+
+def _queryset_only(queryset_class: type, name: str) -> bool:
+    for klass in queryset_class.__mro__:
+        if name in vars(klass):
+            return bool(getattr(vars(klass)[name], "queryset_only", False))
+    return False

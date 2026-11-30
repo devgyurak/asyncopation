@@ -22,6 +22,12 @@ from tests.support.deletion.live import (
     build_spec,
     compare,
     compare_build,
+    compare_with_post_init_reader,
+    deferred_fields_seen,
+    manager_all_deletes,
+    origin_identity,
+    result_labels,
+    signalled_senders,
 )
 from tests.support.strategies import DeletionSpec, deletion_specs
 
@@ -107,8 +113,9 @@ async def test_adelete_sets_the_deleted_instances_pks_to_none(delete_env, name):
     # when
     pair = await compare(name, receivers=True)
     # then
+    assert len(pair.django.pks_after) > 0  # not vacuous
     assert pair.ours.pks_after == pair.django.pks_after
-    assert set(pair.ours.pks_after) <= {None}
+    assert set(pair.ours.pks_after) == {None}
 
 
 # --------------------------------------------------------------------------- statement counts
@@ -127,6 +134,7 @@ async def test_adelete_in_autocommit_runs_as_many_statements_as_django(delete_en
     # when: both committed, BEGIN / COMMIT counted
     counts = await autocommit_counts(name)
     # then
+    assert (counts.our_result, counts.our_error) == (counts.django_result, None)
     assert counts.ours == counts.django
     assert counts.our_controls == counts.django_controls
 
@@ -188,6 +196,8 @@ async def test_adelete_resolves_the_restrict_diamond_through_the_artist(delete_e
 
 
 # --------------------------------------------------------------------------- Hypothesis
+# 25 examples: each runs two deletes and reads every compared table twice (about 0.5 s), so the
+# CI profile's 200 would approach the 120 s test timeout; the cases above cover the handlers.
 @settings(max_examples=25)
 @given(spec=deletion_specs())
 async def test_adelete_of_random_querysets_matches_django(delete_env, spec: DeletionSpec):
@@ -201,3 +211,56 @@ async def test_adelete_of_random_querysets_matches_django(delete_env, spec: Dele
         pair.django.error,
         pair.django.rows,
     )
+
+
+# --------------------------------------------------------------------------- review additions
+async def test_adelete_sends_no_signal_for_an_auto_created_through_model(delete_env):
+    # when: with receivers the tag's M2M through rows are collected, not fast-deleted
+    pair = await compare("tag-0", receivers=True)
+    # then: counted, never signalled (as in Django)
+    assert "catalog.Book_tags" in result_labels(pair.ours)
+    assert "catalog.Book_tags" not in signalled_senders(pair.ours)
+    assert pair.ours.calls == pair.django.calls
+
+
+async def test_adelete_collects_a_row_reached_twice_once(delete_env):
+    # when: child-0-0 is selected and is also root-0's child
+    pair = await compare("categories-collected-twice", receivers=True)
+    # then: root-0, its 2 children and the 2 grandchildren, each once
+    assert pair.ours.result == ("int", 5, [("catalog.Category", 5)])
+    assert pair.ours.result == pair.django.result
+
+
+async def test_adelete_gives_receivers_fully_loaded_instances_of_a_deferred_queryset(delete_env):
+    # when: the user's QuerySet is only("pk") (Django would hand on the deferred instances)
+    deferred = await deferred_fields_seen("only-pk")
+    # then
+    assert len(deferred) > 0
+    assert set(deferred) == {()}
+
+
+@pytest.mark.parametrize("name", ["hub-2", "spokes-of-hub-5"])
+async def test_adelete_with_a_post_init_receiver_reading_a_field_matches_django(delete_env, name):
+    # when: Spoke's post_init receiver reads `position` (Django defers it and loads it per
+    # instance; we load every field instead of raising SynchronousOnlyOperation)
+    pair = await compare_with_post_init_reader(name)
+    # then
+    assert pair.ours.error is None
+    assert (pair.ours.result, pair.ours.rows) == (pair.django.result, pair.django.rows)
+
+
+async def test_adelete_hands_receivers_the_queryset_aq_wrapped_as_origin(delete_env):
+    # when
+    origins = await origin_identity("hub-2")
+    # then: not the delete query, as Django's receivers get the QuerySet delete() ran on
+    assert origins.calls > 0
+    assert (origins.all_the_wrapped_queryset, origins.django_all_the_queryset) == (True, True)
+
+
+@pytest.mark.parametrize("kind", ["aq-all", "aobjects-all"])
+async def test_adelete_of_a_manager_s_all_matches_django(delete_env, kind):
+    # when
+    ours, django = await manager_all_deletes(kind)
+    # then
+    assert ours == django
+    assert ours[1] > 0

@@ -8,7 +8,7 @@
 - Amended: 2026-11-24 (#3, PR #45) - Context (Django's `get_adapters_template` reaches the driver through the `_django/postgresql_adapters.py` boundary), Consequences (A104 confinement of psycopg re-exports, the adapter boundary module importable only by `drivers/postgresql`, Django's `mogrify` unused, drivers export no psycopg objects), new Validation items; approved by: maintainer (@devgyurak), 2026-11-25 in the PR #45 review; architect verdict: AMEND OK WITH CHANGES (architect review 2026-11-24, changes applied)
 - Amended: 2026-11-25 (#5, PR #61) - Decision 7 (cancel-in-transaction contract); approved by: maintainer (@devgyurak), 2026-11-25 in the PR #61 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
 - Amended: 2026-11-25 (#43) - Decision 2 (hstore/citext registration implemented: gated on `django.contrib.postgres` being installed at `configure()`, OIDs read once per `open()` on the first connection, registered per physical connection and never on the shared adapters template, not refreshed until the next `open()`), Option D note (the "no probe query" statement concerns capabilities), Validation (`HStoreField` / `ArrayField(HStoreField)` / `citext[]` round-trip); approved by: maintainer (@devgyurak), 2026-11-25 (issue #43 design session); architect verdict: AMEND OK WITH CHANGES (architect review 2026-11-25, changes applied)
-- Amended: 2026-11-30 (#19, PR #TBD) - Decision 7 (return contract: a connection returned with an open or failed transaction is rolled back, or discarded if that fails, before any later borrower gets it) and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-11-30)
+- Amended: 2026-11-30 (#19, PR #78) - Decision 7 (return contract: a connection returned with an open or failed transaction is rolled back, or discarded if that fails, before any later borrower gets it) and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-11-30)
 
 ## Context
 Plan §4.3 lists the driver operations and the per-driver pitfalls (psycopg needs
@@ -144,7 +144,7 @@ class Capabilities:  # driver/runtime facts only - never SQL shape
    and needs no explicit `discard()` on the connection protocol: the pool drops a closed connection
    when it is returned. Every driver must keep this, asyncmy included (#7); `RecordingDriver` models
    it (`RecordingConnection.discarded`; later use raises `InterfaceError`).
-   *Amended 2026-11-30 (#19, PR #TBD): a connection returned to the pool (the end of
+   *Amended 2026-11-30 (#19, PR #78): a connection returned to the pool (the end of
    `driver.connection()`) while a transaction is open or failed is rolled back, or discarded when
    the rollback fails or is cancelled, before any later borrower gets it; the next borrower starts
    in autocommit with no open stream. `async_atomic` relies on this
@@ -171,7 +171,7 @@ class Capabilities:  # driver/runtime facts only - never SQL shape
 ## Validation
 - *Added 2026-11-25 (#5, PR #61):* integration: a statement cancelled inside a transaction closes the
   connection and `rollback()` afterwards is a no-op (PostgreSQL now; #7 must add the asyncmy case)
-- integration (*added 2026-11-30 (#19, PR #TBD)*): a connection returned after `begin()` and an
+- integration (*added 2026-11-30 (#19, PR #78)*): a connection returned after `begin()` and an
   uncommitted write is rolled back; the next borrower is in autocommit and does not see the write
   (PostgreSQL now; #7 adds asyncmy)
 - differential: `FieldZoo` round-trip on PostgreSQL, MySQL, MariaDB matches the sync ORM types;

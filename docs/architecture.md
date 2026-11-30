@@ -157,8 +157,11 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   isolation level, `TimeZone` and `assume_role`; rows are tuples. Cursor selection mirrors Django:
   by default `AsyncClientCursor` and, for streams, `ClientCursorMixin` + `AsyncServerCursor`; with
   `OPTIONS["server_side_binding"] = True` `AsyncCursor` / psycopg's `AsyncServerCursor`. Named
-  cursors are `scrollable=False` and `withhold` outside transactions. The SQL shape difference
-  stays in the compile-only wrapper's `features.uses_server_side_binding`.
+  cursors are `scrollable=False` and `withhold` outside transactions. Their names
+  (`_asyncopation_curs_<process token>_<n>`) carry a per-process token read from `os.urandom` and
+  renewed after `fork()`, so two processes behind one transaction-pooling proxy never share a
+  cursor name (issue #89). The SQL shape difference stays in the compile-only wrapper's
+  `features.uses_server_side_binding`.
 - **Pool options.** `OPTIONS["pool"]` accepts `None`, `True`, `False` or any mapping of
   `psycopg_pool` `AsyncConnectionPool` keyword arguments (`min_size`, `max_size`, `timeout`,
   `max_lifetime`, ...). `None`, `True` and `False` all mean "use the defaults" (provisional

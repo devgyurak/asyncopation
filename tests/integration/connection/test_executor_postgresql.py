@@ -102,6 +102,7 @@ async def test_transaction_mode_gathered_queries_leave_no_proxy_client_after_clo
 
 
 # --------------------------------------------------------------------------- pinned
+@CLIENT_BOUND_TO_BACKEND
 async def test_a_pin_reuses_one_backend_for_all_its_statements(spy):
     # when
     pids = await pinned_backends(4)
@@ -179,6 +180,14 @@ async def test_the_owners_transaction_still_rolls_back_cleanly(spy, taskgroup):
     outcome = await child_queries_inside_transaction(taskgroup=taskgroup)
     # then
     assert (outcome.rollback_error, outcome.in_transaction_after) == (None, False)
+
+
+@CHILDREN
+@CLIENT_BOUND_TO_BACKEND
+async def test_the_owners_pin_keeps_its_backend_through_the_children(spy, taskgroup):
+    # when
+    outcome = await child_queries_inside_transaction(taskgroup=taskgroup)
+    # then
     assert outcome.pid_stable is True
 
 

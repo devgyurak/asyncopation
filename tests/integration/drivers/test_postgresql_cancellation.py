@@ -3,7 +3,11 @@
 import pytest
 
 from asyncopation.drivers.base import PoolStats
-from tests.support.backends import CLIENT_OWNS_BACKEND, NEEDS_SERVER_SIDE_CURSORS
+from tests.support.backends import (
+    CLIENT_BOUND_TO_BACKEND,
+    CLIENT_OWNS_BACKEND,
+    NEEDS_SERVER_SIDE_CURSORS,
+)
 from tests.support.drivers import (
     POSTGRES_ONLY,
     cancel_after_own_backend_killed,
@@ -70,6 +74,7 @@ async def test_cancelled_open_stream_discards_the_connection(driver, transaction
     assert outcome.old_backend_ended is True
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @TRANSACTIONAL
 async def test_cancelled_open_stream_leaves_no_cursor_for_the_next_borrower(driver, transactional):
     # when
@@ -200,6 +205,7 @@ async def test_cancelled_raw_begin_is_rolled_back(single_driver, scratch):
     assert outcome.in_transaction_after is False
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_cancelled_raw_begin_keeps_the_same_backend(single_driver, scratch):
     # when
     outcome = await cancel_in_raw_begin(single_driver, scratch)

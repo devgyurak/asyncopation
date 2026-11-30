@@ -1,5 +1,7 @@
 """PostgresDriver behaviour that needs no database (built from literal settings)."""
 
+import re
+
 import psycopg
 import psycopg_pool
 import pytest
@@ -14,7 +16,16 @@ from tests.support.drivers import (
     mapped_from,
     offline_driver,
     open_error,
+    stream_cursor_name,
 )
+
+
+def test_stream_cursor_names_carry_the_process_token_and_the_counter():
+    # when
+    name = stream_cursor_name()
+    # then: within PostgreSQL's 63-byte identifier limit
+    assert re.fullmatch(r"_asyncopation_curs_[0-9a-f]{16}_[1-9][0-9]*", name) is not None
+    assert len(name.encode()) <= 63
 
 
 def test_stream_cursor_names_differ_between_processes():

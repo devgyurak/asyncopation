@@ -9,6 +9,7 @@ PostgreSQL only for now. The asyncmy case is added by whichever of the asyncmy d
 
 import pytest
 
+from tests.support.backends import CLIENT_BOUND_TO_BACKEND, NEEDS_SERVER_SIDE_CURSORS
 from tests.support.drivers import POSTGRES_ONLY
 from tests.support.transaction.live_return import (
     return_inside_transaction,
@@ -46,6 +47,7 @@ async def test_the_next_borrower_starts_in_autocommit(single_driver, scratch, ho
     assert outcome.in_transaction is False
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @LEFT_WITH
 async def test_the_next_borrower_has_no_open_stream(single_driver, scratch, how):
     # when
@@ -54,6 +56,7 @@ async def test_the_next_borrower_has_no_open_stream(single_driver, scratch, how)
     assert outcome.open_cursors == 0
 
 
+@CLIENT_BOUND_TO_BACKEND
 @LEFT_WITH
 async def test_a_rolled_back_connection_is_reused(single_driver, scratch, how):
     # when

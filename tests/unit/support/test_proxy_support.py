@@ -2,6 +2,7 @@
 
 import pytest
 
+from tests.support.harness_settings import HarnessDatabase, harness_database
 from tests.support.proxy import (
     POOL_COUNTERS,
     classify_rows,
@@ -64,3 +65,48 @@ def test_pool_delta_subtracts_per_counter():
     delta = pool_delta(after, before)
     # then
     assert delta == {**ZEROS, "cl_active": 4, "sv_active": 3, "sv_idle": -2}
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        pytest.param({}, HarnessDatabase(25432, None, None, 25432), id="unset"),
+        pytest.param(
+            {"ASYNCOPATION_DB_PROXY": "pgbouncer-session"},
+            HarnessDatabase(25433, None, "pgbouncer-session", 25432),
+            id="session",
+        ),
+        pytest.param(
+            {"ASYNCOPATION_DB_PROXY": "pgbouncer-transaction"},
+            HarnessDatabase(25434, True, "pgbouncer-transaction", 25432),
+            id="transaction",
+        ),
+    ],
+)
+def test_harness_settings_select_the_proxy_port_and_its_settings(env, expected):
+    # when
+    resolved = harness_database(**env)
+    # then
+    assert resolved == expected
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        pytest.param(
+            {"ASYNCOPATION_DB_PROXY": "pgbouncer-statement"},
+            "ASYNCOPATION_DB_PROXY must be one of",
+            id="unknown-proxy",
+        ),
+        pytest.param(
+            {"ASYNCOPATION_DB_PROXY": "pgbouncer-session", "ASYNCOPATION_DB": "mysql"},
+            "needs ASYNCOPATION_DB=postgresql",
+            id="not-postgresql",
+        ),
+    ],
+)
+def test_harness_settings_refuse_a_proxy_they_cannot_use(env, message):
+    # when
+    resolved = harness_database(**env)
+    # then
+    assert message in (resolved.error or "")

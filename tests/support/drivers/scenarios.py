@@ -245,6 +245,9 @@ class CancelOutcome:
     statement_stopped: bool
     pid_before: int
     pid_after: int
+    client_kept: bool = False
+    """The next borrow got the same client connection, still open (the driver did not discard
+    it); unlike the pids this holds behind a transaction pooler too (issue #89)."""
 
 
 async def cancel_during_sleep(
@@ -253,11 +256,12 @@ async def cancel_during_sleep(
     """Cancel a task that sits in `pg_sleep(30)` (via `operation`) and describe the aftermath."""
     marker = _marker()
     sql = f"SELECT pg_sleep({SLEEP_SECONDS}) /* {marker} */ WHERE %s = 1"
-    held: dict[str, int] = {}
+    held: dict[str, Any] = {}
     before = driver.pool_stats()
 
     async def worker() -> None:
         async with driver.connection() as conn:
+            held["raw"] = conn._raw
             held["pid"] = await backend_pid(conn)
             if transactional:
                 await conn.begin()
@@ -284,8 +288,17 @@ async def cancel_during_sleep(
         rows = await conn.fetch_all("SELECT 1", None)
         in_txn = await in_transaction(conn)
         pid_after = await backend_pid(conn)
+        kept = conn._raw is held["raw"] and not held["raw"].closed
     return CancelOutcome(
-        task.cancelled(), before, after, rows, in_txn, stopped_in_time, held["pid"], pid_after
+        task.cancelled(),
+        before,
+        after,
+        rows,
+        in_txn,
+        stopped_in_time,
+        held["pid"],
+        pid_after,
+        kept,
     )
 
 

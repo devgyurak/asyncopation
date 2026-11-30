@@ -72,16 +72,17 @@ NEEDS_SERVER_SIDE_CURSORS = pytest.mark.skipif(
 )
 CLIENT_OWNS_BACKEND = pytest.mark.skipif(
     PROXY is not None,
-    reason="behind a pooler, discarding a client connection does not end its server backend "
-    "unless that backend is left inside a failed transaction: PgBouncer resets it and hands it to "
-    "the next client (a cancelled COMMIT ended its transaction; after begin() alone psycopg has "
-    "not sent BEGIN yet)",
+    reason="behind a pooler, discarding a client connection ends its server backend only when "
+    "that backend is left inside a transaction (open or failed); otherwise PgBouncer resets it "
+    "and hands it to the next client (an idle autocommit client; a COMMIT the cancel ended; "
+    "after begin() alone, where psycopg has not sent BEGIN yet)",
 )
 CLIENT_BOUND_TO_BACKEND = pytest.mark.skipif(
     PROXY == "pgbouncer-transaction",
     reason="transaction pooling: a client's statements outside a transaction may run on any "
-    "server backend, and server sessions keep the last client's application_name after it "
-    "closed, so backend pids and sessions counted per application_name do not describe a client",
+    "server backend - equal pids across them hold only through PgBouncer's LIFO reuse - and "
+    "server sessions keep the last client's application_name after it closed, so backend pids "
+    "and sessions counted per application_name do not describe a client",
 )
 BACKEND_TERMINATION_DIRECT_ONLY = pytest.mark.skipif(
     PROXY is not None,

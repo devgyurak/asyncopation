@@ -65,7 +65,7 @@ services:
   # the settings are docker/pgbouncer/<mode>.ini and are recorded in docs/proxy-measurements.md.
   pgbouncer-session:
     build: ./docker/pgbouncer
-    image: asyncopation-pgbouncer:1.26.1
+    image: asyncopation-pgbouncer:local
     profiles: [proxy]
     command: ["/etc/pgbouncer/session.ini"]
     depends_on:
@@ -78,7 +78,7 @@ services:
 
   pgbouncer-transaction:
     build: ./docker/pgbouncer
-    image: asyncopation-pgbouncer:1.26.1
+    image: asyncopation-pgbouncer:local
     profiles: [proxy]
     command: ["/etc/pgbouncer/transaction.ini"]
     depends_on:

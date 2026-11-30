@@ -6,6 +6,7 @@ statement stop, does the backend end, who gets it next) is what the proxy change
 
 from django.db import InternalError, OperationalError
 
+from asyncopation.drivers.base import PoolStats
 from tests.support.backends import (
     PGBOUNCER_SESSION_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
@@ -37,6 +38,23 @@ async def test_cancel_in_autocommit_stops_the_statement_on_the_server(single_dri
     assert outcome.cancelled is True
     assert outcome.statement_stopped is True
     assert (outcome.next_rows, outcome.next_in_transaction) == ([(1,)], False)
+
+
+async def test_cancel_in_autocommit_keeps_the_client_connection(single_driver):
+    # when
+    outcome = await cancel_during_sleep(single_driver)
+    # then: the driver recovered the connection (cancel + rollback) and kept it in the pool: the
+    # next borrow gets the same, still open client connection
+    assert outcome.client_kept is True
+    assert outcome.before == outcome.after == PoolStats(in_use=0, idle=1, waiting=0)
+
+
+@PGBOUNCER_SESSION_ONLY
+async def test_session_mode_cancel_in_autocommit_keeps_the_backend(single_driver):
+    # when
+    outcome = await cancel_during_sleep(single_driver)
+    # then: the kept client connection still owns its server connection
+    assert outcome.pid_after == outcome.pid_before
 
 
 async def test_cancel_leaves_another_clients_statement_alone(readonly_db):
@@ -144,6 +162,7 @@ async def test_session_mode_a_terminated_backend_fails_the_next_transaction_as_i
     # results for the lazy BEGIN. The driver discards the connection, but the error is not a
     # disconnect (is_disconnect); the next statement's error is.
     assert outcome == BackendLoss(
+        terminated=True,
         error=InternalError.__name__,
         is_disconnect=False,
         connection_closed=True,
@@ -180,7 +199,7 @@ async def test_transaction_mode_a_terminated_idle_backend_does_not_reach_the_cli
     outcome = await terminate_then_transaction()
     # then
     assert outcome == BackendLoss(
-        error="ok", is_disconnect=False, connection_closed=False, next_outcome="ok"
+        terminated=True, error="ok", is_disconnect=False, connection_closed=False, next_outcome="ok"
     )
 
 

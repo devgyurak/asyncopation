@@ -61,9 +61,23 @@ def django_db_setup(
     with django_db_blocker.unblock():
         config = setup_databases(verbosity=0, interactive=False, keepdb=keepdb, aliases={"default"})
     yield
-    if not keepdb:
-        with django_db_blocker.unblock():
+    with django_db_blocker.unblock():
+        # before the test database is dropped (and while its name is still the test name): also
+        # with --reuse-db, so a later DROP DATABASE works right after the run
+        _release_proxy_servers()
+        if not keepdb:
             teardown_databases(config, verbosity=0)
+
+
+def _release_proxy_servers() -> None:
+    """Behind a proxy (issue #89) PgBouncer keeps idle server connections to the test database,
+    which DROP DATABASE refuses; close them first."""
+    from harness.settings import PROXY
+
+    if PROXY is not None:
+        from tests.support.proxy import release_proxy_servers
+
+        release_proxy_servers()
 
 
 @pytest.fixture(scope="session")

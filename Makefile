@@ -40,7 +40,7 @@ db-up: ## Start test databases (SERVICES="postgres mysql mariadb")
 	docker compose up -d --wait $(SERVICES)
 
 proxy-up: ## Start postgres + PgBouncer in session (25433) and transaction (25434) mode
-	docker compose --profile proxy up -d --wait postgres pgbouncer-session pgbouncer-transaction
+	docker compose --profile proxy up -d --wait --build postgres pgbouncer-session pgbouncer-transaction
 
 db-down: ## Stop test databases and proxies (data is on tmpfs and is discarded)
 	docker compose --profile proxy down

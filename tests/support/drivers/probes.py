@@ -42,6 +42,13 @@ print(os.read(read, 256).decode())
 """
 
 
+def stream_cursor_name() -> str:
+    """The next stream cursor name of this process."""
+    from asyncopation.drivers.postgresql import connection
+
+    return connection._stream_cursor_name()
+
+
 def first_stream_cursor_names() -> list[str]:
     """The first stream cursor name of four processes: two interpreters that seed `random` alike,
     each forked once before naming anything (every counter starts at 1).

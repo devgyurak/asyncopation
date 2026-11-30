@@ -4,7 +4,7 @@ import psycopg
 import pytest
 from django.db import DataError, InterfaceError, OperationalError, ProgrammingError
 
-from tests.support.backends import NEEDS_SERVER_SIDE_CURSORS
+from tests.support.backends import CLIENT_BOUND_TO_BACKEND, NEEDS_SERVER_SIDE_CURSORS
 from tests.support.drivers import (
     POSTGRES_ONLY,
     flatten,
@@ -122,6 +122,7 @@ async def test_stream_exit_closes_cursor_after_partial_read(driver):
     assert seen.cursors_after == []
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_exit_closes_cursor_inside_transaction(driver):
     # given
     async with driver.connection() as conn:
@@ -131,13 +132,22 @@ async def test_stream_exit_closes_cursor_inside_transaction(driver):
     assert seen.cursors_after == []
 
 
-async def test_stream_closes_cursor_when_body_raises(driver):
+async def test_stream_propagates_an_error_raised_in_its_body(driver):
     # given
     async with driver.connection() as conn:
         # when
         outcome = await observe_failed_stream(conn, SERIES, 2)
     # then
     assert isinstance(outcome.error, RuntimeError)
+
+
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_stream_closes_cursor_when_body_raises(driver):
+    # given
+    async with driver.connection() as conn:
+        # when
+        outcome = await observe_failed_stream(conn, SERIES, 2)
+    # then
     assert outcome.cursors_after == []
 
 
@@ -162,6 +172,7 @@ async def test_stream_binding_mode_selects_cursor_statement_text(driver, binding
     assert ("$1" in seen.cursors_open[0].statement) is binding.server_side
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_no_cursor_is_open_on_a_fresh_connection(driver):
     # given
     async with driver.connection() as conn:
@@ -202,6 +213,7 @@ TRANSACTIONAL = pytest.mark.parametrize(
 STALE_USE = pytest.mark.parametrize("close", [False, True], ids=["iterate", "close"])
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @TRANSACTIONAL
 async def test_stream_left_open_at_release_leaves_no_cursor_for_the_next_borrower(
     single_driver, transactional
@@ -212,6 +224,7 @@ async def test_stream_left_open_at_release_leaves_no_cursor_for_the_next_borrowe
     assert outcome.cursors == []
 
 
+@CLIENT_BOUND_TO_BACKEND
 @TRANSACTIONAL
 async def test_stream_left_open_at_release_keeps_the_same_backend(single_driver, transactional):
     # when
@@ -250,6 +263,7 @@ async def test_stale_stream_does_not_disturb_the_next_borrowers_transaction(
     assert outcome.b_rows == [(2,)]
 
 
+@CLIENT_BOUND_TO_BACKEND
 @STALE_USE
 @TRANSACTIONAL
 async def test_stale_stream_does_not_change_the_next_borrowers_backend(
@@ -261,6 +275,7 @@ async def test_stale_stream_does_not_change_the_next_borrowers_backend(
     assert outcome.pid_after == outcome.pid_before
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_failed_close_of_a_held_cursor_leaves_none_for_the_next_borrower(single_driver):
     # when
     cursors = await held_cursors_after_close_failed_in_error_state(single_driver)
@@ -279,6 +294,7 @@ async def test_stream_failing_under_a_savepoint_recovers_after_rollback_to_savep
     assert outcome.resource_warnings == 0
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @pytest.mark.parametrize("exit_inner_first", [True, False], ids=["inner-first", "outer-first"])
 async def test_second_stream_on_one_connection_does_not_leak_the_first_cursor(
     single_driver, exit_inner_first
@@ -296,6 +312,7 @@ async def test_stream_error_after_a_raw_begin_maps_to_data_error(single_driver):
     assert type(outcome.error) is DataError
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_stream_error_after_a_raw_begin_keeps_the_healthy_connection(single_driver):
     # when
     outcome = await raw_begin_then_failing_stream(single_driver)
@@ -303,11 +320,18 @@ async def test_stream_error_after_a_raw_begin_keeps_the_healthy_connection(singl
     assert outcome.pid_after == outcome.pid_before
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_error_after_a_raw_begin_leaves_no_held_cursor(single_driver):
     # when
     outcome = await raw_begin_then_failing_stream(single_driver)
     # then
     assert outcome.cursors_after == []
+
+
+async def test_stream_error_after_a_raw_begin_leaks_no_resource(single_driver):
+    # when
+    outcome = await raw_begin_then_failing_stream(single_driver)
+    # then
     assert outcome.resource_warnings == 0
 
 
@@ -369,6 +393,7 @@ async def test_failing_close_in_autocommit_is_swallowed(single_driver):
     assert outcome.error is None
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_failing_close_in_autocommit_keeps_the_connection_and_leaves_no_cursor(
     single_driver,
 ):
@@ -390,6 +415,7 @@ async def test_body_error_wins_over_a_failing_close(single_driver, transactional
     assert type(outcome.error) is RuntimeError
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_close_error_in_autocommit_is_retried_by_release_on_the_same_backend(single_driver):
     # when
     outcome = await stream_whose_close_fails_once(
@@ -410,6 +436,7 @@ async def test_close_error_in_autocommit_leaks_no_cursor_object(single_driver):
     assert outcome.resource_warnings == 0
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_leaves_no_cursor(
     single_driver,
 ):
@@ -433,6 +460,7 @@ async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_raises_a
     assert type(outcome.exit_error) is OperationalError
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_keeps_the_connection(
     single_driver,
 ):

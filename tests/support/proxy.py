@@ -191,6 +191,51 @@ async def measurement_lock_is_free() -> bool:
     return bool(free)
 
 
+def release_proxy_servers() -> None:
+    """Close Django's own connections and every PgBouncer server connection to the test database,
+    so the database can be dropped right after a run (`--create-db`, a manual `DROP DATABASE`).
+    Synchronous: it runs from session fixtures outside the event loop's tests."""
+    import time as _time
+
+    database = _database()
+    connections.close_all()
+    params: dict[str, Any] = {
+        **_proxy_params("pgbouncer"),
+        "autocommit": True,
+        "prepare_threshold": None,
+    }
+    with psycopg.connect(**params) as console:
+        console.execute(f"RECONNECT {database}")  # ty: ignore[no-matching-overload]
+        deadline = _time.monotonic() + 10.0
+        while _time.monotonic() < deadline:
+            cursor = console.execute("SHOW SERVERS")
+            names = [column.name for column in cursor.description or []]
+            rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+            if not any(row["database"] == database for row in rows):
+                return
+            _time.sleep(0.1)
+    raise TimeoutError(f"PgBouncer still holds server connections to {database} after 10 s")
+
+
+def dockerfile_pgbouncer_version() -> str:
+    """The version `docker/pgbouncer/Dockerfile` builds (its `PGBOUNCER_VERSION` build arg)."""
+    from pathlib import Path
+
+    dockerfile = Path(__file__).resolve().parents[2] / "docker" / "pgbouncer" / "Dockerfile"
+    line = next(
+        line
+        for line in dockerfile.read_text().splitlines()
+        if line.startswith("ARG PGBOUNCER_VERSION=")
+    )
+    return line.split("=", 1)[1].strip()
+
+
+async def running_pgbouncer_version() -> str:
+    """The version the proxy under test reports (`SHOW VERSION` on its admin console)."""
+    rows = await admin_console("SHOW VERSION")
+    return str(next(iter(rows[0].values()))).removeprefix("PgBouncer ").split()[0]
+
+
 async def reset_proxy_settings() -> None:
     """Undo what an aborted earlier run may have left: the configured `max_prepared_statements`
     and no released server connection with state on it."""
@@ -517,8 +562,12 @@ def _event_set(event: asyncio.Event) -> Callable[[], Awaitable[bool]]:
 # --------------------------------------------------------------------------- backend loss
 @dataclass(frozen=True)
 class BackendLoss:
-    """The server backend of an idle client is terminated; the client then opens a transaction."""
+    """The server backend of an idle client is terminated; the client then opens a transaction.
 
+    `terminated`: the backend really ended (so an unaffected client is a measurement, not a
+    termination that silently failed)."""
+
+    terminated: bool
     error: str
     is_disconnect: bool
     connection_closed: bool
@@ -529,13 +578,14 @@ async def terminate_then_transaction() -> BackendLoss:
     """Driver client reads its pid (autocommit), the backend is terminated directly, then
     `begin()` + a statement, then one more statement on the same connection."""
     async with open_driver(pool=SINGLE) as driver, driver.connection() as conn:
-        await terminate_backend(await backend_pid(conn))
+        terminated = await terminate_backend(await backend_pid(conn))
         await conn.begin()
         error = await raised_by(conn.fetch_all("SELECT 1", None))
         closed = conn._raw.closed
         next_error = await raised_by(conn.fetch_all("SELECT 1", None))
         await conn.rollback()
         return BackendLoss(
+            terminated,
             outcome_name(error),
             error is not None and driver.is_disconnect(error),
             closed,
@@ -557,8 +607,12 @@ class PreparedHop:
     second: str
     follow_up: str
     moved: bool | None
+    open_collision: bool | None = None
+    """When the driver could not open: psycopg_pool logged "prepared statement ... already
+    exists" for its connections (`None` when it opened)."""
 
 
+_SETUP_COLLISION = 'prepared statement "_pg3_0" already exists'
 PREPARED_SQL = "SELECT %s::int + 0 AS value, pg_backend_pid() AS pid"
 IMPOSTOR_SQL = "SELECT %s::int * 1000 AS value, pg_backend_pid() AS pid"
 FOLLOW_UP_SQL = "SELECT 1 AS follow_up"
@@ -591,10 +645,13 @@ async def prepared_after_hop(
 
 async def _prepared_rounds(driver: Any, seen: list[int]) -> PreparedHop:
     async with AsyncExitStack() as stack:
-        open_error = await raised_by(driver.open())
+        with _pool_log() as logged:
+            open_error = await raised_by(driver.open())
         stack.push_async_callback(driver.close)
         if open_error is not None:
-            return PreparedHop(f"open:{type(open_error).__name__}", "-", "-", None)
+            collision = any(_SETUP_COLLISION in message for message in logged)
+            name = f"open:{type(open_error).__name__}"
+            return PreparedHop(name, "-", "-", None, open_collision=collision)
         holder = await stack.enter_async_context(proxy_client())
         impostor = await stack.enter_async_context(proxy_client(prepare_threshold=0))
         first, first_pid, _ = await _prepared_round(driver, 1)
@@ -606,6 +663,26 @@ async def _prepared_rounds(driver: Any, seen: list[int]) -> PreparedHop:
         seen += [second_pid] if second_pid else []
     moved = None if first_pid is None or second_pid is None else second_pid != first_pid
     return PreparedHop(first, second, follow_up, moved)
+
+
+@contextmanager
+def _pool_log() -> Generator[list[str]]:
+    """The messages psycopg_pool logs (logger `psycopg.pool`) while the block runs."""
+    import logging
+
+    messages: list[str] = []
+
+    class _Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            messages.append(record.getMessage())
+
+    logger = logging.getLogger("psycopg.pool")
+    handler = _Collect(level=logging.DEBUG)
+    logger.addHandler(handler)
+    try:
+        yield messages
+    finally:
+        logger.removeHandler(handler)
 
 
 async def _prepared_round(driver: Any, value: int) -> tuple[str, int | None, str]:
@@ -628,17 +705,28 @@ async def _fetch_into(conn: Any, sql: str, params: Any, into: list[Any]) -> None
 class StreamHop:
     """A stream read in chunks while another client holds the server connection it started on.
 
-    `rows` is `"correct"`, `"wrong:<rows>"` or the error class; `close` is the outcome of leaving
-    the stream (its `CLOSE`); `moved`: the connection's next statement ran on another server."""
+    `rows`: `"correct"`, `"wrong:<rows>"` or the error class. `close`: what leaving the stream
+    raised (`"ok"` also when the driver swallowed a failed autocommit `CLOSE`, see
+    `still_tracked`). `moved`: the connection's next statement ran on another server.
+    `left_on_first_server`: the stream's cursors on the server connection it was declared on,
+    counted by the holder in its transaction there after the stream was left (`None` when the
+    holder did not get that server connection or the stream used no server cursor).
+    `still_tracked`: the driver still tracks the cursor after leaving the stream (its CLOSE
+    failed; the connection's release retries it). `impostor_cursor_left`: the impostor's cursors
+    left on its server connection after the stream was left (`None` without an impostor)."""
 
     rows: str
     close: str
     moved: bool
+    left_on_first_server: int | None = None
+    still_tracked: bool = False
+    impostor_cursor_left: int | None = None
 
 
 STREAM_SQL = "SELECT 'mine' AS who, g FROM generate_series(1, 6) g"
 EXPECTED_STREAM = [("mine", g) for g in range(1, 7)]
 IMPOSTORS = (None, "same-name", "counter-only")
+_CURSOR_COUNT_SQL = "SELECT pg_backend_pid(), count(*) FROM pg_cursors WHERE name = %s"
 
 
 async def stream_after_hop(
@@ -647,7 +735,8 @@ async def stream_after_hop(
     """The driver opens a stream (chunks of 2) and reads the first chunk; a holder takes a server
     connection; an `impostor` (see `IMPOSTORS`) declares a held cursor on another server
     connection - with the stream's own name, or with the name the stream would have had from the
-    per-process counter alone (another process); the driver reads the rest and leaves the stream."""
+    per-process counter alone (another process); the driver reads the rest and leaves the stream;
+    the holder and the impostor then look for the cursors on their server connections."""
     overrides = {"DISABLE_SERVER_SIDE_CURSORS": not server_side_cursors}
     seen: list[int] = []
     rows: list[Any] = []
@@ -664,27 +753,53 @@ async def stream_after_hop(
             stream = conn.stream(STREAM_SQL, None, 2)
             chunks = await stream.__aenter__()
             rows += await anext(chunks)
+            cursor = conn._open_cursors[0] if conn._open_cursors else None
+            name = getattr(cursor, "name", None)
             async with holding_a_server(holder) as holder_pid:
                 seen.append(holder_pid)
-                seen += await _declare_impostor(other, conn, impostor)
+                declared = await _declare_impostor(other, name, impostor)
+                seen += [declared[0]] if declared else []
                 error = await raised_by(_drain_into(chunks, rows))
                 close_error = await raised_by(stream.__aexit__(None, None, None))
                 second_pid = await pid_or_error(conn)
+                left = await _cursors_on(holder, name, expected_pid=first_pid)
+                still_tracked = cursor is not None and cursor in conn._open_cursors
+                impostor_left = await _cursors_on(
+                    other, *declared[1:], expected_pid=declared[0] if declared else None
+                )
             seen += [second_pid] if isinstance(second_pid, int) else []
             if transactional:
                 await raised_by(conn.rollback())
     finally:
         await scrub(seen)
     moved = isinstance(second_pid, int) and second_pid != first_pid
-    return StreamHop(classify_rows(error, rows, EXPECTED_STREAM), outcome_name(close_error), moved)
+    return StreamHop(
+        classify_rows(error, rows, EXPECTED_STREAM),
+        outcome_name(close_error),
+        moved,
+        left,
+        still_tracked,
+        impostor_left if impostor is not None else None,
+    )
+
+
+async def _cursors_on(
+    client: psycopg.AsyncConnection, name: str | None = None, *, expected_pid: int | None = None
+) -> int | None:
+    """Cursors named `name` in the session of the server connection `client` gets now, when that
+    is the `expected_pid` one (`None` otherwise, or without a name)."""
+    if name is None or expected_pid is None:
+        return None
+    pid, count = (await _rows(client, _CURSOR_COUNT_SQL, (name,)))[0]
+    return count if pid == expected_pid else None
 
 
 async def _declare_impostor(
-    other: psycopg.AsyncConnection, conn: Any, impostor: str | None
-) -> list[int]:
-    if impostor is None:
+    other: psycopg.AsyncConnection, name: str | None, impostor: str | None
+) -> list[Any]:
+    """`[pid, name]` of the impostor's held cursor (`[]` without one)."""
+    if impostor is None or name is None:
         return []
-    name = conn._open_cursors[0].name
     if impostor == "counter-only":  # the name before issue #89: `_asyncopation_curs_<n>`
         name = f"_asyncopation_curs_{name.rsplit('_', 1)[1]}"
     await _execute(
@@ -692,7 +807,7 @@ async def _declare_impostor(
         f'DECLARE "{name}" NO SCROLL CURSOR WITH HOLD FOR '
         "SELECT 'theirs' AS who, g FROM generate_series(101, 106) g",
     )
-    return [await _scalar(other, "SELECT pg_backend_pid()")]
+    return [await _scalar(other, "SELECT pg_backend_pid()"), name]
 
 
 async def _drain_into(chunks: Any, into: list[Any]) -> None:

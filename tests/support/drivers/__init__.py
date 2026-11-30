@@ -107,6 +107,7 @@ from tests.support.drivers.probes import (
     sizes,
     statement_kinds,
     stream_chunks,
+    stream_cursor_name,
     uses_placeholders,
 )
 from tests.support.drivers.reference import (
@@ -398,6 +399,7 @@ __all__ = [
     "slow_cursor_close",
     "statement_kinds",
     "stream_chunks",
+    "stream_cursor_name",
     "stream_error_after_kill",
     "stream_exit_after_savepoint_rollback",
     "stream_failure_then_savepoint_rollback",

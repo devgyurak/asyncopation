@@ -13,11 +13,19 @@ from pathlib import Path
 import httpx
 import pytest
 
-from harness.settings import VENDOR
+from harness.settings import PROXY, VENDOR
 from tests.support.e2e_server import ServerProcess, server_pythonpath, start_server
 from tests.support.lifecycle.postgres import new_application_name
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def direct_database_only() -> None:
+    """The e2e server and its session counts (pg_stat_activity per application_name) assume a
+    direct database connection; proxies are measured in tests/integration (issue #89)."""
+    if PROXY is not None:
+        pytest.exit("unset ASYNCOPATION_DB_PROXY: e2e tests connect to the database directly")
 
 
 def _free_port() -> int:

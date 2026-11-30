@@ -85,7 +85,9 @@ async def test_transaction_mode_untracked_named_statements_keep_the_pool_from_op
 ):
     # when
     outcome = await prepared_after_hop(options=SERVER_PREPARE, max_prepared=0)
-    # then: the pool never fills - psycopg_pool logs "prepared statement _pg3_0 already exists"
-    # for each pooled connection's session set-up (open()'s probe connection prepared the same
-    # TimeZone statement on that server connection) until open() gives up after 30 s
-    assert outcome == PreparedHop("open:OperationalError", "-", "-", moved=None)
+    # then: the pool never fills - psycopg_pool logs "prepared statement ... already exists" for
+    # its connections' session set-up (open()'s probe connection prepared the same TimeZone
+    # statement as `_pg3_0` on that server connection) until open() gives up after 30 s
+    assert outcome == PreparedHop(
+        "open:OperationalError", "-", "-", moved=None, open_collision=True
+    )

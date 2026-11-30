@@ -41,7 +41,8 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 |---|---|---|
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
 | `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB` |
-| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e` |
+| `tests/integration/proxy/` | `make proxy-up` | connection-proxy measurements (issue #89); skipped unless `ASYNCOPATION_DB_PROXY` is set (`make test-proxy`) |
+| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e`; refuses `ASYNCOPATION_DB_PROXY` |
 | `tests/support/` | - | the only place for helper logic; has its own unit tests when non-trivial |
 
 ## Markers
@@ -102,3 +103,11 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 Every integration test must pass on postgresql, mysql and mariadb. Backend-specific behaviour
 is expressed with parametrize ids or separate tests marked
 `@pytest.mark.skipif(VENDOR != ..., reason=...)` - never with `if` in the test body.
+
+Behind a connection proxy (`ASYNCOPATION_DB_PROXY`, issue #89) the same rule holds: the markers in
+`tests/support/backends.py` (`PROXY_ONLY`, `PGBOUNCER_SESSION_ONLY`, `PGBOUNCER_TRANSACTION_ONLY`,
+`NEEDS_SERVER_SIDE_CURSORS`, `CLIENT_OWNS_BACKEND`, `CLIENT_BOUND_TO_BACKEND`,
+`BACKEND_TERMINATION_DIRECT_ONLY`) state why a test cannot hold there. A test that asserts a
+backend pid, a server session count or a server cursor carries the matching marker, and its
+proxy-independent assertions live in a separate unmarked test; `docs/proxy-measurements.md` lists
+every excluded test.

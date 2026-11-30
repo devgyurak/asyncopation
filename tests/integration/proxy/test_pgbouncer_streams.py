@@ -47,8 +47,8 @@ async def test_session_mode_a_cursor_of_another_client_does_not_matter(readonly_
     outcome = await stream_after_hop(
         server_side_cursors=True, transactional=False, impostor=impostor
     )
-    # then
-    assert outcome == StreamHop("correct", "ok", moved=False)
+    # then: the other client's cursor is untouched (the holder never got the stream's server)
+    assert outcome == StreamHop("correct", "ok", moved=False, impostor_cursor_left=1)
 
 
 @pytest.mark.parametrize(
@@ -82,8 +82,17 @@ async def test_transaction_mode_streams_that_need_no_held_cursor_read_their_own_
 async def test_transaction_mode_a_held_cursor_is_missing_after_a_server_hop(readonly_db):
     # when
     outcome = await stream_after_hop(server_side_cursors=True, transactional=False)
-    # then: the FETCH lands on another server connection, where the cursor does not exist
-    assert outcome == StreamHop("ProgrammingError", "ok", moved=True)
+    # then: the FETCH lands on another server connection, where the cursor does not exist; the
+    # CLOSE fails there too, the driver swallows it in autocommit (it still tracks the cursor for
+    # the release to retry), and the cursor stays on the server connection it was declared on
+    assert outcome == StreamHop(
+        "ProgrammingError",
+        "ok",
+        moved=True,
+        left_on_first_server=1,
+        still_tracked=True,
+        impostor_cursor_left=None,
+    )
 
 
 @PGBOUNCER_TRANSACTION_ONLY
@@ -93,12 +102,16 @@ async def test_transaction_mode_a_same_named_cursor_elsewhere_is_read_silently(r
     outcome = await stream_after_hop(
         server_side_cursors=True, transactional=False, impostor="same-name"
     )
-    # then: silently wrong - the stream returns the other cursor's rows
+    # then: silently wrong - the stream returns the other cursor's rows, its CLOSE closes the
+    # other client's cursor, and its own cursor stays on the first server connection
     assert outcome == StreamHop(
         "wrong:[('mine', 1), ('mine', 2), ('theirs', 101), ('theirs', 102), ('theirs', 103), "
         "('theirs', 104), ('theirs', 105), ('theirs', 106)]",
         "ok",
         moved=True,
+        left_on_first_server=1,
+        still_tracked=False,
+        impostor_cursor_left=0,
     )
 
 
@@ -109,5 +122,13 @@ async def test_transaction_mode_another_process_counter_name_is_not_read(readonl
     outcome = await stream_after_hop(
         server_side_cursors=True, transactional=False, impostor="counter-only"
     )
-    # then: the process token keeps the names apart - an error instead of the other's rows
-    assert outcome == StreamHop("ProgrammingError", "ok", moved=True)
+    # then: the process token keeps the names apart - an error instead of the other's rows, and
+    # the other process's cursor is left alone
+    assert outcome == StreamHop(
+        "ProgrammingError",
+        "ok",
+        moved=True,
+        left_on_first_server=1,
+        still_tracked=True,
+        impostor_cursor_left=1,
+    )

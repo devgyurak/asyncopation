@@ -19,7 +19,7 @@ from tests.support.drivers import (
     open_driver,
 )
 from tests.support.drivers.admin import temporary_role
-from tests.support.proxy import SINGLE, reset_proxy_settings, scrub
+from tests.support.proxy import SINGLE, reset_proxy_settings
 
 
 @pytest.fixture(scope="session")
@@ -36,7 +36,7 @@ async def scrubbed(proxy_reset: None) -> AsyncIterator[None]:
     when the test failed before its scenario cleaned up."""
     yield
     if PROXY is not None:
-        await scrub()
+        await reset_proxy_settings()  # max_prepared_statements as configured, then scrub
 
 
 @pytest.fixture

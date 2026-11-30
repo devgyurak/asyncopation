@@ -149,7 +149,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
      (`savepoint()`, `savepoint_commit()`, `savepoint_rollback()`, `clean_savepoints()`) and
      `mark_for_rollback_on_error` (#20 / #21).
      *Amended 2026-12-01 (#22, PR #90): `mark_for_rollback_on_error(using)` arrives with #22 as an
-     internal async context manager in `transaction/atomic.py` (not in `__all__`), served to the
+     internal (synchronous, Django's shape) context manager in `transaction/atomic.py` (not in `__all__`), served to the
      engine's `MarkForRollbackOnError` request ([ADR-0013](0013-async-collector-and-adelete.md)
      Decision 7): when an `Exception` leaves it, the current executor of `using` is pinned with a
      transaction state and the current task owns it (`check_owner()` passes), it sets

@@ -636,6 +636,67 @@ used_by = ["src/asyncopation/_django/fetch_modes.py"]
 reason = "`attribute_name` names the accessor (`related.accessor_name`, not the related query name Django's message uses) in the `afetch()` note of a blocked reverse one-to-one load (ADR-0010 Decision 1)"
 verified_against = "6.1.3"
 
+# Single-level prefetch core (#15, PR 2; ADR-0010 Decisions 5, 6 and 8).
+[[internal]]
+module = "django.db.models.query"
+names = ["get_prefetcher", "normalize_prefetch_lookups"]
+signatures = { get_prefetcher = "(instance, through_attr, to_attr)", normalize_prefetch_lookups = "(lookups, prefix=None)" }
+used_by = ["src/asyncopation/_django/prefetch.py"]
+reason = "Called as they are by the ported single-level `prefetch_related_objects` (no I/O: the lookup normalization and the class-level descriptor lookup; `get_prefetcher` only reads the attribute on the instance for a descriptor without `get_prefetch_querysets`, a many-valued manager, which `prepare_level` refuses before any I/O)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.constants"
+names = ["LOOKUP_SEP"]
+used_by = ["src/asyncopation/_django/prefetch.py"]
+reason = "Splits a prefetch lookup into its levels, as `prefetch_related_objects` does (a nested lookup is #17's)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.fields.related_descriptors"
+names = ["ForwardManyToOneDescriptor"]
+signatures = { "ForwardManyToOneDescriptor.get_prefetch_querysets" = "(self, instances, querysets=None)", "ForwardManyToOneDescriptor.get_queryset" = "(self, *, instance)" }
+used_by = ["src/asyncopation/_django/prefetch.py"]
+reason = "The plain forward foreign key (its `remote_field.multiple`) is the one prefetcher whose `get_prefetch_querysets` builds its QuerySet without evaluating it, so `prepare_level` calls it as it is and refuses every other prefetcher before any I/O (ADR-0010 Decision 6; the one-to-one, reverse one-to-one and GFK halves are ported in later #15 PRs)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.query"
+names = ["prefetch_related_objects", "prefetch_one_level"]
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/engine/prefetch_level.py"]
+reason = "Ported for one plain lookup and one level, split at `list(rel_qs)` (an `Evaluate` request): the preparation loop with its `_prefetched_objects_cache = {}` side effect, `get_prefetcher`, the second `is_fetched` filter and `get_prefetch_querysets` in `prepare_level`, the assignment of `single=True` with the ADR-0010 Decision 8 re-check in `assign_level`. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
+verified_against = "6.1.3"
+ported = true
+
+[[attribute]]
+owner = "django.db.models.base.Model"
+names = ["_prefetched_objects_cache"]
+used_by = ["src/asyncopation/_django/prefetch.py"]
+reason = "Set to `{}` on every instance the single-level prefetch prepares, as Django's `prefetch_related_objects` does"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.base.ModelState"
+names = ["fields_cache"]
+used_by = ["src/asyncopation/_django/prefetch.py"]
+reason = "The relation cache `prefetch_one_level` assigns a single-valued relation to when `get_prefetch_querysets` returns a cache name (the plain foreign key)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.reverse_related.ForeignObjectRel"
+names = ["multiple"]
+used_by = ["src/asyncopation/_django/prefetch.py"]
+reason = "Tells a plain foreign key (`ManyToOneRel`, True) from a one-to-one (`OneToOneRel`, False), whose `get_prefetch_querysets` evaluates its QuerySet inside"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.backends.base.operations.BaseDatabaseOperations"
+names = ["bulk_batch_size"]
+signatures = { bulk_batch_size = "(self, fields, objs)" }
+used_by = ["src/asyncopation/_django/query.py"]
+reason = "Answers a `BatchSize` request from the compile-only wrapper's `ops` (`_django.query.bulk_batch_size`; reads only `len(objs)`, the fields and settings or class attributes), for the batched `in_bulk` of the deferred-field `afetch()` (ADR-0010 Decision 4)"
+verified_against = "6.1.3"
+
 # --------------------------------------------------------------------------- Runtime dependencies (#49)
 [[dependency]]
 package = "asgiref"

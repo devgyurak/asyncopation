@@ -71,8 +71,10 @@ def drive(core: Core[Any], alias: str, row: tuple[Any, ...] | None = None) -> Tr
                     request.row,
                     request.empty_set_result,
                 )
-            else:
+            elif isinstance(request, Execute):
                 answer = None if request.compiled.kind is ResultKind.EMPTY else row
+            else:
+                raise TypeError(f"drive() serves no {type(request).__name__} request")
             request = core.send(answer)
     except StopIteration as stop:
         trace.result = stop.value

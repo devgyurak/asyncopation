@@ -3,13 +3,15 @@ cancelled mid-flight, a cancellation between statements, a second one during the
 cancellations during BEGIN, during SAVEPOINT on entry, during COMMIT and during a commit hook.
 After each the pool statistics must be back at their baseline.
 
-The moment of a cancellation is fixed by a one-shot *gate* on the PostgreSQL driver's call, never
-by a clock: the gate signals, cancels its own task and then makes the real call, so the
-cancellation is delivered at the call's first suspension - while the statement is on the wire,
-whatever the server answers; a *holding* gate (for BEGIN, which does no I/O) cancels its task and
-waits for the cancellation itself. The gates patch psycopg / the psycopg driver; the asyncmy driver
-(#7) needs its own gate targets. Which statement the cancellation hit is read from the observer's
-``query_finished`` events whose error is the ``CancelledError``.
+The moment of a cancellation is fixed by a one-shot *gate* on the driver's call, never by a clock:
+the gate signals, cancels its own task and then makes the real call, so the cancellation is
+delivered at the call's first suspension - while the statement is on the wire, whatever the server
+answers; a *holding* gate (for psycopg's BEGIN, which does no I/O) cancels its task and waits for
+the cancellation itself. On PostgreSQL the gates patch psycopg / the psycopg driver; on MySQL /
+MariaDB they patch the asyncmy driver's ``MySQLConnection`` at its own entry points, as the psycopg
+gates do for that driver: its ``begin()`` sends BEGIN and its savepoints go through ``execute()``
+(#7, PR #70). Which statement the cancellation hit is read from the observer's ``query_finished``
+events whose error is the ``CancelledError``.
 
 Every function only *observes* and returns an outcome; the tests assert.
 """
@@ -23,6 +25,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from harness.settings import VENDOR
 from tests.support.hooks.events import Recorder
 from tests.support.transaction.live_sql import (
     SLEEP_SQL,
@@ -105,7 +108,21 @@ def _sql_starts_with(prefix: str) -> Callable[..., bool]:
     return matches
 
 
-GATES: dict[str, Callable[[], contextlib.AbstractContextManager[Gate]]] = {
+def _mysql_connection() -> Any:
+    from asyncopation.drivers.mysql.connection import MySQLConnection
+
+    return MySQLConnection
+
+
+def _in_mysql_transaction(connection: Any, *args: Any) -> bool:
+    return connection._in_transaction
+
+
+def _any_call(*args: Any) -> bool:
+    return True
+
+
+_POSTGRESQL_GATES: dict[str, Callable[[], contextlib.AbstractContextManager[Gate]]] = {
     "begin": lambda: gated(_psycopg_connection(), "set_autocommit", _leaving_autocommit, hold=True),
     "savepoint": lambda: gated(
         _driver_module(), "_execute", _sql_starts_with("SAVEPOINT"), hold=False
@@ -116,6 +133,18 @@ GATES: dict[str, Callable[[], contextlib.AbstractContextManager[Gate]]] = {
     "commit": lambda: gated(_psycopg_connection(), "commit", _in_transaction, hold=False),
     "rollback": lambda: gated(_psycopg_connection(), "rollback", _in_transaction, hold=False),
 }
+_MYSQL_GATES: dict[str, Callable[[], contextlib.AbstractContextManager[Gate]]] = {
+    "begin": lambda: gated(_mysql_connection(), "begin", _any_call, hold=False),
+    "savepoint": lambda: gated(
+        _mysql_connection(), "execute", _sql_starts_with("SAVEPOINT"), hold=False
+    ),
+    "statement": lambda: gated(
+        _mysql_connection(), "fetch_all", _sql_starts_with(SLEEP_SQL), hold=False
+    ),
+    "commit": lambda: gated(_mysql_connection(), "commit", _in_mysql_transaction, hold=False),
+    "rollback": lambda: gated(_mysql_connection(), "rollback", _in_mysql_transaction, hold=False),
+}
+GATES = _POSTGRESQL_GATES if VENDOR == "postgresql" else _MYSQL_GATES
 
 
 # --------------------------------------------------------------------------- outcomes
@@ -225,7 +254,7 @@ async def _mid_statement(table: str) -> Cancelled:
         async with async_atomic():
             await insert("a", table)
             await on_commit(partial(ran.append, "hook"))
-            await sleep_statement(30)
+            await sleep_statement()
 
     with GATES["statement"]() as gate:
         return await _cancel(body, table, ran, reached=gate.reached)

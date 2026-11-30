@@ -7,8 +7,11 @@
 - Amended: 2026-11-24 (#2, PR #46) - Decision 8: pool options are `OPTIONS["pool"]` (validation rule, `None`/`True`/`False` all mean defaults, size defaults: a missing `max_size` becomes `max(10, min_size)`, `min_size > max_size` raises `ValueError` from `open()`) and `CONN_HEALTH_CHECKS` behaviour (implementation note); approved by: maintainer (@devgyurak), 2026-11-24 in the PR #46 review; architect verdict: AMEND OK WITH CHANGES (architect review 2026-11-24, changes applied)
 - Amended: 2026-11-25 (#5, PR #52) - Decision 8 (pool sizing defaults are decided by benchmark in #8, not in the ADR-0004 implementation issue; the provisional `min_size=1`, `max_size=10` stay); approved by: maintainer (@devgyurak), 2026-11-25 in the PR #52 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
 - Amended: 2026-11-25 (#5, PR #61) - Decision 3 (D1: one public exception in `asyncopation.errors`, three messages; `pin`, `PinnedExecutor` and the owner/re-entrancy/closed checks), Decision 4 (a same-alias pin from a non-owner task raises with its own message), Decision 6c (D2: a broken transaction raises Django's `TransactionManagementError`; the pool drops the closed connection), new Decision 10 (D3: a pin is one in-flight unit; D4: transaction-control passthroughs without policy) and Validation; approved by: maintainer (@devgyurak), 2026-11-25 in the PR #61 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
+- Amended: 2026-11-25 (#7, PR #70) - Decision 8 (MySQL/MariaDB pool implementation note: options live in `DATABASES[alias]["ASYNCOPATION"]["pool"]`, the acquire timeout and waiting counter are added around asyncmy's pool, bounded close, `max_waiting` and `CONN_HEALTH_CHECKS`/`CONN_MAX_AGE` behaviour), Validation; approved by: maintainer (@devgyurak), 2026-11-25 (issue #7a design session); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied); later rewrites of L197-219 (the Decision 8 MySQL/MariaDB note) and L293 (Validation) (L164-186 and L252 at 76b2218, before the PR #88 rebase) re-confirmed by maintainer (@devgyurak), 2026-11-30 in the PR #70 review
+- Amended: 2026-11-26 (#7, PR #70) - Decision 8 (MySQL/MariaDB transaction note points to the ADR-0003 Decision 5 amendment: `SET autocommit = 0` after a server-ended transaction, a failed `COMMIT` / `ROLLBACK` / autocommit restore discards the connection); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: AMEND OK WITH CHANGES (architect review 2026-11-26, changes applied)
 - Amended: 2026-11-30 (#19, PR #78) - Decision 7 (`async_atomic` closes a stream still open before the block's closing statement, ADR-0011), Decision 10b (the executor enforces one flag of the `async_atomic` policy: the `PinnedExecutor.transaction` slot typed by a read-only `TransactionState` Protocol (`needs_rollback`, `rollback_exc`), the `needs_rollback` gate on statements, streams and savepoint calls but not on `begin` / `commit` / `rollback`, public `check_owner()` and `close_streams()`; the policy itself is ADR-0011) and new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #78 review (direction chosen by the maintainer 2026-11-30 on #19); architect verdict: APPROVE (architect review 2026-11-30, final PR #78 text)
 - Amended: 2026-11-30 (#19, PR #88) - Decision 3 (a pin opened inside an async generator is usable only while that generator runs, ADR-0011 Decision 5 amendment; only the pin's creator is recorded, so a nested block held by a generator goes through ADR-0011 Decision 6; the frame walks stop at the current task's coroutine frame (a task whose coroutine has no `cr_frame` walks the whole stack)), Decision 10b (`check_owner()` includes that check) and Validation; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #88 review (direction chosen by the maintainer 2026-11-30 on the #19 implementation review); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the generator-held pin guard, 6 changes applied; the bounded frame walk and the `cr_frame` limit: APPROVE WITH CHANGES, changes applied)
+- Amended: 2026-11-30 (#7, PR #70) - Decision 6c (a cancelled autocommit statement is cancelled and rolled back by the driver on PostgreSQL; on MySQL / MariaDB asyncmy discards the connection and the server keeps running the statement, ADR-0003 Decision 7; the cancel itself does not break the executor, but a later statement in the same `pin()` outside a transaction raises `InterfaceError` on MySQL / MariaDB, and a later `begin()` there breaks the executor; maintainer decision 2026-11-30: a documented limit of 7a, revisited before anything pins outside a transaction where users reach it, including #19's raw `pin()` block), Validation (new item); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -130,7 +133,26 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
       cancels and rolls back (a cancelled `BEGIN` does mark the executor broken, because the driver
       may already have discarded the connection; a cancelled autocommit stream leaves the driver to
       discard it, and the executor never saw a transaction). A cancelled `COMMIT` leaves its outcome
-      unknown and also marks the executor broken.
+      unknown and also marks the executor broken. *Amended 2026-11-30 (#7, PR #70): "the driver
+      cancels and rolls back" holds for PostgreSQL; asyncmy (MySQL / MariaDB) discards the
+      connection and the server keeps running the cancelled statement, so a cancelled autocommit
+      write may commit (ADR-0003 Decision 7). The cancel itself does not break the executor (no
+      `TransactionManagementError`), but inside a `pin()` with no open transaction the asyncmy
+      connection is gone: a later statement in the same pin raises `django.db.InterfaceError`, and a
+      later `begin()` raises it too and marks the executor broken, so every statement after it
+      raises `TransactionManagementError` although no transaction is open; psycopg keeps the pinned
+      connection usable. Leave the pin and enter a new one (pinned by
+      `test_a_pin_loses_its_connection_after_a_cancelled_read` and
+      `test_a_begin_after_a_cancelled_read_breaks_the_pin` on MySQL / MariaDB,
+      `test_a_pin_keeps_its_connection_after_a_cancelled_read` and
+      `test_a_begin_after_a_cancelled_read_keeps_the_pin` on PostgreSQL, in
+      `tests/integration/test_read_api_differential.py`, and
+      `test_a_lost_connection_at_begin_breaks_the_pin` in
+      `tests/unit/connection/test_executor_transactions.py`). This is a documented limit of 7a
+      (maintainer decision 2026-11-30): `pin()` is not public API. Revisit it before anything pins
+      outside a transaction where users reach it, including #19's raw `pin()` block around
+      `async_atomic` (ADR-0011 Decisions 4 and 10): one behaviour on both backends (executor
+      detection with one error, or a discard on cancel everywhere) is then that change's decision.*
 7. **Streams (`aiterator`).** Streams are closed with `async with` or `aclose()`. Inside a
    transaction they use the pinned connection, so another query while a stream is open raises
    (rule 3) - a documented usability cost, chosen for identical behaviour on PostgreSQL and
@@ -172,6 +194,29 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    `ImproperlyConfigured`). With `CONN_HEALTH_CHECKS` true the driver passes `psycopg_pool`'s
    `check_connection`, which costs one extra round trip per borrow (same meaning as Django's
    pool; referenced from ADR-0004).
+   *Amended 2026-11-25 (#7, PR #70) - implementation note, MySQL/MariaDB:* asyncmy's pool has neither an acquire timeout
+   nor a waiter count, so the driver wraps `pool.acquire()` in `asyncio.timeout(timeout)` (default
+   30 s) and raises `django.db.OperationalError` on expiry (the first path of this Decision), keeps
+   its own `waiting` counter (acquires in progress, which includes a task still opening a
+   connection; PostgreSQL counts queued requests only) and reports `in_use = size - freesize`.
+   Without a task boundary between `_used.add()` and the return, a timeout can never land after a
+   connection was checked out, so none leaks; no `wait_for`, `shield` or `create_task` is used. The
+   pool options are **not** in `OPTIONS` (Django's MySQL backend forwards every `OPTIONS` key to
+   `MySQLdb.connect`, so a `pool` key would break the sync backend on the same alias) but in
+   `DATABASES[alias]["ASYNCOPATION"]["pool"]`, a top-level key Django ignores: `min_size`,
+   `max_size`, `timeout`, `max_waiting`, `max_idle` (asyncmy `minsize`, `maxsize`,
+   `pool_recycle`: whole seconds, an integer >= 1; asyncmy replaces a connection idle that long,
+   which is not a total lifetime like PostgreSQL's `max_lifetime`); PostgreSQL rejects the key; unknown keys, bad types and `min_size > max_size` raise `ImproperlyConfigured`.
+   `OPTIONS` itself is validated against `asyncmy.connect`'s signature (unknown keys, such as
+   mysqlclient-only ones, raise `ImproperlyConfigured`; `stmt_cache_size > 0` is rejected because
+   asyncmy's prepared-statement path ignores `conv`). `driver.close()` is `pool.close()`, a bounded
+   `wait_closed()`, then `terminate()`. Transactions: `begin()` is `BEGIN` on an autocommit connection; when the server ends the transaction itself (deadlock rollback, DDL implicit commit) the next statement starts a new one, like Django's `autocommit = False` (ADR-0003 Decision 5). *Amended 2026-11-26 (#7, PR #70): that is now done as described in the ADR-0003 Decision 5 amendment of that date (after a server-ended transaction the session switches to `SET autocommit = 0`, restored on commit, rollback and release; the next statement is not a second `BEGIN`; a failed `COMMIT`, `ROLLBACK` or autocommit restore discards the connection).* A statement cancelled in flight makes asyncmy close that
+   connection (the server keeps running the query: asyncmy sends no `KILL`), so a cancel costs a
+   reconnect. When `waiting` has reached `max_waiting` the next acquire raises
+   `django.db.OperationalError` at once (as PostgreSQL's too-many-requests error is mapped). `CONN_MAX_AGE` is ignored (the async side always
+   pools; `max_idle` maps to `pool_recycle`); with `CONN_HEALTH_CHECKS` true a borrowed connection is
+   checked with `ping(reconnect=False)` and a failed one is discarded and replaced by another acquire within the same
+   timeout. Sizing defaults stay with #8.
 9. **Sync code in the same request.** Sync receivers called directly from our coroutines raise
    `SynchronousOnlyOperation`. Code run in a thread (`Signal.asend` sync receivers, user
    `sync_to_async`) uses Django's own sync connection: it is not part of the `async_atomic`
@@ -245,6 +290,7 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
 - integration: a `create_task` child querying after the block exited raises
 - integration: a savepoint opened from a `TaskGroup` child raises
 - integration: a statement cancelled mid-query discards the connection (pool stats unchanged)
+- *Added 2026-11-25 (#7, PR #70):* integration (MySQL, MariaDB; run on every supported Python, since `asyncio.timeout` / `uncancel` behaviour differs between versions): acquires that time out or are cancelled while the pool is exhausted or opening a connection, in a stress run with many tasks and timeouts near completion, leave `size == freesize + borrowed` and no connection leaked (counted per run, through the connection ids the pool opened); `max_waiting` and `CONN_HEALTH_CHECKS` behave as the implementation note says. The pool wrapper relies on asyncmy's pool internals (`_acquire` has no await between taking a connection and returning it, `release()` discards a closed connection or one released inside a transaction, the `RuntimeError` text `closing pool`): the dependency is `asyncmy>=0.2.18,<0.3` (a new minor must be re-checked) and tests pin what is observable (acquire after close, release inside a transaction, the stress run).
 - integration (*added 2026-11-25 (#5, PR #61)*): a statement cancelled inside a pinned transaction
   makes later statements raise `TransactionManagementError` and leaving the pin discards the
   connection; a cancel while waiting in `getconn`, and a cancel racing the acquisition, return the
@@ -257,3 +303,14 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
   `rollback_exc` and emit no event (a `gather` child gets `ConcurrentQueryError` instead),
   while `begin` / `commit` / `rollback` still run; a stream left open is closed before the
   block's closing statement and the block commits
+- *Added 2026-11-30 (#7, PR #70):* integration: after a read cancelled by `asyncio.timeout` inside a
+  `pin()` with no open transaction, the next read in the same pin raises `django.db.InterfaceError`
+  on MySQL / MariaDB and succeeds on PostgreSQL in the same session, and the pool gets its slot
+  back on both (`test_a_pin_loses_its_connection_after_a_cancelled_read`,
+  `test_a_pin_keeps_its_connection_after_a_cancelled_read`); on MySQL / MariaDB a `begin()` there
+  raises `InterfaceError` and breaks the executor, so the next read raises
+  `TransactionManagementError` (`test_a_begin_after_a_cancelled_read_breaks_the_pin`), while on
+  PostgreSQL `begin()` and the next read work in the same pin
+  (`test_a_begin_after_a_cancelled_read_keeps_the_pin`, all in
+  `tests/integration/test_read_api_differential.py`; unit:
+  `test_a_lost_connection_at_begin_breaks_the_pin`).

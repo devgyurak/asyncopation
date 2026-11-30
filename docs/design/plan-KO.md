@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=49dc155c30a3 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=16a2cdd8d6e0 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -283,34 +283,36 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 ### Phase 1 체크리스트 (첫 스파이크)
 
-- [x] `as_sql()` + async 드라이버로 `alist` 동작 확인: PostgreSQL의 `aq(qs).alist()` (#6, PR #65; MySQL/MariaDB 차등 테스트는 MySQL wrapper와 함께, #6, PR #68 / #7)
+- [x] `as_sql()` + async 드라이버로 `alist` 동작 확인: PostgreSQL의 `aq(qs).alist()` (#6, PR #65; MySQL/MariaDB는 MySQL wrapper(#6, PR #68)와 asyncmy 드라이버(#7a, PR #70)로)
 - [x] `ModelIterable` 로직 이식 (converters → `Model.from_db`)과 values / values_list / flat / named 이터러블 (`engine.materialize`, #6, PR #65)
 - [x] `as_sql()` 도중 sync 커넥션이 열리는 경로 탐지 (`SynchronousOnlyOperation` 발생 지점 기록) - 스파이크 결과는 ADR-0008에 있음 (#29, ADR-0008 Accepted)
-- [x] 컴파일 전용 `DatabaseWrapper`(PostgreSQL) + 동기 `compile_scope` 교체 (#3, ADR-0008); MySQL/MariaDB 합성 wrapper(`compile.mysql`, #6, PR #68; asyncmy 드라이버·프로브·엔진 등록 → #7)
-- [x] 서버 정보 async 프리로드 → 컴파일 전용 커넥션에 주입 (PostgreSQL; #5, ADR-0004; MySQL/MariaDB 프로브 → #7)
+- [x] 컴파일 전용 `DatabaseWrapper`(PostgreSQL) + 동기 `compile_scope` 교체 (#3, ADR-0008); MySQL/MariaDB 합성 wrapper(`compile.mysql`, #6, PR #68; asyncmy 드라이버·프로브·엔진 등록 #7a, ADR-0001 D8, ADR-0003)
+- [x] 서버 정보 async 프리로드 → 컴파일 전용 커넥션에 주입 (PostgreSQL; #5, ADR-0004; MySQL/MariaDB: asyncmy 드라이버의 `open()`이 Django의 `mysql_server_data` `SELECT`를 한 번 실행하고 순수 프로브가 그 결과를 읽는다, #7a)
+- [x] asyncmy 드라이버(`drivers/mysql`): 획득 타임아웃과 대기 카운터가 있는 풀 래퍼, 디코더 shim, `FOUND_ROWS`, unbuffered 스트림, 트랜잭션과 savepoint, 드라이버가 직접 맡는 `execute_many`, Django의 에러 매핑 (#7a, ADR-0001 D8, ADR-0003); 읽기 차등(`aq`, 매니저 수준 `aobjects`, field-zoo 타입을 포함한 하네스 셀프체크)과 e2e `/aopt`는 #7a에서 MySQL/MariaDB로 돈다
 - [x] 실행기와 연결 소유권: `BorrowedExecutor` / `PinnedExecutor`, `ConcurrentQueryError`, 깨진 트랜잭션 상태, 열린 pin과 스트림을 기다리는 `close()` (#5, ADR-0001; `async_atomic` → #19, 풀 크기 → #8, 훅 → #4)
 - [x] 드라이버 쿼리 계측 훅 (#4, ADR-0005): 옵저버 - `QueryEvent`, 태스크 트리 범위의 `asyncopation.observe()`, `add_observer()` / `remove_observer()`, 실행기의 `_run`에서 호출, 구독자 0개일 때의 마이크로 벤치(`hooks.*`) - PR #74; 인터셉터(`asyncopation.intercept()`, `add_interceptor()` / `remove_interceptor()`)와 크기 제한 큐 옵저버 `QueueObserver` - PR #76
 - [x] `django.contrib.postgres`가 설치된 경우 PostgreSQL 드라이버의 hstore/citext 타입 등록 (#43, ADR-0003 Decision 2); `harness.pgcatalog`
 - [x] drift 스위트에서 asgiref 버전과 `compile_scope`가 의존하는 `Local(thread_critical=True)` 동작을 고정 (ledger `[[dependency]]` 행, `asgiref>=3.13`; #49, ADR-0008)
-- [x] 첫 차등 테스트 1개 통과 (`tests/integration/test_harness_selfcheck.py::test_asyncopation_list_matches_sync`): PostgreSQL. `aget` / `afirst` / `acount` / `aexists` / `async for`, `aobjects` 디스크립터, `get_aggregation` / `has_results` 코어가 있는 sans-I/O 러너 포함 (#6, PR #67; MySQL/MariaDB는 MySQL wrapper와 함께, #6, PR #68 / #7)
+- [x] 첫 차등 테스트 1개 통과 (`tests/integration/test_harness_selfcheck.py::test_asyncopation_list_matches_sync`): PostgreSQL. `aget` / `afirst` / `acount` / `aexists` / `async for`, `aobjects` 디스크립터, `get_aggregation` / `has_results` 코어가 있는 sans-I/O 러너 포함 (#6, PR #67; MySQL/MariaDB는 MySQL wrapper(#6, PR #68)와 asyncmy 드라이버(#7a, PR #70)로)
 - [x] 매니저 수준 `aobjects` (ADR-0009): 매니저 전용 메서드를 프록시하고 다시 래핑, async 매니저 메서드는 `AsyncObjects` 서브클래스에, 매니저가 정의한 코루틴은 거부 (#72)
-- [ ] asyncmy로 같은 흐름 재현; 인수 조건(#7): 서버 정보 프로브는 열 순서가 Django의 `row[n]` 계약과 일치하는 정확한 `SELECT`에서 `MySQLServerInfo(*row)`를 만든다 (ADR-0008 결정 5; 소스 drift 테스트가 필드 순서를 고정한다)
+- [x] asyncmy로 같은 흐름 재현 (#7a); 인수 조건(#7): 서버 정보 프로브는 드라이버의 `MySQLServerData`(Django의 `mysql_server_data`가 실행하는 정확한 `SELECT`의 행을 `_django.mysql.mysql_server_data_from_row`로 매핑한 값)에서 `MySQLServerInfo`를 키워드로 만든다 (ADR-0008 결정 5, 2026-11-26 개정; 소스 drift 테스트가 행 인덱스와 필드 순서를 고정한다)
+- [ ] MySQL/MariaDB 후속 작업 (#7b): MySQL/MariaDB용 옵저버, 인터셉터, executor 통합 테스트(지금은 PostgreSQL SQL과 `pg_stat_activity`를 쓴다), 하네스 사이트의 MySQL/MariaDB `LifespanApp`과 e2e lifespan 테스트, k6 `asyncopation` 구성, 조용한 머신에서의 성능 재측정; 취소된 문장의 한계(메인테이너 결정 2026-11-30): asyncmy 드라이버는 취소된 문장을 서버에서 멈추지 않으며(`KILL` 없음), 7a에서는 이를 문서화된 한계로 받아들인다(ADR-0003 Decision 7); opt-in `KILL CONNECTION`(새 연결에서 백그라운드 태스크로 보내고, 다른 서버로 보낼 수 있는 프록시·로드 밸런서에 대한 가드를 두고 #89에서 검증하며, ADR-0003 Decision 7을 개정)을 다시 검토하고, 취소 뒤 문장이 끝날 때까지 서버에 남는 세션을 감안해 풀 크기를 정한다; `aiterator`가 stream을 공개하기 전(#15)의 미결 항목: MySQL/MariaDB에서 취소나 바깥쪽 ROLLBACK 때 열린 stream을 PostgreSQL처럼 drain하지 않고 버릴지 정한다(MySQL/MariaDB에서 버린다는 것은 연결을 폐기한다는 뜻이다; drain은 취소된 블록을 최대 5초 늦출 수 있다; ADR-0003 Decision 5 / ADR-0001 Decision 7 개정)
 
 ### Phase 2 체크리스트 (select_related와 values)
 
-- [x] `values()` / `values_list()` / `flat` / `named` 행이 PostgreSQL에서 sync ORM과 일치 (MySQL/MariaDB는 #7과 함께; 이터러블은 #6, PR #65에서 이식): 모든 FieldZoo 열(PostgreSQL에서는 PgFieldZoo의 hstore / citext 포함), JSON 키 변환, 표현식(산술, `Cast`, `TruncDate` / `TruncMonth`, 그룹별 집계), nullable 조인 경로, 다시 체이닝한 투영, 빈 결과, 인자 `TypeError`, Django 6.1의 필드 없는 `values_list(flat=True)` deprecation에 대한 차등 테스트; 스냅샷은 이제 같다고 비교되지만 다르게 읽히는 값(Decimal 지수, float 부호, tzinfo, dict 키 순서)을 구별한다; Hypothesis `zoo_projection_specs()` / `expression_projection_specs()` (#13) - `tests/integration/test_values_differential.py`, `test_values_before_io.py`
-- [x] `select_related` 인스턴스가 PostgreSQL에서 sync ORM과 일치 (MySQL/MariaDB는 #7과 함께; `RelatedPopulator`는 #6, PR #65부터 재사용): 다른 루트 모델, 역방향 일대일, NULL FK, 두 갈래, composite pk `BookEdition`에서 세 단계, `Comment.content_type`, `FilteredRelation`, annotate / distinct / union 조합, `select_related(None)`, 알 수 없는 이름·다대다·역방향 FK 이름의 `FieldError`, Django 6.1의 인자 없는 `select_related()` deprecation에 대한 차등 테스트; 새 하네스 모델 `Category`(자기 참조 FK, 첫째 또는 둘째 단계에서 NULL)와 `Place` -> `Restaurant`(다중 테이블 상속: 자식, 부모에서 자식, 자식에서 부모의 FK); 다중 테이블 자식의 `aobjects`, union / `values()` 뒤 select_related의 `NotSupportedError` / `TypeError`; Hypothesis `rooted_select_related_specs()` (#12) - `tests/integration/test_select_related_differential.py`, `test_select_related_before_io.py`
+- [x] `values()` / `values_list()` / `flat` / `named` 행이 PostgreSQL, MySQL, MariaDB에서 sync ORM과 일치 (MySQL/MariaDB는 #7, PR #70부터; 이터러블은 #6, PR #65에서 이식): 모든 FieldZoo 열(PostgreSQL에서는 PgFieldZoo의 hstore / citext 포함), JSON 키 변환, 표현식(산술, `Cast`, `TruncDate` / `TruncMonth`, 그룹별 집계), nullable 조인 경로, 다시 체이닝한 투영, 빈 결과, 인자 `TypeError`, Django 6.1의 필드 없는 `values_list(flat=True)` deprecation에 대한 차등 테스트; 스냅샷은 이제 같다고 비교되지만 다르게 읽히는 값(Decimal 지수, float 부호, tzinfo, dict 키 순서)을 구별한다; Hypothesis `zoo_projection_specs()` / `expression_projection_specs()` (#13) - `tests/integration/test_values_differential.py`, `test_values_before_io.py`
+- [x] `select_related` 인스턴스가 PostgreSQL, MySQL, MariaDB에서 sync ORM과 일치 (MySQL/MariaDB는 #7, PR #70부터; `RelatedPopulator`는 #6, PR #65부터 재사용): 다른 루트 모델, 역방향 일대일, NULL FK, 두 갈래, composite pk `BookEdition`에서 세 단계, `Comment.content_type`, `FilteredRelation`, annotate / distinct / union 조합, `select_related(None)`, 알 수 없는 이름·다대다·역방향 FK 이름의 `FieldError`, Django 6.1의 인자 없는 `select_related()` deprecation에 대한 차등 테스트; 새 하네스 모델 `Category`(자기 참조 FK, 첫째 또는 둘째 단계에서 NULL)와 `Place` -> `Restaurant`(다중 테이블 상속: 자식, 부모에서 자식, 자식에서 부모의 FK); 다중 테이블 자식의 `aobjects`, union / `values()` 뒤 select_related의 `NotSupportedError` / `TypeError`; Hypothesis `rooted_select_related_specs()` (#12) - `tests/integration/test_select_related_differential.py`, `test_select_related_before_io.py`
 - [x] `aq()` / `aobjects`를 거쳐 발생한 Django deprecation 경고의 위치 결정: 경고는 Asyncopation 프레임을 가리키며(인자 없는 `select_related()`와 `%` 별칭은 프록시, JSONField `exact=None`은 컴파일 단계, `fetch_mode`를 받지 않는 `from_db()` 오버라이드는 `from_db()` 바인딩), 이를 수용하고 문서화했다(ADR-0006 Decision 2 개정, README); 경로별로 파일을 고정한다; Django 위치 계산 헬퍼 패치는 #84로 미룬다; `fetch_mode`를 받지 않는 `from_db()` 오버라이드의 인스턴스가 이제 예외를 내는 fetch mode를 유지한다 (#81) - `tests/unit/query/test_warning_location.py`, `tests/integration/test_warning_location.py`, `tests/integration/test_legacy_from_db_fetch_mode.py`
 
 ### Phase 3 체크리스트 (async fetch modes)
 
 - [x] Django 6.1 fetch-mode 내부 조사(fetcher 네 가지, 단일 레벨 prefetch 경로, 스파이크 두 개)와 `afetch()` 형태, 기본 `FETCH_RAISE_PEERS`, reuse/port 분할, 버전 고정 영향 결정 (#14, [ADR-0010](../adr/0010-async-fetch-modes-afetch.md))
-- [ ] `afetch()` / `AsyncFetch`와 `AFETCH_ONE` / `AFETCH_PEERS`, 기본 `FETCH_RAISE_PEERS`, 정방향 FK / O2O, 역방향 O2O, GenericForeignKey, deferred 필드, 단일 레벨 prefetch 코어와 `Evaluate` (#15)
+- [ ] `afetch()` / `AsyncFetch`와 `AFETCH_ONE` / `AFETCH_PEERS`, 기본 `FETCH_RAISE_PEERS`, 정방향 FK / O2O, 역방향 O2O, GenericForeignKey, deferred 필드, 단일 레벨 prefetch 코어와 `Evaluate` (#15); `aiterator`가 stream을 공개하기 전에 #7b의 MySQL/MariaDB stream 미결 항목(취소나 ROLLBACK 때 버릴지 drain할지)을 정한다
 - [ ] N+1 벤치마크: `afetch` peers 대 `prefetch_related` (#16)
 
 ### Phase 5 체크리스트 (쓰기와 트랜잭션)
 
-- [x] `async_atomic` (중첩 savepoint, `durable`, 롤백 표시)과 await하는 `on_commit` (sync / async 콜백, pin이 연결을 반환한 뒤 실행), 취소 시 롤백하고 연결 반환 (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted; MySQL / MariaDB는 #7 이후 검증)
+- [x] `async_atomic` (중첩 savepoint, `durable`, 롤백 표시)과 await하는 `on_commit` (sync / async 콜백, pin이 연결을 반환한 뒤 실행), 취소 시 롤백하고 연결 반환 (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted; MySQL / MariaDB는 #7, PR #70에서 검증(통합 테스트가 마커 없이 돈다); 트랜잭션 없는 raw `pin()` 안에서 취소된 문장의 MySQL/MariaDB 동작은 문서화된 한계다. ADR-0001 Decision 6c, #7, PR #70에서 개정: 고정된 asyncmy 연결이 닫혀 이후 문장은 `InterfaceError`를 내고 이후 `begin()`은 executor를 broken으로 만든다; #19는 `pin()`을 내부 API로 둔 채 들어왔으므로, 재검토 조건은 트랜잭션 밖에서 pin하는 이후의 공개 API로 넘어간다)
 
 ---
 

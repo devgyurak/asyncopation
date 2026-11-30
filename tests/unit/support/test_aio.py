@@ -1,0 +1,36 @@
+"""`gather_or_stop_all` cancels and awaits the other children when one fails or time runs out."""
+
+import pytest
+
+from tests.support.aio_cases import (
+    GatherOutcome,
+    gather_past_the_bound,
+    gather_three_results,
+    gather_with_one_failing,
+)
+
+
+@pytest.mark.timeout(5)
+async def test_a_failing_child_cancels_and_awaits_the_others():
+    # when
+    outcome = await gather_with_one_failing()
+    # then
+    assert outcome == GatherOutcome(error="ValueError", cancelled=2, done=3)
+
+
+@pytest.mark.timeout(5)
+async def test_running_past_the_bound_cancels_and_awaits_every_child():
+    # the timeout cancels the gather, which cancels its children itself; `stop_all` then only
+    # waits for them
+    # when
+    outcome = await gather_past_the_bound()
+    # then
+    assert outcome == GatherOutcome(error="TimeoutError", cancelled=3, done=3)
+
+
+@pytest.mark.timeout(5)
+async def test_children_that_all_finish_return_their_results_in_order():
+    # when
+    results = await gather_three_results()
+    # then
+    assert results == [1, 2, 3]

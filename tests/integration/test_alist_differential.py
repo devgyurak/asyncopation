@@ -23,7 +23,6 @@ from tests.support.alist_probe import (
     alist_statements,
     alist_sync_connection_attempts,
 )
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.seeded import books_of, edition_with_key, editions_with_keys
 from tests.support.strategies import (
     QuerySetSpec,
@@ -34,8 +33,6 @@ from tests.support.strategies import (
     projected_specs,
     queryset_specs,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 def _union():

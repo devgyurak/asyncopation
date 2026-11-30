@@ -33,6 +33,7 @@
   6 changes applied; the fallback and workaround changes after the maintainer's re-review of PR #88:
   APPROVE WITH CHANGES, 3 changes applied; the generator-held fallback (N4) after the second
   re-review: APPROVE WITH CHANGES, 3 changes applied)
+- Amended: 2026-11-30 (#7, PR #70) - Decision 12 (the asyncmy driver arrives and `XFAIL_UNTIL_ASYNCMY` is removed, so the #19 integration tests will need no marker); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, round 9 of PR #70, changes applied)
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 - Amended: 2026-12-01 (#22, PR #90) - Decision 1 (`mark_for_rollback_on_error` leaves the out-of-scope list: an internal port in `transaction.atomic`, not exported, arrives with #22's delete and update cores and marks only for the task that owns the pin; [ADR-0013](0013-async-collector-and-adelete.md) Decision 7), Decisions 7 and 8 (the exception that left it is a new source of the rollback mark and of `rollback_exc`) and Validation (a pointer to ADR-0013's tests); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied)
@@ -424,6 +425,10 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
     emitted by the executor passthroughs. The semantics are backend-neutral; MySQL and MariaDB
     are validated once the asyncmy driver (#7) is on `develop` (until then the integration
     tests follow the `XFAIL_UNTIL_ASYNCMY` pattern).
+    *Amended 2026-11-30 (#7, PR #70): PR #70 brings the asyncmy driver and removes
+    `XFAIL_UNTIL_ASYNCMY` from `tests/support/backends.py` (the MySQL/MariaDB read differential is
+    enforced in PR #70), so the #19 integration tests, when they land, run on MySQL and MariaDB
+    without a marker.*
 
 ### Divergences from Django's `Atomic` (all deliberate)
 

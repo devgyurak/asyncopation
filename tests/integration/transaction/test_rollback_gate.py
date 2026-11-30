@@ -8,7 +8,6 @@ import pytest
 from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.transaction.live_gate import (
     GATED_READS,
     merged_failure_then_normal_exit,
@@ -17,8 +16,6 @@ from tests.support.transaction.live_gate import (
     timeout_caught_inside_block,
 )
 from tests.support.transaction.live_sql import cause_of
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 BROKEN_MESSAGE = (
     "An error occurred in the current transaction. You can't execute queries until the end of "

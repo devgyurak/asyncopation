@@ -213,20 +213,6 @@ def _held_by(stack: list[_Record], exiting: tuple[int, CodeType] | None) -> int 
     return None
 
 
-def _exiting_generator() -> tuple[int, CodeType] | None:
-    """The innermost async generator among the frames that called ``__aexit__`` (up to the task's
-    coroutine), as identity and code; ``_pop`` and ``__aexit__`` are not generators."""
-    root = _task_root()
-    frame: FrameType | None = sys._getframe(1)
-    while frame is not None:
-        if frame.f_code.co_flags & inspect.CO_ASYNC_GENERATOR:
-            return id(frame), frame.f_code
-        if frame is root:
-            return None
-        frame = frame.f_back
-    return None
-
-
 def _running_frames() -> Frames:
     """The identity and code of every frame of the current task's stack (up to its coroutine)."""
     root = _task_root()
@@ -240,11 +226,13 @@ def _running_frames() -> Frames:
     return frozenset(found)
 
 
-def _entering_generator() -> tuple[int, CodeType] | None:
-    """The innermost async generator among the frames that called ``__aenter__`` (up to the
-    task's coroutine), as identity and code."""
+def _innermost_generator(depth: int) -> tuple[int, CodeType] | None:
+    """The innermost async generator among the frames from ``sys._getframe(depth)`` (relative to
+    the caller of this function) up to the task's coroutine, as identity and code: for
+    ``__aenter__`` the generator that enters the block, for ``_pop`` the one the exit runs in
+    (neither ``__aenter__``, ``__aexit__`` nor ``_pop`` is a generator)."""
     root = _task_root()
-    frame: FrameType | None = sys._getframe(2)
+    frame: FrameType | None = sys._getframe(depth + 1)
     while frame is not None:
         if frame.f_code.co_flags & inspect.CO_ASYNC_GENERATOR:
             return id(frame), frame.f_code
@@ -337,7 +325,7 @@ class AsyncAtomic:
         ):
             owner = current
             if index is None:
-                index = _held_by(stack, _exiting_generator())
+                index = _held_by(stack, _innermost_generator(1))
                 if index is None:
                     index = _last_not_suspended(stack, running)
         else:
@@ -435,7 +423,7 @@ class AsyncAtomic:
             return  # pragma: no cover - pin() never suppresses an exception
         self._push(
             _Record(
-                manager, executor, state, block, outermost, _caller_key(), _entering_generator()
+                manager, executor, state, block, outermost, _caller_key(), _innermost_generator(1)
             )
         )
 

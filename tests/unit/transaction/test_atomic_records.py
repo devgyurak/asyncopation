@@ -18,6 +18,7 @@ from tests.support.transaction.unit_atomic import (
 )
 from tests.support.transaction.unit_records import (
     generator_with_an_exit_stack_consumed_inside_a_shared_block,
+    other_scopes_block_left_inside_a_generator,
     outer_generator_left_unmatched_over_a_broken_inner_one,
     own_generator_closed_inside_a_later_block,
     shared_block_left_unmatched_around_a_broken_async_for,
@@ -315,7 +316,7 @@ async def test_the_inner_generator_closed_after_its_outer_ones_unmatched_exit_se
 
 
 @pytest.mark.parametrize("entry", ["direct", "exit_stack", "helper"])
-async def test_closing_the_tasks_own_generator_inside_a_later_block_leaves_the_generators_record(
+async def test_closing_the_tasks_own_generator_inside_a_later_block_marks_the_transaction(
     execenv, entry
 ):
     # when: the generator's exit (from the generator, through an exit stack or a helper) matches
@@ -335,3 +336,21 @@ async def test_closing_the_tasks_own_generator_inside_a_later_block_leaves_the_g
         ("rollback", None),
     ]
     assert closed.in_flight == 0
+
+
+async def test_another_scopes_block_left_inside_a_generator_fails_loudly(execenv):
+    # when: the documented limit - the exit leaves the generator's record, not the task's block
+    left = await other_scopes_block_left_inside_a_generator(execenv)
+    # then: out of nesting order - RuntimeError, the transaction rolled back, nothing commits
+    assert type(left.close_error) is RuntimeError
+    assert str(left.close_error) == MISORDERED_EXIT_MESSAGE
+    assert type(left.error) is TransactionManagementError
+    assert left.logged == [
+        ("begin", None),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT gen"),
+        ("savepoint", "s_x2"),
+        ("execute", "INSERT task"),
+        ("rollback", None),
+    ]
+    assert left.in_flight == 0

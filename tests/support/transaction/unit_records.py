@@ -1030,6 +1030,53 @@ async def own_generator_closed_inside_a_later_block(
     )
 
 
+@dataclass(frozen=True)
+class OtherScopeExitInsideAGenerator:
+    close_error: BaseException | None
+    """What the generator's exit of the task's exit stack (run by ``asend``) raised."""
+    error: BaseException | None
+    """What the task's outer block raised."""
+    logged: list[tuple[str, str | None]]
+    in_flight: int
+
+
+async def other_scopes_block_left_inside_a_generator(
+    env: ExecEnv,
+) -> OtherScopeExitInsideAGenerator:
+    """The documented limit of ADR-0011 Decision 5: a generator holding a record of the shared
+    ``S`` (entered through its own ``AsyncExitStack``) closes, while it runs, an ``AsyncExitStack``
+    through which the task entered another block of ``S``. The exit leaves the generator's record,
+    out of nesting order: it fails loudly (marked, rolled back) - it never commits silently."""
+    shared = async_atomic()
+    async with shared:
+        pass
+
+    async def closer() -> AsyncGenerator[int, AsyncExitStack]:
+        async with AsyncExitStack() as own:
+            await own.enter_async_context(shared)
+            await current_executor(ALIAS).execute("INSERT gen", None)
+            other = yield 1
+            await other.aclose()
+            yield 2
+
+    seen: dict[str, Any] = {}
+
+    async def run() -> None:
+        async with async_atomic():
+            rows = closer()
+            await rows.__anext__()
+            other = AsyncExitStack()
+            await other.enter_async_context(shared)
+            await current_executor(ALIAS).execute("INSERT task", None)
+            seen["close"] = await raised_by(rows.asend(other))
+            await raised_by(rows.aclose())
+
+    error = await raised_by(run())
+    return OtherScopeExitInsideAGenerator(
+        seen.get("close"), error, logged(env)[2:], registry.in_flight(ALIAS)
+    )
+
+
 def records_of(block: AsyncAtomic) -> int:
     """How many open records ``block`` holds, over all tasks."""
     return sum(len(records) for records in block._records.values())
@@ -1044,6 +1091,7 @@ __all__ = [
     "DoneOwner",
     "GeneratorEntry",
     "NestedOutOfOrder",
+    "OtherScopeExitInsideAGenerator",
     "OutOfOrder",
     "OuterLeftOpen",
     "OwnGeneratorClosedLater",
@@ -1062,6 +1110,7 @@ __all__ = [
     "nested_block_exited_before_its_inner_one",
     "notes_of",
     "once_entered_instance_exited_after_its_owner_ended",
+    "other_scopes_block_left_inside_a_generator",
     "outer_block_around_a_broken_async_for",
     "outer_block_left_while_the_generator_is_still_open",
     "outer_generator_left_unmatched_over_a_broken_inner_one",

@@ -271,19 +271,21 @@ without an exception while marked or broken rolls back and raises `TransactionMa
 mapping), so one instance serves concurrent tasks, and an exit leaves the record its own frame
 entered (an exit no record matches - `AsyncExitStack`, a helper calling `__aexit__` - leaves the
 last record entered inside the exiting side's innermost async generator, else the last record not
-entered inside a suspended async generator); an exit in a task without a record (an
-async generator finalized elsewhere) is served only by an instance entered once, a shared instance
-refuses it, and it also refuses an exit whose frame entered another task's record, or that runs
-inside an async generator in which another task's record was entered (closing that task's generator
-inside a block of this task, directly or through an `AsyncExitStack` or a helper, leaves this task's
-block open). A pin opened inside an async generator (not one driven by `asynccontextmanager`) serves
-only that generator's body: while the generator is suspended, its use from the iterating task raises
-`ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit core checks that its block is the
-innermost open one: a block left out of nesting order (a generator suspended inside it) rolls back
-or marks the transaction and raises `RuntimeError`. Commit hooks run after the outermost pin
-returned its connection, only when the COMMIT returned, FIFO, awaiting awaitable results; logging
-uses Django's `django.db.backends.base` logger. `on_commit` decides through `current_executor`: a
-pinned executor is owner-checked (`ConcurrentQueryError` for a child task or an exited block).
+entered inside a suspended async generator; an exit of another scope's block run inside such a
+generator leaves the generator's record instead and fails loudly, out of nesting order); an exit in
+a task without a record (an async generator finalized elsewhere) is served only by an instance
+entered once, a shared instance refuses it, and it also refuses an exit whose frame entered another
+task's record, or that runs inside an async generator in which another task's record was entered
+(closing that task's generator inside a block of this task, directly or through an `AsyncExitStack`
+or a helper, leaves this task's block open). A pin opened inside an async generator (not one driven
+by `asynccontextmanager`) serves only that generator's body: while the generator is suspended, its
+use from the iterating task raises `ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit
+core checks that its block is the innermost open one: a block left out of nesting order (a generator
+suspended inside it) rolls back or marks the transaction and raises `RuntimeError`. Commit hooks run
+after the outermost pin returned its connection, only when the COMMIT returned, FIFO, awaiting
+awaitable results; logging uses Django's `django.db.backends.base` logger. `on_commit` decides
+through `current_executor`: a pinned executor is owner-checked (`ConcurrentQueryError` for a child
+task or an exited block).
 
 ## Instrumentation hooks
 

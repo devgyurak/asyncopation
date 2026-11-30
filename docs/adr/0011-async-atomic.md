@@ -21,18 +21,17 @@
   generators; an exit whose frame entered another task's record is refused for a shared instance
   (this replaces the "ends its own block, cannot be told apart" consequence the maintainer's
   direction had asked to document); an exit no record matches takes the task's last record entered
-  inside the exiting side's innermost async generator (a limit: `__aexit__` called directly from
-  another generator scope), else the last one not entered inside a suspended async
-  generator; the enclosing-block workaround for the loop body),
-  Decision 6 (the state is detached only when the exit ended the transaction; `__aenter__` /
-  `__aexit__`, not the drive loop, take the snapshot of `broken`), Decision 9 (`__aexit__` sets
-  `rollback_exc` after a `BaseException`), Decision 10 (`check_owner()`), Consequences, the
-  divergence table and Validation; approved by: (pending; the cross-task close refusal supersedes
-  the maintainer's direction and needs the maintainer's confirmation); architect verdict: APPROVE
-  WITH CHANGES (architect review 2026-11-30, 6 changes applied; the fallback and workaround changes
-  after the maintainer's re-review of PR #88: APPROVE WITH CHANGES, 3 changes applied; the
-  generator-held fallback (N4) after the second re-review: APPROVE WITH CHANGES, 3 changes
-  applied)
+  inside the exiting side's innermost async generator (a limit: an exit of another scope's block run
+  inside a generator that holds a record), else the last one not entered inside a suspended async
+  generator; the enclosing-block workaround for the loop body), Decision 6 (the state is detached
+  only when the exit ended the transaction; `__aenter__` / `__aexit__`, not the drive loop, take the
+  snapshot of `broken`), Decision 9 (`__aexit__` sets `rollback_exc` after a `BaseException`),
+  Decision 10 (`check_owner()`), Consequences, the divergence table and Validation; approved by:
+  (pending; the cross-task close refusal supersedes the maintainer's direction and needs the
+  maintainer's confirmation); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30,
+  6 changes applied; the fallback and workaround changes after the maintainer's re-review of PR #88:
+  APPROVE WITH CHANGES, 3 changes applied; the generator-held fallback (N4) after the second
+  re-review: APPROVE WITH CHANGES, 3 changes applied)
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -233,10 +232,11 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    later block, Decision 6), else the task's last record not entered inside a suspended async
    generator (else its last record; such a record above it belongs to a generator suspended inside
    this block, so the exit leaves out of nesting order, Decision 6) - but never for an exiting async
-   generator, which takes the path of an exit from a task without records even when its own task
-   is gone). A limit that remains: code that calls `__aexit__` directly from another generator
-   scope than the one that entered the block (not through `async with`, `AsyncExitStack` or a
-   helper awaited in the same generator) can still leave the wrong record.
+   generator, which takes the path of an exit from a task without records even when its own task is
+   gone). A limit that remains: an exit of another scope's block run inside a generator that holds a
+   record (a generator calling `__aexit__`, or closing an `AsyncExitStack`, of a block the task
+   entered outside it) leaves the generator's record instead; that exit is out of nesting order, so
+   it fails loudly (the transaction is marked and rolled back) - it never commits silently.
    *Amended 2026-11-30 (#19, PR #88): the rest of this paragraph replaces the earlier fallback
    ("exactly one record of this instance open on the running loop").* When the current task has no
    record (an async generator finalized in another task), the instance decides by how often it was
@@ -456,8 +456,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   block stays open (the exit is matched by its frame). An exit from a frame that entered no block
   of the instance (`AsyncExitStack`, a helper calling `__aexit__`) leaves the block its own
   generator entered, else the task's last block not entered inside a suspended async generator;
-  `__aexit__` called directly from another generator scope than the entry's can still pick the
-  wrong block. A generator holding a shared instance must be closed in its own task.
+  an exit of another scope's block run inside a generator that holds a record leaves the
+  generator's block instead, which fails loudly (out of nesting order). A generator holding a shared instance must be closed in its own task.
 - An async generator left suspended inside a block (`async for ... break`) makes the enclosing
   block raise `RuntimeError` instead of committing (Decision 6, amended 2026-11-30, PR #88).
 
@@ -532,7 +532,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   generator - skips the generator's record: rolls back and raises `RuntimeError` (unit and live);
   a generator of the task entering through an `AsyncExitStack` or a helper and closed inside a
   later block of the task leaves its own record (the transaction is marked, the later block's write
-  is refused, nothing commits; unit and live); a generator entering through an `AsyncExitStack`
+  is refused, nothing commits; unit and live); the remaining limit - another scope's block left
+  inside a generator that holds a record - fails loudly (RuntimeError, rollback; unit); a generator entering through an `AsyncExitStack`
   and consumed inside the block leaves its own
   record.
 - unit and integration *(amended 2026-11-30, PR #88)*: an outermost block held by a suspended

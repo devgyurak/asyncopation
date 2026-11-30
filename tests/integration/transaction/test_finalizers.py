@@ -702,7 +702,8 @@ async def test_a_generator_with_an_exit_stack_consumed_inside_the_block_returns_
 async def test_closing_the_tasks_own_generator_inside_a_later_block_marks_the_transaction(
     table, entry
 ):
-    # when: the generator's exit matches no record by its frame (indirect entries)
+    # when: the generator's exit matches its record by frame (direct) or not at all (exit_stack,
+    # helper)
     outcome = await own_generator_closed_inside_a_later_block(table, entry)
     # then: the generator's record is left out of nesting order - "c" is refused, all rolled back
     assert outcome.close_error is None

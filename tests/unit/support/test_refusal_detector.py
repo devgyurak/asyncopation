@@ -6,6 +6,7 @@ tests means something."""
 import pytest
 
 from tests.support.manager_models import (
+    cancelled_one_call_soon_later,
     cancelled_right_away,
     leak_a_coroutine_and_refuse,
     refusal_of,
@@ -45,6 +46,15 @@ async def test_state_after_two_turns_reports_a_synchronously_cancelled_future_as
     future = cancelled_right_away(kind)
     # when
     state = await state_after_two_turns(future)
+    # then
+    assert state == "cancelled"
+
+
+async def test_state_after_two_turns_reports_a_task_cancelled_one_call_soon_later_as_cancelled():
+    # given
+    task = cancelled_one_call_soon_later()
+    # when
+    state = await state_after_two_turns(task)
     # then
     assert state == "cancelled"
 

@@ -650,6 +650,14 @@ def cancelled_right_away(kind: str) -> Any:
     return future
 
 
+def cancelled_one_call_soon_later() -> Any:
+    """A not-yet-started task whose `cancel()` is deferred by one `call_soon` (needs a running
+    loop): it shows as cancelled only after the second turn, which pins the turn count."""
+    task = asyncio.ensure_future(asyncio.Event().wait())
+    asyncio.get_running_loop().call_soon(task.cancel)
+    return task
+
+
 def resolved_future() -> Any:
     """A future whose result is already set (needs a running loop)."""
     future = asyncio.get_running_loop().create_future()

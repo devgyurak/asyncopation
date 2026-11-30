@@ -17,6 +17,9 @@ synchronous `compile_scope` swap and need no database round trip. `transaction.*
 (`empty_block`, `nested_savepoint`, `on_commit_x10`, `list20_in_block`) time `async_atomic`
 (ADR-0011) on the live database; `list20_in_block` against `asyncopation.list20` shows the pinned
 executor and its rollback gate (expected within noise of `develop`).
+`deletion.cascade_120` / `core.cascade_120` (ADR-0013) delete the seeded hub with 120 spokes and
+3 rims through `aq(qs).adelete()` / Django's `delete()` in a thread, each in a block that is rolled
+back (the write-path baseline: collect, BEGIN, the DELETEs, ROLLBACK).
 
 ### Driver cases
 `bench/micro.py` also runs PostgreSQL driver cases (implementation in `bench/driver_micro.py`)

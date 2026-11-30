@@ -14,6 +14,10 @@ and 1 observers: the ADR-0005 hook overhead without database noise.
 ``transaction.*`` cases time ``async_atomic`` on the live database (ADR-0011): an empty block,
 a nested savepoint, ten ``on_commit`` hooks, and ``list20`` inside a block (compare with
 ``asyncopation.list20``: the pinned executor and its rollback gate).
+``deletion.cascade_120`` deletes the seeded hub with 120 spokes and 3 rims through
+``aq(qs).adelete()`` inside an ``async_atomic`` block that is rolled back (collect, BEGIN, the
+DELETEs, ROLLBACK; ADR-0013); ``core.cascade_120`` does the same with Django's ``delete()`` in a
+thread (``sync_to_async``, ``transaction.atomic`` rolled back).
 ``fetch_mode.*`` cases (see ``bench/fetch_mode_micro.py``) compare 1000-row ``alist()``
 materialization in ``FETCH_RAISE_PEERS`` with Django's ``FETCH_RAISE`` (paired, interleaved rounds;
 the ADR-0010 10% gate).
@@ -81,6 +85,10 @@ def compile_cases(pg_version: int | None, settings_dict: dict[str, Any] | None) 
     }
 
 
+class _RolledBack(Exception):
+    """Leaves the benchmark's ``async_atomic`` block so that it rolls back."""
+
+
 def _noop_hook() -> None:
     pass
 
@@ -88,8 +96,11 @@ def _noop_hook() -> None:
 def build_cases(
     pk: int, pg_version: int | None = None, settings_dict: dict[str, Any] | None = None
 ) -> dict[str, Case]:
-    from asyncopation import async_atomic, on_commit
-    from harness.catalog.models import Author, Book, Tag
+    from asgiref.sync import sync_to_async
+    from django.db import transaction
+
+    from asyncopation import aq, async_atomic, on_commit
+    from harness.catalog.models import Author, Book, Hub, Tag
 
     async def core_aget() -> Any:
         return await Book.objects.aget(pk=pk)
@@ -134,8 +145,27 @@ def build_cases(
         async with async_atomic():
             return await Book.aobjects.all()[:20].alist()
 
+    # ADR-0013: a 124-row cascade, always rolled back so the seed stays as it is.
+    def core_cascade_sync() -> None:
+        with transaction.atomic():
+            Hub.objects.filter(name="hub-5").delete()
+            transaction.set_rollback(True)
+
+    async def core_cascade_120() -> Any:
+        await sync_to_async(core_cascade_sync)()
+
+    async def del_cascade_120() -> Any:
+        try:
+            async with async_atomic():
+                await aq(Hub.objects.filter(name="hub-5")).adelete()
+                raise _RolledBack
+        except _RolledBack:
+            pass
+
     return {
         "core.aget": core_aget,
+        "core.cascade_120": core_cascade_120,
+        "deletion.cascade_120": del_cascade_120,
         "core.gather3": core_gather3,
         "core.list20": core_list20,
         "asyncopation.aget": aopt_aget,
@@ -213,7 +243,7 @@ def main() -> None:
         default="",
         help=(
             "comma separated case suffixes: aget,gather3,list20,compile_scope,as_sql_scoped,"
-            "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases "
+            "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block,cascade_120, hooks cases "
             "such as pinned_fetch.s0, fetch-mode cases such as alist1000 (both modes) or "
             "alist1000.raise_peers, or driver cases such as "
             "select1.driver.t8 (the baselines of a selected driver case are added automatically)"
@@ -259,6 +289,7 @@ def main() -> None:
         "nested_savepoint",
         "on_commit_x10",
         "list20_in_block",
+        "cascade_120",
     }
     unknown = sorted(
         only

@@ -25,6 +25,7 @@ from django.db import connections
 from django.test.utils import CaptureQueriesContext
 
 from asyncopation.testing import QueryCapture, capture_queries
+from tests.support.seeded import in_sync
 
 type Counts = tuple[tuple[str, int], ...]
 
@@ -53,6 +54,11 @@ class _FrozenCapture(CaptureQueriesContext):
     are copied from the log at exit, also when the block raised."""
 
     _frozen: list[dict[str, str]] | None = None
+
+    def __enter__(self) -> _FrozenCapture:
+        self._frozen = None
+        super().__enter__()
+        return self
 
     def __exit__(
         self,
@@ -179,4 +185,4 @@ async def capture_after_a_later_one() -> Kept:
             cursor.execute("SELECT 3")
         return Kept(before, [query["sql"] for query in first])
 
-    return await sync_to_async(run)()
+    return await in_sync(run)  # closes the worker thread's connection afterwards

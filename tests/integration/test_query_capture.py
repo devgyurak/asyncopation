@@ -53,10 +53,16 @@ async def test_the_sync_orm_run_in_a_thread_is_not_captured(async_env):
     assert len(captured.capture) == 0
 
 
+async def test_a_read_in_a_transaction_marked_for_rollback_is_refused_on_both_sides(async_env):
+    # when: a read after a nested block without a savepoint raised, on both sides
+    result = await refused_in_a_marked_transaction()
+    # then
+    assert result.sync_error == result.async_error == "TransactionManagementError"
+
+
 async def test_a_read_refused_in_a_marked_transaction_is_counted_by_django_only(async_env):
     # when: a read after a nested block without a savepoint raised, on both sides
     result = await refused_in_a_marked_transaction()
     # then: Django logs the refused read; async_atomic refuses it before any event (ADR-0011 D8)
-    assert result.sync_error == result.async_error == "TransactionManagementError"
     assert result.sync_count == 3
     assert result.async_shapes == ["BEGIN", "ROLLBACK"]

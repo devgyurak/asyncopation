@@ -439,10 +439,10 @@ Differences from Django:
 - `sql` is the statement with its placeholders, and transaction control has a descriptive text
   (`SAVEPOINT s1`). Compare counts, not SQL text, with Django.
 - `params` is `None` unless you pass `params=True` (or `settings.DEBUG` is true).
-- A statement `async_atomic` refuses because the transaction needs a rollback (the
-  `TransactionManagementError` after an error in a nested block without a savepoint) is not
-  counted: it is refused before it runs. Django logs such a statement, so `assertNumQueries`
-  counts it.
+- A statement (or stream / savepoint call) `async_atomic` refuses because the transaction needs
+  a rollback (for example, the `TransactionManagementError` after an error in a nested block
+  without a savepoint) is not counted: it is refused before it runs. Django logs such a
+  statement, so `assertNumQueries` counts it.
 - The capture is frozen when the block exits, also when it raised. A stream still open at exit
   counts once, with `time` and `rowcount` left `None`.
 - A capture is single use (entering it again raises `RuntimeError`). An alias missing from

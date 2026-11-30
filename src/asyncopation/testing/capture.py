@@ -21,6 +21,9 @@ Differences from Django, by design:
 - Entries are ``CapturedQuery`` objects (``time`` a float in seconds), not dicts.
 - The capture is frozen when its block exits, also when the block raised (Django's view of a block
   that raised keeps growing).
+- A statement, stream or savepoint call the ``async_atomic`` rollback gate refuses (ADR-0011
+  Decision 8) is refused before the executors' ``_run`` and is not counted; Django logs the
+  refused call, so ``assertNumQueries`` counts it.
 
 A ``query_finished`` event is matched to its ``query_started`` by the identity of the ``sql``,
 ``params`` and ``queue_time`` objects it carries over (ADR-0005 Decision 7). Calls on pinned

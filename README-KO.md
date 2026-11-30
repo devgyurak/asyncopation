@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=a0957acda938 -->
+<!-- i18n: source=README.md source-sha256=1ceedfd21d8a -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -389,9 +389,9 @@ Django와 다른 점:
 - `sql`은 플레이스홀더가 남아 있는 구문이고, 트랜잭션 제어에는 설명용 텍스트(`SAVEPOINT s1`)가 들어간다.
   Django와 비교할 때는 SQL 텍스트가 아니라 개수를 비교한다.
 - `params`는 `params=True`를 넘길 때(또는 `settings.DEBUG`가 참일 때)만 채워지고, 그 밖에는 `None`이다.
-- 트랜잭션이 롤백되어야 하는 상태라서 `async_atomic`이 거부한 구문(savepoint 없는 중첩 블록에서 오류가 난 뒤의
-  `TransactionManagementError`)은 세지 않는다. 실행되기 전에 거부되기 때문이다. Django는 이런 구문도 기록하므로
-  `assertNumQueries`는 이를 센다.
+- 트랜잭션이 롤백되어야 하는 상태(예: savepoint 없는 중첩 블록에서 오류가 난 뒤의 `TransactionManagementError`)라서
+  `async_atomic`이 거부한 구문(또는 스트림 / savepoint 호출)은 세지 않는다. 실행되기 전에 거부되기 때문이다.
+  Django는 이런 구문도 기록하므로 `assertNumQueries`는 이를 센다.
 - 캡처는 블록이 끝날 때 고정되며, 블록이 예외를 던졌을 때도 마찬가지다. 끝날 때 아직 열려 있는 스트림은
   한 번으로 세며, `time`과 `rowcount`는 `None`으로 남는다.
 - 캡처는 한 번만 쓸 수 있다(다시 진입하면 `RuntimeError`). `DATABASES`에 없는 별칭은

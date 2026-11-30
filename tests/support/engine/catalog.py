@@ -16,7 +16,10 @@ from django.db.models import FETCH_PEERS, FETCH_RAISE, F, QuerySet  # ty: ignore
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from harness.catalog.models import Author, Book, Category, Place, Restaurant
 from tests.support.legacy_models import (
+    BookOfCurrentNoneAuthor,
     BookOfLegacyAuthor,
+    BookOfLegacyNoneAuthor,
+    CurrentNoneBook,
     LegacyFromDbBook,
     LegacyNoneBook,
     LegacySelfModeBook,
@@ -138,6 +141,47 @@ QUERYSETS: dict[str, Builder] = {
     "legacy_book_peers": lambda a: LegacyFromDbBook.objects.using(a).fetch_mode(FETCH_PEERS),
     "legacy_self_mode_raise": lambda a: LegacySelfModeBook.objects.using(a).fetch_mode(FETCH_RAISE),
     "legacy_none_raise": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(FETCH_RAISE),
+    # The same in FETCH_RAISE_PEERS, the mode aq() / aobjects apply (#15, ADR-0010 Decision 1).
+    "legacy_book_raise_peers": lambda a: (
+        LegacyFromDbBook.objects.using(a).defer("title").fetch_mode(FETCH_RAISE_PEERS)
+    ),
+    "legacy_related_raise_peers": lambda a: (
+        BookOfLegacyAuthor.objects.using(a)
+        .select_related("author__publisher")
+        .fetch_mode(FETCH_RAISE_PEERS)
+    ),
+    "legacy_related_level1_raise_peers": lambda a: (
+        BookOfLegacyAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_RAISE_PEERS)
+    ),
+    "legacy_related_level2_deferred_raise_peers": lambda a: (
+        BookOfLegacyAuthor.objects.using(a)
+        .select_related("author__publisher")
+        .defer("author__publisher__name")
+        .fetch_mode(FETCH_RAISE_PEERS)
+    ),
+    "legacy_none_raise_peers": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(
+        FETCH_RAISE_PEERS
+    ),
+    "legacy_none_related_raise_peers": lambda a: (
+        BookOfLegacyNoneAuthor.objects.using(a)
+        .select_related("author")
+        .fetch_mode(FETCH_RAISE_PEERS)
+    ),
+    "legacy_none_related_raise": lambda a: (
+        BookOfLegacyNoneAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_RAISE)
+    ),
+    "legacy_none_peers": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(FETCH_PEERS),
+    "current_none_raise_peers": lambda a: CurrentNoneBook.objects.using(a).fetch_mode(
+        FETCH_RAISE_PEERS
+    ),
+    "current_none_related_raise_peers": lambda a: (
+        BookOfCurrentNoneAuthor.objects.using(a)
+        .select_related("author")
+        .fetch_mode(FETCH_RAISE_PEERS)
+    ),
+    "legacy_none_related_peers": lambda a: (
+        BookOfLegacyNoneAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_PEERS)
+    ),
     "book_empty": lambda a: Book.objects.using(a).filter(pk__in=[]),
     "book_filtered": lambda a: Book.objects.using(a).filter(pages=5, published=True),
     "book_for_update": lambda a: Book.objects.using(a).select_for_update(),
@@ -188,6 +232,26 @@ ROWS: dict[str, Rows] = {
     "legacy_book_peers": [(1, "alpha"), (2, "beta")],
     "legacy_self_mode_raise": [(1, "alpha"), (2, "beta")],
     "legacy_none_raise": [(1, "alpha"), (2, "beta")],
+    "legacy_book_raise_peers": [(1,), (2,)],
+    "legacy_related_raise_peers": [
+        (1, "alpha", 1, 1, "ann", 5, 5, "pub"),
+        (2, "beta", 2, 2, "bob", 5, 5, "pub"),
+    ],
+    "legacy_related_level1_raise_peers": [
+        (1, "alpha", 1, 1, "ann", 5),
+        (2, "beta", 2, 2, "bob", 5),
+    ],
+    "legacy_related_level2_deferred_raise_peers": [
+        (1, "alpha", 1, 1, "ann", 5, 5),
+        (2, "beta", 2, 2, "bob", 5, 5),
+    ],
+    "legacy_none_raise_peers": [(1, "alpha"), (2, "beta")],
+    "legacy_none_related_raise_peers": [(1, "alpha", 1, 1, "ann"), (2, "beta", 2, 2, "bob")],
+    "legacy_none_related_raise": [(1, "alpha", 1, 1, "ann"), (2, "beta", 2, 2, "bob")],
+    "legacy_none_peers": [(1, "alpha"), (2, "beta")],
+    "current_none_raise_peers": [(1, "alpha"), (2, "beta")],
+    "current_none_related_raise_peers": [(1, "alpha", 1, 1, "ann"), (2, "beta", 2, 2, "bob")],
+    "legacy_none_related_peers": [(1, "alpha", 1, 1, "ann"), (2, "beta", 2, 2, "bob")],
     "values_list": [("alpha", 120), ("beta", 0)],
     "values_list_flat": [("alpha",), ("beta",)],
     "values_list_named": [("alpha", 120), ("beta", 0)],

@@ -316,9 +316,9 @@ ported = true
 
 [[internal]]
 module = "django.db.models.query"
-names = ["QuerySet.get", "QuerySet.first", "QuerySet.count", "QuerySet.exists"]
+names = ["QuerySet.get", "QuerySet.first", "QuerySet.count", "QuerySet.exists", "RelatedPopulator.populate"]
 used_by = ["src/asyncopation/engine/read.py", "src/asyncopation/_django/query.py"]
-reason = "Ported: aget / afirst / acount / aexists follow these methods (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut)"
+reason = "Ported: aget / afirst / acount / aexists follow these methods (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut). `RelatedPopulator.populate` (`_django.query._populate`) replaces the method on the populators of a deprecated `from_db()` binding so that a None it returns is not added to the peers list (Django's raises TypeError under a mode that tracks peers; #15, ADR-0006 Decision 4)"
 verified_against = "6.1.3"
 ported = true
 
@@ -469,8 +469,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.query.RelatedPopulator"
 names = ["populate"]
-used_by = ["src/asyncopation/engine/materialize.py"]
-reason = "Called per row for every `select_related` populator, as ModelIterable does"
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/query.py"]
+reason = "Called per row for every `select_related` populator, as ModelIterable does; replaced on the populators of a deprecated `from_db()` binding by the ported `_django.query._populate` (#15)"
 verified_against = "6.1.3"
 signatures = { populate = "(self, row, from_obj)" }
 
@@ -526,9 +526,22 @@ verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.query.RelatedPopulator"
-names = ["from_db", "related_populators"]
+names = [
+    "from_db",
+    "related_populators",
+    "reorder_for_init",
+    "cols_start",
+    "cols_end",
+    "pk_idx",
+    "db",
+    "init_list",
+    "fetch_mode",
+    "peers",
+    "local_setter",
+    "remote_setter",
+]
 used_by = ["src/asyncopation/_django/query.py"]
-reason = "`from_db` (what `_get_from_db` bound in `__init__`) is replaced, on every populator and recursively through `related_populators`, when it is the deprecated binding without `fetch_mode`, so `select_related` instances keep the QuerySet's mode (#81)"
+reason = "`from_db` (what `_get_from_db` bound in `__init__`) is replaced, on every populator and recursively through `related_populators`, when it is the deprecated binding without `fetch_mode`, so `select_related` instances keep the QuerySet's mode (#81); the others are read by the ported `populate` installed on those populators, which keeps a None `from_db()` result out of the peers list (#15)"
 verified_against = "6.1.3"
 
 # --------------------------------------------------------------------------- MySQL / MariaDB compile-only wrapper (#6)

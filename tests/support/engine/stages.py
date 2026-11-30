@@ -3,6 +3,7 @@ reference (Django's own iterable fed the same fixed rows). Control flow lives he
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from unittest import mock
@@ -147,6 +148,25 @@ def access_error(result: list[Any], attribute: str) -> str:
     """Class name of the error that reading `attribute` of the first instance raises, or "none"."""
     try:
         getattr(result[0], attribute)
+    except Exception as exc:
+        return type(exc).__name__
+    return "none"
+
+
+def blocked_access(result: list[Any], attribute: str) -> tuple[str, tuple[str, ...]]:
+    """(class name of the error that reading `attribute` of the first instance raises, its notes);
+    ("none", ()) when nothing is raised."""
+    try:
+        getattr(result[0], attribute)
+    except Exception as exc:
+        return type(exc).__name__, tuple(getattr(exc, "__notes__", ()))
+    return "none", ()
+
+
+def materialize_error(build: Callable[[], Any]) -> str:
+    """Class name of the error `build()` raises, or "none"."""
+    try:
+        build()
     except Exception as exc:
         return type(exc).__name__
     return "none"

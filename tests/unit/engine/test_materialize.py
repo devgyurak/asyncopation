@@ -7,10 +7,12 @@ from tests.support.engine.catalog import known_author
 from tests.support.engine.stages import (
     access_error,
     attribute_values,
+    blocked_access,
     cached_flags,
     cached_related,
     django_materialized,
     fetch_mode_names,
+    materialize_error,
     materialized,
     none_flags,
     peer_shape,
@@ -325,3 +327,118 @@ def test_materialize_shares_one_peer_list_across_legacy_from_db_instances_like_d
     )
     # then
     assert ours == django == (1, 2, True)
+
+
+# -- legacy from_db() overrides in FETCH_RAISE_PEERS (#15, ADR-0006 Decision 4 / Validation) -------
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [
+        pytest.param("legacy_book_raise_peers", (), id="root"),
+        pytest.param("legacy_related_raise_peers", ("author",), id="select-related"),
+        pytest.param(
+            "legacy_related_raise_peers", ("author", "publisher"), id="nested-select-related"
+        ),
+    ],
+)
+def test_materialize_gives_legacy_from_db_instances_fetch_raise_peers(alias, name, path):
+    # when
+    result, _caught = build_recording(lambda: materialized(name, alias))
+    # then
+    assert set(fetch_mode_names(result, *path)) == {"FetchRaisePeers"}
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [
+        pytest.param("legacy_book_raise_peers", (), id="root"),
+        pytest.param("legacy_related_raise_peers", ("author",), id="select-related"),
+        pytest.param(
+            "legacy_related_raise_peers", ("author", "publisher"), id="nested-select-related"
+        ),
+    ],
+)
+def test_materialize_shares_one_peers_list_per_level_of_legacy_from_db_instances(alias, name, path):
+    # when
+    shape, _caught = build_recording(
+        lambda: peer_shape(related_objects(materialized(name, alias), *path))
+    )
+    # then
+    assert shape == (1, 2, True)
+
+
+@pytest.mark.parametrize(
+    ("name", "path", "attribute"),
+    [
+        pytest.param("legacy_book_raise_peers", (), "title", id="root-deferred-field"),
+        pytest.param(
+            "legacy_related_level1_raise_peers", ("author",), "publisher", id="select-related"
+        ),
+        pytest.param(
+            "legacy_related_level2_deferred_raise_peers",
+            ("author", "publisher"),
+            "name",
+            id="nested-select-related-deferred-field",
+        ),
+    ],
+)
+def test_a_blocked_access_of_a_legacy_from_db_instance_names_afetch(alias, name, path, attribute):
+    # when
+    result, _caught = build_recording(lambda: related_objects(materialized(name, alias), *path))
+    # then
+    assert blocked_access(result, attribute) == (
+        "FieldFetchBlocked",
+        (f'Load it first with: await afetch(instance, "{attribute}")',),
+    )
+
+
+def test_materialize_passes_through_the_none_a_legacy_from_db_returns_in_fetch_raise_peers(alias):
+    # when
+    result, _caught = build_recording(lambda: materialized("legacy_none_raise_peers", alias))
+    # then: like FETCH_RAISE; a None is no peer
+    assert result == [None, None]
+
+
+@pytest.mark.parametrize("name", ["legacy_none_related_raise_peers", "legacy_none_related_raise"])
+def test_materialize_caches_the_none_a_select_related_legacy_from_db_returns(alias, name):
+    # when
+    result, _caught = build_recording(lambda: materialized(name, alias))
+    # then
+    assert cached_related(result, "author") == [None, None]
+
+
+def test_the_roots_over_a_none_select_related_level_still_share_their_peers_list(alias):
+    # when
+    shape, _caught = build_recording(
+        lambda: peer_shape(materialized("legacy_none_related_raise_peers", alias))
+    )
+    # then
+    assert shape == (1, 2, True)
+
+
+@pytest.mark.parametrize("name", ["legacy_none_peers", "legacy_none_related_peers"])
+def test_django_fetch_peers_fails_on_a_none_from_db(alias, name):
+    # when: Django's iterable and populator add the None to the peers list (`weak_ref(None)`)
+    error, _caught = build_recording(
+        lambda: materialize_error(lambda: django_materialized(name, alias))
+    )
+    # then: the deliberate difference above (ADR-0006 Decision 4)
+    assert error == "TypeError"
+
+
+def test_materialize_passes_through_the_none_a_current_from_db_returns_at_the_root(alias):
+    # when: the root guard applies to every from_db() result
+    result, _caught = build_recording(lambda: materialized("current_none_raise_peers", alias))
+    # then
+    assert result == [None, None]
+
+
+def test_a_current_from_db_returning_none_at_a_select_related_level_fails_as_in_django(alias):
+    # when: only the populators of a deprecated binding get the guard (ADR-0006 Decision 4, not
+    # covered): Django's own populate adds the None to the peers list
+    error, _caught = build_recording(
+        lambda: materialize_error(lambda: materialized("current_none_related_raise_peers", alias))
+    )
+    # then
+    assert error == "TypeError"

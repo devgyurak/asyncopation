@@ -62,8 +62,8 @@ PORTED: Pins = {
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
-    # `populate` of a deprecated from_db() binding's populators, which keeps a None out of the
-    # peers list (#15, PR #85, ADR-0006 Decision 4).
+    # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
+    # the peers list (#15, PR #85, ADR-0006 Decision 4).
     ("db/models/query.py", "QuerySet.get"): ("be0e06fdd7ff7cd4",),
     ("db/models/query.py", "QuerySet.first"): ("f7060eb84d25d0cb",),
     ("db/models/query.py", "RelatedPopulator.populate"): ("2564666f090a9f1d",),

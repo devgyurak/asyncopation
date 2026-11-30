@@ -298,7 +298,7 @@ class SignalRun:
     error: BaseException | None = None
     calls: list[dict[str, Any]] = field(default_factory=list)
     """The keyword arguments every receiver was called with."""
-    in_scope: list[tuple[bool, bool]] = field(default_factory=list)
+    in_scope: list[tuple[bool, bool] | bool] = field(default_factory=list)
     """What a receiver saw of the compile scope: whether a Django connection entry for ``ALIAS``
     existed, and the compile scope's ``AUTOCOMMIT`` ContextVar (``sync_to_async`` copies the
     context into the thread of a sync receiver, so this is what a sync receiver can observe; the

@@ -240,7 +240,7 @@ async def _run_scopeless(
 ) -> Any:
     from asyncopation.engine.runner import run_scopeless_core
 
-    env.default.queue([], [])  # an empty result for each evaluation a contract core asks for
+    env.default.queue([])  # one empty result: a failing evaluation raises before taking one
     if failure is not None:
         env.default.during = _raise_once(failure)  # the statement of `Evaluate` fails
     core = build(_scopeless_step)  # referenced: garbage collection must not close it

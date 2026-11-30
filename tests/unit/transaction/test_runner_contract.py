@@ -1,7 +1,6 @@
 """The throw / close / note contract shared by every core loop: `engine.runner.run_core`,
 `engine.runner.run_scopeless_core` and `transaction.atomic.drive` (ADR-0007 Decision 1 amendment,
-ADR-0011 Decision 3). The table and the
-loop adapters live in `tests/support/runner_contract.py`."""
+ADR-0011 Decision 3). The table and the loop adapters live in `tests/support/runner_contract.py`."""
 
 import pytest
 

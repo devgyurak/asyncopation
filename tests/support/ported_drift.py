@@ -136,11 +136,32 @@ def ledger_version(key: tuple[str, str]) -> str:
     module = "django." + key[0].removesuffix(".py").replace("/", ".")
     name = key[1].split(".")[0]
     entries = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))["internal"]
-    return next(
-        entry["verified_against"]
-        for entry in entries
-        if entry["module"] == module and name in entry["names"]
+    found = next(
+        (entry for entry in entries if entry["module"] == module and name in entry["names"]),
+        None,
     )
+    if found is None:
+        raise LookupError(f"no [[internal]] ledger entry covers {key[1]} in {module}")
+    return found["verified_against"]
+
+
+def locked_django_version() -> str:
+    """The Django version ``uv.lock`` pins (the canary installs Django main without re-syncing,
+    so this stays the locked release there too)."""
+    packages = tomllib.loads((_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    return next(package["version"] for package in packages if package["name"] == "django")
+
+
+def copy_with_one_change(key: tuple[str, str], root: Path, old: str, new: str) -> Path:
+    """A ``django`` package directory under ``root`` holding the installed module of ``key`` with
+    ``old`` replaced by ``new`` (for checking that ``function_digest`` reads ``root``)."""
+    target = root / key[0]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source = (_DJANGO / key[0]).read_text(encoding="utf-8")
+    if old not in source:
+        raise LookupError(f"{old!r} is not in django/{key[0]}")
+    target.write_text(source.replace(old, new, 1), encoding="utf-8")
+    return root
 
 
 def ledger_version_of(pins: Pins) -> str:

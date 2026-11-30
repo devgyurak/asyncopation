@@ -13,9 +13,12 @@ import django
 from tests.support.ported_drift import (
     PORTED,
     REUSED,
+    copy_with_one_change,
+    function_digest,
     header_names,
     installed_digests,
     ledger_version_of,
+    locked_django_version,
     stale_first_digests,
     unreviewed,
     with_another_reviewed_digest_first,
@@ -69,6 +72,34 @@ def test_a_first_digest_that_is_not_the_installed_one_is_reported_on_the_ledger_
     stale = stale_first_digests(pins, ledger_version_of(REUSED))
     # then
     assert stale == installed_digests(REUSED)
+
+
+def test_a_first_digest_is_not_checked_on_another_django_version():
+    # given: Django main is installed on the canary; its reviewed digests are not first
+    pins = with_another_reviewed_digest_first(REUSED)
+    # when
+    stale = stale_first_digests(pins, "0.0.dev0")
+    # then
+    assert stale == {}
+
+
+def test_the_ledger_was_verified_against_the_locked_django_version():
+    # when: the first-digest check above is a no-op when these differ
+    ledger, locked = ledger_version_of({**PORTED, **REUSED}), locked_django_version()
+    # then
+    assert ledger == locked
+
+
+def test_function_digest_reads_the_django_package_it_is_given(tmp_path):
+    # given: a copy of the installed `get_prefetcher` with one changed line, and an unchanged copy
+    key = ("db/models/query.py", "get_prefetcher")
+    changed = copy_with_one_change(key, tmp_path / "changed", "return prefetcher,", "return None,")
+    same = copy_with_one_change(key, tmp_path / "same", "return prefetcher,", "return prefetcher,")
+    # when
+    digests = (function_digest(*key, root=changed), function_digest(*key, root=same))
+    # then
+    assert digests[0] != installed_digests(REUSED)[key]
+    assert digests[1] == installed_digests(REUSED)[key]
 
 
 def test_every_function_named_in_an_adr_0010_port_header_is_pinned():

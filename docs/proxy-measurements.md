@@ -241,11 +241,13 @@ These follow from the measurements above; the conclusions drawn from them are PR
   is the shape `async_atomic` uses (it begins before any statement); without `begin()` a pin's
   statements ran in different server sessions under transaction pooling (`pin()` alone is
   internal).
-- Cancel: client side, every cancel case behaved as ADR-0003 Decision 7 states in both modes.
-  Server side, a discarded client's backend ended when it was left inside a transaction (open, or
-  failed by the cancel) and was otherwise reset and handed to the next client (idle autocommit
-  client; a cancelled `COMMIT`). Behind a proxy, the sessions a cancel leaves on the server
-  (#7b, #8) are therefore PgBouncer pool members, not extra server sessions.
+- Cancel (PostgreSQL, psycopg): client side, every cancel case behaved as ADR-0003 Decision 7
+  states for PostgreSQL, in both modes. Server side, a discarded client's backend ended when it
+  was left inside a transaction (open, or failed by the cancel) and was otherwise reset and handed
+  to the next client (idle autocommit client; a cancelled `COMMIT`): on PostgreSQL behind
+  PgBouncer a discarded client's backend is a pool member, not an extra server session. The
+  MySQL/MariaDB sessions a cancel leaves on the server (Decision 7: asyncmy closes the socket and
+  the statement runs on; #7b, #8) are not covered here; PR 2 measures them behind ProxySQL.
 - Pool mapping (#8): in session mode each client connection held a server connection while open,
   idle or not (4 idle clients, 4 server connections); in transaction mode only clients running a
   statement or inside a transaction did (4 idle clients, 0; 3 in a transaction, 3). Not

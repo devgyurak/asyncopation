@@ -348,6 +348,7 @@ class ReadAfterACancelInAPin:
     next_read: str  # the second read's count, or the qualified class of what it raised
     same_session: bool | None  # the second read ran in the pin's first session (None: it raised)
     in_use_after: int
+    same_client: bool = False  # the pin still holds the same open client connection afterwards
 
 
 _SESSION_ID_SQL = {
@@ -409,7 +410,8 @@ async def read_after_a_cancelled_read_in_a_pin(build: Build) -> ReadAfterACancel
     2026-11-30), so the rest of the pin cannot use it."""
     token = new_token()
     same_session: bool | None = None
-    async with pin(ALIAS):
+    async with pin(ALIAS) as executor:
+        raw = _raw_of(executor)
         before = await _session_id(build)
         timed_out, first_read_ended = await _cancel_a_read_in_the_pin(build, token)
         try:
@@ -417,11 +419,23 @@ async def read_after_a_cancelled_read_in_a_pin(build: Build) -> ReadAfterACancel
             same_session = await _session_id(build) == before
         except Exception as exc:
             next_read = f"{type(exc).__module__}.{type(exc).__qualname__}"
+        same_client = _raw_of(executor) is raw and not _closed(raw)
     with contextlib.suppress(TimeoutError):  # a leaked slot then shows in `in_use_after`
         await wait_pool_settled()
     return ReadAfterACancelInAPin(
-        timed_out, first_read_ended, next_read, same_session, pool_in_use()
+        timed_out, first_read_ended, next_read, same_session, pool_in_use(), same_client
     )
+
+
+def _raw_of(executor: Any) -> Any:
+    """The driver's own connection object under a pinned executor (psycopg or asyncmy)."""
+    connection = executor._connection
+    return getattr(connection, "_raw", connection)
+
+
+def _closed(raw: Any) -> bool:
+    """Closed by the driver: psycopg's `closed`, asyncmy's `connected` false."""
+    return bool(getattr(raw, "closed", False)) or getattr(raw, "connected", True) is False
 
 
 @dataclass(frozen=True)

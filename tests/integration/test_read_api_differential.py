@@ -798,6 +798,7 @@ async def test_a_pin_keeps_reading_after_a_cancelled_read(async_env, book_pk):
     # then
     assert (outcome.timed_out, outcome.first_read_ended) == (True, False)
     assert (outcome.next_read, outcome.in_use_after) == ("1", 0)
+    assert outcome.same_client is True  # the pin kept its open client connection
 
 
 @CLIENT_BOUND_TO_BACKEND
@@ -820,6 +821,7 @@ async def test_a_pin_loses_its_connection_after_a_cancelled_read(async_env, book
         next_read="django.db.utils.InterfaceError",
         same_session=None,
         in_use_after=0,
+        same_client=False,
     )
 
 

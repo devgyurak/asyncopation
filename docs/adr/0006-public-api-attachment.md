@@ -10,7 +10,7 @@
 - Amended: 2026-11-26 (#6, PR #67; covers the 2026-11-25 and 2026-11-26 marks in the body) - Decisions 2, 3 and 4 (`aget` / `afirst` / `acount` / `aexists` / `async for` semantics; `AsyncObjects` exported lazily from the root; `AsyncObjects` does not refuse a swapped-out model, unlike Django's manager descriptor, because guard A102 reserves the `swapped` name for `compile/scope.py`; deviation: for a `select_for_update()` QuerySet `aget` asks the database router once where Django's `get()` asks it twice, described under Decision 2; second deviation: Django's `get()` clones with `filter()` and the clone inherits the receiver's fetch mode, whereas the engine-built clones (`aget`, a querying `afirst`) are `FETCH_RAISE` even when the wrapper shares a filled cache (intentional: no sync lazy load); instances read from the cache keep their mode), new Validation items; approved by: maintainer (@devgyurak), 2026-11-26 in the PR #67 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-26, changes applied at 4870c5d)
 - Partially superseded: 2026-11-26 (#69, PR #73) - Decision 3 (the `aobjects` shape), the Consequences bullet on manager-only methods (its first half) and the last Validation item (the `AsyncQuerySet` return type pinned by `test_aobjects_of_a_swapped_out_model_still_returns_an_async_queryset`) are superseded by [ADR-0009](0009-async-manager-level-aobjects.md); Decisions 1, 2, 4, 5 and 6 and every other Validation item stay Accepted (Decision 4 carries a clarifying mark)
 - Partially superseded: 2026-11-30 (#14, PR #77) - Decision 4 and the PR #67 mark of Decision 2 in so far as they name the mode object `FETCH_RAISE` that `aq()`, `aobjects` and the engine-built clones apply (it becomes `FETCH_RAISE_PEERS`, a `FetchRaise` subclass that tracks peers; the raising behaviour stays, and the Decision 4 rule that a shared QuerySet a Manager returns is cloned now covers both raising modes), and the Validation items "copies keep `FETCH_RAISE`" (2026-11-25), "a plain QuerySet that is not in `FETCH_RAISE`" (2026-11-26, PR #65), the `get_clone` / `first_queryset` clones being `FETCH_RAISE` and `test_an_instance_an_engine_built_clone_loads_is_fetch_raise` (2026-11-26, PR #67) are superseded by [ADR-0010](0010-async-fetch-modes-afetch.md); Decisions 1, 3 (as ADR-0009 leaves it), 5 and 6, the rest of Decisions 2 and 4 and every other Validation item stay Accepted
-- Amended: 2026-11-30 (#81, PR #TBD) - Decision 2 (a deprecation warning that Django attributes to the first frame outside Django points at an Asyncopation frame instead of the caller when a proxied Django method builds the QuerySet or the engine compiles or materializes it; the location is accepted, and patching Django's location helpers is deferred to #84) and Decision 4 (the instances of a `from_db()` override that does not accept `fetch_mode` get the QuerySet's fetch mode, which Django's sync ORM leaves at `FETCH_ONE`), a new Consequences bullet and new Validation items; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, changes applied)
+- Amended: 2026-11-30 (#81, PR #87) - Decision 2 (a deprecation warning that Django attributes to the first frame outside Django points at an Asyncopation frame instead of the caller when a proxied Django method builds the QuerySet or the engine compiles or materializes it; the location is accepted, and patching Django's location helpers is deferred to #84) and Decision 4 (the instances of a `from_db()` override that does not accept `fetch_mode` get the QuerySet's fetch mode, which Django's sync ORM leaves at `FETCH_ONE`), a new Consequences bullet and new Validation items; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, changes applied)
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -94,7 +94,7 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    deliberately returns `FETCH_RAISE` instances (see Decision 4).*
    *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): these clones, and so the instances `aget` and a
    querying `afirst` return, are `FETCH_RAISE_PEERS`; the rest of this mark stands.*
-   *Amended 2026-11-30 (#81, PR #TBD): a deprecation warning that Django attributes to the first
+   *Amended 2026-11-30 (#81, PR #87): a deprecation warning that Django attributes to the first
    frame outside Django (`warn_about_external_use(..., skip_name_prefixes=...)` or
    `warnings.warn(..., skip_file_prefixes=django_file_prefixes())`) points at an Asyncopation frame,
    not at the caller, when that frame is the one calling Django: the proxy's `_call`
@@ -215,7 +215,7 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    *Amended 2026-11-26 (#6, PR #67): the clones `aget` and a querying `afirst` build are
    `FETCH_RAISE` too, even when the wrapper shares a filled cache (see Decision 2).*
 
-   *Amended 2026-11-30 (#81, PR #TBD): the instances of a model whose `from_db()` override does not
+   *Amended 2026-11-30 (#81, PR #87): the instances of a model whose `from_db()` override does not
    accept `fetch_mode` (deprecated in Django 6.1) get the QuerySet's fetch mode too, at the root and
    at every `select_related()` level. Django binds such an override without the mode
    (`_get_from_db`), so the sync ORM leaves those instances in `ModelState`'s default `FETCH_ONE`;
@@ -269,7 +269,7 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   manager-only methods are reachable through `aobjects` and async ones are written on an
   `AsyncObjects` subclass; user QuerySet methods that evaluate internally still raise.*
 - Changing this shape later is a breaking public API change.
-- *Amended 2026-11-30 (#81, PR #TBD):* a Django deprecation warning raised through the wrapper
+- *Amended 2026-11-30 (#81, PR #87):* a Django deprecation warning raised through the wrapper
   can point at an Asyncopation frame instead of the caller (Decision 2); the fix is #84.
 
 ## Validation
@@ -355,7 +355,7 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   *Superseded in part 2026-11-26 by [ADR-0009](0009-async-manager-level-aobjects.md) (#69, PR
   #73): the swapped-out model's `aobjects` returns a bound `AsyncObjects`; the `objects` half of this item
   stands.*
-- *Amended 2026-11-30 (#81, PR #TBD):* unit (`tests/unit/query/test_warning_location.py`)
+- *Amended 2026-11-30 (#81, PR #87):* unit (`tests/unit/query/test_warning_location.py`)
   and integration (`tests/integration/test_warning_location.py`, PostgreSQL; MySQL/MariaDB with
   #7): the file (not the line) that the Decision 2 deprecation warnings point at through `aq()`
   and `Model.aobjects` is pinned (`query/queryset.py` for `select_related()` without arguments and
@@ -365,7 +365,7 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   (every backend), two proxied call sites share one location while two plain ones do not, a
   user-defined method that calls `select_related()` points at itself on both paths, and
   `values_list(flat=True)` without a field points at the same file in Django on both paths.
-- *Amended 2026-11-30 (#81, PR #TBD):* unit (`tests/unit/engine/test_materialize.py`,
+- *Amended 2026-11-30 (#81, PR #87):* unit (`tests/unit/engine/test_materialize.py`,
   `tests/unit/django_drift/test_from_db_binding_drift.py`) and integration
   (`tests/integration/test_legacy_from_db_fetch_mode.py`, PostgreSQL; MySQL/MariaDB with #7): the
   instances of a `from_db()` override without `fetch_mode` are in the QuerySet's raising mode at

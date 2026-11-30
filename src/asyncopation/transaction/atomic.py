@@ -314,6 +314,8 @@ class AsyncAtomic:
             # it must not hold this task's records (and pins) either.
             current_id = id(current)
             stack = current = None
+            if not running:  # this task has no record: the walk was skipped above
+                running = _running_frames()
             found = self._foreign_record(caller, running, current_id)
             if found is None:
                 return None

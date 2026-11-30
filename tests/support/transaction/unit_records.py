@@ -907,6 +907,48 @@ async def unmatched_exit_above_a_helper_entered_block(env: ExecEnv) -> Unmatched
     )
 
 
+@dataclass(frozen=True)
+class ClosedWithoutABlock:
+    close_error: BaseException | None
+    holder_gone: bool
+    """The owner's pin refuses for good (white-box: without the mark the refusal would rest on
+    the dead generator frame's identity, which a new frame of the same function can reuse)."""
+    use_error: BaseException | None
+    """What the owner's next statement on that pin raised."""
+    settled: bool
+
+
+async def shared_generator_closed_by_a_task_without_a_block(
+    env: ExecEnv, entry: GeneratorEntry
+) -> ClosedWithoutABlock:
+    """Task A takes one row of a generator that enters the shared ``S`` (``entry``) and stays
+    alive; task B, which holds no block of ``S``, closes it: refused, and A's pin - held by the
+    closed generator - is marked so that it refuses A for good. Then A ends."""
+    shared = async_atomic()
+    async with shared:
+        pass
+    rows = rows_entering(shared, entry)
+    handed, closed = asyncio.Event(), asyncio.Event()
+    seen: dict[str, Any] = {}
+
+    async def owner() -> None:
+        await rows.__anext__()
+        handed.set()
+        await closed.wait()
+        executor = current_executor(ALIAS)
+        seen["gone"] = getattr(executor, "_holder_gone", False)
+        seen["use"] = await raised_by(executor.execute("INSERT after", None))
+
+    running = asyncio.create_task(owner())
+    await handed.wait()
+    close_error = await raised_by(asyncio.create_task(rows.aclose()))
+    closed.set()
+    await running
+    del running
+    settled = await settle(in_flight_is(0))
+    return ClosedWithoutABlock(close_error, seen["gone"], seen["use"], settled)
+
+
 def records_of(block: AsyncAtomic) -> int:
     """How many open records ``block`` holds, over all tasks."""
     return sum(len(records) for records in block._records.values())
@@ -916,6 +958,7 @@ __all__ = [
     "SETTLE_ROUNDS",
     "BesideADoneTask",
     "ClosedInsideAnotherBlock",
+    "ClosedWithoutABlock",
     "Collected",
     "DoneOwner",
     "GeneratorEntry",
@@ -944,6 +987,7 @@ __all__ = [
     "settle",
     "shared_block_abandoned_with_a_rollback_exc",
     "shared_block_left_unmatched_around_a_broken_async_for",
+    "shared_generator_closed_by_a_task_without_a_block",
     "shared_generator_closed_inside_another_tasks_block",
     "shared_generator_finalized_during_another_block",
     "shared_instance_around_its_own_generator",

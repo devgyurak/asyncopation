@@ -219,7 +219,9 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    record of the current task matches, an exit whose frame entered a record of another task, or
    that runs inside an async generator in which a record of another task was entered (that task's
    generator closed inside this task's block, directly or through an `AsyncExitStack` or a helper
-   it awaits), takes the path of an exit from a task without records, below - a shared instance refuses it and this task's block stays intact; when no record
+   it awaits; a limit: an exit of this task's own block made indirectly from inside another task's
+   generator that this task resumes is refused the same way), takes the path of an exit from a
+   task without records, below - a shared instance refuses it and this task's block stays intact; when no record
    matches anywhere (an exit through `contextlib.AsyncExitStack`, or `__aexit__` called from another
    frame), the task's last record not entered inside a suspended async generator is taken (else its
    last record; such a record above it belongs to a generator suspended inside this block, so the

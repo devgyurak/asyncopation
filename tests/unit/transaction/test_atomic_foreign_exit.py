@@ -18,6 +18,7 @@ from tests.support.transaction.unit_records import (
     generator_finalized_after_its_task_was_collected,
     once_entered_instance_exited_after_its_owner_ended,
     shared_block_abandoned_with_a_rollback_exc,
+    shared_generator_closed_by_a_task_without_a_block,
     shared_generator_closed_inside_another_tasks_block,
     shared_generator_finalized_during_another_block,
     shared_instance_exited_from_another_task_with_one_record,
@@ -341,3 +342,22 @@ async def test_a_kept_refusal_does_not_keep_the_closing_tasks_pin(execenv, how, 
     assert kept.block_left is left
     assert kept.settled is True
     assert kept.in_flight == 0
+
+
+@pytest.mark.parametrize("entry", ["direct", "exit_stack", "helper"])
+async def test_a_task_without_a_block_closing_a_shared_generator_is_refused(execenv, entry):
+    # when
+    closed = await shared_generator_closed_by_a_task_without_a_block(execenv, entry)
+    # then
+    assert type(closed.close_error) is RuntimeError
+    assert "contextlib.aclosing" in str(closed.close_error)
+
+
+@pytest.mark.parametrize("entry", ["direct", "exit_stack", "helper"])
+async def test_the_owners_pin_held_by_the_closed_generator_refuses_for_good(execenv, entry):
+    # when: the generator entered directly, through an AsyncExitStack or a helper
+    closed = await shared_generator_closed_by_a_task_without_a_block(execenv, entry)
+    # then
+    assert closed.holder_gone is True
+    assert type(closed.use_error) is ConcurrentQueryError
+    assert closed.settled is True

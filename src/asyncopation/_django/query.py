@@ -226,19 +226,23 @@ def from_db_callable(model_cls: Any, fetch_mode: Any) -> Any:
 
 def related_populators(klass_info_: Any, select_: Any, db: str, fetch_mode: Any) -> list[Any]:
     """The ``select_related`` populators, with each ``from_db`` bound as in
-    :func:`from_db_callable`, nested populators included."""
+    :func:`from_db_callable` and the ported ``populate`` on those of a ``from_db()`` override,
+    nested populators included."""
     populators = get_related_populators(klass_info_, select_, db, fetch_mode)
-    _bind_fetch_mode(populators, fetch_mode)
+    _adapt_populators(populators, fetch_mode)
     return populators
 
 
-def _bind_fetch_mode(populators: list[Any], fetch_mode: Any) -> None:
+def _adapt_populators(populators: list[Any], fetch_mode: Any) -> None:
+    """Give each populator, nested ones included, a ``from_db`` that sets ``fetch_mode`` on a
+    deprecated binding's instances and, for a model that overrides ``from_db()``, the ported
+    ``populate`` that keeps a None out of the peers list."""
     for populator in populators:
         populator.from_db = _with_fetch_mode(populator.from_db, fetch_mode)
         if _overrides_from_db(populator.model_cls):
             # An override (deprecated or not) may return None, which must not become a peer.
             populator.populate = partial(_populate, populator)
-        _bind_fetch_mode(populator.related_populators, fetch_mode)
+        _adapt_populators(populator.related_populators, fetch_mode)
 
 
 def _overrides_from_db(model_cls: Any) -> bool:

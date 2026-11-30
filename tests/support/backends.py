@@ -20,6 +20,10 @@ TRIVIAL_BEFORE_ASYNCMY = pytest.mark.skipif(
 POSTGRESQL_SQL_ONLY = pytest.mark.skipif(
     VENDOR != "postgresql", reason="PostgreSQL-only SQL (django.contrib.postgres full-text search)"
 )
+PGCATALOG_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql",
+    reason="harness.pgcatalog (hstore, citext) is installed on PostgreSQL only",
+)
 
 MYSQL_FAMILY_ONLY = pytest.mark.skipif(VENDOR == "postgresql", reason="MySQL/MariaDB-specific SQL")
 MYSQL_ONLY = pytest.mark.skipif(VENDOR != "mysql", reason="MySQL-specific SQL")

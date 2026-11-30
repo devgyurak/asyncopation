@@ -44,6 +44,14 @@ Asyncopation must give identical snapshots on every backend.
   `read_queryset_specs()` (the count / first / exists / get properties); `get_queryset_specs()`
   is the same without slicing (`aget` on a sliced QuerySet is always a `TypeError`);
   `queryset_specs()` keeps its original shape for the `alist` and snapshot properties.
+  `projected_specs()` ends a `queryset_specs()` shape in values() / values_list() / flat / named
+  rows over Book fields; `expression_projection_specs()` projects expressions
+  (`PROJECTION_EXPRESSIONS`: arithmetic, a cast, date truncation, string functions - one over
+  a join - and a JSON key as text) and
+  `zoo_projection_specs()` every FieldZoo column type and two JSON key transforms (their own spec
+  types, `build_expression_projection` / `build_zoo_queryset`, so `QuerySetSpec` keeps its shape).
+  `tests/support/deprecations.py` (`differential_allowing_warnings`) builds each side with its
+  warnings recorded instead of raised, for deprecated QuerySet calls.
   Invalid deferrals (defer() of a select_related-traversed FK, or only() that never reaches one)
   make Django raise `FieldError` at compile time; the generator builds one in 20 when select_related is
   not empty, `is_valid_deferral()` classifies a spec, and the random differential test expects

@@ -15,7 +15,8 @@ returns early, so compiling it does no I/O). No request, no ``await``.
 # Ported from django/db/models/sql/subqueries.py::UpdateQuery.update_batch @ 6.1.3
 # Changes: `QuerySet.update` stops before `mark_for_rollback_on_error` / `execute_sql` (the core
 # yields them; the caller resolves the alias, `self.db`, with `update_alias`, which runs the same
-# checks first and asks the router through a clone); `pre_sql_setup` runs on a probe clone up to
+# checks first and asks the router through a clone, before `add_update_values`' field checks,
+# so an update Django refuses for an unknown field still makes one router call); `pre_sql_setup` runs on a probe clone up to
 # the point where it would execute the pk SELECT, which the core yields as `Compile` + `Execute`
 # (its rows are one chunk), and returns before building the pk query on the subquery path (no
 # related updates and `update_can_self_select`: Django's own pre_sql_setup runs it at compile time); the rest is applied to a copy of the query that is compiled for the

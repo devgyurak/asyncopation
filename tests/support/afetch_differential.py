@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 from django.db import connections
-from django.db.models import FETCH_ONE, FETCH_PEERS  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import FETCH_ONE, FETCH_PEERS, Model  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.fetch_modes import FetchOne  # ty: ignore[import-not-found] - missing from django-types
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
@@ -76,10 +76,20 @@ class Case:
     # the sync ORM in FETCH_PEERS / FETCH_ONE (Decision 3).
     parents: str = "aq"
     level: str | None = None  # read the target and the state on this select_related level
+    # run on the objects of both sides before the read (an assignment: no I/O)
+    prepare: Callable[[list[Any]], None] | None = None
 
 
 def _dangling_reviews() -> Any:
     return Review.objects.order_by("pk")
+
+
+def _assign_author(books: list[Any], index: int) -> None:
+    """Cache an author on ``books[index]`` by assignment (``__set__``: no I/O), so the many-path of
+    another peer skips it."""
+    assigned = Author(pk=books[index].author_id, name="assigned", email="a@example.com")
+    assigned._state.fetch_mode = FETCH_RAISE_PEERS  # ty: ignore[missing-attribute] - not renamed on Django's side
+    books[index].author = assigned
 
 
 def _lone_dangling_review() -> Any:
@@ -89,6 +99,11 @@ def _lone_dangling_review() -> Any:
 CASES: dict[str, Case] = {
     # forward foreign key
     "book-author": Case(lambda: Book.objects.order_by("pk")[:6], "author"),
+    "book-author-partly-cached": Case(
+        lambda: Book.objects.order_by("pk")[:6],
+        "author",
+        prepare=lambda books: _assign_author(books, 2),
+    ),
     "book-author-cached": Case(
         lambda: Book.objects.select_related("author").order_by("pk")[:3],
         "author",
@@ -260,12 +275,17 @@ class Differential:
 # -- statements -------------------------------------------------------------------------------
 
 
+def typed_params(params: Any) -> tuple[Any, ...]:
+    """The parameters with their type names (``1``, ``1.0`` and ``Decimal(1)`` compare equal)."""
+    return tuple((type(param).__name__, param) for param in params or ())
+
+
 @contextlib.contextmanager
 def sync_statements() -> Generator[Statements]:
     log: Statements = []
 
     def record(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
-        log.append((sql, tuple(params or ())))
+        log.append((sql, typed_params(params)))
         return execute(sql, params, many, context)
 
     with connections[ALIAS].execute_wrapper(record):  # ty: ignore[invalid-context-manager]
@@ -280,7 +300,7 @@ def async_statements() -> Generator[Statements]:
 
     def record(event: Any) -> None:
         if event.name == "query_finished":
-            log.append((event.sql, tuple(event.params or ())))
+            log.append((event.sql, typed_params(event.params)))
 
     with asyncopation.observe(record, params=True):
         yield log
@@ -316,6 +336,8 @@ def _django_parents(case: Case, mode: Any) -> list[Any]:
 def _django_side(case: Case, mode: Any) -> Side:
     parents = _django_parents(case, mode)
     objects = _level(case, parents)
+    if case.prepare is not None:
+        case.prepare(objects)
     with sync_statements() as log:
         try:
             outcome = outcome_of(getattr(objects[case.index], case.name))
@@ -348,6 +370,8 @@ async def _afetch_side(case: Case, mode: Any) -> Side:
 
     parents = await _our_parents(case)
     objects = _level(case, parents)
+    if case.prepare is not None:
+        case.prepare(objects)
     with async_statements() as log:
         try:
             outcome = outcome_of(await afetch(objects[case.index], case.name, mode=mode))
@@ -394,18 +418,23 @@ class LegacyLoad:
     statements: int
     keys_match: bool  # every parent caches the object its key names (None for a null key)
     loaded: tuple[tuple[str, int], ...]  # (mode, peers length) of each distinct loaded object
+    distinct: int  # how many distinct objects were loaded
     one_peers_list: bool  # the loaded objects share one peers list
 
     @property
     def modes(self) -> frozenset[str]:
         return frozenset(mode for mode, _ in self.loaded)
 
+    @property
+    def peers_lengths(self) -> frozenset[int]:
+        return frozenset(length for _, length in self.loaded)
+
 
 def _legacy_load(parents: list[Any], name: str, statements: Statements) -> LegacyLoad:
     field_ = type(parents[0])._meta.get_field(name)
     related = [parent._state.fields_cache.get(name, "<missing>") for parent in parents]
     keys = [getattr(parent, field_.attname) for parent in parents]
-    distinct = list({id(obj): obj for obj in related if obj is not None}.values())
+    distinct = list({id(obj): obj for obj in related if isinstance(obj, Model)}.values())
     return LegacyLoad(
         statements=len(statements),
         keys_match=[getattr(obj, "pk", obj) for obj in related] == keys,
@@ -413,6 +442,7 @@ def _legacy_load(parents: list[Any], name: str, statements: Statements) -> Legac
             (type(obj._state.fetch_mode).__name__, len(obj._state.peers)) for obj in distinct
         ),
         one_peers_list=len({id(obj._state.peers) for obj in distinct}) == 1,
+        distinct=len(distinct),
     )
 
 
@@ -431,3 +461,43 @@ async def afetch_over_legacy_peers(build: Callable[[], Any], name: str) -> Legac
 
     (parents, log), _caught = await evaluation_recording(load)
     return _legacy_load(parents, name, log)
+
+
+# -- self-test material (tests/unit/support/test_afetch_differential.py) ----------------------
+
+
+def _book(pk: int, author: Any = "<missing>") -> Any:
+    book = Book(pk=pk, title=f"book-{pk}", author_id=10)
+    book._state.adding = False
+    if author != "<missing>":
+        Book.author.field.set_cached_value(book, author)  # ty: ignore[missing-attribute]
+    return book
+
+
+def _author(pk: int, mode: Any = FETCH_RAISE_PEERS) -> Any:
+    author = Author(pk=pk, name=f"author-{pk}", email=f"{pk}@example.com")
+    author._state.fetch_mode = mode  # ty: ignore[missing-attribute]
+    return author
+
+
+def _share(objects: list[Any]) -> list[Any]:
+    import weakref
+
+    peers = [weakref.ref(obj) for obj in objects]
+    for obj in objects:
+        obj._state.peers = peers
+    return objects
+
+
+def state_samples() -> dict[str, list[Any]]:
+    """Pairs of situations ``state_of`` must tell apart, built in memory (no database)."""
+    shared = _share([_author(10), _author(11)])
+    alone = [_share([_author(10)])[0], _share([_author(11)])[0]]
+    return {
+        "not-loaded": [_book(1)],
+        "loaded-as-none": [_book(1, None)],
+        "fetch-raise-peers": [_book(1, _author(10))],
+        "fetch-peers": [_book(1, _author(10, FETCH_PEERS))],
+        "one-shared-peers-list": [_book(1, shared[0]), _book(2, shared[1])],
+        "a-peers-list-each": [_book(1, alone[0]), _book(2, alone[1])],
+    }

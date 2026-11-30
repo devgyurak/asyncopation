@@ -15,6 +15,7 @@ from tests.support.engine.scopeless import (
     PrefetchState,
     attribute_of,
     cache_authors,
+    cached_relation,
     expected_refusal,
     prefetch_authors,
     prefetch_authors_queued,
@@ -23,6 +24,7 @@ from tests.support.engine.scopeless import (
     prefetch_on_another_alias,
     prefetch_profile_authors,
     prefetch_profiles,
+    prefetch_profiles_while_another_task_assigns,
     prefetch_state,
     prefetch_while_another_task_assigns,
     prefetch_while_another_task_rekeys,
@@ -226,3 +228,14 @@ async def test_the_loaded_objects_get_the_mode_given_and_share_one_peers_list(co
     loaded = await prefetched_author_modes(compile_env, FETCH_RAISE_PEERS)
     # then
     assert loaded == LoadedModes(modes=("FetchRaisePeers", "FetchRaisePeers"), shared_peers=True)
+
+
+async def test_a_profile_another_task_assigns_during_the_await_is_kept(compile_env):
+    # given
+    authors = [saved_author(10), saved_author(11)]
+    # when
+    assigned, loaded = await prefetch_profiles_while_another_task_assigns(compile_env, authors)
+    # then: author 10 keeps the assigned profile; the loaded one only points back (harmless)
+    assert cached_relation(authors[0], "profile") is assigned
+    assert cached_relation(authors[1], "profile") is None
+    assert cached_relation(loaded[0], "author") is authors[0]

@@ -59,7 +59,8 @@ from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-n
 from django.db.models.query import get_prefetcher, normalize_prefetch_lookups  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
 
-from asyncopation._django.fetch import read_attnames
+from asyncopation._django.fetch import read_attnames, refuse_overrides
+from asyncopation._django.query import select_for_update
 
 __all__ = ["Level", "assign_level", "prepare_level"]
 
@@ -94,6 +95,7 @@ def _refuse_unsupported(prefetcher: Any, lookup: Any, instances: list[Any]) -> N
             f"asyncopation cannot prefetch {lookup.prefetch_through!r} yet: only a forward foreign"
             " key or one-to-one and a reverse one-to-one are supported (issues #15, #17)"
         )
+    refuse_overrides(prefetcher)
     attnames = read_attnames(prefetcher)
     if any(attnames & instance.get_deferred_fields() for instance in instances):
         raise NotImplementedError(
@@ -180,6 +182,13 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
         ),
         after_evaluation,
     ) = get_prefetch_querysets(prefetcher, obj_to_fetch, lookup.get_current_querysets(level))
+    # A base manager that selects for update: `afetch()`'s one-path cannot run its `get()` (it
+    # reads the alias's features), so neither path supports it, whatever the number of live peers.
+    if select_for_update(rel_qs):
+        raise NotImplementedError(
+            f"asyncopation cannot prefetch {lookup_name!r} through a base manager whose QuerySet"
+            " selects for update (select_for_update()): not supported"
+        )
     # Django merges a manager's own prefetch_related lookups into the next levels (#17).
     if getattr(rel_qs, "_prefetch_related_lookups", ()):
         raise NotImplementedError(

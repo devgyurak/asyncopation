@@ -13,21 +13,33 @@ from tests.support.legacy_models import BookOfLegacyAuthor, LegacyFromDbAuthor
 
 pytestmark = XFAIL_UNTIL_ASYNCMY
 
+BUILDS = [
+    pytest.param(
+        lambda: LegacyFromDbAuthor.objects.order_by("pk")[:6], "publisher", id="legacy-peers"
+    ),
+    pytest.param(
+        lambda: BookOfLegacyAuthor.objects.order_by("pk")[:6], "author", id="legacy-loaded"
+    ),
+]
 
-@pytest.mark.parametrize(
-    ("build", "name"),
-    [
-        pytest.param(
-            lambda: LegacyFromDbAuthor.objects.order_by("pk")[:6], "publisher", id="legacy-peers"
-        ),
-        pytest.param(
-            lambda: BookOfLegacyAuthor.objects.order_by("pk")[:6], "author", id="legacy-loaded"
-        ),
-    ],
-)
-async def test_afetch_batches_legacy_peers_and_loads_raising_peers(async_env, build, name):
+
+@pytest.mark.parametrize(("build", "name"), BUILDS)
+async def test_afetch_loads_the_relation_of_every_legacy_peer_in_one_statement(
+    async_env, build, name
+):
     # when
     load = await afetch_over_legacy_peers(build, name)
-    # then: one statement for every peer, and the loaded objects raise on access and are peers
-    assert (load.statements, load.keys_match, load.one_peers_list) == (1, True, True)
+    # then
+    assert (load.statements, load.keys_match) == (1, True)
+
+
+@pytest.mark.parametrize(("build", "name"), BUILDS)
+async def test_the_objects_afetch_loads_over_legacy_peers_raise_and_share_one_peers_list(
+    async_env, build, name
+):
+    # when
+    load = await afetch_over_legacy_peers(build, name)
+    # then
     assert load.modes == {"FetchRaisePeers"}
+    assert load.one_peers_list is True
+    assert load.peers_lengths == {load.distinct}

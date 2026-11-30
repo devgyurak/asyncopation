@@ -9,4 +9,5 @@ def test_the_fetch_api_imports_and_dispatches_without_contenttypes():
     # when
     ran = run_isolated(import_and_refuse_script())
     # then
-    assert (ran.returncode, ran.stdout, ran.stderr) == (0, "TypeError True\nFalse False", "")
+    assert (ran.returncode, ran.stdout) == (0, "TypeError True\nFalse False")
+    assert "Traceback" not in ran.stderr

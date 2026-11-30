@@ -13,15 +13,16 @@ Decision 2 arrive with deferred fields, #15). The GFK descriptor class is import
 ``django.contrib.contenttypes`` is installed (its ``fields`` module imports its models).
 """
 
-# Ported from django/db/models/fields/related_descriptors.py::_traverse_ancestors, ForwardManyToOneDescriptor.__get__, ForwardManyToOneDescriptor.fetch_one, ForwardOneToOneDescriptor.get_object, ReverseOneToOneDescriptor.__get__, ReverseOneToOneDescriptor.fetch_one @ 6.1.3
+# Ported from django/db/models/fields/related_descriptors.py::_traverse_ancestors, ForwardManyToOneDescriptor.__get__, ForwardManyToOneDescriptor.fetch_one, ForwardManyToOneDescriptor.fetch_many, ForwardOneToOneDescriptor.get_object, ReverseOneToOneDescriptor.__get__, ReverseOneToOneDescriptor.fetch_one, ReverseOneToOneDescriptor.fetch_many @ 6.1.3
 # Changes: each `__get__` stops where Django calls `fetch_mode.fetch()` (FETCH) and resumes after
 # it (`*_after_fetch`); `ForwardManyToOneDescriptor.__get__` after the fetch follows the installed
-# Django (6.1.4 / c67d872765e0, #37513, raises for a missing non-null object on the first access too;
+# Django (6.1.4 / c67d872765e0, Django ticket #37513, raises for a missing non-null object on the first access too;
 # see `_FIXED_37513`). `fetch_one` is split around `qs.get()` (the caller's `get_core`); its
 # assignment skips an instance whose relation was cached, or whose key changed, while the query was
 # awaited (ADR-0010 Decision 8). `ForwardOneToOneDescriptor.get_object` keeps its parent-link branch
 # (`parent_from_columns`); `super().get_object` is the caller's `get_core`. A deferred attname the
-# fetcher reads raises NotImplementedError instead of loading it.
+# fetcher reads raises NotImplementedError instead of loading it. `missing_instances` is the first
+# line of both `fetch_many`s (the rest is in `fetch/`).
 # Ported from django/db/models/fetch_modes.py::FetchPeers.fetch @ 6.1.3
 # Changes: only the list of live peers (`live_peers`); the caller dispatches on its length.
 
@@ -37,6 +38,7 @@ from typing import Any
 import django
 from django.db.models.fields.related_descriptors import (
     ForwardManyToOneDescriptor,
+    ForwardOneToOneDescriptor,
     ReverseManyToOneDescriptor,
     ReverseOneToOneDescriptor,
 )
@@ -59,6 +61,7 @@ __all__ = [
     "parent_from_columns",
     "read_attnames",
     "refuse_deferred",
+    "refuse_overrides",
     "release",
     "resolve",
     "reverse_after_fetch",
@@ -122,8 +125,10 @@ def resolve(instance: Any, name: str) -> Fetcher:
             f"'{cls.__name__}' object has no attribute '{name}'", name=name, obj=instance
         )
     if isinstance(descriptor, ForwardManyToOneDescriptor):
+        refuse_overrides(descriptor)
         return Fetcher(Kind.FORWARD, descriptor, name)
     if isinstance(descriptor, ReverseOneToOneDescriptor):
+        refuse_overrides(descriptor)
         return Fetcher(Kind.REVERSE, descriptor, name)
     # Reverse foreign keys; many-to-many on both sides (`ManyToManyDescriptor`) and contenttypes'
     # `GenericRelation` (`ReverseGenericManyToOneDescriptor`) subclass it (a drift test pins both).
@@ -143,6 +148,38 @@ def resolve(instance: Any, name: str) -> Fetcher:
             " (issue #15)"
         )
     raise _not_a_relation(cls, name)
+
+
+# The methods of Django's relation descriptors that the port replaces (it never calls them): a
+# subclass that overrides one would be silently bypassed. Its own `__get__` is not honoured either
+# (ADR-0010 Decision 2, a recorded divergence); `get_queryset` and `is_cached` are called as they
+# are, so overriding them is fine.
+_PORTED_METHODS = ("get_object", "fetch_one", "fetch_many", "get_prefetch_querysets")
+
+
+def _django_base(descriptor: Any) -> type:
+    for base in (ForwardOneToOneDescriptor, ForwardManyToOneDescriptor, ReverseOneToOneDescriptor):
+        if isinstance(descriptor, base):
+            return base
+    raise TypeError(f"{type(descriptor).__name__} is no relation descriptor afetch() ports")
+
+
+def refuse_overrides(descriptor: Any) -> None:
+    """``NotImplementedError`` when the descriptor's class overrides a method the port replaces
+    (``get_object``, ``fetch_one``, ``fetch_many``, ``get_prefetch_querysets``) of the Django class
+    it derives from: the ported logic would ignore the override."""
+    base = _django_base(descriptor)
+    overridden = [
+        name
+        for name in _PORTED_METHODS
+        if getattr(type(descriptor), name, None) is not getattr(base, name, None)
+    ]
+    if overridden:
+        raise NotImplementedError(
+            f"{type(descriptor).__qualname__} overrides {', '.join(overridden)} of"
+            f" {base.__name__}: asyncopation runs Django's ported logic instead, so it cannot load"
+            " this relation"
+        )
 
 
 def _not_a_relation(cls: type, name: str) -> TypeError:
@@ -274,11 +311,12 @@ def release(version: str) -> tuple[int, int, int]:
     return int(major), int(minor), int(micro or 0)
 
 
-# Django 6.1.4 changed `ForwardManyToOneDescriptor.__get__` (c67d872765e0, #37513; on main too):
-# `django>=6.1,<6.2` admits both, and `afetch()` returns what `obj.<name>` does on the installed
-# Django, so the variant is chosen once here. Both AST digests are pinned and a drift test ties the
-# installed one to this choice. When the lock moves to 6.1.4: raise the `django` floor and delete
-# the 6.1.3 variant, or keep both while the floor admits 6.1.3 (a maintainer decision).
+# Django 6.1.4 changes `ForwardManyToOneDescriptor.__get__` (Django ticket #37513; c67d872765e0 on
+# main, backport 0ad3aec64111): `django>=6.1,<6.2` admits both, and `afetch()` returns what
+# `obj.<name>` does on the installed Django, so the variant is chosen once here. Both AST digests are
+# pinned and a drift test ties the installed one to this choice. The lock moves to 6.1.4 only
+# together with raising the `django` floor to it (a maintainer decision); that change deletes the
+# 6.1.3 variant, this gate and its digest (ADR-0010 Decision 9).
 _FIXED_37513 = release(django.__version__) >= (6, 1, 4)
 
 
@@ -297,7 +335,12 @@ def parent_from_columns(fetcher: Fetcher, instance: Any) -> Any:
     child's loaded columns (no query), or ``None`` when the relation is no parent link or one of the
     parent's fields is deferred (then Django runs ``super().get_object``'s query)."""
     descriptor = fetcher.descriptor
-    if descriptor.field.remote_field.parent_link:
+    # `get_object` of `ForwardOneToOneDescriptor` only: a `ForeignKey(parent_link=True)` is no MTI
+    # link, and Django queries for it.
+    if (
+        isinstance(descriptor, ForwardOneToOneDescriptor)
+        and descriptor.field.remote_field.parent_link
+    ):
         deferred = instance.get_deferred_fields()
         # Because it's a parent link, all the data is available in the instance, so populate the
         # parent model with this data.

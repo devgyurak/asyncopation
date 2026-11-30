@@ -121,9 +121,11 @@ peers whose relation is missing) when `AFETCH_PEERS` finds more than one live pe
 After the load the cache is read as Django's `__get__` reads it after `fetch()`; when another task
 changed the instance's key during the await (the load then left it uncached, Decision 8), `__get__`
 runs again with the same mode. Every object it loads is `FETCH_RAISE_PEERS` (Decision 3). A related
-model whose base manager selects for update is refused (`NotImplementedError`): Django's `get()`
-reads the alias's features there, which a scopeless core cannot reach (Django itself raises
-`TransactionManagementError` outside `atomic` and runs inside it). The Django functions it ports or calls
+model whose base manager selects for update is refused on both paths (`NotImplementedError`):
+Django's `get()` reads the alias's features there, which no scopeless request answers (Django
+itself raises `TransactionManagementError` outside `atomic` and runs inside it). So is a subclass of
+Django's relation descriptors that overrides a method the port replaces (`get_object`, `fetch_one`,
+`fetch_many`, `get_prefetch_querysets`), which the ported logic would bypass. The Django functions it ports or calls
 as they are are pinned by their AST (`tests/support/ported_drift.py`).
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,

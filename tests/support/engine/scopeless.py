@@ -420,6 +420,11 @@ def _cached(obj: Any, name: str) -> Any:
     return obj._state.fields_cache.get(name, "<missing>")
 
 
+def cached_relation(obj: Any, name: str) -> Any:
+    """The relation cache of ``name`` on ``obj``; ``"<missing>"`` when absent."""
+    return _cached(obj, name)
+
+
 async def prefetch_profiles(env: CompileEnv, authors: list[Author]) -> OneToOneState:
     """Prefetch ``profile`` (the reverse one-to-one) of ``authors``; only author 10 has one."""
     env.default.queue(list(PROFILE_ROWS))
@@ -448,6 +453,22 @@ async def prefetch_profile_authors(env: CompileEnv, profiles: list[AuthorProfile
             if isinstance(author, Author)
         ),
     )
+
+
+async def prefetch_profiles_while_another_task_assigns(
+    env: CompileEnv, authors: list[Author]
+) -> tuple[AuthorProfile, list[Any]]:
+    """Prefetch ``profile`` of ``authors``; while the statement is in flight another task assigns
+    ``authors[0].profile``. Returns that profile and the profiles the core loaded."""
+    assigned = AuthorProfile(pk=9, author_id=authors[0].pk, bio="assigned", website="")
+
+    async def assign() -> None:
+        authors[0].profile = assigned  # ty: ignore[missing-attribute] - a reverse one-to-one
+
+    env.default.during = assign
+    env.default.queue(list(PROFILE_ROWS))
+    loaded = await run_scopeless_core(prefetch_level_core(authors, "profile"))
+    return assigned, loaded
 
 
 @dataclass(frozen=True)

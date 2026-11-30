@@ -5,9 +5,10 @@ values another task assigns and keys it changes during the await, and `AsyncFetc
 import pickle
 
 import pytest
-from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import FETCH_ONE, FETCH_PEERS  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from harness.catalog.models import Author, Book
 from tests.support.afetch_unit import (
     AUTHOR_ROWS,
@@ -25,6 +26,7 @@ from tests.support.afetch_unit import (
     cached_pks,
     cancelled_run,
     deferring,
+    drafts,
     error_case,
     essays,
     expected_error,
@@ -37,12 +39,19 @@ from tests.support.afetch_unit import (
     restaurants,
     rows_for,
     run,
+    run_on,
     run_while_another_task_assigns,
+    run_while_another_task_assigns_a_profile,
+    run_while_another_task_changes_the_pk,
     run_while_another_task_rekeys,
+    run_while_another_task_sets_none,
     saved,
     share_one_peers_list,
+    sql_of,
     two_gathered_afetches,
+    without,
 )
+from tests.support.engine.scopeless import OTHER
 
 # -- dispatch ---------------------------------------------------------------------------------
 
@@ -63,18 +72,52 @@ async def test_afetch_one_loads_the_instance_only(compile_env):
     peers = books(10, 11)
     # when
     outcome = await run(compile_env, peers[1], "author", [AUTHOR_ROWS[11]], mode=AFETCH_ONE)
-    # then: `get()` of author 11 (its `LIMIT 21` is in the SQL)
+    # then: `get()` of author 11, limited as Django's `get()` is
     assert cached_pks(peers, "author") == ("<missing>", 11)
     assert outcome.params == [(11,)]
+    assert "LIMIT 21" in sql_of(outcome)
 
 
 async def test_an_instance_without_live_peers_takes_the_one_path_under_afetch_peers(compile_env):
-    # given: an unpickled instance has no peers list
-    book = pickle.loads(pickle.dumps(books(10, 11)[0]))
+    # given: an unpickled instance has no peers list (its original's peers stay alive)
+    originals = books(10, 11)
+    book = pickle.loads(pickle.dumps(originals[0]))
     # when
     outcome = await run(compile_env, book, "author", [AUTHOR_ROWS[10]])
-    # then
+    # then: `get()`, not the prefetch of both authors
     assert outcome.params == [(10,)]
+    assert "LIMIT 21" in sql_of(outcome)
+
+
+async def test_dead_peers_are_left_out_of_the_many_path(compile_env):
+    # given: the second of three peers was collected
+    peers = without(books(10, 11, 12), 1)
+    # when
+    outcome = await run(compile_env, peers[0], "author", [AUTHOR_ROWS[10], AUTHOR_ROWS[12]])
+    # then
+    assert outcome.params == [(10, 12)]
+    assert "LIMIT" not in sql_of(outcome)
+
+
+async def test_an_instance_whose_only_other_peer_was_collected_takes_the_one_path(compile_env):
+    # given
+    peers = without(books(10, 11), 1)
+    # when
+    outcome = await run(compile_env, peers[0], "author", [AUTHOR_ROWS[10]])
+    # then
+    assert "LIMIT 21" in sql_of(outcome)
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_the_statement_runs_on_the_alias_the_instance_was_loaded_from(compile_env, mode):
+    # given
+    peers = books(10, 11, alias=OTHER)
+    # when
+    await run_on(
+        compile_env.other, compile_env, peers[0], "author", rows_for(peers, mode), mode=mode
+    )
+    # then: Django's router follows the instance hint (`_state.db`)
+    assert (len(compile_env.default.statements), len(compile_env.other.statements)) == (0, 1)
 
 
 async def test_peers_whose_relation_is_cached_are_not_asked_for(compile_env):
@@ -202,14 +245,15 @@ async def test_an_mti_parent_with_a_deferred_field_is_queried_on_the_one_path(co
 
 
 async def test_the_parent_built_from_its_child_takes_the_one_path(compile_env):
-    # given: a parent built from its child's columns has no peers
-    children = restaurants(6, 7)
+    # given: a parent built from its child's columns has no peers (the children own 10 and 11)
+    children = restaurants(6, 7, owners=(10, 11))
     await afetch(children[0], "place_ptr", mode=AFETCH_ONE)
     parent = parent_built_from(children[0])
     # when
     outcome = await run(compile_env, parent, "owner", [AUTHOR_ROWS[10]])
     # then
     assert outcome.params == [(10,)]
+    assert "LIMIT 21" in sql_of(outcome)
 
 
 async def test_a_value_cached_on_an_mti_ancestor_is_returned_without_a_statement(compile_env):
@@ -226,15 +270,22 @@ async def test_a_value_cached_on_an_mti_ancestor_is_returned_without_a_statement
 # -- one-to-ones ------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
-async def test_a_reverse_one_to_one_is_loaded_with_its_back_pointer(compile_env, mode):
-    # given
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        pytest.param(AFETCH_PEERS, (1, None), id="peers"),
+        pytest.param(AFETCH_ONE, (1, "<missing>"), id="one"),
+    ],
+)
+async def test_a_reverse_one_to_one_is_loaded_with_its_back_pointer(compile_env, mode, expected):
+    # given: author 11 has no profile
     parents = authors(10, 11)
     # when
     outcome = await run(compile_env, parents[0], "profile", [PROFILE_ROW], mode=mode)
-    # then
+    # then: under AFETCH_PEERS the other author caches None
     assert outcome.value_pk == 1
     assert cached(outcome.value, "author") is parents[0]
+    assert cached_pks(parents, "profile") == expected
 
 
 async def test_a_missing_reverse_one_to_one_raises_and_is_cached_as_none(compile_env):
@@ -269,10 +320,9 @@ async def test_an_attribute_afetch_cannot_load_is_refused_before_any_statement(c
     # when
     outcome = await run(compile_env, instance, attribute)
     # then
-    assert (outcome.error_type, expected_error(name)[1] in outcome.message) == (
-        expected_error(name)[0],
-        True,
-    )
+    error, fragment = expected_error(name)
+    assert outcome.error_type == error
+    assert fragment in outcome.message
     assert outcome.statements == []
 
 
@@ -283,13 +333,25 @@ async def test_an_unknown_name_raises_attribute_error_naming_the_attribute(compi
     assert outcome.attribute_error == ("nothing", 1)
 
 
-@pytest.mark.parametrize("mode", ["AFETCH_PEERS", None, 1])
-async def test_a_mode_that_is_no_afetch_mode_raises_type_error(compile_env, mode):
+@pytest.mark.parametrize(
+    "mode", ["AFETCH_PEERS", None, 1, FETCH_PEERS, FETCH_ONE, FETCH_RAISE_PEERS]
+)
+async def test_a_mode_that_is_no_afetch_mode_raises_type_error_before_any_statement(
+    compile_env, mode
+):
     # when
     outcome = await run(compile_env, books(10)[0], "author", mode=mode)
     # then
     assert outcome.error_type == "TypeError"
     assert "AFETCH_ONE or AFETCH_PEERS" in outcome.message
+    assert outcome.statements == []
+
+
+async def test_an_unknown_name_is_reported_before_a_bad_mode(compile_env):
+    # when
+    outcome = await run(compile_env, books(10)[0], "nothing", mode="bad")
+    # then: the name is resolved first
+    assert outcome.error_type == "AttributeError"
 
 
 @pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
@@ -335,8 +397,17 @@ async def test_a_dangling_key_raises_does_not_exist_on_the_one_path(compile_env)
 # -- cancellation and other tasks -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
-async def test_a_cancelled_afetch_leaves_every_relation_cache_unchanged(compile_env, mode):
+@pytest.mark.parametrize(
+    ("mode", "prepared_peers"),
+    [
+        # Django's prefetch sets the empty `_prefetched_objects_cache` before its query (Decision 8)
+        pytest.param(AFETCH_PEERS, (True, True), id="peers"),
+        pytest.param(AFETCH_ONE, (False, False), id="one"),
+    ],
+)
+async def test_a_cancelled_afetch_leaves_every_relation_cache_unchanged(
+    compile_env, mode, prepared_peers
+):
     # given
     peers = books(10, 11)
     # when
@@ -344,6 +415,20 @@ async def test_a_cancelled_afetch_leaves_every_relation_cache_unchanged(compile_
     # then
     assert outcome.cancelled is True
     assert cached_pks(peers, "author") == ("<missing>", "<missing>")
+    assert prepared(peers) == prepared_peers
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_cancelled_reverse_one_to_one_afetch_leaves_every_cache_unchanged(
+    compile_env, mode
+):
+    # given
+    parents = authors(10, 11)
+    # when
+    outcome = await cancelled_run(compile_env, parents[0], "profile", mode)
+    # then
+    assert outcome.cancelled is True
+    assert cached_pks(parents, "profile") == ("<missing>", "<missing>")
 
 
 @pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
@@ -354,9 +439,10 @@ async def test_a_value_another_task_assigns_during_the_await_is_kept_and_returne
     peers = books(10, 11)
     # when
     outcome, assigned = await run_while_another_task_assigns(compile_env, peers, mode)
-    # then
+    # then: the other book still got its author under AFETCH_PEERS
     assert outcome.value is assigned
     assert cached(peers[0], "author") is assigned
+    assert cached_pks(peers[1:], "author") == ({AFETCH_PEERS: 11, AFETCH_ONE: "<missing>"}[mode],)
 
 
 @pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
@@ -368,9 +454,51 @@ async def test_an_instance_re_keyed_during_the_await_is_loaded_again_in_the_same
     rows = [rows_for(peers, mode), [AUTHOR_ROWS[12]]]
     # when
     outcome = await run_while_another_task_rekeys(compile_env, peers[0], [12], rows, mode)
-    # then: the second load asks for the current key, on the call's path
+    # then: the second load asks for the current key, on the call's path (the prefetch of the
+    # missing peer, or `get()`)
     assert outcome.value_pk == 12
     assert outcome.params[1] == (12,)
+    assert {AFETCH_PEERS: " IN (", AFETCH_ONE: "LIMIT 21"}[mode] in sql_of(outcome, 1)
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_none_another_task_assigns_to_a_non_null_relation_during_the_await_raises(
+    compile_env, mode
+):
+    # given
+    peers = books(10, 11)
+    # when: `book.author = None` sets the key to None and caches None
+    outcome = await run_while_another_task_sets_none(compile_env, peers, mode)
+    # then: what `book.author` raises now, on Django 6.1.3 as on 6.1.4
+    assert (outcome.error_type, outcome.message) == (
+        "RelatedObjectDoesNotExist",
+        "Book has no author.",
+    )
+    assert len(outcome.statements) == 1
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_profile_another_task_assigns_during_the_await_is_kept_and_returned(
+    compile_env, mode
+):
+    # given
+    parents = authors(10, 11)
+    # when
+    outcome, assigned = await run_while_another_task_assigns_a_profile(compile_env, parents, mode)
+    # then
+    assert outcome.value is assigned
+    assert cached(parents[0], "profile") is assigned
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_parent_whose_pk_changed_during_the_await_is_loaded_again(compile_env, mode):
+    # given
+    parents = authors(10, 11)
+    # when
+    outcome = await run_while_another_task_changes_the_pk(compile_env, parents, mode)
+    # then: the profile of the current pk
+    assert outcome.value_pk == 2
+    assert len(outcome.statements) == 2
 
 
 async def test_an_instance_re_keyed_twice_is_loaded_three_times(compile_env):
@@ -448,3 +576,47 @@ async def test_attach_adds_the_bound_call_to_a_model_that_cannot_declare_it(comp
     writer = await getattr(note, name)("writer", mode=AFETCH_ONE)
     # then
     assert writer.pk == 7
+
+
+# -- refused descriptors and base managers; a non-MTI parent link ----------------------------
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_descriptor_subclass_overriding_a_ported_method_is_refused(compile_env, mode):
+    # when
+    outcome = await run(compile_env, drafts(2)[0], "writer", mode=mode)
+    # then
+    assert outcome.error_type == "NotImplementedError"
+    assert "overrides get_object" in outcome.message
+    assert outcome.statements == []
+
+
+async def test_a_descriptor_subclass_overriding_only_get_is_loaded_with_the_ported_logic(
+    compile_env,
+):
+    # given
+    peers = drafts(2)
+    # when
+    outcome = await run(compile_env, peers[0], "reviewer", [WRITER_ROW])
+    # then
+    assert outcome.value_pk == 7
+
+
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+async def test_a_base_manager_selecting_for_update_is_refused_on_both_paths(compile_env, mode):
+    # when
+    outcome = await run(compile_env, drafts(2)[0], "locked", mode=mode)
+    # then: whatever the number of live peers
+    assert outcome.error_type == "NotImplementedError"
+    assert "select_for_update" in outcome.message
+    assert outcome.statements == []
+
+
+async def test_a_foreign_key_marked_parent_link_is_queried_not_built(compile_env):
+    # given: no multi-table inheritance behind it
+    peers = drafts(2)
+    # when
+    outcome = await run(compile_env, peers[0], "linked", [WRITER_ROW], mode=AFETCH_ONE)
+    # then
+    assert outcome.value_pk == 7
+    assert len(outcome.statements) == 1

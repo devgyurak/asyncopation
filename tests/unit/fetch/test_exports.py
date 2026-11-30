@@ -1,6 +1,7 @@
 """The fetch API is exported lazily from the package root (ADR-0010 Decision 2)."""
 
 import pytest
+from django.db.models.fetch_modes import FetchMode  # ty: ignore[import-not-found] - missing from django-types
 
 import asyncopation
 from asyncopation.fetch import api
@@ -15,9 +16,10 @@ def test_the_root_exports_the_fetch_api(name):
     assert name in asyncopation.__all__
 
 
-def test_the_afetch_modes_are_not_django_fetch_modes():
+@pytest.mark.parametrize("name", ["AFETCH_ONE", "AFETCH_PEERS"])
+def test_the_afetch_modes_are_not_django_fetch_modes(name):
     # when
-    names = (repr(asyncopation.AFETCH_ONE), repr(asyncopation.AFETCH_PEERS))
+    mode = getattr(asyncopation, name)
     # then
-    assert names == ("AFETCH_ONE", "AFETCH_PEERS")
-    assert not hasattr(asyncopation.AFETCH_PEERS, "track_peers")
+    assert repr(mode) == name
+    assert not isinstance(mode, FetchMode)

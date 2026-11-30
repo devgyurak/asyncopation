@@ -5,6 +5,7 @@ it changes during the await, `AsyncFetch` and where the synchronous stretches ru
 from __future__ import annotations
 
 import asyncio
+import gc
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -13,6 +14,7 @@ from typing import Any
 
 from django.apps.registry import Apps
 from django.db import models
+from django.db.models.fields.related_descriptors import ForwardManyToOneDescriptor
 
 from asyncopation import AFETCH_PEERS, AsyncFetch, afetch
 from asyncopation._django import fetch
@@ -31,10 +33,10 @@ PROFILE_ROW = (1, 10, "bio of ann", "")
 PLACE_ROW = (6, "place-6", 10)
 
 
-def saved[M: models.Model](instance: M, mode: Any = FETCH_RAISE_PEERS) -> M:
-    """``instance`` as if loaded from the default alias in ``mode`` (no relation cached)."""
+def saved[M: models.Model](instance: M, mode: Any = FETCH_RAISE_PEERS, alias: str = ALIAS) -> M:
+    """``instance`` as if loaded from ``alias`` in ``mode`` (no relation cached)."""
     instance._state.adding = False
-    instance._state.db = ALIAS
+    instance._state.db = alias
     instance._state.fetch_mode = mode  # ty: ignore[missing-attribute] - missing from django-types
     return instance
 
@@ -47,14 +49,27 @@ def peered[M: models.Model](instances: list[M]) -> list[M]:
     return instances
 
 
-def books(*author_ids: int | None, mode: Any = FETCH_RAISE_PEERS) -> list[Book]:
-    """Peered books 1, 2, ... by ``author_ids``, loaded in ``mode``."""
+def books(*author_ids: int | None, mode: Any = FETCH_RAISE_PEERS, alias: str = ALIAS) -> list[Book]:
+    """Peered books 1, 2, ... by ``author_ids``, loaded from ``alias`` in ``mode``."""
     return peered(
         [
-            saved(Book(pk=pk, title=f"book-{pk}", author_id=author_id), mode)
+            saved(Book(pk=pk, title=f"book-{pk}", author_id=author_id), mode, alias)
             for pk, author_id in enumerate(author_ids, start=1)
         ]
     )
+
+
+def without(instances: list[Any], *indexes: int) -> list[Any]:
+    """``instances`` without the ones at ``indexes``, which are then collected: their weakrefs in the
+    peers list are dead."""
+    kept = [instance for index, instance in enumerate(instances) if index not in indexes]
+    instances.clear()
+    gc.collect()
+    return kept
+
+
+def sql_of(run_: Run, index: int = 0) -> str:
+    return run_.statements[index].sql
 
 
 def outside_its_own_peers(peers: list[Any]) -> Any:
@@ -142,6 +157,15 @@ async def run(
     except Exception as exc:
         return Run(error=exc, statements=list(env.default.statements))
     return Run(value=value, statements=list(env.default.statements))
+
+
+async def run_on(
+    driver: Any, env: CompileEnv, instance: Any, name: str, *rows: Any, mode: Any = AFETCH_PEERS
+) -> Run:
+    """``run`` with the rows queued on ``driver`` (another alias's recording driver)."""
+    for result in rows:
+        driver.queue(list(result))
+    return await run(env, instance, name, mode=mode)
 
 
 async def cancelled_run(env: CompileEnv, instance: Any, name: str, mode: Any) -> Run:
@@ -369,14 +393,18 @@ def prepared(instances: list[Any]) -> tuple[bool, ...]:
 # -- one-to-ones and multi-table inheritance ---------------------------------------------------
 
 
-def restaurants(*pks: int, deferred_name: bool = False) -> list[Restaurant]:
+def restaurants(
+    *pks: int, deferred_name: bool = False, owners: tuple[int, ...] = ()
+) -> list[Restaurant]:
+    """Peered restaurants ``pks`` owned by author 10, or by ``owners`` in order."""
+    owner_ids = owners or (10,) * len(pks)
     instances = [
         saved(
             Restaurant(
-                pk=pk, id=pk, place_ptr_id=pk, name=f"place-{pk}", owner_id=10, serves_pizza=True
+                pk=pk, id=pk, place_ptr_id=pk, name=f"place-{pk}", owner_id=owner, serves_pizza=True
             )
         )
-        for pk in pks
+        for pk, owner in zip(pks, owner_ids, strict=True)
     ]
     if deferred_name:
         deferring(instances, "name", *range(len(instances)))
@@ -399,3 +427,116 @@ def profiles(*author_ids: int) -> list[AuthorProfile]:
 def parent_built_from(restaurant: Restaurant) -> Place:
     """The MTI parent `afetch(restaurant, "place_ptr", mode=AFETCH_ONE)` builds (no peers)."""
     return cached(restaurant, "place_ptr")
+
+
+# -- reverse one-to-ones and other tasks -------------------------------------------------------
+
+
+async def run_while_another_task_assigns_a_profile(
+    env: CompileEnv, parents: list[Author], mode: Any
+) -> tuple[Run, AuthorProfile]:
+    """``afetch(parents[0], "profile")``; during its statement another task assigns that author's
+    profile."""
+    instance = parents[0]
+    assigned = AuthorProfile(pk=5, author_id=instance.pk, bio="assigned", website="")
+
+    async def assign() -> None:
+        instance.profile = assigned  # ty: ignore[missing-attribute] - a reverse one-to-one
+
+    env.default.during = assign
+    return await run(env, instance, "profile", [PROFILE_ROW], mode=mode), assigned
+
+
+async def run_while_another_task_changes_the_pk(
+    env: CompileEnv, parents: list[Author], mode: Any
+) -> Run:
+    """``afetch(parents[0], "profile")``; during the first statement another task changes that
+    author's pk to 12 (the reverse one-to-one's key)."""
+    instance = parents[0]
+    keys = [12]
+
+    async def rekey() -> None:
+        if keys:
+            instance.pk = keys.pop(0)
+
+    env.default.during = rekey
+    return await run(
+        env, instance, "profile", [PROFILE_ROW], [(2, 12, "bio of cyd", "")], mode=mode
+    )
+
+
+async def run_while_another_task_sets_none(env: CompileEnv, peers: list[Book], mode: Any) -> Run:
+    """``afetch(peers[0], "author")``; during its statement another task runs
+    ``book.author = None`` on that book (a non-null FK: the key becomes None and None is cached)."""
+    instance = peers[0]
+
+    async def clear() -> None:
+        instance.author = None  # ty: ignore[invalid-assignment] - what Django's __set__ accepts
+
+    env.default.during = clear
+    return await run(env, instance, "author", rows_for(peers, mode), mode=mode)
+
+
+# -- descriptor subclasses, select-for-update base managers, a non-MTI parent link -------------
+
+
+class OverridingDescriptor(ForwardManyToOneDescriptor):
+    """Overrides a method the port replaces: `afetch()` must refuse it."""
+
+    def get_object(self, instance: Any) -> Any:
+        return super().get_object(instance)
+
+
+class GetOnlyDescriptor(ForwardManyToOneDescriptor):
+    """Overrides `__get__` only: accepted, not honoured (ADR-0010 Decision 2)."""
+
+    def __get__(self, instance: Any, cls: Any = None) -> Any:
+        return super().__get__(instance, cls)
+
+
+class OverridingForeignKey(models.ForeignKey):
+    forward_related_accessor_class = OverridingDescriptor
+
+
+class GetOnlyForeignKey(models.ForeignKey):
+    forward_related_accessor_class = GetOnlyDescriptor
+
+
+class LockingManager(models.Manager):
+    """A base manager whose QuerySets select for update."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().select_for_update()
+
+
+class LockedWriter(models.Model):
+    name = models.CharField(max_length=50)
+
+    objects = LockingManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Draft(models.Model):
+    writer = OverridingForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
+    reviewer = GetOnlyForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
+    locked = models.ForeignKey(LockedWriter, on_delete=models.CASCADE, related_name="+")
+    linked = models.ForeignKey(Writer, on_delete=models.CASCADE, related_name="+", parent_link=True)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"draft {self.pk}"
+
+
+def drafts(count: int) -> list[Draft]:
+    """Peered drafts whose every relation points at row 7."""
+    return peered(
+        [
+            saved(Draft(pk=pk, writer_id=7, reviewer_id=7, locked_id=7, linked_id=7))
+            for pk in range(1, count + 1)
+        ]
+    )

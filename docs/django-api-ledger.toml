@@ -508,11 +508,11 @@ verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.fields.mixins.FieldCacheMixin"
-names = ["is_cached"]
-used_by = ["src/asyncopation/engine/materialize.py"]
-reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it"
+names = ["is_cached", "get_cached_value", "set_cached_value", "cache_name"]
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py"]
+reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do"
 verified_against = "6.1.3"
-signatures = { is_cached = "(self, instance)" }
+signatures = { is_cached = "(self, instance)", set_cached_value = "(self, instance, value)" }
 
 [[attribute]]
 owner = "django.db.models.fetch_modes.FetchMode"
@@ -700,10 +700,10 @@ verified_against = "6.1.3"
 
 [[internal]]
 module = "django.db.models.fields.related_descriptors"
-names = ["ForwardManyToOneDescriptor", "ReverseManyToOneDescriptor", "ReverseOneToOneDescriptor"]
+names = ["ForwardManyToOneDescriptor", "ForwardOneToOneDescriptor", "ReverseManyToOneDescriptor", "ReverseOneToOneDescriptor"]
 signatures = { "ForwardManyToOneDescriptor.get_queryset" = "(self, *, instance)", "ForwardManyToOneDescriptor.is_cached" = "(self, instance)", "ReverseOneToOneDescriptor.get_queryset" = "(self, *, instance)", "ReverseOneToOneDescriptor.is_cached" = "(self, instance)" }
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch_modes.py"]
-reason = """The fetchers `afetch()` and the single-level prefetch port (ADR-0010 Decisions 2, 5 and 6). `_django.fetch.resolve` dispatches on them with `isinstance`: the forward one (`ForwardOneToOneDescriptor` subclasses it, the MTI parent link included) and the reverse one-to-one are loaded; `ReverseManyToOneDescriptor` (reverse foreign keys, and through their subclasses `ManyToManyDescriptor` and contenttypes' `ReverseGenericManyToOneDescriptor`, which are not imported: tests/unit/django_drift/test_fetch_dispatch_drift.py pins the subclassing) raises TypeError pointing to `aq()`. `get_queryset(instance=)`, `is_cached` and `RelatedObjectDoesNotExist` are called as they are (no I/O; AST pinned in tests/support/ported_drift.py `REUSED`); `__get__`, `fetch_one`, `fetch_many`, `get_object` and `get_prefetch_querysets` are ported (the `ported` entry below). `attribute_name` names the reverse one-to-one accessor (`related.accessor_name`, not the related query name Django's message uses) in the `afetch()` note of a blocked load (ADR-0010 Decision 1)"""
+reason = """The fetchers `afetch()` and the single-level prefetch port (ADR-0010 Decisions 2, 5 and 6). `_django.fetch.resolve` dispatches on them with `isinstance`: the forward one (`ForwardOneToOneDescriptor` subclasses it, the MTI parent link included; it is imported for the parent-link branch of the ported `get_object` and as the base a subclass's overrides are compared with) and the reverse one-to-one are loaded, unless a subclass overrides a method the port replaces (`_django.fetch.refuse_overrides`); `ReverseManyToOneDescriptor` (reverse foreign keys, and through their subclasses `ManyToManyDescriptor` and contenttypes' `ReverseGenericManyToOneDescriptor`, which are not imported: tests/unit/django_drift/test_fetch_dispatch_drift.py pins the subclassing) raises TypeError pointing to `aq()`. `get_queryset(instance=)`, `is_cached` and `RelatedObjectDoesNotExist` are called as they are (no I/O; AST pinned in tests/support/ported_drift.py `REUSED`); `__get__`, `fetch_one`, `fetch_many`, `get_object` and `get_prefetch_querysets` are ported (the `ported` entry below). `attribute_name` names the reverse one-to-one accessor (`related.accessor_name`, not the related query name Django's message uses) in the `afetch()` note of a blocked load (ADR-0010 Decision 1)"""
 verified_against = "6.1.3"
 
 [[internal]]
@@ -784,9 +784,9 @@ verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.fields.reverse_related.ForeignObjectRel"
-names = ["multiple", "parent_link", "get_accessor_name", "accessor_name", "related_model", "cache_name"]
+names = ["multiple", "parent_link", "get_accessor_name", "accessor_name", "related_model", "cache_name", "field"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/reverse.py", "src/asyncopation/_django/fetch_modes.py"]
-reason = "Read by the ported fetchers and `get_prefetch_querysets`: `multiple` tells a foreign key (`ManyToOneRel`, True) from a one-to-one, whose reverse cache is set on each loaded object; `parent_link` selects `ForwardOneToOneDescriptor.get_object`'s branch that builds the MTI parent from the child's columns; `get_accessor_name()` is the lookup of the reverse one-to-one `fetch_many`, `accessor_name` the name in its `RelatedObjectDoesNotExist` message and in the `afetch()` note; `related_model.DoesNotExist` is what its `fetch_one` turns into None; `cache_name` is where `prefetch_one_level` caches it"
+reason = "Read by the ported fetchers and `get_prefetch_querysets`: `multiple` tells a foreign key (`ManyToOneRel`, True) from a one-to-one, whose reverse cache is set on each loaded object; `parent_link` selects `ForwardOneToOneDescriptor.get_object`'s branch that builds the MTI parent from the child's columns; `get_accessor_name()` is the lookup of the reverse one-to-one `fetch_many`, `accessor_name` the name in its `RelatedObjectDoesNotExist` message and in the `afetch()` note; `related_model.DoesNotExist` is what its `fetch_one` turns into None; `cache_name` is where `prefetch_one_level` caches it; `field` is the forward field of a reverse one-to-one, whose values, filters and cache its ported `__get__`, `fetch_one` and `get_prefetch_querysets` read"
 signatures = { get_accessor_name = "(self, model=None)" }
 verified_against = "6.1.3"
 
@@ -821,14 +821,6 @@ reason = "The `OneToOneRel` a reverse one-to-one descriptor manages, read by its
 verified_against = "6.1.3"
 
 [[attribute]]
-owner = "django.db.models.fields.mixins.FieldCacheMixin"
-names = ["get_cached_value", "set_cached_value"]
-used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py"]
-reason = "The relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), exactly as Django's do"
-verified_against = "6.1.3"
-signatures = { set_cached_value = "(self, instance, value)" }
-
-[[attribute]]
 owner = "django.db.models.fields.related.RelatedField"
 names = ["get_forward_related_filter", "get_reverse_related_filter"]
 used_by = ["src/asyncopation/fetch/forward.py", "src/asyncopation/fetch/reverse.py"]
@@ -853,9 +845,9 @@ verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.options.Options"
-names = ["get_ancestor_link"]
+names = ["get_ancestor_link", "concrete_fields"]
 used_by = ["src/asyncopation/_django/fetch.py"]
-reason = "The parent link the ported `_traverse_ancestors` walks (a value cached on an MTI ancestor is returned without a query); AST pinned in `REUSED`"
+reason = "The parent link the ported `_traverse_ancestors` walks (a value cached on an MTI ancestor is returned without a query; AST pinned in `REUSED`), and the parent's concrete fields the ported `ForwardOneToOneDescriptor.get_object` copies from the child's columns"
 verified_against = "6.1.3"
 signatures = { get_ancestor_link = "(self, ancestor)" }
 

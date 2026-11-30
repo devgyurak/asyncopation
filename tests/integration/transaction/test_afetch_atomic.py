@@ -22,7 +22,7 @@ async def test_afetch_inside_a_block_runs_on_the_pinned_connection(own_write_env
     assert outcome.profiles_after == 0
 
 
-async def test_afetch_from_a_gather_child_of_a_block_raises_concurrent_query_error(table):
+async def test_afetch_from_a_gather_child_of_a_block_raises_concurrent_query_error(async_env):
     # when
     error = await afetch_in_a_gather_child_of_the_block()
     # then

@@ -69,9 +69,16 @@ CASES: dict[str, FetchCase] = {
 }
 # Built from the child's loaded columns: no query, so no driver needed on MySQL / MariaDB either.
 _NO_IO = frozenset({"restaurant-place-ptr-one"})
-CASE_NAMES = [
-    pytest.param(name, id=name, marks=() if name in _NO_IO else XFAIL_UNTIL_ASYNCMY)
+# (case, runner): the sync runner needs no asyncmy driver; the async one does for cases that query.
+CASE_RUNNERS = [
+    pytest.param(
+        name,
+        runner,
+        id=f"{name}-{runner}",
+        marks=XFAIL_UNTIL_ASYNCMY if runner == "async" and name not in _NO_IO else (),
+    )
     for name in CASES
+    for runner in ("sync", "async")
 ]
 _CORES = {fetch.Kind.FORWARD: forward, fetch.Kind.REVERSE: reverse}
 
@@ -107,11 +114,13 @@ def _core(case: FetchCase, instances: list[Any]) -> Core[None]:
 
 
 def _outcome(run: Callable[[], Any], instances: list[Any], *, django: bool) -> Any:
+    """The state of the parents after the load, with the error it raised (None if none): caches
+    left by a failed load compare too."""
     try:
         run()
     except Exception as exc:
-        return error_of(exc)
-    return state_of(instances, django=django)
+        return error_of(exc), state_of(instances, django=django)
+    return None, state_of(instances, django=django)
 
 
 def _django_side(name: str) -> tuple[Any, Statements]:
@@ -139,8 +148,15 @@ async def _async_side(name: str) -> tuple[Any, Statements]:
         try:
             await run_scopeless_core(_core(case, instances))
         except Exception as exc:
-            return error_of(exc), log
-    return state_of(instances, django=False), log
+            return (error_of(exc), state_of(instances, django=False)), log
+    return (None, state_of(instances, django=False)), log
+
+
+def runner_side(trio: FetchTrio, runner: str) -> tuple[Any, Statements]:
+    """The outcome and statements of ``runner`` (``"sync"`` or ``"async"``)."""
+    if runner == "sync":
+        return trio.sync_runner, trio.sync_statements
+    return trio.async_runner, trio.async_statements
 
 
 async def fetch_trio(name: str) -> FetchTrio:

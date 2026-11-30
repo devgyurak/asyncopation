@@ -63,11 +63,13 @@ async def afetch(instance: Any, name: str, /, *, mode: AFetchMode = AFETCH_PEERS
             return rel_obj
         key = fetcher.key(instance)
         await _load(fetcher, instance, mode)
-        if fetcher.is_cached(instance) or fetcher.key(instance) == key:
+        if fetcher.key(instance) == key:
             return _AFTER_FETCH[fetcher.kind](fetcher, instance)
-        # Another task changed the key while the load was awaited, so the load left the relation
-        # uncached (ADR-0010 Decision 8): `__get__` runs again with the same mode, as a later
-        # `obj.<name>` would. It repeats only after such a change, never without an await.
+        # Another task changed the key while the load was awaited (ADR-0010 Decision 8): the load
+        # left the relation uncached, or that task cached one for the new key. `__get__` runs again
+        # with the same mode, as a later `obj.<name>` would (its pre-checks answer a cached
+        # relation, null check included). It repeats only after such a change, never without an
+        # await.
 
 
 async def _load(fetcher: fetch.Fetcher, instance: Any, mode: AFetchMode) -> None:

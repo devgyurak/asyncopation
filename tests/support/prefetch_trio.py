@@ -20,7 +20,7 @@ from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import run_scopeless_core
 from harness.catalog.models import Author, Book, Category, Restaurant
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
+from harness.seed import N_AUTHORS, N_BOOKS, N_CATEGORIES, N_RESTAURANTS
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_row
 from tests.support.sync_runner import run_core_sync
@@ -63,12 +63,48 @@ CASES: dict[str, tuple[Build, str]] = {
     "unknown-name": (lambda: list(Book.objects.order_by("pk")[:2]), "nothing"),
     "not-a-relation": (lambda: list(Book.objects.order_by("pk")[:2]), "title"),
 }
-# Cases that never reach a driver pass on every backend; the others need the asyncmy driver (#70).
-_NO_IO = frozenset({"no-instance", "unknown-name", "not-a-relation"})
-CASE_NAMES = [
-    pytest.param(name, id=name, marks=() if name in _NO_IO else XFAIL_UNTIL_ASYNCMY)
-    for name in CASES
-]
+CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
+# Cases Django rejects before any I/O; every other case returns a state.
+FAILING_CASES = frozenset({"unknown-name", "not-a-relation"})
+# Statements Django runs for each case: none for an empty list or a rejected lookup, one query for
+# the relation otherwise (so a run where every side queried nothing cannot pass as equal).
+EXPECTED_STATEMENTS = {name: 0 if name in FAILING_CASES | {"no-instance"} else 1 for name in CASES}
+
+
+# Instances whose relation cache holds the prefetched lookup (an object or None) after Django's
+# `prefetch_related_objects`, per case that succeeds: a state that does not describe the
+# instances (a constant, an empty tuple) cannot match these counts.
+EXPECTED_CACHED = {
+    "book-author": N_BOOKS,
+    "book-author-fetch-peers": N_BOOKS,
+    "book-author-fetch-raise-peers": N_BOOKS,
+    "author-nullable-publisher": N_AUTHORS,  # a NULL publisher is cached as None
+    "category-self-fk": N_CATEGORIES,  # roots cache a None parent
+    "restaurant-inherited-fk": N_RESTAURANTS,
+    "partly-cached": N_BOOKS,
+    "dangling-author": 4,  # the slice of four; the dangling one caches None
+    "no-instance": 0,
+}
+# every case Django does not reject: one without an `EXPECTED_CACHED` entry fails with a KeyError
+SUCCEEDING_CASES = [pytest.param(name, id=name) for name in CASES if name not in FAILING_CASES]
+
+
+def cached_relation_count(name: str, outcome: Any) -> int | None:
+    """How many instances in the state `outcome` cache the case's lookup (None for an error)."""
+    if outcome_kind(outcome) == "error":
+        return None
+    lookup = CASES[name][1]
+    rows = outcome[0]
+    return sum(1 for _snapshot, _prefetched, cached in rows if lookup in dict(cached))
+
+
+def outcome_kind(outcome: Any) -> str:
+    """`"error"` for a failed prefetch, `"state"` for the loaded instances' state."""
+    return "error" if isinstance(outcome, tuple) and outcome[:1] == ("error",) else "state"
+
+
+def expected_kind(name: str) -> str:
+    return "error" if name in FAILING_CASES else "state"
 
 
 def _loaded(obj: Any) -> tuple[str, int | None]:

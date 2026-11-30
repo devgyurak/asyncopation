@@ -10,10 +10,19 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, Publisher, Tag
-from tests.support.backends import POSTGRESQL_ONLY, XFAIL_UNTIL_ASYNCMY
+from tests.support.backends import (
+    NO_SERVER_SIDE_CANCEL_ONLY,
+    POSTGRESQL_ONLY,
+    SERVER_SIDE_CANCEL_ONLY,
+)
 from tests.support.manager_models import attach_pass_through, pass_through_calls, restore_aobjects
 from tests.support.read_api import (
+    SLEEP_SECONDS,
+    BeginAfterACancelInAPin,
+    OneOfThreeFailed,
+    ReadAfterACancelInAPin,
     aobjects_statements_of_two_alists,
+    begin_after_a_cancelled_read_in_a_pin,
     cancel_acount_in_flight,
     cancel_locking_aget_in_a_pin,
     cancel_read_in_flight,
@@ -25,8 +34,10 @@ from tests.support.read_api import (
     gathered_aget_and_iteration,
     gathered_on_one_bound_object,
     gathered_reads,
+    gathered_reads_with_one_failing,
     iterate_twice,
     iteration_sync_connection_attempts,
+    read_after_a_cancelled_read_in_a_pin,
     read_with_filled_cache,
     statements_of,
     sync_aget_and_list,
@@ -59,8 +70,6 @@ from tests.support.strategies import (
     get_queryset_specs,
     read_queryset_specs,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 def _union():
@@ -642,26 +651,25 @@ async def test_a_second_async_for_yields_the_same_rows(async_env):
 
 
 # -- concurrency ----------------------------------------------------------------------------------
+# The slow reads filter by one pk: MySQL/MariaDB evaluate `SLEEP()` per scanned row, so a one-row
+# lookup sleeps once on every backend.
 
 
-@POSTGRESQL_ONLY
-async def test_gathered_reads_run_concurrently(async_env):
+async def test_gathered_reads_run_concurrently(async_env, book_pk):
     # when
-    gathered = await gathered_reads(Book.objects.all)
+    gathered = await gathered_reads(partial(Book.objects.filter, pk=book_pk))
     # then
-    assert gathered.peak_in_flight >= 3
+    assert gathered.peak_on_the_server == 3
 
 
-@POSTGRESQL_ONLY
-async def test_gathered_reads_return_the_sync_values(async_env):
+async def test_gathered_reads_return_the_sync_values(async_env, book_pk):
     # when
-    gathered = await gathered_reads(Book.objects.all)
-    expected = await sync_trio(Book.objects.all)
+    gathered = await gathered_reads(partial(Book.objects.filter, pk=book_pk))
+    expected = await sync_trio(partial(Book.objects.filter, pk=book_pk))
     # then
     assert gathered.results == expected
 
 
-@POSTGRESQL_ONLY
 async def test_gathered_aget_and_async_for_return_the_sync_values(async_env, book_pk):
     # when
     gathered = await gathered_aget_and_iteration(Book.objects.all, book_pk)
@@ -670,50 +678,172 @@ async def test_gathered_aget_and_async_for_return_the_sync_values(async_env, boo
     assert gathered == expected
 
 
-@POSTGRESQL_ONLY
-async def test_gathered_reads_release_every_connection(async_env):
+async def test_gathered_reads_release_every_connection(async_env, book_pk):
     # when
-    gathered = await gathered_reads(Book.objects.all)
+    gathered = await gathered_reads(partial(Book.objects.filter, pk=book_pk))
     # then
     assert gathered.in_use_after == 0
 
 
-@POSTGRESQL_ONLY
-async def test_a_cancelled_acount_propagates_the_cancellation(async_env):
+async def test_cancelled_sibling_reads_release_their_connections(async_env, book_pk):
+    # one of three gathered reads fails at once; the test helper must cancel the other two
     # when
-    cancelled = await cancel_acount_in_flight(Book.objects.all)
+    outcome = await gathered_reads_with_one_failing(partial(Book.objects.filter, pk=book_pk))
+    # then
+    assert outcome == OneOfThreeFailed(
+        failed=True,
+        others_cancelled=2,
+        in_flight_right_after=0,
+        in_use_right_after=0,
+        in_use_after=0,
+    )
+
+
+# The cancelled reads filter one pk, so the statement sleeps once (MySQL/MariaDB `SLEEP()` runs per
+# scanned row); each carries its own token, so only its own statement is looked for on the server.
+async def test_a_cancelled_acount_propagates_the_cancellation(async_env, book_pk):
+    # when
+    cancelled = await cancel_acount_in_flight(partial(Book.objects.filter, pk=book_pk))
     # then
     assert cancelled.cancelled
 
 
-@POSTGRESQL_ONLY
-@pytest.mark.parametrize("op", ["afirst", "aexists", "aget"])
+@pytest.mark.parametrize("op", ["alist", "afirst", "aexists", "aget"])
 async def test_a_cancelled_read_leaves_nothing_in_flight_and_every_connection_released(
-    async_env, op
+    async_env, book_pk, op
 ):
     # when
-    cancelled = await cancel_read_in_flight(Book.objects.all, op)
+    cancelled = await cancel_read_in_flight(partial(Book.objects.filter, pk=book_pk), op)
     # then
     assert (cancelled.cancelled, cancelled.in_flight_after, cancelled.in_use_after) == (True, 0, 0)
+    assert (cancelled.in_flight_right_after, cancelled.in_use_right_after) == (0, 0)
 
 
-@POSTGRESQL_ONLY
 async def test_a_cancelled_locking_aget_inside_a_pin_releases_its_connection(async_env, book_pk):
     # when
     cancelled = await cancel_locking_aget_in_a_pin(partial(Book.objects.filter, pk=book_pk))
     # then
     assert (cancelled.cancelled, cancelled.in_flight_after, cancelled.in_use_after) == (True, 0, 0)
+    assert (cancelled.in_flight_right_after, cancelled.in_use_right_after) == (0, 0)
 
 
-@POSTGRESQL_ONLY
-async def test_a_cancelled_acount_leaves_nothing_in_flight_and_every_connection_released(async_env):
+async def test_a_cancelled_acount_leaves_nothing_in_flight_and_every_connection_released(
+    async_env, book_pk
+):
     # when
-    cancelled = await cancel_acount_in_flight(Book.objects.all)
+    cancelled = await cancel_acount_in_flight(partial(Book.objects.filter, pk=book_pk))
     # then
     assert (cancelled.in_flight_after, cancelled.in_use_after) == (0, 0)
+    assert (cancelled.in_flight_right_after, cancelled.in_use_right_after) == (0, 0)
 
 
-@POSTGRESQL_ONLY
+@pytest.mark.parametrize("op", ["alist", "acount", "afirst", "aexists", "aget"])
+async def test_a_cancelled_read_returns_well_before_its_statement_would_end(async_env, book_pk, op):
+    # when
+    cancelled = await cancel_read_in_flight(partial(Book.objects.filter, pk=book_pk), op)
+    # then
+    assert cancelled.cancelled
+    assert cancelled.seconds_to_cancel < SLEEP_SECONDS / 3
+
+
+@SERVER_SIDE_CANCEL_ONLY
+@pytest.mark.parametrize("op", ["alist", "acount", "afirst", "aexists", "aget"])
+async def test_a_cancelled_read_stops_its_statement_on_the_server(async_env, book_pk, op):
+    # when
+    cancelled = await cancel_read_in_flight(partial(Book.objects.filter, pk=book_pk), op)
+    # then
+    assert cancelled.cancelled
+    assert cancelled.gone_before_it_could_end is True
+
+
+@NO_SERVER_SIDE_CANCEL_ONLY
+@pytest.mark.parametrize("op", ["alist", "acount", "afirst", "aexists", "aget"])
+async def test_a_cancelled_read_leaves_its_statement_running_on_the_server(async_env, book_pk, op):
+    # when
+    cancelled = await cancel_read_in_flight(partial(Book.objects.filter, pk=book_pk), op)
+    # then
+    assert cancelled.cancelled
+    assert cancelled.running_right_after == 1
+
+
+@NO_SERVER_SIDE_CANCEL_ONLY
+async def test_a_cancelled_locking_aget_inside_a_pin_leaves_its_statement_running_on_the_server(
+    async_env, book_pk
+):
+    # when
+    cancelled = await cancel_locking_aget_in_a_pin(partial(Book.objects.filter, pk=book_pk))
+    # then
+    assert cancelled.cancelled
+    assert cancelled.seconds_to_cancel < SLEEP_SECONDS / 3
+    assert cancelled.running_right_after == 1
+
+
+@SERVER_SIDE_CANCEL_ONLY
+async def test_a_cancelled_locking_aget_inside_a_pin_stops_its_statement_on_the_server(
+    async_env, book_pk
+):
+    # when
+    cancelled = await cancel_locking_aget_in_a_pin(partial(Book.objects.filter, pk=book_pk))
+    # then
+    assert cancelled.cancelled
+    assert cancelled.seconds_to_cancel < SLEEP_SECONDS / 3
+    assert cancelled.gone_before_it_could_end is True
+
+
+@SERVER_SIDE_CANCEL_ONLY
+async def test_a_pin_keeps_its_connection_after_a_cancelled_read(async_env, book_pk):
+    # when
+    outcome = await read_after_a_cancelled_read_in_a_pin(partial(Book.objects.filter, pk=book_pk))
+    # then
+    assert outcome == ReadAfterACancelInAPin(
+        timed_out=True, first_read_ended=False, next_read="1", same_session=True, in_use_after=0
+    )
+
+
+@NO_SERVER_SIDE_CANCEL_ONLY
+async def test_a_pin_loses_its_connection_after_a_cancelled_read(async_env, book_pk):
+    # when
+    outcome = await read_after_a_cancelled_read_in_a_pin(partial(Book.objects.filter, pk=book_pk))
+    # then: asyncmy closed the pinned connection; the pool still gets its slot back
+    assert outcome == ReadAfterACancelInAPin(
+        timed_out=True,
+        first_read_ended=False,
+        next_read="django.db.utils.InterfaceError",
+        same_session=None,
+        in_use_after=0,
+    )
+
+
+@SERVER_SIDE_CANCEL_ONLY
+async def test_a_begin_after_a_cancelled_read_keeps_the_pin(async_env, book_pk):
+    # when
+    outcome = await begin_after_a_cancelled_read_in_a_pin(partial(Book.objects.filter, pk=book_pk))
+    # then: psycopg kept the pinned connection, so BEGIN and the next read work
+    assert outcome == BeginAfterACancelInAPin(
+        timed_out=True,
+        first_read_ended=False,
+        begin_error=None,
+        broken=False,
+        next_read="1",
+        in_use_after=0,
+    )
+
+
+@NO_SERVER_SIDE_CANCEL_ONLY
+async def test_a_begin_after_a_cancelled_read_breaks_the_pin(async_env, book_pk):
+    # when
+    outcome = await begin_after_a_cancelled_read_in_a_pin(partial(Book.objects.filter, pk=book_pk))
+    # then: the closed pinned connection fails BEGIN; the pin then refuses every statement
+    assert outcome == BeginAfterACancelInAPin(
+        timed_out=True,
+        first_read_ended=False,
+        begin_error="django.db.utils.InterfaceError",
+        broken=True,
+        next_read="django.db.transaction.TransactionManagementError",
+        in_use_after=0,
+    )
+
+
 @pytest.mark.parametrize("operation", ["afirst", "acount"])
 @pytest.mark.parametrize(
     "spec",

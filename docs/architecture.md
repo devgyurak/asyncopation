@@ -2,12 +2,14 @@
 
 Status: Phase 1 in progress. The driver layer and the registry/lifecycle (`setup()` / `close()`,
 `LifespanApp`, the server-info probe; #5) are implemented for PostgreSQL (psycopg3) together with
-the recording driver, and so are the executors (borrowed/pinned connection ownership, #5), the first read path
-(`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the manager-level
-`aobjects`: the same evaluators except `async for`, #72) and the
-query observers and interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005) and
-transactions (`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/asyncmy driver is still a
-contract only.
+the recording driver, and so are the executors (borrowed/pinned connection ownership, #5), the first
+read path (`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the
+manager-level `aobjects`: the same evaluators except `async for`, #72) and the query observers and
+interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005) and transactions
+(`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/MariaDB (asyncmy) driver and its server-info
+probe (#7a) are implemented as well, and the read path, the manager-level `aobjects` and the
+transactions run on MySQL and MariaDB like on PostgreSQL (the same differential and integration
+suites).
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
 `aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.
@@ -55,7 +57,7 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
 | 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
-| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6); `_django.prefetch` holds the pure halves of the single-level prefetch (ADR-0010 Decision 6); `_django.fetch_modes` holds `FETCH_RAISE_PEERS`, the `FetchRaise` subclass that tracks peers, `is_raising` and `attribute_name` (the attribute the `afetch()` note names) (ADR-0010 Decision 1) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
+| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.mysql` re-exports the Django MySQL pieces `compile/mysql.py` composes and also holds what the asyncmy driver ported from `mysql/base.py` (integrity codes, isolation levels, the server-data `SELECT` and its row mapping, version parsing, `typecast_time`), imported by `drivers/mysql`; `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6); `_django.prefetch` holds the pure halves of the single-level prefetch (ADR-0010 Decision 6); `_django.fetch_modes` holds `FETCH_RAISE_PEERS`, the `FetchRaise` subclass that tracks peers, `is_raising` and `attribute_name` (the attribute the `afetch()` note names) (ADR-0010 Decision 1) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
 
 ## Evaluation pipeline
 
@@ -183,6 +185,48 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   also enable *its* sync pool for that alias (`CONN_MAX_AGE` must then stay 0, otherwise Django
   raises `ImproperlyConfigured`). With `CONN_HEALTH_CHECKS` true the driver passes
   `psycopg_pool`'s `check_connection` (one extra round trip per borrow, as in Django's pool).
+- **MySQL / MariaDB** (`drivers/mysql`, asyncmy; one ENGINE, `django.db.backends.mysql`, for
+  both): `settings` ports Django's `get_connection_params` (`charset=utf8mb4`,
+  `CLIENT.FOUND_ROWS`, isolation level default `read committed`, `OPTIONS` validated against
+  `asyncmy.connect`) and the decoder shim (`TIME` -> `typecast_time`, zero dates -> `None`; every
+  other value equals mysqlclient's); connections are autocommit, a transaction is `BEGIN` /
+  `COMMIT` with autocommit left on (when the server ends it by itself - a deadlock rollback, a DDL
+  implicit commit - the driver switches the session to `SET autocommit = 0` until `commit()` /
+  `rollback()` / release, like Django's sync backend; after an error reply one `DO 0` refreshes
+  asyncmy's stale status flags), session setup rides on a composed `init_command` (the user's,
+  then `OPTIONS["sql_mode"]` quoted, then `SET SQL_AUTO_IS_NULL = 0` when the server needs it,
+  then the isolation level). Parameters asyncmy cannot escape are converted (`list` -> tuple, a
+  set of strings -> one comma-joined string like mysqlclient, `bytearray` / `memoryview` ->
+  `bytes`, `int` / `float` / `Decimal` subclasses -> their quoted `str()`, like mysqlclient) and,
+  under `NO_BACKSLASH_ESCAPES`, the driver renders `bytes`, nested strings and unknown types
+  itself. Server errors keep mysqlclient's Django classes (`_ERRNO_CLASSES` for the seven errnos
+  where asyncmy differs). A failed `COMMIT` / `ROLLBACK` / autocommit restore and errno 2014
+  discard the connection (PostgreSQL keeps it after a failed `COMMIT`). Outside
+  `NO_BACKSLASH_ESCAPES` a top-level `bytes` parameter stays asyncmy's `_binary'..'` literal
+  (nested in a sequence it is a plain literal as with mysqlclient; `X'..'` under
+  `NO_BACKSLASH_ESCAPES`), so comparing it with a character column is binary (mysqlclient: plain
+  literal); a true `OPTIONS["binary_prefix"]` is rejected. Every string the caller supplies is
+  checked against the connection's charset before any I/O (a lone surrogate, also U+DC80, is a
+  `UnicodeEncodeError`; asyncmy would send it as a byte), non-finite floats (`-inf` too) are a
+  `ProgrammingError`, and only the exact types `tuple`, `list`, `set` and `frozenset` are
+  containers, as in mysqlclient. `execute_many` is owned by the driver: it rewrites `INSERT` /
+  `REPLACE ... VALUES (...) [ON DUPLICATE ...]` into multi-row statements of at most 64 KiB (the
+  rule is adapted from asyncmy, Apache-2.0), runs anything else once per set, and prepares,
+  checks, formats and encodes the whole batch before the first statement, so a client error
+  applies nothing (mysqlclient's per-row loop applies the rows before it). The intended
+  differences from Django's sync path are listed in ADR-0003 Decision 5. asyncmy's pool has no
+  acquire timeout or waiter count, so `driver.py` wraps `acquire()` in `asyncio.timeout`
+  (`OperationalError`), counts acquires in progress as `waiting` and bounds `close()`
+  (`wait_closed()`, then `terminate()`). Streams use an unbuffered `SSCursor` (early exit drains
+  the rest, bounded; a slow consumer can hit the server's `net_write_timeout`). A cancelled
+  statement makes asyncmy close the connection (a reconnect; the driver does not stop the
+  statement on the server, ADR-0003 Decision 7). `atomic_execute_many` is `False`.
+  The pool is configured in `DATABASES[alias]["ASYNCOPATION"]["pool"]` (`min_size`, `max_size`,
+  `timeout`, `max_waiting`, `max_idle`: idle seconds before a connection is replaced), not in
+  `OPTIONS`, because Django's MySQL backend forwards every `OPTIONS` key to `MySQLdb.connect`
+  (ADR-0001 Decision 8). `open()` also runs Django's `mysql_server_data` `SELECT` once on its
+  first direct connection and exposes the frozen `MySQLServerData` through the optional
+  `SupportsServerData` protocol (ADR-0003 Decision 2).
 - **Open fails fast.** `open()` first connects once directly, so bad credentials or a failing
   `assume_role` raise the same Django exception as the sync backend and leave no pool behind;
   only then is the pool opened (the pool object is built earlier, without I/O, only to validate
@@ -192,25 +236,35 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   `Capabilities`; `driver.capabilities` is the single owner of runtime facts and is available
   only while the driver is open (`RuntimeError` before `open()` and after `close()`). The
   ADR-0004 probe (once per alias) reads `driver.capabilities` instead of running a second source of
-  truth, and the registry builds the alias-level server info from it. For MySQL/MariaDB the probe
-  keeps running the full `mysql_server_data` query; the future asyncmy driver's `open()` builds
-  `Capabilities` from its own connection and its `server_version` must equal what that probe
-  derives. The once-per-alias probe takes the first successfully opened driver's
+  truth, and the registry builds the alias-level server info from it. For MySQL/MariaDB the
+  asyncmy driver's `open()` runs Django's `mysql_server_data` `SELECT` once on its first direct
+  connection (ADR-0003 Decision 2), builds `Capabilities` from the same `VERSION()` string and
+  exposes the frozen result through the optional `SupportsServerData` protocol; the probe is still a
+  pure synchronous function (no query) that reads `driver.server_data` and builds `MySQLServerInfo`.
+  The once-per-alias probe takes the first successfully opened driver's
   `driver.capabilities` (`server_version` is loop-independent) and is retried if that open fails.
 - Connections are in autocommit outside `begin()`; a connection returned mid-transaction is rolled
-  back, and a failed `COMMIT` restores autocommit. Cancellation: a statement cancelled in
-  autocommit is cancelled and rolled back (the connection is discarded when its state is
-  unknown). Inside a transaction (autocommit off) or while a stream is open the connection is
-  **discarded**: a held cursor survives a rollback, and a silent rollback would continue in a new
-  implicit transaction. A stream still open when the borrow ends is `CLOSE`d on release (the
-  connection is discarded if `CLOSE` fails). A `CLOSE` that fails when a stream ends inside a
-  transaction (e.g. its cursor vanished with a savepoint rollback) raises (as Django does), mapped to
-  `django.db` per ADR-0003 D4 (Django leaves it unmapped), unless an earlier error is already
-  propagating (the failed cursor is forgotten only when the error is `InvalidCursorName` or the
-  cursor is not held; a held cursor stays tracked and `reset()` closes it after the rollback); in
-  autocommit it is swallowed and release retries it. A disconnected connection is closed so the pool
-  replaces it. A released connection wrapper, and any stream iterator it handed out, raise
-  `InterfaceError` when used afterwards.
+  back, and (PostgreSQL) a failed `COMMIT` restores autocommit; on MySQL / MariaDB a failed
+  `COMMIT`, `ROLLBACK` or autocommit restore discards the connection (the session may still be
+  inside a transaction, and a retry would commit implicitly). Cancellation (PostgreSQL): a statement
+  cancelled in autocommit is cancelled on the server and rolled back (the connection is discarded
+  when its state is unknown). Inside a transaction (autocommit off) or while a stream is open the
+  connection is **discarded**: a held cursor survives a rollback, and a silent rollback would
+  continue in a new implicit transaction. On MySQL / MariaDB a cancelled statement discards the
+  connection (asyncmy closes the socket and sends no `KILL QUERY`) and keeps running on the server;
+  a write outside a transaction may commit (ADR-0003 D7), and inside a `pin()` with no open
+  transaction a later statement on the closed pinned connection raises `InterfaceError` (a later
+  `begin()` there breaks the executor) (ADR-0001 6c). (PostgreSQL) A stream still open when the
+  borrow ends is `CLOSE`d on release (the connection is discarded if `CLOSE` fails); on MySQL /
+  MariaDB release closes it by draining its rows, and discards the connection if that fails or takes
+  longer than 5 s. (PostgreSQL) A `CLOSE` that fails when a stream ends inside a transaction (e.g.
+  its cursor vanished with a savepoint rollback) raises (as Django does), mapped to `django.db` per
+  ADR-0003 D4 (Django leaves it unmapped), unless an earlier error is already propagating (the
+  failed cursor is forgotten only when the error is `InvalidCursorName` or the cursor is not held; a
+  held cursor stays tracked and `reset()` closes it after the rollback); in autocommit it is
+  swallowed and release retries it. A disconnected connection is closed so the pool replaces it. A
+  released connection wrapper, and any stream iterator it handed out, raise `InterfaceError` when
+  used afterwards.
 - `connection_created` is **not** sent for driver connections. With `django.contrib.postgres`
   installed (read at `configure()`), `open()` reads the hstore/citext OIDs once on its first
   connection and every connection registers the handlers from them without I/O (ADR-0003
@@ -308,7 +362,10 @@ when it returns, fails or is cancelled, to the same snapshot - for a stream when
 rows read as `rowcount` (a plain counting iterator, not an async generator), also when a finalizer
 closes it in another task. `EVENT_KINDS` maps each connection call to `query` (statements, streams,
 savepoints) or `transaction` (BEGIN / COMMIT / ROLLBACK); transaction control carries a descriptive
-`sql`. Observers add no `await` and schedule nothing; one that raises an `Exception` is logged on
+`sql`. Events are per executor call on every backend: statements a driver runs internally (the
+MySQL/MariaDB `DO 0` status refresh, `SET autocommit` switch and restore, the chunked or per-row
+statements of one `execute_many`) are not reported, and `execute_many` reports the summed rowcount.
+Observers add no `await` and schedule nothing; one that raises an `Exception` is logged on
 `asyncopation.connection` and the query goes on, while a `BaseException` propagates once every
 observer got the event. The pinned executor passes a per-call `hooks.Outcome` (whether the call
 reached the driver, what the driver raised), so only a failure of the driver itself breaks a
@@ -338,7 +395,8 @@ Configure in `AppConfig.ready()` (`asyncopation.apps.AsyncopationConfig`, an ent
 every layer; no I/O) -> open drivers per `(alias, loop)` in the ASGI lifespan
 (`asyncopation.connection.asgi.LifespanApp(app)`, which consumes the `lifespan` scope; an app with
 its own lifespan calls `setup()` / `close()` itself) -> probe server info once per alias (open -> probe:
-PostgreSQL reads `driver.capabilities`, MySQL/MariaDB run the full `mysql_server_data` query) ->
+PostgreSQL reads `driver.capabilities`, MySQL/MariaDB read `driver.server_data` instead, which the
+driver's `open()` queried once; no probe runs a query) ->
 close on shutdown, with a lock-guarded lazy fallback:
 [ADR-0004](adr/0004-lifecycle-and-registry.md).
 
@@ -355,8 +413,9 @@ drivers and keeps the server info; an open fails closed when `DATABASES` changed
 (the test runner's rename: call `asyncopation.configure()` again); whether
 `django.contrib.postgres` is installed is also fixed at `configure()` (a later `INSTALLED_APPS`
 change needs `asyncopation.configure()` again, ADR-0003 Decision 2); `setup()` opens only aliases with
-a supported engine unless names are given; the entries of closed loops are dropped with an ERROR log. MySQL/MariaDB raise `ImproperlyConfigured` at the first open
-until #7.
+a supported engine unless names are given; the entries of closed loops are dropped with an ERROR
+log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options for them live in
+`DATABASES[alias]["ASYNCOPATION"]["pool"]` (ADR-0001 Decision 8).
 
 ## Harness
 

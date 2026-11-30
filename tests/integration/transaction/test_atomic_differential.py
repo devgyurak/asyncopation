@@ -4,15 +4,12 @@ statements and error - except where ADR-0011 D3 diverges on purpose."""
 
 import pytest
 
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.transaction.live_scenarios import (
     D3_SCENARIOS,
     SAME_ERROR_SCENARIOS,
     SCENARIOS,
     atomic_differential,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 ALL = sorted(SCENARIOS)
 

@@ -33,6 +33,7 @@
   6 changes applied; the fallback and workaround changes after the maintainer's re-review of PR #88:
   APPROVE WITH CHANGES, 3 changes applied; the generator-held fallback (N4) after the second
   re-review: APPROVE WITH CHANGES, 3 changes applied)
+- Amended: 2026-11-30 (#7, PR #70) - Decision 12 (the asyncmy driver arrives and `XFAIL_UNTIL_ASYNCMY` is removed, so the #19 integration tests will need no marker); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, round 9 of PR #70, changes applied)
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -413,6 +414,10 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
     emitted by the executor passthroughs. The semantics are backend-neutral; MySQL and MariaDB
     are validated once the asyncmy driver (#7) is on `develop` (until then the integration
     tests follow the `XFAIL_UNTIL_ASYNCMY` pattern).
+    *Amended 2026-11-30 (#7, PR #70): PR #70 brings the asyncmy driver and removes
+    `XFAIL_UNTIL_ASYNCMY` from `tests/support/backends.py` (the MySQL/MariaDB read differential is
+    enforced in PR #70), so the #19 integration tests, when they land, run on MySQL and MariaDB
+    without a marker.*
 
 ### Divergences from Django's `Atomic` (all deliberate)
 

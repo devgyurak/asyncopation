@@ -4,7 +4,6 @@ Decisions 3 and 5), and the block's own reads see its uncommitted writes."""
 import pytest
 
 from asyncopation import ConcurrentQueryError
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.transaction.live_sql import ScenarioError
 from tests.support.transaction.live_tasks import (
     CHILD_WORK,
@@ -12,8 +11,6 @@ from tests.support.transaction.live_tasks import (
     child_on_commit_after_exit,
     gather_child_inside_block,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 @pytest.mark.parametrize("kind", CHILD_WORK)

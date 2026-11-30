@@ -102,6 +102,11 @@ def cached_related(result: list[Any], name: str) -> list[Any]:
     return [obj._state.fields_cache.get(name) for obj in result]
 
 
+def cached_flags(result: list[Any], name: str) -> list[bool]:
+    """Whether each instance has `name` in its relation cache (loaded, maybe as None)."""
+    return [name in obj._state.fields_cache for obj in result]
+
+
 def none_flags(values: list[Any]) -> list[bool]:
     return [value is None for value in values]
 

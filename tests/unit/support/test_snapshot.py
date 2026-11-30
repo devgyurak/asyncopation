@@ -1,4 +1,6 @@
+import datetime as dt
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.db.models import FETCH_ONE, FETCH_PEERS, FETCH_RAISE  # ty: ignore[missing-module-member] - missing from django-types
@@ -37,14 +39,60 @@ def test_equal_values_with_different_types_produce_different_snapshots():
 
 @pytest.mark.parametrize(
     ("left", "right"),
-    [([{"a": 1, "b": 2}], [{"b": 2, "a": 1}]), ([b"x"], [b"x"]), (None, None)],
-    ids=["dict-key-order", "bytes", "none"],
+    [
+        ([b"x"], [b"x"]),
+        (None, None),
+        ([float("nan")], [float("nan")]),
+        ([dt.datetime(2026, 1, 1, tzinfo=dt.UTC)], [dt.datetime(2026, 1, 1, tzinfo=dt.UTC)]),
+        ([dt.time(12, tzinfo=dt.UTC)], [dt.time(12, tzinfo=dt.UTC)]),
+        ([Decimal("2.00")], [Decimal("2.00")]),
+        ([-0.0], [-0.0]),
+        ([{"a": 1, "b": 2}], [{"a": 1, "b": 2}]),
+    ],
+    ids=[
+        "bytes",
+        "none",
+        "nan",
+        "aware-datetime",
+        "aware-time",
+        "decimal-same-exponent",
+        "negative-zero",
+        "dict-same-order",
+    ],
 )
 def test_equal_results_produce_equal_snapshots(left, right):
     # when
     result = snapshot_result(left) == snapshot_result(right)
     # then
     assert result
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        pytest.param([Decimal("2.00")], [Decimal("2")], id="decimal-exponent"),
+        pytest.param([-0.0], [0.0], id="float-sign"),
+        pytest.param(
+            [dt.datetime(2026, 1, 1, tzinfo=dt.UTC)],
+            [dt.datetime(2026, 1, 1, tzinfo=ZoneInfo("UTC"))],
+            id="datetime-tzinfo",
+        ),
+        pytest.param(
+            [dt.datetime(2026, 1, 1, 9, tzinfo=dt.timezone(dt.timedelta(hours=9)))],
+            [dt.datetime(2026, 1, 1, tzinfo=dt.UTC)],
+            id="same-instant-other-offset",
+        ),
+        pytest.param(
+            [dt.time(12, tzinfo=dt.UTC)], [dt.time(12, tzinfo=ZoneInfo("UTC"))], id="time-tzinfo"
+        ),
+        pytest.param([{"a": 1, "b": 2}], [{"b": 2, "a": 1}], id="dict-key-order"),
+    ],
+)
+def test_values_that_compare_equal_but_read_differently_produce_different_snapshots(left, right):
+    # when
+    result = snapshot_result(left) == snapshot_result(right)
+    # then
+    assert result is False
 
 
 def test_row_order_is_part_of_the_snapshot():

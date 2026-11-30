@@ -13,8 +13,21 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from django.core.exceptions import FieldError
-from django.db.models import Avg, Case, Count, Expression, F, Q, QuerySet, Sum, Value, When
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    Avg,
+    Case,
+    CharField,
+    Count,
+    Expression,
+    F,
+    Q,
+    QuerySet,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce, Length, Lower, TruncDate, TruncMonth
 from django.db.models.query import (
     FlatValuesListIterable,
     NamedValuesListIterable,
@@ -24,7 +37,17 @@ from django.db.models.query import (
 from hypothesis import find
 from hypothesis import strategies as st
 
-from harness.catalog.models import Book
+from harness.catalog.models import (
+    Author,
+    AuthorProfile,
+    Book,
+    BookEdition,
+    Category,
+    Comment,
+    FieldZoo,
+    Place,
+    Restaurant,
+)
 from tests.support.differential import error_name
 
 _FILTERS: dict[str, st.SearchStrategy[Any]] = {
@@ -62,7 +85,9 @@ type Deferred = tuple[Literal["only", "defer"], tuple[str, ...]]
 type Combinator = Literal["union", "intersection", "difference"]
 _COMBINATORS: list[Combinator] = ["union", "intersection", "difference"]
 _COMBINED_PK_LIMIT = 60  # the operand keeps the books up to this pk (the seed has ~100)
-type Projection = tuple[Literal["values", "values_list", "flat", "named"], tuple[str, ...]]
+type ProjectionKind = Literal["values", "values_list", "flat", "named"]
+_PROJECTION_KINDS: list[ProjectionKind] = ["values", "values_list", "flat", "named"]
+type Projection = tuple[ProjectionKind, tuple[str, ...]]
 _PROJECTION_FIELDS = [
     "title",
     "pages",
@@ -100,6 +125,20 @@ ANNOTATIONS: dict[str, Callable[[], Expression | F]] = {
     ),
 }
 
+# Expressions projected by `expression_projection_specs` (fresh per build): arithmetic, casts, date
+# truncation of a nullable column, a function over a join and a JSON key as text. The names are
+# the values() keyword arguments; values_list() passes the expressions positionally (Django then
+# names the row fields after `default_alias` or the class).
+PROJECTION_EXPRESSIONS: dict[str, Callable[[], Expression | F]] = {
+    "double_price": lambda: F("price") * 2,
+    "pages_text": lambda: Cast("pages", output_field=CharField()),
+    "published_day": lambda: TruncDate("published_at"),
+    "published_month": lambda: TruncMonth("published_at"),
+    "lower_title": lambda: Lower("title"),
+    "author_name_length": lambda: Length("author__name"),
+    "edition_text": lambda: KT("metadata__edition"),
+}
+
 
 @dataclass(frozen=True)
 class QuerySetSpec:
@@ -119,15 +158,24 @@ class QuerySetSpec:
     combinator: Combinator | None = None  # the shaped QuerySet combined with a pk range of itself
 
 
-def _lookups(max_size: int) -> st.SearchStrategy[tuple[tuple[str, Any], ...]]:
-    keys = st.lists(st.sampled_from(sorted(_FILTERS)), max_size=max_size, unique=True)
-    return keys.flatmap(lambda ks: st.tuples(*(st.tuples(st.just(k), _FILTERS[k]) for k in ks)))
+def _lookups(
+    max_size: int, filters: dict[str, st.SearchStrategy[Any]] = _FILTERS
+) -> st.SearchStrategy[tuple[tuple[str, Any], ...]]:
+    keys = st.lists(st.sampled_from(sorted(filters)), max_size=max_size, unique=True)
+    return keys.flatmap(lambda ks: st.tuples(*(st.tuples(st.just(k), filters[k]) for k in ks)))
 
 
 @st.composite
 def _window(draw: st.DrawFn) -> tuple[int, int]:
     start = draw(st.integers(0, 30))
     return start, start + draw(st.integers(0, 30))
+
+
+@st.composite
+def _window_below(draw: st.DrawFn, count: int) -> tuple[int, int]:
+    """A window that starts on a row of a table of `count` rows (so it is rarely empty)."""
+    start = draw(st.integers(0, count - 1))
+    return start, start + draw(st.integers(0, count))
 
 
 def _orderings(annotations: tuple[str, ...]) -> st.SearchStrategy[tuple[str, ...]]:
@@ -184,9 +232,7 @@ def _tie_broken(order_by: tuple[str, ...], projection: Projection | None) -> tup
 
 @st.composite
 def _projections(draw: st.DrawFn, annotations: tuple[str, ...]) -> Projection:
-    kind: Literal["values", "values_list", "flat", "named"] = draw(
-        st.sampled_from(["values", "values_list", "flat", "named"])
-    )
+    kind: ProjectionKind = draw(st.sampled_from(_PROJECTION_KINDS))
     size = 1 if kind == "flat" else draw(st.integers(1, 3))
     candidates = [*_PROJECTION_FIELDS, *annotations]
     fields = draw(st.lists(st.sampled_from(candidates), min_size=size, max_size=size, unique=True))
@@ -200,6 +246,161 @@ def projected_specs(draw: st.DrawFn) -> QuerySetSpec:
     projection = draw(_projections(spec.annotations))
     order_by = _tie_broken(spec.order_by, projection)
     return replace(spec, deferred=None, projection=projection, order_by=order_by)
+
+
+@dataclass(frozen=True)
+class ExpressionProjectionSpec:
+    """A `queryset_specs()` shape (without deferral) projected onto fields and expressions."""
+
+    base: QuerySetSpec
+    kind: ProjectionKind
+    fields: tuple[str, ...]
+    expressions: tuple[str, ...]  # names from PROJECTION_EXPRESSIONS
+
+
+@st.composite
+def expression_projection_specs(draw: st.DrawFn) -> ExpressionProjectionSpec:
+    """values() / values_list() / flat / named rows with at least one expression; a `flat` row is
+    exactly one expression (a flat field is `projected_specs`' job)."""
+    base = draw(queryset_specs())
+    kind = draw(st.sampled_from(_PROJECTION_KINDS))
+    names = sorted(PROJECTION_EXPRESSIONS)
+    flat = kind == "flat"
+    expressions = draw(
+        st.lists(st.sampled_from(names), min_size=1, max_size=1 if flat else 2, unique=True)
+    )
+    candidates = [*_PROJECTION_FIELDS, *base.annotations]
+    fields = (
+        () if flat else tuple(draw(st.lists(st.sampled_from(candidates), max_size=2, unique=True)))
+    )
+    order_by = _tie_broken(base.order_by, ("values", fields))
+    return ExpressionProjectionSpec(
+        replace(base, deferred=None, order_by=order_by), kind, fields, tuple(expressions)
+    )
+
+
+def build_expression_projection(spec: ExpressionProjectionSpec) -> QuerySet[Any]:
+    qs = _shaped_queryset(spec.base)
+    return project(qs, (spec.kind, spec.fields), spec.expressions)
+
+
+# FieldZoo projections: every column (one row per edge value of each type, `harness/seed.py`), two
+# JSON key transforms (NULL unless the row holds the nested object) and pk. Orderings use columns
+# that compare the same everywhere; `pk` always breaks ties.
+ZOO_FIELDS = [
+    "pk", "char", "text", "small", "integer", "big", "positive", "floating", "decimal", "boolean",
+    "nullable_boolean", "date", "datetime", "time", "duration", "uuid", "json", "binary", "slug",
+    "ip", "nullable_char",
+]  # fmt: skip
+ZOO_KEY_TRANSFORMS = ["json__nested", "json__nested__list__0"]
+_ZOO_ORDERINGS = ["char", "-big", "decimal", "-datetime", "duration", "uuid", "-floating"]
+_ZOO_FILTERS: dict[str, st.SearchStrategy[Any]] = {
+    "boolean": st.booleans(),
+    "nullable_char__isnull": st.booleans(),
+    "integer__gte": st.sampled_from([-(2**31), 0, 1]),
+}
+
+
+@dataclass(frozen=True)
+class ZooProjectionSpec:
+    filters: tuple[tuple[str, Any], ...]
+    order_by: tuple[str, ...]
+    projection: Projection
+
+
+@st.composite
+def zoo_projection_specs(draw: st.DrawFn) -> ZooProjectionSpec:
+    """values() / values_list() / flat / named rows over FieldZoo (every column type)."""
+    kind = draw(st.sampled_from(_PROJECTION_KINDS))
+    size = 1 if kind == "flat" else draw(st.integers(1, 4))
+    candidates = [*ZOO_FIELDS, *ZOO_KEY_TRANSFORMS]
+    fields = draw(st.lists(st.sampled_from(candidates), min_size=size, max_size=size, unique=True))
+    return ZooProjectionSpec(
+        filters=draw(_lookups(2, _ZOO_FILTERS)),
+        order_by=tuple(draw(st.lists(st.sampled_from(_ZOO_ORDERINGS), max_size=2, unique=True))),
+        projection=(kind, tuple(fields)),
+    )
+
+
+def build_zoo_queryset(spec: ZooProjectionSpec) -> QuerySet[Any]:
+    qs = FieldZoo.objects.filter(**dict(spec.filters)).order_by(*spec.order_by, "pk")
+    return project(qs, spec.projection)
+
+
+# select_related from other root models (#12): forward FKs, nullable FKs, reverse one-to-ones
+# (`Author.profile`, the multi-table child `Place.restaurant`), the self-referential
+# `Category.parent` chain, the parent link and the inherited FK of `Restaurant`, the
+# composite-pk `BookEdition` and the generic `Comment.content_type`. Orderings use the root's own
+# columns; `pk` always breaks ties.
+type RootName = Literal[
+    "Author", "AuthorProfile", "BookEdition", "Category", "Comment", "Place", "Restaurant"
+]
+ROOTS: dict[RootName, tuple[type[Any], tuple[str, ...], tuple[str, ...]]] = {
+    # model, select_related paths, orderings
+    "Author": (Author, ("publisher", "profile"), ("name", "-birth_date")),
+    "AuthorProfile": (
+        AuthorProfile,
+        ("author", "author__publisher"),
+        ("bio", "-author__name"),
+    ),
+    "BookEdition": (
+        BookEdition,
+        ("book", "book__author", "book__author__publisher", "book__author__profile"),
+        ("-released", "isbn"),
+    ),
+    "Category": (Category, ("parent", "parent__parent"), ("name", "-parent__name")),
+    "Comment": (Comment, ("content_type",), ("-object_id", "body")),
+    "Place": (Place, ("owner", "restaurant", "owner__publisher"), ("name", "-owner__name")),
+    "Restaurant": (
+        Restaurant,
+        ("owner", "place_ptr", "owner__profile"),
+        ("-seats", "serves_pizza"),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class RootedSelectSpec:
+    root: RootName
+    select_related: tuple[str, ...]
+    order_by: tuple[str, ...]
+    window: tuple[int, int] | None
+
+
+@st.composite
+def rooted_select_related_specs(draw: st.DrawFn) -> RootedSelectSpec:
+    """select_related over a root model other than Book, with an ordering and maybe a window that
+    starts on one of the root's seeded rows."""
+    root = draw(st.sampled_from(sorted(ROOTS)))
+    _model, paths, orderings = ROOTS[root]
+    return RootedSelectSpec(
+        root=root,
+        select_related=tuple(draw(st.lists(st.sampled_from(paths), max_size=2, unique=True))),
+        order_by=tuple(draw(st.lists(st.sampled_from(orderings), max_size=2, unique=True))),
+        window=draw(st.none() | _window_below(root_row_count(root))),
+    )
+
+
+def window_start(spec: RootedSelectSpec) -> int:
+    """The first row of the spec's window (a spec without one is a programming error here)."""
+    if spec.window is None:
+        raise ValueError("the spec has no window")
+    return spec.window[0]
+
+
+def root_row_count(root: RootName) -> int:
+    """How many rows the seed gives the root model."""
+    from harness.seed import EXPECTED_COUNTS
+
+    return EXPECTED_COUNTS[root]
+
+
+def build_rooted_queryset(spec: RootedSelectSpec) -> QuerySet[Any]:
+    model = ROOTS[spec.root][0]
+    qs = model._default_manager.order_by(*spec.order_by, "pk")
+    if spec.select_related:
+        qs = qs.select_related(*spec.select_related)
+    return qs if spec.window is None else qs[spec.window[0] : spec.window[1]]
 
 
 @st.composite
@@ -380,7 +581,11 @@ def valid_deferred_specs() -> st.SearchStrategy[QuerySetSpec]:
 def expected_iterable_class(spec: QuerySetSpec) -> type:
     """The result iterable `build_queryset(spec)` must select (`values()` rows without a projection
     are model instances: ModelIterable is not asked for here, only projections)."""
-    kind = (spec.projection or ("values",))[0]
+    return projection_iterable_class((spec.projection or ("values",))[0])
+
+
+def projection_iterable_class(kind: ProjectionKind) -> type:
+    """The result iterable Django selects for a projection kind."""
     return {
         "values": ValuesIterable,
         "values_list": ValuesListIterable,
@@ -420,15 +625,25 @@ def _shaped_queryset(spec: QuerySetSpec) -> QuerySet[Any]:
     if spec.distinct:
         qs = qs.distinct()
     qs = qs.order_by(*spec.order_by, "pk")
-    if spec.projection:
-        kind, fields = spec.projection
-        qs = {
-            "values": lambda: qs.values(*fields),
-            "values_list": lambda: qs.values_list(*fields),
-            "flat": lambda: qs.values_list(*fields, flat=True),
-            "named": lambda: qs.values_list(*fields, named=True),
-        }[kind]()
-    return qs
+    return project(qs, spec.projection)
+
+
+def project(
+    qs: QuerySet[Any], projection: Projection | None, expressions: tuple[str, ...] = ()
+) -> QuerySet[Any]:
+    """`qs` ending in the projection; `expressions` (names from `PROJECTION_EXPRESSIONS`) go to
+    values() as keyword arguments and to values_list() as positional ones, after the fields."""
+    if projection is None:
+        return qs
+    kind, fields = projection
+    named = {name: PROJECTION_EXPRESSIONS[name]() for name in expressions}
+    positional = (*fields, *named.values())
+    return {
+        "values": lambda: qs.values(*fields, **named),
+        "values_list": lambda: qs.values_list(*positional),
+        "flat": lambda: qs.values_list(*positional, flat=True),
+        "named": lambda: qs.values_list(*positional, named=True),
+    }[kind]()
 
 
 def build_queryset(spec: QuerySetSpec) -> QuerySet[Any]:

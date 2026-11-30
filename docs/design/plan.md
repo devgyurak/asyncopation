@@ -274,9 +274,9 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 
 ### Phase 0 checklist (test harness)
 
-- [x] Test model set (FK, O2O, M2M, reverse FK, GenericForeignKey, composite pk, many field types) - `harness/catalog`
+- [x] Test model set (FK, O2O, M2M, reverse FK, GenericForeignKey, composite pk, self-referential FK, multi-table inheritance, many field types) - `harness/catalog`
 - [x] Differential test runner: run the same QuerySet sync / async and compare results (instance fields, order, types) - `tests/support/differential.py`
-- [x] Hypothesis QuerySet strategies (filter / exclude / order_by / select_related / slicing / annotate / reverse-FK editions / only() and defer()) - `tests/support/strategies.py`
+- [x] Hypothesis QuerySet strategies (filter / exclude / order_by / select_related / slicing / annotate / reverse-FK editions / only() and defer() / values() and values_list() projections over Book, FieldZoo and expressions) - `tests/support/strategies.py`
 - [ ] Async query capture utility (async `assertNumQueries`, executed SQL log) - built on the driver instrumentation hook from Phase 1 (#9; the hook is #4, PR #74 / #76)
 - [x] CI matrix: PostgreSQL / MySQL / MariaDB x supported Django versions (+ Django main canary)
 - [x] E2E harness (uvicorn + harness site) and benchmark harness (micro + k6)
@@ -295,6 +295,11 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] First differential test passing (`tests/integration/test_harness_selfcheck.py::test_asyncopation_list_matches_sync`) on PostgreSQL, with `aget` / `afirst` / `acount` / `aexists` / `async for`, the `aobjects` descriptor and the sans-I/O runner with the `get_aggregation` / `has_results` cores (#6, PR #67; MySQL/MariaDB with the MySQL wrapper, #6, PR #68 / #7)
 - [x] Manager-level `aobjects` (ADR-0009): manager-only methods proxied and re-wrapped, async manager methods on an `AsyncObjects` subclass, coroutines a manager defines refused (#72)
 - [ ] Reproduce the same flow on asyncmy; acceptance (#7): the server-info probe builds `MySQLServerInfo(*row)` from the exact `SELECT` whose column order matches Django's `row[n]` contract (ADR-0008 Decision 5; the source drift test pins the field order)
+
+### Phase 2 checklist (select_related and values)
+
+- [x] `values()` / `values_list()` / `flat` / `named` rows match the sync ORM on PostgreSQL (MySQL/MariaDB with #7; the iterables were ported in #6, PR #65): differential coverage of every FieldZoo column (PgFieldZoo hstore / citext on PostgreSQL), JSON key transforms, expressions (arithmetic, `Cast`, `TruncDate` / `TruncMonth`, aggregates per group), nullable join paths, re-chained projections, empty results, the argument `TypeError`s and the Django 6.1 `values_list(flat=True)`-without-a-field deprecation; snapshots now tell apart values that compare equal but read differently (Decimal exponent, float sign, tzinfo, dict key order); Hypothesis `zoo_projection_specs()` / `expression_projection_specs()` (#13) - `tests/integration/test_values_differential.py`, `test_values_before_io.py`
+- [x] `select_related` instances match the sync ORM on PostgreSQL (MySQL/MariaDB with #7; `RelatedPopulator` is reused since #6, PR #65): differential coverage of other root models, reverse one-to-ones, NULL FKs, two branches, three levels over the composite-pk `BookEdition`, `Comment.content_type`, `FilteredRelation`, annotate / distinct / union, `select_related(None)`, the `FieldError` of unknown, many-to-many and reverse-FK names and the Django 6.1 deprecation of `select_related()` without arguments; new harness models `Category` (self-referential FK, NULL at the first or second level) and `Place` -> `Restaurant` (multi-table inheritance: the child, the child from its parent, the parent's FK from the child); `aobjects` on a multi-table child, the `NotSupportedError` / `TypeError` of select_related after a union / `values()`; Hypothesis `rooted_select_related_specs()` (#12) - `tests/integration/test_select_related_differential.py`, `test_select_related_before_io.py`
 
 ### Phase 3 checklist (async fetch modes)
 

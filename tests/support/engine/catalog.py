@@ -13,7 +13,7 @@ from typing import Any
 
 from django.db.models import FETCH_PEERS, FETCH_RAISE, F, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
 
-from harness.catalog.models import Author, Book
+from harness.catalog.models import Author, Book, Category, Place, Restaurant
 from tests.support.seeded import books_manager_of
 
 _KNOWN_AUTHORS: dict[str, Author] = {}
@@ -57,6 +57,24 @@ def _with_extra(rows: Rows, values: list[Any]) -> Rows:
     return [(*row, value) for row, value in zip(rows, values, strict=True)]
 
 
+# Category.select_related("parent__parent"): the row, its parent (T2), its grandparent (T3).
+# A grandchild, a child of a root (NULL grandparent) and a root (NULL parent).
+CATEGORY_ROWS: Rows = [
+    (8, "grandchild-0", 4, 4, "child-0-0", 1, 1, "root-0", None),
+    (4, "child-0-0", 1, 1, "root-0", None, None, None, None),
+    (1, "root-0", None, None, None, None, None, None, None),
+]
+# Synthetic rows (shaped like the seed, not equal to it). Place columns, then the Restaurant's own
+# (`place_ptr_id`, `serves_pizza`, `seats`): the multi-table child selected from its parent, or a
+# whole Restaurant row.
+PLACE_RESTAURANT_ROWS: Rows = [
+    (2, "place-1", 10, 2, True, 21),
+    (1, "place-0", None, None, None, None),
+]
+RESTAURANT_ROWS: Rows = [(2, "place-1", 10, 2, False, 21), (4, "place-3", None, 4, False, None)]
+RESTAURANT_OWNER_COLUMNS: Rows = [AUTHOR_COLUMNS[0], (None, None, None, None, None)]
+
+
 def _author_rows() -> Rows:
     return [
         (1, "ann", "ann@example.com", date(1980, 5, 6), 5),
@@ -83,6 +101,16 @@ QUERYSETS: dict[str, Builder] = {
         books_manager_of(known_author(a)).using(a).select_related("author")
     ),
     "author_books_only_title": lambda a: books_manager_of(known_author(a)).using(a).only("title"),
+    "category_select_related_grandparent": lambda a: Category.objects.using(a).select_related(
+        "parent__parent"
+    ),
+    "place_select_related_restaurant": lambda a: Place.objects.using(a).select_related(
+        "restaurant"
+    ),
+    "restaurant_all": lambda a: Restaurant.objects.using(a).all(),
+    "restaurant_select_related_owner": lambda a: Restaurant.objects.using(a).select_related(
+        "owner"
+    ),
     "book_empty": lambda a: Book.objects.using(a).filter(pk__in=[]),
     "book_filtered": lambda a: Book.objects.using(a).filter(pages=5, published=True),
     "book_for_update": lambda a: Book.objects.using(a).select_for_update(),
@@ -120,6 +148,10 @@ ROWS: dict[str, Rows] = {
     "author_books": BOOK_ROWS,
     "author_books_select_related": _joined(BOOK_ROWS, AUTHOR_COLUMNS),
     "author_books_only_title": [(1, "alpha"), (2, "beta")],
+    "category_select_related_grandparent": CATEGORY_ROWS,
+    "place_select_related_restaurant": PLACE_RESTAURANT_ROWS,
+    "restaurant_all": RESTAURANT_ROWS,
+    "restaurant_select_related_owner": _joined(RESTAURANT_ROWS, RESTAURANT_OWNER_COLUMNS),
     "values": [("alpha", 120), ("beta", 0)],
     "values_list": [("alpha", 120), ("beta", 0)],
     "values_list_flat": [("alpha",), ("beta",)],

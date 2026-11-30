@@ -3,28 +3,38 @@ assignment, cancellation, concurrent assignment, aliases and refusals (no databa
 
 import pytest
 
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import Evaluate
 from harness.catalog.models import Author
 from tests.support.engine.scopeless import (
     REFUSAL_NAMES,
     GatheredPrefetches,
+    LoadedModes,
+    OneToOneState,
     PrefetchState,
     attribute_of,
     cache_authors,
+    cached_relation,
     expected_refusal,
     prefetch_authors,
     prefetch_authors_queued,
     prefetch_cancelled_before_the_evaluation_ends,
     prefetch_failing,
     prefetch_on_another_alias,
+    prefetch_profile_authors,
+    prefetch_profiles,
+    prefetch_profiles_while_another_task_assigns,
     prefetch_state,
     prefetch_while_another_task_assigns,
     prefetch_while_another_task_rekeys,
+    prefetched_author_modes,
     prefetched_keys,
     refusal,
     request_types,
     requests_of,
+    saved_author,
+    saved_profile,
     three_books,
     two_gathered_prefetches,
 )
@@ -185,3 +195,47 @@ async def test_a_prefetch_of_items_that_are_no_model_instances_does_nothing(comp
     # then
     assert outcome == []
     assert compile_env.default.statements == []
+
+
+async def test_a_reverse_one_to_one_prefetch_caches_each_profile_and_its_back_pointer(compile_env):
+    # given
+    authors = [saved_author(10), saved_author(11)]
+    # when
+    state = await prefetch_profiles(compile_env, authors)
+    # then: author 11 has no profile and caches None; the loaded profile points back to its author
+    assert state == OneToOneState(related_pks=(1, None), back_pointers=(True,))
+    assert compile_env.default.kinds() == ["fetch_all"]
+
+
+async def test_a_forward_one_to_one_prefetch_caches_each_author_and_its_back_pointer(compile_env):
+    # given
+    profiles = [saved_profile(1, 10), saved_profile(2, 11)]
+    # when
+    state = await prefetch_profile_authors(compile_env, profiles)
+    # then
+    assert state == OneToOneState(related_pks=(10, 11), back_pointers=(True, True))
+
+
+async def test_the_loaded_objects_get_the_first_instance_s_mode_without_a_mode(compile_env):
+    # when
+    loaded = await prefetched_author_modes(compile_env, None)
+    # then: Django's propagation (`get_queryset` copies the instance's FETCH_ONE)
+    assert loaded == LoadedModes(modes=("FetchOne", "FetchOne"), shared_peers=False)
+
+
+async def test_the_loaded_objects_get_the_mode_given_and_share_one_peers_list(compile_env):
+    # when
+    loaded = await prefetched_author_modes(compile_env, FETCH_RAISE_PEERS)
+    # then
+    assert loaded == LoadedModes(modes=("FetchRaisePeers", "FetchRaisePeers"), shared_peers=True)
+
+
+async def test_a_profile_another_task_assigns_during_the_await_is_kept(compile_env):
+    # given
+    authors = [saved_author(10), saved_author(11)]
+    # when
+    assigned, loaded = await prefetch_profiles_while_another_task_assigns(compile_env, authors)
+    # then: author 10 keeps the assigned profile; the loaded one only points back (harmless)
+    assert cached_relation(authors[0], "profile") is assigned
+    assert cached_relation(authors[1], "profile") is None
+    assert cached_relation(loaded[0], "author") is authors[0]

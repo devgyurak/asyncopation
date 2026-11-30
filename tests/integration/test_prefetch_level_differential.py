@@ -8,9 +8,11 @@ import pytest
 from tests.support.prefetch_trio import (
     CASE_NAMES,
     EXPECTED_CACHED,
+    EXPECTED_NONE,
     EXPECTED_STATEMENTS,
     SUCCEEDING_CASES,
     batch_size_trio,
+    cached_none_count,
     cached_relation_count,
     evaluate_trio,
     expected_kind,
@@ -59,6 +61,14 @@ async def test_django_s_prefetch_caches_the_relation_in_each_trio_case(async_env
     trio = await prefetch_trio(name)
     # then: Django's state (which both runners must equal) describes the loaded instances
     assert cached_relation_count(name, trio.django) == EXPECTED_CACHED[name]
+
+
+@pytest.mark.parametrize("name", list(EXPECTED_NONE))
+async def test_django_s_prefetch_caches_none_for_dangling_and_missing_relations(async_env, name):
+    # when
+    trio = await prefetch_trio(name)
+    # then
+    assert cached_none_count(name, trio.django) == EXPECTED_NONE[name]
 
 
 @pytest.mark.parametrize("name", ["book-pk", "two-fields", "no-field"])

@@ -2,6 +2,7 @@
 recorded per task (ADR-0011 Decision 5)."""
 
 import pytest
+from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.connection.executor import _SUSPENDED_HOLDER_MESSAGE
@@ -18,6 +19,7 @@ from tests.support.transaction.unit_atomic import (
 from tests.support.transaction.unit_records import (
     generator_with_an_exit_stack_consumed_inside_a_shared_block,
     outer_generator_left_unmatched_over_a_broken_inner_one,
+    own_generator_closed_inside_a_later_block,
     shared_block_left_unmatched_around_a_broken_async_for,
     shared_instance_entered_by_a_helper_left_directly,
     shared_instance_entered_through_an_exit_stack,
@@ -310,3 +312,26 @@ async def test_the_inner_generator_closed_after_its_outer_ones_unmatched_exit_se
     assert left.close_error is None
     assert left.logged_after_close == left.logged
     assert left.in_flight == 0
+
+
+@pytest.mark.parametrize("entry", ["direct", "exit_stack", "helper"])
+async def test_closing_the_tasks_own_generator_inside_a_later_block_leaves_the_generators_record(
+    execenv, entry
+):
+    # when: the generator's exit (from the generator, through an exit stack or a helper) matches
+    # no record by its frame
+    closed = await own_generator_closed_inside_a_later_block(execenv, entry)
+    # then: the generator's record is left out of nesting order - the transaction is marked, the
+    # later block's write is refused and nothing commits
+    assert closed.close_error is None
+    assert type(closed.after_close) is TransactionManagementError
+    assert type(closed.error) is TransactionManagementError
+    assert closed.logged == [
+        ("begin", None),
+        ("savepoint", "s_x1"),
+        ("execute", "INSERT gen"),
+        ("savepoint", "s_x2"),
+        ("execute", "INSERT before-close"),
+        ("rollback", None),
+    ]
+    assert closed.in_flight == 0

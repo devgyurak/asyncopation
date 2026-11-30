@@ -27,6 +27,7 @@ from tests.support.transaction.live_finalizers import (
     outer_block_around_a_broken_off_generator,
     outer_block_left_while_a_generator_block_is_open,
     outer_generator_over_a_suspended_inner_holder,
+    own_generator_closed_inside_a_later_block,
     shared_block_around_its_own_generator,
     shared_block_left_unmatched_around_a_broken_async_for,
     shared_holder_closed_by_a_task_without_a_block,
@@ -692,5 +693,28 @@ async def test_a_generator_entering_through_an_exit_stack_consumed_inside_the_bl
 async def test_a_generator_with_an_exit_stack_consumed_inside_the_block_returns_the_pool(table):
     # when
     outcome = await generator_with_an_exit_stack_consumed_inside_a_shared_block(table)
+    # then
+    assert outcome.pool_after == outcome.pool_before
+
+
+# --------------------------------------------------------------------------- own generator, later block
+@pytest.mark.parametrize("entry", ["direct", "exit_stack", "helper"])
+async def test_closing_the_tasks_own_generator_inside_a_later_block_marks_the_transaction(
+    table, entry
+):
+    # when: the generator's exit matches no record by its frame (indirect entries)
+    outcome = await own_generator_closed_inside_a_later_block(table, entry)
+    # then: the generator's record is left out of nesting order - "c" is refused, all rolled back
+    assert outcome.close_error is None
+    assert type(outcome.after_close) is TransactionManagementError
+    assert type(outcome.error) is TransactionManagementError
+    assert outcome.controls == ["BEGIN", "SAVEPOINT sp1", "SAVEPOINT sp2", "ROLLBACK"]
+    assert outcome.rows == []
+
+
+@pytest.mark.parametrize("entry", ["direct", "exit_stack", "helper"])
+async def test_closing_the_tasks_own_generator_inside_a_later_block_returns_the_pool(table, entry):
+    # when
+    outcome = await own_generator_closed_inside_a_later_block(table, entry)
     # then
     assert outcome.pool_after == outcome.pool_before

@@ -1404,6 +1404,55 @@ async def generator_with_an_exit_stack_consumed_inside_a_shared_block(
     )
 
 
+@dataclass(frozen=True)
+class OwnGeneratorClosedLater:
+    close_error: BaseException | None
+    after_close: BaseException | None
+    error: BaseException | None
+    controls: list[str]
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def own_generator_closed_inside_a_later_block(
+    table: str, entry: GeneratorEntry
+) -> OwnGeneratorClosedLater:
+    """In one task: ``async with async_atomic():`` around a generator that enters the shared ``S``
+    (``entry``) and writes "g", advanced once; then a later ``async with S:`` writes "b", closes the
+    generator and writes "c". The generator's exit leaves the generator's record (out of nesting
+    order, ADR-0011 Decision 6): the transaction is marked, "c" is refused, nothing commits."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    shared = async_atomic()
+    async with shared:
+        pass
+    seen: dict[str, Any] = {}
+
+    async def run() -> None:
+        async with async_atomic():
+            rows = held_rows(shared, entry, partial(insert, "g", table))
+            await rows.__anext__()
+            async with shared:
+                await insert("b", table)
+                seen["close"] = await raised_by(rows.aclose())
+                seen["after"] = await raised_by(insert("c", table))
+
+    with registered(recorder):
+        error = await raised_by(run())
+    return OwnGeneratorClosedLater(
+        seen.get("close"),
+        seen.get("after"),
+        error,
+        observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
 # --------------------------------------------------------------------------- close(timeout)
 @dataclass(frozen=True)
 class CloseWithOpenBlock:

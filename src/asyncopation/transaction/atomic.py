@@ -184,10 +184,11 @@ def _entered_by(stack: list[_Record], caller: tuple[int, CodeType], running: Fra
 
 
 def _last_not_suspended(stack: list[_Record], running: Frames) -> int:
-    """The fallback of an exit no record matches (``AsyncExitStack``, a helper calling
-    ``__aexit__``): the task's last record not entered inside a suspended async generator - such
-    a record above it belongs to a generator suspended inside this block, so the exit leaves out of
-    nesting order (Decision 6) instead of leaving the generator's block - else the last record."""
+    """The last fallback of an exit no record matches (``AsyncExitStack``, a helper calling
+    ``__aexit__``) and that runs inside no generator holding one: the task's last record not
+    entered inside a suspended async generator - such a record above it belongs to a generator
+    suspended inside this block, so the exit leaves out of nesting order (Decision 6) instead of
+    leaving the generator's block - else the last record."""
     for index in range(len(stack) - 1, -1, -1):
         if not _suspended(stack[index], running):
             return index
@@ -197,6 +198,33 @@ def _last_not_suspended(stack: list[_Record], running: Frames) -> int:
 def _task_root() -> FrameType | None:
     task = asyncio.current_task()
     return getattr(task.get_coro(), "cr_frame", None) if task is not None else None
+
+
+def _held_by(stack: list[_Record], exiting: tuple[int, CodeType] | None) -> int | None:
+    """The index of the task's last record entered inside ``exiting`` - the innermost async
+    generator of the exiting side - or ``None``: an exit that matches no record by its frame but
+    runs inside a generator leaves that generator's block (through ``AsyncExitStack`` or a helper),
+    never a later block of the task (Decision 5)."""
+    if exiting is None:
+        return None
+    for index in range(len(stack) - 1, -1, -1):
+        if stack[index].holder == exiting:
+            return index
+    return None
+
+
+def _exiting_generator() -> tuple[int, CodeType] | None:
+    """The innermost async generator among the frames that called ``__aexit__`` (up to the task's
+    coroutine), as identity and code; ``_pop`` and ``__aexit__`` are not generators."""
+    root = _task_root()
+    frame: FrameType | None = sys._getframe(1)
+    while frame is not None:
+        if frame.f_code.co_flags & inspect.CO_ASYNC_GENERATOR:
+            return id(frame), frame.f_code
+        if frame is root:
+            return None
+        frame = frame.f_back
+    return None
 
 
 def _running_frames() -> Frames:
@@ -285,7 +313,8 @@ class AsyncAtomic:
         frame entered, found from the last one down past records entered inside suspended async
         generators (a generator iterated by this task holds the same instance inside it: that exit
         leaves out of nesting order, Decision 6); else - when no other task's record was entered by
-        that frame either - the task's last record not entered inside a suspended async generator
+        that frame either - the task's last record entered inside the exiting side's innermost
+        async generator, else its last record not entered inside a suspended async generator
         (else its last record). Otherwise the foreign path: an async generator finalized
         elsewhere may leave the only record of an instance entered once; a shared instance refuses
         with ``RuntimeError``. ``None`` when there is no record at all."""
@@ -308,7 +337,9 @@ class AsyncAtomic:
         ):
             owner = current
             if index is None:
-                index = _last_not_suspended(stack, running)
+                index = _held_by(stack, _exiting_generator())
+                if index is None:
+                    index = _last_not_suspended(stack, running)
         else:
             # The error the foreign path may raise keeps this frame alive through its traceback:
             # it must not hold this task's records (and pins) either.

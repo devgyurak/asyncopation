@@ -985,6 +985,51 @@ async def shared_generator_closed_by_a_task_without_a_block(
     return ClosedWithoutABlock(close_error, seen["gone"], seen["use"], settled)
 
 
+@dataclass(frozen=True)
+class OwnGeneratorClosedLater:
+    close_error: BaseException | None
+    """What ``aclose()`` of the task's own generator raised, inside the later block."""
+    after_close: BaseException | None
+    """What the later block's write after the close raised."""
+    error: BaseException | None
+    """What the task's outer block raised (its exit included)."""
+    logged: list[tuple[str, str | None]]
+    in_flight: int
+
+
+async def own_generator_closed_inside_a_later_block(
+    env: ExecEnv, entry: GeneratorEntry
+) -> OwnGeneratorClosedLater:
+    """In one task: an outer ``async_atomic()``; inside it a generator enters the shared ``S``
+    (``entry``: ``async with``, an ``AsyncExitStack`` or a helper) and writes, and is advanced once;
+    then a later ``async with S:`` writes, closes the generator and writes again. The generator's
+    exit must leave the generator's record (Decision 6: out of order), never the later block's."""
+    shared = async_atomic()
+    async with shared:
+        pass
+    seen: dict[str, Any] = {}
+
+    async def run() -> None:
+        async with async_atomic():
+            rows = rows_entering(shared, entry, "INSERT gen")
+            await rows.__anext__()
+            async with shared:
+                await current_executor(ALIAS).execute("INSERT before-close", None)
+                seen["close"] = await raised_by(rows.aclose())
+                seen["after"] = await raised_by(
+                    current_executor(ALIAS).execute("INSERT after-close", None)
+                )
+
+    error = await raised_by(run())
+    return OwnGeneratorClosedLater(
+        seen.get("close"),
+        seen.get("after"),
+        error,
+        logged(env)[2:],  # without the block that made the instance shared
+        registry.in_flight(ALIAS),
+    )
+
+
 def records_of(block: AsyncAtomic) -> int:
     """How many open records ``block`` holds, over all tasks."""
     return sum(len(records) for records in block._records.values())
@@ -1001,6 +1046,7 @@ __all__ = [
     "NestedOutOfOrder",
     "OutOfOrder",
     "OuterLeftOpen",
+    "OwnGeneratorClosedLater",
     "SharedAroundItsGenerator",
     "SharedFinalized",
     "SharedRefused",
@@ -1019,6 +1065,7 @@ __all__ = [
     "outer_block_around_a_broken_async_for",
     "outer_block_left_while_the_generator_is_still_open",
     "outer_generator_left_unmatched_over_a_broken_inner_one",
+    "own_generator_closed_inside_a_later_block",
     "records_of",
     "rows_entering",
     "settle",

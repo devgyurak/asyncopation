@@ -270,7 +270,8 @@ without an exception while marked or broken rolls back and raises `TransactionMa
 (after the pin exited at the outermost level). `AsyncAtomic` keeps its open blocks per task (a weak
 mapping), so one instance serves concurrent tasks, and an exit leaves the record its own frame
 entered (an exit no record matches - `AsyncExitStack`, a helper calling `__aexit__` - leaves the
-last record not entered inside a suspended async generator); an exit in a task without a record (an
+last record entered inside the exiting side's innermost async generator, else the last record not
+entered inside a suspended async generator); an exit in a task without a record (an
 async generator finalized elsewhere) is served only by an instance entered once, a shared instance
 refuses it, and it also refuses an exit whose frame entered another task's record, or that runs
 inside an async generator in which another task's record was entered (closing that task's generator

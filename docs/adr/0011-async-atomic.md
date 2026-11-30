@@ -20,15 +20,19 @@
   record its frame entered, looking down only past records entered inside suspended async
   generators; an exit whose frame entered another task's record is refused for a shared instance
   (this replaces the "ends its own block, cannot be told apart" consequence the maintainer's
-  direction had asked to document); an exit no record matches takes the task's last record not
-  entered inside a suspended async generator; the enclosing-block workaround for the loop body),
+  direction had asked to document); an exit no record matches takes the task's last record entered
+  inside the exiting side's innermost async generator (a limit: `__aexit__` called directly from
+  another generator scope), else the last one not entered inside a suspended async
+  generator; the enclosing-block workaround for the loop body),
   Decision 6 (the state is detached only when the exit ended the transaction; `__aenter__` /
   `__aexit__`, not the drive loop, take the snapshot of `broken`), Decision 9 (`__aexit__` sets
   `rollback_exc` after a `BaseException`), Decision 10 (`check_owner()`), Consequences, the
   divergence table and Validation; approved by: (pending; the cross-task close refusal supersedes
   the maintainer's direction and needs the maintainer's confirmation); architect verdict: APPROVE
   WITH CHANGES (architect review 2026-11-30, 6 changes applied; the fallback and workaround changes
-  after the maintainer's re-review of PR #88: APPROVE WITH CHANGES, 3 changes applied)
+  after the maintainer's re-review of PR #88: APPROVE WITH CHANGES, 3 changes applied; the
+  generator-held fallback (N4) after the second re-review: APPROVE WITH CHANGES, 3 changes
+  applied)
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -223,10 +227,16 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    generator that this task resumes is refused the same way), takes the path of an exit from a task
    without records, below - a shared instance refuses it and this task's block stays intact; when no
    record matches anywhere (an exit through `contextlib.AsyncExitStack`, or `__aexit__` called from
-   another frame), the task's last record not entered inside a suspended async generator is taken
-   (else its last record; such a record above it belongs to a generator suspended inside this block,
-   so the exit leaves out of nesting order, Decision 6) - but never for an exiting async generator,
-   which takes the path of an exit from a task without records even when its own task is gone).
+   another frame), the exit first takes the task's last record entered inside the innermost async
+   generator of the exiting side (up to the task's coroutine; it leaves that generator's block,
+   never a later block of the task - out of nesting order when the generator is closed inside a
+   later block, Decision 6), else the task's last record not entered inside a suspended async
+   generator (else its last record; such a record above it belongs to a generator suspended inside
+   this block, so the exit leaves out of nesting order, Decision 6) - but never for an exiting async
+   generator, which takes the path of an exit from a task without records even when its own task
+   is gone). A limit that remains: code that calls `__aexit__` directly from another generator
+   scope than the one that entered the block (not through `async with`, `AsyncExitStack` or a
+   helper awaited in the same generator) can still leave the wrong record.
    *Amended 2026-11-30 (#19, PR #88): the rest of this paragraph replaces the earlier fallback
    ("exactly one record of this instance open on the running loop").* When the current task has no
    record (an async generator finalized in another task), the instance decides by how often it was
@@ -443,10 +453,11 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   2026-11-30, PR #88). Sync Django runs such a loop body in the generator's transaction.
 - A task that has its own open block on a shared instance and closes (`aclose()`) another task's
   generator holding the same instance gets the shared-instance refusal (`RuntimeError`); its own
-  block stays open (the exit is matched by its frame). Only an exit from a frame that entered no
-  block of the instance (`AsyncExitStack`, a helper calling `__aexit__`) takes the task's last
-  block not entered inside a suspended async generator. A generator holding a shared instance must be closed in
-  its own task.
+  block stays open (the exit is matched by its frame). An exit from a frame that entered no block
+  of the instance (`AsyncExitStack`, a helper calling `__aexit__`) leaves the block its own
+  generator entered, else the task's last block not entered inside a suspended async generator;
+  `__aexit__` called directly from another generator scope than the entry's can still pick the
+  wrong block. A generator holding a shared instance must be closed in its own task.
 - An async generator left suspended inside a block (`async for ... break`) makes the enclosing
   block raise `RuntimeError` instead of committing (Decision 6, amended 2026-11-30, PR #88).
 
@@ -519,7 +530,10 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   leaves the task's last record, also live, and, around `async for ... break` over a generator
   holding the same shared instance - entered directly or through an `AsyncExitStack` inside the
   generator - skips the generator's record: rolls back and raises `RuntimeError` (unit and live);
-  a generator entering through an `AsyncExitStack` and consumed inside the block leaves its own
+  a generator of the task entering through an `AsyncExitStack` or a helper and closed inside a
+  later block of the task leaves its own record (the transaction is marked, the later block's write
+  is refused, nothing commits; unit and live); a generator entering through an `AsyncExitStack`
+  and consumed inside the block leaves its own
   record.
 - unit and integration *(amended 2026-11-30, PR #88)*: an outermost block held by a suspended
   async generator - in the `async for` body and after `break`, a statement, a new block and

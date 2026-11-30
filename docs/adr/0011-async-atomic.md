@@ -8,9 +8,8 @@
 - Architect review: design check 2026-11-30: APPROVE WITH CHANGES (11 points, required changes
   applied); review of the draft 2026-11-30: APPROVE WITH CHANGES (15 changes applied); final
   review 2026-11-30: APPROVE WITH CHANGES (2 changes applied); Decision 7 D3 scope sentence
-  (PR #78 review) 2026-11-30: APPROVE WITH CHANGES (3 changes applied; final:
-  APPROVE); ADR-0001 / ADR-0003 /
-  ADR-0007 amendment verdicts on their own Amended lines
+  (PR #78 review) 2026-11-30: APPROVE WITH CHANGES (3 changes applied; final: APPROVE);
+  ADR-0001 / ADR-0003 / ADR-0007 amendment verdicts on their own Amended lines
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 

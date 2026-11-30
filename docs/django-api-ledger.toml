@@ -438,7 +438,7 @@ signatures = { _check_ordering_first_last_queryset_aggregation = "(self, method)
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_chain"]
-used_by = ["src/asyncopation/_django/query.py"]
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/deletion.py"]
 reason = "Called by `get_clone` for a combinator, exactly where QuerySet.get() calls it (not `all()`, which a QuerySet subclass may override to return itself): the clone `aget` limits and makes FETCH_RAISE_PEERS must never be the wrapper's own QuerySet. Also the fallback of `_own_clone`, which `get_clone` (after `filter()`) and `first_queryset` (after `order_by('pk')`) use when a subclass returns the shared QuerySet itself"
 verified_against = "6.1.3"
 signatures = { _chain = "(self)" }
@@ -453,7 +453,7 @@ names = [
     "_fields",
     "_known_related_objects",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py"]
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
 reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does, and reset by `_django.update.clear_result_cache` after an update or delete, ADR-0013; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` reads `_prefetch_related_lookups` of the prefetch QuerySet a `_base_manager` hands out, to refuse its own lookups until #17"
 verified_against = "6.1.3"
 
@@ -875,7 +875,7 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_not_support_combined_queries", "_for_write", "_clone"]
-used_by = ["src/asyncopation/_django/update.py"]
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
 reason = "QuerySet.update's combined-query check and write flag, ported in `update_query`; `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
 verified_against = "6.1.3"
 
@@ -905,4 +905,69 @@ owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["connection", "query"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "The ported pre_sql_setup runs on a probe compiler: its `query` (a clone) and its `connection`, checked to be the compile-only wrapper of the scope before its features are read (ADR-0013 Decision 8)"
+verified_against = "6.1.3"
+
+# -- #22 async Collector and aq().adelete() (ADR-0013 Decisions 1-6) -------------------------------
+[[internal]]
+module = "django.db.models.deletion"
+names = [
+    "Collector",
+    "Collector.collect",
+    "Collector.delete",
+    "Collector.add",
+    "Collector.add_dependency",
+    "Collector.add_field_update",
+    "Collector.add_restricted_objects",
+    "Collector.clear_restricted_objects_from_set",
+    "Collector.clear_restricted_objects_from_queryset",
+    "Collector.can_fast_delete",
+    "Collector.get_del_batches",
+    "Collector.related_objects",
+    "Collector.sort",
+    "CASCADE",
+    "PROTECT",
+    "RESTRICT",
+    "SET",
+    "SET_NULL",
+    "SET_DEFAULT",
+]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
+reason = "Ported (ADR-0013 Decisions 3-6): `CollectorState` holds the Collector's state and its methods without I/O; `collect_core` is `collect` with Evaluate / BatchSize requests and the built-in handlers run inline (recognised by `classify_on_delete`, never called); `delete_core` is `delete` with MarkForRollbackOnError / Atomic / SendSignal requests and the engine's write cores; `force_collection` is not ported"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.query"
+names = ["QuerySet.delete"]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
+reason = "Ported (ADR-0013 Decision 1): `delete_query_of` is its preamble (checks and the delete query, which also drops `prefetch_related` lookups), `delete_queryset` the rest around the collect and delete cores"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.deletion"
+names = ["SKIP_COLLECTION", "get_candidate_relations_to_delete"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "`SKIP_COLLECTION` (DO_NOTHING and Django 6.1's DB_CASCADE / DB_SET_NULL / DB_SET_DEFAULT) recognises the handlers the collector skips, so a new member is a drift failure, not a silent skip (ADR-0013 Decision 6); `get_candidate_relations_to_delete` is reused as it is (pure, reads `_meta`)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.query_utils.Q"
+names = ["create"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "The OR predicate of the ported `Collector.related_objects`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.options.Options"
+names = ["parents", "all_parents", "private_fields", "concrete_model", "auto_created"]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
+reason = "Read by the ported Collector as Django reads them: the parent links of a multi-table model (refused until #22's last PR), `keep_parents`, private fields with `bulk_related_objects` (GenericRelation), the concrete models of the dependency graph, the auto-created models that get no signals"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.related.ForeignObject"
+names = ["foreign_related_fields"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "The referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`)"
 verified_against = "6.1.3"

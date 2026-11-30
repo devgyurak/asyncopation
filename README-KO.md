@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=31241db54f0c -->
+<!-- i18n: source=README.md source-sha256=72fda3bc15bd -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL에서는 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL에서는 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -157,6 +157,45 @@ password=make_password(password))` 같은 서브클래스 메서드로 만들 �
 이벤트 루프에서 해시를 계산하므로, 그 CPU 시간 동안 루프를 막는다.
 
 `aobjects`는 교체되어 쓰이지 않는 모델을 거부하지 않으므로, 실제로 사용하는 모델에 붙여야 한다.
+
+## 데이터 삭제하기 (PostgreSQL)
+
+`await aq(qs).adelete()`는 `qs.delete()`와 같다. `(total, {"app.Model": count, ...})`를 돌려주고,
+삭제가 닿는 모델의 `on_delete` 규칙을 모두 따르며 `pre_delete` / `post_delete`를 보낸다
+([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). Django 매니저와 마찬가지로 매니저
+수준에는 `adelete()`가 없으므로 먼저 필터링한다.
+
+```python
+from asyncopation import aq
+
+deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
+await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
+```
+
+Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 ORM을 스레드에서
+실행한다(`sync_to_async`). `aq(...)`를 쓰라. 동작 방식과 Django와 다른 점:
+
+- 먼저 관련 행을 수집하고(읽기만 한다), 그다음 삭제를 트랜잭션 하나에서 실행한다
+  (`async_atomic(savepoint=False)`. 사용자의 `async_atomic` 블록 안이면 그 블록에 합류한다). 삭제를
+  거부하는 것 - `ProtectedError`, `RestrictedError`, 지원하지 않는 핸들러 - 은 아무것도 쓰기 전에
+  발생한다. 사용자 블록 안에서 실패를 잡더라도 블록은 표시된 채로 남으므로, 블록이 끝날 때
+  `TransactionManagementError`가 발생한다(ADR-0011).
+- 지원하는 `on_delete`: `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`,
+  `DO_NOTHING`, 그리고 Django 6.1의 `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT`(데이터베이스에
+  맡긴다). `SET(callable)` - Django의 `on_delete=SET(get_sentinel_user)` 관용구 - 과 사용자 정의
+  핸들러는 삭제가 그 관계에 닿는 즉시 `NotImplementedError`를 낸다. 삭제되는 객체를 참조하는 행이
+  없어도 마찬가지다. 데이터베이스를 조회하는 `SET_DEFAULT` 기본값은 `SynchronousOnlyOperation`을
+  낸다.
+- 아직 지원하지 않는 것(`NotImplementedError`, #22): 다중 테이블 상속 자식(그 부모 행) 삭제와
+  `GenericRelation`이 있는 모델. 인스턴스 형태 `adelete(obj)`는 이들과 함께 추가된다.
+- 리시버: 동기 리시버는 Django 자체 연결로 스레드에서 실행되며, 삭제 트랜잭션 밖에 있다(그 쓰기는
+  삭제와 함께 롤백되지 않고, 그곳에서 Django의 `transaction.on_commit`은 즉시 실행되며, 삭제가 쥔 행
+  잠금을 기다릴 수 있다 - `lock_timeout` / `innodb_lock_wait_timeout`을 설정하라). async 리시버는
+  Django의 `TaskGroup`에서 실행되므로, 삭제 트랜잭션 안에서는 asyncopation으로 그 데이터베이스를
+  조회하거나 `on_commit`을 호출할 수 없다(`ConcurrentQueryError`). 리시버가 받는 인스턴스는 지연
+  관계 접근 시 예외를 낸다. `afetch()`를 쓰라.
+- 삭제되는 QuerySet의 `prefetch_related()`는 무시된다(Django는 prefetch 쿼리를 실행한 뒤 버린다).
+  수집된 인스턴스의 pk는 삭제 후 Django와 마찬가지로 `None`이 된다.
 
 ## 동시성과 트랜잭션
 

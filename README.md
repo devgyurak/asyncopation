@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain and `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -175,6 +175,45 @@ An async `create_user` becomes possible with the write API (#20), as a subclass 
 hashes on the event loop, blocking it for the hash's CPU time.
 
 `aobjects` does not refuse a swapped-out model; attach it to the model in use.
+
+## Deleting data (PostgreSQL)
+
+`await aq(qs).adelete()` is `qs.delete()`: it returns `(total, {"app.Model": count, ...})`, follows
+every `on_delete` rule of the models it reaches and sends `pre_delete` / `post_delete`
+([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). As on a Django manager, the
+manager level has no `adelete()`: filter first.
+
+```python
+from asyncopation import aq
+
+deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
+await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
+```
+
+Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in a thread
+(`sync_to_async`); use `aq(...)`. How it works and where it differs from Django:
+
+- First the related rows are collected (reads only), then the deletion runs in one transaction
+  (`async_atomic(savepoint=False)`; inside your own `async_atomic` block it joins it). Anything
+  that refuses the deletion - `ProtectedError`, `RestrictedError` or an unsupported handler - is
+  raised before anything is written. A failure you catch inside your own block still leaves it
+  marked, so the block raises `TransactionManagementError` at its exit (ADR-0011).
+- Supported `on_delete`: `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`,
+  `DO_NOTHING` and Django 6.1's `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT` (left to the
+  database). `SET(callable)` - Django's `on_delete=SET(get_sentinel_user)` idiom - and custom
+  handlers raise `NotImplementedError` as soon as the deletion reaches that relation, even if no
+  row references the deleted objects. A `SET_DEFAULT` default that queries the database raises
+  `SynchronousOnlyOperation`.
+- Not yet (`NotImplementedError`, #22): deleting a multi-table inheritance child (its parent rows)
+  and models with a `GenericRelation`; the instance form `adelete(obj)` comes with them.
+- Receivers: sync receivers run in a thread on Django's own connection, outside the deletion's
+  transaction (their writes are not rolled back with it, Django's `transaction.on_commit` runs at
+  once there, and they can wait on row locks the deletion holds - set `lock_timeout` /
+  `innodb_lock_wait_timeout`). Async receivers run in Django's `TaskGroup`, so inside the
+  deletion's transaction they cannot query its database through asyncopation or call `on_commit`
+  (`ConcurrentQueryError`). The instances they get raise on lazy relation access: use `afetch()`.
+- `prefetch_related()` on the deleted QuerySet is ignored (Django runs the prefetch queries and
+  discards them). The collected instances' pks are `None` afterwards, as in Django.
 
 ## Concurrency and transactions
 

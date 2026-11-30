@@ -6,6 +6,15 @@ reverse FK (Author.books), GenericForeignKey (Comment.target), self-referential 
 child inherits).
 Composite primary key: BookEdition (book FK + number).
 FieldZoo exists to catch per-driver type conversion differences (datetime/Decimal/JSON/UUID/bytes).
+on_delete coverage (#22, ADR-0013): every built-in handler in two groups that share no model,
+because Django forbids mixing database-level (`DB_*`) and Python-level handlers in one model or
+along one reference chain (checks models.E050, fields.E323). Python group: `Hub` with `Spoke`
+(nullable CASCADE) -> `Rim` (CASCADE), `Guard` (PROTECT), `Fallback` (SET_NULL, SET_DEFAULT,
+`SET(value)`), `Loose` (DO_NOTHING, no constraint); the RESTRICT diamond `Artist` / `Album` /
+`Song` (Django's documentation example); `Kiosk`, a multi-table child of `Venue` whose own FK to
+`Market` cascades. Database group: `DbHub` with `DbChild` (DB_CASCADE) -> `DbGrandchild`
+(DB_CASCADE), `DbNullable` (DB_SET_NULL) and `DbDefaultChild` (DB_SET_DEFAULT, PostgreSQL only:
+MySQL and MariaDB do not support ON DELETE SET DEFAULT).
 """
 
 from __future__ import annotations
@@ -192,3 +201,230 @@ class Restaurant(Place):
 
     serves_pizza = models.BooleanField()
     seats = models.PositiveSmallIntegerField(null=True)
+
+
+# -- on_delete coverage (#22, ADR-0013) ------------------------------------------------------------
+HUB_FALLBACK_DEFAULT = -1
+"""The pk of the `Hub` that `Fallback.defaulted` falls back to (SET_DEFAULT); negative, so that it
+never collides with an auto-generated pk."""
+HUB_FALLBACK_SET = -2
+"""The pk of the `Hub` that `Fallback.set_to` is set to (`SET(value)`)."""
+DB_HUB_FALLBACK = -1
+"""The pk of the `DbHub` the database sets `DbDefaultChild.hub` to (DB_SET_DEFAULT)."""
+
+
+class Hub(models.Model):
+    """The target of the Python-level handlers other than RESTRICT."""
+
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Spoke(models.Model):
+    """CASCADE through a nullable FK (on MySQL / MariaDB the collector also sets it to NULL first,
+    `can_defer_constraint_checks` being False there)."""
+
+    aobjects = AsyncObjects()
+
+    hub = models.ForeignKey(Hub, null=True, on_delete=models.CASCADE, related_name="spokes")
+    position = models.PositiveIntegerField()
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Rim(models.Model):
+    """A second CASCADE level (a cascade of a cascade)."""
+
+    aobjects = AsyncObjects()
+
+    spoke = models.ForeignKey(Spoke, on_delete=models.CASCADE, related_name="rims")
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Guard(models.Model):
+    """PROTECT: a hub that a guard references cannot be deleted (`ProtectedError`)."""
+
+    aobjects = AsyncObjects()
+
+    hub = models.ForeignKey(Hub, on_delete=models.PROTECT, related_name="guards")
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Fallback(models.Model):
+    """SET_NULL, SET_DEFAULT and `SET(value)`: field updates instead of deletes."""
+
+    aobjects = AsyncObjects()
+
+    nulled = models.ForeignKey(
+        Hub, null=True, on_delete=models.SET_NULL, related_name="nulled_fallbacks"
+    )
+    defaulted = models.ForeignKey(
+        Hub,
+        default=HUB_FALLBACK_DEFAULT,  # ty: ignore[invalid-argument-type] - django-types lacks Django 6.1's on_delete API
+        on_delete=models.SET_DEFAULT,
+        related_name="defaulted_fallbacks",
+    )
+    set_to = models.ForeignKey(
+        Hub,
+        on_delete=models.SET(HUB_FALLBACK_SET),  # ty: ignore[invalid-argument-type] - django-types lacks SET(value)
+        related_name="set_fallbacks",
+    )
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Loose(models.Model):
+    """DO_NOTHING without a database constraint: the row keeps the id of a deleted hub."""
+
+    aobjects = AsyncObjects()
+
+    hub = models.ForeignKey(
+        Hub, on_delete=models.DO_NOTHING, db_constraint=False, related_name="loose"
+    )
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Artist(models.Model):
+    """The RESTRICT diamond of Django's documentation: deleting an artist deletes its albums and
+    songs; a song RESTRICTs the deletion of its album unless the song is deleted too (through its
+    artist)."""
+
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Album(models.Model):
+    aobjects = AsyncObjects()
+
+    artist = models.ForeignKey(Artist, on_delete=models.CASCADE, related_name="albums")
+    title = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Song(models.Model):
+    aobjects = AsyncObjects()
+
+    artist = models.ForeignKey(Artist, on_delete=models.CASCADE, related_name="songs")
+    album = models.ForeignKey(Album, on_delete=models.RESTRICT, related_name="songs")
+    title = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Venue(models.Model):
+    """Multi-table inheritance parent of `Kiosk` (its own model, so the `Place` seed stays as is)."""
+
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Market(models.Model):
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class Kiosk(Venue):
+    """A multi-table child reached by CASCADE: deleting a market collects its kiosks, and each
+    kiosk's parent `Venue` row (the parent pointer, ADR-0013 Decision 9)."""
+
+    aobjects = AsyncObjects()
+
+    market = models.ForeignKey(Market, on_delete=models.CASCADE, related_name="kiosks")
+
+
+class DbHub(models.Model):
+    """The target of the database-level handlers: the collector skips them, the database applies
+    them, so a hub is deleted with one DELETE (fast delete)."""
+
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class DbChild(models.Model):
+    aobjects = AsyncObjects()
+
+    hub = models.ForeignKey(DbHub, on_delete=models.DB_CASCADE, related_name="children")  # ty: ignore[missing-attribute] - django-types lacks Django 6.1's on_delete API
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class DbGrandchild(models.Model):
+    aobjects = AsyncObjects()
+
+    child = models.ForeignKey(DbChild, on_delete=models.DB_CASCADE, related_name="grandchildren")  # ty: ignore[missing-attribute] - django-types lacks Django 6.1's on_delete API
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class DbNullable(models.Model):
+    aobjects = AsyncObjects()
+
+    hub = models.ForeignKey(
+        DbHub,
+        null=True,
+        on_delete=models.DB_SET_NULL,  # ty: ignore[missing-attribute] - django-types lacks Django 6.1's DB_SET_NULL
+        related_name="nullables",
+    )
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class DbDefaultChild(models.Model):
+    """DB_SET_DEFAULT: PostgreSQL only (MySQL and MariaDB have no ON DELETE SET DEFAULT, Django's
+    `supports_on_delete_db_default`), so the table is not created there and nothing references
+    it."""
+
+    aobjects = AsyncObjects()
+
+    hub = models.ForeignKey(  # ty: ignore[no-matching-overload] - django-types lacks Django 6.1's on_delete API
+        DbHub,
+        db_default=DB_HUB_FALLBACK,
+        on_delete=models.DB_SET_DEFAULT,  # ty: ignore[missing-attribute] - django-types lacks Django 6.1's on_delete API
+        related_name="default_children",
+    )
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+        required_db_features = {"supports_on_delete_db_default"}

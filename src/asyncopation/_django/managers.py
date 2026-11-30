@@ -24,6 +24,7 @@ __all__ = [
     "BaseManager",
     "default_manager",
     "is_queryset_copy",
+    "is_queryset_only",
 ]
 
 # `co_qualname` of the copies `_get_queryset_methods` makes (a drift test pins it).
@@ -82,3 +83,12 @@ def is_queryset_copy(manager: Any, name: str) -> bool:
 def default_manager(model: Any) -> Any:
     """``model._default_manager``: the per-class manager copy whose ``model`` is ``model``."""
     return model._default_manager
+
+
+def is_queryset_only(name: str) -> bool:
+    """Whether Django keeps the QuerySet method ``name`` off managers (``queryset_only = True``:
+    ``delete``, ``adelete``, ``as_manager``...), so a manager has no such attribute."""
+    from django.db.models import QuerySet
+
+    method = vars(QuerySet).get(name)
+    return bool(getattr(method, "queryset_only", False))

@@ -126,6 +126,23 @@ MySQL - and the UPDATE is then compiled from a copy on which Django's `pre_sql_s
 early; the ancestor UPDATEs follow), `update_batch_core` and `update_queryset_core` (the execution
 part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves are in
 `_django.update` and `_django.deletion`.
+
+Deletion (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md), Proposed):
+`AsyncQuerySet.adelete()` calls `deletion.api.delete_queryset`, Django's `QuerySet.delete`: the
+preamble (`_django.deletion.delete_query_of`: Django's checks, the write alias, no ordering, no
+`prefetch_related` lookups), then two cores around an immutable `deletion.plan.DeletionPlan`.
+`deletion.collect.collect_core` (driven by `run_scopeless_core`, because it builds QuerySets
+through `_base_manager` and runs routers and model code) is `Collector.collect`: every QuerySet
+truthiness is an `Evaluate`, `get_del_batches` a `BatchSize`, the RESTRICT check an `Evaluate`,
+CASCADE a `yield from`; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
+(identity, `SKIP_COLLECTION`, the `SET(...)` closure's shape) and run inline; `SET(callable)`,
+custom handlers and - until #22's last PR - multi-table parents and `GenericRelation` raise
+`NotImplementedError`, all before any write. `CollectorState` in `_django.deletion` is the
+Collector without I/O. `deletion.delete.delete_core` (driven by `run_core` on the plan's alias) is
+`Collector.delete`: the single-object fast path in `MarkForRollbackOnError`, otherwise one
+`Atomic(savepoint=False)` with `SendSignal` (`pre_delete` / `post_delete`) and the write cores of
+`engine.write`. The entry function resets the pks after the run returned. `Model.aobjects` has no
+`delete` / `adelete` (queryset-only, as on Django's managers; `_django.managers.is_queryset_only`).
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
 ADR-0007 Decision 5); `engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache

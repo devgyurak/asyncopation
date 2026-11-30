@@ -179,6 +179,13 @@ class AsyncObjects:
         manager = self._asyncopation_manager
         if manager is None:
             raise self._asyncopation_unbound(name)
+        if dm.is_queryset_only(name) and not hasattr(manager, name):
+            # Django keeps `delete()` / `adelete()` off managers: neither exists here (ADR-0013
+            # Decision 1), as `Model.objects.delete` does not.
+            raise AttributeError(
+                f"{type(self).__name__!r} object has no attribute {name!r} (QuerySet.{name}() is "
+                "queryset-only: filter first, e.g. aobjects.all()." + name + "())"
+            )
         refuse_blocked(name)
         if dm.is_queryset_copy(manager, name):
             # `manager_method` is `getattr(self.get_queryset(), name)(...)` at call time: the

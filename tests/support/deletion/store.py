@@ -1,0 +1,227 @@
+"""In-memory rows for driving the collect core without a database (ADR-0013 Validation).
+
+``Store`` answers a QuerySet the way the database would for the filters ``Collector.collect``
+builds: it walks the QuerySet's where tree (``AND`` / ``OR`` nodes, ``exact`` / ``in`` /
+``isnull`` lookups on a column of the model's own table) and returns fresh copies of the matching
+rows, as every evaluation returns new instances. Anything else (a join, a subquery, another
+lookup) raises ``UnsupportedFilter``, so a case never passes on a filter the store cannot read.
+
+``seeded_store()`` holds a small copy of the on_delete coverage seed (``harness/seed.py``
+``_seed_ondelete``) with fixed pks, plus rows of the refused models.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from django.db.models import Model
+from django.db.models.sql.where import AND, NothingNode, WhereNode
+
+from harness.catalog.models import (
+    HUB_FALLBACK_DEFAULT,
+    HUB_FALLBACK_SET,
+    Album,
+    Artist,
+    Book,
+    DbHub,
+    Fallback,
+    Guard,
+    Hub,
+    Kiosk,
+    Loose,
+    Market,
+    Rim,
+    Song,
+    Spoke,
+    Venue,
+)
+from tests.support.deletion.models import CustomTarget, LookalikeTarget, Target
+
+
+class UnsupportedFilter(LookupError):
+    """A filter the in-memory store cannot evaluate."""
+
+
+def _normalized(value: Any) -> Any:
+    """A lookup's right-hand side as a hashable, order-free value (an ``in`` list becomes a sorted
+    tuple, so two collectors that built it from sets in different orders compare equal)."""
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return tuple(sorted(value, key=repr))
+    return value
+
+
+def where_shape(node: Any) -> Any:
+    """A structural, compile-free description of a where tree: ``(connector, negated, children)``
+    for a node, ``(attname, lookup, rhs)`` for a lookup."""
+    if isinstance(node, WhereNode):
+        return (node.connector, node.negated, tuple(where_shape(child) for child in node.children))
+    if isinstance(node, NothingNode):
+        return ("nothing",)
+    target = getattr(getattr(node, "lhs", None), "target", None)
+    if target is None:
+        raise UnsupportedFilter(f"no column on the left of {node!r}")
+    return (target.attname, node.lookup_name, _normalized(node.rhs))
+
+
+def deferred_shape(queryset: Any) -> tuple[tuple[str, ...], bool]:
+    """``query.deferred_loading`` as a sorted tuple and the defer flag (``only()`` is False)."""
+    names, defer = queryset.query.deferred_loading
+    return tuple(sorted(names)), defer
+
+
+def _matches(node: Any, obj: Model, base_table: str) -> bool:
+    """Whether ``obj`` passes ``node``; a lookup on another table than ``base_table`` (a join)
+    is refused."""
+    if isinstance(node, WhereNode):
+        results = [_matches(child, obj, base_table) for child in node.children]
+        matched = all(results) if node.connector == AND else any(results)
+        return not matched if node.negated else matched
+    if isinstance(node, NothingNode):
+        return False
+    if node.lhs.alias != base_table:
+        raise UnsupportedFilter(f"a lookup through a join: {node!r}")
+    attname, lookup, rhs = where_shape(node)
+    value = getattr(obj, attname)
+    if lookup == "exact":
+        return value == rhs
+    if lookup == "in":
+        return value in rhs
+    if lookup == "isnull":
+        return (value is None) == rhs
+    raise UnsupportedFilter(f"the store cannot evaluate a {lookup!r} lookup")
+
+
+def _copy(obj: Model, alias: str) -> Model:
+    """A fresh instance with the row's concrete values, as loaded from ``alias``."""
+    model = type(obj)
+    copied = model(
+        **{field.attname: getattr(obj, field.attname) for field in model._meta.concrete_fields}
+    )
+    copied._state.adding = False
+    copied._state.db = alias
+    return copied
+
+
+class Store:
+    """Rows per model; ``answer(queryset)`` is what evaluating ``queryset`` returns."""
+
+    def __init__(self, rows: Iterable[Model]) -> None:
+        self.rows: dict[type[Model], list[Model]] = {}
+        for row in rows:
+            self.rows.setdefault(type(row), []).append(row)
+
+    def answer(self, queryset: Any) -> list[Model]:
+        query = queryset.query
+        rows = self.rows.get(queryset.model, [])
+        matched = [row for row in rows if _matches(query.where, row, query.base_table)]
+        return [_copy(row, queryset.db) for row in sorted(matched, key=lambda row: row.pk)]
+
+
+# -- the seed ------------------------------------------------------------------------------------
+HUB_PK = 10
+"""``hub-k`` has pk ``HUB_PK + k``."""
+HUB5_SPOKES = 5
+
+
+def _hubs() -> list[Model]:
+    return [
+        Hub(pk=HUB_FALLBACK_DEFAULT, name="fallback-default"),
+        Hub(pk=HUB_FALLBACK_SET, name="fallback-set"),
+        *(Hub(pk=HUB_PK + k, name=f"hub-{k}") for k in range(6)),
+    ]
+
+
+def _spokes_and_rims() -> list[Model]:
+    per_hub = {0: 2, 1: 2, 2: 3, 5: HUB5_SPOKES}
+    spokes: list[Spoke] = []
+    for hub, count in per_hub.items():
+        spokes.extend(
+            Spoke(pk=100 + len(spokes), hub_id=HUB_PK + hub, position=n) for n in range(count)
+        )
+    spokes.append(Spoke(pk=199, hub_id=None, position=0))
+    with_rims = [spoke for spoke in spokes if spoke.hub_id in {HUB_PK, HUB_PK + 1, HUB_PK + 2}]
+    on_hub_5 = [spoke for spoke in spokes if spoke.hub_id == HUB_PK + 5][:3]
+    rims = [
+        Rim(pk=300 + i, spoke_id=spoke.pk, label=f"rim-{i}")
+        for i, spoke in enumerate(with_rims + on_hub_5)
+    ]
+    return [*spokes, *rims]
+
+
+def _protected_and_updated() -> list[Model]:
+    def hub(k: int) -> int:
+        return HUB_PK + k
+
+    return [
+        Guard(pk=400, hub_id=hub(0), label="g-0"),
+        Guard(pk=401, hub_id=hub(1), label="g-1"),
+        Guard(pk=402, hub_id=hub(1), label="g-2"),
+        Fallback(pk=500, nulled_id=hub(2), defaulted_id=hub(3), set_to_id=hub(4), label="f-0"),
+        Fallback(pk=501, nulled_id=hub(3), defaulted_id=hub(2), set_to_id=hub(2), label="f-1"),
+        Fallback(pk=502, nulled_id=None, defaulted_id=hub(4), set_to_id=hub(3), label="f-2"),
+        Loose(pk=600, hub_id=hub(3), label="l-0"),
+        Loose(pk=601, hub_id=hub(3), label="l-1"),
+        Loose(pk=602, hub_id=hub(4), label="l-2"),
+    ]
+
+
+def _diamond() -> list[Model]:
+    artists = [Artist(pk=700 + i, name=f"artist-{i}") for i in range(3)]
+    album_artists = [0, 0, 1, 1, 2]
+    albums = [
+        Album(pk=710 + i, artist_id=700 + a, title=f"album-{i}")
+        for i, a in enumerate(album_artists)
+    ]
+    songs = [
+        Song(
+            pk=720 + 2 * i + n, artist_id=album.artist_id, album_id=album.pk, title=f"song-{i}-{n}"
+        )
+        for i, album in enumerate(albums)
+        for n in range(2)
+    ]
+    cross = Song(pk=730, artist_id=702, album_id=710, title="song-cross")
+    return [*artists, *albums, *songs, cross]
+
+
+def _inheritance() -> list[Model]:
+    markets = [Market(pk=800 + i, name=f"market-{i}") for i in range(3)]  # market-2: no kiosk
+    kiosks = [
+        Kiosk(pk=810 + i, venue_ptr_id=810 + i, name=f"kiosk-{i}", market_id=market)
+        for i, market in enumerate([800, 800, 801])
+    ]
+    return [*markets, *kiosks, Venue(pk=820, name="venue-plain")]
+
+
+def _others() -> list[Model]:
+    return [
+        DbHub(pk=900, name="db-hub-0"),
+        Book(pk=1, title="book-1", pages=10),
+        Target(pk=1, name="target"),
+        CustomTarget(pk=1),
+        LookalikeTarget(pk=1),
+    ]
+
+
+def seeded_store() -> Store:
+    return Store(
+        [
+            *_hubs(),
+            *_spokes_and_rims(),
+            *_protected_and_updated(),
+            *_diamond(),
+            *_inheritance(),
+            *_others(),
+        ]
+    )
+
+
+__all__ = [
+    "HUB5_SPOKES",
+    "HUB_PK",
+    "Store",
+    "UnsupportedFilter",
+    "deferred_shape",
+    "seeded_store",
+    "where_shape",
+]

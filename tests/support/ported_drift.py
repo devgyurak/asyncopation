@@ -78,6 +78,25 @@ PORTED: Pins = {
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"): ("4514db359f38d2b7",),
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.execute_sql"): ("e7866e42f4c6657b",),
     ("db/transaction.py", "mark_for_rollback_on_error"): ("97fafcb60e9d6bdf",),
+    # The async Collector and `aq(qs).adelete()` of #22 (ADR-0013 Decisions 1 to 6): the pure half
+    # of `Collector` (the class digest covers `add`, `can_fast_delete`, `related_objects`, `sort`
+    # and every other method) and the handlers in `_django/deletion.py`, `collect` and the
+    # handlers it runs inline in `deletion/collect.py`, `delete` in `deletion/delete.py` and the
+    # `QuerySet.delete` preamble in `_django/deletion.py` and `deletion/api.py`.
+    ("db/models/deletion.py", "Collector"): ("4cb617842235cfe0",),
+    ("db/models/deletion.py", "Collector.collect"): ("b8a105fc95b69269",),
+    ("db/models/deletion.py", "Collector.delete"): ("0f9645fad2546588",),
+    ("db/models/deletion.py", "Collector.get_del_batches"): ("21f47d9022e3159f",),
+    ("db/models/deletion.py", "Collector.clear_restricted_objects_from_queryset"): (
+        "628a33b92026cddb",
+    ),
+    ("db/models/deletion.py", "CASCADE"): ("1518ee1fd8217909",),
+    ("db/models/deletion.py", "PROTECT"): ("311d1d8ccf1ac7c6",),
+    ("db/models/deletion.py", "RESTRICT"): ("f6f3023454e5068b",),
+    ("db/models/deletion.py", "SET"): ("318aedd500447be5",),
+    ("db/models/deletion.py", "SET_NULL"): ("b5d9df5e853bc213",),
+    ("db/models/deletion.py", "SET_DEFAULT"): ("a470956f858ff819",),
+    ("db/models/query.py", "QuerySet.delete"): ("a9112844062ea6c1",),
     # The ADR-0011 ports in `transaction/atomic.py` (#19), named by its headers.
     ("db/transaction.py", "atomic"): ("5de3dcc9cb68e09e",),
     ("db/transaction.py", "Atomic"): ("24571586fe91b3b0",),
@@ -117,6 +136,9 @@ PORT_FILES = (
     "_django/deletion.py",
     "engine/write.py",
     "transaction/atomic.py",
+    "deletion/collect.py",
+    "deletion/delete.py",
+    "deletion/api.py",
 )
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)

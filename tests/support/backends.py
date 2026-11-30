@@ -50,3 +50,7 @@ XFAIL_UNTIL_ASYNCMY = pytest.mark.xfail(
     strict=True,
     reason="MySQL/MariaDB async execution arrives with issue #7 (asyncmy driver)",
 )
+DB_SET_DEFAULT_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql",
+    reason="MySQL and MariaDB have no ON DELETE SET DEFAULT: catalog.DbDefaultChild is not created",
+)

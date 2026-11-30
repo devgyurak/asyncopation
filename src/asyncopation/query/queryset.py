@@ -19,6 +19,7 @@ from django.db.models import Manager, QuerySet
 
 from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
+from asyncopation.deletion.api import delete_queryset
 from asyncopation.engine.evaluate import evaluate_list
 from asyncopation.engine.read import evaluate_count, evaluate_exists, evaluate_first, evaluate_get
 from asyncopation.errors import SyncEvaluationError
@@ -129,6 +130,12 @@ class AsyncQuerySet:
     async def aexists(self) -> bool:
         """Whether the QuerySet has any row (a ``LIMIT 1`` query unless the result cache is filled)."""
         return await evaluate_exists(self._queryset)
+
+    async def adelete(self) -> tuple[int, dict[str, int]]:
+        """Delete the rows with Django's cascade rules, as ``QuerySet.delete()`` (ADR-0013): the
+        number of deleted rows and the count per model label. ``pre_delete`` / ``post_delete`` are
+        sent with ``Signal.asend``; queryset-only, as in Django (``Model.aobjects`` has none)."""
+        return await delete_queryset(self._queryset)
 
     async def __aiter__(self) -> AsyncIterator[Any]:
         """Iterate the rows: evaluates like :meth:`alist` (filling the result cache) first."""

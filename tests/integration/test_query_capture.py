@@ -1,34 +1,45 @@
 """ADR-0005 integration Validation item (#9): `assert_num_queries` counts equal Django's
-`assertNumQueries` for an atomic block with savepoints. Until `async_atomic` (#19) the async side
-makes the calls of Django's nested `atomic()` blocks itself (`tests.support.capture.parity`)."""
+`assertNumQueries` for an atomic block with savepoints, run with `async_atomic` and, for the
+executor's own control calls, on a pinned executor (`tests.support.capture.parity`)."""
 
 import pytest
 
-from tests.support.capture.parity import asserted_with_django_count, parity, sync_orm_captured
+from tests.support.capture.parity import (
+    FORMS,
+    asserted_with_django_count,
+    parity,
+    sync_orm_captured,
+)
 
 ENDINGS = pytest.mark.parametrize("rolled_back", [False, True], ids=["commit", "rollback"])
+IN_EACH_FORM = pytest.mark.parametrize("form", FORMS)
 
 
+@IN_EACH_FORM
 @ENDINGS
-async def test_the_count_of_an_atomic_block_with_savepoints_equals_django(async_env, rolled_back):
+async def test_the_count_of_an_atomic_block_with_savepoints_equals_django(
+    async_env, form, rolled_back
+):
     # when
-    result = await parity(rolled_back=rolled_back)
+    result = await parity(form, rolled_back=rolled_back)
     # then
     assert result.async_count == result.sync_count == 10
 
 
+@IN_EACH_FORM
 @ENDINGS
-async def test_the_captured_statement_types_follow_django_in_order(async_env, rolled_back):
+async def test_the_captured_statement_types_follow_django_in_order(async_env, form, rolled_back):
     # when
-    result = await parity(rolled_back=rolled_back)
+    result = await parity(form, rolled_back=rolled_back)
     # then
     assert result.async_shapes == result.sync_shapes
 
 
+@IN_EACH_FORM
 @ENDINGS
-async def test_assert_num_queries_with_django_count_passes(async_env, rolled_back):
+async def test_assert_num_queries_with_django_count_passes(async_env, form, rolled_back):
     # when
-    error = await asserted_with_django_count(rolled_back=rolled_back)
+    error = await asserted_with_django_count(form, rolled_back=rolled_back)
     # then
     assert error is None
 

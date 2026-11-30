@@ -23,6 +23,7 @@ from django.db.models.expressions import RawSQL
 from asyncopation import aq
 from asyncopation.connection import registry
 from asyncopation.connection.executor import pin
+from asyncopation.transaction import async_atomic
 from harness.settings import VENDOR
 from tests.support.aio import collect, gather_or_stop_all, stop_all, wait_until
 from tests.support.alist_cases import ALIAS, pool_in_use, wait_pool_settled
@@ -123,17 +124,8 @@ def _locked_sync(build: Build, op: str, args: tuple[Any, ...], kwargs: dict[str,
 async def _locked_async(
     build: Build, op: str, args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> Any:
-    """The stand-in for `async_atomic` (#19): `begin()` / `commit()` (`rollback()` when the read
-    raised) on the pinned connection, the calls Django's outermost `atomic()` makes."""
-    async with pin(ALIAS) as executor:
-        await executor.begin()
-        try:
-            result = await getattr(aq(build()), op)(*args, **kwargs)
-        except BaseException:
-            await executor.rollback()
-            raise
-        await executor.commit()
-        return result
+    async with async_atomic(using=ALIAS):
+        return await getattr(aq(build()), op)(*args, **kwargs)
 
 
 async def _pinned_async(
@@ -153,8 +145,8 @@ async def compare_in_pin(build: Build, op: str, *args: Any, **kwargs: Any) -> Pa
 
 
 async def compare_in_transaction(build: Build, op: str, *args: Any, **kwargs: Any) -> Pair:
-    """The sync side inside `transaction.atomic()`, the async side in a transaction on a pinned
-    connection (`pin()` + `begin()` / `commit()`); both count BEGIN and COMMIT (or ROLLBACK)."""
+    """The sync side inside `transaction.atomic()`, the async side inside `async_atomic()`; both
+    count BEGIN and COMMIT (or ROLLBACK)."""
     sync = await sync_reading(lambda: _locked_sync(build, op, args, kwargs))
     async_ = await async_reading(lambda: _locked_async(build, op, args, kwargs))
     return Pair(sync, async_)

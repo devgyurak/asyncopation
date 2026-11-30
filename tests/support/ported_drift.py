@@ -61,6 +61,12 @@ type Pins = dict[tuple[str, str], tuple[str, ...]]
 PORTED: Pins = {
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
+    # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
+    # `populate` of a deprecated from_db() binding's populators, which keeps a None out of the
+    # peers list (#15, PR #85, ADR-0006 Decision 4).
+    ("db/models/query.py", "QuerySet.get"): ("be0e06fdd7ff7cd4",),
+    ("db/models/query.py", "QuerySet.first"): ("f7060eb84d25d0cb",),
+    ("db/models/query.py", "RelatedPopulator.populate"): ("2564666f090a9f1d",),
 }
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
@@ -85,7 +91,7 @@ REUSED: Pins = {
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
-PORT_FILES = ("_django/prefetch.py", "engine/prefetch_level.py")
+PORT_FILES = ("_django/prefetch.py", "engine/prefetch_level.py", "_django/query.py")
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
 
@@ -135,10 +141,10 @@ def without_the_installed_digest(pins: Pins) -> Pins:
 def ledger_version(key: tuple[str, str]) -> str:
     """The ``verified_against`` of the ledger entry that covers the function ``key`` names."""
     module = "django." + key[0].removesuffix(".py").replace("/", ".")
-    name = key[1].split(".")[0]
+    names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
     entries = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))["internal"]
     found = next(
-        (entry for entry in entries if entry["module"] == module and name in entry["names"]),
+        (entry for entry in entries if entry["module"] == module and names & set(entry["names"])),
         None,
     )
     if found is None:

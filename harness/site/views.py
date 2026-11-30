@@ -138,7 +138,7 @@ async def aopt_books_with_authors(request: HttpRequest) -> JsonResponse:
 
 @csrf_exempt
 async def aopt_create_order(request: HttpRequest) -> HttpResponse:
-    from asyncopation import async_atomic  # ty: ignore[missing-module-member]
+    from asyncopation import async_atomic
 
     payload = json.loads(request.body)
     async with async_atomic():

@@ -32,6 +32,7 @@ __all__ = [
     "configure",
     "ensure_driver",
     "is_configured_alias",
+    "require_alias",
     "setup",
 ]
 
@@ -137,6 +138,12 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
 def is_configured_alias(alias: str) -> bool:
     """Whether ``alias`` is a configured database (whatever its engine); raises when not configured."""
     return alias in _require_configured()
+
+
+def require_alias(alias: str) -> None:
+    """Raise the ``ImproperlyConfigured`` that ``ensure_driver(alias)`` would raise for an unknown
+    or unusable alias, without opening anything (``on_commit``, ADR-0011 Decision 10)."""
+    raise NotImplementedError
 
 
 def compile_wrapper(alias: str) -> Any:

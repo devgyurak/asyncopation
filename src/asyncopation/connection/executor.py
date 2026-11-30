@@ -51,6 +51,7 @@ __all__ = [
     "BorrowedExecutor",
     "Executor",
     "PinnedExecutor",
+    "TransactionState",
     "current_executor",
     "pin",
 ]
@@ -79,6 +80,18 @@ _BROKEN_MESSAGE = (
     "An error occurred in the current transaction. You can't execute queries until the end of "
     "the 'atomic' block."
 )
+
+
+class TransactionState(Protocol):
+    """What a pinned executor reads of the ``async_atomic`` state on its ``transaction`` slot
+    (ADR-0001 Decision 10b amendment, ADR-0011 Decision 8). Defined here so ``connection`` never
+    imports ``transaction``."""
+
+    @property
+    def needs_rollback(self) -> bool: ...
+
+    @property
+    def rollback_exc(self) -> BaseException | None: ...
 
 
 class Executor(Protocol):
@@ -253,7 +266,7 @@ class _PinnedStream:
             raise ConcurrentQueryError(executor._closed_message)
         if self.closed:
             raise ConcurrentQueryError("the stream was closed and can no longer be read")
-        executor._check_owner()
+        executor.check_owner()
         if self._chunks is None:
             raise RuntimeError("the stream was not entered; use `async with`")
         try:
@@ -342,6 +355,7 @@ class PinnedExecutor:
         self.depth = 1
         self._closed_message = _CLOSED_MESSAGE
         self.drivers_closed = False  # close() gave up on this pin (its block is still open)
+        self.transaction: TransactionState | None = None  # set by the outermost async_atomic
 
     def mark_drivers_closed(self) -> None:
         """``close()`` gave up waiting for this pin and closes the drivers: later use raises."""
@@ -358,14 +372,15 @@ class PinnedExecutor:
         task, owner = asyncio.current_task(), self._owner()
         return task is not None and task is owner
 
-    def _check_owner(self) -> None:
+    def check_owner(self) -> None:
+        """The closed and owner checks (not the busy check): ``on_commit`` uses it."""
         if self.closed:
             raise ConcurrentQueryError(self._closed_message)
         if not self._is_owner():
             raise ConcurrentQueryError(OWNER_MESSAGE)
 
     def _check(self) -> AsyncDbConnection:
-        self._check_owner()
+        self.check_owner()
         if self._busy:
             raise ConcurrentQueryError(_BUSY_MESSAGE)
         if self.broken:
@@ -464,10 +479,10 @@ class PinnedExecutor:
     async def rollback(self) -> None:
         """No-op on a broken transaction (the connection is already discarded): cleanup code must
         not replace the error that broke it."""
-        self._check_owner()
+        self.check_owner()
         try:
             if not self.broken:
-                await self._close_streams()  # a stream still open must not skip the ROLLBACK
+                await self.close_streams()  # a stream still open must not skip the ROLLBACK
         finally:
             if self.broken:  # already broken, or breaking while its streams were closed
                 self._in_transaction = False
@@ -484,7 +499,7 @@ class PinnedExecutor:
         await self._control("rollback_to_savepoint", sid)
 
     # -- teardown ------------------------------------------------------------------------
-    async def _close_streams(self) -> None:
+    async def close_streams(self) -> None:
         """Close every open stream and wait for closes under way; the first error is raised after
         all of them were tried."""
         failures: list[BaseException] = []
@@ -503,7 +518,7 @@ class PinnedExecutor:
         self.closed = True
         self.drivers_closed = False  # the block is over: the owner may borrow again
         try:
-            await self._close_streams()
+            await self.close_streams()
         finally:
             self._connection = None
 

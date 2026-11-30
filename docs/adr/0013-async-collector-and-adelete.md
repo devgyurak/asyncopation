@@ -373,7 +373,7 @@ This makes the collector items of ADR-0007 Validation concrete:
   `SET(value)`, DO_NOTHING, the DB_* handlers and an MTI child that is a cascade target.
 - integration: a cancellation during the atomic path rolls back, sends no `post_delete` after the
   cancel, leaves the pks as they were and returns the pool to its baseline.
-- MySQL / MariaDB (`XFAIL_UNTIL_ASYNCMY` until PR #70 merges, as ADR-0011 Decision 12): UPDATE
+- MySQL / MariaDB (run unmarked since PR #70 merged the asyncmy driver; no `XFAIL_UNTIL_ASYNCMY`): UPDATE
   rowcount (matched rows); MySQL's `update_can_self_select = False` path; the
   `delete_can_self_reference_subquery = False` path (MySQL and MariaDB); the nullable-CASCADE
   `None` update and `sort()` order.

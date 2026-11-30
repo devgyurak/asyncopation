@@ -490,7 +490,7 @@ async def test_a_deferred_key_is_reloaded_then_the_relation_got_on_the_one_path(
     assert len(outcome.statements) == 2
 
 
-async def test_a_deferred_key_of_a_peer_is_loaded_after_the_prefetch_prepared_the_peers(
+async def test_a_deferred_key_of_a_peer_is_loaded_over_the_peers_still_missing_it(
     compile_env,
 ):
     # given
@@ -500,6 +500,18 @@ async def test_a_deferred_key_of_a_peer_is_loaded_after_the_prefetch_prepared_th
     # then: that peer's own load, over the peers still missing the key
     assert outcome.params[0] == (3,)
     assert outcome.value_pk == 10
+
+
+async def test_an_mti_child_whose_inherited_pk_is_deferred_loads_a_reverse_one_to_one_directly(
+    compile_env,
+):
+    # given: `id` deferred, `place_ptr_id` loaded (`only("serves_pizza")`)
+    children = restaurants_without_parent_id(6, 7)
+    # when: no restaurant row for either parent
+    outcome = await run(compile_env, children[0], "restaurant", [])
+    # then: Django's `instance_attr` reads `instance.pk`: no key load, and no refusal
+    assert outcome.error_type == "RelatedObjectDoesNotExist"
+    assert len(outcome.statements) == 1
 
 
 async def test_a_vanished_peer_row_raises_its_does_not_exist_after_a_second_key_load(compile_env):

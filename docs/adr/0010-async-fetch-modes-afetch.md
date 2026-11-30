@@ -56,7 +56,8 @@
   cancellation per stage), Decision 9 (the ported functions and pins), Consequences (the divergences)
   and new Validation items; approved by: to be confirmed in the PR review; architect verdict: APPROVE
   (design check 2026-12-01, 9 required changes applied; amendment review 2026-12-01: APPROVE WITH
-  CHANGES, 3 required changes applied; re-review 2026-12-01: APPROVE)
+  CHANGES, 3 required changes applied; re-review 2026-12-01: APPROVE; review-round-1 re-review
+  2026-12-01: APPROVE)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /

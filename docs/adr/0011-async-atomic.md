@@ -14,8 +14,8 @@
   instance entered once, a shared instance always refuses, done tasks' records dropped, the exit
   with no record), Decision 6 (exit out of nesting order), Decisions 7, 8 and 9 (that exit's error
   and mark; the refusal as the one exception to Decision 9), Consequences, the divergence table and
-  Validation; approved by: (pending); architect verdict: APPROVE WITH CHANGES (architect review
-  2026-11-30, 7 changes applied). Then, after the implementation review (same PR): Decision 5 (an
+  Validation; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #88 review; architect
+  verdict: APPROVE WITH CHANGES (architect review 2026-11-30, 7 changes applied). Then, after the implementation review (same PR): Decision 5 (an
   outermost block held by a suspended async generator; done-callback wording; an exit matched to the
   record its frame entered, looking down only past records entered inside suspended async
   generators; an exit whose frame entered another task's record is refused for a shared instance
@@ -27,8 +27,9 @@
   only when the exit ended the transaction; `__aenter__` / `__aexit__`, not the drive loop, take the
   snapshot of `broken`), Decision 9 (`__aexit__` sets `rollback_exc` after a `BaseException`),
   Decision 10 (`check_owner()`), Consequences, the divergence table and Validation; approved by:
-  (pending; the cross-task close refusal supersedes the maintainer's direction and needs the
-  maintainer's confirmation); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30,
+  maintainer (@devgyurak), 2026-11-30 in the PR #88 review (confirmed: the refusal of an exit that
+  closes another task's generator supersedes the maintainer's earlier direction and was approved by
+  the maintainer, 2026-11-30 in the PR #88 review); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30,
   6 changes applied; the fallback and workaround changes after the maintainer's re-review of PR #88:
   APPROVE WITH CHANGES, 3 changes applied; the generator-held fallback (N4) after the second
   re-review: APPROVE WITH CHANGES, 3 changes applied)

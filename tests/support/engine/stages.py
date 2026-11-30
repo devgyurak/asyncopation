@@ -149,6 +149,22 @@ def access_error(result: list[Any], attribute: str) -> str:
     return blocked_access(result, attribute)[0]
 
 
+def installs_ported_populate(name: str, alias: str) -> bool:
+    """Whether the first `select_related` populator of case `name` gets the ported `populate`
+    (set on the instance, shadowing Django's method)."""
+    from asyncopation._django import query as dq
+
+    compiled = compile_case(name, alias)
+    queryset = QUERYSETS[name](alias)
+    (populator, *_) = dq.related_populators(
+        dq.klass_info(compiled.compiler),
+        dq.select(compiled.compiler),
+        alias,
+        dq.queryset_fetch_mode(queryset),
+    )
+    return "populate" in vars(populator)
+
+
 def blocked_access(result: list[Any], attribute: str) -> tuple[str, tuple[str, ...]]:
     """(class name of the error that reading `attribute` of the first instance raises, its notes);
     ("none", ()) when nothing is raised."""

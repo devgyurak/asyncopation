@@ -13,6 +13,7 @@ from tests.support.engine.stages import (
     cached_related,
     django_materialized,
     fetch_mode_names,
+    installs_ported_populate,
     materialize_error,
     materialized,
     none_flags,
@@ -417,11 +418,12 @@ def test_a_none_select_related_legacy_from_db_matches_django_in_fetch_raise(alia
     assert ours == django
 
 
-def test_the_roots_over_a_none_select_related_level_still_share_their_peers_list(alias):
+@pytest.mark.parametrize(
+    "name", ["legacy_none_related_raise_peers", "current_none_related_raise_peers"]
+)
+def test_the_roots_over_a_none_select_related_level_still_share_their_peers_list(alias, name):
     # when
-    shape, _caught = build_recording(
-        lambda: peer_shape(materialized("legacy_none_related_raise_peers", alias))
-    )
+    shape, _caught = build_recording(lambda: peer_shape(materialized(name, alias)))
     # then
     assert shape == (1, 2, True)
 
@@ -451,4 +453,18 @@ def test_materialize_caches_the_none_a_current_from_db_returns_at_a_select_relat
     # then
     assert cached_flags(result, "author") == [True, True]
     assert cached_related(result, "author") == [None, None]
-    assert peer_shape(result) == (1, 2, True)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        pytest.param("legacy_related_raise_peers", True, id="deprecated-override"),
+        pytest.param("current_none_related_raise_peers", True, id="current-override"),
+        pytest.param("book_select_related_author", False, id="no-override"),
+    ],
+)
+def test_only_the_populators_of_a_from_db_override_get_the_ported_populate(alias, name, expected):
+    # when
+    installed, _caught = build_recording(lambda: installs_ported_populate(name, alias))
+    # then: models without an override keep Django's populate
+    assert installed is expected

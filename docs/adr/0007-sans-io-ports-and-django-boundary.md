@@ -89,6 +89,9 @@ differential tests of the core itself. - generator protocol is less familiar.
    (`get_or_create`) are served by the engine runner through `asyncopation.transaction` (a
    downward import). Their shape is decided with that core (#21). A request that opens a block
    must re-resolve the executor and the compile `autocommit` flag inside it.*
+   *Clarified 2026-11-30 by [ADR-0012](0012-content-type-cache-priming.md) (#18, PR #83): no core yields
+   for `aprime_content_types()` yet; its plan and fill are pure `_django.contenttypes` halves and
+   it awaits `evaluate_list` directly, as `alist` does, until #15's `run_scopeless_core` exists.*
 2. **Fan-out.** The runner executes a `Batch` in parallel only with a borrowed executor, capped at
    a configurable width (default: pool max - 1), and sequentially with a pinned one.
 3. **Deletion.** The `Collector` core produces an inspectable plan before execution. Django's
@@ -100,6 +103,10 @@ differential tests of the core itself. - generator protocol is less familiar.
    *Amended 2026-11-30 (#14, PR #77): and before the GFK `afetch()` (#15): the core loads the missing `ContentType` rows with
    `Evaluate` and fills `ContentTypeManager._cache` with `_add_to_cache`, so the ported GFK code runs
    without I/O ([ADR-0010](0010-async-fetch-modes-afetch.md) Decision 7).*
+   *Clarified 2026-11-30 by [ADR-0012](0012-content-type-cache-priming.md) (#18, PR #83): the related
+   managers' generic relations are warmed too, by the user-called `aprime_content_types()`, whose
+   pure halves live in `_django/contenttypes.py`; until #15 brings `run_scopeless_core` its
+   three-line glue is an `async def` that awaits `evaluate_list` (no Django logic in it).*
 5. **`asyncopation._django`** (new bottom layer) is the only package that imports non-public Django
    APIs. Private attribute access (`qs._fetch_mode`, `compiler.klass_info`, `obj._state.peers`,
    `_prefetch_related_lookups`, ...) goes through `_django` accessors, and every such attribute is

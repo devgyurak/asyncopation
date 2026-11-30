@@ -3,6 +3,7 @@
 import pytest
 
 from tests.support.lifecycle_scripts import (
+    CONTENTTYPES_MISSING_PRIME,
     MYSQL_FAKE_OPEN,
     PSYCOPG_MISSING,
     PSYCOPG_MISSING_OPEN,
@@ -172,3 +173,35 @@ def test_intercept_is_listed_in_the_package_all_without_loading_the_hooks_module
     )
     # then
     assert (ran.returncode, ran.stdout) == (0, "['asyncopation', 'asyncopation.errors']")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param("import asyncopation", id="package"),
+        pytest.param("import asyncopation; asyncopation.aprime_content_types", id="lazy-helper"),
+        pytest.param("import asyncopation.query", id="query-facade"),
+        pytest.param("import asyncopation.query.contenttypes", id="helper-module"),
+    ],
+)
+def test_the_contenttypes_models_are_not_loaded_by_importing_the_helper(statement):
+    # when
+    ran = run_isolated(module_loaded_script(statement, "django.contrib.contenttypes.models"))
+    # then
+    assert (ran.returncode, ran.stdout) == (0, "False")
+
+
+def test_the_query_facade_does_not_import_the_content_types_helper():
+    # when
+    ran = run_isolated(
+        module_loaded_script("import asyncopation.query", "asyncopation.query.contenttypes")
+    )
+    # then
+    assert (ran.returncode, ran.stdout) == (0, "False")
+
+
+def test_priming_content_types_without_the_app_installed_raises_improperly_configured():
+    # when
+    ran = run_isolated(CONTENTTYPES_MISSING_PRIME)
+    # then
+    assert (ran.returncode, ran.stdout) == (0, "raised ImproperlyConfigured False")

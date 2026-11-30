@@ -354,10 +354,31 @@ class PrefetchedReadOutcome:
     sync_result: Any
 
 
-def _prefetched_manager(subject: str) -> Any:
+# subject -> (owner model, relation): a many-to-many manager either way and a generic relation on
+# both models that have one (issue #18); the owner is the first that has rows behind the relation.
+_PREFETCHED_RELATIONS = {
+    "tags": (Book, "tags"),
+    "tag-books": (Tag, "books"),
+    "author-comments": (Author, "comments"),
+    "book-comments": (Book, "comments"),
+}
+
+
+def prefetched_manager(subject: str) -> Any:
     """The prefetched related manager of `subject`: `books` (an author with at least two books, so
     the order across rows is checked), `orders` (a book with two orders; Order has no default
-    ordering) or `empty` (a book without orders)."""
+    ordering), `empty` (a book without orders) or one of `_PREFETCHED_RELATIONS`."""
+    if subject in _PREFETCHED_RELATIONS:
+        model, name = _PREFETCHED_RELATIONS[subject]
+        owner: Any = (
+            model.objects.prefetch_related(name)
+            .annotate(n=Count(name))
+            .filter(n__gte=1)
+            .order_by("pk")
+            .first()
+        )
+        assert owner is not None, f"the seed has no {model.__name__} with {name}"
+        return getattr(owner, name)
     if subject == "books":
         author: Any = (
             Author.objects.prefetch_related("books")
@@ -394,7 +415,7 @@ def _read_runs(manager: Any, wrapper: Any, pk: int) -> dict[str, tuple[Any, Any]
 
 
 def _sync_prefetched_read(subject: str, name: str) -> tuple[int, Any]:
-    manager = _prefetched_manager(subject)
+    manager = prefetched_manager(subject)
     cached = list(manager.all())
     sync_call = _read_runs(manager, None, cached[0].pk if cached else 0)[name][0]
     result: list[Any] = []
@@ -416,7 +437,7 @@ async def read_of_a_prefetched_manager(subject: str, name: str) -> PrefetchedRea
     if subject == "orders":
         await in_sync(_add_two_orders)
     sync_statements, sync_result = await in_sync(lambda: _sync_prefetched_read(subject, name))
-    manager = await in_sync(lambda: _prefetched_manager(subject))
+    manager = await in_sync(lambda: prefetched_manager(subject))
     cached = await in_sync(lambda: list(manager.all()))
     wrapper = aq(manager)
     run = _read_runs(manager, wrapper, cached[0].pk if cached else 0)[name][1]

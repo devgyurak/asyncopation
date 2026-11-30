@@ -797,7 +797,7 @@ ported = true
 module = "django.db.models.sql.compiler"
 names = ["SQLUpdateCompiler.pre_sql_setup", "SQLUpdateCompiler.execute_sql"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/engine/write.py"]
-reason = "Ported (ADR-0013 Decision 8): `pre_select` runs pre_sql_setup on a probe clone up to its pk SELECT, which `update_core` yields only when it does I/O (related updates, or several tables without `update_can_self_select`); `prepared_update` applies its rows to a copy compiled with only the base alias referenced and no related updates, so Django's own pre_sql_setup returns early at compile time; execute_sql's related-update loop and count rule are in `update_core`"
+reason = "Ported (ADR-0013 Decision 8): `pre_select` runs pre_sql_setup on a probe clone up to its pk SELECT, which `update_core` yields only when it does I/O (related updates, or several tables without `update_can_self_select`), and returns before building the pk query on the subquery path, which Django's own pre_sql_setup then runs at compile time; `prepared_update` applies its rows to a copy compiled with only the base alias referenced and no related updates, so Django's own pre_sql_setup returns early at compile time; execute_sql's related-update loop and count rule are in `update_core`"
 verified_against = "6.1.3"
 ported = true
 
@@ -874,9 +874,9 @@ verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
-names = ["_not_support_combined_queries", "_for_write"]
+names = ["_not_support_combined_queries", "_for_write", "_clone"]
 used_by = ["src/asyncopation/_django/update.py"]
-reason = "QuerySet.update's combined-query check and write flag, ported in `update_query` (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
+reason = "QuerySet.update's combined-query check and write flag, ported in `update_query`; `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
 verified_against = "6.1.3"
 
 [[attribute]]

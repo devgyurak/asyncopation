@@ -40,3 +40,16 @@ class SplitRouter:
 
     def db_for_write(self, model: Any, **hints: Any) -> str:
         return "primary"
+
+
+RAISING_WRITE_PATH = "tests.support.engine.routers.RaisingWriteRouter"
+
+
+class RaisingWriteRouter:
+    """``db_for_write`` raises: shows whether a write alias was asked for."""
+
+    def db_for_read(self, model: Any, **hints: Any) -> None:
+        return None
+
+    def db_for_write(self, model: Any, **hints: Any) -> str:
+        raise LookupError("the write router was asked")

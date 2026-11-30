@@ -36,6 +36,7 @@ from tests.support.engine.writes import (
     related_update_answers,
     restaurants,
     routed_update_alias,
+    update_alias_error_of_a_sliced_queryset,
     update_query,
 )
 
@@ -498,8 +499,9 @@ def test_update_queryset_core_leaves_the_queryset_s_query_untouched(alias):
     assert str(queryset.query) == before
 
 
-def test_update_core_given_another_alias_than_its_run_raises_before_any_request(alias):
-    # given: driven on `alias`, told to update on `default`
+async def test_update_core_given_another_alias_than_its_run_raises_before_any_request(alias):
+    # given: driven on `alias`, told to update on `default`, inside an event loop (outside one,
+    # Django's own connection is what a synchronous runner uses)
     query = update_query(books_over(alias), {"pages": 5})
     # when
     trace = drive_scripted(update_core(query, "default"), alias)
@@ -509,7 +511,7 @@ def test_update_core_given_another_alias_than_its_run_raises_before_any_request(
     assert trace.requests == []
 
 
-def test_update_queryset_core_given_another_alias_than_its_run_compiles_nothing(alias):
+async def test_update_queryset_core_given_another_alias_than_its_run_compiles_nothing(alias):
     # when
     trace = drive_scripted(update_queryset_core(books_over(alias), {"pages": 5}, "default"), alias)
     # then
@@ -524,11 +526,21 @@ def test_update_alias_is_the_write_router_s_alias():
     assert (routed.read_alias, routed.alias) == ("replica", "primary")
 
 
-def test_update_alias_marks_the_queryset_for_write():
-    # when
+def test_update_alias_leaves_the_queryset_untouched():
+    # when: Django sets `_for_write` only once its refusal checks passed, inside the update
     routed = routed_update_alias()
     # then
-    assert routed.for_write is True
+    assert routed.for_write is False
+
+
+def test_update_alias_refuses_a_sliced_queryset_before_asking_the_router():
+    # when
+    error = update_alias_error_of_a_sliced_queryset()
+    # then: Django's message, and the raising router was never asked
+    assert (type(error), str(error)) == (
+        TypeError,
+        "Cannot update a query once a slice has been taken.",
+    )
 
 
 def test_update_queryset_core_inlines_an_ordering_annotation(alias):

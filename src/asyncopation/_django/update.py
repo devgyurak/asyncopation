@@ -14,9 +14,11 @@ returns early, so compiling it does no I/O). No request, no ``await``.
 # Ported from django/db/models/sql/compiler.py::SQLUpdateCompiler.pre_sql_setup, SQLUpdateCompiler.execute_sql @ 6.1.3
 # Ported from django/db/models/sql/subqueries.py::UpdateQuery.update_batch @ 6.1.3
 # Changes: `QuerySet.update` stops before `mark_for_rollback_on_error` / `execute_sql` (the core
-# yields them; the caller resolves the alias, `self.db`); `pre_sql_setup` runs on a probe clone up
-# to the point where it would execute the pk SELECT, which the core yields as `Compile` + `Execute`
-# (its rows are one chunk); the rest is applied to a copy of the query that is compiled for the
+# yields them; the caller resolves the alias, `self.db`, with `update_alias`, which runs the same
+# checks first and asks the router through a clone); `pre_sql_setup` runs on a probe clone up to
+# the point where it would execute the pk SELECT, which the core yields as `Compile` + `Execute`
+# (its rows are one chunk), and returns before building the pk query on the subquery path (no
+# related updates and `update_can_self_select`: Django's own pre_sql_setup runs it at compile time); the rest is applied to a copy of the query that is compiled for the
 # UPDATE, with the related updates taken out and only the base alias referenced, so that Django's
 # own `pre_sql_setup` returns early at compile time; `execute_sql`'s related-update loop and count
 # rule live in the core; `update_batch`'s chunk loop lives in the core.
@@ -46,11 +48,25 @@ __all__ = [
 
 
 def update_alias(queryset: Any) -> str:
-    """The alias ``queryset.update()`` writes to: Django sets ``_for_write = True`` before it reads
-    ``self.db``, so the write router answers. The caller of ``update_queryset_core`` reads it with
-    this, outside ``compile_scope`` (routers are user code), and drives the core on it."""
-    queryset._for_write = True
-    return queryset.db
+    """The alias ``queryset.update()`` writes to, for the caller of ``update_queryset_core`` (read
+    outside ``compile_scope``: routers are user code). Django runs its refusal checks, sets
+    ``_for_write = True`` and then reads ``self.db``, so the write router answers; here the checks
+    run first too and the router is asked through a clone, so ``queryset`` is not touched (the core
+    sets ``_for_write`` on it after the same checks, as Django does)."""
+    _refuse_update(queryset)
+    clone = queryset._clone()
+    clone._for_write = True
+    return clone.db
+
+
+def _refuse_update(queryset: Any) -> None:
+    """The checks ``QuerySet.update`` runs before anything else."""
+    self = queryset
+    self._not_support_combined_queries("update")
+    if self.query.is_sliced:
+        raise TypeError("Cannot update a query once a slice has been taken.")
+    if self.query.distinct_fields:
+        raise TypeError("Cannot call update() after .distinct(*fields).")
 
 
 def update_query(queryset: Any, values: dict[str, Any]) -> Any:
@@ -58,11 +74,7 @@ def update_query(queryset: Any, values: dict[str, Any]) -> Any:
     (the combined / slice / ``distinct(*fields)`` checks first, then ``_for_write``)."""
     self = queryset
     kwargs = values
-    self._not_support_combined_queries("update")
-    if self.query.is_sliced:
-        raise TypeError("Cannot update a query once a slice has been taken.")
-    if self.query.distinct_fields:
-        raise TypeError("Cannot call update() after .distinct(*fields).")
+    _refuse_update(self)
     self._for_write = True
     query = self.query.chain(UpdateQuery)
     query.add_update_values(kwargs)
@@ -149,9 +161,11 @@ def pre_select(query: Any, using: str, check_connection: Callable[[Any], None]) 
 
     is_composite_pk = meta.is_composite_pk
     must_pre_select = count > 1 and not self.connection.features.update_can_self_select
-    if self.query.related_updates or must_pre_select:
-        return PreSelect(query, tuple(related_ids_index), is_composite_pk)
-    return None  # unreachable: the subquery path returned above
+    # Either we're using the idents in multiple update queries (so don't want them to change), or
+    # the db backend doesn't support selecting from the updating table (e.g. MySQL): the subquery
+    # path returned above, so `related_updates or must_pre_select` holds here.
+    assert self.query.related_updates or must_pre_select
+    return PreSelect(query, tuple(related_ids_index), is_composite_pk)
 
 
 def prepared_update(query: Any, pre: PreSelect, rows: Sequence[Any]) -> tuple[Any, list[Any]]:

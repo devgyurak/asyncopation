@@ -336,3 +336,14 @@ def routed_update_alias() -> RoutedUpdate:
         read_alias = queryset.db
         alias = update_alias(queryset)
         return RoutedUpdate(alias, queryset._for_write, read_alias)
+
+
+def update_alias_error_of_a_sliced_queryset() -> BaseException:
+    """The error of ``update_alias`` on a sliced QuerySet under a router whose ``db_for_write``
+    raises (so a router asked before the checks would show)."""
+    with override_settings(DATABASE_ROUTERS=[routers.RAISING_WRITE_PATH]):
+        try:
+            update_alias(Book.objects.all()[:3])
+        except BaseException as error:
+            return error
+    raise AssertionError("update_alias accepted a sliced QuerySet")

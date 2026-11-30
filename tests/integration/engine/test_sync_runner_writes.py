@@ -50,3 +50,11 @@ async def test_the_sync_runner_serves_send_signal_with_signal_send(writable_db):
     served = await sync_served("signal")
     # then
     assert served.result == served.expected
+
+
+async def test_the_sync_runner_drives_an_update_core_like_django_s_update(writable_db):
+    # when: an MTI update (pk pre-select, then the child and ancestor UPDATEs)
+    served = await sync_served("update")
+    # then
+    assert served.result == served.expected
+    assert served.result.result[1] > 0

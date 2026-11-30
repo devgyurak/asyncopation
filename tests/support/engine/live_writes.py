@@ -37,6 +37,7 @@ from asyncopation.engine.write import (
     delete_batch_core,
     raw_delete_core,
     update_batch_core,
+    update_core,
     update_queryset_core,
 )
 from asyncopation.transaction import async_atomic
@@ -415,11 +416,9 @@ def _comment_delete(queryset: QuerySet[Any]) -> Core[Any]:
 
 
 def _failing_update() -> Core[Any]:
-    """One ROWCOUNT UPDATE that violates NOT NULL (compiled directly: ``update_core`` runs only in
-    a compile scope, ``run_core``'s)."""
-    query = update_query(Book.objects.all(), FAILING_UPDATE)
-    compiled = yield Compile(query, ResultKind.ROWCOUNT)
-    return (yield Execute(compiled))
+    """One ROWCOUNT UPDATE that violates NOT NULL, through ``update_core`` (outside an event loop
+    the sync runner's Django connection is accepted)."""
+    return (yield from update_core(update_query(Book.objects.all(), FAILING_UPDATE), ALIAS))
 
 
 def _catching(request: Any) -> Core[Any]:
@@ -475,6 +474,20 @@ def _sync_mark_failure() -> SyncServed:
     return served
 
 
+def _sync_update() -> SyncServed:
+    """``update_queryset_core`` of an MTI update (pk pre-select, ancestor UPDATE) driven by the sync
+    runner, beside Django's own ``update()``; both rolled back."""
+    django = _django_side(lambda: Restaurant.objects.all().update(name="synced", seats=7))
+
+    def ours() -> Any:
+        queryset = Restaurant.objects.all()
+        return run_core_sync(
+            update_queryset_core(queryset, {"name": "synced", "seats": 7}, ALIAS), ALIAS
+        )
+
+    return SyncServed(_django_side(ours), django)
+
+
 def _sync_signal() -> SyncServed:
     signal = Signal()
     calls: list[dict[str, Any]] = []
@@ -497,6 +510,7 @@ SYNC_SCENARIOS: dict[str, Callable[[], SyncServed]] = {
     "atomic-failure": _sync_atomic_failure,
     "mark-failure": _sync_mark_failure,
     "signal": _sync_signal,
+    "update": _sync_update,
 }
 
 

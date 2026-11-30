@@ -9,19 +9,29 @@ canary too. The dump is the same on every supported Python (3.13 stopped dumping
 default).
 
 Each pin is the set of digests that have been reviewed: the first is the version the ledger's
-``verified_against`` names (6.1.3), the next ones are upstream (Django main) versions someone read
-the diff of and found harmless for the port or the no-I/O claim. The drift test passes when the
-installed function's digest is in its set and otherwise fails naming the function, so a red canary
-means only an upstream change nobody has reviewed yet.
+``verified_against`` names, the next ones are upstream (Django main) versions someone read the diff
+of and found harmless for the port or the no-I/O claim. The drift test passes when the installed
+function's digest is in its set and otherwise fails naming the function and its digest, so a red
+canary means only an upstream change nobody has reviewed yet. When the installed Django is the
+``verified_against`` version, the first digest must be the installed one.
 
-- Upstream changes a pinned function: read the upstream diff; if the port and the no-I/O claim
-  still hold, add the new digest (``function_digest`` over that Django source, the same on Python
-  3.12 and 3.13+) with a comment: review date, upstream commit, what changed, why it is harmless.
-  If they do not hold, update the port instead (and report it).
-- The ledger's ``verified_against`` moves to a new Django version: make that version's digest the
-  first of each set and remove the digests of older versions.
+- The canary reports an unreviewed digest (Django main changed a pinned function; leave
+  ``verified_against`` alone): read the upstream diff. If the port and the no-I/O claim still hold,
+  add the digest (``function_digest(path, qualname, root=<scratch copy of that Django's package>)``,
+  the same on Python 3.12 and 3.13+; never change the locked environment) with a comment: review
+  date, upstream commit, what changed, why it is harmless. If they do not hold, do not add it: the
+  canary stays red until the port is adapted so that it holds on both versions, or (a ``REUSED``
+  function that now does I/O) ported and moved to ``PORTED``, possibly with the next Django minor;
+  tell the maintainer.
+- The ledger's ``verified_against`` moves to a new Django version (an upgrade): re-read the ports
+  against the diff, then keep only the new version's digest in each set (reviewed main digests go
+  too; the canary reports main again and it is reviewed against the new base).
 - Port or rely on another function: add its pin here, list the module that carries its
   ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger.
+
+Known gap: a digest covers the function's own AST, not the module-level names it uses (an upstream
+change that only rebinds an imported name, as 816ea69cb8d2 rebound ``cached_property``, would not
+move it); read the module's import changes when reviewing a diff.
 """
 
 from __future__ import annotations
@@ -30,20 +40,23 @@ import ast
 import hashlib
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import django
 
 _DJANGO = Path(django.__file__).resolve().parent
-_SRC = Path(__file__).resolve().parents[2] / "src" / "asyncopation"
+_ROOT = Path(__file__).resolve().parents[2]
+_SRC = _ROOT / "src" / "asyncopation"
+_LEDGER = _ROOT / "docs" / "django-api-ledger.toml"
 _DESCRIPTORS = "db/models/fields/related_descriptors.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
 type Pins = dict[tuple[str, str], tuple[str, ...]]
 
-# (path below the django package, qualified name) -> the reviewed digests of its AST, Django 6.1.3
-# (the ledger's `verified_against`) first.
+# (path below the django package, qualified name) -> the reviewed digests of its AST, the ledger's
+# `verified_against` version first.
 PORTED: Pins = {
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
@@ -88,27 +101,69 @@ def _find(module: ast.Module, qualname: str) -> ast.AST:
     return node
 
 
-def function_digest(path: str, qualname: str) -> str:
-    """The digest of ``qualname``'s AST in ``django/<path>``."""
-    module = ast.parse((_DJANGO / path).read_text(encoding="utf-8"))
+def function_digest(path: str, qualname: str, root: Path | None = None) -> str:
+    """The digest of ``qualname``'s AST in ``<root>/<path>``; ``root`` is a ``django`` package
+    directory, the installed one by default (another one: a scratch copy of Django main)."""
+    module = ast.parse(((root or _DJANGO) / path).read_text(encoding="utf-8"))
     dump = ast.dump(_find(module, qualname), include_attributes=False, **_DUMP_OPTIONS)
     return hashlib.sha256(dump.encode()).hexdigest()[:16]
+
+
+def installed_digests(pins: Pins) -> dict[tuple[str, str], str]:
+    """The digest of each function of ``pins`` in the installed Django."""
+    return {key: function_digest(*key) for key in pins}
 
 
 def unreviewed(pins: Pins) -> dict[tuple[str, str], str]:
     """The functions of ``pins`` whose installed AST has a digest outside their reviewed set, with
     that digest (empty when every one is reviewed)."""
-    current = {key: function_digest(*key) for key in pins}
+    current = installed_digests(pins)
     return {key: digest for key, digest in current.items() if digest not in pins[key]}
 
 
 def without_the_installed_digest(pins: Pins) -> Pins:
     """``pins`` with the installed digest of each function removed from its reviewed set: what the
     table looks like when an upstream change has not been reviewed yet."""
+    current = installed_digests(pins)
     return {
-        key: tuple(digest for digest in reviewed if digest != function_digest(*key))
+        key: tuple(digest for digest in reviewed if digest != current[key])
         for key, reviewed in pins.items()
     }
+
+
+def ledger_version(key: tuple[str, str]) -> str:
+    """The ``verified_against`` of the ledger entry that covers the function ``key`` names."""
+    module = "django." + key[0].removesuffix(".py").replace("/", ".")
+    name = key[1].split(".")[0]
+    entries = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))["internal"]
+    return next(
+        entry["verified_against"]
+        for entry in entries
+        if entry["module"] == module and name in entry["names"]
+    )
+
+
+def ledger_version_of(pins: Pins) -> str:
+    """The one ``verified_against`` of the ledger entries that cover ``pins``."""
+    (version,) = {ledger_version(key) for key in pins}
+    return version
+
+
+def stale_first_digests(pins: Pins, installed: str) -> dict[tuple[str, str], str]:
+    """When the ``installed`` Django is the ``verified_against`` version of a function, its first
+    reviewed digest must be the installed one: the functions where it is not, with the installed
+    digest. Nothing is checked against another version (the canary on Django main)."""
+    return {
+        key: digest
+        for key, digest in installed_digests(pins).items()
+        if ledger_version(key) == installed and pins[key][0] != digest
+    }
+
+
+def with_another_reviewed_digest_first(pins: Pins) -> Pins:
+    """``pins`` with another reviewed digest in front of each set, so the installed one is not the
+    first: what the table looks like on Django main after an upstream change was reviewed."""
+    return {key: ("0" * 16, *reviewed) for key, reviewed in pins.items()}
 
 
 def header_names() -> set[tuple[str, str]]:

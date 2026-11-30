@@ -37,14 +37,19 @@ description: Procedure for porting or reusing Django internals (ModelIterable, p
    (`tests/unit/django_drift/test_ported_functions_drift.py` checks both). Each pin is the set of
    reviewed digests, the `verified_against` version's first; compute one with
    `function_digest("<path below django/>", "<qualname>")` (the same on Python 3.12 and 3.13+).
-   When the `django-main` canary reports an unreviewed digest: read the upstream diff of that
-   function; if the port and the no-I/O claim still hold, add the new digest to its set with a
-   comment (review date, upstream commit, what changed, why it is harmless), computed from that
-   Django source in a scratch directory (never change the locked environment); otherwise update the
-   port. Do not mark the pins `django_pin`: the canary must run them (ADR-0010 Decision 9).
+   When the `django-main` canary reports an unreviewed digest (leave `verified_against` alone):
+   read the upstream diff of that function, and the module's import changes (the digest does not
+   cover the module-level names it uses). If the port and the no-I/O claim still hold, add the new
+   digest to its set with a comment (review date, upstream commit, what changed, why it is
+   harmless), computed with `function_digest(path, qualname, root=<scratch copy of that Django's
+   django/ package>)` (never change the locked environment). If they do not hold, do not add it:
+   leave the canary red and tell the maintainer (adapt the port so it holds on both versions, or
+   port a `REUSED` function that now does I/O and move it to `PORTED`, possibly with the next
+   Django minor). Do not mark the pins `django_pin`: the canary must run them (ADR-0010 Decision 9).
 6. **Verify**: `uv run python -m tools.guards` (no A201/A202/A203), `uv run lint-imports`.
 
 When Django is upgraded: for each ledger entry, diff upstream between the old and new
 `verified_against` versions (`git diff 6.1.3..6.1.4 -- django/db/models/query.py` in a Django
-checkout), apply relevant changes to ports, bump `verified_against`, make the new version's digest
-the first of each set in `tests/support/ported_drift.py` and remove the digests of older versions.
+checkout), apply relevant changes to ports, bump `verified_against`, and keep only the new version's
+digest in each set of `tests/support/ported_drift.py` (reviewed main digests go too: the canary
+reports main again and it is reviewed against the new base).

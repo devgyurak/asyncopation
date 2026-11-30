@@ -1,6 +1,6 @@
 # Software architecture proposal - contracts, seams and lifecycle
 
-- Status: **Research record.** The decisions are ADR-0001..0007 (Accepted) and ADR-0008 (Accepted).
+- Status: **Research record.** The decisions are ADR-0001..0007 (Accepted), ADR-0008 (Accepted) and ADR-0009 (Accepted; partially supersedes ADR-0006 Decision 3).
   Where this document and an ADR differ, the ADR wins; the architect review refined several points
   below (layer order, owner rule, observer style, `aobjects` shape, `_django` enforcement).
 - Date: 2026-11-24

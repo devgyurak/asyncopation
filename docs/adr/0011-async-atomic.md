@@ -207,8 +207,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    only past records that async generators entered: such a record above it means a generator
    iterated by this task holds the same shared instance inside the block, and the exit leaves out
    of nesting order, Decision 6. An async generator's own exit finds its record anywhere in the
-   task's list (it may be closed inside a later block of the task, also out of order). When no record of the current task matches, an exit whose frame
-   entered a record of another task (that task's generator closed inside this task's block) takes
+   task's list (it may be closed inside a later block of the task, also out of order). When no
+   record of the current task matches, an exit whose frame entered a record of another task (that task's generator closed inside this task's block) takes
    the path of an exit from a task without records, below - a shared instance refuses it and this
    task's block stays intact; when no record matches anywhere (an exit through
    `contextlib.AsyncExitStack`, or `__aexit__` called from another frame), the task's last record
@@ -227,8 +227,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    `GeneratorExit` of a finalizer task would be lost. A shared instance also drops a task's records
    once the task is done (a done callback, registered once per task from the instance's second
    entry on; the records of tasks already done then are dropped at that entry) and before it
-   refuses an exit: a done task can exit nothing, and a `rollback_exc` traceback (through `asyncio.timeout`, for instance) can hold the task and keep
-   its record alive. When the instance has no record for the exit at all (never entered, already
+   refuses an exit: a done task can exit nothing, and a `rollback_exc` traceback (through
+   `asyncio.timeout`, for instance) can hold the task and keep its record alive. When the instance has no record for the exit at all (never entered, already
    exited, or the owner task was collected), an exit with an exception does nothing and lets that
    exception propagate, and an exit without one raises `RuntimeError` (a message of its own). A
    refused or abandoned block's pin is released when its record goes: when the owner task is
@@ -246,8 +246,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    that opened it is suspended - in the `async for` body as well as after `break` - any use of it
    raises `ConcurrentQueryError` naming `contextlib.aclosing`, before anything is sent. Sync Django
    runs such a loop body in the generator's transaction; here the loop body must not use that
-   alias (a divergence). A generator driven by
-   `contextlib.asynccontextmanager` is exempt (its `async with` body is meant to run inside the
+   alias (a divergence). A generator driven by `contextlib.asynccontextmanager` is exempt (its `async with` body is meant to run inside the
    block). Once the generator's own exit has ended the block, the task borrows again, as in Django
    after reference counting closed the generator.
 

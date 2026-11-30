@@ -171,9 +171,29 @@ CASES: dict[str, Case] = {
     ),
 }
 
+_NO_QUERY_IN_BOTH_MODES = (
+    "author-null-publisher",
+    "book-author-cached",
+    "category-root-parent",
+    "restaurant-owner-on-cached-parent",
+    "unpickled-restaurant-place-ptr",
+    "unsaved-author-profile",
+)
 CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
-# Django against Django only.
-ALL_CASE_NAMES = list(CASES)
+MODES = ("peers", "one")
+
+# (case, mode) pairs Django answers without a query: a cached relation, a null key, an ancestor's
+# cache, an unsaved parent, and the MTI parent `FETCH_ONE` builds from the child's columns (a
+# loaded or unpickled restaurant; the unpickled one has no peers in either mode).
+_NO_QUERY = frozenset(
+    {(name, mode) for name in _NO_QUERY_IN_BOTH_MODES for mode in MODES}
+    | {("restaurant-place-ptr", "one")}
+)
+# Statements Django runs for each (case, mode): none for the pairs above, one query for the
+# relation otherwise, so a run where both sides queried nothing cannot pass as equal.
+EXPECTED_STATEMENTS = {
+    (name, mode): 0 if (name, mode) in _NO_QUERY else 1 for name in CASES for mode in MODES
+}
 
 
 # -- outcome and state ------------------------------------------------------------------------

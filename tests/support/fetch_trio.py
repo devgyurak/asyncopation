@@ -66,6 +66,10 @@ CASES: dict[str, FetchCase] = {
     "author-profile-many": FetchCase(lambda: Author.objects.order_by("pk")[:6], "profile", "many"),
     "place-restaurant-many": FetchCase(lambda: Place.objects.order_by("pk"), "restaurant", "many"),
 }
+# Statements Django runs for each case: none for the MTI parent `fetch_one` builds from the child's
+# columns, one query otherwise, so a run where every side queried nothing cannot pass as equal.
+EXPECTED_STATEMENTS = {name: 0 if name == "restaurant-place-ptr-one" else 1 for name in CASES}
+CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
 # (case, runner): every case on the sync runner and on the async one.
 CASE_RUNNERS = [
     pytest.param(name, runner, id=f"{name}-{runner}")

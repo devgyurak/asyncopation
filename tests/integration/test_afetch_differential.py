@@ -8,8 +8,9 @@ import pytest
 from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
 
 from tests.support.afetch_differential import (
-    ALL_CASE_NAMES,
     CASE_NAMES,
+    DJANGO_MODES,
+    EXPECTED_STATEMENTS,
     FETCH_ONE_TRACKING,
     afetch_differential,
     django_read,
@@ -44,7 +45,16 @@ async def test_afetch_runs_the_statements_attribute_access_runs(async_env, name,
     assert differential.afetch.statements == differential.django.statements
 
 
-@pytest.mark.parametrize("name", ALL_CASE_NAMES)
+@pytest.mark.parametrize("mode", ["peers", "one"])
+@pytest.mark.parametrize("name", CASE_NAMES)
+async def test_attribute_access_runs_the_expected_statements_in_each_case(async_env, name, mode):
+    # when
+    django = await django_read(name, DJANGO_MODES[mode])
+    # then: one query for a relation to load, none for one answered without a query
+    assert len(django.statements) == EXPECTED_STATEMENTS[(name, mode)]
+
+
+@pytest.mark.parametrize("name", CASE_NAMES)
 async def test_fetch_one_tracking_matches_fetch_one(async_env, name):
     # when: the self-check of the Django mode `AFETCH_ONE` is compared with
     tracking, plain = (

@@ -103,6 +103,13 @@ EXPECTED_CACHED = {
     "place-restaurant": N_PLACES,  # a place that is not a restaurant caches None
     "no-instance": 0,
 }
+# Of those, the instances whose relation is cached as None, for the cases where some are: a
+# dangling key or a missing reverse one-to-one, not only "every instance cached something".
+EXPECTED_NONE = {
+    "review-dangling-book": 2,
+    "author-profile": N_AUTHORS - N_AUTHORS // 2,
+    "place-restaurant": N_PLACES - N_RESTAURANTS,
+}
 # every case Django does not reject: one without an `EXPECTED_CACHED` entry fails with a KeyError
 SUCCEEDING_CASES = [pytest.param(name, id=name) for name in CASES if name not in FAILING_CASES]
 
@@ -114,6 +121,15 @@ def cached_relation_count(name: str, outcome: Any) -> int | None:
     lookup = CASES[name][1]
     rows = outcome[0]
     return sum(1 for _snapshot, _prefetched, cached in rows if lookup in dict(cached))
+
+
+def cached_none_count(name: str, outcome: Any) -> int | None:
+    """How many instances in the state `outcome` cache None for the case's lookup."""
+    if outcome_kind(outcome) == "error":
+        return None
+    lookup = CASES[name][1]
+    rows = outcome[0]
+    return sum(1 for _snapshot, _prefetched, cached in rows if dict(cached).get(lookup, 0) is None)
 
 
 def outcome_kind(outcome: Any) -> str:

@@ -445,11 +445,16 @@ uv sync --group mysql-sync   # dev + e2e groups + mysqlclient (a plain `uv sync`
 make db-up                  # PostgreSQL, MySQL, MariaDB via docker compose (tmpfs)
 make check                  # ruff + ty + import-linter + guards + agent config sync + unit tests
 make test-int               # integration tests (ASYNCOPATION_DB=postgresql|mysql|mariadb)
-make test-e2e               # boots uvicorn on the harness site
+make test-e2e               # boots uvicorn on the harness site (ASYNCOPATION_DB as above)
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation
 make help                   # everything else
 ```
+
+`harness/settings.py` reads `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
+`ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE` and `ASYNCOPATION_LOG_LEVEL`. On MySQL/MariaDB the
+e2e lifespan tests log the server in as a user of its own, created through the container's root
+account (`ASYNCOPATION_DB_ROOT_PASSWORD`, default `asyncopation`; see the `test-db` skill).
 
 Tooling: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (format + lint),
 ty (types), import-linter (layers), project guards in `tools/guards`, k6 (load).

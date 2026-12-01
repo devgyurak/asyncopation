@@ -14,14 +14,16 @@ from typing import Any, Literal
 from asgiref.sync import sync_to_async
 from django.db import connections
 
-from tests.support.aio import collect, wait_until
+from tests.support.aio import collect
 from tests.support.mysql_env import (
     admin_query,
     connection_id,
     insert_named,
     open_my_driver,
+    poll_server,
     scratch_count,
     scratch_names,
+    waits_for_a_row_lock,
 )
 from tests.support.mysql_reference import real_wrapper
 
@@ -319,14 +321,9 @@ async def _until_blocked(blocked_thread: int) -> None:
     """Wait until the server shows `blocked_thread` waiting for a lock."""
 
     async def waiting() -> bool:
-        rows = await admin_query(
-            "SELECT COUNT(*) FROM information_schema.innodb_trx "
-            "WHERE trx_state = 'LOCK WAIT' AND trx_mysql_thread_id = %s",
-            (blocked_thread,),
-        )
-        return bool(rows[0][0])
+        return await waits_for_a_row_lock(blocked_thread)
 
-    await wait_until(waiting, within=10.0)
+    await poll_server(waiting, within=10.0)
 
 
 async def _hold_row_two_and_wait_for_row_one(other: Any, table: str) -> asyncio.Task[None]:

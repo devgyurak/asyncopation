@@ -31,6 +31,7 @@ from tests.support.mysql_env import (
     kill_thread,
     live_threads_settle_to,
     open_my_driver,
+    poll_server,
     settled_stats,
     statement_running,
     timed,
@@ -330,7 +331,7 @@ async def cancel_during_sleep(
                 await conn.fetch_all(sql, None)
 
     task = asyncio.create_task(worker())
-    await wait_until(lambda: statement_running(marker))
+    await poll_server(lambda: statement_running(marker))
     task.cancel()
     await asyncio.wait([task])
     after = await settled_stats(driver)
@@ -358,7 +359,7 @@ async def rollback_after_cancel_in_transaction(driver: Any) -> RollbackAfterCanc
     async with driver.connection() as conn:
         await conn.begin()
         task = asyncio.create_task(conn.fetch_all(sql, None))
-        await wait_until(lambda: statement_running(marker))
+        await poll_server(lambda: statement_running(marker))
         task.cancel()
         await asyncio.wait([task])
         error = await error_of(conn.rollback())
@@ -404,7 +405,7 @@ async def cancel_an_autocommit_write(driver: Any, table: str) -> CancelledAutoco
         return task.done() or await statement_running(marker)
 
     try:
-        await wait_until(on_the_server)
+        await poll_server(on_the_server)
     finally:
         task.cancel()
         await asyncio.wait([task])
@@ -414,7 +415,7 @@ async def cancel_an_autocommit_write(driver: Any, table: str) -> CancelledAutoco
         return await admin_scalar(f"SELECT qty FROM {table} WHERE name = 'a'") == 1
 
     with contextlib.suppress(TimeoutError):  # `qty_after` then reports what the server kept
-        await wait_until(committed, within=WRITE_SLEEP_SECONDS + 6.0)
+        await poll_server(committed, within=WRITE_SLEEP_SECONDS + 6.0)
     qty = await admin_scalar(f"SELECT qty FROM {table} WHERE name = 'a'")
     return CancelledAutocommitWrite(task.cancelled(), running, int(qty))
 

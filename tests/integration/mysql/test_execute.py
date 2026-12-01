@@ -227,3 +227,27 @@ async def test_execute_many_update_reports_the_batch_rowcount(driver, scratch):
     # then
     assert isinstance(result, ExecResult)
     assert result.rowcount == 2
+
+
+@MARIADB_ONLY
+async def test_delete_returning_without_match_yields_empty_rows_on_mariadb(driver, scratch):
+    # given
+    async with driver.connection() as conn:
+        # when
+        result = await conn.execute(f"DELETE FROM {scratch} WHERE id < 0 RETURNING id", None)
+    # then
+    assert result == ExecResult(rowcount=0, rows=[])
+
+
+@MARIADB_ONLY
+async def test_delete_returning_with_a_constant_false_where_yields_no_result_set_on_mariadb(
+    driver, scratch
+):
+    # given: MariaDB answers an impossible WHERE with an OK packet instead of an empty result
+    # set (mysqlclient's cursor.description is None for it too), so there are no rows to return
+    async with driver.connection() as conn:
+        # when
+        result = await conn.execute(f"DELETE FROM {scratch} WHERE 0 RETURNING id", None)
+    # then
+    assert result.rowcount == 0
+    assert result.rows is None

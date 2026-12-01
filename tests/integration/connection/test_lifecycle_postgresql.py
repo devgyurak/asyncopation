@@ -21,15 +21,17 @@ from tests.support.lifecycle.helpers import (
     pg_version_number,
     prepared_names,
 )
+from tests.support.lifecycle.live import (
+    ensure_after_rename,
+    live_database_name,
+    rename_then_restore,
+)
 from tests.support.lifecycle.loops import open_in_second_loop
 from tests.support.lifecycle.postgres import (
     attempts_reading_pg_version_without_injection,
     compile_attempts_with_injected_wrapper,
     current_database_of_driver,
-    ensure_after_rename,
     fail_first_open_then_recover,
-    live_database_name,
-    rename_then_restore,
     server_connections,
     server_connections_after_settling,
 )

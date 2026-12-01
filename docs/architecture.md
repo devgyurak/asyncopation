@@ -104,7 +104,8 @@ contract as `run_core`. `engine.prefetch_level.prefetch_level_core(instances, na
 (`single=True`), split at `list(rel_qs)` (one `Evaluate`); the halves before and after it are in
 `_django.prefetch` (the preparation loop with its `_prefetched_objects_cache = {}`, `get_prefetcher`,
 the second `is_fetched` filter, `get_prefetch_querysets`; the assignment, which skips an instance
-whose relation was cached, or whose key changed, during the await, ADR-0010 Decision 8). It supports
+whose relation was cached, or whose key changed, during the await, and leaves one whose key attname
+was deferred again uncached without reading it, ADR-0010 Decision 8). It supports
 the forward foreign key and one-to-one (MTI parent link included) and the reverse one-to-one, whose
 `get_prefetch_querysets` are ported split before their evaluation (the loop that sets each loaded
 object's reverse cache runs after the `Evaluate`, before the assignment, in Django's order); an
@@ -125,8 +126,9 @@ one-to-one, the parent chain's link), the pure halves return `LoadAttname` inste
 that field with the call's mode first and runs `__get__` again from its start (ADR-0010 Decision 2's
 nested loads; on the many-path after `prepare_objects`, for the first missing peer whose key is
 deferred); after the requester's own key load whose write-back ran, the relation cache entry that
-write-back left (a `select_related` base manager's copy) is read as a miss, as Django's single pass
-never sees it, and the one-path's re-check compares the cache with the entry it started from. A deferred field is loaded by `fetch.field`: `fetch_many_core` asks for the batch size
+write-back left (a `select_related` base manager's copy) is taken off the instance, as Django's
+single pass never sees it, and put back only when the call then raises while the relation is
+uncached and the key unchanged. A deferred field is loaded by `fetch.field`: `fetch_many_core` asks for the batch size
 (`BatchSize`) and evaluates one `values_list("pk", attname)` QuerySet per batch, `fetch_one_core`
 runs the `refresh_from_db` subset's `get()` and its write-back (the value is then read through the
 class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the single-level prefetch core over the live
@@ -134,7 +136,7 @@ peers whose relation is missing) when `AFETCH_PEERS` finds more than one live pe
 `fetch_one_core` (one `get_core`). The statements run on `current_executor` of the QuerySet's alias.
 After the many-path, or a one-path load that assigned, the cache is read as Django's `__get__` reads
 it after `fetch()`; when another task changed the instance's key during the await (the load then
-left it uncached, or that task cached a relation for the new key), or cached another relation during a
+left it uncached, or that task cached a relation for the new key), or cached the relation during a
 one-path load (which then does not assign), `__get__` runs again with the same mode, and its
 pre-checks serve a cached relation, null check included, without a query (Decision 8). The forward
 one-path drops the no-row `DoesNotExist` of its `get()` in those two cases instead of raising it for
@@ -142,9 +144,14 @@ a key the instance no longer has. Every object it loads is `FETCH_RAISE_PEERS` (
 model whose base manager selects for update is refused on both paths wherever a query would load it
 (`NotImplementedError`; an MTI parent built from the child's columns runs none and is not refused):
 Django's `get()` reads the alias's features there, which no scopeless request answers (Django
-itself raises `TransactionManagementError` outside `atomic` and runs inside it). So is a subclass of
+itself raises `TransactionManagementError` outside `atomic` and runs inside it), and so is one whose
+base manager has its own `prefetch_related` lookups (Decision 6; on the one-path, the `Evaluate` of
+its `get()`); when the relation's key is deferred, both follow its nested key statement, as Django
+loads the key before it evaluates that QuerySet. So is a subclass of
 Django's relation descriptors that overrides a method the port replaces (`get_object`, `fetch_one`,
-`fetch_many`, `get_prefetch_querysets`), which the ported logic would bypass. A deferred field's
+`fetch_many`, `get_prefetch_querysets`), which the ported logic would bypass, and a nested load whose
+attname's class attribute is no `DeferredAttribute` (Django would call that descriptor; refused
+before that nested load's I/O, named after the relation or field asked for, ADR-0010 Decision 2). A deferred field's
 one-path and many-path re-check the field and the pk after the await (a value another task wrote is
 kept; a re-keyed peer stays deferred, a re-keyed instance is loaded again; the one-path writes back
 nothing, as one unit, in those cases) and refuse, before any I/O, a base manager that selects for

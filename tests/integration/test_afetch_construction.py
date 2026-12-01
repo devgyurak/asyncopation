@@ -9,12 +9,12 @@ from tests.support.watched_models import afetch_error, evaluation_error
 async def test_a_lazy_load_while_aq_builds_an_instance_is_sync_only(async_env):
     # when
     error = await evaluation_error()
-    # then
-    assert error == "SynchronousOnlyOperation"
+    # then: raised by the `post_init` handler's read
+    assert error == ("SynchronousOnlyOperation", True)
 
 
 async def test_a_lazy_load_while_afetch_builds_refresh_from_db_s_instance_is_sync_only(async_env):
     # when
     error = await afetch_error()
-    # then
-    assert error == "SynchronousOnlyOperation"
+    # then: raised by the `post_init` handler's read
+    assert error == ("SynchronousOnlyOperation", True)

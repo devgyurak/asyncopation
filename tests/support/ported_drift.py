@@ -223,7 +223,7 @@ def ledger_version(key: tuple[str, str]) -> str:
     """The ``verified_against`` of the ledger entry that covers the function ``key`` names: an
     ``[[internal]]`` entry naming it or its class, else an ``[[attribute]]`` entry of its class (a
     reused method called through registered attributes of its class, such as
-    ``ImageFileDescriptor.__set__`` behind ``FileDescriptor.field``)."""
+    ``ForeignKeyDeferredAttribute.__set__`` behind ``ForeignKeyDeferredAttribute.field``)."""
     module = "django." + key[0].removesuffix(".py").replace("/", ".")
     names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
     ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))

@@ -13,8 +13,9 @@ columns without a query) on ``run_scopeless_core``; then the cache is read as Dj
 link), it loads it first through the instance's mode: here the pure parts return ``LoadAttname``,
 the field is loaded with the call's mode, and ``__get__`` runs again from its start (Decision 2's
 nested loads); after the requester's own key load whose write-back ran, the relation cache entry
-that write-back left is read as a miss, as Django's single pass never sees it. Every model instance
-the load creates is ``FETCH_RAISE_PEERS`` (Decision 3).
+that write-back left is taken off the instance, as Django's single pass never sees it, and put back
+when the call ends with an exception while the relation is uncached and the key unchanged. Every
+model instance the load creates is ``FETCH_RAISE_PEERS`` (Decision 3).
 """
 
 # Ported from django/db/models/fetch_modes.py::FetchPeers.fetch @ 6.1.3
@@ -71,36 +72,49 @@ async def afetch(instance: Any, name: str, /, *, mode: AFetchMode = AFETCH_PEERS
     fetcher = fetch.resolve(instance, name)
     if not isinstance(mode, AFetchMode):
         raise TypeError(f"afetch() mode must be AFETCH_ONE or AFETCH_PEERS, not {mode!r}")
-    value, _wrote_back = await _afetch(fetcher, instance, mode)
+    value, _wrote_back = await _afetch(fetcher, instance, mode, name)
     return value
 
 
-async def _afetch(fetcher: fetch.Fetcher, instance: Any, mode: AFetchMode) -> tuple[Any, bool]:
+async def _afetch(
+    fetcher: fetch.Fetcher, instance: Any, mode: AFetchMode, asked: str
+) -> tuple[Any, bool]:
     """``afetch``'s loop: the value, and whether its last pass ran a field one-path's write-back
-    (``refresh_from_db``'s, which may copy relation caches onto ``instance``)."""
-    ignore = fetch.UNCACHED  # the entry the requester's own key write-back left (Decision 2)
+    (``refresh_from_db``'s, which may copy relation caches onto ``instance``). ``asked`` is the
+    relation or field the caller asked for, which a nested refusal names."""
+    # The entry the requester's own key write-back left, taken off the instance (Decision 2), and
+    # the key it belongs to.
+    held: list[Any] = [fetch.UNCACHED, None]
+    try:
+        return await _passes(fetcher, instance, mode, asked, held)
+    except BaseException:
+        fetch.restore_copy(fetcher, instance, *held)  # then re-raised: never swallowed
+        raise
+
+
+async def _passes(
+    fetcher: fetch.Fetcher, instance: Any, mode: AFetchMode, asked: str, held: list[Any]
+) -> tuple[Any, bool]:
+    """The passes of ``_afetch``; ``held`` receives the entry :func:`fetch.detach_copy` took and its
+    key, for the restore on an error exit."""
     # Whether the last await ran a field one-path's write-back on `instance` (a parent chain's link
     # load included, which the next pass answers without a load).
     wrote_back = False
     while True:
-        if fetcher.kind is Kind.FORWARD:
-            rel_obj = fetch.forward_before_fetch(fetcher, instance, ignore=ignore)
-        else:
-            rel_obj = _BEFORE_FETCH[fetcher.kind](fetcher, instance)
+        rel_obj = _BEFORE_FETCH[fetcher.kind](fetcher, instance)
         if isinstance(rel_obj, LoadAttname):
-            nested_wrote_back = await _load_attname(rel_obj, mode, fetcher.name)
+            nested_wrote_back = await _load_attname(rel_obj, mode, asked)
             wrote_back = nested_wrote_back and rel_obj.instance is instance
             if fetcher.kind is Kind.FORWARD and wrote_back:
-                # Read with nothing awaited since the write-back: exactly the entry it left.
-                ignore = fetch.cached_entry(fetcher, instance)
+                # Nothing awaited since the write-back: exactly the entry it left (or none).
+                held[:] = fetch.detach_copy(fetcher, instance)
             continue
         if rel_obj is not fetch.FETCH:
             return rel_obj, wrote_back
-        ignore = fetch.UNCACHED  # a later pass (Decision 8) runs `__get__` from its start
         key = fetcher.key(instance)
         assigned = await _load(fetcher, instance, mode)
         if isinstance(assigned, LoadAttname):
-            await _load_attname(assigned, mode, fetcher.name)
+            await _load_attname(assigned, mode, asked)
             wrote_back = False  # a peer's key, or the reverse one-path's: no copy on `instance`
             continue
         wrote_back = fetcher.kind is Kind.FIELD and assigned is True
@@ -124,7 +138,7 @@ async def _load_attname(load: LoadAttname, mode: AFetchMode, name: str) -> bool:
     one-path's write-back ran."""
     fetch.refuse_nested_target(load, name)
     nested = fetch.resolve(load.instance, load.attname)
-    _value, wrote_back = await _afetch(nested, load.instance, mode)
+    _value, wrote_back = await _afetch(nested, load.instance, mode, name)
     return wrote_back
 
 
@@ -153,9 +167,7 @@ async def _load(
     if fetcher.kind is Kind.FORWARD:
         rel_obj = fetch.parent_from_columns(fetcher, instance)
         if rel_obj is not None:  # an MTI parent built from the child's columns: no query
-            baseline = fetch.cached_entry(fetcher, instance)  # nothing awaited: never skips
-            key = fetcher.key(instance)
-            return fetch.forward_fetch_one_assign(fetcher, instance, key, rel_obj, baseline)
+            return fetch.forward_fetch_one_assign(fetcher, instance, fetcher.key(instance), rel_obj)
     return await run_scopeless_core(cores.fetch_one_core(fetcher, instance))
 
 

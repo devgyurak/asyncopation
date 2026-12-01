@@ -227,7 +227,7 @@ async def run_at(
     mode: Any = AFETCH_PEERS,
 ) -> Run:
     """``afetch(instance, name)``; during its statement number ``statement`` (from 1) another task
-    runs ``act()`` (an assignment: no I/O)."""
+    runs ``act()`` (an assignment: no I/O). Fails when the load never reaches that statement."""
     seen = [0]
 
     async def during() -> None:
@@ -236,7 +236,67 @@ async def run_at(
             act()
 
     env.default.during = during
-    return await run(env, instance, name, *rows, mode=mode)
+    outcome = await run(env, instance, name, *rows, mode=mode)
+    if seen[0] < statement:
+        raise AssertionError(f"afetch() ended before statement {statement}: {outcome!r}")
+    return outcome
+
+
+def _outcome_of_read(read: Callable[[], Any]) -> str:
+    try:
+        return str(read())
+    except Exception as exc:
+        return type(exc).__name__
+
+
+async def read_during(
+    env: CompileEnv,
+    instance: Any,
+    name: str,
+    statement: int,
+    read: Callable[[], Any],
+    *rows: Any,
+    mode: Any = AFETCH_PEERS,
+) -> tuple[Run, str]:
+    """``afetch(instance, name)``; during its statement number ``statement`` another task runs
+    ``read()`` (plain attribute access). The run, and what the read returned (``str``) or raised
+    (the exception's type name)."""
+    seen: list[str] = []
+    outcome = await run_at(
+        env,
+        instance,
+        name,
+        statement,
+        lambda: seen.append(_outcome_of_read(read)),
+        *rows,
+        mode=mode,
+    )
+    return outcome, seen[0]
+
+
+async def with_a_second_call(
+    env: CompileEnv, instance: Any, name: str, *rows: Any, mode: Any = AFETCH_PEERS
+) -> tuple[Run, Any]:
+    """``afetch(instance, name)`` (A); during its second statement another task starts the same
+    ``afetch`` (B), and A's statement waits until B's own statement is in flight. A's run and B's
+    value."""
+    for result in rows:
+        env.default.queue(list(result))
+    seen = [0]
+    in_flight = asyncio.Event()
+    second: list[asyncio.Future[Any]] = []
+
+    async def during() -> None:
+        seen[0] += 1
+        if seen[0] == 2:
+            second.append(asyncio.ensure_future(afetch(instance, name, mode=mode)))
+            await in_flight.wait()
+        if seen[0] == 3:
+            in_flight.set()
+
+    env.default.during = during
+    first = await run(env, instance, name, mode=mode)
+    return first, await second[0]
 
 
 async def cancelled_during(
@@ -261,7 +321,9 @@ async def cancelled_during(
     await asyncio.wait([task, reached], return_when=asyncio.FIRST_COMPLETED)
     if not reached.done():  # the load ended before that statement: never wait for it
         reached.cancel()
-        raise AssertionError(f"afetch() ended before statement {statement}: {task!r}")
+        await asyncio.wait([reached])
+        ended = task.exception() if not task.cancelled() else None  # retrieved: no loop noise
+        raise AssertionError(f"afetch() ended before statement {statement}: {ended!r}")
     task.cancel()
     await asyncio.wait([task])
     return Run(statements=list(env.default.statements), cancelled=task.cancelled())
@@ -276,7 +338,11 @@ def snapshot(instances: list[Any], attname: str) -> tuple[Any, ...]:
     """What a load could change on each instance: whether ``attname`` is loaded, the alias and the
     relation caches."""
     return tuple(
-        (attname in instance.__dict__, instance._state.db, dict(instance._state.fields_cache))
+        (
+            attname in instance.__dict__,
+            instance._state.db,
+            tuple(sorted((name, id(obj)) for name, obj in instance._state.fields_cache.items())),
+        )
         for instance in instances
     )
 
@@ -553,6 +619,63 @@ class Holder(models.Model):
         return self.label
 
 
+class SelectingWriterManager(models.Manager):
+    """A base manager whose QuerySets follow `writer` (`select_related`)."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().select_related("writer")
+
+
+class LockedLedger(models.Model):
+    """`refresh_from_db(fields=["writer_id"])` copies the writer; the writer's own base manager
+    selects for update, so the relation's query is refused after the key's."""
+
+    writer = models.ForeignKey(LockedWriter, on_delete=models.CASCADE, related_name="+")
+
+    objects = SelectingWriterManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return f"locked ledger {self.pk}"
+
+
+class OptionalLedger(models.Model):
+    """A nullable foreign key whose base manager follows it: a null key's reload caches None."""
+
+    owner = models.ForeignKey(Owner, null=True, on_delete=models.CASCADE, related_name="+")
+
+    objects = SelectingManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return f"optional ledger {self.pk}"
+
+
+class Badge(models.Model):
+    """A unique field read through a descriptor that is no `DeferredAttribute`: the `to_field` of
+    `BadgeHolder.badge`."""
+
+    code = _char_field(PlainKeyAttribute)(max_length=10, unique=True)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"badge {self.pk}"
+
+
+class BadgeHolder(models.Model):
+    badge = models.OneToOneField(
+        Badge, to_field="code", on_delete=models.CASCADE, related_name="holder"
+    )
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"badge holder {self.pk}"
+
+
 class Fussy(models.Model):
     """A `from_db()` that reads another field: deferred on `refresh_from_db`'s instance."""
 
@@ -690,6 +813,26 @@ def ledger_without_owner_id() -> Ledger:
 def holder_without_card_id() -> Holder:
     """A holder, its own only live peer, whose ``card_id`` is deferred."""
     return deferring(peered([saved(Holder(pk=1, card_id=5, label="h"))]), "card_id", 0)[0]
+
+
+def optional_ledger_without_owner_id() -> OptionalLedger:
+    """An optional ledger, its own only live peer, whose null ``owner_id`` is deferred."""
+    return deferring(peered([saved(OptionalLedger(pk=1, owner_id=None))]), "owner_id", 0)[0]
+
+
+def ledgers_without_owner_id(count: int) -> list[Ledger]:
+    """Peered ledgers of owner 7 whose ``owner_id`` is deferred."""
+    peers = peered([saved(Ledger(pk=pk, owner_id=7, note="n")) for pk in range(1, count + 1)])
+    return deferring(peers, "owner_id", *range(count))
+
+
+def badges_without_code(count: int) -> list[Badge]:
+    peers = peered([saved(Badge(pk=pk, code=f"b{pk}")) for pk in range(1, count + 1)])
+    return deferring(peers, "code", *range(count))
+
+
+def locked_ledger_without_writer_id() -> LockedLedger:
+    return deferring(peered([saved(LockedLedger(pk=1, writer_id=7))]), "writer_id", 0)[0]
 
 
 def cache_relation(instance: Any, name: str, obj: Any) -> None:

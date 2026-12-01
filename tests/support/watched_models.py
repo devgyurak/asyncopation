@@ -5,6 +5,7 @@ harness catalog."""
 
 from __future__ import annotations
 
+import traceback
 from typing import Any
 
 from django.apps.registry import Apps
@@ -38,21 +39,23 @@ def _read_title(sender: Any, instance: Any, **kwargs: Any) -> None:
 signals.post_init.connect(_read_title, sender=WatchedBook)
 
 
-def _error_name(exc: BaseException | None) -> str | None:
-    return None if exc is None else type(exc).__name__
+def _error_of(exc: BaseException) -> tuple[str, bool]:
+    """The error's type name, and whether the `post_init` handler was on its traceback."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    return type(exc).__name__, any(frame.name == "_read_title" for frame in frames)
 
 
-async def evaluation_error() -> str | None:
+async def evaluation_error() -> tuple[str, bool] | None:
     """The error of ``aq(WatchedBook.objects.only("id")).alist()`` (its handler reads the deferred
     ``title`` of every row it builds), or None."""
     try:
         await aq(WatchedBook.objects.only("id").order_by("pk")[:2]).alist()
     except Exception as exc:
-        return _error_name(exc)
+        return _error_of(exc)
     return None
 
 
-async def afetch_error() -> str | None:
+async def afetch_error() -> tuple[str, bool] | None:
     """The error of ``afetch(book, "author_id", mode=AFETCH_ONE)`` on a book whose title is loaded:
     ``refresh_from_db``'s instance (``only("author_id")``) is built without it, and the handler
     reads it there; or None."""
@@ -61,5 +64,5 @@ async def afetch_error() -> str | None:
     try:
         await afetch(book, "author_id", mode=AFETCH_ONE)
     except Exception as exc:
-        return _error_name(exc)
+        return _error_of(exc)
     return None

@@ -237,7 +237,8 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   load, and its `DoesNotExist` ends the call, as in Django. When the model's base manager follows
   the relation (`select_related`), the key's reload also brings a copy of the related object, as in
   Django; the relation's own query still runs, and its object is the one cached (a one-to-one points
-  back at your instance).
+  back at your instance). The copy is off the instance while that query runs (another `afetch()` of
+  the relation loads it itself) and is put back if the call then fails.
 - Every object `afetch()` loads raises on access too, whatever the mode of the instance it was
   called on, and the objects one query loads are peers of each other, so the next `afetch()` on
   them batches as well.
@@ -246,8 +247,8 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   `afetch()` runs again for the new key (a relation that task cached is returned without a query); a
   peer whose pk changed is left deferred. A cancelled `afetch()` leaves every relation cache and
   field as it was; a key column loaded before the relation's query stays loaded (with the related
-  object its reload copied from a `select_related` base manager, as an interrupted Django access
-  leaves it).
+  object its reload copied from a `select_related` base manager put back, as an interrupted Django
+  access leaves it).
 - Not supported: a related model whose base manager selects for update, wherever a query would load
   it (`NotImplementedError`; Django needs a transaction there; an MTI parent that `AFETCH_ONE` builds
   from the child's columns runs no query and is not refused), or has its own `prefetch_related()`
@@ -261,8 +262,8 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   deferred dimension fields synchronously; a loaded one is returned) raise `NotImplementedError`, and
   so does a relation or field whose deferred key Django would read through your own descriptor class
   (a class attribute that is no `DeferredAttribute`). A model's own `refresh_from_db()`
-  override is not called; Django calls it on the one-instance path. A `from_db()` override that, after
-  `super().from_db()`, reads another deferred field of the reloaded row gets `FieldFetchBlocked`
+  override is not called; Django calls it on the one-instance path. A `from_db()` override that
+  passes `fetch_mode` on to `super().from_db()` and, after it, reads another deferred field of the reloaded row gets `FieldFetchBlocked`
   (Django queries); code in `__init__` or a `post_init` handler that does it gets
   `SynchronousOnlyOperation`, as with `aq()` (above).
 

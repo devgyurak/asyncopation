@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 
 from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, Publisher, Tag
 from tests.support.backends import (
+    CLIENT_BOUND_TO_BACKEND,
     NO_SERVER_SIDE_CANCEL_ONLY,
     POSTGRESQL_ONLY,
     SERVER_SIDE_CANCEL_ONLY,
@@ -859,13 +860,22 @@ async def test_a_cancelled_locking_aget_inside_a_pin_stops_its_statement_on_the_
 
 
 @SERVER_SIDE_CANCEL_ONLY
-async def test_a_pin_keeps_its_connection_after_a_cancelled_read(async_env, book_pk):
+async def test_a_pin_keeps_reading_after_a_cancelled_read(async_env, book_pk):
     # when
     outcome = await read_after_a_cancelled_read_in_a_pin(partial(Book.objects.filter, pk=book_pk))
     # then
-    assert outcome == ReadAfterACancelInAPin(
-        timed_out=True, first_read_ended=False, next_read="1", same_session=True, in_use_after=0
-    )
+    assert (outcome.timed_out, outcome.first_read_ended) == (True, False)
+    assert (outcome.next_read, outcome.in_use_after) == ("1", 0)
+    assert outcome.same_client is True  # the pin kept its open client connection
+
+
+@CLIENT_BOUND_TO_BACKEND
+@SERVER_SIDE_CANCEL_ONLY
+async def test_a_pin_keeps_its_connection_after_a_cancelled_read(async_env, book_pk):
+    # when
+    outcome = await read_after_a_cancelled_read_in_a_pin(partial(Book.objects.filter, pk=book_pk))
+    # then: the pin (no transaction) reads its server session again after the cancel
+    assert outcome.same_session is True
 
 
 @NO_SERVER_SIDE_CANCEL_ONLY
@@ -879,6 +889,7 @@ async def test_a_pin_loses_its_connection_after_a_cancelled_read(async_env, book
         next_read="django.db.utils.InterfaceError",
         same_session=None,
         in_use_after=0,
+        same_client=False,
     )
 
 

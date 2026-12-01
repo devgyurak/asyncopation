@@ -33,7 +33,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from bench import driver_micro, driver_micro_mysql, fetch_mode_micro, hooks_micro
-from bench.db import BENCH_DB, ROOT, ensure_bench_db
+from bench.db import BENCH_DB, ROOT, ensure_bench_db, refuse_proxy
 from bench.stats import summarize
 
 type Case = Callable[[], Awaitable[Any]]
@@ -234,6 +234,7 @@ def main() -> None:
     )
     parser.add_argument("--skip-seed", action="store_true")
     args = parser.parse_args()
+    refuse_proxy()
 
     if not args.skip_seed:
         ensure_bench_db()

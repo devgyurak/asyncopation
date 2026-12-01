@@ -26,7 +26,73 @@ def set_attribute(obj: object, name: str, value: object) -> None:
     setattr(obj, name, value)
 
 
+_FIRST_NAMES_SCRIPT = """
+import os, random
+random.seed(1234)  # application code seeding the global generator the same way everywhere
+from asyncopation.drivers.postgresql import connection
+read, write = os.pipe()
+child = os.fork()
+name = connection._stream_cursor_name()  # each process's first name (counter 1)
+if child == 0:
+    os.write(write, name.encode())
+    os._exit(0)
+os.waitpid(child, 0)
+print(name)
+print(os.read(read, 256).decode())
+"""
+
+
+def stream_cursor_name() -> str:
+    """The next stream cursor name of this process."""
+    from asyncopation.drivers.postgresql import connection
+
+    return connection._stream_cursor_name()
+
+
+def first_stream_cursor_names() -> list[str]:
+    """The first stream cursor name of four processes: two interpreters that seed `random` alike,
+    each forked once before naming anything (every counter starts at 1).
+
+    Two application processes behind one transaction-pooling proxy share server connections, so
+    a held cursor of one can be on the server connection the other's FETCH lands on (issue #89).
+    """
+    import subprocess
+    import sys
+
+    names: list[str] = []
+    for _ in range(2):
+        result = subprocess.run(
+            [sys.executable, "-c", _FIRST_NAMES_SCRIPT],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        names += result.stdout.split()
+    return names
+
+
 # --------------------------------------------------------------------------- session probes
+def client_of(conn: Any) -> Any:
+    """The client connection (psycopg) behind a borrowed driver connection. Call it inside the
+    borrow: once the borrow ended the driver replaced it, and this raises `InterfaceError`."""
+    return _borrowed_raw(conn)
+
+
+def same_open_client(conn: Any, client: Any) -> bool:
+    """Whether a later borrow got `client` again, still open: the driver kept the client
+    connection. Unlike equal backend pids this holds behind a pooler too, where a discarded
+    client's server connection may be handed to the next client (issue #89). Call it inside the
+    later borrow: after it ended this raises `InterfaceError` instead of answering False."""
+    return _borrowed_raw(conn) is client and not client.closed
+
+
+def _borrowed_raw(conn: Any) -> Any:
+    raw = conn._raw
+    _ = raw.closed  # the released-connection placeholder raises InterfaceError on any attribute
+    return raw
+
+
 async def backend_pid(conn: AsyncDbConnection) -> int:
     return (await conn.fetch_all("SELECT pg_backend_pid()", None))[0][0]
 

@@ -120,10 +120,19 @@ async def _none_left(name: str) -> bool:
 
 
 async def server_connections_after_settling(name: str) -> int:
-    """`server_connections`, once the server has reaped the closed sessions (polled, bounded)."""
+    """`server_connections`, once the server has reaped the closed sessions (polled, bounded).
+
+    Returns the count left at the bound instead of raising: behind a transaction-pooling proxy
+    the server sessions outlive the client with its `application_name` (issue #89), and the
+    scenarios that report this count also report other outcomes.
+    """
+    from harness.settings import PROXY
     from tests.support.aio import wait_until
 
-    await wait_until(lambda: _none_left(name), within=10.0)
+    # behind a transaction pooler the count never settles to 0: do not wait the full bound there
+    within = 1.0 if PROXY == "pgbouncer-transaction" else 10.0
+    with contextlib.suppress(TimeoutError):
+        await wait_until(lambda: _none_left(name), within=within)
     return await server_connections(name)
 
 

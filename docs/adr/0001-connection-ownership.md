@@ -13,6 +13,7 @@
 - Amended: 2026-11-30 (#19, PR #88) - Decision 3 (a pin opened inside an async generator is usable only while that generator runs, ADR-0011 Decision 5 amendment; only the pin's creator is recorded, so a nested block held by a generator goes through ADR-0011 Decision 6; the frame walks stop at the current task's coroutine frame (a task whose coroutine has no `cr_frame` walks the whole stack)), Decision 10b (`check_owner()` includes that check) and Validation; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #88 review (direction chosen by the maintainer 2026-11-30 on the #19 implementation review); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the generator-held pin guard, 6 changes applied; the bounded frame walk and the `cr_frame` limit: APPROVE WITH CHANGES, changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Decision 6c (a cancelled autocommit statement is cancelled and rolled back by the driver on PostgreSQL; on MySQL / MariaDB asyncmy discards the connection and the server keeps running the statement, ADR-0003 Decision 7; the cancel itself does not break the executor, but a later statement in the same `pin()` outside a transaction raises `InterfaceError` on MySQL / MariaDB, and a later `begin()` there breaks the executor; maintainer decision 2026-11-30: a documented limit of 7a, revisited before anything pins outside a transaction where users reach it, including #19's raw `pin()` block), Validation (new item); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
 - Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the executor integration items, and the live tests of Decision 6c's lost connection and Decision 10a, run on PostgreSQL, MySQL and MariaDB; the one backend difference is Decision 6c); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
+- Amended: 2026-12-01 (#89, PR #92) - Decision 6c and Validation, test pointers only (the PostgreSQL case of a read cancelled inside a `pin()` without a transaction is pinned by two tests since PR #92 split it: `test_a_pin_keeps_reading_after_a_cancelled_read` - the next read succeeds on the same client connection and the pool gets its slot back - and `test_a_pin_keeps_its_connection_after_a_cancelled_read` - the same server session, which only the second test checks and which is skipped behind PgBouncer transaction pooling (`CLIENT_BOUND_TO_BACKEND`, docs/proxy-measurements.md); no Decision or Validation text changes); approved by: to be confirmed in the PR review; architect verdict: AMEND OK WITH CHANGES (architect review 2026-12-01, changes applied)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -145,8 +146,12 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
       connection usable. Leave the pin and enter a new one (pinned by
       `test_a_pin_loses_its_connection_after_a_cancelled_read` and
       `test_a_begin_after_a_cancelled_read_breaks_the_pin` on MySQL / MariaDB,
+      `test_a_pin_keeps_reading_after_a_cancelled_read`,
       `test_a_pin_keeps_its_connection_after_a_cancelled_read` and
-      `test_a_begin_after_a_cancelled_read_keeps_the_pin` on PostgreSQL, in
+      `test_a_begin_after_a_cancelled_read_keeps_the_pin` on PostgreSQL
+      (*Amended 2026-12-01 (#89, PR #92): test pointer added; the PostgreSQL case is split in two
+      tests: the next read, the same client connection and the pool slot; and the same server
+      session*), in
       `tests/integration/test_read_api_differential.py`, and
       `test_a_lost_connection_at_begin_breaks_the_pin` in
       `tests/unit/connection/test_executor_transactions.py`). This is a documented limit of 7a
@@ -308,10 +313,12 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
   `pin()` with no open transaction, the next read in the same pin raises `django.db.InterfaceError`
   on MySQL / MariaDB and succeeds on PostgreSQL in the same session, and the pool gets its slot
   back on both (`test_a_pin_loses_its_connection_after_a_cancelled_read`,
-  `test_a_pin_keeps_its_connection_after_a_cancelled_read`); on MySQL / MariaDB a `begin()` there
-  raises `InterfaceError` and breaks the executor, so the next read raises
-  `TransactionManagementError` (`test_a_begin_after_a_cancelled_read_breaks_the_pin`), while on
-  PostgreSQL `begin()` and the next read work in the same pin
+  `test_a_pin_keeps_reading_after_a_cancelled_read` - the next read, the same client connection
+  and the slot - and `test_a_pin_keeps_its_connection_after_a_cancelled_read` - the same server
+  session; *Amended 2026-12-01 (#89, PR #92): test pointer added, the item is unchanged*); on
+  MySQL / MariaDB a `begin()` there raises `InterfaceError` and breaks the executor, so the next
+  read raises `TransactionManagementError` (`test_a_begin_after_a_cancelled_read_breaks_the_pin`),
+  while on PostgreSQL `begin()` and the next read work in the same pin
   (`test_a_begin_after_a_cancelled_read_keeps_the_pin`, all in
   `tests/integration/test_read_api_differential.py`; unit:
   `test_a_lost_connection_at_begin_breaks_the_pin`).

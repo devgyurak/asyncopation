@@ -12,7 +12,7 @@ import uuid
 
 from django.db import connection
 
-from harness.settings import VENDOR
+from harness.settings import PROXY, VENDOR
 from tests.support.seeded import in_sync
 
 SLEEP_SECONDS = 3  # long enough that three statements started together overlap with a wide margin
@@ -53,7 +53,14 @@ _RUNNING_SQL = {
 
 
 async def statements_running(token: str) -> int:
-    """How many statements carrying `token` other sessions are running on the server now."""
+    """How many statements carrying `token` other sessions are running on the server now.
+
+    Behind a connection proxy (PostgreSQL only, issue #89) the server is observed over a direct
+    connection, never through the proxy under test."""
+    if PROXY is not None:
+        from tests.support.drivers.admin import admin_scalar
+
+        return int(await admin_scalar(_RUNNING_SQL, [f"%'{token}'%"]))
 
     def count() -> int:
         with connection.cursor() as cursor:

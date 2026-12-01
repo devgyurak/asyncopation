@@ -41,7 +41,8 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 |---|---|---|
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
 | `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB` |
-| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill) |
+| `tests/integration/proxy/` | `make proxy-up` | connection-proxy measurements (issue #89); skipped unless `ASYNCOPATION_DB_PROXY` is set (`make test-proxy`) |
+| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill); refuses `ASYNCOPATION_DB_PROXY` |
 | `tests/support/` | - | the only place for helper logic; has its own unit tests when non-trivial |
 
 ## Markers
@@ -131,3 +132,17 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 Every integration test must pass on postgresql, mysql and mariadb. Backend-specific behaviour
 is expressed with parametrize ids or separate tests marked
 `@pytest.mark.skipif(VENDOR != ..., reason=...)` - never with `if` in the test body.
+
+Behind a connection proxy (`ASYNCOPATION_DB_PROXY`, issue #89) the same rule holds: the markers in
+`tests/support/backends.py` (`PROXY_ONLY`, `PGBOUNCER_SESSION_ONLY`, `PGBOUNCER_TRANSACTION_ONLY`,
+`NEEDS_SERVER_SIDE_CURSORS`, `CLIENT_OWNS_BACKEND`, `CLIENT_BOUND_TO_BACKEND`,
+`BACKEND_TERMINATION_DIRECT_ONLY`) state why a test cannot hold there. A test that runs behind a
+proxy (a module listed in `PROXY_TESTS` in the `Makefile`) and does not hold there - it would fail,
+or pass only vacuously or only through PgBouncer's reuse of a released server connection (typical
+for backend pids, server session counts and server cursors) - carries the matching marker, and its
+proxy-independent assertions live in a separate unmarked test (for "the driver kept the
+connection", assert the client connection - `same_client` - rather than the pid). A pid read
+inside the transaction it describes holds in both modes and needs no marker.
+`docs/proxy-measurements.md` lists every excluded test, checked by
+`test_the_exclusion_table_lists_exactly_the_marked_tests_of_the_proxy_subset`. Tests outside
+`PROXY_TESTS` never run behind a proxy and need no such marker.

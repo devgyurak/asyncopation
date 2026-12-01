@@ -83,6 +83,7 @@ from tests.support.drivers.probes import (
     consume_failing_stream,
     error_of_call,
     error_of_operation,
+    first_stream_cursor_names,
     flatten,
     holdable_flags,
     in_transaction,
@@ -106,6 +107,7 @@ from tests.support.drivers.probes import (
     sizes,
     statement_kinds,
     stream_chunks,
+    stream_cursor_name,
     uses_placeholders,
 )
 from tests.support.drivers.reference import (
@@ -323,6 +325,7 @@ __all__ = [
     "failing_batch_error",
     "field_zoo_sql",
     "first_borrow_after_login_revoked",
+    "first_stream_cursor_names",
     "flatten",
     "held_cursors_after_close_failed_in_error_state",
     "holdable_flags",
@@ -396,6 +399,7 @@ __all__ = [
     "slow_cursor_close",
     "statement_kinds",
     "stream_chunks",
+    "stream_cursor_name",
     "stream_error_after_kill",
     "stream_exit_after_savepoint_rollback",
     "stream_failure_then_savepoint_rollback",

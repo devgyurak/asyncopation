@@ -5,6 +5,22 @@ ASYNCOPATION_DB ?= postgresql
 SERVICES ?= postgres mysql mariadb
 BENCH_ARGS ?=
 PYTEST_ARGS ?=
+PROXY_MODES ?= pgbouncer-session pgbouncer-transaction
+# What `make test-proxy` runs through each proxy (issue #89): the measurements plus the read
+# differentials, driver transactions/streams/cancellation, executors/pins and hook counts. Tests
+# that cannot hold behind a proxy are excluded by markers in tests/support/backends.py. Every mode
+# runs even when an earlier one failed; one run at a time per machine (the measurements take a lock).
+PROXY_TESTS ?= tests/integration/proxy \
+	tests/integration/test_read_api_differential.py tests/integration/test_alist_differential.py \
+	tests/integration/test_values_differential.py tests/integration/test_select_related_differential.py \
+	tests/integration/test_cores_differential.py tests/integration/test_prefetch_level_differential.py \
+	tests/integration/test_afetch_differential.py tests/integration/test_fetch_cores_differential.py \
+	tests/integration/drivers/test_postgresql_transactions.py tests/integration/drivers/test_postgresql_stream.py \
+	tests/integration/drivers/test_postgresql_cancellation.py tests/integration/drivers/test_postgresql_cancel_contract.py \
+	tests/integration/drivers/test_postgresql_return_contract.py \
+	tests/integration/connection/test_executor_live.py tests/integration/connection/test_hooks_live.py \
+	tests/integration/connection/test_hooks_intercept_live.py \
+	tests/integration/connection/test_hooks_live_alist.py
 export ASYNCOPATION_DB
 
 .PHONY: help
@@ -21,12 +37,15 @@ hooks-install: ## Install git pre-commit hooks
 	uvx pre-commit install
 
 # ------------------------------------------------------------------ databases
-.PHONY: db-up db-down db-reset db-psql db-mysql
+.PHONY: db-up db-down db-reset db-psql db-mysql proxy-up
 db-up: ## Start test databases (SERVICES="postgres mysql mariadb")
 	docker compose up -d --wait $(SERVICES)
 
-db-down: ## Stop test databases (data is on tmpfs and is discarded)
-	docker compose down
+proxy-up: ## Start postgres + PgBouncer in session (25433) and transaction (25434) mode
+	docker compose --profile proxy up -d --wait --build postgres pgbouncer-session pgbouncer-transaction
+
+db-down: ## Stop test databases and proxies (data is on tmpfs and is discarded)
+	docker compose --profile proxy down
 
 db-reset: db-down db-up ## Recreate test databases
 
@@ -60,7 +79,7 @@ agents-check: ## Fail if generated agent files drifted from .agents/
 	uv run python -m tools.agentsync --check
 
 # ------------------------------------------------------------------ tests
-.PHONY: test-unit test-int test-int-all test-compose-python test-e2e test
+.PHONY: test-unit test-int test-int-all test-compose-python test-proxy test-e2e test
 test-unit: ## Unit tests (no DB)
 	uv run pytest tests/unit $(PYTEST_ARGS)
 
@@ -76,6 +95,12 @@ test-compose-python: ## compose_sql / compile differential against the pure-Pyth
 	PSYCOPG_IMPL=python ASYNCOPATION_EXPECT_PSYCOPG_IMPL=python ASYNCOPATION_DB=postgresql uv run pytest \
 		tests/integration/test_compose_sql_live.py tests/integration/test_compile_scope_differential.py \
 		tests/integration/test_psycopg_implementation.py $(PYTEST_ARGS)
+
+test-proxy: ## Proxy measurements + suite subset through PgBouncer, both modes (needs proxy-up)
+	@status=0; for mode in $(PROXY_MODES); do \
+		echo "== ASYNCOPATION_DB_PROXY=$$mode"; \
+		ASYNCOPATION_DB=postgresql ASYNCOPATION_DB_PROXY=$$mode uv run pytest $(PROXY_TESTS) $(PYTEST_ARGS) || status=1; \
+	done; exit $$status
 
 test-e2e: ## End-to-end tests against uvicorn (needs db-up)
 	uv run pytest tests/e2e $(PYTEST_ARGS)

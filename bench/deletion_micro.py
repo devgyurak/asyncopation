@@ -1,7 +1,7 @@
 """Deletion micro-benchmark: ``aq(qs).adelete()`` against Django's ``delete()`` (ADR-0013).
 
 Cases are named ``deletion.cascade_120.<impl>``: both delete the seeded hub ``hub-5`` (120 spokes,
-3 rims: 124 rows, 12 statements) inside a transaction that is rolled back, so the seed stays as it
+3 rims: 124 rows; 10 statements, 12 with the block's BEGIN / ROLLBACK) inside a transaction that is rolled back, so the seed stays as it
 is.
 
 * ``core`` - Django's sync ``delete()`` in ``transaction.atomic()``, run in a thread

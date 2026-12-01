@@ -34,6 +34,7 @@ from tests.support.object_models import (
     detach_from_content_type,
     fetch_mode_of,
     manager_names,
+    reads_of_a_manager_property_through_aobjects,
     restore_marker,
     where_conditions,
 )
@@ -480,3 +481,10 @@ def test_aobjects_of_a_swapped_out_model_still_returns_a_bound_async_objects(swa
     assert isinstance(bound, AsyncObjects)
     assert not isinstance(bound, AsyncQuerySet)
     assert bound.model is swapped_model
+
+
+def test_a_manager_property_is_read_once_through_aobjects():
+    # when
+    value, reads = reads_of_a_manager_property_through_aobjects()
+    # then: the queryset-only test does not read the manager's attribute a second time
+    assert (value, reads) == ("snapshot", 1)

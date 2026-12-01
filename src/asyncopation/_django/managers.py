@@ -98,8 +98,8 @@ def is_queryset_only(manager: Any, name: str) -> bool:
 
 
 _QUERYSET_ONLY: weakref.WeakKeyDictionary[type, frozenset[str]] = weakref.WeakKeyDictionary()
-"""The ``queryset_only`` names of each manager class's QuerySet class: ``AsyncObjects.__getattr__``
-asks on every proxied name, so this is one dictionary lookup."""
+"""The ``queryset_only`` names of each manager class's QuerySet class (``AsyncObjects.__getattr__``
+asks only for a name the manager lacks)."""
 
 
 def _queryset_only_names(queryset_class: type) -> frozenset[str]:

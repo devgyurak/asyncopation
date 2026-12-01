@@ -155,6 +155,33 @@ class Occupied(Labelled):
         apps = registry
 
 
+class CountingManager(models.Manager):
+    """A manager property that counts its reads (a property may be expensive or have effects)."""
+
+    reads = 0
+
+    @property
+    def snapshot(self) -> str:
+        type(self).reads += 1
+        return "snapshot"
+
+
+class Counted(Labelled):
+    objects = CountingManager()
+    aobjects = AsyncObjects()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+def reads_of_a_manager_property_through_aobjects() -> tuple[str, int]:
+    """``Counted.aobjects.snapshot`` once: the value and how often the manager property was read."""
+    CountingManager.reads = 0
+    value = Counted.aobjects.snapshot
+    return value, CountingManager.reads
+
+
 def manager_names(model: Any) -> list[str]:
     return [manager.name for manager in model._meta.managers]
 

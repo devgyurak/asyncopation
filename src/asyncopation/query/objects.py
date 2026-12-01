@@ -43,6 +43,8 @@ __all__ = ["AsyncObjects"]
 # `resolve_expression` or a user's own queryset-only method, get no hint).
 _DELETES = frozenset({"delete", "adelete"})
 
+_MISSING = object()
+
 # The manager-level evaluators (step 3): the single source of their names.
 EVALUATORS = ("alist", "aget", "afirst", "acount", "aexists")
 
@@ -185,11 +187,13 @@ class AsyncObjects:
         manager = self._asyncopation_manager
         if manager is None:
             raise self._asyncopation_unbound(name)
-        if dm.is_queryset_only(manager, name) and not hasattr(manager, name):
+        # Read once: the queryset-only test runs only for a name the manager lacks, and an
+        # attribute it has (a property, say) is not read a second time below.
+        attribute = getattr(manager, name, _MISSING)
+        if attribute is _MISSING and dm.is_queryset_only(manager, name):
             # Django keeps `delete()` / `adelete()` off managers: neither exists here (ADR-0013
             # Decision 1), as `Model.objects.delete` does not; a manager that defines the name
-            # keeps the blocking tables. (The queryset-only test first: one cached set lookup per
-            # manager class; `hasattr` would read every proxied name twice.)
+            # keeps the blocking tables.
             hint = (
                 f"filter first, e.g. aobjects.all().{name}()"
                 if name in _DELETES
@@ -209,7 +213,9 @@ class AsyncObjects:
             copied.__name__ = name
             return copied
         try:
-            attribute = getattr(manager, name)
+            if attribute is _MISSING:
+                # Read again for the manager's own AttributeError (its message, or a property's).
+                attribute = getattr(manager, name)
         except AttributeError:
             if _is_class_data_descriptor(type(self), name):
                 # A property or slot of the class raised and the lookup fell through to here

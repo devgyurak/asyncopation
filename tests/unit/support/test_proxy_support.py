@@ -133,9 +133,13 @@ def test_benchmarks_run_without_a_proxy(monkeypatch):
     assert outcome is None
 
 
+PROXY_PORT = 25434  # what harness.settings gives the alias behind pgbouncer-transaction
+
+
 def test_server_side_helpers_connect_to_the_database_port_behind_a_proxy(monkeypatch):
     # given: the alias goes through a proxy (its port is the proxy's)
     monkeypatch.setattr(admin, "PROXY", "pgbouncer-transaction")
+    monkeypatch.setitem(connections["default"].settings_dict, "PORT", PROXY_PORT)
     # when
     params = admin.direct_connection_params()
     # then
@@ -146,12 +150,10 @@ def test_server_side_helpers_connect_to_the_database_port_behind_a_proxy(monkeyp
 
 
 def test_server_side_helpers_use_the_alias_port_without_a_proxy(monkeypatch):
-    # given
+    # given: a port that is not the database's own, to tell the two apart
     monkeypatch.setattr(admin, "PROXY", None)
+    monkeypatch.setitem(connections["default"].settings_dict, "PORT", PROXY_PORT)
     # when
     params = admin.direct_connection_params("postgres")
     # then
-    assert (params["port"], params["dbname"]) == (
-        connections["default"].settings_dict["PORT"],
-        "postgres",
-    )
+    assert (params["port"], params["dbname"]) == (PROXY_PORT, "postgres")

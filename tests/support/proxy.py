@@ -252,6 +252,15 @@ def dockerfile_pgbouncer_version() -> str:
     return line.split("=", 1)[1].strip()
 
 
+async def database_major_version() -> int:
+    """The PostgreSQL major version behind the proxy (asked directly: `server_version_num`)."""
+    return int(await _admin_scalar("SHOW server_version_num")) // 10000
+
+
+async def _admin_scalar(sql: str) -> Any:
+    return (await admin_query(sql))[0][0]
+
+
 async def running_pgbouncer_version() -> str:
     """The version the proxy under test reports (`SHOW VERSION` on its admin console)."""
     rows = await admin_console("SHOW VERSION")
@@ -378,6 +387,8 @@ class ParameterHandoff:
     observer_shares_server: bool
     observer_value: str
     owner_value_after: str
+    owner_kept_server: bool = True
+    """The client's second statement ran on the server connection its `SET` ran on."""
 
 
 async def parameter_handoff(name: str, set_sql: str) -> ParameterHandoff:
@@ -396,12 +407,14 @@ async def parameter_handoff(name: str, set_sql: str) -> ParameterHandoff:
             seen.append(after_pid)
     finally:
         await scrub(seen)
-    return ParameterHandoff(observer_pid == owner_pid, observer_value, owner_after)
+    return ParameterHandoff(
+        observer_pid == owner_pid, observer_value, owner_after, after_pid == owner_pid
+    )
 
 
 async def startup_options_refusal(options: str) -> str:
-    """The first line of the error PgBouncer answers a client whose startup packet carries
-    `options` with (`""` when it connected)."""
+    """The last line of the connection error a client whose startup packet carries `options`
+    gets (PgBouncer's refusal; `""` when it connected)."""
     error = await raised_by(_connect_with_options(options))
     return "" if error is None else str(error).strip().splitlines()[-1]
 
@@ -700,7 +713,7 @@ async def terminate_then_transaction() -> BackendLoss:
 
 
 def _first_line(error: BaseException | None) -> str:
-    return "" if error is None else str(error).splitlines()[0]
+    return "" if error is None else next(iter(str(error).splitlines()), "")
 
 
 # --------------------------------------------------------------------------- prepared statements

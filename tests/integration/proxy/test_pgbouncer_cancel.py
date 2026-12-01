@@ -203,7 +203,7 @@ async def test_session_mode_a_terminated_pinned_backend_does_not_mark_the_pin_br
 @PGBOUNCER_SESSION_ONLY
 async def test_session_mode_the_statement_after_a_lost_pin_backend_marks_the_pin_broken(async_env):
     # when
-    outcome = await terminate_pinned_backend()
+    outcome = await terminate_pinned_backend(second_statement=True)
     # then: the second statement's error is a disconnect (the driver had discarded the
     # connection), and only that marks the pin broken
     assert isinstance(outcome.second_error, OperationalError)
@@ -234,9 +234,10 @@ async def test_transaction_mode_a_terminated_idle_backend_does_not_reach_the_cli
 @PGBOUNCER_TRANSACTION_ONLY
 async def test_transaction_mode_a_terminated_idle_pin_backend_does_not_reach_the_pin(async_env):
     # when: the backend the pin used before begin() is terminated (BEGIN is still unsent)
-    outcome = await terminate_pinned_backend()
+    outcome = await terminate_pinned_backend(second_statement=True)
     # then: the pin's transaction starts on another server connection
     assert outcome.terminated is True
     assert (outcome.next_error, outcome.broken) == (None, False)
     assert (outcome.second_error, outcome.broken_after_second) == (None, False)
     assert (outcome.rollback_error, outcome.exit_error, outcome.in_flight) == (None, None, 0)
+    assert (outcome.pool.in_use, outcome.pool.waiting) == (0, 0)

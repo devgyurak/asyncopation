@@ -195,7 +195,10 @@ async def test_transaction_mode_tracks_the_reported_parameters_per_client(
     # then: the observer on the client's former server connection has its own value, and the
     # client has its own again
     assert outcome == ParameterHandoff(
-        observer_shares_server=True, observer_value=default, owner_value_after=value
+        observer_shares_server=True,
+        observer_value=default,
+        owner_value_after=value,
+        owner_kept_server=True,
     )
 
 
@@ -205,7 +208,10 @@ async def test_transaction_mode_tracks_the_session_authorization_per_client(read
     outcome = await parameter_handoff("session_authorization", f"SET SESSION AUTHORIZATION {role}")
     # then
     assert outcome == ParameterHandoff(
-        observer_shares_server=True, observer_value=LOGIN_USER, owner_value_after=role
+        observer_shares_server=True,
+        observer_value=LOGIN_USER,
+        owner_value_after=role,
+        owner_kept_server=True,
     )
 
 
@@ -216,7 +222,11 @@ async def test_transaction_mode_leaks_a_parameter_it_does_not_track(
 ):
     # when
     outcome = await parameter_handoff(name, set_sql)
-    # then: on PostgreSQL 17 search_path is not reported, so it leaks like any other setting
+    # then: on PostgreSQL 17 search_path is not reported, so it leaks like any other setting; the
+    # client sees its value again because it gets the same server connection back (LIFO)
     assert outcome == ParameterHandoff(
-        observer_shares_server=True, observer_value=value, owner_value_after=value
+        observer_shares_server=True,
+        observer_value=value,
+        owner_value_after=value,
+        owner_kept_server=True,
     )

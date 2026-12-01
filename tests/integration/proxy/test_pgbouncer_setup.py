@@ -2,6 +2,7 @@
 
 from tests.support.backends import PROXY_ONLY
 from tests.support.proxy import (
+    database_major_version,
     dockerfile_pgbouncer_version,
     release_proxy_servers,
     running_pgbouncer_version,
@@ -17,6 +18,13 @@ async def test_the_running_pgbouncer_is_the_dockerfile_version(readonly_db):
     running = await running_pgbouncer_version()
     # then
     assert running == dockerfile_pgbouncer_version()
+
+
+async def test_the_database_is_postgresql_17(readonly_db):
+    # when: which parameters PostgreSQL reports, and so PgBouncer tracks, depends on its version
+    major = await database_major_version()
+    # then
+    assert major == 17
 
 
 async def test_a_startup_options_parameter_is_refused(readonly_db):

@@ -51,8 +51,10 @@ measurements rely on PgBouncer handing server connections to their own clients, 
 PgBouncer-wide settings and leave state on server connections until they scrub it. Every
 integration run with `ASYNCOPATION_DB_PROXY` set takes a PostgreSQL advisory lock (in the
 `postgres` database, so isolated test databases share it) and stops before its first test when
-another run holds it. At its end the run closes PgBouncer's server connections to the test
-database, so `DROP DATABASE` / `--create-db` work right after. Benchmarks and e2e tests refuse
+another run holds it. Right after taking the lock it restores PgBouncer's
+`max_prepared_statements` and runs `RECONNECT` (all databases: the released server connections
+an aborted run may have left state on are closed). At its end the run closes PgBouncer's server
+connections to the test database, so `DROP DATABASE` / `--create-db` work right after. Benchmarks and e2e tests refuse
 `ASYNCOPATION_DB_PROXY`.
 
 pytest-django creates `test_asyncopation` and keeps it between runs (`--reuse-db`); use

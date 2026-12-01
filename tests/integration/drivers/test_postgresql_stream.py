@@ -257,7 +257,6 @@ async def test_iterating_a_stream_after_its_borrow_ended_raises_interface_error(
     assert type(outcome.stale_error) is InterfaceError
 
 
-@NEEDS_SERVER_SIDE_CURSORS
 @TRANSACTIONAL
 async def test_closing_a_stream_after_its_borrow_ended_is_a_no_op(single_driver, transactional):
     # when

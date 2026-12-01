@@ -425,10 +425,11 @@ class TerminatedBackend:
     broken_after_second: bool = False
 
 
-async def terminate_pinned_backend() -> TerminatedBackend:
-    """`pg_terminate_backend` of the backend of a pin inside a transaction: what the next two
-    statements, `rollback()` and the pin exit do. The pid is read before `begin()` sends BEGIN
-    (deliberately: behind PgBouncer that is the lost-idle-backend case, issue #89)."""
+async def terminate_pinned_backend(*, second_statement: bool = False) -> TerminatedBackend:
+    """`pg_terminate_backend` of the backend of a pin inside a transaction: what the next statement
+    (and, with `second_statement`, one more), `rollback()` and the pin exit do. The pid is read
+    before `begin()` sends BEGIN (deliberately: behind PgBouncer that is the lost-idle-backend
+    case, issue #89)."""
     seen: dict[str, Any] = {}
 
     async def block() -> None:
@@ -438,7 +439,9 @@ async def terminate_pinned_backend() -> TerminatedBackend:
             seen["terminated"] = await terminate_backend(pid)
             seen["next_error"] = await raised_by(ex.fetch_all("SELECT 1", None))
             seen["broken"] = ex.broken
-            seen["second_error"] = await raised_by(ex.fetch_all("SELECT 1", None))
+            seen["second_error"] = None
+            if second_statement:
+                seen["second_error"] = await raised_by(ex.fetch_all("SELECT 1", None))
             seen["broken_after_second"] = ex.broken
             seen["rollback_error"] = await raised_by(ex.rollback())
 

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=dc5f530a3c09 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=e2c155e38df1 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -297,7 +297,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 매니저 수준 `aobjects` (ADR-0009): 매니저 전용 메서드를 프록시하고 다시 래핑, async 매니저 메서드는 `AsyncObjects` 서브클래스에, 매니저가 정의한 코루틴은 거부 (#72)
 - [x] asyncmy로 같은 흐름 재현 (#7a); 인수 조건(#7): 서버 정보 프로브는 드라이버의 `MySQLServerData`(Django의 `mysql_server_data`가 실행하는 정확한 `SELECT`의 행을 `_django.mysql.mysql_server_data_from_row`로 매핑한 값)에서 `MySQLServerInfo`를 키워드로 만든다 (ADR-0008 결정 5, 2026-11-26 개정; 소스 drift 테스트가 행 인덱스와 필드 순서를 고정한다)
 - [ ] MySQL/MariaDB 후속 작업 (#7b): MySQL/MariaDB용 옵저버, 인터셉터, executor 통합 테스트(지금은 PostgreSQL SQL과 `pg_stat_activity`를 쓴다), 하네스 사이트의 MySQL/MariaDB `LifespanApp`과 e2e lifespan 테스트, k6 `asyncopation` 구성, 조용한 머신에서의 성능 재측정; 취소된 문장의 한계(메인테이너 결정 2026-11-30): asyncmy 드라이버는 취소된 문장을 서버에서 멈추지 않으며(`KILL` 없음), 7a에서는 이를 문서화된 한계로 받아들인다(ADR-0003 Decision 7); opt-in `KILL CONNECTION`(새 연결에서 백그라운드 태스크로 보내고, 다른 서버로 보낼 수 있는 프록시·로드 밸런서에 대한 가드를 두고 #89에서 검증하며, ADR-0003 Decision 7을 개정)을 다시 검토하고, 취소 뒤 문장이 끝날 때까지 서버에 남는 세션을 감안해 풀 크기를 정한다; `aiterator`가 stream을 공개하기 전(#15)의 미결 항목: MySQL/MariaDB에서 취소나 바깥쪽 ROLLBACK 때 열린 stream을 PostgreSQL처럼 drain하지 않고 버릴지 정한다(MySQL/MariaDB에서 버린다는 것은 연결을 폐기한다는 뜻이다; drain은 취소된 블록을 최대 5초 늦출 수 있다; ADR-0003 Decision 5 / ADR-0001 Decision 7 개정)
-- [ ] 커넥션 프록시와 풀러 검증, 지원 모드 결정 (#89, 스택 PR 3개): PgBouncer session / transaction 모드 측정 - compose 서비스(`proxy` 프로필, 버전을 고정한 `docker/pgbouncer/`), `ASYNCOPATION_DB_PROXY`, `make proxy-up` / `make test-proxy`, `tests/integration/proxy/`의 측정과 그 기록 [`docs/proxy-measurements.md`](../proxy-measurements.md), 프로세스 간에 겹치지 않는 스트림 커서 이름 (PR 1); MySQL/MariaDB용 ProxySQL과 `async_atomic` 케이스 (PR 2); 지원 프록시 ADR, README 호환성 표, CI 잡 (PR 3)
+- [ ] 커넥션 프록시와 풀러 검증, 지원 모드 결정 (#89, 스택 PR 3개): PgBouncer session / transaction 모드 측정 - compose 서비스(`proxy` 프로필, 버전을 고정한 `docker/pgbouncer/`), `ASYNCOPATION_DB_PROXY`, `make proxy-up` / `make test-proxy`, `tests/integration/proxy/`의 측정과 그 기록 [`docs/proxy-measurements.md`](../proxy-measurements.md), 프로세스마다 무작위 토큰을 붙인 스트림 커서 이름 (PR 1); MySQL/MariaDB용 ProxySQL과 `async_atomic` 케이스 (PR 2); 지원 프록시 ADR, README 호환성 표, CI 잡 (PR 3)
 
 ### Phase 2 체크리스트 (select_related와 values)
 

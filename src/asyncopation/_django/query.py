@@ -18,7 +18,7 @@ state that ``as_sql()`` has already computed.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from enum import Enum
 from functools import partial
 from typing import Any
@@ -37,6 +37,7 @@ from django.db.models.query import (
     get_related_populators,  # ty: ignore[missing-module-member] - missing from django-types
 )
 from django.db.models.sql.compiler import SQLAggregateCompiler
+from django.db.models.sql.constants import GET_ITERATOR_CHUNK_SIZE
 from django.db.models.utils import create_namedtuple_class  # ty: ignore[missing-module-member] - missing from django-types
 from django.utils.connection import ConnectionDoesNotExist
 
@@ -49,6 +50,7 @@ __all__ = [
     "annotation_col_map",
     "bulk_batch_size",
     "cached_result",
+    "chunks",
     "clone_query",
     "col_count",
     "compile_copy",
@@ -385,3 +387,10 @@ def first_queryset(queryset: Any) -> Any:
         return queryset
     queryset._check_ordering_first_last_queryset_aggregation(method="first")
     return raise_on_fetch(_own_clone(queryset.order_by("pk"), queryset))
+
+
+def chunks(pk_list: Sequence[Any]) -> Iterator[Sequence[Any]]:
+    """``pk_list`` in slices of ``GET_ITERATOR_CHUNK_SIZE`` (100), as ``DeleteQuery.delete_batch``
+    and ``UpdateQuery.update_batch`` iterate it (none for an empty list)."""
+    for offset in range(0, len(pk_list), GET_ITERATOR_CHUNK_SIZE):
+        yield pk_list[offset : offset + GET_ITERATOR_CHUNK_SIZE]

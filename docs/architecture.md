@@ -58,8 +58,8 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)) | fall through to Django's `sync_to_async` methods |
 | 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22); async `prefetch_related` as sans-I/O cores | import each other |
 | 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`; `fetch.api`), the per-fetcher sans-I/O cores (`fetch.forward`: forward FK / O2O and the MTI parent link, `fetch.reverse`: reverse O2O; implemented; GenericForeignKey and deferred fields follow, #15); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
-| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` requests and the single-level prefetch core (`engine.prefetch_level`: forward foreign key / one-to-one and reverse one-to-one) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15) | import the public facade |
-| 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)) | - |
+| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` requests and the single-level prefetch core (`engine.prefetch_level`: forward foreign key / one-to-one and reverse one-to-one) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` uses and #21 reuses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | import the public facade |
+| 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)); the internal `mark_for_rollback_on_error` that the engine's `MarkForRollbackOnError` request uses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
 | 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
@@ -140,6 +140,24 @@ itself raises `TransactionManagementError` outside `atomic` and runs inside it).
 Django's relation descriptors that overrides a method the port replaces (`get_object`, `fetch_one`,
 `fetch_many`, `get_prefetch_querysets`), which the ported logic would bypass. The Django functions it ports or calls
 as they are are pinned by their AST (`tests/support/ported_drift.py`).
+The write requests (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md) Decision 7) are
+served by `run_core` only (`run_scopeless_core` refuses them): `Execute` of a `ROWCOUNT` statement
+(`ResultKind.ROWCOUNT`, a `DeleteQuery` or `UpdateQuery`; the compile stage reads no `col_count` /
+`has_extra_select` for it) is answered by `ExecResult.rowcount`, `None` for an EMPTY statement;
+`Atomic(core, savepoint)` and `MarkForRollbackOnError(core)` carry a nested core, which a nested
+`run_core` on the same alias drives inside `async_atomic` or the transaction layer's
+`mark_for_rollback_on_error` (it marks the pinned `async_atomic` state only for the task that owns
+the pin), so the nested run sees the block's pinned executor and compiles with
+`autocommit=False`, and an exception leaving it leaves the block before it is thrown into the
+outer core; `SendSignal(signal, sender, named)` is answered by `Signal.asend` outside
+`compile_scope`, like `Convert`. `engine.write` holds the write cores: `raw_delete_core`
+(`QuerySet._raw_delete`), `delete_batch_core` (`DeleteQuery.delete_batch`, 100 pks per
+statement), `update_core` (`SQLUpdateCompiler.execute_sql(ROW_COUNT)`: the pk `SELECT` of
+`pre_sql_setup` is a request only when it does I/O - MTI ancestor updates, or several tables on
+MySQL - and the UPDATE is then compiled from a copy on which Django's `pre_sql_setup` returns
+early; the ancestor UPDATEs follow), `update_batch_core` and `update_queryset_core` (the execution
+part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves are in
+`_django.update` and `_django.deletion`.
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
 ADR-0007 Decision 5), and `get_core`, `QuerySet.get` as a scopeless core (one `Evaluate`; with a
@@ -320,7 +338,18 @@ release -> `statement_finished` (in `finally`, also on cancellation); a stream h
 and the in-flight count until it ends. `pin(alias)` (an async context manager) borrows one connection,
 counts as one in-flight unit for its whole lifetime, records the owner task and registers a
 `PinnedExecutor` in a contextvar *mapping* (alias -> executor, replaced never mutated, and a block exit removes only its own entry from the
-current mapping; no counter lives in a contextvar because gathered children copy the context). A `PinnedExecutor` rejects, with
+current mapping; no counter lives in a contextvar because gathered children copy the context). The owner also finds its open
+pins through `_live_pins` (the `id()` of the owner task's Context -> alias -> a weak reference to the executor, checked against
+the executor's weak owner reference, whose task must run in that Context; tasks sharing a Context share an entry), so a coroutine sharing its Context that writes a stale copy back (Django's `Signal.asend` runs every
+async receiver of one send in one Context; a nested `asend` or `sync_to_async` copies and restores it) cannot take its pin away:
+`current_executor` returns, when the mapping has no open pin of the alias, the open pin `_live_pins` holds for the task's
+Context - its own, put back into the mapping, or a sibling's, whose owner check refuses the use - and prefers the task's own
+open pin over another task's open mapping entry; `pin()` looks for the task's own pin first. `pin()` refuses an open pin of the alias that `_live_pins` holds for its Context (another task sharing
+it) before and after the pool checkout, and a live entry of the alias in the mapping current after it, to which it adds its own. `run_core`'s
+`SendSignal` puts the open pins of the caller's Context back into its mapping before `asend` copies it (`pinned_snapshot`) and
+merges the caller's mapping back afterwards (`restore_pinned`: pins of the caller's Context closed during the send are dropped,
+open ones kept, open pins of the caller's Context that the write-back erased put back, a pin closed before the send or inherited
+from another Context - closed before or during the send, ADR-0001 Decision 5 - kept). ADR-0001 Decision 3, amended for #22. A `PinnedExecutor` rejects, with
 `ConcurrentQueryError`, use from another task, re-entrant use while a statement or stream is in
 flight and any use after the block exited (a stale child task still sees the closed executor through
 its copied context; once `close(timeout)` gave up waiting for a pin it marks the pin closed before
@@ -336,7 +365,9 @@ block) has `needs_rollback`, statements, streams and savepoint calls raise
 `check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
 `async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its
-own block ended) or the alias's borrowed executor. Every call to a connection - statements,
+own block ended; another task's open pin is replaced by the task's own open pin from `_live_pins`),
+else the open pin `_live_pins` holds for the task's Context (its own, put back, or a sibling's,
+whose owner check refuses the use), else the alias's borrowed executor. Every call to a connection - statements,
 streams and transaction control - passes one internal function, `_run`, the ADR-0005 hook point.
 `ConcurrentQueryError` lives in
 `asyncopation.errors`, a module that imports nothing (import-linter contract), and is re-exported at

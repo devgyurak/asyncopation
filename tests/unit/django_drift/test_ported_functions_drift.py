@@ -1,5 +1,6 @@
 """Drift: the Django functions ported or called as they are for `afetch()` and the single-level
-prefetch have an AST whose digest has been reviewed (ADR-0010 Decision 9).
+prefetch (ADR-0010 Decision 9) and for the engine write path (ADR-0013 Decisions 7 and 8) have an
+AST whose digest has been reviewed.
 
 The digest of the ledger's `verified_against` version is reviewed, and so are the upstream (Django
 main) digests whose diff was read and found harmless, so the `django-main` canary fails only on an
@@ -102,8 +103,8 @@ def test_function_digest_reads_the_django_package_it_is_given(tmp_path):
     assert digests[1] == installed_digests(REUSED)[key]
 
 
-def test_every_function_named_in_an_adr_0010_port_header_is_pinned():
-    # when
+def test_every_function_named_in_a_port_header_is_pinned():
+    # when: the ADR-0010, ADR-0011 and ADR-0013 port modules (`PORT_FILES`)
     named = header_names()
     # then
     assert named == set(PORTED)

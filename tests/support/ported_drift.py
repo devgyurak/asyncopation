@@ -1,4 +1,5 @@
-"""AST pins of the Django functions the `afetch()` work ports or relies on (ADR-0010 Decision 9).
+"""AST pins of the Django functions the `afetch()` work (ADR-0010 Decision 9), `async_atomic`
+(ADR-0011) and the engine write path (ADR-0013 Decisions 7 and 8) port or rely on.
 
 A ported function is split at its I/O seam, so its AST cannot be compared with ours (the MySQL
 wrapper's ports can, ``mysql_source_drift``). Instead each Django function's AST (no line numbers,
@@ -28,7 +29,9 @@ the Django ``uv.lock`` pins (so a lock bump fails until the ledger and the pins 
   against the diff, then keep only the new version's digest in each set (reviewed main digests go
   too; the canary reports main again and it is reviewed against the new base).
 - Port or rely on another function: add its pin here, list the module that carries its
-  ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger.
+  ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger. A private helper that a
+  ``REUSED`` function calls (``_run_parallel`` behind ``Signal.asend``) has no ledger entry of its
+  own: ``CALLED_BY`` names the function whose entry covers it.
 
 Known gap: a digest covers the function's own AST, not the module-level names it uses (an upstream
 change that only rebinds an imported name, as 816ea69cb8d2 rebound ``cached_property``, would not
@@ -68,6 +71,23 @@ PORTED: Pins = {
     ("db/models/query.py", "QuerySet.get"): ("be0e06fdd7ff7cd4",),
     ("db/models/query.py", "QuerySet.first"): ("f7060eb84d25d0cb",),
     ("db/models/query.py", "RelatedPopulator.populate"): ("2564666f090a9f1d",),
+    # The engine write path of #22 (ADR-0013 Decisions 7 and 8): `_django/update.py`,
+    # `_django/deletion.py`, `engine/write.py` and `transaction/atomic.py`.
+    ("db/models/query.py", "QuerySet._raw_delete"): ("4ddce080db3f95d8",),
+    ("db/models/query.py", "QuerySet.update"): ("71509f490573c17a",),
+    ("db/models/sql/subqueries.py", "DeleteQuery.delete_batch"): ("2af8db7dba3d6d75",),
+    ("db/models/sql/subqueries.py", "DeleteQuery.do_query"): ("d5eb9a0150dee377",),
+    ("db/models/sql/subqueries.py", "UpdateQuery.update_batch"): ("a4b159e19d2e2cbf",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"): ("4514db359f38d2b7",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.execute_sql"): ("e7866e42f4c6657b",),
+    ("db/transaction.py", "mark_for_rollback_on_error"): ("97fafcb60e9d6bdf",),
+    # The ADR-0011 ports in `transaction/atomic.py` (#19), named by its headers.
+    ("db/transaction.py", "atomic"): ("5de3dcc9cb68e09e",),
+    ("db/transaction.py", "Atomic"): ("24571586fe91b3b0",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.on_commit"): ("2817346f60fbe424",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.run_and_clear_commit_hooks"): (
+        "4fd8ba344ddd4034",
+    ),
     # The relation fetchers of `afetch()` (#15, PR 3; `_django/fetch.py`, `fetch/`).
     ("db/models/fetch_modes.py", "FetchPeers.fetch"): ("d85aed872e9725d2",),
     (_DESCRIPTORS, "_traverse_ancestors"): ("e81342348d84da9e",),
@@ -130,6 +150,23 @@ REUSED: Pins = {
     (_RELATED, "RelatedField.get_forward_related_filter"): ("5f71fd138f2cce85",),
     ("db/models/base.py", "Model._is_pk_set"): ("3b6c5663032cede6",),
     ("db/models/options.py", "Options.get_ancestor_link"): ("0a8da3b911ff418f",),
+    # Awaited by the engine's SendSignal request (ADR-0013 Decisions 7 and 10, review m6 of #22).
+    # What we rely on: `asend` returns `[]` early, without a thread hop, when no receiver is
+    # connected (or the sender's cache says NO_RECEIVERS); the sync receivers run as one group in a
+    # single `sync_to_async` call before the async ones, and with no sync receiver no thread hop at
+    # all; `_run_parallel` runs the async receivers as `TaskGroup` children sharing ONE copy of the
+    # caller's Context, copied back into the caller's context afterwards (`_restore_context`), so
+    # `pin()` must never set a mapping read before an await (review M1).
+    ("dispatch/dispatcher.py", "Signal.asend"): ("4058b8143e42e5fd",),
+    ("dispatch/dispatcher.py", "_run_parallel"): ("a6479c1ea7bcf23b",),
+    ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
+}
+
+# Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
+# neither imported nor accessed as attributes, so they have none of their own).
+CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("dispatch/dispatcher.py", "_run_parallel"): ("dispatch/dispatcher.py", "Signal.asend"),
+    ("dispatch/dispatcher.py", "_restore_context"): ("dispatch/dispatcher.py", "Signal.asend"),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
@@ -137,6 +174,10 @@ PORT_FILES = (
     "_django/prefetch.py",
     "engine/prefetch_level.py",
     "_django/query.py",
+    "_django/update.py",
+    "_django/deletion.py",
+    "engine/write.py",
+    "transaction/atomic.py",
     "_django/fetch.py",
     "fetch/forward.py",
     "fetch/reverse.py",
@@ -192,7 +233,9 @@ def ledger_version(key: tuple[str, str]) -> str:
     """The ``verified_against`` of the ledger entry that covers the function ``key`` names: an
     ``[[internal]]`` entry naming it or its class, else an ``[[attribute]]`` entry of its class (a
     reused method called through registered attributes of its class, such as
-    ``ForeignObject.get_instance_value_for_fields`` behind ``get_local_related_value``)."""
+    ``ForeignObject.get_instance_value_for_fields`` behind ``get_local_related_value``); a private
+    helper of ``CALLED_BY`` is covered by the entry of the function that calls it."""
+    key = CALLED_BY.get(key, key)
     module = "django." + key[0].removesuffix(".py").replace("/", ".")
     names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
     ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))

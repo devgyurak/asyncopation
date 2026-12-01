@@ -80,7 +80,11 @@ Async connections cannot see the sync test transaction, so pytest-django's defau
   needed. Table names carry a per-run random suffix so that concurrent checkouts sharing one test
   database cannot collide; they are not isolated from other connections to the same database.
   Use it for driver-level tests that execute raw SQL; ORM-level tests keep `readonly_db` /
-  `writable_db`. MySQL/MariaDB driver tests live in `tests/integration/mysql/`: the same fixtures
+  `writable_db`, except for an ORM shape the harness does not have: throwaway models in a private
+  `Apps()` registry with suffixed table names, created and dropped by a fixture with the schema
+  editor (`tests/support/engine/mti_models.py`, the `mti_tables` fixture in
+  `tests/integration/engine/conftest.py`); add the shape to the harness instead when other tests
+  or the benchmarks would use it. MySQL/MariaDB driver tests live in `tests/integration/mysql/`: the same fixtures
   (`scratch`, `typed`, `binary_table`, `signal_procedure`) are in its `conftest.py`, the helpers
   in `tests/support/mysql_env.py` (`create_scratch_table`, `admin_query`, `open_my_driver`,
   `tracked_pool_threads` for per-run leak counts) and `mysql_scenarios.py`; mark them

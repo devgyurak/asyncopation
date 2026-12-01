@@ -13,6 +13,7 @@ the registry afterwards; the surrounding test's registry state is left as it was
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import gc
 import sys
 import threading
@@ -65,6 +66,12 @@ class ClosedLoopPin:
     """The type name of what the loop's task raised (``None``: it was left pending)."""
     thread_exited: bool
     """The thread ended within ``JOIN_TIMEOUT``."""
+    executor_closed: bool | None
+    """``keep_executor``: the kept executor's ``closed`` once the loop was collected (``None``
+    when it was not kept)."""
+    unraisable: list[str]
+    """The type names the interpreter reported as unraisable meanwhile (an exit that needed a
+    running loop raises while the collected coroutine is closed)."""
 
 
 async def _with_block(
@@ -135,8 +142,10 @@ def pin_left_open_in_a_closed_loop(
             kept.clear()
         gc.collect()
         out["rows_after"] = len(executors._live_pins)
+        if kept:
+            out["closed"] = kept[0].closed
 
-    with unraisable_kept():
+    with unraisable_kept() as unraisable:
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
         thread.join(join_timeout)
@@ -148,6 +157,8 @@ def pin_left_open_in_a_closed_loop(
         keep_executor,
         out.get("error"),
         exited,
+        out.get("closed"),
+        list(unraisable),
     )
     kept.clear()
     gc.collect()
@@ -168,3 +179,62 @@ async def registry_open(alias: str) -> None:
 def opened_here(alias: str) -> bool:
     """The registry still has an entry of ``alias`` for the running loop."""
     return (alias, asyncio.get_running_loop()) in registry._entries
+
+
+@dataclass(frozen=True)
+class DrivenExit:
+    """A block's exit run inside its task's Context while no loop is running."""
+
+    error: str | None
+    """The type name of what the exit raised (the registry needs a running loop)."""
+    closed: bool
+    """The executor is closed afterwards (its connection went back to the pool)."""
+    entry_in_context: bool
+    """The task's Context still maps ``default`` to the executor afterwards."""
+    rows_after: int
+
+
+def exit_without_a_running_loop() -> DrivenExit:
+    """In a thread: a new loop runs a task that enters ``pin("default")`` and returns (the block
+    stays open); with the loop no longer running, the block's ``__aexit__`` is driven by hand
+    inside that task's Context (it never suspends: no stream is open). The loop is closed and its
+    registry entries dropped afterwards."""
+    out: dict[str, Any] = {}
+
+    async def enter() -> tuple[Any, Any, contextvars.Context]:
+        manager = pin(ALIAS)
+        executor = await manager.__aenter__()
+        running = asyncio.current_task()
+        assert running is not None
+        return manager, executor, running.get_context()
+
+    def run() -> None:
+        loop = out["loop"] = asyncio.new_event_loop()
+        manager, executor, context = loop.run_until_complete(enter())
+        exiting = manager.__aexit__(None, None, None)
+        try:
+            context.run(exiting.send, None)
+        except StopIteration:
+            out["error"] = None
+        except Exception as exc:
+            out["error"] = type(exc).__name__
+        out["closed"] = executor.closed
+        out["entry"] = context.run(executors._pinned.get).get(ALIAS) is executor
+        out["rows_after"] = len(executors._live_pins)
+        loop.close()
+
+    rows_before = set(executors._live_pins)
+    with unraisable_kept():
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(JOIN_TIMEOUT)
+    for key in set(executors._live_pins) - rows_before:
+        del executors._live_pins[key]
+    if "loop" in out:
+        forget_loop(out.pop("loop"))
+    return DrivenExit(
+        out.get("error", "<not run>"),
+        out.get("closed", False),
+        out.get("entry", True),
+        out.get("rows_after", -1),
+    )

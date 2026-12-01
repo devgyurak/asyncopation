@@ -25,8 +25,8 @@ paths:
    ADR-0001 Decision 3). One receiver's pin is visible to its siblings (ADR-0013 Decision 10).
    Known exception, not yet following this rule: the ADR-0005 scoped hooks (`observe()`,
    `intercept()`, `capture_queries`) read their contextvar and set it again across the block
-   (`connection/hooks.py`), so a stale write-back can drop or revive a registration in a shared
-   Context (#97, ADR-0005 Decisions 6 and 7).
+   (`connection/hooks.py`), so a stale write-back can drop a registration in a shared Context (one
+   put back after its exit is skipped by `active()`; #97, ADR-0005 Decisions 6 and 7).
 3. **One connection = one in-flight query.** Outside a transaction borrow a pooled connection
    per query and return it in `finally`/`async with` (buffered results: release before
    materialization). Inside `async_atomic` the connection is pinned to the task that opened it;

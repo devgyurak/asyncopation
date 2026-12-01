@@ -33,13 +33,18 @@ from tests.support.engine.signal_contexts import (
     send_from_a_context_shared_with_a_pinning_sibling,
     send_from_a_task_with_an_inherited_closed_pin,
     send_with_a_closed_pin_of_this_context,
+    sibling_pin_closed_elsewhere_during_the_send,
     sibling_queries_inside_a_receiver_s_block,
     sibling_receiver_queries_a_revived_closed_pin,
+    sibling_s_pin_dropped_before_the_send,
+    stale_closed_entry_over_the_caller_s_pin,
     sync_receiver_next_to_a_receiver_s_block,
+    two_aliases_dropped_before_the_send,
     user_awaited_asend_after_a_closed_block_written_back,
     weak_receiver_dropped_in_its_first_call,
 )
 from tests.support.executors.context_writers import WRITERS
+from tests.support.executors.ops import OWNER_MESSAGE
 
 
 async def test_receivers_in_blocks_on_two_aliases_each_keep_their_own_pinned_executor(compile_env):
@@ -318,3 +323,63 @@ async def test_limit_a_sibling_receiver_s_query_on_a_revived_closed_pin_raises(c
     # then: documented limit - loud (ConcurrentQueryError), never a silent borrow
     assert (seen.send_error, seen.writer_error, seen.saw_closed_entry) == (None, None, True)
     assert type(seen.query_error) is ConcurrentQueryError
+
+
+# -- fourth review of #22 --------------------------------------------------------------------------
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_send_s_receivers_see_the_caller_s_pin_under_a_stale_closed_entry(
+    compile_env, writer
+):
+    # when: a write-back put a closed pin over the caller's open entry, then the caller sends
+    seen = await stale_closed_entry_over_the_caller_s_pin(compile_env, writer)
+    # then: the pre-send repair put the caller's pin back: its receivers are refused as another
+    # task (no borrow, no independent block)
+    assert (seen.scenario, seen.send_error) == (True, None)
+    assert type(seen.errors["query other"]) is ConcurrentQueryError
+    assert str(seen.errors["query other"]) == OWNER_MESSAGE
+    assert type(seen.errors["block other"]) is ConcurrentQueryError
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_send_s_receivers_see_both_of_the_caller_s_dropped_pins(compile_env, writer):
+    # when: a write-back dropped the caller's entries of two aliases, then the caller sends
+    seen = await two_aliases_dropped_before_the_send(compile_env, writer)
+    # then: both are repaired before the send
+    assert (seen.scenario, seen.send_error) == (True, None)
+    assert type(seen.errors["query default"]) is ConcurrentQueryError
+    assert type(seen.errors["query other"]) is ConcurrentQueryError
+    assert type(seen.errors["block default"]) is ConcurrentQueryError
+    assert type(seen.errors["block other"]) is ConcurrentQueryError
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_send_s_receivers_see_a_sibling_s_dropped_pin_of_the_caller_s_context(
+    compile_env, writer
+):
+    # when: a write-back dropped the entry of a sibling's open pin (same Context); the caller,
+    # with no pin of its own, sends
+    seen = await sibling_s_pin_dropped_before_the_send(compile_env, writer)
+    # then: the pins of the Context are repaired, not only the caller's own
+    assert (seen.scenario, seen.send_error) == (True, None)
+    assert type(seen.errors["query other"]) is ConcurrentQueryError
+    assert type(seen.errors["block other"]) is ConcurrentQueryError
+
+
+async def test_the_owner_nesting_under_a_leaked_open_block_reuses_its_own_pin(compile_env):
+    # when: another task's leaked open block replaced the owner's entry; the owner nests first
+    seen = await leaked_receiver_block_over_the_owner_s_entry(compile_env, nest_first=True)
+    # then: its own pin (asked before the mapping), no re-pin error
+    assert seen.entry_was_foreign is True
+    assert (seen.nested_error, seen.nested_is_mine) == (None, True)
+
+
+async def test_limit_a_context_pin_closed_elsewhere_during_the_send_is_dropped_by_the_merge(
+    compile_env,
+):
+    # when: a sibling's pin of the caller's Context was open at the send and its block was exited
+    # during the send in another Context (a finalizer)
+    seen = await sibling_pin_closed_elsewhere_during_the_send(compile_env)
+    # then: documented limit (ADR-0013 Decision 10) - the merge cannot tell it from a pin the
+    # write-back revived and drops it: the caller's later query borrows
+    assert (seen.z_open_before, seen.send_error) == (True, None)
+    assert (seen.z_in_mapping, seen.other_pinned, seen.query_error) == (False, False, None)

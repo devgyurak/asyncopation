@@ -576,10 +576,12 @@ class PinnedExecutor:
 
     async def _invalidate(self) -> None:
         """The block exited: refuse further use and close the streams still open."""
-        _untrack(self)  # first: it never raises (unregister_pin needs a running loop)
-        registry.unregister_pin(self._alias, self)  # close() must not flag a block that ended
+        # The executor's own state first: none of it raises, while `unregister_pin` needs a running
+        # loop (an exit run with none must still leave a closed executor behind).
+        _untrack(self)
         self.closed = True
         self.drivers_closed = False  # the block is over: the owner may borrow again
+        registry.unregister_pin(self._alias, self)  # close() must not flag a block that ended
         try:
             await self.close_streams()
         finally:
@@ -615,8 +617,10 @@ def _track(executor: PinnedExecutor, task: asyncio.Task[Any]) -> None:
 
     pins = _live_pins.setdefault(key, {})
     pins[alias] = weakref.ref(executor, collected)
-    # Bound again after the store: a collection between `setdefault` and the store may have run
-    # another row's callback, which deletes an emptied per-Context dict (it never raises).
+    # Bound again after the store: a collection between `setdefault` and the store, in this
+    # thread, may have run another row's callback, which deletes an emptied per-Context dict (it
+    # never raises). With event loops in several threads a callback may still run after the
+    # re-bind; that only orphans this row (a later lookup misses it), never raises.
     _live_pins[key] = pins
 
 
@@ -813,11 +817,12 @@ def _forget_pin(alias: str, executor: PinnedExecutor) -> None:
     finalized by another task), and restoring a copy taken at entry would also revive or drop the
     entries of other pins.
     """
-    _untrack(executor)  # first: it never raises (unregister_pin needs a running loop)
-    registry.unregister_pin(alias, executor)
+    # The mapping and the table first: neither raises, while `unregister_pin` needs a running loop.
+    _untrack(executor)
     current = _pinned.get()
     if current.get(alias) is executor:
         _pinned.set(MappingProxyType({k: v for k, v in current.items() if k != alias}))
+    registry.unregister_pin(alias, executor)
 
 
 def current_executor(alias: str) -> Executor:

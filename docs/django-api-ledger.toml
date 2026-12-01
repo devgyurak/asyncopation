@@ -913,8 +913,8 @@ signatures = { resolve_ref = "(self, name, allow_joins=True, reuse=None, summari
 # --------------------------------------------------------------------------- Runtime dependencies (#49)
 [[dependency]]
 package = "asgiref"
-names = ["local.Local"]
-used_by = ["src/asyncopation/_django/connections.py"]
+names = ["local.Local", "sync.SyncToAsync"]
+used_by = ["src/asyncopation/_django/connections.py", "src/asyncopation/connection/executor.py"]
 reason = """`compile_scope` swaps a wrapper into Django's `ConnectionHandler._connections`, an \
 `asgiref.local.Local(thread_critical=True)`. In sync code it is a plain thread-local; inside a \
 running loop it is backed by a contextvar, so the swap is visible to awaited code and to tasks \

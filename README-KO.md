@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=67a3bb792066 -->
+<!-- i18n: source=README.md source-sha256=53e1d5154170 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -280,9 +280,9 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
   최대 한 번 실행된다: COMMIT 이후에 취소되면 아직 실행되지 않은 훅은 버려진다.
 - **Django와 다른 점:** 앞선 오류로 트랜잭션이 롤백 대상으로 표시되었는데(실패한 안쪽
   `async_atomic(savepoint=False)`의 예외를 잡은 경우, 또는 구문이 취소된 경우) 블록이 예외 *없이* 끝나면,
-  Django처럼 롤백한 뒤 `TransactionManagementError`를 낸다. Django는 조용히 롤백한다(연결이 끊긴 뒤라면
-  Django의 COMMIT이 대신 실패하고 블록은 그 `OperationalError`로 끝난다). 트랜잭션이 표시된 동안 쿼리는
-  Django와 마찬가지로 `TransactionManagementError`를 낸다.
+  Django처럼 롤백한 뒤 `TransactionManagementError`를 낸다. Django는 조용히 롤백한다(롤백 대상으로 표시되지
+  않은 블록에서 연결이 끊긴 뒤라면 Django의 COMMIT이 대신 실패하고 블록은 그 `OperationalError`로 끝난다).
+  트랜잭션이 표시된 동안 쿼리는 Django와 마찬가지로 `TransactionManagementError`를 낸다.
 - 블록 안에서 취소가 일어나면 블록을 롤백하고 연결을 돌려준다(또는 폐기한다). 취소를 삼키는 일은 없다.
 - 블록을 쥔 async generator는 그것을 순회하는 태스크에서 닫아야 한다
   (`async with contextlib.aclosing(gen()) as rows:`). `async for ... break`로는 닫히지 않는다. 블록 안에서
@@ -396,12 +396,12 @@ Django와 다른 점:
 - `async_atomic` 안의 구문, 스트림, savepoint 호출이 실행 중에 연결을 잃거나 취소되면 트랜잭션이 깨지고, 서버가
   스스로 롤백한다. 그래서 그 뒤의 COMMIT, ROLLBACK, savepoint 호출은 보내지도 세지도 않으며, 블록 안의 이후
   호출도 거부되고 세지 않는다. 가장 바깥의 COMMIT이나 ROLLBACK이 연결이 끊긴 것을 처음 발견하면 그 호출은
-  (실패한) 1개로 센다. Django는 연결이 끊긴 뒤에도 시도하는 ROLLBACK을 세고, 블록이 예외 없이 끝나면 COMMIT과
-  그 뒤의 ROLLBACK을 모두 센다(MySQL / MariaDB에서는 블록 안의 이후 호출과, 블록이 끝나면서 일어나는 재연결의
-  설정 구문도 센다). 연결이 끊기기 전에 쿼리를 하나 실행한 블록이라면, 구문이나 스트림이 끊김을 발견할 때
-  Django는 PostgreSQL에서 4개(MySQL / MariaDB에서 5개), 여기서는 3개로 세고, 블록이 그 오류를 잡았으면 5(6)개와
-  3개, 중첩 블록의 RELEASE SAVEPOINT가 발견하면 5(7)개와 4개, COMMIT이 발견하면 4(5)개와 3개, ROLLBACK이
-  발견하면 3(4)개와 3개로 센다.
+  (실패한) 1개로 센다. Django는 연결이 끊긴 뒤에도 시도하는 ROLLBACK을 세고, 블록이 롤백 대상으로 표시되지
+  않은 채 예외 없이 끝나면 COMMIT과 그 뒤의 ROLLBACK을 모두 센다(MySQL / MariaDB에서는 블록 안의 이후 호출과,
+  블록이 끝나면서 일어나는 재연결의 설정 구문도 센다). 연결이 끊기기 전에 쿼리를 하나 실행한 블록이라면,
+  구문이나 스트림이 끊김을 발견할 때 Django는 PostgreSQL에서 4개(MySQL / MariaDB에서 5개), 여기서는 3개로 세고,
+  블록이 그 오류를 잡았으면 5(6)개와 3개, 중첩 블록의 RELEASE SAVEPOINT가 발견하면 5(7)개와 4개, COMMIT이
+  발견하면 4(5)개와 3개, ROLLBACK이 발견하면 3(4)개와 3개로 센다.
 - Django의 `TestCase` 안에서 동기 `atomic()`은 테스트 트랜잭션의 savepoint가 되지만, `async_atomic`은 자기
   연결에서 테스트 트랜잭션 밖의 트랜잭션을 따로 연다. 그래서 롤백되는 블록은 Django에서 4개(SAVEPOINT, 쿼리,
   ROLLBACK TO SAVEPOINT, RELEASE SAVEPOINT), 여기서는 3개(BEGIN, 쿼리, ROLLBACK)로 센다. 커밋되는 블록은

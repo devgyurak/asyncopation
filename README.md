@@ -320,9 +320,10 @@ reads of `aq()` / `aobjects` and the commit hooks.
 - **Divergence from Django:** a block that ends *without* an exception although an earlier error
   marked its transaction for rollback (an inner `async_atomic(savepoint=False)` that failed and
   whose exception you caught, or a statement that was cancelled) is rolled back as in Django and
-  then raises `TransactionManagementError` - Django rolls back silently (after a lost connection,
-  Django's COMMIT fails instead and the block ends with its `OperationalError`). While the
-  transaction is marked, queries raise `TransactionManagementError`, as in Django.
+  then raises `TransactionManagementError` - Django rolls back silently (after a lost connection in
+  a block not marked for rollback, Django's COMMIT fails instead and the block ends with its
+  `OperationalError`). While the transaction is marked, queries raise `TransactionManagementError`,
+  as in Django.
 - Cancellation inside a block rolls it back and returns (or discards) the connection; it is never
   swallowed.
 - An async generator that holds a block must be closed in the task that iterates it (`async with
@@ -446,16 +447,16 @@ Differences from Django:
   statement, so `assertNumQueries` counts it.
 - When a statement, stream or savepoint call inside `async_atomic` loses the connection or is
   cancelled while it runs, the transaction is broken and the server rolls it back by itself: no
-  COMMIT, ROLLBACK or savepoint call follows or is counted, and a later call in the block is
-  refused and not counted. When the outermost COMMIT or ROLLBACK is the first call to find the
-  connection lost, that call is counted once (it failed). Django counts the ROLLBACK it still tries
-  after a lost connection, or the COMMIT and then the ROLLBACK when the block exits without an
-  exception (and, on MySQL / MariaDB, the later calls in the block and the setup statement of the
-  reconnection it makes as the block exits). For a block that ran one query before the connection
-  was lost: 4 queries in Django on PostgreSQL (5 on MySQL / MariaDB) and 3 here when a statement or
-  stream finds the loss, 5 (6) and 3 when the block caught its error, 5 (7) and 4 when a nested
-  block's RELEASE SAVEPOINT finds it, 4 (5) and 3 when the COMMIT does, 3 (4) and 3 when the
-  ROLLBACK does.
+  COMMIT, ROLLBACK or savepoint call follows or is counted, and a later call in the block is refused
+  and not counted. When the outermost COMMIT or ROLLBACK is the first call to find the connection
+  lost, that call is counted once (it failed). Django counts the ROLLBACK it still tries after a
+  lost connection, or the COMMIT and then the ROLLBACK when the block exits without an exception and
+  is not marked for rollback (and, on MySQL / MariaDB, the later calls in the block and the setup
+  statement of the reconnection it makes as the block exits). For a block that ran one query before
+  the connection was lost: 4 queries in Django on PostgreSQL (5 on MySQL / MariaDB) and 3 here when
+  a statement or stream finds the loss, 5 (6) and 3 when the block caught its error, 5 (7) and 4
+  when a nested block's RELEASE SAVEPOINT finds it, 4 (5) and 3 when the COMMIT does, 3 (4) and 3
+  when the ROLLBACK does.
 - Inside Django's `TestCase`, the sync `atomic()` is a savepoint of the test's transaction, while
   `async_atomic` runs its own transaction on its own connection, outside the test's transaction: a
   block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT,

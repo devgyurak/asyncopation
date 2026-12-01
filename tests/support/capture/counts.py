@@ -327,23 +327,32 @@ async def thread_counted_cancelled(where: str) -> AfterCancelling:
     async def is_holding() -> bool:
         return holding.is_set()
 
-    if where == "entering":
-        await sync_to_async(hold_the_entry)()
-        task = asyncio.create_task(block())
-        await wait_until(is_holding)
-        task.cancel()
-        await _yield_to_others()  # the caller is cancelled while the entry still runs
+    task: asyncio.Task[None] | None = None
+    occupied: asyncio.Future[bool] | None = None
+    try:  # the worker thread is released whatever happens, or every later `in_sync` would hang
+        if where == "entering":
+            await sync_to_async(hold_the_entry)()
+            task = asyncio.create_task(block())
+            await wait_until(is_holding)
+            task.cancel()
+            await _yield_to_others()  # the caller is cancelled while the entry still runs
+        else:
+            task = asyncio.create_task(block())
+            async with asyncio.timeout(5):
+                await entered.wait()
+            occupied = asyncio.ensure_future(sync_to_async(release.wait)())
+            task.cancel()
+            await _yield_to_others()  # the task reaches the exit of its `finally` and waits there
+            task.cancel()
+            await _yield_to_others()  # the task takes the second cancellation while its exit waits
+    except BaseException:
+        if task is not None:  # a failed setup: do not leave the block waiting
+            task.cancel()
+        raise
+    finally:
         release.set()
-    else:
-        task = asyncio.create_task(block())
-        await entered.wait()
-        occupied = asyncio.ensure_future(sync_to_async(release.wait)())
-        task.cancel()
-        await _yield_to_others()  # the task reaches the exit of its `finally` and waits there
-        task.cancel()
-        await _yield_to_others()  # the task takes the second cancellation while its exit is queued
-        release.set()
-        await occupied
+        if occupied is not None:
+            await occupied
     try:
         await task
     except asyncio.CancelledError as exc:

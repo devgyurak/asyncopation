@@ -57,7 +57,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    buffered results the connection is released after the fetch and before materialization.
 2. **Pinned executor.** The outermost `async_atomic` pins one connection in a contextvar and
    records `asyncio.current_task()` as its owner. Both executors implement one protocol.
-   *Amended 2026-12-01 (#22, PR #90): the owner also finds its own open pins by task (Decision 3).*
+   *Amended 2026-12-01 (#22, PR #90): the owner also finds its own open pins through a table keyed
+   by its task's Context (Decision 3).*
 3. **Owner rule.** Any use of a pinned executor from a task other than its owner raises
    `asyncopation.ConcurrentQueryError`. Re-entrant use within the owner task while a statement or
    stream is in flight also raises. Message: "queries inside async_atomic must run in the task that
@@ -108,8 +109,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    residual risk of identity reuse. The cost is one walk of the caller frames per new pin
    (`sys._getframe` creates the frame objects along it) and, only for a generator-held pin, one
    walk per use (a refusal walks the whole stack, on the error path only).
-   *Amended 2026-12-01 (#22, PR #90): the owner finds its own open pins by task, not only through
-   the contextvar. `pin()` records each executor it opens in a module table keyed by the `id()` of
+   *Amended 2026-12-01 (#22, PR #90): the owner finds its own open pins through a table keyed by
+   its task's Context, not only through the contextvar. `pin()` records each executor it opens in a module table keyed by the `id()` of
    the owner task's Context (tasks sharing one Context share an entry, which holds at most one open
    pin per alias) and verified against the executor's weak owner reference, whose task must run in
    that Context (a reused id never matches; neither a task, a Context nor an executor is

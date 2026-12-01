@@ -7,16 +7,26 @@ import pytest
 
 from asyncopation import AFETCH_ONE
 from tests.support.afetch_fields import (
+    author_rows,
     cancelled_during,
     handler_copy_of,
+    keyless_books,
     read_during,
     rlinked_from_db,
     run_at,
+    second_calls_end_at_once,
     title_rows,
     untitled_books,
     with_a_second_call,
 )
-from tests.support.afetch_unit import entered_or_failed, nothing
+from tests.support.afetch_unit import (
+    afetch_ends_at_once,
+    books,
+    cancelled_run,
+    entered_or_failed,
+    nothing,
+    two_gathered_afetches,
+)
 
 
 @pytest.mark.timeout(5)
@@ -90,3 +100,37 @@ def test_the_post_init_handler_leaves_a_fully_built_instance_alone():
     built = rlinked_from_db(first_id=3)
     # then
     assert handler_copy_of(built) == "<missing>"
+
+
+@pytest.mark.timeout(5)
+async def test_with_a_second_call_fails_when_the_second_call_runs_no_statement(
+    compile_env, monkeypatch
+):
+    # given: a two-statement load, and a second call that ends at once
+    second_calls_end_at_once(monkeypatch)
+    book = keyless_books(10)[0]
+    # when / then: the failure raised in the first call's statement is re-raised
+    with pytest.raises(AssertionError, match="the second afetch"):
+        await with_a_second_call(
+            compile_env, book, "author", [(1, 10)], author_rows(10), mode=AFETCH_ONE
+        )
+
+
+@pytest.mark.timeout(5)
+async def test_cancelled_run_fails_when_the_load_runs_no_statement(compile_env):
+    # given: a loaded field
+    book = books(10)[0]
+    # when / then
+    with pytest.raises(AssertionError, match="ended before its statement"):
+        await cancelled_run(compile_env, book, "title", AFETCH_ONE)
+
+
+@pytest.mark.timeout(5)
+async def test_two_gathered_afetches_fails_when_one_ends_before_both_are_in_flight(
+    compile_env, monkeypatch
+):
+    # given
+    afetch_ends_at_once(monkeypatch)
+    # when / then
+    with pytest.raises(AssertionError, match="ended before both were in flight"):
+        await two_gathered_afetches(compile_env)

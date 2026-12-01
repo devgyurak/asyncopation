@@ -401,11 +401,16 @@ Banned (non-negotiable 1; ADR-0007 option B).
      taken off, and a relation another task cached during that statement is answered by the
      pre-checks without the relation's statement (Decision 8). A covering write-back (a non-concrete
      relation, which Django's loop always processes) replaces or clears what another task assigned
-     during its statement, as `refresh_from_db` would (Decision 8 re-checks only the attname and the
-     pk), so the relation is loaded again, or, when that assignment set the key to None, raises as
-     Django's access does once it reads that key. When the call ends with an exception (no row, a refusal, cancellation) while the
-     relation is still uncached and the key unchanged, the copy is put back, as an interrupted Django
-     access leaves it. `Fetcher.key` never loads: it returns a `DEFERRED` sentinel while a key
+     during its statement, as `refresh_from_db` would (Decision 8's exception for the write-back,
+     below), so the relation is loaded again; when that assignment also wrote the key (None for an
+     unsaved object), the next pass keeps that key (Decision 8) and answers it: None for a nullable
+     relation, `RelatedObjectDoesNotExist` otherwise, where Django, whose `__get__` read the key's
+     absence before the link load, lets `_check_parent_chain` overwrite it with the link's value and
+     loads the relation (two statements). When the call ends with an exception (no row, a refusal,
+     cancellation) while the relation is still uncached and the key unchanged, the copy is put back,
+     as an interrupted Django access leaves it; an `Exception` the restore itself raises becomes a
+     note on the original exception, which is re-raised unchanged (a cancellation and
+     `GeneratorExit` included), as `run_scopeless_core` treats `close()`. `Fetcher.key` never loads: it returns a `DEFERRED` sentinel while a key
      attname is deferred. Termination: the nested call returns only with the attname loaded (it raises
      otherwise) and nothing is awaited between its return and the next pass, so each pass that loads
      makes the next read it loaded; a relation's nested load is a field load, and a field's only
@@ -599,9 +604,16 @@ Banned (non-negotiable 1; ADR-0007 option B).
      attname appeared or the pk changed during its `get()`, and its no-row `DoesNotExist` is dropped
      in the same two cases; it reports that it did not write, and `afetch` runs `__get__` again with
      the call's mode (as the relation one-path's loop does): the value written meanwhile is returned
-     without a query, a changed pk loads again. Otherwise the write-back runs as Django's, which may
-     clear a relation cache another task set during the await (the parent link of an MTI child,
-     which Django clears on every such refresh); nothing is lost, the relation loads again. When the
+     without a query, a changed pk loads again. Otherwise the write-back runs as one unit, as Django's
+     `refresh_from_db` does, and this is an exception to the rule that what another task sets during
+     the await is kept: every relation cache the write-back covers (a relation whose attname that
+     refresh loaded, a non-concrete relation, an MTI parent link) is copied from
+     `refresh_from_db`'s instance or cleared, whatever another task cached or assigned there
+     meanwhile. That value is lost: a parent another task built from the child's columns, or an
+     object it assigned, is replaced or cleared and the relation loads again on its next access (an
+     MTI parent without a query). It applies to every field one-path load, not only to a nested key
+     load, and the same follows in a sequential order (`afetch(child, "place_ptr")`, then a field
+     load), as in Django. When the
      requester's pk changed during the many-path, `afetch` runs `__get__` again too. A pk another
      task deferred again counts as changed: the re-check does not read it through its descriptor (a
      peer stays deferred); the requester's next `__get__` pass reads it as Django's `__get__` does
@@ -757,7 +769,11 @@ Banned (non-negotiable 1; ADR-0007 option B).
   Django's one-path runs and its many-path ignores) are refused on both field paths, and a nested
   load whose attname's class attribute is no `DeferredAttribute` (which Django would call) is
   refused (Decision 2's mark); a
-  `refresh_from_db` override is not called (Decision 4, with the reason in its mark).
+  `refresh_from_db` override is not called (Decision 4, with the reason in its mark); a field
+  one-path's write-back replaces or clears a relation cache another task set during its await, as
+  `refresh_from_db` does (Decision 8's exception), and when that task also wrote a key the parent
+  chain would answer, the call keeps that key where Django overwrites it with the link's value
+  (Decision 2's mark).
 - *Added 2026-12-01 (#15, PR #95):* user code that runs during the construction of an instance
   `aq()`, `aobjects` or `afetch` builds (`__init__`, `pre_init` / `post_init` handlers, a `from_db()`
   override before `super().from_db()` returns) sees `FETCH_ONE`; a lazy load there raises
@@ -942,7 +958,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
   statements) and replacing what another task assigned during its statement (the relation loaded
   again, or Django's error for a None key), a link write-back that is not the last await's never
   taking off a relation cached later, a failing restore attached as a note (never replacing the error or a cancellation), the
-  saved peers' count in the many-path's `BatchSize`, and the exact refusal text of a prefetching
+  saved peers' count in the many-path's `BatchSize`, a parent-chain key on the many-path, two deferred
+  key columns of a `ForeignObject` (three statements; an object assigned during the second column's
+  statement kept), a parent another task caches during a field load cleared by its write-back
+  (Decision 8's exception), a `BaseException` from the restore propagating, and the exact refusal text of a prefetching
   base manager per path (many-path: issue #17; one-path and a lone peer: Phase 4; forward and
   reverse; after the nested key statement; an MTI parent built from columns not refused; the
   `RBoth` shape has no differential case: it needs a harness model and a migration); and the fetch mode user code sees while `refresh_from_db`'s instance or an

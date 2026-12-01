@@ -186,7 +186,9 @@ def write_back(fetcher: Fetcher, instance: Any, db_instance: Any, key: Any) -> W
     """``refresh_from_db`` after ``db_instance_qs.get()``: copy the loaded fields and relation
     caches from ``db_instance`` onto ``instance`` and clear the stale ones, as one unit, unless the
     attname appeared or the pk changed during the await (then nothing is written: None). The
-    relation fields it processed."""
+    relation fields it processed. As Django's loop, it copies or clears every relation cache it
+    processes, also one another task set during the await (ADR-0010 Decision 8's exception for the
+    write-back)."""
     if skips_write_back(fetcher, instance, key):
         return None
     relations: set[str] = set()

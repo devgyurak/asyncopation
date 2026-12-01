@@ -14,15 +14,19 @@ from tests.support.afetch_fields import (
     HeightPhoto,
     OldFussy,
     Owner,
+    Pair,
     PlainPhoto,
+    RestoreAborted,
     RLinked,
     Watched,
     WidthPhoto,
+    aborting_restore,
     author_rows,
     badges_without_code,
     batch_size_of,
     cache_relation,
     cancelled_during,
+    coupled_without_keys,
     deferred_on,
     doodles,
     emailless_authors,
@@ -76,6 +80,7 @@ from tests.support.afetch_fields import (
     with_prefetched_entry,
     without_db,
     without_note,
+    without_py,
 )
 from tests.support.afetch_unit import (
     authors,
@@ -661,10 +666,11 @@ async def test_a_key_answered_by_the_parent_chain_loads_the_link_then_the_relati
     child = rboth_without_owner_id()
     # when
     outcome = await run(compile_env, child, "owner", LINK, LOADED, mode=mode)
-    # then: the link's statement, then the relation's
+    # then: the link's statement, then the relation's, for the key the chain answered
     assert len(outcome.statements) == 2
     assert '"rsecond_ptr_id"' in sql_of(outcome, 0)
     assert 'FROM "afetch_fields_owner"' in sql_of(outcome, 1)
+    assert outcome.params[1] == (7,)
     assert str(outcome.value) == "loaded"
     assert cached(child, "owner") is outcome.value
 
@@ -690,6 +696,7 @@ async def test_a_relation_another_task_assigns_during_a_parent_chain_link_load_i
 async def test_a_relation_another_task_assigns_during_a_peers_link_load_is_kept(compile_env):
     # given: two live peers, so the link loads with one in_bulk (no write-back)
     peers = rboths_without_owner_id(2)
+    assert live_peer_count(peers[0]) == 2
     assigned = Owner(pk=7, name="assigned")
     # when
     outcome = await run_at(
@@ -743,10 +750,80 @@ async def test_a_covering_link_write_back_replaces_what_another_task_assigned_me
         LOADED,
         mode=mode,
     )
-    # then: as `refresh_from_db` replaces it in Django's access, which then reads the key: the
-    # relation's own statement, or Django's error for the None key the assignment set
+    # then: replaced as `refresh_from_db` replaces it (Decision 8's exception): the relation's own
+    # statement; for an unsaved assignment the None key it wrote is kept and answered (Django
+    # would overwrite it with the link's value through `_check_parent_chain`: a recorded difference)
     assert (outcome.error_type, str(outcome.value)) == expected
     assert len(outcome.statements) == statements
+
+
+async def test_a_key_answered_by_the_parent_chain_on_the_many_path(compile_env):
+    # given: two live peers
+    peers = rboths_without_owner_id(2)
+    assert live_peer_count(peers[0]) == 2
+    # when
+    outcome = await run(compile_env, peers[0], "owner", [(3, 7), (4, 8)], [(7, "a"), (8, "b")])
+    # then: one in_bulk of the links, then the owners of both keys the chain answered
+    assert len(outcome.statements) == 2
+    assert outcome.params[1] == (7, 8)
+    assert str(outcome.value) == "a"
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_two_deferred_key_columns_load_one_after_the_other_then_the_relation(
+    compile_env, mode
+):
+    # given
+    coupled = without_py(coupled_without_keys())
+    # when
+    outcome = await run(compile_env, coupled, "pair", [(1, 5)], [(1, 6)], [(9, 5, 6)], mode=mode)
+    # then: each key column's own statement, in Django's order, then the relation's
+    assert len(outcome.statements) == 3
+    assert ('"px"' in sql_of(outcome, 0), '"py"' in sql_of(outcome, 1)) == (True, True)
+    assert outcome.params[2] == (5, 6)
+    assert str(outcome.value) == "pair 9"
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_relation_assigned_during_the_second_key_column_s_load_is_kept(compile_env, mode):
+    # given: the first column's write-back covers `pair` (not concrete)
+    coupled = without_py(coupled_without_keys())
+    assigned = Pair(pk=9, x=5, y=6)
+    # when: `coupled.pair = assigned` (both columns and the cache) during the second column's
+    # statement, whose write-back is then skipped
+    outcome = await run_at(
+        compile_env,
+        coupled,
+        "pair",
+        2,
+        lambda: setattr(coupled, "pair", assigned),
+        [(1, 5)],
+        [(1, 6)],
+        mode=mode,
+    )
+    # then: only the last await's write-back counts; the first one's never takes it off
+    assert outcome.value is assigned
+    assert len(outcome.statements) == 2
+
+
+async def test_a_parent_another_task_caches_during_a_field_load_is_cleared_by_its_write_back(
+    compile_env,
+):
+    # given
+    restaurant = unnamed_restaurants(6)[0]
+    # when: another task caches the parent link during the field's own statement
+    outcome = await run_at(
+        compile_env,
+        restaurant,
+        "name",
+        1,
+        lambda: with_cached_parent(restaurant),
+        [("place-6", 6)],
+        mode=AFETCH_ONE,
+    )
+    # then: Decision 8's exception: the write-back clears it, as `refresh_from_db` does
+    assert outcome.value == "place-6"
+    assert cached(restaurant, "place_ptr") == "<missing>"
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -931,6 +1008,15 @@ async def test_a_failing_restore_is_a_note_on_the_original_error(compile_env, mo
     # then: Django's error, with the restore's failure attached
     assert outcome.error_type == "DoesNotExist"
     assert notes_of(outcome) == ["putting the key write-back's copy back also raised RuntimeError"]
+
+
+async def test_a_base_exception_from_the_restore_propagates(compile_env, monkeypatch):
+    # given: only an `Exception` becomes a note, as for `run_scopeless_core`'s `close()`
+    aborting_restore(monkeypatch)
+    ledger = ledger_without_owner_id()
+    # when / then
+    with pytest.raises(RestoreAborted):
+        await run(compile_env, ledger, "owner", COPY, [], mode=AFETCH_ONE)
 
 
 async def test_a_failing_restore_never_replaces_a_cancellation(compile_env, monkeypatch):

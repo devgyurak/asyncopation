@@ -19,7 +19,7 @@ which Django fetcher code is called or ported, and amends ADR-0007 (`Evaluate` /
 Phase 3). #15 implements it in stacked PRs: `aq()`, `aobjects` and the engine-built clones apply
 `FETCH_RAISE_PEERS` (`_django.fetch_modes`), so the instances of one evaluation are peers (the mode is set once an
 instance is constructed: code in `__init__`, `pre_init` / `post_init` or a `from_db()` override before
-`super().from_db()` sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
+`super().from_db()` returns sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
 mark), and `afetch()` loads forward
 foreign keys / one-to-ones, reverse one-to-ones and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL and MariaDB (GenericForeignKey follows in a later #15 PR).
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented

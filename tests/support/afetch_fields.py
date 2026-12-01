@@ -200,7 +200,7 @@ async def run_while(
     env: CompileEnv,
     instance: Any,
     name: str,
-    act: Callable[[], None],
+    act: Callable[[], object],
     *rows: Any,
     mode: Any = AFETCH_PEERS,
     times: int = 1,
@@ -223,7 +223,7 @@ async def run_at(
     instance: Any,
     name: str,
     statement: int,
-    act: Callable[[], None],
+    act: Callable[[], object],
     *rows: Any,
     mode: Any = AFETCH_PEERS,
 ) -> Run:
@@ -650,6 +650,35 @@ def _cache_handler_copy(sender: Any, instance: Any, **kwargs: Any) -> None:
 signals.post_init.connect(_cache_handler_copy, sender=RLinked)
 
 
+class Pair(models.Model):
+    x = models.IntegerField()
+    y = models.IntegerField()
+
+    Meta = _meta(unique_together=[("x", "y")])
+
+    def __str__(self) -> str:
+        return f"pair {self.pk}"
+
+
+class Coupled(models.Model):
+    """A `ForeignObject` over two key columns, both deferrable: two nested key loads."""
+
+    px = models.IntegerField()
+    py = models.IntegerField()
+    pair = models.ForeignObject(
+        Pair,
+        on_delete=models.DO_NOTHING,
+        from_fields=["px", "py"],
+        to_fields=["x", "y"],
+        related_name="+",
+    )
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"coupled {self.pk}"
+
+
 class SelectingManager(models.Manager):
     """A base manager whose QuerySets follow `owner` (`select_related`)."""
 
@@ -919,6 +948,16 @@ def locked_ledger_without_writer_id() -> LockedLedger:
     return deferring(peered([saved(LockedLedger(pk=1, writer_id=7))]), "writer_id", 0)[0]
 
 
+def coupled_without_keys() -> Coupled:
+    """A `Coupled`, its own only live peer, whose two key columns are deferred."""
+    return deferring(peered([saved(Coupled(pk=1, px=5, py=6))]), "px", 0)[0]
+
+
+def without_py(coupled: Coupled) -> Coupled:
+    forget(coupled, "py")
+    return coupled
+
+
 def rlinked_from_db(**loaded: Any) -> RLinked:
     """An `RLinked` built by `from_db` as `only("rsecond_ptr_id")` builds it, plus ``loaded``."""
     values = {"firstparent_ptr_id": 3, "rsecond_ptr_id": 7, **loaded}
@@ -962,6 +1001,29 @@ def failing_restore(monkeypatch: Any) -> None:
         raise RuntimeError("restore failed")
 
     monkeypatch.setattr(fetch, "restore_copy", restore)
+
+
+class RestoreAborted(BaseException):
+    """Not an `Exception`: what a restore raising, say, `KeyboardInterrupt` looks like."""
+
+
+def aborting_restore(monkeypatch: Any) -> None:
+    """Make putting the key write-back's copy back raise a `BaseException`."""
+
+    def restore(*args: Any) -> None:
+        raise RestoreAborted
+
+    monkeypatch.setattr(fetch, "restore_copy", restore)
+
+
+def second_calls_end_at_once(monkeypatch: Any) -> None:
+    """Make the second call of `with_a_second_call` end without a statement (a stub)."""
+    import tests.support.afetch_fields as module
+
+    async def stub(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(module, "afetch", stub)
 
 
 def notes_of(outcome: Run) -> list[str]:

@@ -195,6 +195,17 @@ async def entered_or_failed(
         raise AssertionError(f"{what}: {ended!r}")
 
 
+def afetch_ends_at_once(monkeypatch: Any) -> None:
+    """Make this module's `afetch` end without a statement (a stub), as `two_gathered_afetches`
+    and `cancelled_run` call it."""
+    import tests.support.afetch_unit as module
+
+    async def stub(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(module, "afetch", stub)
+
+
 async def nothing() -> None:
     """A coroutine that ends at once (a task that finishes first)."""
 

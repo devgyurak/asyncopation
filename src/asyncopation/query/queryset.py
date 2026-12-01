@@ -168,11 +168,12 @@ class AsyncQuerySet:
 
     async def _adelete(self) -> tuple[int, dict[str, int]]:
         result = await delete_queryset(self._queryset)
-        if self._prefetched:
-            # The QuerySet was wrapped as it is because its cache was filled (a prefetched related
-            # manager); the delete emptied that cache, so later reads go through a raising clone.
+        if not is_raising(dq.queryset_fetch_mode(self._queryset)):
+            # The QuerySet was wrapped as it is because its cache was filled (an evaluated QuerySet,
+            # a prefetched related manager); the delete emptied that cache, so later reads go
+            # through a raising clone instead of the caller's fetch mode.
             self._queryset = _raise_clone(self._queryset)
-            self._prefetched = False
+        self._prefetched = False
         return result
 
     async def __aiter__(self) -> AsyncIterator[Any]:

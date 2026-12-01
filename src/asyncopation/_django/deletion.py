@@ -54,6 +54,7 @@ from django.db.models.deletion import get_candidate_relations_to_delete as _cand
 from django.db.models.sql.subqueries import DeleteQuery
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.query import set_fetch_mode
 
 __all__ = [
     "CollectorState",
@@ -127,7 +128,10 @@ def delete_query_of(queryset: Any) -> Any:
     # lazy-load (Decision 10) and so load every field: Django loads a deferred field the collector
     # reads (a `to_field` target) with one query per instance.
     del_query.query.clear_deferred_loading()
-    return del_query.prefetch_related(None).fetch_mode(FETCH_RAISE_PEERS)
+    # In place: `del_query` is our own clone (two chained clones fewer; review n2).
+    del_query._prefetch_related_lookups = ()
+    set_fetch_mode(del_query, FETCH_RAISE_PEERS)
+    return del_query
 
 
 def can_defer_constraint_checks(wrapper: Any) -> bool:
@@ -360,12 +364,11 @@ class CollectorState:
             [(f"{related_field.name}__in", objs) for related_field in related_fields],
             connector=Q.OR,
         )
-        return (
-            related_model._base_manager.using(self.using)
-            .filter(predicate)
-            .prefetch_related(None)
-            .fetch_mode(FETCH_RAISE_PEERS)
-        )
+        queryset = related_model._base_manager.using(self.using).filter(predicate)
+        # In place: `filter()` returned our own clone (two chained clones fewer; review n2).
+        queryset._prefetch_related_lookups = ()
+        set_fetch_mode(queryset, FETCH_RAISE_PEERS)
+        return queryset
 
     def can_defer(self, related_model: Any) -> bool:
         """Whether ``collect`` may defer the non-referenced fields of ``related_model``: not when

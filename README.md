@@ -234,7 +234,9 @@ AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
 every `on_delete` rule of the models it reaches and sends `pre_delete` / `post_delete`
 ([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). As on a Django manager, the
 manager level has no `adelete()`, and neither has the wrapper of a manager (`aq(Book.objects)`):
-filter first, or call `.all()`.
+filter first, or call `.all()`. A QuerySet whose class overrides `delete()` (a soft delete) is
+refused with `NotImplementedError` before anything runs: `adelete()` would bypass the override and
+delete the rows; call your `delete()` instead.
 
 ```python
 from asyncopation import aq
@@ -264,12 +266,16 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
   once there, and they can wait on row locks the deletion holds - set `lock_timeout` /
   `innodb_lock_wait_timeout`). Async receivers run in Django's `TaskGroup`, so inside the
   deletion's transaction they cannot query its database through asyncopation or call `on_commit`
-  (`ConcurrentQueryError`). The instances they get raise on lazy relation access: use `afetch()`.
-- `prefetch_related()` on the deleted QuerySet is ignored (Django runs the prefetch queries and
-  discards them). The collected instances' pks are `None` afterwards, as in Django.
+  (`ConcurrentQueryError`). All async receivers of one signal share one context: one receiver's
+  `async_atomic` block is visible to the others, which then get `ConcurrentQueryError` on that
+  database. The instances they get raise on lazy relation access: use `afetch()`. Signals are only
+  sent while a receiver is connected for the model; without receivers the deletion sends none.
+- `prefetch_related()` on the deleted QuerySet, and on the base managers of related models, is
+  ignored (Django runs the prefetch queries and discards them). The collected instances' pks are `None` afterwards, as in Django.
 - `.defer()` / `.only()` on the deleted QuerySet are ignored, and a related model whose instances
   may read a field while they are built (a `post_init` receiver, an `__init__` or `from_db`
-  override) is loaded whole: Django would load such fields with one query per instance.
+  override) is loaded whole: Django would load such fields with one query per instance. So are the
+  objects of a `ProtectedError` / `RestrictedError`, so reading them after the error runs no query.
 
 ## MySQL / MariaDB
 

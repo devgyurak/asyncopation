@@ -32,8 +32,8 @@ async def test_alist_of_a_combination_with_a_filled_operand_makes_the_statements
     # when
     outcome = await alist_of_a_combination_with_a_filled_operand(shape)
     # then
-    assert outcome.sync_statements == expected
-    assert outcome.statements == expected
+    assert outcome.sync_statements == (("default", expected),)
+    assert outcome.statements == outcome.sync_statements
     assert outcome.row_count > 0
     assert outcome.same_pks
 
@@ -44,8 +44,8 @@ async def test_all_of_a_user_method_result_over_a_prefetched_manager_queries_as_
     # when
     outcome = await alist_of_all_of_a_user_method_result_over_a_prefetched_manager()
     # then
-    assert outcome.sync_statements == 1
-    assert outcome.statements == 1
+    assert outcome.sync_statements == (("default", 1),)
+    assert outcome.statements == outcome.sync_statements
     assert outcome.row_count > 0
     assert outcome.same_pks
 
@@ -59,8 +59,8 @@ async def test_a_read_of_a_combination_with_a_filled_operand_runs_no_statement(
     # when
     outcome = await read_of_a_combination_with_a_filled_operand(shape, operation)
     # then
-    assert outcome.sync_statements == 0
-    assert outcome.statements == 0
+    assert outcome.sync_statements == (("default", 0),)
+    assert outcome.statements == outcome.sync_statements
 
 
 @pytest.mark.parametrize(("shape", "operation"), FILLED_OPERAND_READS)

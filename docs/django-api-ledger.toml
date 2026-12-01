@@ -231,7 +231,7 @@ verified_against = "6.1.3"
 module = "django.db.transaction"
 names = ["TransactionManagementError"]
 used_by = ["src/asyncopation/_django/transaction.py", "src/asyncopation/connection/executor.py", "src/asyncopation/transaction/atomic.py"]
-reason = "Raised for later statements on a pinned connection whose transaction is broken (a statement was cancelled inside it, ADR-0001 Decision 6c), as Django's sync `atomic` does; by the `async_atomic` rollback gate while the transaction is marked for rollback (ADR-0011 Decision 8, Django's `validate_no_broken_transaction`); and when a marked or broken `async_atomic` block exits without an exception (ADR-0011 Decision 7, D3: Django passes silently there); defined only in django.db.transaction, so users catching Django's error keep working. Nothing else of that module is used (guard A101 allows exactly this name in _django/transaction.py)."
+reason = "Raised for later statements on a pinned connection whose transaction is broken (a statement was cancelled inside it, ADR-0001 Decision 6c), as Django's sync `atomic` does; by the `async_atomic` rollback gate while the transaction is marked for rollback (ADR-0011 Decision 8, Django's `validate_no_broken_transaction`); and when a marked or broken `async_atomic` block exits without an exception (ADR-0011 Decision 7, D3: Django passes silently there, except after a lost connection in a block not marked for rollback, where its failed COMMIT raises - the PR #79 amendment); defined only in django.db.transaction, so users catching Django's error keep working. Nothing else of that module is used (guard A101 allows exactly this name in _django/transaction.py)."
 verified_against = "6.1.3"
 
 [[internal]]
@@ -287,8 +287,8 @@ signatures = { _get_from_db = "(model_cls, fetch_mode)", get_related_populators 
 [[internal]]
 module = "django.utils.connection"
 names = ["ConnectionDoesNotExist"]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/evaluate.py"]
-reason = "Raised by `alist()` for an alias that is not configured, as `connections[alias]` does in the sync ORM, so error handling carries over"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/evaluate.py", "src/asyncopation/testing/capture.py"]
+reason = "Raised by `alist()` and by `capture_queries()` / `assert_num_queries()` for an alias that is not configured, as `connections[alias]` does in the sync ORM, so error handling carries over"
 verified_against = "6.1.3"
 
 [[internal]]

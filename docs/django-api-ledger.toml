@@ -1084,7 +1084,7 @@ ported = true
 module = "django.db.models.query"
 names = ["QuerySet.delete"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
-reason = "Its `queryset_only = True` marker (with `adelete`'s) is what `_django.managers.is_queryset_only` reads, so `Model.aobjects.delete` / `adelete` raise `AttributeError` as on Django's managers (pinned for the canary by tests/unit/django_drift/test_deletion_drift.py). Ported (ADR-0013 Decision 1): `delete_query_of` is its preamble (checks and the delete query, which also drops `prefetch_related` lookups), `delete_queryset` the rest around the collect and delete cores"
+reason = "Its `queryset_only` marker: see the `[[attribute]]` row below (pinned for the canary by tests/unit/django_drift/test_deletion_drift.py). Ported (ADR-0013 Decision 1): `delete_query_of` is its preamble (checks and the delete query, which also drops `prefetch_related` lookups), `delete_queryset` the rest around the collect and delete cores"
 verified_against = "6.1.3"
 ported = true
 

@@ -480,6 +480,8 @@ async def terminate_pinned_backend(*, second_statement: bool = False) -> Termina
             seen["rollback_error"] = await raised_by(ex.rollback())
 
     exit_error = await raised_by(block())
+    if "rollback_error" not in seen:  # the scenario itself failed before its cleanup
+        raise RuntimeError("terminate_pinned_backend did not run through") from exit_error
     pool = await settled_pool()
     return TerminatedBackend(
         seen["terminated"],

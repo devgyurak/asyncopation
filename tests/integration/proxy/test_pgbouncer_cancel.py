@@ -143,23 +143,39 @@ async def test_a_backend_lost_inside_a_transaction_fails_the_next_statement_as_a
     # when: the pin's transaction ran a statement on that backend, which is then terminated
     outcome = await terminate_inside_a_transaction("statement")
     # then: as on a direct connection - the server's FATAL, a disconnect, the connection discarded
-    # and the pin broken
     assert outcome.terminated is True
     assert type(outcome.error) is OperationalError
     assert (outcome.message, outcome.is_disconnect) == (ADMIN_SHUTDOWN, True)
-    assert (outcome.client_closed, outcome.broken) == (True, True)
+    assert outcome.client_closed is True
+
+
+async def test_a_backend_lost_inside_a_transaction_marks_the_pin_broken_at_the_next_statement(
+    async_env,
+):
+    # when
+    outcome = await terminate_inside_a_transaction("statement")
+    # then
+    assert outcome.broken is True
 
 
 async def test_a_backend_lost_inside_a_transaction_fails_commit_as_internal_error(async_env):
     # when
     outcome = await terminate_inside_a_transaction("commit")
     # then: unlike a direct connection (OperationalError, a disconnect), psycopg reads two results
-    # for the COMMIT; Django's InternalError, not a disconnect: the driver discards the connection,
-    # but the pin is not marked broken
+    # for the COMMIT; Django's InternalError, not a disconnect: the driver discards the connection
     assert outcome.terminated is True
     assert type(outcome.error) is InternalError
     assert (outcome.message, outcome.is_disconnect) == (TWO_RESULTS_FOR_COMMIT, False)
-    assert (outcome.client_closed, outcome.broken) == (True, False)
+    assert outcome.client_closed is True
+
+
+async def test_a_backend_lost_inside_a_transaction_does_not_mark_the_pin_broken_at_commit(
+    async_env,
+):
+    # when
+    outcome = await terminate_inside_a_transaction("commit")
+    # then: the InternalError is not a disconnect (ADR-0001 6c)
+    assert outcome.broken is False
 
 
 @pytest.mark.parametrize("then", ["statement", "commit"])

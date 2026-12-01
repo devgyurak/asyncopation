@@ -827,6 +827,8 @@ async def terminate_inside_a_transaction(then: str) -> LostInTransaction:
             seen["rollback_error"] = await raised_by(pinned.rollback())
 
     exit_error = await raised_by(block())
+    if "rollback_error" not in seen:  # the scenario itself failed before its cleanup
+        raise RuntimeError("terminate_inside_a_transaction did not run through") from exit_error
     pool = await settled_pool()
     error = seen["error"]
     return LostInTransaction(

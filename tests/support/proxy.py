@@ -775,6 +775,75 @@ def _first_line(error: BaseException | None) -> str:
     return "" if error is None else next(iter(str(error).splitlines()), "")
 
 
+@dataclass(frozen=True)
+class LostInTransaction:
+    """A pin's backend is terminated after its transaction ran a statement (the pid is read inside
+    that transaction); then one more statement, or `commit()`. `error` / `message` /
+    `is_disconnect`: what that call raised (first line of its message, the driver's
+    classification); `client_closed`: the driver closed the pin's client connection (discarded
+    it); `broken`: the pin after it; `rollback_error` / `exit_error`: the cleanup;
+    `in_flight` / `pool_in_use` / `pool_waiting`: once the pool settled."""
+
+    terminated: bool
+    error: BaseException | None
+    message: str
+    is_disconnect: bool
+    client_closed: bool
+    broken: bool
+    rollback_error: BaseException | None
+    exit_error: BaseException | None
+    in_flight: int
+    pool_in_use: int
+    pool_waiting: int
+
+
+LOST_IN_TRANSACTION_CALLS = ("statement", "commit")
+
+
+async def terminate_inside_a_transaction(then: str) -> LostInTransaction:
+    """`pin()` + `begin()` + a statement that reads the pid (so the transaction runs on that
+    server connection, in either pooling mode); the backend is terminated directly; then `then`
+    (one of `LOST_IN_TRANSACTION_CALLS`), `rollback()` and the pin exit."""
+    if then not in LOST_IN_TRANSACTION_CALLS:
+        raise ValueError(f"unknown call {then!r}; one of {LOST_IN_TRANSACTION_CALLS}")
+    from asyncopation.connection import executor, registry
+    from asyncopation.connection.lifecycle import ensure_driver
+    from tests.support.executors.live import settled_pool
+    from tests.support.live_backend import client_is_open, pinned_client
+
+    driver = await ensure_driver(ALIAS)
+    seen: dict[str, Any] = {}
+
+    async def block() -> None:
+        async with executor.pin(ALIAS) as pinned:
+            await pinned.begin()
+            pid = (await pinned.fetch_all("SELECT pg_backend_pid()", None))[0][0]
+            client = pinned_client(pinned)
+            seen["terminated"] = await terminate_backend(pid)
+            call = pinned.commit() if then == "commit" else pinned.fetch_all("SELECT 1", None)
+            seen["error"] = await raised_by(call)
+            seen["client_closed"] = not client_is_open(client)
+            seen["broken"] = pinned.broken
+            seen["rollback_error"] = await raised_by(pinned.rollback())
+
+    exit_error = await raised_by(block())
+    pool = await settled_pool()
+    error = seen["error"]
+    return LostInTransaction(
+        seen["terminated"],
+        error,
+        _first_line(error),
+        error is not None and driver.is_disconnect(error),
+        seen["client_closed"],
+        seen["broken"],
+        seen["rollback_error"],
+        exit_error,
+        registry.in_flight(ALIAS),
+        pool.in_use,
+        pool.waiting,
+    )
+
+
 # --------------------------------------------------------------------------- prepared statements
 @dataclass(frozen=True)
 class PreparedHop:

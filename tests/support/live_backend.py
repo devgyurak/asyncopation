@@ -110,8 +110,7 @@ async def backend_id(executor: Any) -> int:
 def pinned_client(executor: Any) -> Any:
     """The driver's own connection object (psycopg or asyncmy) under a pinned executor: the
     client connection, which a backend id does not identify behind a pooler (issue #89)."""
-    connection = executor._connection
-    return getattr(connection, "_raw", connection)
+    return executor._connection._raw  # both drivers' connection wrappers keep it there
 
 
 def client_is_open(raw: Any) -> bool:

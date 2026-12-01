@@ -4,6 +4,7 @@ The client side of the cancel contract is what the driver controls; the server s
 statement stop, does the backend end, who gets it next) is what the proxy changes.
 """
 
+import pytest
 from django.db import InternalError, OperationalError
 
 from asyncopation.drivers.base import PoolStats
@@ -22,6 +23,7 @@ from tests.support.proxy import (
     cancel_in_transaction,
     discard_aftermath,
     stale_cancel,
+    terminate_inside_a_transaction,
     terminate_then_transaction,
 )
 
@@ -29,6 +31,9 @@ pytestmark = PROXY_ONLY
 
 # psycopg's message for the lazy BEGIN after PgBouncer forwarded the server's FATAL
 TWO_RESULTS_FOR_BEGIN = "received 2 results from command 'BEGIN'"
+# ... and for a COMMIT after the backend of an open transaction was terminated
+TWO_RESULTS_FOR_COMMIT = "received 2 results from command 'COMMIT'"
+ADMIN_SHUTDOWN = "terminating connection due to administrator command"
 # A placeholder setting after DISCARD ALL (RESET ALL): still defined in the session, empty
 RESET_SETTING = ""
 
@@ -130,6 +135,40 @@ async def test_a_client_discarded_inside_a_transaction_ends_its_backend(readonly
         next_gets_the_backend=False,
         rows_left=None,
     )
+
+
+async def test_a_backend_lost_inside_a_transaction_fails_the_next_statement_as_a_disconnect(
+    async_env,
+):
+    # when: the pin's transaction ran a statement on that backend, which is then terminated
+    outcome = await terminate_inside_a_transaction("statement")
+    # then: as on a direct connection - the server's FATAL, a disconnect, the connection discarded
+    # and the pin broken
+    assert outcome.terminated is True
+    assert type(outcome.error) is OperationalError
+    assert (outcome.message, outcome.is_disconnect) == (ADMIN_SHUTDOWN, True)
+    assert (outcome.client_closed, outcome.broken) == (True, True)
+
+
+async def test_a_backend_lost_inside_a_transaction_fails_commit_as_internal_error(async_env):
+    # when
+    outcome = await terminate_inside_a_transaction("commit")
+    # then: unlike a direct connection (OperationalError, a disconnect), psycopg reads two results
+    # for the COMMIT; Django's InternalError, not a disconnect: the driver discards the connection,
+    # but the pin is not marked broken
+    assert outcome.terminated is True
+    assert type(outcome.error) is InternalError
+    assert (outcome.message, outcome.is_disconnect) == (TWO_RESULTS_FOR_COMMIT, False)
+    assert (outcome.client_closed, outcome.broken) == (True, False)
+
+
+@pytest.mark.parametrize("then", ["statement", "commit"])
+async def test_a_pin_whose_backend_was_lost_inside_a_transaction_leaves_cleanly(async_env, then):
+    # when
+    outcome = await terminate_inside_a_transaction(then)
+    # then: rollback and the pin exit raise nothing; nothing stays in flight or in use
+    assert (outcome.rollback_error, outcome.exit_error) == (None, None)
+    assert (outcome.in_flight, outcome.pool_in_use, outcome.pool_waiting) == (0, 0, 0)
 
 
 # --------------------------------------------------------------------------- session mode

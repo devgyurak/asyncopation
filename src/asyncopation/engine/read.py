@@ -26,30 +26,17 @@ async def evaluate_get(queryset: Any, args: tuple[Any, ...], kwargs: dict[str, A
     clone = dq.get_clone(queryset, args, kwargs)
     # Resolved here only when the decision below needs it; evaluate_list resolves it once.
     alias: str | None = None
-    limit = None
+    supports_limit = None
     if dq.select_for_update(clone):
         # Django reads `connections[alias].features` here; the compile-only wrapper carries the same
         # features, once the alias is open. The router is asked once for the alias and the answer is
         # reused by evaluate_list, where Django asks twice: intentional (ADR-0006, Decision 2).
         alias = resolve_alias(clone)
         await lifecycle.ensure_driver(alias)
-        if dq.supports_select_for_update_with_limit(lifecycle.compile_wrapper(alias)):
-            limit = dq.MAX_GET_RESULTS
-    else:
-        limit = dq.MAX_GET_RESULTS
-    if limit is not None:
-        dq.limit_results(clone, limit)
+        supports_limit = dq.supports_select_for_update_with_limit(lifecycle.compile_wrapper(alias))
+    limit = dq.get_limit(clone, supports_limit=supports_limit)
     rows = await evaluate_list(clone, alias=alias)
-    num = len(rows)
-    if num == 1:
-        return rows[0]
-    model = queryset.model
-    if not num:
-        raise model.DoesNotExist(f"{model._meta.object_name} matching query does not exist.")
-    returned = num if not limit or num < limit else f"more than {limit - 1}"
-    raise model.MultipleObjectsReturned(
-        f"get() returned more than one {model._meta.object_name} -- it returned {returned}!"
-    )
+    return dq.get_result(queryset.model, rows, limit)
 
 
 async def evaluate_first(queryset: Any) -> Any:

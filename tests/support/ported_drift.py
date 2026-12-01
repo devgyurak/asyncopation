@@ -51,6 +51,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 _SRC = _ROOT / "src" / "asyncopation"
 _LEDGER = _ROOT / "docs" / "django-api-ledger.toml"
 _DESCRIPTORS = "db/models/fields/related_descriptors.py"
+_RELATED = "db/models/fields/related.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
@@ -67,7 +68,36 @@ PORTED: Pins = {
     ("db/models/query.py", "QuerySet.get"): ("be0e06fdd7ff7cd4",),
     ("db/models/query.py", "QuerySet.first"): ("f7060eb84d25d0cb",),
     ("db/models/query.py", "RelatedPopulator.populate"): ("2564666f090a9f1d",),
+    # The relation fetchers of `afetch()` (#15, PR 3; `_django/fetch.py`, `fetch/`).
+    ("db/models/fetch_modes.py", "FetchPeers.fetch"): ("d85aed872e9725d2",),
+    (_DESCRIPTORS, "_traverse_ancestors"): ("e81342348d84da9e",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.__get__"): (
+        "e13b6e92a927a3fb",
+        # Django main and stable/6.1.x (6.1.4), reviewed 2026-11-30 (main at 7028aa69a231):
+        # c67d872765e0 "Fixed #37513 -- Raised DoesNotExist for missing non-nullable FKs with
+        # FETCH_PEERS" (backport 0ad3aec64111). After `fetch()`, `__get__` no longer returns the
+        # cached value as it is: it goes through the null check, so a non-null relation that
+        # `fetch_many` cached as None (a dangling key) raises `RelatedObjectDoesNotExist` on the
+        # first access too. Not harmless as such: the port holds on both because it is adapted
+        # (`_django.fetch._FIXED_37513` selects `forward_after_fetch_614` on 6.1.4+); the digest
+        # of the selected variant is tied to the installed one (GET_VARIANT_DIGESTS).
+        "7b00a12b8649a03f",
+    ),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.fetch_one"): ("10d1730ae548c295",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.fetch_many"): ("0b17df4a0ce276cb",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_object"): ("fd1b31549cdb8ecd",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_prefetch_querysets"): ("fedfffcb541eb995",),
+    (_DESCRIPTORS, "ForwardOneToOneDescriptor.get_object"): ("fbd534f17637b31f",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.__get__"): ("b8cee7a6a919862e",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.fetch_one"): ("9e0299b1f959855b",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.fetch_many"): ("171501f5d8fdccbd",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.get_prefetch_querysets"): ("0be7db77372ee4a1",),
 }
+
+# The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
+# (`_django.fetch.uses_6_1_4_get()`): the installed digest must be the selected variant's, so a
+# release that reverted or changed the fix fails even though both digests are reviewed.
+GET_VARIANT_DIGESTS = {False: "e13b6e92a927a3fb", True: "7b00a12b8649a03f"}
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
 REUSED: Pins = {
@@ -85,13 +115,33 @@ REUSED: Pins = {
         "cdd939f90f9a3b0a",
     ),
     ("db/models/query.py", "normalize_prefetch_lookups"): ("5af2f9557f18d99e",),
-    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_prefetch_querysets"): ("fedfffcb541eb995",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_queryset"): ("5d79a247e186d98b",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.is_cached"): ("03d9517ebb1fc2fb",),
+    # Called by the `afetch()` fetchers (#15, PR 3). The relation-value readers run no I/O once the
+    # attnames they read are loaded, which `_django.fetch.refuse_deferred` makes sure of first.
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.RelatedObjectDoesNotExist"): ("940012d5e2131e76",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.RelatedObjectDoesNotExist"): ("064c75b6acaed9d9",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.get_queryset"): ("5c2e4c991c6c2687",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.is_cached"): ("b305faebd8f75797",),
+    (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
+    (_RELATED, "ForeignObject.get_local_related_value"): ("01f658cbfffd0231",),
+    (_RELATED, "ForeignObject.get_foreign_related_value"): ("7a411ee6a573bf60",),
+    (_RELATED, "RelatedField.get_reverse_related_filter"): ("8b801bedd6055065",),
+    (_RELATED, "RelatedField.get_forward_related_filter"): ("5f71fd138f2cce85",),
+    ("db/models/base.py", "Model._is_pk_set"): ("3b6c5663032cede6",),
+    ("db/models/options.py", "Options.get_ancestor_link"): ("0a8da3b911ff418f",),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
-PORT_FILES = ("_django/prefetch.py", "engine/prefetch_level.py", "_django/query.py")
+PORT_FILES = (
+    "_django/prefetch.py",
+    "engine/prefetch_level.py",
+    "_django/query.py",
+    "_django/fetch.py",
+    "fetch/forward.py",
+    "fetch/reverse.py",
+    "fetch/api.py",
+)
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
 
@@ -139,16 +189,26 @@ def without_the_installed_digest(pins: Pins) -> Pins:
 
 
 def ledger_version(key: tuple[str, str]) -> str:
-    """The ``verified_against`` of the ledger entry that covers the function ``key`` names."""
+    """The ``verified_against`` of the ledger entry that covers the function ``key`` names: an
+    ``[[internal]]`` entry naming it or its class, else an ``[[attribute]]`` entry of its class (a
+    reused method called through registered attributes of its class, such as
+    ``ForeignObject.get_instance_value_for_fields`` behind ``get_local_related_value``)."""
     module = "django." + key[0].removesuffix(".py").replace("/", ".")
     names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
-    entries = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))["internal"]
+    ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))
     found = next(
-        (entry for entry in entries if entry["module"] == module and names & set(entry["names"])),
+        (
+            entry
+            for entry in ledger["internal"]
+            if entry["module"] == module and names & set(entry["names"])
+        ),
         None,
     )
+    if found is None and "." in key[1]:
+        owner = f"{module}.{key[1].split('.')[0]}"
+        found = next((entry for entry in ledger["attribute"] if entry["owner"] == owner), None)
     if found is None:
-        raise LookupError(f"no [[internal]] ledger entry covers {key[1]} in {module}")
+        raise LookupError(f"no ledger entry covers {key[1]} in {module}")
     return found["verified_against"]
 
 

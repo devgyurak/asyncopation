@@ -52,8 +52,12 @@ Asyncopation must give identical snapshots on every backend.
   types, `build_expression_projection` / `build_zoo_queryset`, so `QuerySetSpec` keeps its shape).
   `rooted_select_related_specs()` draws select_related over the other root models (`ROOTS`:
   reverse one-to-ones, the self-referential `Category.parent` chain, the multi-table
-  `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`), with
-  `build_rooted_queryset`.
+  `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`, the constraint-less
+  `Review.book` whose dangling keys drop their rows from the join), with `build_rooted_queryset`.
+  `tests/support/afetch_differential.py` compares `await afetch(obj, name)` with Django's
+  `getattr(obj, name)` (`FETCH_PEERS`, and `FETCH_ONE`'s dispatch in a peers-tracking `FetchOne`):
+  outcome, the state of every parent and peer, statements; `tests/support/fetch_trio.py` runs the
+  fetch cores on both runners against Django's `fetch_one` / `fetch_many`.
   `tests/support/deprecations.py` (`differential_allowing_warnings`) builds each side with its
   warnings recorded instead of raised, for deprecated QuerySet calls; `build_locations` /
   `evaluation_locations` record the file each deprecation warning points at instead (the #81

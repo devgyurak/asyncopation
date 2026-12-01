@@ -394,7 +394,9 @@ This makes the collector items of ADR-0007 Validation concrete:
 - unit (fake driver): two async receivers of one send pinning different aliases both keep their
   pins and run in their own transactions; after the send no closed pin is visible to the caller; a
   sibling querying the other's pinned alias gets `ConcurrentQueryError`, and so does a sibling
-  opening a block on the same alias (the first block keeps its pin).
+  opening a block on the same alias (the first block keeps its pin; the refused pin returns its
+  connection and ends its in-flight unit: pool statistics and the registry's in-flight count at
+  their baseline).
 - unit: `Model.aobjects.delete` / `adelete` and `aq(manager).adelete()` raise `AttributeError`,
   `aq(manager).delete` raises `SyncEvaluationError`; the delete query has no deferred fields and no
   prefetch lookups; a related model with a `post_init` receiver, and one with an `__init__` or

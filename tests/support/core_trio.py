@@ -99,8 +99,9 @@ class Trio:
     sync_sql: list[str] = field(default_factory=list)
     sync_statements: Statements = field(default_factory=list)
     async_statements: Statements = field(default_factory=list)
-    # (#9) per alias: Django's method, the core on the sync runner, the core on the async runner
-    queries: tuple[Counts, Counts, Counts] = ((), (), ())
+    queries: tuple[Counts, Counts, Counts] = field(kw_only=True)
+    """(#9) Per alias: Django's method, the core on the sync runner, the core on the async runner
+    (required: a trio built without counts cannot compare equal by default)."""
 
     @property
     def runners_match_django(self) -> bool:
@@ -163,7 +164,7 @@ async def _trio(django_call: Callable[[], Any], make_core: Callable[[], Core[Any
         sync_sql,
         sync_log,
         async_log,
-        (django_queries, sync_queries, async_queries),
+        queries=(django_queries, sync_queries, async_queries),
     )
 
 

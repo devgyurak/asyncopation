@@ -443,12 +443,16 @@ Differences from Django:
   a rollback (for example, the `TransactionManagementError` after an error in a nested block
   without a savepoint) is not counted: it is refused before it runs. Django logs such a
   statement, so `assertNumQueries` counts it.
-- When the connection breaks inside `async_atomic` (it was lost, or a statement was cancelled
-  while it ran), the server rolls the transaction back by itself: no COMMIT or ROLLBACK is sent or
-  counted, and a later call in the block is refused and not counted. Django counts the ROLLBACK it
-  still tries after a lost connection, or the COMMIT and then the ROLLBACK when the block caught
-  the error (and, on MySQL / MariaDB, the later calls in the block and the setup statement of the
-  reconnection it makes as the block exits).
+- When a statement or stream inside `async_atomic` loses the connection or is cancelled while it
+  runs, the transaction is broken and the server rolls it back by itself: no COMMIT or ROLLBACK is
+  sent or counted, and a later call in the block is refused and not counted. When the block's own
+  COMMIT or ROLLBACK is the first call to find the connection lost, that call is counted once (it
+  failed). Django counts the ROLLBACK it still tries after a lost connection, or the COMMIT and
+  then the ROLLBACK when the block exits without an exception (and, on MySQL / MariaDB, the later
+  calls in the block and the setup statement of the reconnection it makes as the block exits). For
+  a block that ran one query before the connection was lost: 4 queries in Django on PostgreSQL (5
+  on MySQL / MariaDB) and 3 here when a statement finds the loss, 5 (6) and 3 when the block caught
+  its error, 4 (5) and 3 when the COMMIT finds it, 3 (4) and 3 when the ROLLBACK does.
 - Inside Django's `TestCase`, the sync `atomic()` is a savepoint of the test's transaction, while
   `async_atomic` runs its own transaction on its own connection, outside the test's transaction: a
   block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT,

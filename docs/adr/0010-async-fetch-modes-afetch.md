@@ -49,9 +49,9 @@
   announced for #79 is added: the `afetch()` differential compares, next to the SQL and parameters,
   the query counts per alias of both sides, `asyncopation.testing.capture_queries` (what
   `assert_num_queries` counts) against Django's `CaptureQueriesContext`), and the sync-runner
-  differential Validation item (the three-way differentials of the fetch cores and the single-level
-  prefetch core compare the same counts of each side, the async runner's counted by
-  `capture_queries`); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #79 review (the
+  differential Validation item (the three-way differentials of the fetch cores, the single-level
+  prefetch core and `core_trio.py` compare the same counts of each side, the async runner's counted
+  by `capture_queries`); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #79 review (the
   `afetch()` differential and the fetch cores' three-way differential compare query counts), to be
   confirmed in the PR #79 review (the same counts in the single-level prefetch core's and
   `core_trio.py`'s three-way differentials); architect verdict: APPROVE (architect review

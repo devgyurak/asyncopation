@@ -23,7 +23,8 @@ async def test_alist_of_a_prefetched_related_manager_issues_no_statement(async_e
     # when
     outcome = await alist_of_a_prefetched_manager()
     # then
-    assert outcome.statements == []
+    assert outcome.sync_queries == (("default", 0),)
+    assert outcome.queries == outcome.sync_queries
     assert len(outcome.async_pks) > 0
     assert outcome.async_pks == outcome.sync_pks
 
@@ -32,7 +33,8 @@ async def test_alist_of_all_of_a_prefetched_related_manager_issues_no_statement(
     # when
     outcome = await alist_of_all_of_a_prefetched_manager()
     # then
-    assert outcome.statements == []
+    assert outcome.sync_queries == (("default", 0),)
+    assert outcome.queries == outcome.sync_queries
 
 
 async def test_alist_of_all_of_a_prefetched_related_manager_returns_the_prefetched_instances(

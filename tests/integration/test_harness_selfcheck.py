@@ -14,6 +14,7 @@ from hypothesis import given
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
 from tests.support.capture.counts import (
+    AfterCancelling,
     FailedEntry,
     capture_after_a_later_one,
     capture_entered_twice,
@@ -21,6 +22,7 @@ from tests.support.capture.counts import (
     capture_kept_after_an_error,
     fill_worker_query_log,
     nested_fresh_capture,
+    thread_counted_cancelled,
 )
 from tests.support.deferred_queries import (
     count_deferred_markers,
@@ -574,3 +576,12 @@ async def test_a_sync_capture_that_could_not_connect_leaves_the_debug_cursor_off
     entry = await capture_entered_while_connecting_fails()
     # then: no later capture of the connection is refused as nested
     assert entry == FailedEntry("OperationalError", debug_cursor_left_on=False)
+
+
+@pytest.mark.parametrize("where", ["entering", "leaving"])
+async def test_a_cancelled_thread_count_leaves_the_debug_cursor_off(readonly_db, where):
+    # when: cancelled while its entry waits for the worker thread, or in its body and then again
+    # while its exit waits for the thread
+    after = await thread_counted_cancelled(where)
+    # then: a later count of the thread is not refused as nested
+    assert after == AfterCancelling("CancelledError", debug_cursor_left_on=False)

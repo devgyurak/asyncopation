@@ -20,7 +20,7 @@ from __future__ import annotations
 import contextlib
 import pickle
 from collections.abc import Callable, Generator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -272,8 +272,8 @@ def error_of(exc: BaseException) -> tuple[str, str, str]:
 class Side:
     outcome: Any
     state: Any
-    statements: Statements = field(default_factory=list)
-    queries: Counts = ()  # per alias, around the read only (`tests.support.capture.counts`)
+    statements: Statements
+    queries: Counts  # per alias, around the read only (`tests.support.capture.counts`)
 
 
 @dataclass(frozen=True)
@@ -406,7 +406,7 @@ async def django_read(name: str, mode: Any) -> Side:
     return await in_sync(lambda: _django_side(CASES[name], mode))
 
 
-def without_peers(side: Side) -> tuple[Any, Any, Statements]:
+def without_peers(side: Side) -> tuple[Any, Any, Statements, Counts]:
     """``side`` with the peers lengths and groups left out (`FETCH_ONE` builds none)."""
     per_object, sharing, _groups = side.state
     stripped = tuple(
@@ -417,7 +417,7 @@ def without_peers(side: Side) -> tuple[Any, Any, Statements]:
         )
         for snap, prepared, cached in per_object
     )
-    return side.outcome, (stripped, sharing), side.statements
+    return side.outcome, (stripped, sharing), side.statements, side.queries
 
 
 # -- afetch() over the peers of a `from_db()` override without `fetch_mode` (ADR-0006 #85) -----

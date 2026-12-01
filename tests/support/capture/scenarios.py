@@ -24,7 +24,7 @@ from asyncopation.testing import (
 from tests.support.executors.fakes import ExecEnv, LostConnection
 from tests.support.executors.ops import call, call_with, raised_by, yield_once
 from tests.support.executors.scenarios import ALIAS, executor_module
-from tests.support.hooks.events import Recorder
+from tests.support.hooks.events import Recorder, hooks
 
 FORMS = ["with", "async with"]
 SELECT = "SELECT 1"
@@ -52,15 +52,22 @@ async def entered(capture: QueryCapture, form: str) -> AsyncGenerator[QueryCaptu
 
 @dataclass(frozen=True)
 class Run:
-    """A finished capture, what its block raised and what `with ... as` bound."""
+    """A finished capture, what its block raised, what `with ... as` bound and the scoped
+    observers of the task once the block exited."""
 
     capture: QueryCapture
     error: BaseException | None = None
     bound: Any = None
+    observers_after: tuple[Any, ...] = ()
 
     @property
     def sqls(self) -> list[str]:
         return sqls_of(self.capture)
+
+
+def scoped_observers() -> tuple[Any, ...]:
+    """The scoped observer registrations of the current Context (`observe()` blocks still open)."""
+    return hooks()._scoped.get()
 
 
 async def run_in(capture: QueryCapture, form: str, body: Callable[[], Awaitable[Any]]) -> Run:
@@ -71,8 +78,13 @@ async def run_in(capture: QueryCapture, form: str, body: Callable[[], Awaitable[
             bound.append(inside)
             await body()
     except BaseException as exc:
-        return Run(capture, exc, bound[0] if bound else None)
-    return Run(capture, None, bound[0])
+        return Run(capture, exc, bound[0] if bound else None, scoped_observers())
+    return Run(capture, None, bound[0], scoped_observers())
+
+
+def unfinished(capture: Iterable[CapturedQuery]) -> list[str]:
+    """The SQL of the captured queries without a finish (`time is None`)."""
+    return [query.sql for query in capture if query.time is None]
 
 
 def sqls_of(capture: Iterable[CapturedQuery]) -> list[str]:
@@ -142,6 +154,19 @@ async def transaction_script(name: str, form: str = "with") -> Run:
         async with executor_module().pin(ALIAS) as executor:
             for op in TRANSACTION_SCRIPTS[name]:
                 await call(executor, op)
+
+    return await run_in(capture_queries(), form, body)
+
+
+async def two_transactions(form: str = "with") -> Run:
+    """Two pinned transactions (`TRANSACTION_SCRIPTS["commit"]`) one after the other inside the
+    capture: the second one's calls carry the same SQL objects (`BEGIN`, ...) as the first's."""
+
+    async def body() -> None:
+        for _ in range(2):
+            async with executor_module().pin(ALIAS) as executor:
+                for op in TRANSACTION_SCRIPTS["commit"]:
+                    await call(executor, op)
 
     return await run_in(capture_queries(), form, body)
 
@@ -237,13 +262,13 @@ async def stream_closed(where: str, form: str = "with") -> StreamRun:
     return StreamRun(capture, at_exit.time, at_exit.rowcount)
 
 
-async def stream_open_when_the_block_raised() -> StreamRun:
+async def stream_open_when_the_block_raised(form: str = "with") -> StreamRun:
     """Open a stream inside the capture, read one chunk, raise `Boom` out of the block, then close
     the stream."""
     capture = capture_queries()
     manager = borrowed().stream(SELECT, None, 10)
     try:
-        with capture:
+        async with entered(capture, form):
             chunks = await manager.__aenter__()
             await anext(chunks)
             raise Boom("the block failed")
@@ -387,12 +412,12 @@ async def failing_block(form: str = "with") -> Run:
     return await run_in(capture_queries(), form, body)
 
 
-async def after_the_block(*, raised: bool = False) -> tuple[QueryCapture, int]:
+async def after_the_block(form: str = "with", *, raised: bool = False) -> tuple[QueryCapture, int]:
     """The count at exit, and the capture after one more statement in the same task; the block
     raises `Boom` after its statement when `raised`."""
     capture = capture_queries()
     try:
-        with capture:
+        async with entered(capture, form):
             await call(borrowed(), "fetch_all")
             if raised:
                 raise Boom("the block failed")
@@ -442,6 +467,22 @@ async def asserted_failing_block(expected: int, form: str = "with") -> Run:
         raise Boom("the block failed")
 
     return await run_in(assert_num_queries(expected), form, body)
+
+
+ENDINGS = ["captured", "block-raised", "asserted", "assertion-failed", "assertion-block-raised"]
+
+
+async def ended(ending: str, form: str) -> Run:
+    """A capture block with one of the `ENDINGS`: a `capture_queries()` block that returned or
+    raised, an `assert_num_queries()` block that passed, failed its count or raised."""
+    runs: dict[str, Callable[[], Awaitable[Run]]] = {
+        "captured": lambda: one_statement("fetch_all", form),
+        "block-raised": lambda: failing_block(form),
+        "asserted": lambda: asserted(1, ["fetch_all"], form),
+        "assertion-failed": lambda: asserted(1, ["fetch_all", "execute"], form),
+        "assertion-block-raised": lambda: asserted_failing_block(1, form),
+    }
+    return await runs[ending]()
 
 
 # -- matching finished events ------------------------------------------------------------------

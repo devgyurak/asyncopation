@@ -19,6 +19,7 @@ EVERY_FORM = pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize(
     ("expected", "statements"),
     [(0, []), (1, ["fetch_all"]), (2, ["fetch_all", "execute"])],
+    ids=["none", "one", "two"],
 )
 async def test_the_expected_number_of_queries_passes(execenv, form, expected, statements):
     # when

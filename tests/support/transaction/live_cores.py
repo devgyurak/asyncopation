@@ -20,9 +20,14 @@ from typing import Any
 
 from django.db import connections, transaction
 
-from tests.support.capture.counts import fresh_capture
+from tests.support.capture.counts import Counts, SyncCounter
 from tests.support.seeded import in_sync
-from tests.support.transaction.live_sql import ALIAS, ScenarioError, django_controls, error_name
+from tests.support.transaction.live_sql import (
+    ALIAS,
+    ScenarioError,
+    error_name,
+    normalized_controls,
+)
 
 CORE_CASES: dict[str, tuple[str, ...]] = {
     # tests/transactions (AtomicTests, AtomicMergeTests, AtomicErrorsTests)
@@ -111,6 +116,8 @@ class CoreTrace:
     ours: list[Step]
     django_controls: list[str]
     ours_controls: list[str]
+    django_queries: Counts  # (#9) per alias, everything Django's connection logged
+    ours_queries: Counts
 
     def column(self, side: str, attribute: str) -> list[Any]:
         """``attribute`` of every step of ``side`` (``"django"`` or ``"ours"``)."""
@@ -260,15 +267,17 @@ def _our_trace(script: tuple[str, ...]) -> list[Step]:
 
 # --------------------------------------------------------------------------- both
 def _traces(script: tuple[str, ...]) -> CoreTrace:
-    with fresh_capture(ALIAS) as django_log:
+    with SyncCounter() as django_log:
         django = _django_trace(script)
-    with fresh_capture(ALIAS) as our_log:
+    with SyncCounter() as our_log:
         ours = _our_trace(script)
     return CoreTrace(
         django,
         ours,
-        django_controls(django_log.captured_queries),
-        django_controls(our_log.captured_queries),
+        normalized_controls(django_log.sql(ALIAS)),
+        normalized_controls(our_log.sql(ALIAS)),
+        django_log.counts,
+        our_log.counts,
     )
 
 

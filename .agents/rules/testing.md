@@ -100,14 +100,17 @@ tzinfo, a `values()` dict's key order. Deferred fields
 GenericRelation) is out of scope until #17.
 Every differential outcome also carries its **query count** per alias, so comparing outcomes
 compares counts by default (#9; Django 6.1 counting, BEGIN / COMMIT / ROLLBACK and savepoints
-included); the afetch, cores (count / exists / aggregation, fetch, prefetch), peers and
-prefetched-manager / combination-cache comparisons count too. Driver-level comparisons (below the
-executors) have no such count, and compile-only differentials run no query. A count mismatch is
-investigated, never compared away. The documented differences (ADR-0005 Decisions 2 and 7): a
-statement, stream or savepoint call the `async_atomic` rollback gate refuses, and the ROLLBACK (or
-COMMIT and ROLLBACK) Django still tries in a broken transaction (lost connection, cancelled
-statement), are counted by Django only; inside a `TestCase` a rolled-back sync `atomic()` is a savepoint (4
-queries against 3).
+included); the afetch, cores (count / exists / aggregation, fetch, prefetch, the `async_atomic`
+cores' control trace), peers, prefetched-manager, combination-cache and filled-result-cache
+comparisons count too. Driver-level comparisons (below the executors) have no such count, and
+compile-only differentials run no query. A count mismatch is investigated, never compared away. The
+documented differences (ADR-0005 Decisions 2 and 7): a statement, stream or savepoint call the
+`async_atomic` rollback gate refuses is counted by Django only; in a broken transaction (a statement
+or stream of the block lost the connection or was cancelled) Django also counts the ROLLBACK, or
+COMMIT and ROLLBACK, it still tries, and on MySQL / MariaDB more (the later calls, the
+reconnection's setup statement; counts per backend in Decision 7), while a COMMIT or ROLLBACK that
+is the first to find the loss counts on both sides; inside a `TestCase` a rolled-back sync
+`atomic()` is a savepoint (4 queries against 3).
 Add Hypothesis strategies when adding QuerySet features. Generated `only()`/`defer()` specs may
 be invalid (`FieldError`, same type on both sides); use `valid_deferred_specs()` when rows are needed.
 

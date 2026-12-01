@@ -630,7 +630,8 @@ async def test_a_filled_result_cache_answers_without_a_statement(async_env, op):
     # when
     cached = await read_with_filled_cache(Book.objects.all, op)
     # then
-    assert cached.statements == 0
+    assert cached.sync_queries == (("default", 0),)
+    assert cached.queries == cached.sync_queries
 
 
 _NO_ROWS = [
@@ -653,13 +654,14 @@ async def test_acount_of_an_empty_result_cache_is_zero_without_a_statement(async
     # when
     cached = await read_with_filled_cache(build, "acount")
     # then
-    assert cached.statements == 0
+    assert cached.sync_queries == (("default", 0),)
+    assert cached.queries == cached.sync_queries
 
 
 # -- async for ------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
+_ITERATED = pytest.mark.parametrize(
     "build",
     [
         pytest.param(Book.objects.all, id="books"),
@@ -668,6 +670,9 @@ async def test_acount_of_an_empty_result_cache_is_zero_without_a_statement(async
         pytest.param(partial(Book.objects.filter, pk__in=[]), id="empty"),
     ],
 )
+
+
+@_ITERATED
 async def test_async_for_yields_what_the_sync_list_holds(async_env, build):
     # when
     iterated = await iterate_twice(build)
@@ -683,11 +688,13 @@ async def test_async_for_fills_the_result_cache(async_env):
     assert iterated.cached
 
 
-async def test_a_second_async_for_issues_no_statement(async_env):
+@_ITERATED
+async def test_a_second_async_for_issues_no_statement(async_env, build):
     # when
-    iterated = await iterate_twice(Book.objects.all)
+    iterated = await iterate_twice(build)
     # then
-    assert iterated.second_statements == 0
+    assert iterated.sync_second_queries == (("default", 0),)
+    assert iterated.second_queries == iterated.sync_second_queries
 
 
 async def test_a_second_async_for_yields_the_same_rows(async_env):

@@ -141,11 +141,16 @@ async def test_capture_queries_of_an_unknown_alias_raises_connection_does_not_ex
         capture_queries(using="nope")
 
 
-def test_capture_queries_does_not_check_the_alias_while_settings_are_not_configured(monkeypatch):
+@pytest.mark.parametrize(
+    "make",
+    [lambda: capture_queries(using="missing"), lambda: assert_num_queries(0, using="missing")],
+    ids=["capture_queries", "assert_num_queries"],
+)
+def test_the_alias_is_not_checked_while_settings_are_not_configured(monkeypatch, make):
     # given
     unconfigured_settings(monkeypatch)
     # when
-    capture = capture_queries(using="missing")
+    capture = make()
     # then
     assert repr(capture) == "<QueryCapture using='missing' queries=0>"
 

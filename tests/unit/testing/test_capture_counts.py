@@ -21,6 +21,8 @@ from tests.support.capture.scenarios import (
     stopped_by_an_observer,
     suppressed_statement,
     transaction_script,
+    two_transactions,
+    unfinished,
     with_params,
 )
 
@@ -64,6 +66,16 @@ async def test_a_rolled_back_transaction_captures_every_statement_and_control_ca
     ]
 
 
+@EVERY_FORM
+async def test_two_transactions_in_one_capture_finish_every_entry(execenv, form):
+    # when: the second transaction's BEGIN, ... carry the same SQL objects as the first's
+    run = await two_transactions(form)
+    # then
+    assert run.error is None
+    assert len(run.capture) == 12
+    assert unfinished(run.capture) == []
+
+
 @pytest.mark.parametrize(
     ("script", "index", "sql"),
     [
@@ -91,6 +103,7 @@ async def test_a_transaction_control_call_is_captured_finished_without_rowcount(
 @pytest.mark.parametrize(
     ("using", "expected"),
     [("default", [SELECT]), ("other", [UPDATE])],
+    ids=["default", "other"],
 )
 async def test_only_the_statements_of_the_captured_alias_are_captured(execenv, using, expected):
     # when

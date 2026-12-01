@@ -277,7 +277,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] Test model set (FK, O2O, M2M, reverse FK, GenericForeignKey, composite pk, self-referential FK, multi-table inheritance, many field types) - `harness/catalog`
 - [x] Differential test runner: run the same QuerySet sync / async and compare results (instance fields, order, types) - `tests/support/differential.py`
 - [x] Hypothesis QuerySet strategies (filter / exclude / order_by / select_related / slicing / annotate / reverse-FK editions / only() and defer() / values() and values_list() projections over Book, FieldZoo and expressions) - `tests/support/strategies.py`
-- [x] Async query capture utility (async `assertNumQueries`, executed SQL log) - built on the driver instrumentation hook from Phase 1 (#9, PR #79; the hook is #4, PR #74 / #76): `asyncopation.testing.capture_queries()` / `assert_num_queries(n)`, and every differential compares query counts; verified on PostgreSQL, MySQL and MariaDB, with the ADR-0005 savepoint parity check run through `async_atomic`
+- [x] Async query capture utility (async `assertNumQueries`, executed SQL log) - built on the driver instrumentation hook from Phase 1 (#9, PR #79; the hook is #4, PR #74 / #76): `asyncopation.testing.capture_queries()` / `assert_num_queries(n)`, and every differential compares query counts (except the driver-level comparisons, which run below the executors, and the compile-only differentials, which run no query); verified on PostgreSQL, MySQL and MariaDB, with the ADR-0005 savepoint parity check run through `async_atomic`
 - [x] CI matrix: PostgreSQL / MySQL / MariaDB x supported Django versions (+ Django main canary)
 - [x] E2E harness (uvicorn + harness site) and benchmark harness (micro + k6)
 

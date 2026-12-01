@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 from django.db import connections
@@ -205,12 +205,13 @@ def state_of(instances: list[Any]) -> tuple[Any, ...]:
     )
 
 
-def _outcome(run: Callable[[], Any], instances: list[Any]) -> Any:
+def _error_of(run: Callable[[], Any]) -> Any:
+    """The error ``run()`` raised (type and message), None if none."""
     try:
         run()
     except Exception as exc:
         return ("error", type(exc).__name__, str(exc))
-    return state_of(instances)
+    return None
 
 
 @contextlib.contextmanager
@@ -247,29 +248,32 @@ class PrefetchTrio:
     django_statements: Statements = field(default_factory=list)
     sync_statements: Statements = field(default_factory=list)
     async_statements: Statements = field(default_factory=list)
-    # (#9) per alias, around the prefetch only: Django's, the sync runner's, the async runner's
-    queries: tuple[Counts, Counts, Counts] = ((), (), ())
+    queries: tuple[Counts, Counts, Counts] = field(kw_only=True)
+    """(#9) Per alias, around the prefetch only: Django's, the sync runner's, the async
+    runner's."""
 
 
-type SideRun = tuple[Any, Statements, Counts]
+class SideRun(NamedTuple):
+    outcome: Any  # the parents' state after the prefetch, or the error
+    statements: Statements
+    queries: Counts
 
 
 def _django_side(name: str) -> SideRun:
     build, lookup = CASES[name]
     instances = build()
     with SyncCounter() as counter, _sync_statements() as log:
-        outcome = _outcome(lambda: prefetch_related_objects(instances, lookup), instances)
-    return outcome, log, counter.counts
+        error = _error_of(lambda: prefetch_related_objects(instances, lookup))
+    # the state is read outside the counted window (as in `afetch_differential`)
+    return SideRun(error or state_of(instances), log, counter.counts)
 
 
 def _sync_runner_side(name: str) -> SideRun:
     build, lookup = CASES[name]
     instances = build()
     with SyncCounter() as counter, _sync_statements() as log:
-        outcome = _outcome(
-            lambda: run_core_sync(prefetch_level_core(instances, lookup), ALIAS), instances
-        )
-    return outcome, log, counter.counts
+        error = _error_of(lambda: run_core_sync(prefetch_level_core(instances, lookup), ALIAS))
+    return SideRun(error or state_of(instances), log, counter.counts)
 
 
 async def _async_side(name: str) -> SideRun:
@@ -281,7 +285,7 @@ async def _async_side(name: str) -> SideRun:
             await run_scopeless_core(prefetch_level_core(instances, lookup))
         except Exception as exc:
             error = ("error", type(exc).__name__, str(exc))
-    return (state_of(instances) if error is None else error), log, counter.counts
+    return SideRun(error or state_of(instances), log, counter.counts)
 
 
 async def prefetch_trio(name: str) -> PrefetchTrio:
@@ -295,7 +299,7 @@ async def prefetch_trio(name: str) -> PrefetchTrio:
         django_log,
         sync_log,
         async_log,
-        (django_queries, sync_queries, async_queries),
+        queries=(django_queries, sync_queries, async_queries),
     )
 
 

@@ -4,10 +4,12 @@ not a connection; streams; and a capture frozen when its block exits."""
 import pytest
 
 from tests.support.capture.scenarios import (
+    ENDINGS,
     FORMS,
     SELECT,
     UPDATE,
     after_the_block,
+    ended,
     gathered,
     live_count,
     outside_then_inside,
@@ -57,12 +59,22 @@ async def test_the_count_is_live_inside_the_block(execenv):
     assert inside == 1
 
 
+@pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("raised", [False, True], ids=["returned", "raised"])
-async def test_a_statement_after_the_block_is_not_captured(execenv, raised):
+async def test_a_statement_after_the_block_is_not_captured(execenv, raised, form):
     # when
-    capture, at_exit = await after_the_block(raised=raised)
+    capture, at_exit = await after_the_block(form, raised=raised)
     # then
     assert len(capture) == at_exit == 1
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("ending", ENDINGS)
+async def test_the_capture_stops_observing_when_its_block_exits(execenv, ending, form):
+    # when
+    run = await ended(ending, form)
+    # then: no scoped observer is left in the task's context
+    assert run.observers_after == ()
 
 
 async def test_a_capture_in_a_child_task_does_not_see_its_parent_running_meanwhile(execenv):
@@ -72,9 +84,10 @@ async def test_a_capture_in_a_child_task_does_not_see_its_parent_running_meanwhi
     assert sqls_of(capture) == [SELECT]
 
 
-async def test_a_stream_open_when_the_block_raised_stays_unfinished_after_it_closes(execenv):
+@pytest.mark.parametrize("form", FORMS)
+async def test_a_stream_open_when_the_block_raised_stays_unfinished_after_it_closes(execenv, form):
     # when
-    run = await stream_open_when_the_block_raised()
+    run = await stream_open_when_the_block_raised(form)
     # then
     assert len(run.capture) == 1
     assert run.capture[0].time is None
@@ -101,9 +114,10 @@ async def test_a_stream_still_open_when_the_block_exits_is_captured_once(execenv
     assert run.rowcount_at_exit is None
 
 
-async def test_a_stream_closed_after_the_block_leaves_its_entry_unfinished(execenv):
+@pytest.mark.parametrize("form", FORMS)
+async def test_a_stream_closed_after_the_block_leaves_its_entry_unfinished(execenv, form):
     # when
-    run = await stream_closed("after")
+    run = await stream_closed("after", form)
     # then
     assert run.capture[0].time is None
     assert run.capture[0].rowcount is None

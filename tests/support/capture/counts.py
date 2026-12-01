@@ -14,7 +14,9 @@ query sent to the wrong alias does not cancel out.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from types import TracebackType
@@ -171,7 +173,11 @@ async def thread_counted() -> AsyncGenerator[SyncCounter]:
         await sync_to_async(counter.__enter__)()
         yield counter
     finally:
-        await sync_to_async(leave)()
+        # Shielded: asgiref cancels a job still queued for the thread when its caller is
+        # cancelled, so a second cancellation while `leave` waits would skip it and leave the
+        # captures open (the debug cursor on, every later `fresh_capture` refused). The shielded
+        # job is queued before anything that thread runs next.
+        await asyncio.shield(sync_to_async(leave)())
 
 
 def counted_sync[T](run: Callable[[], T]) -> tuple[T, Counts]:
@@ -274,6 +280,64 @@ async def nested_fresh_capture() -> str:
         return ""
 
     return await in_sync(run)
+
+
+@dataclass(frozen=True)
+class AfterCancelling:
+    """A cancelled `thread_counted` block: the error its task ended with, and whether the worker
+    thread's debug cursor was left on (every later `fresh_capture` would be refused)."""
+
+    error: str
+    debug_cursor_left_on: bool
+
+
+async def _yield_to_others() -> None:
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+
+async def thread_counted_cancelled(where: str) -> AfterCancelling:
+    """Cancel a `thread_counted` block while the worker thread is occupied: `"entering"` - its
+    entry is still queued for the thread; `"leaving"` - in its body, then a second time while its
+    exit is queued behind the occupied thread."""
+    entered, release = asyncio.Event(), threading.Event()
+
+    async def block() -> None:
+        async with thread_counted():
+            entered.set()
+            await asyncio.Event().wait()
+
+    def occupy() -> asyncio.Future[bool]:
+        return asyncio.ensure_future(sync_to_async(release.wait)())
+
+    if where == "entering":
+        occupied = occupy()
+        task = asyncio.create_task(block())
+        await _yield_to_others()
+        task.cancel()
+    else:
+        task = asyncio.create_task(block())
+        await entered.wait()
+        occupied = occupy()
+        task.cancel()
+        await _yield_to_others()  # the task reaches the exit of its `finally` and waits there
+        task.cancel()
+    await _yield_to_others()  # the task takes the (last) cancellation while its job is queued
+    release.set()
+    await occupied
+    try:
+        await task
+    except asyncio.CancelledError as exc:
+        error = type(exc).__name__
+    else:
+        error = ""
+
+    def debug_cursor_on() -> bool:
+        on = connections["default"].force_debug_cursor
+        connections["default"].force_debug_cursor = False  # a regression fails this check only
+        return on
+
+    return AfterCancelling(error, await in_sync(debug_cursor_on))
 
 
 @dataclass(frozen=True)

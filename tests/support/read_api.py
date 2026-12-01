@@ -154,18 +154,32 @@ async def compare_in_transaction(build: Build, op: str, *args: Any, **kwargs: An
 
 @dataclass(frozen=True)
 class CachedRead:
-    """`alist()` first, then `<op>` on the same wrapper: the answer and the statements it ran."""
+    """`alist()` first, then `<op>` on the same wrapper: the answer and the queries of `<op>`; and
+    the queries of Django's `<op>` on a QuerySet whose cache `list()` filled (#9)."""
 
     value: Snapshot
-    statements: int
+    queries: Counts
+    sync_queries: Counts
 
 
 async def read_with_filled_cache(build: Build, op: str) -> CachedRead:
     wrapper = aq(build())
     await wrapper.alist()
-    with recorded_statements() as log:
+    with AsyncCounter() as counter:
         result = await getattr(wrapper, op)()
-    return CachedRead(snapshot_result(result), len(log))
+    sync_queries = await in_sync(lambda: _sync_read_of_a_filled_cache(build, op))
+    return CachedRead(snapshot_result(result), counter.counts, sync_queries)
+
+
+def _sync_read_of_a_filled_cache(build: Build, op: str) -> Counts:
+    queryset = build()
+    list(queryset)
+    with SyncCounter() as counter:
+        if op == "alist":
+            list(queryset)
+        else:
+            getattr(queryset, SYNC_NAMES[op])()
+    return counter.counts
 
 
 async def sync_value(build: Build, op: str) -> Snapshot:
@@ -177,20 +191,25 @@ async def sync_value(build: Build, op: str) -> Snapshot:
 class Iterated:
     first: Snapshot
     second: Snapshot
-    second_statements: int
+    second_queries: Counts
+    sync_second_queries: Counts
+    """(#9) Django's second `list()` of one QuerySet."""
     cached: bool
 
 
 async def iterate_twice(build: Build) -> Iterated:
-    """`async for` over a wrapper twice: rows, rows again, statements of the second pass, cache."""
+    """`async for` over a wrapper twice: rows, rows again, queries of the second pass (and of
+    Django's second `list()`), cache."""
     wrapper = aq(build())
     first = await collect(wrapper)
-    with recorded_statements() as log:
+    with AsyncCounter() as counter:
         second = await collect(wrapper)
+    sync_queries = await in_sync(lambda: _sync_read_of_a_filled_cache(build, "alist"))
     return Iterated(
         snapshot_result(first),
         snapshot_result(second),
-        len(log),
+        counter.counts,
+        sync_queries,
         wrapper.queryset._result_cache is not None,
     )
 

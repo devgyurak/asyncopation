@@ -158,13 +158,24 @@ class Marked(Exception):
     """Raised in a nested block without a savepoint: the outer transaction needs a rollback."""
 
 
-type RefusedCall = Literal["read", "stream", "savepoint"]
-# The calls the rollback gate refuses: a statement (a read through the public API), a stream and a
-# savepoint call. asyncopation has no public streaming read or savepoint call that reaches the gate
-# (a nested `async_atomic` in a marked transaction makes no savepoint, as Django's `atomic()`), so
-# those two are made on the pinned executor of the block; Django's side makes the same calls on its
-# connection (`iterator()` and `connection.savepoint()`).
-REFUSED_CALLS: tuple[RefusedCall, ...] = ("read", "stream", "savepoint")
+type RefusedCall = Literal[
+    "read", "stream", "savepoint", "release_savepoint", "rollback_to_savepoint"
+]
+# The calls the rollback gate refuses: a statement (a read through the public API), a stream and
+# the three savepoint calls. asyncopation has no public streaming read or savepoint call that
+# reaches the gate (a nested `async_atomic` in a marked transaction makes no savepoint, as Django's
+# `atomic()`), so those are made on the pinned executor of the block; Django's side makes the same
+# calls on its connection (`iterator()`, `connection.savepoint()` / `savepoint_commit()` /
+# `savepoint_rollback()`). A RELEASE or ROLLBACK TO goes to a savepoint made before the transaction
+# was marked, on each side.
+REFUSED_CALLS: tuple[RefusedCall, ...] = (
+    "read",
+    "stream",
+    "savepoint",
+    "release_savepoint",
+    "rollback_to_savepoint",
+)
+_TO_A_SAVEPOINT = ("release_savepoint", "rollback_to_savepoint")
 
 
 @dataclass(frozen=True)
@@ -177,13 +188,18 @@ class Refused:
     async_error: str | None
 
 
-def _sync_call(call: RefusedCall) -> None:
+def _sync_call(call: RefusedCall, sid: str) -> None:
+    connection = connections[ALIAS]
     if call == "read":
         Book.objects.count()
     elif call == "stream":
         list(Book.objects.iterator(chunk_size=10))
+    elif call == "savepoint":
+        connection.savepoint()
+    elif call == "release_savepoint":
+        connection.savepoint_commit(sid)
     else:
-        connections[ALIAS].savepoint()
+        connection.savepoint_rollback(sid)
 
 
 async def _async_call(call: RefusedCall) -> None:
@@ -194,16 +210,19 @@ async def _async_call(call: RefusedCall) -> None:
         if call == "stream":
             async with executor.stream("SELECT 1", None, 10):
                 pass
-        else:
+        elif call == "savepoint":
             await executor.savepoint("s1")
+        else:
+            await getattr(executor, call)("s1")
 
 
 def _refused_sync(call: RefusedCall) -> str | None:
     with transaction.atomic(using=ALIAS):
+        sid = connections[ALIAS].savepoint() if call in _TO_A_SAVEPOINT else ""
         with contextlib.suppress(Marked), transaction.atomic(using=ALIAS, savepoint=False):
             raise Marked
         try:
-            _sync_call(call)
+            _sync_call(call, sid)
         except transaction.TransactionManagementError as exc:
             return type(exc).__name__
     return None
@@ -213,6 +232,9 @@ async def _refused_async(call: RefusedCall) -> str | None:
     error: str | None = None
     with contextlib.suppress(transaction.TransactionManagementError):  # D3: the exit raises too
         async with async_atomic(using=ALIAS):
+            if call in _TO_A_SAVEPOINT:
+                async with pin(ALIAS) as executor:
+                    await executor.savepoint("s1")
             with contextlib.suppress(Marked):
                 async with async_atomic(using=ALIAS, savepoint=False):
                     raise Marked

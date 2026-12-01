@@ -12,7 +12,6 @@ from django.db.models import Count, QuerySet
 
 from harness.catalog.models import Author, Book, Order, Tag
 from tests.support.aio import wait_until
-from tests.support.alist_probe import recorded_statements
 from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.differential import (
     DifferentialResult,
@@ -292,7 +291,8 @@ async def _cache_outcome(original: QuerySet[Book]) -> CacheOutcome:
 
 @dataclass(frozen=True)
 class PrefetchOutcome:
-    statements: list[str]
+    queries: Counts  # (#9) per alias, asyncopation's
+    sync_queries: Counts  # Django's
     async_pks: list[Any]
     sync_pks: list[Any]
 
@@ -307,15 +307,19 @@ async def alist_of_a_prefetched_manager() -> PrefetchOutcome:
     from asyncopation import aq
 
     author = await in_sync(_author_with_prefetched_books)
-    with recorded_statements() as log:
+    expected: list[Any] = []
+    sync_queries = await in_sync(lambda: _counts_of(lambda: expected.extend(author.books.all())))
+    with AsyncCounter() as counter:
         rows = await aq(author.books).alist()
-    expected = author.books.all()
-    return PrefetchOutcome(list(log), [r.pk for r in rows], [r.pk for r in expected])
+    return PrefetchOutcome(
+        counter.counts, sync_queries, [r.pk for r in rows], [r.pk for r in expected]
+    )
 
 
 @dataclass(frozen=True)
 class PrefetchedAllOutcome:
-    statements: list[str]
+    queries: Counts  # (#9) per alias, asyncopation's
+    sync_queries: Counts  # Django's
     same_objects: list[bool]
     expected_count: int
 
@@ -326,11 +330,13 @@ async def alist_of_all_of_a_prefetched_manager() -> PrefetchedAllOutcome:
     from asyncopation import aq
 
     author = await in_sync(_author_with_prefetched_books)
-    expected = list(author.books.all())
-    with recorded_statements() as log:
+    expected: list[Any] = []
+    sync_queries = await in_sync(lambda: _counts_of(lambda: expected.extend(author.books.all())))
+    with AsyncCounter() as counter:
         rows = await aq(author.books).all().alist()
     return PrefetchedAllOutcome(
-        list(log),
+        counter.counts,
+        sync_queries,
         [row is cached for row, cached in zip(rows, expected, strict=True)],
         len(expected),
     )
@@ -676,7 +682,8 @@ async def alist_of_all_of_a_user_method_result_over_a_prefetched_manager() -> Fi
 
 @dataclass(frozen=True)
 class AllAfterAlistOutcome:
-    statements: list[str]
+    queries: Counts  # (#9) per alias, asyncopation's second `alist()`
+    sync_queries: Counts  # Django's second `list(manager.all())`
     rows: int
     expected: int
 
@@ -688,8 +695,16 @@ async def alist_of_all_after_alist() -> AllAfterAlistOutcome:
 
     wrapper = aq(Author.objects)
     await wrapper.alist()
-    with recorded_statements() as log:
+    with AsyncCounter() as counter:
         rows = await wrapper.all().alist()
-    return AllAfterAlistOutcome(
-        list(log), len(rows), len(await in_sync(lambda: list(Author.objects.all())))
-    )
+    sync_queries, expected = await in_sync(_sync_all_after_list)
+    return AllAfterAlistOutcome(counter.counts, sync_queries, len(rows), expected)
+
+
+def _sync_all_after_list() -> tuple[Counts, int]:
+    """Django's `manager = Author.objects; list(manager.all()); list(manager.all())`: the counts
+    of the second read and its number of rows."""
+    manager = Author.objects
+    list(manager.all())
+    rows: list[Any] = []
+    return _counts_of(lambda: rows.extend(manager.all())), len(rows)

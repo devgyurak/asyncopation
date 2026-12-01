@@ -171,7 +171,8 @@ async def test_all_after_alist_on_a_manager_wrapper_issues_a_statement(async_env
     # when
     outcome = await alist_of_all_after_alist()
     # then
-    assert len(outcome.statements) == 1
+    assert outcome.sync_queries == (("default", 1),)
+    assert outcome.queries == outcome.sync_queries
 
 
 async def test_all_after_alist_on_a_manager_wrapper_returns_the_fresh_rows(async_env):

@@ -21,7 +21,7 @@ async def test_the_fetch_cores_match_django(async_env, name, runner):
     # when
     trio = await fetch_trio(name)
     # then
-    assert runner_side(trio, runner)[0] == trio.django
+    assert runner_side(trio, runner).outcome == trio.django
 
 
 @pytest.mark.parametrize(("name", "runner"), CASE_RUNNERS)
@@ -29,8 +29,8 @@ async def test_the_fetch_cores_run_django_s_statements(async_env, name, runner):
     # when
     trio = await fetch_trio(name)
     # then: the same SQL and parameters, and as many queries per alias (#9)
-    assert runner_side(trio, runner)[1] == trio.django_statements
-    assert runner_side(trio, runner)[2] == trio.django_queries
+    assert runner_side(trio, runner).statements == trio.django_statements
+    assert runner_side(trio, runner).queries == trio.django_queries
 
 
 @pytest.mark.parametrize("name", CASE_NAMES)

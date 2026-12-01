@@ -693,3 +693,29 @@ def combined_spec(spec: QuerySetSpec, combinator: Combinator) -> QuerySetSpec:
     """`spec` combined with a pk range of itself and ordered only by the columns it selects
     (example-based tests of the combinator shape)."""
     return ordered_by_selected_columns(replace(spec, combinator=combinator))
+
+
+# -- aq(qs).adelete() (#22, ADR-0013) --------------------------------------------------------------
+@dataclass(frozen=True)
+class DeletionSpec:
+    """A delete of the rows of ``root`` (a key of ``tests.support.deletion.live.ROOTS``) selected by
+    ``names``."""
+
+    root: str
+    names: tuple[str, ...]
+    receivers: str = "none"
+    """A key of ``tests.support.deletion.live.RECEIVER_CHOICES``: no receivers, receivers for every
+    sender, or for one model only."""
+
+
+@st.composite
+def deletion_specs(draw: st.DrawFn) -> DeletionSpec:
+    """A root among the on_delete coverage models (PROTECT, RESTRICT, CASCADE, SET_*, DO_NOTHING and
+    the DB_* handlers are reached from them), one to three of its rows by name, and the model-signal
+    receivers connected while both sides delete."""
+    from tests.support.deletion.live import RECEIVER_CHOICES, ROOTS
+
+    root = draw(st.sampled_from(sorted(ROOTS)))
+    names = draw(st.lists(st.sampled_from(ROOTS[root][2]), min_size=1, max_size=3, unique=True))
+    receivers = draw(st.sampled_from(sorted(RECEIVER_CHOICES)))
+    return DeletionSpec(root, tuple(sorted(names)), receivers)

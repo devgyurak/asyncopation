@@ -112,14 +112,34 @@ fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`) are in
 `tests/integration/mysql/conftest.py`; a test that uses mysqlclient needs `readonly_db` (it unblocks
 Django's database access).
 
-## Write paths: Django's own call as the oracle
-A write core (update, delete) is compared with Django's own method run on the same input, not
-with expected SQL written by hand: `tests/support/engine/update_oracle.py` runs Django's real
-`QuerySet.update` and `execute_sql` through a recording cursor on the PostgreSQL and MySQL
-compile-only wrappers, and compares statements and params with the requests the core yields. An
-ORM shape the harness lacks (an MTI ancestor off the pk chain) uses throwaway models in a private
-`Apps()` registry whose tables a fixture creates and drops (`tests/support/engine/mti_models.py`,
-`mti_tables`; see the testing rule).
+## Write paths (`adelete()` and the engine write cores)
+A write is compared on the same seed, so neither side may leave its changes for the other:
+Django's side runs first in a worker thread (`in_sync`) inside `transaction.atomic()` that is
+rolled back once its result, the rows of every table the case touches (`values_list()` in pk
+order) and its signals were recorded; our side then runs either committed in autocommit (rows read
+back through the sync ORM, `writable_db` re-seeds after the test) or inside an `async_atomic`
+block that reads the rows through our own connection and is rolled back by raising (nothing is
+committed, so a Hypothesis property can run many examples in one test). Compare the result with
+its type, the rows, the error (type, message, protected / restricted objects), the signals
+(origin by type, model and where clause, never identity; receivers for every sender, for some
+senders only, or connected while the delete runs: `Receivers`) and, with both sides inside a
+block, the statements one by one by verb and table (`statement_shape`;
+`tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). The collect core is
+compared without a database too: Django's `Collector.collect` and ours run over the same in-memory
+rows (`tests/support/deletion/store.py`, `scripted.py`; test-only models such as proxies, a
+`to_field` FK or PROTECT behind a CASCADE live in `tests/support/deletion/models.py`), and the
+requests (with each QuerySet's alias), the plan and the errors must match; the one divergence,
+PROTECT / RESTRICT rows loaded whole, is applied to Django's trace by `expected_trace`. The delete
+core is compared with Django's `Collector.delete` over the same collect
+(`tests/support/deletion/delete_oracle.py`): transaction requests, statements and signals in one
+event list, under several receiver scenarios.
+
+The update core is compared the same way with Django's own `QuerySet.update`:
+`tests/support/engine/update_oracle.py` runs Django's real `update` and `execute_sql` through a
+recording cursor on the PostgreSQL and MySQL compile-only wrappers and compares statements and
+params with the requests the core yields. An ORM shape the harness lacks (an MTI ancestor off the
+pk chain) uses throwaway models in a private `Apps()` registry whose tables a fixture creates and
+drops (`tests/support/engine/mti_models.py`, `mti_tables`; see the testing rule).
 
 ## Adding coverage for a new QuerySet feature
 1. Extend `QuerySetSpec` + `queryset_specs()` with the new dimension (keep generation

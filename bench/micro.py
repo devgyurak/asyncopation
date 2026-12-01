@@ -15,6 +15,10 @@ and 1 observers: the ADR-0005 hook overhead without database noise.
 ``transaction.*`` cases time ``async_atomic`` on the live database (ADR-0011): an empty block,
 a nested savepoint, ten ``on_commit`` hooks, and ``list20`` inside a block (compare with
 ``asyncopation.list20``: the pinned executor and its rollback gate).
+``deletion.cascade_120.*`` cases (see ``bench/deletion_micro.py``) delete the seeded hub with 120
+spokes and 3 rims through ``aq(qs).adelete()`` and through Django's ``delete()`` in a thread, each in
+a block that is rolled back: paired interleaved rounds with wall and CPU time and the statement
+count (ADR-0013).
 ``fetch_mode.*`` cases (see ``bench/fetch_mode_micro.py``) compare 1000-row ``alist()``
 materialization in ``FETCH_RAISE_PEERS`` with Django's ``FETCH_RAISE`` (paired, interleaved rounds;
 the ADR-0010 10% gate).
@@ -32,7 +36,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from bench import driver_micro, driver_micro_mysql, fetch_mode_micro, hooks_micro
+from bench import deletion_micro, driver_micro, driver_micro_mysql, fetch_mode_micro, hooks_micro
 from bench.db import BENCH_DB, ROOT, ensure_bench_db
 from bench.stats import summarize
 
@@ -179,11 +183,14 @@ async def main_async(
     hooks_rounds: int = 15,
     fetch_mode_calls: int = 10,
     fetch_mode_rounds: int = 21,
+    deletion_calls: int = 10,
+    deletion_rounds: int = 21,
 ) -> dict[str, Any]:
     cases = build_cases(pk, pg_version, settings_dict)
     selected = {k: v for k, v in cases.items() if not only or k.split(".", 1)[1] in only}
     hooks = hooks_micro.selected(only)
     fetch_modes = fetch_mode_micro.selected(only)
+    deletions = deletion_micro.selected(only)
     import asyncopation
 
     # Open the pools before timing: the `asyncopation.*` cases measure queries, not the first open.
@@ -194,6 +201,8 @@ async def main_async(
             results |= await hooks_micro.run(hooks, hooks_calls, hooks_rounds)
         if fetch_modes:
             results |= await fetch_mode_micro.run(fetch_modes, fetch_mode_calls, fetch_mode_rounds)
+        if deletions:
+            results |= await deletion_micro.run(deletions, deletion_calls, deletion_rounds)
     finally:
         await asyncopation.close()
     if driver is not None:
@@ -216,7 +225,8 @@ def main() -> None:
             "comma separated case suffixes: aget,gather3,list20,compile_scope,as_sql_scoped,"
             "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases "
             "such as pinned_fetch.s0, fetch-mode cases such as alist1000 (both modes) or "
-            "alist1000.raise_peers, or driver cases such as "
+            "alist1000.raise_peers, deletion cases such as cascade_120 (both) or cascade_120.core, "
+            "or driver cases such as "
             "select1.driver.t8 (the baselines of a selected driver case are added automatically)"
         ),
     )
@@ -231,6 +241,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--fetch-mode-rounds", type=int, default=21, help="interleaved fetch_mode.* rounds"
+    )
+    parser.add_argument("--deletion-calls", type=int, default=10, help="calls per deletion.* batch")
+    parser.add_argument(
+        "--deletion-rounds", type=int, default=21, help="interleaved deletion.* rounds"
     )
     parser.add_argument("--skip-seed", action="store_true")
     args = parser.parse_args()
@@ -268,6 +282,7 @@ def main() -> None:
         - driver_micro_mysql.known_suffixes()
         - hooks_micro.known_suffixes()
         - fetch_mode_micro.known_suffixes()
+        - deletion_micro.known_suffixes()
     )
     if unknown:
         parser.error(f"--only matches no case: {', '.join(unknown)}")
@@ -287,6 +302,8 @@ def main() -> None:
             args.hooks_rounds,
             args.fetch_mode_calls,
             args.fetch_mode_rounds,
+            args.deletion_calls,
+            args.deletion_rounds,
         )
     )
     payload = {
@@ -347,7 +364,7 @@ def render(payload: dict[str, Any]) -> str:
         cpu = f"{row['cpu_us']:.1f}" if "cpu_us" in row else "-"
         ratios = [
             f"{row[key]['median']:.2f}x [{row[key]['q1']:.2f}-{row[key]['q3']:.2f}] vs {key[6:]}"
-            for key in ("ratio_raw", "ratio_getconn", "ratio_driver")
+            for key in ("ratio_raw", "ratio_getconn", "ratio_driver", "ratio_core")
             if key in row
         ]
         d = row.get("diff_getconn_us") or row.get("diff_driver_us")

@@ -381,9 +381,10 @@ names = [
     "annotations",
     "get_initial_alias",
     "exists",
+    "clear_deferred_loading",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
-reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py"]
+reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `delete_query_of` clears the delete query's deferred loading, ADR-0013 Decision 1; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -441,8 +442,8 @@ signatures = { _check_ordering_first_last_queryset_aggregation = "(self, method)
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_chain"]
-used_by = ["src/asyncopation/_django/query.py"]
-reason = "Called by `get_clone` for a combinator, exactly where QuerySet.get() calls it (not `all()`, which a QuerySet subclass may override to return itself): the clone `aget` limits and makes FETCH_RAISE_PEERS must never be the wrapper's own QuerySet. Also the fallback of `_own_clone`, which `get_clone` (after `filter()`) and `first_queryset` (after `order_by('pk')`) use when a subclass returns the shared QuerySet itself"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/deletion.py"]
+reason = "Called by `delete_query_of` exactly where QuerySet.delete() calls it (ADR-0013). Called by `get_clone` for a combinator, exactly where QuerySet.get() calls it (not `all()`, which a QuerySet subclass may override to return itself): the clone `aget` limits and makes FETCH_RAISE_PEERS must never be the wrapper's own QuerySet. Also the fallback of `_own_clone`, which `get_clone` (after `filter()`) and `first_queryset` (after `order_by('pk')`) use when a subclass returns the shared QuerySet itself"
 verified_against = "6.1.3"
 signatures = { _chain = "(self)" }
 
@@ -456,8 +457,8 @@ names = [
     "_fields",
     "_known_related_objects",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py"]
-reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does, and reset by `_django.update.clear_result_cache` after an update or delete, ADR-0013; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` reads `_prefetch_related_lookups` of the prefetch QuerySet a `_base_manager` hands out, to refuse its own lookups until #17"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
+reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does, and reset by `_django.update.clear_result_cache` after an update or delete, ADR-0013; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared); `_fetch_mode` and `_prefetch_related_lookups` written in place on the delete query and on each related QuerySet the deletion collector builds, both its own clones (ADR-0013 Decision 1)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` reads `_prefetch_related_lookups` of the prefetch QuerySet a `_base_manager` hands out, to refuse its own lookups until #17"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -843,8 +844,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.fields.related.ForeignObject"
 names = ["local_related_fields", "foreign_related_fields", "get_local_related_value", "get_foreign_related_value"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py"]
-reason = "The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.read_attnames`: the local ones of a forward relation, the parent's target ones of a reverse one-to-one), refused when deferred before that read; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`, with `get_instance_value_for_fields`, which they call)"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deletion.py"]
+reason = "`foreign_related_fields` also gives the referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`, ADR-0013). The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.read_attnames`: the local ones of a forward relation, the parent's target ones of a reverse one-to-one), refused when deferred before that read; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`, with `get_instance_value_for_fields`, which they call)"
 signatures = { get_local_related_value = "(self, instance)", get_foreign_related_value = "(self, instance)" }
 verified_against = "6.1.3"
 
@@ -1024,8 +1025,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_not_support_combined_queries", "_for_write", "_clone"]
-used_by = ["src/asyncopation/_django/update.py"]
-reason = "QuerySet.update's combined-query check and write flag, ported in `update_query`; `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
+reason = "QuerySet.update's and QuerySet.delete's combined-query check and write flag, ported in `update_query` and `delete_query_of`; `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1056,12 +1057,99 @@ used_by = ["src/asyncopation/_django/update.py"]
 reason = "The ported pre_sql_setup runs on a probe compiler: its `query` (a clone) and its `connection`, checked to be the compile-only wrapper of the scope before its features are read (ADR-0013 Decision 8)"
 verified_against = "6.1.3"
 
+# -- #22 async Collector and aq().adelete() (ADR-0013 Decisions 1-6) -------------------------------
+[[internal]]
+module = "django.db.models.deletion"
+names = [
+    "Collector",
+    "Collector.collect",
+    "Collector.delete",
+    "Collector.add",
+    "Collector.add_dependency",
+    "Collector.add_field_update",
+    "Collector.add_restricted_objects",
+    "Collector.clear_restricted_objects_from_set",
+    "Collector.clear_restricted_objects_from_queryset",
+    "Collector.can_fast_delete",
+    "Collector.get_del_batches",
+    "Collector.related_objects",
+    "Collector.sort",
+    "CASCADE",
+    "PROTECT",
+    "RESTRICT",
+    "SET",
+    "SET_NULL",
+    "SET_DEFAULT",
+]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
+reason = "Ported (ADR-0013 Decisions 3-6): `CollectorState` holds the Collector's state and its methods without I/O; `collect_core` is `collect` with Evaluate / BatchSize requests and the built-in handlers run inline (recognised by `classify_on_delete`, never called); `delete_core` is `delete` with MarkForRollbackOnError / Atomic / SendSignal requests and the engine's write cores; `force_collection` is not ported"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.query"
+names = ["QuerySet.delete"]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
+reason = "Its `queryset_only` marker: see the `[[attribute]]` row below (pinned for the canary by tests/unit/django_drift/test_deletion_drift.py). Ported (ADR-0013 Decision 1): `delete_query_of` is its preamble (checks and the delete query, which also drops `prefetch_related` lookups), `delete_queryset` the rest around the collect and delete cores"
+verified_against = "6.1.3"
+ported = true
+
+[[attribute]]
+owner = "django.db.models.query.QuerySet"
+names = ["delete", "_raw_delete"]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/managers.py", "src/asyncopation/query/queryset.py"]
+reason = "Identity and markers, not a port (the ports are the rows above): `aq(qs).adelete()` refuses a QuerySet class whose `delete` / `adelete` / `_raw_delete` is not Django's own function object, and the collect core refuses a fast-delete QuerySet whose class overrides `_raw_delete`, because Django's delete would call the override the ports bypass (ADR-0013 Decision 1); `_django.managers.is_queryset_only` reads the `queryset_only` markers of `delete` / `adelete`"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.deletion"
+names = ["SKIP_COLLECTION", "get_candidate_relations_to_delete"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "`SKIP_COLLECTION` (DO_NOTHING and Django 6.1's DB_CASCADE / DB_SET_NULL / DB_SET_DEFAULT) recognises the handlers the collector skips, so a new member is a drift failure, not a silent skip (ADR-0013 Decision 6); `get_candidate_relations_to_delete` is reused as it is (pure, reads `_meta`)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.query_utils.Q"
+names = ["create"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "The OR predicate of the ported `Collector.related_objects`"
+verified_against = "6.1.3"
+signatures = { create = "(children=None, connector=None, negated=False)" }
+
+[[attribute]]
+owner = "django.db.models.options.Options"
+names = ["parents", "all_parents", "private_fields", "concrete_model", "auto_created"]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
+reason = "Read by the ported Collector as Django reads them: the parent links of a multi-table model (refused until #22's last PR), `keep_parents`, private fields with `bulk_related_objects` (GenericRelation), the concrete models of the dependency graph, the auto-created models that get no signals"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.base.ModelBase"
+names = ["_base_manager"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.backends.base.features.BaseDatabaseFeatures"
+names = ["can_defer_constraint_checks"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "CASCADE's nullable-FK `None` update on MySQL / MariaDB, read once from the compile-only wrapper by the deletion entry function (ADR-0013 Decision 4)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.manager.Manager"
+names = ["_queryset_class"]
+used_by = ["src/asyncopation/_django/managers.py"]
+reason = "The QuerySet class `BaseManager.from_queryset()` builds a manager class from: Django keeps its `queryset_only` methods off the manager (`is_queryset_only`, ADR-0013 Decision 1)"
+verified_against = "6.1.3"
+
 # Reused as is: the engine's SendSignal request awaits `Signal.asend` (ADR-0013 Decision 7). Its AST
 # and those of the private helpers it calls (`_run_parallel`, `_restore_context`, covered by this
 # entry) are pinned in tests/support/ported_drift.py `REUSED`.
 [[attribute]]
 owner = "django.dispatch.dispatcher.Signal"
-names = ["asend"]
-used_by = ["src/asyncopation/engine/runner.py"]
-reason = "SendSignal relies on `Signal.asend`'s behaviour (ADR-0013 Decisions 7 and 10): it returns `[]` before any thread hop when no receiver is connected; the sync receivers run as one group in a single `sync_to_async` call (the only thread hop) before the async ones; the async receivers run in `_run_parallel`, `TaskGroup` children that share ONE copy of the caller's Context, copied back into the caller's context afterwards by `_restore_context` (so a receiver's `async_atomic` pin is visible to its sibling receivers, and a closed pin must never be left in it)"
+names = ["asend", "has_listeners"]
+used_by = ["src/asyncopation/engine/runner.py", "src/asyncopation/deletion/delete.py", "src/asyncopation/_django/deletion.py"]
+reason = "`has_listeners(sender)` (pinned in `REUSED` too) is what the delete core checks per instance before it yields a SendSignal, and what the ported `can_fast_delete` reads; it is `asend`'s own no-live-receiver test (ADR-0013 Decision 5). SendSignal relies on `Signal.asend`'s behaviour (ADR-0013 Decisions 7 and 10): it returns `[]` before any thread hop when no receiver is connected; the sync receivers run as one group in a single `sync_to_async` call (the only thread hop) before the async ones; the async receivers run in `_run_parallel`, `TaskGroup` children that share ONE copy of the caller's Context, copied back into the caller's context afterwards by `_restore_context` (so a receiver's `async_atomic` pin is visible to its sibling receivers, and a closed pin must never be left in it)"
 verified_against = "6.1.3"

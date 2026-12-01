@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, `afetch()` loads forward foreign keys, one-to-ones and reverse one-to-ones of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests and `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, `afetch()` loads forward foreign keys, one-to-ones and reverse one-to-ones of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -228,6 +228,63 @@ AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
   `get_object`, `fetch_one`, `fetch_many` or `get_prefetch_querysets` (`NotImplementedError`). Any
   other subclass is dispatched like its base class; its own `__get__` is not called.
 
+## Deleting data
+
+`await aq(qs).adelete()` is `qs.delete()`: it returns `(total, {"app.Model": count, ...})`, follows
+every `on_delete` rule of the models it reaches and sends `pre_delete` / `post_delete`
+([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). As on a Django manager, the
+manager level has no `adelete()`, and neither has the wrapper of a manager (`aq(Book.objects)`):
+filter first, or call `.all()`. A QuerySet whose class overrides `delete()`, `adelete()` or
+`_raw_delete()` (a soft delete) is refused with `NotImplementedError` before anything runs, and so
+is a delete that reaches such a QuerySet of a related model as a fast delete: `adelete()` would
+bypass the override and delete the rows; call your own method instead.
+
+```python
+from asyncopation import aq
+
+deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
+await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
+```
+
+Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in a thread
+(`sync_to_async`); use `aq(...)`. How it works and where it differs from Django:
+
+- First the related rows are collected (reads only), then the deletion runs in one transaction
+  (`async_atomic(savepoint=False)`; inside your own `async_atomic` block it joins it). Anything
+  that refuses the deletion - `ProtectedError`, `RestrictedError` or an unsupported handler - is
+  raised before anything is written. A failure you catch inside your own block still leaves it
+  marked, so the block raises `TransactionManagementError` at its exit (ADR-0011).
+- Supported `on_delete`: `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`,
+  `DO_NOTHING` and Django 6.1's `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT` (left to the
+  database). `SET(callable)` - Django's `on_delete=SET(get_sentinel_user)` idiom - and custom
+  handlers raise `NotImplementedError` as soon as the deletion reaches that relation, even if no
+  row references the deleted objects. A `SET_DEFAULT` default that queries the database raises
+  `SynchronousOnlyOperation`.
+- Not yet (`NotImplementedError`, #22): deleting a multi-table inheritance child (its parent rows)
+  and models with a `GenericRelation`; the instance form `adelete(obj)` comes with them.
+- Receivers: sync receivers run in a thread on Django's own connection, outside the deletion's
+  transaction (their writes are not rolled back with it, Django's `transaction.on_commit` runs at
+  once there, and they can wait on row locks the deletion holds - set `lock_timeout` /
+  `innodb_lock_wait_timeout`). Async receivers run in Django's `TaskGroup`, so inside the
+  deletion's transaction they cannot query its database through asyncopation or call `on_commit`
+  (`ConcurrentQueryError`). All async receivers of one signal share one context: one receiver's
+  `async_atomic` block is visible to the others, which then get `ConcurrentQueryError` on that
+  database (a second block on it is refused too). A receiver keeps its own block when another
+  receiver awaits Django's native async methods (`acreate()`, `aget()`, ... run on
+  `sync_to_async`) or a nested signal, but a task it creates between such an await and its next
+  query does not inherit the block, and a block that ended may come back into the shared context
+  (another receiver's later query on that database raises `ConcurrentQueryError`). After the
+  deletion the caller's context is cleaned up; a `Signal.asend` you await yourself, or Django's own
+  (see Concurrency and transactions), is not. The
+  instances they get raise on lazy relation access: use `afetch()`. Signals are only
+  sent while a receiver is connected for the model; without receivers the deletion sends none.
+- `prefetch_related()` on the deleted QuerySet, and on the base managers of related models, is
+  ignored (Django runs the prefetch queries and discards them). The collected instances' pks are `None` afterwards, as in Django.
+- `.defer()` / `.only()` on the deleted QuerySet are ignored, and a related model whose instances
+  may read a field while they are built (a `post_init` receiver, an `__init__` or `from_db`
+  override) is loaded whole: Django would load such fields with one query per instance. So are the
+  objects of a `ProtectedError` / `RestrictedError`, so reading them after the error runs no query.
+
 ## MySQL / MariaDB
 
 `django.db.backends.mysql` covers both servers; the driver is asyncmy (`pip install
@@ -300,7 +357,7 @@ async def create_order(payload): ...
 ```
 
 The async write API (`acreate()`, `asave()`, ...) arrives with #20; until then a block groups the
-reads of `aq()` / `aobjects` and the commit hooks.
+reads of `aq()` / `aobjects`, the deletes of `aq(qs).adelete()` and the commit hooks.
 
 - One connection is pinned to the task that opened the block. Using it from another task (a
   `gather` or `TaskGroup` child, a task created inside the block), re-entrantly while a statement
@@ -340,6 +397,19 @@ reads of `aq()` / `aobjects` and the commit hooks.
   another task at all: its connection is returned only once the task that opened the block has
   ended. Closing another task's generator that holds the same shared instance, even from inside your
   own block on it, raises that `RuntimeError` too; your block stays open.
+- Coroutines that share one context - the async receivers of one `Signal.asend`, or tasks you
+  create with `context=` - each keep their own block even when one of them awaits code that copies
+  the context and writes it back (a nested signal, `sync_to_async`, Django's native `acreate()` /
+  `aget()` ...); a second block on the same database in that shared context raises
+  `ConcurrentQueryError`. A task one of them creates between such an await and its next query does
+  not inherit the block. Such a write-back can bring a block that already ended back into the
+  shared context: the next query on that database there then raises `ConcurrentQueryError` (it
+  never runs outside a transaction). `aq(qs).adelete()` cleans its own signal sends up, but nothing
+  else does - a `Signal.asend` you await, or Django's own: the ASGI handler awaits
+  `request_started.asend` before it starts the request, so a block a `request_started` receiver
+  left behind that way makes that request's queries on that database raise until the request opens
+  a block there. Avoid `async_atomic` blocks in receivers of signals that asyncopation does not
+  send itself.
 
 ## Observing queries
 
@@ -435,7 +505,9 @@ Each entry is a frozen `CapturedQuery` (`sql`, `params`, `many`, `rowcount`, `er
 Differences from Django:
 
 - The scope is the task tree of the block, not a connection: queries of `gather` children are
-  captured, and a capture inside a child sees only that child.
+  captured, and a capture inside a child sees only that child. In a context that coroutines share
+  (the async receivers of one signal) another coroutine's nested signal or `sync_to_async` can drop
+  an `observe()` / `capture_queries()` registration (#97).
 - Only queries asyncopation runs are captured. The sync ORM and Django core async (`aget()` on a
   plain QuerySet runs the sync ORM in a thread) are not.
 - `sql` is the statement with its placeholders, and transaction control has a descriptive text

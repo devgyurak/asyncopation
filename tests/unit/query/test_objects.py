@@ -5,7 +5,7 @@ import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Manager
 
-from asyncopation import AsyncObjects, aq
+from asyncopation import AsyncObjects, SyncEvaluationError, aq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.query import AsyncQuerySet
 from asyncopation.query.objects import EVALUATORS
@@ -34,6 +34,9 @@ from tests.support.object_models import (
     detach_from_content_type,
     fetch_mode_of,
     manager_names,
+    reads_of_a_blocked_manager_property_through_aobjects,
+    reads_of_a_manager_property_through_aobjects,
+    reads_of_a_queryset_only_manager_property_through_aobjects,
     restore_marker,
     where_conditions,
 )
@@ -480,3 +483,33 @@ def test_aobjects_of_a_swapped_out_model_still_returns_a_bound_async_objects(swa
     assert isinstance(bound, AsyncObjects)
     assert not isinstance(bound, AsyncQuerySet)
     assert bound.model is swapped_model
+
+
+def test_a_manager_property_is_read_once_through_aobjects():
+    # when
+    value, reads = reads_of_a_manager_property_through_aobjects()
+    # then: the queryset-only test does not read the manager's attribute a second time
+    assert (value, reads) == ("snapshot", 1)
+
+
+@pytest.mark.parametrize(
+    ("name", "error_type"),
+    [
+        pytest.param("count", SyncEvaluationError, id="count"),
+        # only the manager's class is looked at (ADR-0013 Decision 1, re-review r11)
+        pytest.param("delete", SyncEvaluationError, id="delete"),
+        pytest.param("adelete", NotImplementedError, id="adelete"),
+    ],
+)
+def test_a_blocked_name_is_refused_before_a_manager_property_of_that_name_is_read(name, error_type):
+    # when
+    error, reads = reads_of_a_blocked_manager_property_through_aobjects(name)
+    # then: the blocking table answers; the manager's property never ran
+    assert (type(error), reads) == (error_type, 0)
+
+
+def test_a_queryset_only_name_a_manager_property_provides_is_read_once():
+    # when: the name is queryset-only on the QuerySet but the manager defines it (review q7)
+    value, reads = reads_of_a_queryset_only_manager_property_through_aobjects()
+    # then: the single read serves both the queryset-only test and the value
+    assert (value, reads) == ("resolved", 1)

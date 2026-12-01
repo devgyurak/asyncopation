@@ -6,11 +6,12 @@ the recording driver, and so are the executors (borrowed/pinned connection owner
 read path (`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the
 manager-level `aobjects`: the same evaluators except `async for`, #72) and the query observers and
 interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), the async query capture built
-on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005 Decision 7) and
-transactions (`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/MariaDB (asyncmy) driver and
-its server-info probe (#7a) are implemented as well, and the read path, the manager-level `aobjects`,
-the transactions, the executors, the observers and interceptors and the ASGI lifespan run on MySQL
-and MariaDB like on PostgreSQL (the same differential, integration and e2e suites; #7b).
+on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005 Decision 7),
+transactions (`async_atomic`, `on_commit`; #19, ADR-0011) and deletes (`aq(qs).adelete()`; #22,
+ADR-0013); the MySQL/MariaDB (asyncmy) driver and its server-info probe (#7a) are
+implemented as well, and the read path, the manager-level `aobjects`, the transactions, the deletes,
+the executors, the observers and interceptors and the ASGI lifespan run on MySQL and MariaDB like
+on PostgreSQL (the same differential, integration and e2e suites; #7b).
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
 `aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.
@@ -158,6 +159,31 @@ MySQL - and the UPDATE is then compiled from a copy on which Django's `pre_sql_s
 early; the ancestor UPDATEs follow), `update_batch_core` and `update_queryset_core` (the execution
 part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves are in
 `_django.update` and `_django.deletion`.
+
+Deletion (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md)):
+`AsyncQuerySet.adelete()` first refuses, when called, a QuerySet class that overrides `delete`,
+`adelete` or `_raw_delete` (a soft delete the port would bypass: `NotImplementedError`), then calls
+`deletion.api.delete_queryset`, Django's `QuerySet.delete`: the preamble
+(`_django.deletion.delete_query_of`: Django's checks, the write alias, no ordering, no
+`prefetch_related` lookups), then two cores around an immutable `deletion.plan.DeletionPlan`.
+`deletion.collect.collect_core` (driven by `run_scopeless_core`, because it builds QuerySets
+through `_base_manager` and runs routers and model code) is `Collector.collect`: every QuerySet
+truthiness is an `Evaluate`, `get_del_batches` a `BatchSize`, the RESTRICT check an `Evaluate`,
+CASCADE a `yield from`; the related QuerySets drop the base manager's `prefetch_related` lookups,
+the rows of a PROTECT / RESTRICT relation are loaded whole (not `.only()`: they end up in the
+error), a fast-delete QuerySet whose class overrides `_raw_delete` is refused; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
+(identity, `SKIP_COLLECTION`, the `SET(...)` closure's shape) and run inline; `SET(callable)`,
+custom handlers and - until #22's last PR - multi-table parents and `GenericRelation` raise
+`NotImplementedError`, all before any write. `CollectorState` in `_django.deletion` is the
+Collector without I/O. `deletion.delete.delete_core` (driven by `run_core` on the plan's alias) is
+`Collector.delete`: the single-object fast path in `MarkForRollbackOnError`, otherwise one
+`Atomic(savepoint=False)` with `SendSignal` (`pre_delete` / `post_delete`, yielded only while the
+signal has live receivers for the model, checked per instance: ADR-0013 Decision 5) and the write cores of
+`engine.write`. The entry function resets the pks after the run returned. `Model.aobjects` has no
+`delete` / `adelete` (queryset-only, as on Django's managers; `_django.managers.is_queryset_only`,
+checked on the manager's class before the blocking tables, so a manager property of a blocked name
+never runs; partially superseding ADR-0009 Decision 3 step 4), and
+`adelete()` on the wrapper of a manager itself (`aq(Model.objects)`) raises `AttributeError`.
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
 ADR-0007 Decision 5), and `get_core`, `QuerySet.get` as a scopeless core (one `Evaluate`; with a
@@ -484,8 +510,8 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 | Path | Purpose |
 |---|---|
 | `harness/settings.py` | Django settings for tests, e2e and benchmarks (`ASYNCOPATION_DB`) |
-| `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, and a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion |
-| `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
+| `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, and a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion; the on_delete coverage models of migration `0005_ondelete_coverage` (#22: `Hub` / `Spoke` / `Rim`, `Guard` PROTECT, `Fallback` SET_NULL / SET_DEFAULT / `SET(value)`, `Loose` DO_NOTHING, the `Artist` / `Album` / `Song` RESTRICT diamond, `GuardNote` / `SongNote` (CASCADE notes on a guard and a song, so Django defers the objects of a `ProtectedError` / `RestrictedError`), `Venue` / `Market` / `Kiosk` (an MTI child reached by CASCADE), `DbHub` / `DbChild` / `DbGrandchild` / `DbNullable` for DB_CASCADE / DB_SET_NULL) |
+| `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`; `DbDefaultChild`, DB_SET_DEFAULT, migration `0002`, #22), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
 | `harness/seed.py` | deterministic dataset |
 | `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; the ASGI app is wrapped in `LifespanApp` on every backend, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them: an `application_name` in `pg_stat_activity` on PostgreSQL, the processlist sessions of a per-server user, `ASYNCOPATION_DB_USER`, on MySQL/MariaDB) |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |

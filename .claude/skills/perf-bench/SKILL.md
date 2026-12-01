@@ -17,6 +17,14 @@ synchronous `compile_scope` swap and need no database round trip. `transaction.*
 (`empty_block`, `nested_savepoint`, `on_commit_x10`, `list20_in_block`) time `async_atomic`
 (ADR-0011) on the live database; `list20_in_block` against `asyncopation.list20` shows the pinned
 executor and its rollback gate (expected within noise of `develop`).
+`deletion.cascade_120.core` / `deletion.cascade_120.asyncopation` (ADR-0013, `bench/deletion_micro.py`)
+delete the seeded hub with 120 spokes and 3 rims through Django's `delete()` in a thread /
+`aq(qs).adelete()`, each in a block that is rolled back (the write-path baseline: collect, BEGIN,
+the DELETEs, ROLLBACK). The two run in paired, interleaved rounds (`--deletion-calls`,
+`--deletion-rounds`); the `asyncopation` row carries the paired ratio to `core` for wall and CPU
+time (`ratio_core`, `ratio_cpu`: median and IQR of the per-round ratios) and both rows the statement
+count of one call without the block's BEGIN / ROLLBACK (10). Compare the ratios, not the p50s, when
+the machine is loaded.
 
 ### Driver cases
 `bench/micro.py` also runs PostgreSQL driver cases (implementation in `bench/driver_micro.py`; the MySQL/MariaDB set is described below)

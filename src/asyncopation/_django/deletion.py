@@ -1,24 +1,75 @@
-"""The pure halves of Django's DELETE statements (ADR-0013 Decisions 3 and 8).
+"""The pure halves of Django's deletion (ADR-0013 Decisions 3, 6 and 8).
 
 ``QuerySet._raw_delete`` and ``DeleteQuery.delete_batch`` / ``do_query`` build ``DeleteQuery``
 objects and run ``execute_sql(ROW_COUNT)``; the generators in ``engine/write.py`` yield those
-statements as requests, and this module builds the queries. No request, no ``await``. The
-``Collector``'s pure half joins it with #22's collect and delete cores.
+statements as requests, and this module builds the queries. ``CollectorState`` is Django's
+``Collector`` without its I/O (``collect`` and ``delete`` are the cores of
+``asyncopation.deletion``), ``classify_on_delete`` recognises the built-in ``on_delete`` handlers
+and ``delete_query_of`` is the preamble of ``QuerySet.delete``. No request, no ``await``.
 """
 
-# Ported from django/db/models/query.py::QuerySet._raw_delete @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet._raw_delete, QuerySet.delete @ 6.1.3
 # Ported from django/db/models/sql/subqueries.py::DeleteQuery.delete_batch, DeleteQuery.do_query @ 6.1.3
+# Ported from django/db/models/deletion.py::Collector, CASCADE, PROTECT, SET @ 6.1.3
 # Changes: `execute_sql(ROW_COUNT)` is the core's `Compile` + `Execute`; `delete_batch`'s chunk loop
-# and the sum of the row counts live in the core (`engine/write.py`).
+# and the sum of the row counts live in the core (`engine/write.py`). `QuerySet.delete` stops at
+# its `Collector` (`delete_query_of`; the delete query also drops its `prefetch_related` lookups,
+# ADR-0013 Decision 1). `CollectorState` keeps the Collector's state and its methods without I/O
+# (`add` takes evaluated objects; `get_del_batches` takes the batch size the core asked for;
+# `clear_restricted_objects_from_queryset` is split into the QuerySet to evaluate and the set
+# clearing; `force_collection` is not ported); the error messages of PROTECT and of `collect` are
+# built by `protect_error` / `protected_error` / `restricted_error` (f-strings, same text); `SET(...)` is recognised by its
+# closure's shape instead of being called (`classify_on_delete`); `related_objects` gives its
+# QuerySet `FETCH_RAISE_PEERS` and drops the base manager's `prefetch_related` lookups, and so does
+# `delete_query_of` to the delete query (ADR-0013
+# Decision 10: the collected instances never lazy-load); `delete_query_of` also clears the delete
+# query's deferred loading, and `collect` keeps every field of a model whose instances may read one
+# while they are built (`can_defer`): Django would load such a field with one query per instance.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from enum import Enum
+from functools import partial, reduce
+from itertools import chain
+from operator import attrgetter, or_
 from typing import Any
 
+from django.db.models import (
+    CASCADE,
+    PROTECT,
+    RESTRICT,
+    SET_DEFAULT,
+    SET_NULL,
+    Model,
+    ProtectedError,
+    Q,
+    QuerySet,
+    RestrictedError,
+    signals,
+)
+from django.db.models.deletion import SKIP_COLLECTION  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.deletion import get_candidate_relations_to_delete as _candidates
 from django.db.models.sql.subqueries import DeleteQuery
 
-__all__ = ["delete_query", "filter_delete_chunk", "raw_delete_query"]
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.query import set_fetch_mode
+
+__all__ = [
+    "CollectorState",
+    "OnDelete",
+    "can_defer_constraint_checks",
+    "candidate_relations",
+    "classify_on_delete",
+    "delete_query",
+    "delete_query_of",
+    "filter_delete_chunk",
+    "is_unevaluated",
+    "protect_error",
+    "raw_delete_query",
+    "reset_pks",
+]
 
 
 def raw_delete_query(queryset: Any) -> Any:
@@ -45,3 +96,382 @@ def filter_delete_chunk(query: Any, chunk: Sequence[Any]) -> None:
     where = self.where
     self.alias_map = {table: self.alias_map[table]}
     self.where = where
+
+
+# -- QuerySet.delete -----------------------------------------------------------------------------
+def delete_query_of(queryset: Any) -> Any:
+    """The QuerySet ``queryset.delete()`` collects: Django's checks (``NotSupportedError`` for a
+    combined query, ``TypeError`` for a slice, ``distinct(*fields)`` and ``values()``), then the
+    chained query with ``_for_write``, no ``select_for_update`` / ``select_related`` / ordering, and
+    (ADR-0013 Decision 1) no ``prefetch_related`` lookups."""
+    self = queryset
+    self._not_support_combined_queries("delete")
+    if self.query.is_sliced:
+        raise TypeError("Cannot use 'limit' or 'offset' with delete().")
+    if self.query.distinct_fields:
+        raise TypeError("Cannot call delete() after .distinct(*fields).")
+    if self._fields is not None:
+        raise TypeError("Cannot call delete() after .values() or .values_list()")
+
+    del_query = self._chain()
+
+    # The delete is actually 2 queries - one to find related objects,
+    # and one to delete. Make sure that the discovery of related
+    # objects is performed on the same database as the deletion.
+    del_query._for_write = True
+
+    # Disable non-supported fields.
+    del_query.query.select_for_update = False
+    del_query.query.select_related = False
+    del_query.query.clear_ordering(force=True)
+    # The collected instances do not need prefetched relations (ADR-0013 Decision 1), never
+    # lazy-load (Decision 10) and so load every field: Django loads a deferred field the collector
+    # reads (a `to_field` target) with one query per instance.
+    del_query.query.clear_deferred_loading()
+    # In place: `del_query` is our own clone (two chained clones fewer; review n2).
+    del_query._prefetch_related_lookups = ()
+    set_fetch_mode(del_query, FETCH_RAISE_PEERS)
+    return del_query
+
+
+def can_defer_constraint_checks(wrapper: Any) -> bool:
+    """``connections[using].features.can_defer_constraint_checks`` of the compile-only ``wrapper``
+    (a class attribute: True on PostgreSQL, False on MySQL / MariaDB)."""
+    return bool(wrapper.features.can_defer_constraint_checks)
+
+
+def reset_pks(data: Iterable[tuple[Any, Iterable[Any]]]) -> None:
+    """``setattr(instance, model._meta.pk.attname, None)`` for every deleted instance, as
+    ``Collector.delete`` ends."""
+    for model, instances in data:
+        for instance in instances:
+            setattr(instance, model._meta.pk.attname, None)
+
+
+def is_unevaluated(objs: Any) -> bool:
+    """Whether ``objs`` is a QuerySet whose truthiness or iteration would query (Django's hidden
+    I/O in ``Collector.add`` and the handlers): the core evaluates it with ``Evaluate`` first."""
+    return isinstance(objs, QuerySet) and objs._result_cache is None
+
+
+def candidate_relations(opts: Any) -> Iterator[Any]:
+    """Django's ``get_candidate_relations_to_delete(opts)`` (reused as it is: it reads ``_meta``)."""
+    return iter(_candidates(opts))
+
+
+# -- on_delete recognition (ADR-0013 Decision 6) ---------------------------------------------------
+class OnDelete(Enum):
+    CASCADE = "cascade"
+    PROTECT = "protect"
+    RESTRICT = "restrict"
+    SET_NULL = "set_null"
+    SET_DEFAULT = "set_default"
+    SET_VALUE = "set_value"
+    SKIP = "skip"
+    """DO_NOTHING and the database-level DB_CASCADE / DB_SET_NULL / DB_SET_DEFAULT."""
+    SET_CALLABLE = "set_callable"
+    UNKNOWN = "unknown"
+
+
+_BY_IDENTITY = (
+    (CASCADE, OnDelete.CASCADE),
+    (PROTECT, OnDelete.PROTECT),
+    (RESTRICT, OnDelete.RESTRICT),
+    (SET_NULL, OnDelete.SET_NULL),
+    (SET_DEFAULT, OnDelete.SET_DEFAULT),
+)
+
+
+def classify_on_delete(handler: Any) -> tuple[OnDelete, Any]:
+    """The built-in handler ``handler`` is, and the value of a ``SET(value)``.
+
+    By identity with Django's handlers (``SKIP_COLLECTION`` for DO_NOTHING and the DB_* ones);
+    ``SET(...)`` returns a new closure per call, so it is recognised by its module, qualified name
+    and ``deconstruct()``, which gives the value without calling the handler. A callable value is
+    ``SET_CALLABLE``; anything else is ``UNKNOWN``.
+    """
+    if any(handler is skipped for skipped in SKIP_COLLECTION):
+        return OnDelete.SKIP, None
+    for builtin, kind in _BY_IDENTITY:
+        if handler is builtin:
+            return kind, None
+    if (
+        getattr(handler, "__module__", None) == "django.db.models.deletion"
+        and getattr(handler, "__qualname__", None) == "SET.<locals>.set_on_delete"
+        and callable(deconstruct := getattr(handler, "deconstruct", None))
+    ):
+        path, args, kwargs = deconstruct()
+        if path == "django.db.models.SET" and len(args) == 1 and not kwargs:
+            value = args[0]
+            if callable(value):
+                return OnDelete.SET_CALLABLE, value
+            return OnDelete.SET_VALUE, value
+    return OnDelete.UNKNOWN, None
+
+
+def protect_error(field: Any, sub_objs: Any) -> ProtectedError:
+    """The ``ProtectedError`` the ``PROTECT`` handler raises (``sub_objs`` is evaluated)."""
+    return ProtectedError(
+        f"Cannot delete some instances of model '{field.remote_field.model.__name__}' because "
+        "they are referenced through a protected foreign key: "
+        f"'{sub_objs[0].__class__.__name__}.{field.name}'",
+        sub_objs,
+    )
+
+
+# -- Collector without I/O -------------------------------------------------------------------------
+class CollectorState:
+    """Django's ``Collector`` state and its methods that do no I/O (``force_collection`` dropped)."""
+
+    def __init__(self, using: str, origin: Any = None) -> None:
+        self.using = using
+        # A Model or QuerySet object.
+        self.origin = origin
+        # Initially, {model: {instances}}, later values become lists.
+        self.data: defaultdict[Any, Any] = defaultdict(set)
+        # {(field, value): [instances, …]}
+        self.field_updates: defaultdict[tuple[Any, Any], list[Any]] = defaultdict(list)
+        # {model: {field: {instances}}}
+        self.restricted_objects: defaultdict[Any, Any] = defaultdict(partial(defaultdict, set))
+        # fast_deletes is a list of queryset-likes that can be deleted without
+        # fetching the objects into memory.
+        self.fast_deletes: list[Any] = []
+
+        # Tracks deletion-order dependency for databases without transactions
+        # or ability to defer constraint checks. Only concrete model classes
+        # should be included, as the dependencies exist only between actual
+        # database tables; proxy models are represented here by their concrete
+        # parent.
+        self.dependencies: defaultdict[Any, set[Any]] = defaultdict(set)  # {model: {models}}
+
+    def add(
+        self,
+        objs: Any,
+        source: Any = None,
+        nullable: bool = False,
+        reverse_dependency: bool = False,
+    ) -> list[Any]:
+        """``Collector.add``; ``objs`` is evaluated (a list, or a QuerySet whose result cache the
+        core filled with ``Evaluate``), so its truthiness does no I/O."""
+        if not objs:
+            return []
+        new_objs = []
+        model = objs[0].__class__
+        instances = self.data[model]
+        for obj in objs:
+            if obj not in instances:
+                new_objs.append(obj)
+        instances.update(new_objs)
+        # Nullable relationships can be ignored -- they are nulled out before
+        # deleting, and therefore do not affect the order in which objects have
+        # to be deleted.
+        if source is not None and not nullable:
+            self.add_dependency(source, model, reverse_dependency=reverse_dependency)
+        return new_objs
+
+    def add_dependency(self, model: Any, dependency: Any, reverse_dependency: bool = False) -> None:
+        if reverse_dependency:
+            model, dependency = dependency, model
+        self.dependencies[model._meta.concrete_model].add(dependency._meta.concrete_model)
+        self.data.setdefault(dependency, self.data.default_factory())  # ty: ignore[not-callable]
+
+    def add_field_update(self, field: Any, value: Any, objs: Any) -> None:
+        """
+        Schedule a field update. 'objs' must be a homogeneous iterable
+        collection of model instances (e.g. a QuerySet).
+        """
+        self.field_updates[field, value].append(objs)
+
+    def add_restricted_objects(self, field: Any, objs: Any) -> None:
+        if objs:
+            model = objs[0].__class__
+            self.restricted_objects[model][field].update(objs)
+
+    def clear_restricted_objects_from_set(self, model: Any, objs: Any) -> None:
+        if model in self.restricted_objects:
+            self.restricted_objects[model] = {
+                field: items - objs for field, items in self.restricted_objects[model].items()
+            }
+
+    def restricted_queryset(self, model: Any, qs: Any) -> Any:
+        """The QuerySet ``clear_restricted_objects_from_queryset`` evaluates (``None`` when
+        ``model`` holds no restricted objects); the core evaluates it and clears the set."""
+        if model in self.restricted_objects:
+            return qs.filter(
+                pk__in=[obj.pk for objs in self.restricted_objects[model].values() for obj in objs]
+            )
+        return None
+
+    def _has_signal_listeners(self, model: Any) -> bool:
+        return signals.pre_delete.has_listeners(model) or signals.post_delete.has_listeners(model)
+
+    def can_fast_delete(self, objs: Any, from_field: Any = None) -> bool:
+        """
+        Determine if the objects in the given queryset-like or single object
+        can be fast-deleted. This can be done if there are no cascades, no
+        parents and no signal listeners for the object class.
+
+        The 'from_field' tells where we are coming from - we need this to
+        determine if the objects are in fact to be deleted. Allow also
+        skipping parent -> child -> parent chain preventing fast delete of
+        the child.
+        """
+        if from_field and from_field.remote_field.on_delete is not CASCADE:
+            return False
+        if hasattr(objs, "_meta"):
+            model = objs._meta.model
+        elif hasattr(objs, "model") and hasattr(objs, "_raw_delete"):
+            model = objs.model
+        else:
+            return False
+        if self._has_signal_listeners(model):
+            return False
+        # The use of from_field comes from the need to avoid cascade back to
+        # parent when parent delete is cascading to child.
+        opts = model._meta
+        return (
+            all(link == from_field for link in opts.concrete_model._meta.parents.values())
+            and
+            # Foreign keys pointing to this model.
+            all(
+                related.field.remote_field.on_delete in SKIP_COLLECTION
+                for related in candidate_relations(opts)
+            )
+            and (
+                # Something like generic foreign key.
+                not any(hasattr(field, "bulk_related_objects") for field in opts.private_fields)
+            )
+        )
+
+    def get_del_batches(self, objs: Sequence[Any], batch_size: int) -> list[Sequence[Any]]:
+        """
+        Return the objs in suitably sized batches for the used connection
+        (``batch_size`` is ``ops.bulk_batch_size``, asked with ``BatchSize``).
+        """
+        conn_batch_size = max(batch_size, 1)
+        if len(objs) > conn_batch_size:
+            return [objs[i : i + conn_batch_size] for i in range(0, len(objs), conn_batch_size)]
+        else:
+            return [objs]
+
+    def related_objects(self, related_model: Any, related_fields: Any, objs: Any) -> Any:
+        """
+        Get a QuerySet of the related model to objs via related fields (with
+        ``FETCH_RAISE_PEERS``, as every QuerySet asyncopation evaluates for the caller: ADR-0013
+        Decision 10; without the base manager's ``prefetch_related`` lookups: Decision 1).
+        """
+        predicate = Q.create(  # ty: ignore[missing-attribute] - missing from django-types
+            [(f"{related_field.name}__in", objs) for related_field in related_fields],
+            connector=Q.OR,
+        )
+        queryset = related_model._base_manager.using(self.using).filter(predicate)
+        # In place: `filter()` returned our own clone (two chained clones fewer; review n2).
+        queryset._prefetch_related_lookups = ()
+        set_fetch_mode(queryset, FETCH_RAISE_PEERS)
+        return queryset
+
+    def can_defer(self, related_model: Any) -> bool:
+        """Whether ``collect`` may defer the non-referenced fields of ``related_model``: not when
+        building an instance may read one (a ``post_init`` receiver, an ``__init__`` or
+        ``from_db`` override), because the read would load it synchronously, where Django runs one
+        query per instance (ADR-0013 Decision 4: then every field is loaded)."""
+        return not (
+            signals.post_init.has_listeners(related_model)
+            or related_model.__init__ is not Model.__init__
+            or related_model.from_db.__func__ is not Model.from_db.__func__
+        )
+
+    def referenced_fields(self, related_model: Any) -> tuple[str, ...]:
+        """The attnames ``collect`` keeps when it defers the other fields of ``related_model``."""
+        return tuple(
+            set(
+                chain.from_iterable(
+                    (rf.attname for rf in rel.field.foreign_related_fields)
+                    for rel in candidate_relations(related_model._meta)
+                )
+            )
+        )
+
+    def protected_error(self, model: Any, protected_objects: Mapping[str, list[Any]]) -> Any:
+        return ProtectedError(
+            f"Cannot delete some instances of model {model.__name__!r} because they are "
+            f"referenced through protected foreign keys: {', '.join(protected_objects)}.",
+            set(chain.from_iterable(protected_objects.values())),
+        )
+
+    def restricted_error(self, model: Any) -> Any:
+        """The ``RestrictedError`` of ``collect``'s final check, or ``None``."""
+        if self.restricted_objects.values():
+            restricted_objects = defaultdict(list)
+            for related_model, fields in self.restricted_objects.items():
+                for field, objs in fields.items():
+                    if objs:
+                        key = f"'{related_model.__name__}.{field.name}'"
+                        restricted_objects[key] += objs
+            if restricted_objects:
+                return RestrictedError(
+                    f"Cannot delete some instances of model {model.__name__!r} because "
+                    "they are referenced through restricted foreign keys: "
+                    f"{', '.join(restricted_objects)}.",
+                    set(chain.from_iterable(restricted_objects.values())),
+                )
+        return None
+
+    def sort(self) -> None:
+        sorted_models: list[Any] = []
+        concrete_models = set()
+        models = list(self.data)
+        while len(sorted_models) < len(models):
+            found = False
+            for model in models:
+                if model in sorted_models:
+                    continue
+                dependencies = self.dependencies.get(model._meta.concrete_model)
+                if not (dependencies and dependencies.difference(concrete_models)):
+                    sorted_models.append(model)
+                    concrete_models.add(model._meta.concrete_model)
+                    found = True
+            if not found:
+                return
+        self.data = {model: self.data[model] for model in sorted_models}  # ty: ignore[invalid-assignment]
+
+    def sorted_data(self) -> list[tuple[Any, list[Any]]]:
+        """The first lines of ``Collector.delete``: every model's instances sorted by pk, then the
+        models in ``sort()`` order."""
+        # sort instance collections
+        for model, instances in self.data.items():
+            self.data[model] = sorted(instances, key=attrgetter("pk"))
+
+        # if possible, bring the models in an order suitable for databases that
+        # don't support transactions or cannot defer constraint checks until
+        # the end of a transaction.
+        self.sort()
+        return list(self.data.items())
+
+    def split_field_updates(self) -> list[tuple[Any, Any, Any, Any, tuple[Any, ...]]]:
+        """``Collector.delete``'s field-update loop up to its I/O: per ``(field, value)``, the lazy
+        QuerySets combined with ``reduce(or_)`` (``None`` without any) and the model and pks of the
+        evaluated objects (``None`` and ``()`` without any)."""
+        result = []
+        for (field, value), instances_list in self.field_updates.items():
+            updates = []
+            objs = []
+            for instances in instances_list:
+                if isinstance(instances, QuerySet) and instances._result_cache is None:
+                    updates.append(instances)
+                else:
+                    objs.extend(instances)
+            combined_updates = reduce(or_, updates) if updates else None
+            model = objs[0].__class__ if objs else None
+            pks = tuple({obj.pk for obj in objs})
+            result.append((field, value, combined_updates, model, pks))
+        return result
+
+
+_DJANGO_RAW_DELETE = vars(QuerySet)["_raw_delete"]
+
+
+def overrides_raw_delete(queryset: Any) -> bool:
+    """Whether the class of a fast-delete QuerySet overrides ``_raw_delete``, which Django's
+    ``Collector.delete`` calls for it and ``raw_delete_core`` would bypass (ADR-0013 Decision 1)."""
+    return getattr(type(queryset), "_raw_delete", _DJANGO_RAW_DELETE) is not _DJANGO_RAW_DELETE

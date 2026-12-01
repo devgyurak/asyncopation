@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=42df53108217 -->
+<!-- i18n: source=README.md source-sha256=0688c4c5ade9 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -208,6 +208,62 @@ AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(
   `get_prefetch_querysets`를 재정의한 Django 관계 디스크립터의 서브클래스(`NotImplementedError`).
   그 밖의 서브클래스는 기반 클래스처럼 처리되며, 그 서브클래스의 `__get__`은 호출되지 않는다.
 
+## 데이터 삭제하기
+
+`await aq(qs).adelete()`는 `qs.delete()`와 같다. `(total, {"app.Model": count, ...})`를 돌려주고,
+삭제가 닿는 모델의 `on_delete` 규칙을 모두 따르며 `pre_delete` / `post_delete`를 보낸다
+([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). Django 매니저와 마찬가지로 매니저
+수준에는 `adelete()`가 없고, 매니저를 감싼 래퍼(`aq(Book.objects)`)에도 없으므로 먼저 필터링하거나
+`.all()`을 호출한다. 클래스가 `delete()`, `adelete()`, `_raw_delete()` 중 하나를 오버라이드한
+QuerySet(소프트 삭제)은 아무것도 실행하기 전에 `NotImplementedError`로 거부되며, 관련 모델의 그런
+QuerySet에 빠른 삭제(fast delete)로 닿는 삭제도 마찬가지다. `adelete()`는 오버라이드를 건너뛰고 행을
+삭제해 버리기 때문이다. 대신 직접 정의한 메서드를 호출하라.
+
+```python
+from asyncopation import aq
+
+deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
+await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
+```
+
+Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 ORM을 스레드에서
+실행한다(`sync_to_async`). `aq(...)`를 쓰라. 동작 방식과 Django와 다른 점:
+
+- 먼저 관련 행을 수집하고(읽기만 한다), 그다음 삭제를 트랜잭션 하나에서 실행한다
+  (`async_atomic(savepoint=False)`. 사용자의 `async_atomic` 블록 안이면 그 블록에 합류한다). 삭제를
+  거부하는 것 - `ProtectedError`, `RestrictedError`, 지원하지 않는 핸들러 - 은 아무것도 쓰기 전에
+  발생한다. 사용자 블록 안에서 실패를 잡더라도 블록은 표시된 채로 남으므로, 블록이 끝날 때
+  `TransactionManagementError`가 발생한다(ADR-0011).
+- 지원하는 `on_delete`: `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`,
+  `DO_NOTHING`, 그리고 Django 6.1의 `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT`(데이터베이스에
+  맡긴다). `SET(callable)` - Django의 `on_delete=SET(get_sentinel_user)` 관용구 - 과 사용자 정의
+  핸들러는 삭제가 그 관계에 닿는 즉시 `NotImplementedError`를 낸다. 삭제되는 객체를 참조하는 행이
+  없어도 마찬가지다. 데이터베이스를 조회하는 `SET_DEFAULT` 기본값은 `SynchronousOnlyOperation`을
+  낸다.
+- 아직 지원하지 않는 것(`NotImplementedError`, #22): 다중 테이블 상속 자식(그 부모 행) 삭제와
+  `GenericRelation`이 있는 모델. 인스턴스 형태 `adelete(obj)`는 이들과 함께 추가된다.
+- 리시버: 동기 리시버는 Django 자체 연결로 스레드에서 실행되며, 삭제 트랜잭션 밖에 있다(그 쓰기는
+  삭제와 함께 롤백되지 않고, 그곳에서 Django의 `transaction.on_commit`은 즉시 실행되며, 삭제가 쥔 행
+  잠금을 기다릴 수 있다 - `lock_timeout` / `innodb_lock_wait_timeout`을 설정하라). async 리시버는
+  Django의 `TaskGroup`에서 실행되므로, 삭제 트랜잭션 안에서는 asyncopation으로 그 데이터베이스를
+  조회하거나 `on_commit`을 호출할 수 없다(`ConcurrentQueryError`). 한 시그널의 async 리시버는 모두
+  컨텍스트 하나를 공유한다. 한 리시버의 `async_atomic` 블록은 다른 리시버에게도 보이며, 그러면 다른
+  리시버는 그 데이터베이스에서 `ConcurrentQueryError`를 받는다(그 데이터베이스에 두 번째 블록을 여는
+  것도 거부된다). 다른 리시버가 Django의 네이티브 async 메서드(`acreate()`, `aget()`, ... 는
+  `sync_to_async`에서 실행된다)나 중첩 시그널을 await해도 리시버는 자기 블록을 유지한다. 하지만 그런
+  await와 다음 쿼리 사이에 리시버가 만든 태스크는 블록을 물려받지 않고, 끝난 블록이 공유 컨텍스트로
+  되돌아올 수 있다(그 데이터베이스에서 다른 리시버가 나중에 실행하는 쿼리는 `ConcurrentQueryError`를
+  낸다). 삭제가 끝나면 호출자의 컨텍스트는 정리되지만, 직접 await한 `Signal.asend`나 Django 자신이 보내는 시그널(동시성과 트랜잭션 참고)은 정리되지 않는다.
+  리시버가 받는 인스턴스는 지연 관계 접근 시 예외를 낸다. `afetch()`를 쓰라. 시그널은 그 모델에 리시버가 연결되어 있을 때만
+  보낸다. 리시버가 없으면 삭제는 시그널을 하나도 보내지 않는다.
+- 삭제되는 QuerySet의 `prefetch_related()`와 관련 모델 base 매니저의 `prefetch_related()`는
+  무시된다(Django는 prefetch 쿼리를 실행한 뒤 버린다).
+  수집된 인스턴스의 pk는 삭제 후 Django와 마찬가지로 `None`이 된다.
+- 삭제되는 QuerySet의 `.defer()` / `.only()`는 무시되며, 인스턴스가 만들어지는 동안 필드를 읽을 수
+  있는 관련 모델(`post_init` 리시버, `__init__` 또는 `from_db` 오버라이드)은 통째로 로드된다. Django라면
+  그런 필드를 인스턴스마다 쿼리 하나씩으로 로드할 것이다. `ProtectedError` / `RestrictedError`의
+  객체도 통째로 로드되므로, 오류 후에 그 객체를 읽어도 쿼리가 실행되지 않는다.
+
 ## MySQL / MariaDB
 
 `django.db.backends.mysql`은 두 서버를 모두 포함하며, 드라이버는 asyncmy다(`pip install
@@ -262,7 +318,7 @@ async def create_order(payload): ...
 ```
 
 async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때까지 블록은 `aq()` / `aobjects`의
-읽기와 커밋 훅을 묶는다.
+읽기, `aq(qs).adelete()`의 삭제와 커밋 훅을 묶는다.
 
 - 연결 하나가 블록을 연 태스크에 고정된다. 다른 태스크(`gather`나 `TaskGroup`의 자식, 블록 안에서
   만든 태스크)에서 쓰거나, 구문이나 스트림이 진행 중일 때 다시 쓰거나, 블록이 끝난 뒤에 쓰면
@@ -297,6 +353,17 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
   모듈 수준 `async_atomic()`)는 다른 태스크에서 아예 빠져나올 수 없다. 그 연결은 블록을 연 태스크가
   끝난 뒤에야 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 닫으면, 그 인스턴스로 연
   자기 블록 안에서라도 같은 `RuntimeError`가 난다. 자기 블록은 그대로 열려 있다.
+- 컨텍스트 하나를 공유하는 코루틴(한 `Signal.asend`의 async 리시버, 또는 `context=`로 만든 태스크)은
+  그중 하나가 컨텍스트를 복사했다가 다시 써 넣는 코드(중첩된 시그널, `sync_to_async`, Django의 네이티브
+  `acreate()` / `aget()` ...)를 await하더라도 각자 자기 블록을 유지한다. 그 공유 컨텍스트에서 같은
+  데이터베이스에 두 번째 블록을 열면 `ConcurrentQueryError`가 발생한다. 그중 하나가 그런 await와 다음
+  쿼리 사이에 만드는 태스크는 블록을 물려받지 않는다. 이런 써 넣기는 이미 끝난 블록을
+  공유 컨텍스트에 되살릴 수 있다. 그러면 그 컨텍스트에서 그 데이터베이스에 대한 다음 쿼리가
+  `ConcurrentQueryError`를 낸다(트랜잭션 밖에서 실행되는 일은 없다). `aq(qs).adelete()`는 자기가 보낸
+  시그널을 정리하지만, 그 밖에는 아무것도 정리하지 않는다. 직접 await하는 `Signal.asend`나 Django 자신이
+  보내는 시그널도 마찬가지다. ASGI 핸들러는 요청을 시작하기 전에 `request_started.asend`를 await하므로,
+  `request_started` 리시버가 그렇게 남긴 블록이 있으면 그 요청이 그 데이터베이스에 블록을 열 때까지
+  그 요청이 그 데이터베이스에 실행하는 쿼리가 예외를 낸다. asyncopation이 직접 보내지 않는 시그널의 리시버에서는 `async_atomic` 블록을 쓰지 마라.
 
 ## 쿼리 관찰하기
 
@@ -384,7 +451,8 @@ async def test_book_list_runs_one_query():
 Django와 다른 점:
 
 - 범위는 커넥션이 아니라 블록의 태스크 트리다. `gather` 자식의 쿼리도 캡처되며, 자식 안에서 연 캡처는
-  그 자식의 쿼리만 본다.
+  그 자식의 쿼리만 본다. 코루틴들이 공유하는 컨텍스트(한 시그널의 async 리시버)에서는 다른 코루틴의
+  중첩된 시그널이나 `sync_to_async`가 `observe()` / `capture_queries()` 등록을 떨어뜨릴 수 있다(#97).
 - asyncopation이 실행하는 쿼리만 캡처된다. 동기 ORM과 Django 코어 async(일반 QuerySet의 `aget()`은
   스레드에서 동기 ORM을 실행한다)는 캡처되지 않는다.
 - `sql`은 플레이스홀더가 남아 있는 구문이고, 트랜잭션 제어에는 설명용 텍스트(`SAVEPOINT s1`)가 들어간다.

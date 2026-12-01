@@ -155,6 +155,92 @@ class Occupied(Labelled):
         apps = registry
 
 
+class CountingManager(models.Manager):
+    """A manager property that counts its reads (a property may be expensive or have effects)."""
+
+    reads = 0
+
+    @property
+    def snapshot(self) -> str:
+        type(self).reads += 1
+        return "snapshot"
+
+    @property
+    def count(self) -> Any:
+        type(self).reads += 1
+        raise RuntimeError("the property ran")
+
+    @property
+    # Queryset-only on Django's QuerySet and not blocked; django-types declares it on Manager.
+    def resolve_expression(self) -> str:  # ty: ignore[incompatible-property-override]
+        type(self).reads += 1
+        return "resolved"
+
+    # Blocked names a manager may define (ADR-0013 Decision 1): never read by `aobjects`.
+    @property
+    def delete(self) -> str:  # ty: ignore[incompatible-property-override] - the name under test
+        type(self).reads += 1
+        return "delete"
+
+    @property
+    def adelete(self) -> str:  # ty: ignore[incompatible-property-override] - the name under test
+        type(self).reads += 1
+        return "adelete"
+
+
+class Counted(Labelled):
+    objects = CountingManager()
+    aobjects = AsyncObjects()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+def reads_of_a_manager_property_through_aobjects() -> tuple[str, int]:
+    """``Counted.aobjects.snapshot`` once: the value and how often the manager property was read."""
+    CountingManager.reads = 0
+    value = Counted.aobjects.snapshot
+    return value, CountingManager.reads
+
+
+def reads_of_a_queryset_only_manager_property_through_aobjects() -> tuple[str, int]:
+    """``Counted.aobjects.resolve_expression``: a name that is queryset-only on Django's QuerySet
+    and not blocked, provided by a manager property; the value and how often it was read."""
+    CountingManager.reads = 0
+    value = Counted.aobjects.resolve_expression
+    return value, CountingManager.reads
+
+
+def reads_of_a_blocked_manager_property_through_aobjects(
+    name: str = "count",
+) -> tuple[BaseException | None, int]:
+    """``Counted.aobjects.<name>`` (a property on the manager): what it raised and how often the
+    property was read."""
+    CountingManager.reads = 0
+    try:
+        getattr(Counted.aobjects, name)
+    except Exception as exc:
+        return exc, CountingManager.reads
+    return None, CountingManager.reads
+
+
+class OwnAdeleteManager(models.Manager):
+    """A manager whose class defines its own ``adelete`` coroutine method."""
+
+    async def adelete(self) -> Any:
+        return None
+
+
+class OwnAdeleted(Labelled):
+    objects = OwnAdeleteManager()
+    aobjects = AsyncObjects()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
 def manager_names(model: Any) -> list[str]:
     return [manager.name for manager in model._meta.managers]
 

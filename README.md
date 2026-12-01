@@ -407,8 +407,9 @@ reads of `aq()` / `aobjects`, the deletes of `aq(qs).adelete()` and the commit h
   never runs outside a transaction). `aq(qs).adelete()` cleans its own signal sends up, but nothing
   else does - a `Signal.asend` you await, or Django's own: the ASGI handler awaits
   `request_started.asend` before it starts the request, so a block a `request_started` receiver
-  left behind that way makes every query of that request on that database raise. Avoid
-  `async_atomic` blocks in receivers of signals that asyncopation does not send itself.
+  left behind that way makes that request's queries on that database raise until the request opens
+  a block there. Avoid `async_atomic` blocks in receivers of signals that asyncopation does not
+  send itself.
 
 ## Observing queries
 

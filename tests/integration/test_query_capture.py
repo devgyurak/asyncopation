@@ -8,6 +8,7 @@ from tests.support.capture.parity import (
     REFUSED_CALLS,
     SCRIPT_FORMS,
     asserted_with_django_count,
+    in_an_outer_transaction,
     parity,
     refused_in_a_marked_transaction,
     sync_orm_captured,
@@ -71,3 +72,15 @@ async def test_a_call_refused_in_a_marked_transaction_is_counted_by_django_only(
     # then: Django logs the refused call; async_atomic refuses it before any event (ADR-0011 D8)
     assert result.sync_count == 3
     assert result.async_shapes == ["BEGIN", "ROLLBACK"]
+
+
+@pytest.mark.parametrize(
+    ("rolled_back", "counts"), [(False, (3, 3)), (True, (4, 3))], ids=["commit", "rollback"]
+)
+async def test_a_sync_atomic_in_a_test_case_transaction_is_a_savepoint(
+    async_env, rolled_back, counts
+):
+    # when: Django's block runs inside an outer transaction, as in a `TestCase`
+    result = await in_an_outer_transaction(rolled_back=rolled_back)
+    # then: SAVEPOINT / ROLLBACK TO / RELEASE against BEGIN / ROLLBACK when the block rolls back
+    assert (result.sync_count, result.async_count) == counts

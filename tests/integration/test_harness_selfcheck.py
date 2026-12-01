@@ -14,8 +14,10 @@ from hypothesis import given
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
 from tests.support.capture.counts import (
+    FailedEntry,
     capture_after_a_later_one,
     capture_entered_twice,
+    capture_entered_while_connecting_fails,
     capture_kept_after_an_error,
     fill_worker_query_log,
     nested_fresh_capture,
@@ -556,7 +558,7 @@ async def test_a_sync_capture_entered_again_reports_its_second_block(readonly_db
     # when: one capture around `SELECT 1`, then entered again around two statements
     kept = await capture_entered_twice()
     # then: live inside the second block and frozen after it, never the first block's queries
-    assert len(kept.before) == 2
+    assert kept.before == ["SELECT 2", "SELECT 3"]
     assert kept.after == kept.before
 
 
@@ -565,3 +567,10 @@ async def test_a_fresh_capture_inside_another_capture_of_the_connection_raises(r
     error = await nested_fresh_capture()
     # then
     assert error == "another query capture of 'default' is still open in this thread"
+
+
+async def test_a_sync_capture_that_could_not_connect_leaves_the_debug_cursor_off(readonly_db):
+    # when: opening the connection fails inside the capture's entry
+    entry = await capture_entered_while_connecting_fails()
+    # then: no later capture of the connection is refused as nested
+    assert entry == FailedEntry("OperationalError", debug_cursor_left_on=False)

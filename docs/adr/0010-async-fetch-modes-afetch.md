@@ -36,8 +36,7 @@
   the pre-checks' relation cache), Decision 9 (a port adapted to hold on two patch releases of the
   pinned minor; the reverse-FK / M2M / `GenericRelation` dispatch pinned by subclass checks instead
   of imports) and new Validation items (the skipped instance, the stale-key `DoesNotExist`, the
-  gate, the dispatch pins, the refusals, the statement comparison until #79 (#79 added the count comparison: see the PR #79
-  Amended line), the `FETCH_ONE`
+  gate, the dispatch pins, the refusals, the statement comparison until #79, the `FETCH_ONE`
   comparison through a peers-tracking `FetchOne`) and the differential Validation item; approved by:
   maintainer (@devgyurak), 2026-12-01 in the PR #91 review; architect verdict: APPROVE WITH CHANGES
   (design check 2026-11-30, 10 required changes applied; amendment review 2026-12-01, 6 required
@@ -52,8 +51,10 @@
   `assert_num_queries` counts) against Django's `CaptureQueriesContext`), and the sync-runner
   differential Validation item (the three-way differentials of the fetch cores and the single-level
   prefetch core compare the same counts of each side, the async runner's counted by
-  `capture_queries`); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #79 review;
-  architect verdict: ARCHITECT-VERDICT-0010
+  `capture_queries`); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #79 review (the
+  `afetch()` differential and the fetch cores' three-way differential compare query counts), to be
+  confirmed in the PR #79 review (the same counts in the single-level prefetch core's and
+  `core_trio.py`'s three-way differentials); architect verdict: ARCHITECT-VERDICT-0010
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /

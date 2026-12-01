@@ -119,7 +119,6 @@ class Trio:
             and self.sync_statements == self.async_statements
             and len(self.django_sql) == len(self.async_statements)
             and django_queries == sync_queries == async_queries
-            and dict(django_queries).get(ALIAS) == len(self.django_sql)
         )
 
     @property

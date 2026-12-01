@@ -21,7 +21,7 @@ from asyncopation.testing import (
     assert_num_queries,
     capture_queries,
 )
-from tests.support.executors.fakes import ExecEnv
+from tests.support.executors.fakes import ExecEnv, LostConnection
 from tests.support.executors.ops import call, call_with, raised_by, yield_once
 from tests.support.executors.scenarios import ALIAS, executor_module
 from tests.support.hooks.events import Recorder
@@ -600,9 +600,53 @@ async def cancelled_in_atomic(env: ExecEnv) -> Run:
     return Run(capture, error)
 
 
+@dataclass(frozen=True)
+class LostRun:
+    """A capture around an `async_atomic()` block whose statement lost the connection, and the
+    error of a later call in the same block."""
+
+    run: Run
+    later_error: str | None
+
+
+async def lost_connection_in_atomic(env: ExecEnv) -> LostRun:
+    """Inside the capture, `async_atomic()` runs one `SELECT 1` that loses the connection (caught),
+    then a second `SELECT 1` in the same block."""
+    from django.db.transaction import TransactionManagementError
+
+    from asyncopation.transaction import async_atomic
+
+    env.default.disconnect_errors = (LostConnection,)
+    env.default.queue(LostConnection())
+    later: list[str] = []
+
+    async def body() -> None:
+        async with async_atomic():
+            executor = executor_module().current_executor(ALIAS)
+            with contextlib.suppress(LostConnection):
+                await executor.fetch_all(SELECT, None)
+            try:
+                await executor.fetch_all(SELECT, None)
+            except TransactionManagementError as exc:
+                later.append(type(exc).__name__)
+
+    run = await run_in(capture_queries(), "with", body)
+    return LostRun(run, later[0] if later else None)
+
+
 # -- settings ----------------------------------------------------------------------------------
 def unconfigured_settings(monkeypatch: Any) -> None:
-    """Make `django.conf.settings.configured` false for the rest of the test."""
-    from django.conf import LazySettings
+    """Make `django.conf.settings.configured` false for the rest of the test, and reading
+    `settings.DATABASES` an error (unconfigured settings would import the settings module)."""
+    from django.conf import LazySettings, settings
+
+    original = LazySettings.__getattr__
+
+    def guarded(self: Any, name: str) -> Any:
+        if name == "DATABASES":
+            raise AssertionError("settings.DATABASES read while settings are not configured")
+        return original(self, name)
 
     monkeypatch.setattr(LazySettings, "configured", property(lambda self: False))
+    monkeypatch.delitem(settings.__dict__, "DATABASES", raising=False)  # LazySettings' cache
+    monkeypatch.setattr(LazySettings, "__getattr__", guarded)

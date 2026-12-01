@@ -27,12 +27,14 @@ Differences from Django, by design:
 - A broken transaction (the connection was lost, or a statement was cancelled while it ran, inside
   ``async_atomic``): the driver closed the connection and the server rolls back by itself, so no
   ROLLBACK is sent or counted, and a later call in the block is refused before ``_run`` and not
-  counted either. Django, after a lost connection, tries the ROLLBACK (and the later calls) and
-  counts them; measured on PostgreSQL: 3 queries in Django, 2 here.
+  counted either. Django counts the COMMIT or ROLLBACK it still tries after a lost connection (and,
+  on MySQL / MariaDB, its reconnection's setup statement and the later calls); measured on
+  PostgreSQL for one statement: 3 queries in Django, 2 here.
 - Inside Django's ``TestCase`` the sync ``atomic()`` is a savepoint of the test's transaction,
-  while ``async_atomic`` runs its own transaction on its own connection: a block that rolls back
-  counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT, RELEASE SAVEPOINT) and 3
-  here (BEGIN, the query, ROLLBACK); a block that commits counts the same on both sides.
+  while ``async_atomic`` runs its own transaction on its own connection (outside the test's
+  transaction): a block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK
+  TO SAVEPOINT, RELEASE SAVEPOINT) and 3 here (BEGIN, the query, ROLLBACK); a block that commits
+  counts the same on both sides.
 
 A ``query_finished`` event is matched to its ``query_started`` by the identity of the ``sql``,
 ``params`` and ``queue_time`` objects it carries over (ADR-0005 Decision 7). Calls on pinned

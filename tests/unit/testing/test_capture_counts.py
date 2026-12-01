@@ -15,6 +15,7 @@ from tests.support.capture.scenarios import (
     cancelled_in_atomic,
     cancelled_statement,
     failing_call,
+    lost_connection_in_atomic,
     on_both_aliases,
     one_statement,
     stopped_by_an_observer,
@@ -204,3 +205,12 @@ async def test_a_statement_cancelled_in_async_atomic_is_captured_without_a_rollb
     assert isinstance(run.error, asyncio.CancelledError)
     assert run.sqls == ["BEGIN", SELECT]
     assert isinstance(run.capture[1].error, asyncio.CancelledError)
+
+
+async def test_a_call_after_a_lost_connection_in_async_atomic_is_refused_and_not_captured(execenv):
+    # when: a statement loses the connection; a later call in the same block is refused
+    lost = await lost_connection_in_atomic(execenv)
+    # then: the server rolls back by itself, so neither a ROLLBACK nor the refused call is captured
+    assert lost.later_error == "TransactionManagementError"
+    assert lost.run.sqls == ["BEGIN", SELECT]
+    assert type(lost.run.error).__name__ == "TransactionManagementError"

@@ -66,7 +66,14 @@ class _FrozenCapture(CaptureQueriesContext):
 
     def __enter__(self) -> _FrozenCapture:
         self._frozen = None
-        super().__enter__()
+        try:
+            super().__enter__()
+        except BaseException:
+            # Django's `__enter__` turns the debug cursor on before `ensure_connection()`; when
+            # connecting fails, no `__exit__` turns it off, and every later capture of this
+            # connection would count as nested (`fresh_capture` raises).
+            self.connection.force_debug_cursor = self.force_debug_cursor
+            raise
         return self
 
     def __exit__(
@@ -265,5 +272,37 @@ async def nested_fresh_capture() -> str:
             except RuntimeError as exc:
                 return str(exc)
         return ""
+
+    return await in_sync(run)
+
+
+@dataclass(frozen=True)
+class FailedEntry:
+    error: str
+    debug_cursor_left_on: bool
+
+
+async def capture_entered_while_connecting_fails() -> FailedEntry:
+    """A `fresh_capture` entered while opening the connection fails (``ensure_connection`` made to
+    raise once): the error and whether the debug cursor was left on."""
+    from django.db import OperationalError
+
+    def run() -> FailedEntry:
+        connection = connections["default"]
+
+        def refuse() -> None:
+            raise OperationalError("connecting failed")
+
+        connection.ensure_connection = refuse
+        try:
+            with fresh_capture("default"):
+                pass
+        except OperationalError as exc:
+            error = type(exc).__name__
+        else:
+            error = ""
+        finally:
+            del connection.ensure_connection
+        return FailedEntry(error, connection.force_debug_cursor)
 
     return await in_sync(run)

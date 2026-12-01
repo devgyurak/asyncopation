@@ -242,6 +242,44 @@ async def refused_in_a_marked_transaction(call: RefusedCall = "read") -> Refused
 
 
 @dataclass(frozen=True)
+class OuterCounts:
+    """The count of one atomic block on each side when Django's runs in an outer transaction."""
+
+    sync_count: int
+    async_count: int
+
+
+def _sync_in_an_outer_transaction(*, rolled_back: bool) -> int:
+    """One `atomic()` block around one read, inside the outer transaction Django's `TestCase`
+    wraps each test in (its own outer `atomic()`, rolled back afterwards): the block is a
+    savepoint."""
+    with transaction.atomic(using=ALIAS):
+        # the inner `atomic()` is the block whose queries count
+        with (
+            fresh_capture(ALIAS) as captured,
+            contextlib.suppress(Undo),
+            transaction.atomic(using=ALIAS),
+        ):
+            Book.objects.count()
+            if rolled_back:
+                raise Undo
+        transaction.set_rollback(True, using=ALIAS)
+    return len(captured)
+
+
+async def in_an_outer_transaction(*, rolled_back: bool) -> OuterCounts:
+    """Django's block inside an outer transaction against the same `async_atomic` block, which runs
+    its own transaction on its own connection."""
+    sync_count = await in_sync(lambda: _sync_in_an_outer_transaction(rolled_back=rolled_back))
+    with capture_queries(ALIAS) as captured, contextlib.suppress(Undo):
+        async with async_atomic(using=ALIAS):
+            await aq(Book.objects.all()).acount()
+            if rolled_back:
+                raise Undo
+    return OuterCounts(sync_count, len(captured))
+
+
+@dataclass(frozen=True)
 class SyncOrmCaptured:
     capture: QueryCapture
     count: int

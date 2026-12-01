@@ -445,12 +445,13 @@ Differences from Django:
   statement, so `assertNumQueries` counts it.
 - When the connection breaks inside `async_atomic` (it was lost, or a statement was cancelled
   while it ran), the server rolls the transaction back by itself: no ROLLBACK is sent or counted,
-  and a later call in the block is refused and not counted. Django tries the ROLLBACK (and the
-  later calls) after a lost connection and counts them.
+  and a later call in the block is refused and not counted. Django counts the COMMIT or ROLLBACK it
+  still tries after a lost connection (and, on MySQL / MariaDB, the setup statement of its
+  reconnection and the later calls).
 - Inside Django's `TestCase`, the sync `atomic()` is a savepoint of the test's transaction, while
-  `async_atomic` runs its own transaction: a block that rolls back counts 4 queries in Django
-  (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT, RELEASE SAVEPOINT) and 3 here (BEGIN, the query,
-  ROLLBACK). A block that commits counts the same.
+  `async_atomic` runs its own transaction on its own connection, outside the test's transaction: a
+  block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT,
+  RELEASE SAVEPOINT) and 3 here (BEGIN, the query, ROLLBACK). A block that commits counts the same.
 - The capture is frozen when the block exits, also when it raised. A stream still open at exit
   counts once, with `time` and `rowcount` left `None`.
 - A capture is single use (entering it again raises `RuntimeError`). An alias missing from

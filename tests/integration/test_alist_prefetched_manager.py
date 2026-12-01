@@ -51,7 +51,7 @@ async def test_alist_of_all_of_all_of_a_prefetched_related_manager_queries_as_dj
     # when
     outcome = await alist_of_all_of_all_of_a_prefetched_manager()
     # then
-    assert outcome.sync_statements == 1
+    assert outcome.sync_statements == (("default", 1),)
     assert outcome.statements == outcome.sync_statements
 
 
@@ -91,7 +91,7 @@ async def test_read_of_a_prefetched_related_manager_matches_django_from_the_cach
     # when
     outcome = await read_of_a_prefetched_manager(subject, name)
     # then
-    assert outcome.sync_statements == statements
+    assert outcome.sync_statements == (("default", statements),)
     assert outcome.statements == outcome.sync_statements
     assert outcome.async_result == outcome.sync_result
 
@@ -103,7 +103,7 @@ async def test_read_of_a_prefetched_orders_manager_matches_django_from_the_cache
     # when
     outcome = await read_of_a_prefetched_manager(subject, name)
     # then
-    assert outcome.sync_statements == statements
+    assert outcome.sync_statements == (("default", statements),)
     assert outcome.statements == outcome.sync_statements
     assert outcome.async_result == outcome.sync_result
 
@@ -115,7 +115,7 @@ async def test_read_of_a_prefetched_related_manager_matches_django_when_it_queri
     # when
     outcome = await read_of_a_prefetched_manager(subject, name)
     # then
-    assert outcome.sync_statements == statements
+    assert outcome.sync_statements == (("default", statements),)
     assert outcome.statements == outcome.sync_statements
     assert outcome.async_result == outcome.sync_result
 
@@ -127,7 +127,7 @@ async def test_read_of_a_prefetched_orders_manager_matches_django_when_it_querie
     # when
     outcome = await read_of_a_prefetched_manager(subject, name)
     # then
-    assert outcome.sync_statements == statements
+    assert outcome.sync_statements == (("default", statements),)
     assert outcome.statements == outcome.sync_statements
     assert outcome.async_result == outcome.sync_result
 

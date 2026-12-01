@@ -1,7 +1,7 @@
 """The single-level prefetch core against Django's `prefetch_related_objects` (ADR-0007 and
 ADR-0010 Validation): the same instances, relation caches, fetch modes and peers of the loaded
-objects, errors, statements and query counts (#9) from Django, from the core on the sync runner and from the core on
-`run_scopeless_core`, on every backend."""
+objects, errors, statements and query counts (#9) from Django, from the core on the sync runner
+and from the core on `run_scopeless_core`, on every backend."""
 
 import pytest
 

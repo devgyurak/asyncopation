@@ -400,7 +400,8 @@ reads of `aq()` / `aobjects`, the deletes of `aq(qs).adelete()` and the commit h
   create with `context=` - each keep their own block even when one of them awaits code that copies
   the context and writes it back (a nested signal, `sync_to_async`, Django's native `acreate()` /
   `aget()` ...); a second block on the same database in that shared context raises
-  `ConcurrentQueryError`. Such a write-back can bring a block that already ended back into the
+  `ConcurrentQueryError`. A task one of them creates between such an await and its next query does
+  not inherit the block. Such a write-back can bring a block that already ended back into the
   shared context: the next query on that database there then raises `ConcurrentQueryError` (it
   never runs outside a transaction). `aq(qs).adelete()` cleans its own signal sends up, but nothing
   else does - a `Signal.asend` you await, or Django's own: the ASGI handler awaits
@@ -502,7 +503,9 @@ Each entry is a frozen `CapturedQuery` (`sql`, `params`, `many`, `rowcount`, `er
 Differences from Django:
 
 - The scope is the task tree of the block, not a connection: queries of `gather` children are
-  captured, and a capture inside a child sees only that child.
+  captured, and a capture inside a child sees only that child. In a context that coroutines share
+  (the async receivers of one signal) another coroutine's nested signal or `sync_to_async` can drop
+  an `observe()` / `capture_queries()` registration (#97).
 - Only queries asyncopation runs are captured. The sync ORM and Django core async (`aget()` on a
   plain QuerySet runs the sync ORM in a thread) are not.
 - `sql` is the statement with its placeholders, and transaction control has a descriptive text

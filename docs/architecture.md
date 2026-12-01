@@ -171,7 +171,8 @@ custom handlers and - until #22's last PR - multi-table parents and `GenericRela
 `NotImplementedError`, all before any write. `CollectorState` in `_django.deletion` is the
 Collector without I/O. `deletion.delete.delete_core` (driven by `run_core` on the plan's alias) is
 `Collector.delete`: the single-object fast path in `MarkForRollbackOnError`, otherwise one
-`Atomic(savepoint=False)` with `SendSignal` (`pre_delete` / `post_delete`) and the write cores of
+`Atomic(savepoint=False)` with `SendSignal` (`pre_delete` / `post_delete`, yielded only while the
+signal has live receivers for the model, checked per instance: ADR-0013 Decision 5) and the write cores of
 `engine.write`. The entry function resets the pks after the run returned. `Model.aobjects` has no
 `delete` / `adelete` (queryset-only, as on Django's managers; `_django.managers.is_queryset_only`,
 checked before the blocking tables, partially superseding ADR-0009 Decision 3 step 4), and

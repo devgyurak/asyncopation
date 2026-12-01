@@ -18,6 +18,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
+from asyncopation import ConcurrentQueryError
 from asyncopation.connection import executor as executors
 from asyncopation.connection import registry
 from asyncopation.connection.executor import PinnedExecutor, current_executor, pin
@@ -566,9 +567,22 @@ class SiblingDuringPoolWait:
     x_error: BaseException | None
     """What X's ``pin("other")`` raised after its pool wait."""
     y_still_pinned: bool
+    released_at_refusal: list[bool]
+    """The fake driver's record of ``other`` read in X right after its ``ConcurrentQueryError``
+    (before any await): X's connection is already back, Y's still held."""
     released: list[bool]
     errors: tuple[BaseException | None, BaseException | None]
     """Of the writer task and of Y."""
+
+
+async def _enter_and_record(alias: str, driver: Any, seen: dict[str, Any]) -> None:
+    """``pin(alias)``; on a ``ConcurrentQueryError`` the driver's release record is read at once."""
+    try:
+        async with pin(alias):
+            pass
+    except ConcurrentQueryError:
+        seen["released_at_refusal"] = driver.released
+        raise
 
 
 async def _record_block(
@@ -600,7 +614,9 @@ async def sibling_pinned_during_the_pool_wait(
         hopping = asyncio.create_task(write_back(writer, returned), context=context)
         try:
             await writer.started.wait()
-            waiting = asyncio.create_task(_enter_and_leave(OTHER), context=context)
+            waiting = asyncio.create_task(
+                _enter_and_record(OTHER, env.other, seen), context=context
+            )
             await hold.wait_entered()
             env.other.borrow_hold = None  # Y's checkout is not held: it gets its connection first
             sibling = asyncio.create_task(
@@ -622,6 +638,7 @@ async def sibling_pinned_during_the_pool_wait(
         seen.get("erased", False),
         x_error,
         seen.get("still_pinned", False),
+        seen.get("released_at_refusal", []),
         env.other.released,
         (writer_error, y_error),
     )
@@ -718,3 +735,96 @@ async def drivers_closed_after_a_drop(env: ExecEnv, writer_kind: str) -> Drivers
     finally:
         registry._pins_closed.discard(loop)  # close() itself would clear it when it finishes
     return DriversClosedAfterDrop(seen.get("statement"), errors)
+
+
+# -- third review of #22 ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class NestedUnderStale:
+    stale_over_mine: bool
+    """When the owner nested, the shared mapping held a CLOSED pin Z of ``other`` over the owner's
+    own open pin (the scenario is what it claims)."""
+    borrowed: bool
+    """Entering the nested block took a second connection."""
+    same_executor: bool
+    owner_error: BaseException | None
+
+
+async def owner_nests_under_a_closed_stale_entry(
+    env: ExecEnv, writer_kind: str
+) -> NestedUnderStale:
+    """In one shared Context: P holds ``pin("other")`` (Z); A's writer copies the Context (with
+    Z); P leaves Z; the owner O pins ``other``; A's write-back puts the closed Z back over O's
+    entry; then O opens a nested ``async_atomic("other")``."""
+    seen: dict[str, Any] = {}
+    z_seen: dict[str, Any] = {}
+    z_inside, z_may_leave = asyncio.Event(), asyncio.Event()
+    o_inside, o_may_nest = asyncio.Event(), asyncio.Event()
+
+    async def owner() -> None:
+        try:
+            async with pin(OTHER) as mine:
+                o_inside.set()
+                await o_may_nest.wait()
+                z = z_seen.get("block")
+                seen["stale"] = mapping_entry(OTHER) is z and z is not None and z.closed
+                borrows = env.other.borrows
+                async with async_atomic(OTHER):
+                    seen["borrowed"] = env.other.borrows > borrows
+                    seen["same"] = current_executor(OTHER) is mine
+        finally:
+            o_inside.set()
+
+    async with pin(DEFAULT):
+        context = contextvars.copy_context()
+        writer = make_writer(writer_kind)
+        returned = asyncio.Event()
+        holder = asyncio.create_task(
+            _record_block(OTHER, z_inside, z_may_leave, z_seen), context=context
+        )
+        try:
+            await z_inside.wait()
+            hopping = asyncio.create_task(write_back(writer, returned), context=context)
+            await writer.started.wait()
+            z_may_leave.set()
+            await raised_by(holder)
+            owning = asyncio.create_task(owner(), context=context)
+            await o_inside.wait()
+            writer.release()
+            await returned.wait()
+        finally:
+            z_may_leave.set()
+            writer.release()
+            o_may_nest.set()
+        owner_error = await raised_by(owning)
+        await raised_by(hopping)
+    return NestedUnderStale(
+        seen.get("stale", False), seen.get("borrowed", True), seen.get("same", False), owner_error
+    )
+
+
+@dataclass(frozen=True)
+class ChildBeforeRepair:
+    child_error: BaseException | None
+    child_pinned: bool
+    """The child's ``current_executor("other").pinned``."""
+    errors: DropErrors
+
+
+async def child_task_created_right_after_a_drop(
+    env: ExecEnv, writer_kind: str
+) -> ChildBeforeRepair:
+    """Right after the drop - before the owner asks for its executor again - the owner creates a
+    child task (a copy of its Context, which has no entry of ``other`` now) that queries
+    ``other``."""
+    seen: dict[str, Any] = {}
+
+    async def child() -> None:
+        executor = current_executor(OTHER)
+        seen["pinned"] = executor.pinned
+        await executor.fetch_all(SELECT, None)
+
+    async def create_child(mine: PinnedExecutor) -> None:
+        seen["child"] = await raised_by(asyncio.create_task(child()))
+
+    errors = await _after_a_drop(writer_kind, create_child)
+    return ChildBeforeRepair(seen.get("child"), seen.get("pinned", True), errors)

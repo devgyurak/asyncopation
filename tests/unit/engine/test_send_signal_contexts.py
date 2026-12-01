@@ -11,14 +11,22 @@ Review R1: a receiver awaiting code that copies the shared context and writes th
 nested `Signal.asend`, `sync_to_async`) must neither take a sibling receiver's open block away from
 it (drop) nor bring a sibling's closed block back into the caller's context (revive)."""
 
+import asyncio
+
 import pytest
 
 from asyncopation import ConcurrentQueryError
 from tests.support.engine.signal_contexts import (
+    ReceiverFailed,
+    cancelled_send_after_a_reviving_write_back,
     child_with_an_inherited_pin_closed_during_its_send,
+    delete_core_in_a_receiver_after_a_sibling_s_write_back,
+    leaked_receiver_block_over_the_owner_s_entry,
+    raising_receiver_after_a_reviving_write_back,
     receiver_block_closed_before_a_sibling_receiver_s_write_back,
     receiver_block_left_while_a_sibling_waits,
     receiver_block_while_a_sibling_receiver_writes_back,
+    receiver_leaves_its_pin_open_after_the_send,
     receiver_queries_the_alias_of_a_sibling_s_dropped_block,
     receivers_in_blocks_on_the_same_alias,
     receivers_in_blocks_on_two_aliases,
@@ -26,8 +34,10 @@ from tests.support.engine.signal_contexts import (
     send_from_a_task_with_an_inherited_closed_pin,
     send_with_a_closed_pin_of_this_context,
     sibling_queries_inside_a_receiver_s_block,
+    sibling_receiver_queries_a_revived_closed_pin,
     sync_receiver_next_to_a_receiver_s_block,
     user_awaited_asend_after_a_closed_block_written_back,
+    weak_receiver_dropped_in_its_first_call,
 )
 from tests.support.executors.context_writers import WRITERS
 
@@ -219,12 +229,93 @@ async def test_a_user_awaited_asend_leaves_a_revived_closed_pin_and_the_next_que
 async def test_a_pin_of_this_context_closed_before_the_send_stays_in_the_caller_s_context(
     compile_env,
 ):
-    # given: a closed pin of the caller's own Context, left in its mapping (the block was exited
-    # by a finalizer in another task)
-    # when: a receiver pins that alias during the send and leaves its block
+    # when: the caller's mapping holds a closed pin of its own Context (the block was exited by a
+    # finalizer in another task), and a receiver pins that alias during the send and leaves
     after = await send_with_a_closed_pin_of_this_context(compile_env)
     # then: the closed entry is kept, so the caller's query raises instead of borrowing
     assert (after.closed_entry_before, after.z_of_this_context) == (True, True)
     assert (after.send_error, after.receiver_pinned) == (None, True)
     assert after.z_in_mapping is True
     assert type(after.query_error) is ConcurrentQueryError
+
+
+# -- third review of #22 ---------------------------------------------------------------------------
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_raising_receiver_s_send_still_merges_the_caller_s_pins(compile_env, writer):
+    # when: a receiver raises after its write-back put a sibling's closed pin back
+    after = await raising_receiver_after_a_reviving_write_back(compile_env, writer)
+    # then: the send's error propagates, and the closed pin did not reach the caller's context
+    assert type(after.send_error) is ReceiverFailed
+    assert after.other_pinned is False
+    assert (after.query_error, after.rows) == (None, [(1,)])
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_cancelled_send_still_merges_the_caller_s_pins(compile_env, writer):
+    # when: the caller is cancelled during the send, after a reviving write-back
+    after = await cancelled_send_after_a_reviving_write_back(compile_env, writer)
+    # then
+    assert type(after.send_error) is asyncio.CancelledError
+    assert after.other_pinned is False
+    assert (after.query_error, after.rows) == (None, [(1,)])
+
+
+async def test_a_weak_receiver_that_dies_during_the_first_send_is_not_called_by_the_second(
+    compile_env,
+):
+    # when: two sends of one core; the receiver dropped its last strong reference in the first
+    calls = await weak_receiver_dropped_in_its_first_call(compile_env)
+    # then: the first send's answer is not kept alive across the next request
+    assert calls == ["called"]
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_delete_s_receivers_see_the_caller_s_pin_after_a_sibling_s_write_back(
+    compile_env, writer
+):
+    # when: a delete-like core runs in a receiver; a sibling receiver's write-back dropped the
+    # core's entry while its statement was in flight
+    seen = await delete_core_in_a_receiver_after_a_sibling_s_write_back(compile_env, writer)
+    # then: the delete's own receivers are refused on its alias (no borrow, no second transaction)
+    assert (seen.entry_before_send, seen.core_error) == (False, None)
+    assert type(seen.query_error) is ConcurrentQueryError
+    assert type(seen.block_error) is ConcurrentQueryError
+
+
+async def test_the_owner_s_query_runs_on_its_own_pin_when_a_leaked_block_replaced_its_entry(
+    compile_env,
+):
+    # when: a write-back put another task's leaked, open block over the owner's entry
+    seen = await leaked_receiver_block_over_the_owner_s_entry(compile_env)
+    # then: the owner's own pin wins (as in pin()), its query is not refused
+    assert seen.entry_was_foreign is True
+    assert (seen.current_is_mine, seen.query_error) == (True, None)
+
+
+async def test_an_inherited_pin_under_a_reused_context_id_still_raises_after_the_send(compile_env):
+    # when: X's Context id looks like the child's own (a reused id), X closed during the send
+    after = await child_with_an_inherited_pin_closed_during_its_send(compile_env, reused_id=True)
+    # then: told apart by identity: the child keeps X (ADR-0001 Decision 5)
+    assert (after.send_error, after.still_x) == (None, True)
+    assert type(after.query_error) is ConcurrentQueryError
+
+
+async def test_limit_a_receiver_s_pin_left_open_after_the_send_stays_visible_to_the_caller(
+    compile_env,
+):
+    # when: a receiver returns with its block still open (a suspended async generator)
+    left = await receiver_leaves_its_pin_open_after_the_send(compile_env)
+    # then: documented limit - the caller sees another task's open block and is refused
+    assert (left.send_error, left.other_pinned) == (None, True)
+    assert type(left.query_error) is ConcurrentQueryError
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_limit_a_sibling_receiver_s_query_on_a_revived_closed_pin_raises(compile_env, writer):
+    # when: inside one send, a write-back revived a closed pin, and another receiver queries it
+    send_error, writer_error, query_error = await sibling_receiver_queries_a_revived_closed_pin(
+        compile_env, writer
+    )
+    # then: documented limit - loud (ConcurrentQueryError), never a silent borrow
+    assert (send_error, writer_error) == (None, None)
+    assert type(query_error) is ConcurrentQueryError

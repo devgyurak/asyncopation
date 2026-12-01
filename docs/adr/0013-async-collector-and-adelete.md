@@ -339,7 +339,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       whole (Decision 4): different SELECT columns, fewer queries;
     - `adelete()` on `aq(manager)` and `Model.aobjects.delete` / `adelete` raise `AttributeError`
       (Decision 1); a QuerySet whose class overrides `delete()`, `adelete()` or `_raw_delete()`
-      is refused with `NotImplementedError` (Decision 1);
+      is refused with `NotImplementedError` (Decision 1) - a `_raw_delete()` override also when
+      the QuerySet is not fast-deletable and Django would not call it;
     - the `prefetch_related` lookups of a related model's `_base_manager` are dropped too
       (Decision 1), and PROTECT / RESTRICT objects are loaded whole (Decision 4);
     - `delete_core` decides the single-object fast path (`can_fast_delete(instance)`, which reads
@@ -373,19 +374,29 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       back, and a sibling opening a block on the same alias is refused (`ConcurrentQueryError`)
       instead of replacing the first, also after such a write-back (ADR-0001 Decision 3). Such a
       write-back can put a receiver's closed pin back into the shared Context, where a sibling's
-      later query on that alias raises `ConcurrentQueryError`; when the send returns, `adelete()`
-      removes from the caller's Context the pins of that Context whose blocks closed during the
-      send and keeps the open ones, including a pin that a task sharing the caller's Context
-      opened during the send (merged, not overwritten: the caller's Context may itself be
-      shared), and keeps or restores a pin the caller inherited from another Context, closed
-      before or during the send (its later use still raises, ADR-0001 Decision 5), so the
-      caller's next query is what it would be without the receivers. A receiver's pin left
-      open after the send (a suspended async generator holding it) stays visible to the caller,
-      whose next query on that alias raises `ConcurrentQueryError`. A `Signal.asend` the user awaits outside `adelete()` gets
-      no such cleanup, and a task a receiver creates between a write-back and its next statement
-      inherits no pin (README receiver limits). The ADR-0005 scoped hooks (`observe()`,
-      `intercept()`) live in a contextvar too and are exposed to the same write-backs inside one
-      send (an observation dropped or kept after its block); not addressed here;
+      later query on that alias raises `ConcurrentQueryError`. Before each send `adelete()` puts
+      the open pins of the caller's Context back into its mapping, so the receivers see the
+      caller's block even when a sibling's write-back dropped its entry (they are refused instead
+      of borrowing or opening an independent transaction); when the send returns it removes from
+      the caller's Context the pins of that Context whose blocks closed during the send and keeps
+      the open ones, including a pin that a task sharing the caller's Context opened during the
+      send (merged, not overwritten: the caller's Context may itself be shared), and keeps a pin
+      of the caller's Context that was already closed before the send and a pin inherited from
+      another Context, closed before or during the send (their later use still raises, ADR-0001
+      Decision 5). A pin of the caller's Context whose block closed during the send through an
+      exit run in another Context (a finalizer) is dropped, so a query that would have raised
+      borrows. A receiver's pin left open after the send (a suspended async generator holding
+      it) stays visible to the caller, whose next query on that alias raises
+      `ConcurrentQueryError`. A task a receiver creates between a write-back and the receiver's
+      next statement inherits no pin. Outside `adelete()`'s sends nothing cleans up: after a
+      `Signal.asend` or `sync_to_async` the user awaits, or one of Django's own - the ASGI handler
+      awaits `request_started.asend` before it creates the request's task, so a receiver's closed
+      pin revived there fails every query of that request on the alias - a revived closed pin
+      makes the next query on its alias raise (README receiver limits, ADR-0001 Decision 3). The
+      ADR-0005 scoped hooks (`observe()`, `intercept()`, and with them `capture_queries` /
+      `assert_num_queries`) live in a contextvar too and are exposed to the same write-backs inside
+      one send (an observation dropped or kept after its block); not addressed by #22, tracked in
+      #97 (ADR-0005 Decisions 6 and 7 point there);
     - an `adelete()` failure caught inside `async_atomic` leaves the transaction marked, so the
       block raises at its exit (ADR-0011 Decision 7), where Django's block rolls back silently;
     - no parallel `Batch` in the collect phase; no `force_collection`; the deferred MTI parents in
@@ -432,8 +443,16 @@ This makes the collector items of ADR-0007 Validation concrete:
   statements run on its pinned connection, at pin level and through `SendSignal`; after the send
   the caller's mapping holds no pin of its Context closed during it and still holds its own, also
   when the caller shares its Context with a task that opens or closes a pin during the send, and
-  it still holds a pin inherited from another Context, closed before or during the send (its use
-  raises); a sibling querying
+  it still holds a pin of its Context closed before the send and a pin inherited from another
+  Context, closed before or during the send (their use raises), also when a receiver raises
+  after a reviving write-back or the send is cancelled (the merge runs in a `finally`); a delete
+  run inside a receiver keeps its own receivers refused after a sibling's write-back dropped its
+  entry (the open pins are put back before the send); a weak receiver that dies during one send is
+  not called by the next; the documented limits (a receiver's pin left open after the send stays
+  visible to the caller; a task created in the drop window borrows; a sibling's query on a
+  revived closed pin raises; another wrapper over the same cached QuerySet reads in the caller's
+  fetch mode) are characterization tests (`test_limit_*` in the connection and engine suites,
+  `test_another_wrapper_over_the_same_queryset_reads_*` in the deletion suites); a sibling querying
   the other's pinned alias gets `ConcurrentQueryError`, and so does a sibling opening a block on
   the same alias, also after a write-back (the first block keeps its pin; the refused pin returns
   its connection - the fake driver's release record - and ends its in-flight unit); a sync

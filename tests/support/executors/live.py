@@ -265,7 +265,7 @@ async def deadline_inside_transaction(*, stream: bool = False) -> BrokenByDeadli
     timed_out = False
     async with _executors().pin(ALIAS) as ex:
         await ex.begin()
-        pid = await pid_of(ex)  # inside the transaction: its server, also behind a pooler
+        pid = await backend_id(ex)  # inside the transaction: its server, also behind a pooler
         try:
             async with asyncio.timeout(0.5):
                 await _slow_statement(ex, stream=stream)
@@ -478,7 +478,7 @@ class CloseUnderPin:
     pool: PoolStats
     sessions: int
     proxy_clients_before_close: int = 0
-    """PgBouncer's client connections of `app_name` while the pin is open, right before `close()`
+    """PgBouncer's client connections of the test's `application_name` while the pin is open, right before `close()`
     (counted only with `count_proxy_clients`, 0 otherwise): shows the tag reached PgBouncer
     (issue #89)."""
 
@@ -495,7 +495,7 @@ async def close_while_a_transaction_is_pinned(
     ex = await pin_cm.__aenter__()
     pid = await backend_id(ex)
     await ex.begin()
-    before = await _proxy_clients_named(app_name) if count_proxy_clients else 0
+    before = await _proxy_clients_named(sessions) if count_proxy_clients else 0
     close_error = await raised_by(close(timeout=give_up_after))
     statement_error = await raised_by(ex.fetch_all("SELECT 1", None))
     exit_error = await raised_by(pin_cm.__aexit__(None, None, None))
@@ -512,7 +512,8 @@ async def close_while_a_transaction_is_pinned(
     )
 
 
-async def _proxy_clients_named(app_name: str) -> int:
+async def _proxy_clients_named(sessions: Sessions) -> int:
+    """PgBouncer's client connections tagged with the test's `application_name` (PostgreSQL)."""
     from tests.support.proxy import clients_named
 
-    return await clients_named(app_name)
+    return await clients_named(sessions.application_name or "")

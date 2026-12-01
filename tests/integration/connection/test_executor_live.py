@@ -168,7 +168,7 @@ async def test_transaction_mode_cancelling_the_owner_leaves_no_proxy_client_afte
     spy, app_name
 ):
     # given
-    await cancel_pin_mid_statement(app_name)
+    await cancel_pin_mid_statement()
     # when
     outcome = await close_and_count_proxy_clients(app_name)
     # then
@@ -405,10 +405,10 @@ async def test_no_session_is_left_after_leaving_a_pin_close_gave_up_on(close_gav
 
 @PGBOUNCER_TRANSACTION_ONLY
 async def test_transaction_mode_no_proxy_client_is_left_after_leaving_a_pin_close_gave_up_on(
-    spy, app_name
+    spy, sessions, app_name
 ):
     # given
-    outcome = await close_while_a_transaction_is_pinned(0.3, app_name, count_proxy_clients=True)
+    outcome = await close_while_a_transaction_is_pinned(0.3, sessions, count_proxy_clients=True)
     # when
     clients = await proxy_clients_after_settling(app_name)
     # then: the tag reached PgBouncer while the pin was open, so 0 after is not vacuous

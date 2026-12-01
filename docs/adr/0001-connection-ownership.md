@@ -318,8 +318,7 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
   session; *Amended 2026-12-01 (#89, PR #92): test pointer added, the item is unchanged*); on
   MySQL / MariaDB a `begin()` there raises `InterfaceError` and breaks the executor, so the next
   read raises `TransactionManagementError` (`test_a_begin_after_a_cancelled_read_breaks_the_pin`),
-  while on
-  PostgreSQL `begin()` and the next read work in the same pin
+  while on PostgreSQL `begin()` and the next read work in the same pin
   (`test_a_begin_after_a_cancelled_read_keeps_the_pin`, all in
   `tests/integration/test_read_api_differential.py`; unit:
   `test_a_lost_connection_at_begin_breaks_the_pin`).

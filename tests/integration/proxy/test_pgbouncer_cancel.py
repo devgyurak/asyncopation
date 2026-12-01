@@ -13,7 +13,7 @@ from tests.support.backends import (
     PROXY_ONLY,
 )
 from tests.support.drivers import cancel_during_sleep
-from tests.support.executors.postgres import terminate_pinned_backend
+from tests.support.executors.live import terminate_pinned_backend
 from tests.support.proxy import (
     CancelBeside,
     DiscardAftermath,

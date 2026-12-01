@@ -24,7 +24,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequ
 from dataclasses import dataclass, field
 from typing import Any
 
-from harness.settings import VENDOR
+from harness.settings import PROXY, VENDOR
 from tests.support.aio import wait_until
 
 IS_MYSQL_FAMILY = VENDOR in ("mysql", "mariadb")
@@ -33,6 +33,10 @@ IS_MYSQL_FAMILY = VENDOR in ("mysql", "mariadb")
 # is short because the server finishes a cancelled statement (see the module docstring).
 SLOW_SECONDS = 3 if IS_MYSQL_FAMILY else 30
 SESSIONS_SETTLE_WITHIN = 15.0 if IS_MYSQL_FAMILY else 10.0
+# Behind a transaction pooler the server sessions keep the last client's `application_name`, so a
+# test's count never settles to 0 (issue #89; the tests asserting it are CLIENT_BOUND_TO_BACKEND):
+# scenarios that report it alongside other outcomes do not wait the full bound there.
+_COUNT_SETTLE_WITHIN = 1.0 if PROXY == "pgbouncer-transaction" else SESSIONS_SETTLE_WITHIN
 
 _BACKEND_ID = "CONNECTION_ID()" if IS_MYSQL_FAMILY else "pg_backend_pid()"
 BACKEND_ID_SQL = f"SELECT {_BACKEND_ID}"
@@ -236,7 +240,7 @@ class Sessions:
 
         return await server_connections(self.application_name)
 
-    async def after_settling(self, within: float = SESSIONS_SETTLE_WITHIN) -> int:
+    async def after_settling(self, within: float = _COUNT_SETTLE_WITHIN) -> int:
         """`count()` once it reached 0, or its last value after `within` seconds."""
 
         async def none_left() -> bool:

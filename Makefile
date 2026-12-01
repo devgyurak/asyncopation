@@ -18,8 +18,8 @@ PROXY_TESTS ?= tests/integration/proxy \
 	tests/integration/drivers/test_postgresql_transactions.py tests/integration/drivers/test_postgresql_stream.py \
 	tests/integration/drivers/test_postgresql_cancellation.py tests/integration/drivers/test_postgresql_cancel_contract.py \
 	tests/integration/drivers/test_postgresql_return_contract.py \
-	tests/integration/connection/test_executor_postgresql.py tests/integration/connection/test_hooks_postgresql.py \
-	tests/integration/connection/test_hooks_intercept_postgresql.py \
+	tests/integration/connection/test_executor_live.py tests/integration/connection/test_hooks_live.py \
+	tests/integration/connection/test_hooks_intercept_live.py \
 	tests/integration/connection/test_hooks_live_alist.py
 export ASYNCOPATION_DB
 

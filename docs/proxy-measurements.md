@@ -258,8 +258,8 @@ Recorded, not fixed (they need a design decision; input for PR 3):
 
 - **A backend lost while a session-pooled client is idle is not classified as a disconnect.** The
   error is the one Django's sync backend raises too (`InternalError`; *manual* for the sync
-  backend, see the cancel table), so ADR-0003's normalization holds, but `is_disconnect()` is false and a pin is marked broken only by the next statement
-  (ADR-0001 6c). Of ADR-0003's Validation item "a killed connection raises `OperationalError` and
+  backend, see the cancel table), so ADR-0003's normalization holds, but `is_disconnect()` is
+  false and a pin is marked broken only by the next statement (ADR-0001 6c). Of ADR-0003's Validation item "a killed connection raises `OperationalError` and
   is not returned to the pool", the first half does not hold there (the error is `InternalError`);
   the second does (the driver discards the connection). Classifying it needs psycopg message
   matching or a connection-aware `is_disconnect` (a protocol change, ADR-0003).

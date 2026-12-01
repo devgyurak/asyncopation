@@ -258,11 +258,11 @@ def recorded_versions_missing_from_the_record() -> list[str]:
 
     setup = Path(__file__).resolve().parents[2] / "docs" / "proxy-measurements.md"
     rows = setup.read_text().split("## Setup", 1)[1].split("\n\n", 2)[1]
-    psycopg_version, libpq, _impl, pool_version = RECORDED_PSYCOPG
+    psycopg_version, libpq, impl, pool_version = RECORDED_PSYCOPG
     stated = {
         "PgBouncer": f"| PgBouncer | {RECORDED_PGBOUNCER},",
         "PostgreSQL": f"| PostgreSQL | {RECORDED_POSTGRESQL} (",
-        "psycopg": f"| psycopg | {psycopg_version} (binary), libpq {libpq // 10000}.{libpq % 100}; "
+        "psycopg": f"| psycopg | {psycopg_version} ({impl}), libpq {libpq // 10000}.{libpq % 100}; "
         f"psycopg_pool {pool_version} ",
     }
     return [name for name, text in stated.items() if text not in rows]

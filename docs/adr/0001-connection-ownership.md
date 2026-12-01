@@ -13,7 +13,7 @@
 - Amended: 2026-11-30 (#19, PR #88) - Decision 3 (a pin opened inside an async generator is usable only while that generator runs, ADR-0011 Decision 5 amendment; only the pin's creator is recorded, so a nested block held by a generator goes through ADR-0011 Decision 6; the frame walks stop at the current task's coroutine frame (a task whose coroutine has no `cr_frame` walks the whole stack)), Decision 10b (`check_owner()` includes that check) and Validation; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #88 review (direction chosen by the maintainer 2026-11-30 on the #19 implementation review); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the generator-held pin guard, 6 changes applied; the bounded frame walk and the `cr_frame` limit: APPROVE WITH CHANGES, changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Decision 6c (a cancelled autocommit statement is cancelled and rolled back by the driver on PostgreSQL; on MySQL / MariaDB asyncmy discards the connection and the server keeps running the statement, ADR-0003 Decision 7; the cancel itself does not break the executor, but a later statement in the same `pin()` outside a transaction raises `InterfaceError` on MySQL / MariaDB, and a later `begin()` there breaks the executor; maintainer decision 2026-11-30: a documented limit of 7a, revisited before anything pins outside a transaction where users reach it, including #19's raw `pin()` block), Validation (new item); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
 - Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the executor integration items, and the live tests of Decision 6c's lost connection and Decision 10a, run on PostgreSQL, MySQL and MariaDB; the one backend difference is Decision 6c); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
-- Amended: 2026-12-01 (#22, PR #90) - Decision 3 (the owner finds its own open pins by task, not only through the contextvar mapping, which a coroutine sharing its Context can drop or replace by writing back a stale copy - Django's `Signal.asend` runs every async receiver of one send in one shared Context, asgiref's `sync_to_async` copies and restores the Context; `pin()` adds its entry to the mapping current after its awaits and refuses an open pin of the alias held by a task sharing its Context; the mapping keeps making a pin visible to other tasks; limits for tasks created in a drop window and for closed pins written back, ADR-0013 Decision 10), Decision 2 (pointer) and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect reviews 2026-12-01 of the PR #90 wording, of the same-alias re-check (N1) and of the owner lookup by task (R1); every required change applied)
+- Amended: 2026-12-01 (#22, PR #90) - Decision 3 (the owner finds its own open pins through a table keyed by its task's Context, not only through the contextvar mapping, which a coroutine sharing its Context can drop or replace by writing back a stale copy - Django's `Signal.asend` runs every async receiver of one send in one shared Context, asgiref's `sync_to_async` copies and restores the Context; `pin()` adds its entry to the mapping current after its awaits and refuses an open pin of the alias held by a task sharing its Context, found in that table; the mapping keeps making a pin visible to other tasks; limits for tasks created in a drop window and for closed pins written back, ADR-0013 Decision 10), Decision 2 (pointer) and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect reviews 2026-12-01 of the PR #90 wording, of the same-alias re-check (N1) and of the owner lookup by task (R1); every required change applied)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -109,10 +109,12 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    (`sys._getframe` creates the frame objects along it) and, only for a generator-held pin, one
    walk per use (a refusal walks the whole stack, on the error path only).
    *Amended 2026-12-01 (#22, PR #90): the owner finds its own open pins by task, not only through
-   the contextvar. `pin()` records each executor it opens in a module table keyed by the owner
-   task's `id()` and verified against the executor's weak owner reference (a reused id never
-   matches; neither the task nor the executor is referenced strongly, ADR-0011 Decision 5); the
-   block's exit removes it, in whichever Context the exit runs. When the mapping has no open pin of
+   the contextvar. `pin()` records each executor it opens in a module table keyed by the `id()` of
+   the owner task's Context (tasks sharing one Context share an entry, which holds at most one open
+   pin per alias) and verified against the executor's weak owner reference, whose task must run in
+   that Context (a reused id never matches; neither a task, a Context nor an executor is
+   referenced strongly, ADR-0011 Decision 5); the block's exit removes it, in whichever Context the
+   exit runs. When the mapping has no open pin of
    the alias, `current_executor` returns the current task's own open pin (open, or given up by
    `close()`) and puts it back into the current mapping; `pin()` looks for that pin first (a nested
    block reuses it and puts it back). Code that copies a Context and later writes the copy back -
@@ -124,12 +126,13 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    and 5), and it is the first lookup ("replaced on entry and on exit" now also "and on repair").
    `pin()` adds its entry to the mapping current after its awaits (`ensure_driver`, the pool
    checkout) and refuses, with `ConcurrentQueryError`, a live entry of the alias found there or an
-   open pin of the alias whose owner task runs in the same Context as the current task (asked of
-   the registry, so a write-back cannot hide it). Limits: a task the owner creates after its entry
+   open pin of the alias that the table holds for the current task's Context (another task sharing
+   it), which a write-back cannot hide. Limits: a task the owner creates after its entry
    was dropped and before its next statement, block or `on_commit` borrows; a closed pin written
    back into a Context cannot be told from one a child inherited (Decision 5), so another task's
    later query on that alias in that Context raises `ConcurrentQueryError`. The signal sends of
    `adelete()` remove pins closed during the send from the caller's Context
+   and put back the open pins of tasks sharing the caller's Context that the write-back erased
    ([ADR-0013](0013-async-collector-and-adelete.md) Decision 10); a `Signal.asend` or
    `sync_to_async` the user awaits does not.*
 4. **Nested blocks.** `async_atomic` on the same alias in a non-owner task raises (it never opens an

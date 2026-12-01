@@ -375,8 +375,9 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       write-back can put a receiver's closed pin back into the shared Context, where a sibling's
       later query on that alias raises `ConcurrentQueryError`; when the send returns, `adelete()`
       removes from the caller's Context every pin whose block closed during the send and keeps
-      the open ones (merged, not overwritten: the caller's Context may itself be shared), so the
-      caller's next query is unaffected. A `Signal.asend` the user awaits outside `adelete()` gets
+      the open ones, including a pin that a task sharing the caller's Context opened during the
+      send (merged, not overwritten: the caller's Context may itself be shared), so the caller's
+      next query is unaffected. A `Signal.asend` the user awaits outside `adelete()` gets
       no such cleanup, and a task a receiver creates between a write-back and its next statement
       inherits no pin (README receiver limits). The ADR-0005 scoped hooks (`observe()`,
       `intercept()`) live in a contextvar too and are exposed to the same write-backs inside one

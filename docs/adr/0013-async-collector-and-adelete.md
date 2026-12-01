@@ -130,8 +130,9 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    `_for_write = True`, `select_for_update = False`, `select_related = False` and
    `clear_ordering(force=True)`, the alias is its `.db` (the write router), the collector's
    `origin` is the wrapped Django QuerySet, and the QuerySet's `_result_cache` is reset after the
-   delete. Before any of this, a QuerySet whose class overrides `delete()` (any `delete` that is
-   not Django's own `QuerySet.delete`, e.g. a soft delete that only sets a flag) is refused with
+   delete. Before any of this, a QuerySet whose class overrides `delete()` or `adelete()` (a
+   `delete` / `adelete` that is not Django's own function object, e.g. a soft delete that only
+   sets a flag, or an async one that Django's `qs.adelete()` would call) is refused with
    `NotImplementedError`: running the ported `QuerySet.delete` would ignore the override and
    hard-delete with cascades, irreversibly, where `qs.delete()` and Django's `qs.adelete()` call
    it. The instance form has the same hazard when the model class overrides `Model.delete()`
@@ -334,6 +335,11 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       between `collect` and `delete`, decides on the registry as it was at `collect`;
     - the delete query is `FETCH_RAISE_PEERS` even when the caller set another fetch mode on the
       QuerySet it passed: deliberate, the collected instances never lazy-load (receivers below);
+      a wrapper over a QuerySet whose cache was filled (wrapped as it is, ADR-0006 Decision 1)
+      reads through a raising clone after its own `adelete()`, but another wrapper over the same
+      QuerySet object, whose cache that delete emptied, evaluates it in the caller's fetch mode
+      (a lazy access then raises `SynchronousOnlyOperation` instead of `FieldFetchBlocked`; the
+      rows are Django's);
     - receivers (direction 1, [ADR-0001](0001-connection-ownership.md) Decision 9): sync receivers
       run in a thread on Django's sync connection, outside the delete's transaction, so their
       writes are not rolled back with it, Django's `transaction.on_commit` runs immediately there,
@@ -386,7 +392,8 @@ This makes the collector items of ADR-0007 Validation concrete:
   `NotImplementedError` before any write request; the `on_delete` classifier recognises every
   built-in handler, `SET(value)` and `SET(callable)`, and rejects a look-alike from another
   module.
-- unit: a QuerySet class overriding `delete()` raises `NotImplementedError` before any request;
+- unit: a QuerySet class overriding `delete()` or `adelete()` raises `NotImplementedError` before
+  any request;
   no `SendSignal` request without listeners, and a receiver connected by an earlier receiver is
   sent the later instances.
 - differential: PROTECT / RESTRICT error objects are fully loaded with Django's statement count;

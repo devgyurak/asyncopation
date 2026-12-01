@@ -860,11 +860,32 @@ def pinned_snapshot() -> Mapping[str, tuple[PinnedExecutor, bool]]:
     transaction; ``run_core`` keeps its executor, so a core never heals the mapping itself); then
     the mapping with whether each block was open, for :func:`restore_pinned`."""
     if _live_pins:
-        for alias in _context_aliases():
-            _, held = _context_pin(alias)
-            if held is not None:
-                _repair(alias, held)
+        _repair_context_pins()
     return {alias: (executor, executor.block_open) for alias, executor in _pinned.get().items()}
+
+
+def _repair_context_pins() -> None:
+    """Put every open pin of the current task's Context that the mapping lacks back into it (one
+    table lookup; a pin already in the mapping costs one identity test)."""
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:  # pragma: no cover - a send runs in a task
+        return
+    if task is None:  # pragma: no cover - a send runs in a task
+        return
+    context = task.get_context()
+    pins = _live_pins.get(id(context))
+    if not pins:
+        return
+    current = _pinned.get()
+    for alias, ref in list(pins.items()):
+        executor = ref()
+        if executor is None or current.get(alias) is executor or not executor.block_open:
+            continue
+        owner = executor._owner()
+        if owner is not None and owner.get_context() is context:  # not a reused id
+            _repair(alias, executor)
+            current = _pinned.get()
 
 
 def restore_pinned(snapshot: Mapping[str, tuple[PinnedExecutor, bool]]) -> None:

@@ -234,9 +234,10 @@ AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
 every `on_delete` rule of the models it reaches and sends `pre_delete` / `post_delete`
 ([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). As on a Django manager, the
 manager level has no `adelete()`, and neither has the wrapper of a manager (`aq(Book.objects)`):
-filter first, or call `.all()`. A QuerySet whose class overrides `delete()` or `adelete()` (a soft
-delete) is refused with `NotImplementedError` before anything runs: `adelete()` would bypass the
-override and delete the rows; call your own method instead.
+filter first, or call `.all()`. A QuerySet whose class overrides `delete()`, `adelete()` or
+`_raw_delete()` (a soft delete) is refused with `NotImplementedError` before anything runs, and so
+is a delete that reaches such a QuerySet of a related model as a fast delete: `adelete()` would
+bypass the override and delete the rows; call your own method instead.
 
 ```python
 from asyncopation import aq
@@ -268,7 +269,13 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
   deletion's transaction they cannot query its database through asyncopation or call `on_commit`
   (`ConcurrentQueryError`). All async receivers of one signal share one context: one receiver's
   `async_atomic` block is visible to the others, which then get `ConcurrentQueryError` on that
-  database. The instances they get raise on lazy relation access: use `afetch()`. Signals are only
+  database (a second block on it is refused too). A receiver keeps its own block when another
+  receiver awaits Django's native async methods (`acreate()`, `aget()`, ... run on
+  `sync_to_async`) or a nested signal, but a task it creates between such an await and its next
+  query does not inherit the block, and a block that ended may come back into the shared context
+  (another receiver's later query on that database raises `ConcurrentQueryError`). After the
+  deletion the caller's context is cleaned up; a `Signal.asend` you await yourself is not. The
+  instances they get raise on lazy relation access: use `afetch()`. Signals are only
   sent while a receiver is connected for the model; without receivers the deletion sends none.
 - `prefetch_related()` on the deleted QuerySet, and on the base managers of related models, is
   ignored (Django runs the prefetch queries and discards them). The collected instances' pks are `None` afterwards, as in Django.
@@ -349,7 +356,7 @@ async def create_order(payload): ...
 ```
 
 The async write API (`acreate()`, `asave()`, ...) arrives with #20; until then a block groups the
-reads of `aq()` / `aobjects` and the commit hooks.
+reads of `aq()` / `aobjects`, the deletes of `aq(qs).adelete()` and the commit hooks.
 
 - One connection is pinned to the task that opened the block. Using it from another task (a
   `gather` or `TaskGroup` child, a task created inside the block), re-entrantly while a statement

@@ -1,9 +1,9 @@
-"""`aq(qs).adelete()` and `Model.aobjects` after the #94 review (ADR-0013 Decisions 1 and 10, ADR-0006):
-a QuerySet whose class overrides `delete()` (a soft delete) is refused with `NotImplementedError`
-before any query, however it was reached; the manager-wrapper refusal is raised by the call itself,
-not by awaiting it; a manager that defines `delete` keeps the blocking table on `Model.aobjects`;
-and the queryset-only hint names `.all().<name>()` only for `delete` / `adelete`. No SQL, no thread
-hop."""
+"""`aq(qs).adelete()` and `Model.aobjects` after the #94 reviews (ADR-0013 Decisions 1 and 10,
+ADR-0006): a QuerySet whose class overrides `delete()`, `adelete()` or `_raw_delete()` (a soft
+delete) is refused with `NotImplementedError` by the call itself (no coroutine is created), however
+it was reached; so is the wrapper of a manager; a manager that defines `delete` keeps the blocking
+table on `Model.aobjects`, and one that defines its own `adelete` is refused as such; and the
+queryset-only hint names `.all().<name>()` only for `delete` / `adelete`. No SQL, no thread hop."""
 
 import copy
 import inspect
@@ -18,12 +18,13 @@ from tests.support.deletion.models import (
     AsyncSoftDeleteQuerySet,
     ManagerDeletable,
     Purgeable,
+    RawDeleteQuerySet,
     SoftDeletable,
     SuperDeleteQuerySet,
     soft_delete_queryset,
 )
 from tests.support.deletion.scripted import missing_words
-from tests.support.object_models import Plain
+from tests.support.object_models import OwnAdeleted, Plain
 
 
 # --------------------------------------------------------------------------- a delete() override
@@ -84,17 +85,48 @@ from tests.support.object_models import Plain
             "overrides delete()",
             id="delete-aliased-to-another-django-function",
         ),
+        pytest.param(
+            lambda: aq(soft_delete_queryset(RawDeleteQuerySet)),
+            "RawDeleteQuerySet",
+            "overrides _raw_delete()",
+            id="raw-delete-override",
+        ),
     ],
 )
-async def test_adelete_refuses_a_queryset_class_that_overrides_delete(
+def test_adelete_refuses_a_queryset_class_that_overrides_delete_when_called_without_awaiting(
     no_sql, no_thread_hop, wrap, class_name, method
 ):
     # given
     wrapper = wrap()
-    # when / then: never Django's cascade in place of the user's delete()
+    # when / then: the call itself raises (no coroutine is created); never Django's cascade in
+    # place of the user's delete()
     with pytest.raises(NotImplementedError) as raised:
-        await wrapper.adelete()
+        wrapper.adelete()
     assert missing_words(raised.value, (class_name, method, "#22")) == []
+
+
+@pytest.mark.parametrize(
+    ("wrap", "advice"),
+    [
+        pytest.param(lambda: aq(soft_delete_queryset()), "call that delete()", id="delete"),
+        pytest.param(
+            lambda: aq(soft_delete_queryset(AsyncSoftDeleteQuerySet)),
+            "call that adelete()",
+            id="adelete",
+        ),
+        # Django's QuerySet.delete() reaches the override through Collector.delete
+        pytest.param(
+            lambda: aq(soft_delete_queryset(RawDeleteQuerySet)), "call delete()", id="raw-delete"
+        ),
+    ],
+)
+def test_adelete_refusal_of_an_override_names_the_method_to_call_instead(no_sql, wrap, advice):
+    # given
+    wrapper = wrap()
+    # when / then
+    with pytest.raises(NotImplementedError) as raised:
+        wrapper.adelete()
+    assert missing_words(raised.value, (advice,)) == []
 
 
 @pytest.mark.parametrize(
@@ -185,3 +217,15 @@ def test_aobjects_queryset_only_error_gives_no_all_hint_for_other_names(no_sql, 
         getattr(bound, name)
     assert missing_words(raised.value, (name, "queryset-only", "keeps it off managers")) == []
     assert f"all().{name}" not in str(raised.value)
+
+
+def test_aobjects_adelete_of_a_manager_that_defines_adelete_names_the_manager_s_method(
+    no_sql, no_thread_hop
+):
+    # given: the manager's class has its own `async def adelete`
+    bound = OwnAdeleted.aobjects
+    # when / then: refused as the manager's coroutine method, not as an unimplemented evaluator
+    with pytest.raises(NotImplementedError) as raised:
+        bound.adelete  # noqa: B018
+    words = ("OwnAdeleteManager.adelete", "manager's own adelete()")
+    assert missing_words(raised.value, words) == []

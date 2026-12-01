@@ -44,7 +44,9 @@ from tests.support.deletion.models import (
     Branch,
     Clamp,
     Composer,
+    Crate,
     CustomTarget,
+    Dock,
     Gate,
     Latch,
     LatchNote,
@@ -282,6 +284,10 @@ def _review_rows() -> list[Model]:
         Bin(pk=1, shelf_id=1),
         Bin(pk=2, shelf_id=1),
         Lid(pk=1, bin_id=1),
+        # dock-1: two crates, fast-deleted through a base manager overriding _raw_delete (r1)
+        Dock(pk=1, name="dock-1"),
+        Crate(pk=1, dock_id=1),
+        Crate(pk=2, dock_id=1),
     ]
 
 

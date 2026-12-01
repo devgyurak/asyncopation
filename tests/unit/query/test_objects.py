@@ -36,6 +36,7 @@ from tests.support.object_models import (
     manager_names,
     reads_of_a_blocked_manager_property_through_aobjects,
     reads_of_a_manager_property_through_aobjects,
+    reads_of_a_queryset_only_manager_property_through_aobjects,
     restore_marker,
     where_conditions,
 )
@@ -491,8 +492,24 @@ def test_a_manager_property_is_read_once_through_aobjects():
     assert (value, reads) == ("snapshot", 1)
 
 
-def test_a_blocked_name_is_refused_before_a_manager_property_of_that_name_is_read():
+@pytest.mark.parametrize(
+    ("name", "error_type"),
+    [
+        pytest.param("count", SyncEvaluationError, id="count"),
+        # only the manager's class is looked at (ADR-0013 Decision 1, re-review r11)
+        pytest.param("delete", SyncEvaluationError, id="delete"),
+        pytest.param("adelete", NotImplementedError, id="adelete"),
+    ],
+)
+def test_a_blocked_name_is_refused_before_a_manager_property_of_that_name_is_read(name, error_type):
     # when
-    error, reads = reads_of_a_blocked_manager_property_through_aobjects()
+    error, reads = reads_of_a_blocked_manager_property_through_aobjects(name)
     # then: the blocking table answers; the manager's property never ran
-    assert (type(error), reads) == (SyncEvaluationError, 0)
+    assert (type(error), reads) == (error_type, 0)
+
+
+def test_a_queryset_only_name_a_manager_property_provides_is_read_once():
+    # when: the name is queryset-only on the QuerySet but the manager defines it (review q7)
+    value, reads = reads_of_a_queryset_only_manager_property_through_aobjects()
+    # then: the single read serves both the queryset-only test and the value
+    assert (value, reads) == ("resolved", 1)

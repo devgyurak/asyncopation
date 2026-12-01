@@ -466,3 +466,12 @@ class CollectorState:
             pks = tuple({obj.pk for obj in objs})
             result.append((field, value, combined_updates, model, pks))
         return result
+
+
+_DJANGO_RAW_DELETE = vars(QuerySet)["_raw_delete"]
+
+
+def overrides_raw_delete(queryset: Any) -> bool:
+    """Whether the class of a fast-delete QuerySet overrides ``_raw_delete``, which Django's
+    ``Collector.delete`` calls for it and ``raw_delete_core`` would bypass (ADR-0013 Decision 1)."""
+    return getattr(type(queryset), "_raw_delete", _DJANGO_RAW_DELETE) is not _DJANGO_RAW_DELETE

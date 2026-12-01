@@ -220,11 +220,18 @@ async def test_adelete_of_random_querysets_matches_django(delete_env, spec: Dele
     # when: our side inside a rolled-back block, so every example starts from the seed
     pair = await compare_build(build, receivers=receivers, mode="in-block")
     # then
-    assert (pair.ours.result, pair.ours.error, pair.ours.rows, pair.ours.calls) == (
+    assert (
+        pair.ours.result,
+        pair.ours.error,
+        pair.ours.rows,
+        pair.ours.calls,
+        pair.ours.shapes,
+    ) == (
         pair.django.result,
         pair.django.error,
         pair.django.rows,
         pair.django.calls,
+        pair.django.shapes,
     )
 
 

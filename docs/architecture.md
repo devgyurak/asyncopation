@@ -159,13 +159,17 @@ part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves
 `_django.update` and `_django.deletion`.
 
 Deletion (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md), Proposed):
-`AsyncQuerySet.adelete()` calls `deletion.api.delete_queryset`, Django's `QuerySet.delete`: the
-preamble (`_django.deletion.delete_query_of`: Django's checks, the write alias, no ordering, no
+`AsyncQuerySet.adelete()` first refuses, when called, a QuerySet class that overrides `delete`,
+`adelete` or `_raw_delete` (a soft delete the port would bypass: `NotImplementedError`), then calls
+`deletion.api.delete_queryset`, Django's `QuerySet.delete`: the preamble
+(`_django.deletion.delete_query_of`: Django's checks, the write alias, no ordering, no
 `prefetch_related` lookups), then two cores around an immutable `deletion.plan.DeletionPlan`.
 `deletion.collect.collect_core` (driven by `run_scopeless_core`, because it builds QuerySets
 through `_base_manager` and runs routers and model code) is `Collector.collect`: every QuerySet
 truthiness is an `Evaluate`, `get_del_batches` a `BatchSize`, the RESTRICT check an `Evaluate`,
-CASCADE a `yield from`; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
+CASCADE a `yield from`; the related QuerySets drop the base manager's `prefetch_related` lookups,
+the rows of a PROTECT / RESTRICT relation are loaded whole (not `.only()`: they end up in the
+error), a fast-delete QuerySet whose class overrides `_raw_delete` is refused; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
 (identity, `SKIP_COLLECTION`, the `SET(...)` closure's shape) and run inline; `SET(callable)`,
 custom handlers and - until #22's last PR - multi-table parents and `GenericRelation` raise
 `NotImplementedError`, all before any write. `CollectorState` in `_django.deletion` is the
@@ -175,7 +179,8 @@ Collector without I/O. `deletion.delete.delete_core` (driven by `run_core` on th
 signal has live receivers for the model, checked per instance: ADR-0013 Decision 5) and the write cores of
 `engine.write`. The entry function resets the pks after the run returned. `Model.aobjects` has no
 `delete` / `adelete` (queryset-only, as on Django's managers; `_django.managers.is_queryset_only`,
-checked before the blocking tables, partially superseding ADR-0009 Decision 3 step 4), and
+checked on the manager's class before the blocking tables, so a manager property of a blocked name
+never runs; partially superseding ADR-0009 Decision 3 step 4), and
 `adelete()` on the wrapper of a manager itself (`aq(Model.objects)`) raises `AttributeError`.
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,

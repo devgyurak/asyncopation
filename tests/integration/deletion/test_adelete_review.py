@@ -113,8 +113,9 @@ async def test_reading_the_objects_of_a_delete_error_runs_no_query(delete_env, n
 async def test_alist_after_adelete_of_a_filled_cache_raises_on_lazy_access(delete_env, kind):
     # when: the wrapper's QuerySet was evaluated synchronously before adelete()
     outcome = await alist_after_adelete_of_a_filled_cache(kind)
-    # then: FETCH_RAISE_PEERS, never a synchronous query
-    assert outcome.rows == 1
+    # then: the new row, read again (not the deleted one from the cache); FETCH_RAISE_PEERS,
+    # never a synchronous query
+    assert outcome.labels == ["f-new"]
     assert outcome.lazy_error == "FieldFetchBlocked"
 
 

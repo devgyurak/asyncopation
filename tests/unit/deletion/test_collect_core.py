@@ -261,6 +261,16 @@ def test_collect_core_plan_holds_the_instances_it_evaluated(alias):
         pytest.param("mti-child", ("#22", "Kiosk"), id="mti-child"),
         pytest.param("mti-child-by-cascade", ("#22", "Kiosk"), id="mti-child-by-cascade"),
         pytest.param("generic-relation", ("#22", "Book"), id="generic-relation"),
+        pytest.param(
+            "raw-delete-fast-related",
+            ("#22", "RawDeleteQuerySet", "deletion_unit.Crate", "_raw_delete()", "call delete()"),
+            id="raw-delete-fast-related",
+        ),
+        pytest.param(
+            "raw-delete-root",
+            ("#22", "RawDeleteQuerySet", "deletion_unit.Crate", "_raw_delete()", "call delete()"),
+            id="raw-delete-root",
+        ),
     ],
 )
 def test_collect_core_refuses_an_unsupported_relation_or_model(alias, case, words):
@@ -295,6 +305,29 @@ def test_collect_core_refuses_an_mti_child_before_reading_its_parent(alias):
     # then
     assert run.brief == [("Evaluate", "catalog.Kiosk")]
     assert type(run.error) is NotImplementedError
+
+
+@pytest.mark.parametrize(
+    ("case", "requests"),
+    [
+        # the dock is read and its crates batched; the crates' QuerySet is never evaluated
+        pytest.param(
+            "raw-delete-fast-related",
+            [("Evaluate", "deletion_unit.Dock"), ("BatchSize", ("dock",), 1)],
+            id="raw-delete-fast-related",
+        ),
+        pytest.param("raw-delete-root", [], id="raw-delete-root"),
+    ],
+)
+def test_collect_core_refuses_a_fast_delete_whose_queryset_overrides_raw_delete_without_a_plan(
+    alias, case, requests
+):
+    # when: Django's Collector.delete would call the class's _raw_delete() for this fast delete
+    run = our_collect(case, alias)
+    # then: refused while collecting (only reads were asked for), so the delete core never runs
+    assert type(run.error) is NotImplementedError
+    assert run.brief == requests
+    assert run.plan is None
 
 
 def test_collect_core_collects_a_market_without_kiosks(alias):

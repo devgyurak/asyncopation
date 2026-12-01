@@ -19,7 +19,8 @@ raised before the delete core writes anything.
 # `bulk_related_objects` (GenericRelation) raise NotImplementedError where Django would read them;
 # CASCADE reads `can_defer_constraint_checks` from the argument the entry function read from the
 # compile-only wrapper; the related objects of a PROTECT / RESTRICT relation are not deferred (they
-# end up in the error); `force_collection` is not ported.
+# end up in the error); a fast-delete QuerySet whose class overrides `_raw_delete` raises
+# NotImplementedError (Django would call the override); `force_collection` is not ported.
 
 from __future__ import annotations
 
@@ -95,7 +96,7 @@ class _Collect:
     ) -> Core[None]:
         state = self.state
         if state.can_fast_delete(objs):
-            state.fast_deletes.append(objs)
+            _add_fast_delete(state, objs)
             return
         if dd.is_unevaluated(objs):
             yield Evaluate(objs)  # `if not objs` of Collector.add
@@ -173,7 +174,7 @@ class _Collect:
             batches = yield from self.get_del_batches(new_objs, related_fields)
             for batch in batches:
                 sub_objs = state.related_objects(related_model, related_fields, batch)
-                state.fast_deletes.append(sub_objs)
+                _add_fast_delete(state, sub_objs)
         for field in model._meta.private_fields:
             if hasattr(field, "bulk_related_objects"):
                 # It's something like generic foreign key.
@@ -227,3 +228,16 @@ class _Collect:
             state.add_field_update(field, value, sub_objs)
         else:
             raise AssertionError(f"collect_core: no handler for {kind}")
+
+
+def _add_fast_delete(state: Any, queryset: Any) -> None:
+    """Record a fast delete; a QuerySet class overriding ``_raw_delete`` (which Django would call
+    for it) is refused in the collect phase, before any write (ADR-0013 Decision 1)."""
+    if dd.overrides_raw_delete(queryset):
+        raise NotImplementedError(
+            f"adelete() reaches a {type(queryset).__qualname__} of "
+            f"{queryset.model._meta.label} to fast-delete: the class overrides _raw_delete(), "
+            "which asyncopation's port of Collector.delete would bypass; call delete() instead "
+            "(#22)"
+        )
+    state.fast_deletes.append(queryset)

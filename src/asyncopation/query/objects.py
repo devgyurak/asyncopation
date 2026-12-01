@@ -203,10 +203,14 @@ class AsyncObjects:
         if manager is None:
             raise self._asyncopation_unbound(name)
         if name in BLOCKED_NAMES:
-            # Refused before the manager is read (a property of that name never runs), except
-            # that a queryset-only name the manager lacks says so first.
-            if dm.is_queryset_only(manager, name) and not hasattr(manager, name):
+            # Refused before the manager is read: only its class is looked at, so a property of
+            # that name never runs. A queryset-only name the manager's class does not define says
+            # so first (ADR-0013 Decision 1); a manager's own `adelete` is a coroutine method.
+            defined = hasattr(type(manager), name)
+            if not defined and dm.is_queryset_only(manager, name):
                 raise self._asyncopation_queryset_only(name)
+            if defined and name == "adelete":
+                raise _refused(manager, name, "is the manager's own adelete()")
             refuse_blocked(name)
         # Read once: the queryset-only test runs only for a name the manager lacks, and an
         # attribute it has (a property, say) is not read a second time below.

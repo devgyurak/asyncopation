@@ -1088,6 +1088,13 @@ reason = "Its `queryset_only = True` marker (with `adelete`'s) is what `_django.
 verified_against = "6.1.3"
 ported = true
 
+[[attribute]]
+owner = "django.db.models.query.QuerySet"
+names = ["delete", "_raw_delete"]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/managers.py", "src/asyncopation/query/queryset.py"]
+reason = "Identity and markers, not a port (the ports are the rows above): `aq(qs).adelete()` refuses a QuerySet class whose `delete` / `adelete` / `_raw_delete` is not Django's own function object, and the collect core refuses a fast-delete QuerySet whose class overrides `_raw_delete`, because Django's delete would call the override the ports bypass (ADR-0013 Decision 1); `_django.managers.is_queryset_only` reads the `queryset_only` markers of `delete` / `adelete`"
+verified_against = "6.1.3"
+
 [[internal]]
 module = "django.db.models.deletion"
 names = ["SKIP_COLLECTION", "get_candidate_relations_to_delete"]

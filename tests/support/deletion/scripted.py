@@ -46,7 +46,9 @@ from harness.catalog.models import (
 from tests.support.deletion.models import (
     Branch,
     Composer,
+    Crate,
     CustomTarget,
+    Dock,
     Gate,
     LookalikeTarget,
     Node,
@@ -160,6 +162,10 @@ REFUSED: dict[str, Callable[[str], QuerySet[Any]]] = {
     "mti-child": lambda alias: Kiosk.objects.using(alias).all(),
     "mti-child-by-cascade": lambda alias: Market.objects.using(alias).filter(name="market-0"),
     "generic-relation": lambda alias: Book.objects.using(alias).all(),
+    # a fast delete whose QuerySet class overrides _raw_delete (re-review r1): reached through a
+    # CASCADE (Crate's base manager), or as the root QuerySet itself
+    "raw-delete-fast-related": lambda alias: Dock.objects.using(alias).filter(name="dock-1"),
+    "raw-delete-root": lambda alias: Crate.objects.using(alias).all(),
 }
 """QuerySets the collect core refuses with ``NotImplementedError`` (ADR-0013 Decisions 6, 9)."""
 

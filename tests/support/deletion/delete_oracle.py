@@ -157,12 +157,46 @@ def _spoke_disconnects_itself(sink: Sink) -> Generator[None]:
         signals.pre_delete.disconnect(sender=Spoke, dispatch_uid=uid)
 
 
+@contextlib.contextmanager
+def _spoke_post_delete_disconnects_itself(sink: Sink) -> Generator[None]:
+    """A recording ``post_delete`` receiver for ``Spoke`` (and no ``pre_delete`` one) that
+    disconnects itself at its first call: the later spokes' ``post_delete`` has no receiver."""
+    uid = f"delete-oracle-post-once-{next(_UIDS)}"
+
+    def once(sender: Any, instance: Any, **kwargs: Any) -> None:
+        sink.append(_signal_event(signals.post_delete, sender, instance))
+        signals.post_delete.disconnect(sender=Spoke, dispatch_uid=uid)
+
+    signals.post_delete.connect(once, sender=Spoke, weak=False, dispatch_uid=uid)
+    try:
+        yield
+    finally:
+        signals.post_delete.disconnect(sender=Spoke, dispatch_uid=uid)
+
+
+@contextlib.contextmanager
+def _spoke_post_delete_only(sink: Sink) -> Generator[None]:
+    """A recording ``post_delete`` receiver for ``Spoke``; ``pre_delete`` has none."""
+    uid = f"delete-oracle-post-only-{next(_UIDS)}"
+
+    def receiver(sender: Any, instance: Any, **kwargs: Any) -> None:
+        sink.append(_signal_event(signals.post_delete, sender, instance))
+
+    signals.post_delete.connect(receiver, sender=Spoke, weak=False, dispatch_uid=uid)
+    try:
+        yield
+    finally:
+        signals.post_delete.disconnect(sender=Spoke, dispatch_uid=uid)
+
+
 SCENARIOS: dict[str, Callable[[Sink], contextlib.AbstractContextManager[Any]]] = {
     "no-receivers": _none,
     "receivers-for-every-sender": _all,
     "receivers-for-spokes-only": _spokes_only,
     "hub-receiver-connects-spoke-receivers": _hub_connects_spoke,
     "spoke-receiver-disconnects-itself": _spoke_disconnects_itself,
+    "spoke-post-delete-receiver-disconnects-itself": _spoke_post_delete_disconnects_itself,
+    "spoke-post-delete-only": _spoke_post_delete_only,
 }
 SCENARIO_NAMES = sorted(SCENARIOS)
 

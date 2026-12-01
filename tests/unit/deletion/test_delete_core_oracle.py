@@ -1,10 +1,11 @@
 """The delete core (ADR-0013 Decision 5) beside Django's `Collector.delete` over the same collect
 (no database, `tests/support/deletion/delete_oracle.py`): the same transaction requests, statements
-(SQL and parameters) and signals in the same order, and the same result, under five receiver
-scenarios. A `SendSignal` is asked only when a receiver would run, checked per instance as
-`Signal.asend` returns early (review M3): none without receivers, only for the model that has one,
-for the spokes once a hub's receiver connected theirs, and not for the later spokes once a spoke's
-receiver disconnected itself."""
+(SQL and parameters) and signals in the same order, and the same result, under seven receiver
+scenarios. A `SendSignal` is asked only when a receiver would run, checked per instance and per
+signal as `Signal.asend` returns early (review M3, re-review r3): none without receivers, only for
+the model that has one, for the spokes once a hub's receiver connected theirs, not for the later
+spokes once a spoke's `pre_delete` or `post_delete` receiver disconnected itself, and `post_delete`
+alone for a model with only a `post_delete` receiver."""
 
 import pytest
 
@@ -91,3 +92,21 @@ def test_delete_core_stops_signalling_once_the_last_receiver_disconnected(alias)
     ours = our_delete("hub-2", alias, "spoke-receiver-disconnects-itself")
     # then: checked per instance, so the later spokes are not signalled
     assert signal_events(ours) == [("signal", "pre_delete", "catalog.Spoke", 104)]
+
+
+def test_delete_core_stops_post_delete_once_its_last_receiver_disconnected(alias):
+    # when: the spokes' only post_delete receiver disconnects itself at its first call
+    ours = our_delete("hub-2", alias, "spoke-post-delete-receiver-disconnects-itself")
+    # then: checked per instance (the spokes are deleted in reverse order), so only the first
+    assert signal_events(ours) == [("signal", "post_delete", "catalog.Spoke", 106)]
+
+
+def test_delete_core_sends_post_delete_to_a_post_delete_only_receiver(alias):
+    # when: Spoke has a post_delete receiver and no pre_delete one
+    ours = our_delete("hub-2", alias, "spoke-post-delete-only")
+    # then: post_delete for the three spokes, no pre_delete
+    assert signal_events(ours) == [
+        ("signal", "post_delete", "catalog.Spoke", 106),
+        ("signal", "post_delete", "catalog.Spoke", 105),
+        ("signal", "post_delete", "catalog.Spoke", 104),
+    ]

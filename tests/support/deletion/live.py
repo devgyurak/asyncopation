@@ -1114,7 +1114,9 @@ async def django_error_objects_deferred(name: str) -> set[str]:
 
 @dataclass(frozen=True)
 class ReusedCache:
-    rows: int
+    labels: list[str]
+    """The ``label`` of every row the wrapper's ``alist()`` read after the delete (a stale cache
+    would still hold the deleted ``f-0``)."""
     lazy_error: str | None
     """What reading the first row's ``defaulted`` (a foreign key) lazily raised."""
 
@@ -1151,7 +1153,7 @@ async def alist_after_adelete_of_a_filled_cache(kind: str) -> ReusedCache:
         rows[0].defaulted  # noqa: B018
     except Exception as exc:
         lazy_error = type(exc).__name__
-    return ReusedCache(len(rows), lazy_error)
+    return ReusedCache([row.label for row in rows], lazy_error)
 
 
 # -- a raising receiver in autocommit (review m18) -------------------------------------------------

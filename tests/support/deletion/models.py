@@ -316,6 +316,14 @@ class AliasedDeleteQuerySet(models.QuerySet):
     delete = models.QuerySet.update  # ty: ignore[incompatible-method-override] - the alias under test
 
 
+class RawDeleteQuerySet(models.QuerySet):
+    """Overrides only ``_raw_delete()``, which Django's ``Collector.delete`` calls for a fast delete
+    (a soft delete that removes nothing; re-review r1 of #22)."""
+
+    def _raw_delete(self, using: Any) -> int:
+        return 0
+
+
 class SoftDeletable(_Labelled):
     name = models.CharField(max_length=10)
 
@@ -332,6 +340,44 @@ class _DeletingManager(models.Manager):
 
 class ManagerDeletable(_Labelled):
     objects = _DeletingManager()
+    aobjects = AsyncObjects()
+
+
+# -- a fast-deleted relation whose base manager overrides _raw_delete (re-review r1) ---------------
+class Dock(_Labelled):
+    """Deleting a dock cascades to its crates; nothing else references a crate, so they are
+    fast-deleted through ``Crate._base_manager``, whose QuerySet class overrides ``_raw_delete``."""
+
+    name = models.CharField(max_length=10)
+
+
+class Crate(_Labelled):
+    dock = models.ForeignKey(Dock, on_delete=models.CASCADE, related_name="crates")
+
+    objects = RawDeleteQuerySet.as_manager()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        base_manager_name = "objects"
+
+
+# -- a manager that hands out an evaluated QuerySet (re-review r2) --------------------------------
+class _EvaluatedManager(models.Manager):
+    """``get_queryset()`` returns a QuerySet whose result cache is already filled (without I/O), so
+    ``Model.aobjects.all()`` wraps it as a prefetched manager QuerySet, which ``adelete()``
+    accepts."""
+
+    def get_queryset(self) -> Any:
+        queryset = super().get_queryset()
+        queryset._result_cache = [self.model(pk=1, name="kept")]
+        return queryset
+
+
+class Kept(_Labelled):
+    name = models.CharField(max_length=10)
+
+    objects = _EvaluatedManager()
     aobjects = AsyncObjects()
 
 

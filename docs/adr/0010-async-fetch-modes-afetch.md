@@ -68,7 +68,8 @@
   required changes applied; final re-review 2026-12-01: APPROVE; review-round-3 design check 2026-12-01: APPROVE WITH CHANGES
   (detach-and-restore instead of the registry, and 2 required changes applied); review-round-3
   re-review 2026-12-01: APPROVE; review-findings design check 2026-12-01: APPROVE WITH CHANGES, 3
-  required changes applied; re-review 2026-12-01: APPROVE)
+  required changes applied; re-review 2026-12-01: APPROVE; re-review 2026-12-01 (Decision 8
+  write-back exception): APPROVE WITH CHANGES, 6 wording changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -402,15 +403,19 @@ Banned (non-negotiable 1; ADR-0007 option B).
      pre-checks without the relation's statement (Decision 8). A covering write-back (a non-concrete
      relation, which Django's loop always processes) replaces or clears what another task assigned
      during its statement, as `refresh_from_db` would (Decision 8's exception for the write-back,
-     below), so the relation is loaded again; when that assignment also wrote the key (None for an
-     unsaved object), the next pass keeps that key (Decision 8) and answers it: None for a nullable
-     relation, `RelatedObjectDoesNotExist` otherwise, where Django, whose `__get__` read the key's
-     absence before the link load, lets `_check_parent_chain` overwrite it with the link's value and
-     loads the relation (two statements). When the call ends with an exception (no row, a refusal,
+     below), so the relation is loaded again; when that assignment also wrote the key with another
+     value than the link's (None for an unsaved object), the next pass keeps that key (Decision 8)
+     and answers it as `__get__` does for it (for None: None for a nullable relation,
+     `RelatedObjectDoesNotExist` otherwise, after one statement; for another pk, the relation's
+     statement for that pk), where Django, whose `__get__` read the key's absence before the link
+     load, stores the link's value that `_check_parent_chain` returns over it and loads that relation
+     (two statements). When the call ends with an exception (no row, a refusal,
      cancellation) while the relation is still uncached and the key unchanged, the copy is put back,
      as an interrupted Django access leaves it; an `Exception` the restore itself raises becomes a
      note on the original exception, which is re-raised unchanged (a cancellation and
-     `GeneratorExit` included), as `run_scopeless_core` treats `close()`. `Fetcher.key` never loads: it returns a `DEFERRED` sentinel while a key
+     `GeneratorExit` included), as `run_scopeless_core` treats `close()`; a `BaseException` that is
+     no `Exception` (`KeyboardInterrupt`) raised by the restore propagates instead, chained to the
+     original, as `run_scopeless_core` lets one from `close()` propagate. `Fetcher.key` never loads: it returns a `DEFERRED` sentinel while a key
      attname is deferred. Termination: the nested call returns only with the attname loaded (it raises
      otherwise) and nothing is awaited between its return and the next pass, so each pass that loads
      makes the next read it loaded; a relation's nested load is a field load, and a field's only
@@ -607,11 +612,13 @@ Banned (non-negotiable 1; ADR-0007 option B).
      without a query, a changed pk loads again. Otherwise the write-back runs as one unit, as Django's
      `refresh_from_db` does, and this is an exception to the rule that what another task sets during
      the await is kept: every relation cache the write-back covers (a relation whose attname that
-     refresh loaded, a non-concrete relation, an MTI parent link) is copied from
+     refresh loaded, among them always the MTI parent link that is the child's pk, and every
+     non-concrete relation) is copied from
      `refresh_from_db`'s instance or cleared, whatever another task cached or assigned there
      meanwhile. That value is lost: a parent another task built from the child's columns, or an
      object it assigned, is replaced or cleared and the relation loads again on its next access (an
-     MTI parent without a query). It applies to every field one-path load, not only to a nested key
+     MTI parent link is rebuilt from the child's columns without a query only where Decision 2's
+     one-path does so). It applies to every field one-path load, not only to a nested key
      load, and the same follows in a sequential order (`afetch(child, "place_ptr")`, then a field
      load), as in Django. When the
      requester's pk changed during the many-path, `afetch` runs `__get__` again too. A pk another
@@ -769,11 +776,12 @@ Banned (non-negotiable 1; ADR-0007 option B).
   Django's one-path runs and its many-path ignores) are refused on both field paths, and a nested
   load whose attname's class attribute is no `DeferredAttribute` (which Django would call) is
   refused (Decision 2's mark); a
-  `refresh_from_db` override is not called (Decision 4, with the reason in its mark); a field
-  one-path's write-back replaces or clears a relation cache another task set during its await, as
-  `refresh_from_db` does (Decision 8's exception), and when that task also wrote a key the parent
-  chain would answer, the call keeps that key where Django overwrites it with the link's value
-  (Decision 2's mark).
+  `refresh_from_db` override is not called (Decision 4, with the reason in its mark). Not a
+  divergence from Django but an exception to Decision 8's keep rule: a field one-path's write-back
+  replaces or clears a relation cache another task set during its await, as `refresh_from_db`
+  does; a divergence that follows from it: when that task also wrote a key the parent chain would
+  answer, the call keeps that key where Django stores the link's value over it (Decision 2's
+  mark).
 - *Added 2026-12-01 (#15, PR #95):* user code that runs during the construction of an instance
   `aq()`, `aobjects` or `afetch` builds (`__init__`, `pre_init` / `post_init` handlers, a `from_db()`
   override before `super().from_db()` returns) sees `FETCH_ONE`; a lazy load there raises
@@ -956,7 +964,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   (saved and unsaved, one statement) and during a peers' link `in_bulk`, a non-concrete
   `ForeignObject` whose link write-back copies a `post_init` handler's object (taken off, two
   statements) and replacing what another task assigned during its statement (the relation loaded
-  again, or Django's error for a None key), a link write-back that is not the last await's never
+  again for a saved assignment; for an unsaved one, the None key kept and
+  `RelatedObjectDoesNotExist` raised after one statement, Decision 2's recorded difference; for
+  another pk, that pk's relation statement), a link write-back that is not the last await's never
   taking off a relation cached later, a failing restore attached as a note (never replacing the error or a cancellation), the
   saved peers' count in the many-path's `BatchSize`, a parent-chain key on the many-path, two deferred
   key columns of a `ForeignObject` (three statements; an object assigned during the second column's

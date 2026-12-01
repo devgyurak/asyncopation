@@ -729,8 +729,12 @@ async def test_a_covering_link_write_back_s_copy_is_taken_off_as_django_ignores_
 
 @pytest.mark.parametrize(
     ("assigned_pk", "expected", "statements"),
-    [(7, (None, "loaded"), 2), (None, ("RelatedObjectDoesNotExist", "None"), 1)],
-    ids=["saved", "unsaved"],
+    [
+        (7, (None, "loaded"), 2),
+        (8, (None, "loaded"), 2),
+        (None, ("RelatedObjectDoesNotExist", "None"), 1),
+    ],
+    ids=["saved", "another-pk", "unsaved"],
 )
 @pytest.mark.parametrize("mode", MODES)
 async def test_a_covering_link_write_back_replaces_what_another_task_assigned_meanwhile(
@@ -755,6 +759,7 @@ async def test_a_covering_link_write_back_replaces_what_another_task_assigned_me
     # would overwrite it with the link's value through `_check_parent_chain`: a recorded difference)
     assert (outcome.error_type, str(outcome.value)) == expected
     assert len(outcome.statements) == statements
+    assert outcome.params[1:] == [(assigned_pk,)] * (statements - 1)
 
 
 async def test_a_key_answered_by_the_parent_chain_on_the_many_path(compile_env):

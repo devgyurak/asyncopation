@@ -245,7 +245,7 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
 - With other tasks: a relation another task caches, or a field value it writes, while the query runs
   is kept and returned, except a relation cache that a field's one-instance reload
   (`refresh_from_db`'s write-back) refreshes: as in Django, the reload replaces or clears it (an MTI
-  parent link, a non-concrete relation), and the relation loads again; if another task changes the instance's key (for a field, its pk) meanwhile,
+  child's parent link, a non-concrete relation), and the relation loads again; if another task changes the instance's key (for a field, its pk) meanwhile,
   `afetch()` runs again for the new key (a relation that task cached is returned without a query); a
   peer whose pk changed is left deferred. A cancelled `afetch()` leaves every relation cache and
   field as it was; a key column loaded before the relation's query stays loaded (with the related

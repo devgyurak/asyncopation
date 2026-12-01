@@ -12,6 +12,7 @@
 - Amended: 2026-11-30 (#19, PR #78) - Decision 7 (`async_atomic` closes a stream still open before the block's closing statement, ADR-0011), Decision 10b (the executor enforces one flag of the `async_atomic` policy: the `PinnedExecutor.transaction` slot typed by a read-only `TransactionState` Protocol (`needs_rollback`, `rollback_exc`), the `needs_rollback` gate on statements, streams and savepoint calls but not on `begin` / `commit` / `rollback`, public `check_owner()` and `close_streams()`; the policy itself is ADR-0011) and new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #78 review (direction chosen by the maintainer 2026-11-30 on #19); architect verdict: APPROVE (architect review 2026-11-30, final PR #78 text)
 - Amended: 2026-11-30 (#19, PR #88) - Decision 3 (a pin opened inside an async generator is usable only while that generator runs, ADR-0011 Decision 5 amendment; only the pin's creator is recorded, so a nested block held by a generator goes through ADR-0011 Decision 6; the frame walks stop at the current task's coroutine frame (a task whose coroutine has no `cr_frame` walks the whole stack)), Decision 10b (`check_owner()` includes that check) and Validation; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #88 review (direction chosen by the maintainer 2026-11-30 on the #19 implementation review); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the generator-held pin guard, 6 changes applied; the bounded frame walk and the `cr_frame` limit: APPROVE WITH CHANGES, changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Decision 6c (a cancelled autocommit statement is cancelled and rolled back by the driver on PostgreSQL; on MySQL / MariaDB asyncmy discards the connection and the server keeps running the statement, ADR-0003 Decision 7; the cancel itself does not break the executor, but a later statement in the same `pin()` outside a transaction raises `InterfaceError` on MySQL / MariaDB, and a later `begin()` there breaks the executor; maintainer decision 2026-11-30: a documented limit of 7a, revisited before anything pins outside a transaction where users reach it, including #19's raw `pin()` block), Validation (new item); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
+- Amended: 2026-12-01 (#22, PR #90) - Decision 3 (`pin()` adds its entry to the mapping that is current when it sets it, not to the one it read before its pool checkout: coroutines that share one Context - Django's `Signal.asend` runs every async receiver of one send in one Context and copies it back to the caller - would otherwise drop a sibling's pin or revive a closed one; a sibling still sees the other's pin, ADR-0013 Decision 10) and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01 of the PR #90 wording, 1 change applied)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -105,6 +106,14 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    residual risk of identity reuse. The cost is one walk of the caller frames per new pin
    (`sys._getframe` creates the frame objects along it) and, only for a generator-held pin, one
    walk per use (a refusal walks the whole stack, on the error path only).
+   *Amended 2026-12-01 (#22, PR #90): "replaced on entry" means the entry is added to the mapping
+   that is current when `pin()` sets it, after its awaits (`ensure_driver`, the pool checkout), not
+   to a mapping read before them. Coroutines that share one Context - Django's `Signal.asend` runs
+   every async receiver of one send in one shared Context and copies it back into the caller's -
+   would otherwise lose a sibling's entry (that sibling's statements running silently on a
+   borrowed executor in autocommit) or revive a closed pin. Sharing the Context still makes one
+   coroutine's pin visible to the others, which then get `ConcurrentQueryError` on that alias
+   ([ADR-0013](0013-async-collector-and-adelete.md) Decision 10).*
 4. **Nested blocks.** `async_atomic` on the same alias in a non-owner task raises (it never opens an
    independent transaction on another connection; *amended 2026-11-25 (#5, PR #61): `pin()` raises
    `ConcurrentQueryError` with its own message*). `async_atomic` on a different alias is
@@ -314,3 +323,7 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
   (`test_a_begin_after_a_cancelled_read_keeps_the_pin`, all in
   `tests/integration/test_read_api_differential.py`; unit:
   `test_a_lost_connection_at_begin_breaks_the_pin`).
+- *Added 2026-12-01 (#22, PR #90):* integration: two coroutines sharing one Context (Django's
+  `Signal.asend`) pin different aliases concurrently and both entries survive; a pin closed by one
+  is not revived in the caller's context ([ADR-0013](0013-async-collector-and-adelete.md)
+  Validation).

@@ -374,11 +374,12 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       instead of replacing the first, also after such a write-back (ADR-0001 Decision 3). Such a
       write-back can put a receiver's closed pin back into the shared Context, where a sibling's
       later query on that alias raises `ConcurrentQueryError`; when the send returns, `adelete()`
-      removes from the caller's Context every pin whose block closed during the send and keeps
-      the open ones, including a pin that a task sharing the caller's Context opened during the
-      send (merged, not overwritten: the caller's Context may itself be shared), and restores an
-      entry that was already closed before the send (a pin the caller inherited after its block
-      ended, ADR-0001 Decision 5), so the caller's next query is unaffected. A receiver's pin left
+      removes from the caller's Context the pins of that Context whose blocks closed during the
+      send and keeps the open ones, including a pin that a task sharing the caller's Context
+      opened during the send (merged, not overwritten: the caller's Context may itself be
+      shared), and keeps or restores a pin the caller inherited from another Context, closed
+      before or during the send (its later use still raises, ADR-0001 Decision 5), so the
+      caller's next query is what it would be without the receivers. A receiver's pin left
       open after the send (a suspended async generator holding it) stays visible to the caller,
       whose next query on that alias raises `ConcurrentQueryError`. A `Signal.asend` the user awaits outside `adelete()` gets
       no such cleanup, and a task a receiver creates between a write-back and its next statement
@@ -429,8 +430,10 @@ This makes the collector items of ADR-0007 Validation concrete:
   pins and run in their own transactions; with one receiver awaiting a nested `Signal.asend` and,
   separately, `sync_to_async`, a sibling receiver's open block keeps its executor and its
   statements run on its pinned connection, at pin level and through `SendSignal`; after the send
-  the caller's mapping holds no pin closed during it and still holds its own, also when the caller
-  shares its Context with a task that opens or closes a pin during the send; a sibling querying
+  the caller's mapping holds no pin of its Context closed during it and still holds its own, also
+  when the caller shares its Context with a task that opens or closes a pin during the send, and
+  it still holds a pin inherited from another Context, closed before or during the send (its use
+  raises); a sibling querying
   the other's pinned alias gets `ConcurrentQueryError`, and so does a sibling opening a block on
   the same alias, also after a write-back (the first block keeps its pin; the refused pin returns
   its connection - the fake driver's release record - and ends its in-flight unit); a sync

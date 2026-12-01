@@ -63,8 +63,8 @@
   the field one-path write-back as an exception to the keep rule; the relation while its copy is
   off the instance; cancellation per stage),
   Decision 9 (the ported functions, pins and ledger rows), Consequences (the divergences; the
-  construction-time limitation) and new Validation items; approved by: to be confirmed in the PR
-  review; architect verdict: APPROVE (design check 2026-12-01, 9 required changes applied; amendment
+  construction-time limitation) and new Validation items; approved by: maintainer (@devgyurak),
+  2026-12-01 in the PR #95 review; architect verdict: APPROVE (design check 2026-12-01, 9 required changes applied; amendment
   review 2026-12-01: APPROVE WITH CHANGES, 3 required changes applied; re-review 2026-12-01: APPROVE;
   review-round-1 re-review 2026-12-01: APPROVE; review-round-2 design check 2026-12-01: APPROVE WITH
   CHANGES, 11 required changes applied; review-round-2 re-review 2026-12-01: APPROVE WITH CHANGES, 3
@@ -72,7 +72,9 @@
   (detach-and-restore instead of the registry, and 2 required changes applied); review-round-3
   re-review 2026-12-01: APPROVE; review-findings design check 2026-12-01: APPROVE WITH CHANGES, 3
   required changes applied; re-review 2026-12-01: APPROVE; re-review 2026-12-01 (Decision 8
-  write-back exception): APPROVE WITH CHANGES, 6 wording changes applied; then APPROVE)
+  write-back exception): APPROVE WITH CHANGES, 6 wording changes applied; then APPROVE); the
+  Validation scope mark accepted by the maintainer as a clarification of scope (Decision 4's
+  `refresh_from_db` port already implied it), 2026-12-01
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /

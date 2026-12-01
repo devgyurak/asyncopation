@@ -9,7 +9,7 @@ from typing import Any
 
 from tests.support.aio import wait_until
 from tests.support.drivers.admin import admin_scalar, backend_ends, backend_exists, settled_stats
-from tests.support.drivers.probes import backend_pid, in_transaction
+from tests.support.drivers.probes import backend_pid, client_of, in_transaction, same_open_client
 from tests.support.executors.ops import raised_by
 
 SLEEP = 30
@@ -22,6 +22,8 @@ class CancelAndRollback:
     backend_ended: bool
     old_pid: int
     fresh_pid: int
+    same_client: bool
+    """The next borrow got the same client connection, still open (the driver kept it)."""
 
 
 async def _backend_gone_after_borrow(driver: Any, pid: int, *, expect_gone: bool) -> bool:
@@ -63,6 +65,7 @@ async def cancel_then_rollback(driver: Any, *, begin: bool) -> CancelAndRollback
     same connection, then leave the borrow and inspect the backend the statement ran on."""
     marker = _contract_marker("contract")
     async with driver.connection() as connection:
+        client = client_of(connection)
         if begin:
             await connection.begin()
         statement = asyncio.create_task(
@@ -75,7 +78,10 @@ async def cancel_then_rollback(driver: Any, *, begin: bool) -> CancelAndRollback
     ended = await _backend_gone_after_borrow(driver, pid, expect_gone=begin)
     async with driver.connection() as fresh:
         fresh_pid = await backend_pid(fresh)
-    return CancelAndRollback(statement.cancelled(), rollback_error, ended, pid, fresh_pid)
+        same_client = same_open_client(fresh, client)
+    return CancelAndRollback(
+        statement.cancelled(), rollback_error, ended, pid, fresh_pid, same_client
+    )
 
 
 @dataclass(frozen=True)

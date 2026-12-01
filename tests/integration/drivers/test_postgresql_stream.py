@@ -427,15 +427,35 @@ async def test_failing_close_in_autocommit_is_swallowed(single_driver):
 
 
 @NEEDS_SERVER_SIDE_CURSORS
-async def test_failing_close_in_autocommit_keeps_the_connection_and_leaves_no_cursor(
-    single_driver,
-):
+async def test_failing_close_in_autocommit_keeps_the_client_connection(single_driver):
     # when
     outcome = await stream_with_close_all_in_body(single_driver, transactional=False)
     # then
     assert outcome.same_client is True
+
+
+@CLIENT_OWNS_BACKEND
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_failing_close_in_autocommit_keeps_the_backend(single_driver):
+    # when
+    outcome = await stream_with_close_all_in_body(single_driver, transactional=False)
+    # then
     assert outcome.pid_after == outcome.pid_before
+
+
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_failing_close_in_autocommit_leaves_no_cursor(single_driver):
+    # when
+    outcome = await stream_with_close_all_in_body(single_driver, transactional=False)
+    # then
     assert outcome.cursors_after == []
+
+
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_failing_close_in_autocommit_leaks_no_cursor_object(single_driver):
+    # when
+    outcome = await stream_with_close_all_in_body(single_driver, transactional=False)
+    # then
     assert outcome.resource_warnings == 0
 
 
@@ -451,15 +471,35 @@ async def test_body_error_wins_over_a_failing_close(single_driver, transactional
 
 
 @NEEDS_SERVER_SIDE_CURSORS
+async def test_close_error_in_autocommit_is_swallowed_and_keeps_the_client_connection(
+    single_driver,
+):
+    # when
+    outcome = await stream_whose_close_fails_once(
+        single_driver, psycopg.errors.OperationalError("close failed"), transactional=False
+    )
+    # then
+    assert (outcome.exit_error, outcome.same_client) == (None, True)
+
+
+@CLIENT_OWNS_BACKEND
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_close_error_in_autocommit_is_retried_by_release_on_the_same_backend(single_driver):
     # when
     outcome = await stream_whose_close_fails_once(
         single_driver, psycopg.errors.OperationalError("close failed"), transactional=False
     )
     # then
-    assert outcome.exit_error is None
-    assert outcome.same_client is True
     assert outcome.pid_after == outcome.pid_before
+
+
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_close_error_in_autocommit_is_retried_by_release_leaving_no_cursor(single_driver):
+    # when
+    outcome = await stream_whose_close_fails_once(
+        single_driver, psycopg.errors.OperationalError("close failed"), transactional=False
+    )
+    # then
     assert outcome.cursors_after == []
 
 

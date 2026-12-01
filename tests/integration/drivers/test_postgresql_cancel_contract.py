@@ -1,7 +1,7 @@
 """Driver contract for executors (ADR-0001 Decision 6b, ADR-0003): a statement cancelled while in
 a transaction closes the raw connection, and `rollback()` afterwards is a no-op."""
 
-from tests.support.backends import CLIENT_BOUND_TO_BACKEND
+from tests.support.backends import CLIENT_BOUND_TO_BACKEND, CLIENT_OWNS_BACKEND
 from tests.support.drivers import POSTGRES_ONLY
 from tests.support.executors.driver_contract import cancel_then_reuse, cancel_then_rollback
 
@@ -37,7 +37,16 @@ async def test_cancelled_statement_outside_a_transaction_propagates_cancellation
     assert outcome.cancelled is True
 
 
-@CLIENT_BOUND_TO_BACKEND
+async def test_cancelled_statement_outside_a_transaction_keeps_the_client_connection(
+    single_driver,
+):
+    # when
+    outcome = await cancel_then_rollback(single_driver, begin=False)
+    # then
+    assert outcome.same_client is True
+
+
+@CLIENT_OWNS_BACKEND
 async def test_cancelled_statement_outside_a_transaction_keeps_the_backend(driver):
     # when
     outcome = await cancel_then_rollback(driver, begin=False)

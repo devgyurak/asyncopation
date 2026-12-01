@@ -21,6 +21,17 @@ from tests.support.drivers import (
 from tests.support.drivers.admin import temporary_role
 from tests.support.proxy import SINGLE, reset_proxy_settings
 
+# libpq sends these as startup parameters: a shell that sets one would change what the raw clients
+# of the measurements start with (and PGOPTIONS would be refused by PgBouncer).
+_LIBPQ_SESSION_VARIABLES = ("PGAPPNAME", "PGCLIENTENCODING", "PGDATESTYLE", "PGTZ", "PGOPTIONS")
+
+
+@pytest.fixture(autouse=True)
+def plain_libpq_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Raw clients start with the server's defaults, whatever the shell sets."""
+    for name in _LIBPQ_SESSION_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
 
 @pytest.fixture(autouse=True)
 async def scrubbed(django_db_setup: None) -> AsyncIterator[None]:

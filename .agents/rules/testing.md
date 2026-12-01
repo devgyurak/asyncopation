@@ -116,9 +116,13 @@ is expressed with parametrize ids or separate tests marked
 Behind a connection proxy (`ASYNCOPATION_DB_PROXY`, issue #89) the same rule holds: the markers in
 `tests/support/backends.py` (`PROXY_ONLY`, `PGBOUNCER_SESSION_ONLY`, `PGBOUNCER_TRANSACTION_ONLY`,
 `NEEDS_SERVER_SIDE_CURSORS`, `CLIENT_OWNS_BACKEND`, `CLIENT_BOUND_TO_BACKEND`,
-`BACKEND_TERMINATION_DIRECT_ONLY`) state why a test cannot hold there. A test that asserts a
-backend pid, a server session count or a server cursor and runs behind a proxy (a module listed in
-`PROXY_TESTS` in the `Makefile`) carries the matching marker, and its proxy-independent assertions
-live in a separate unmarked test (for "the driver kept the connection", assert the client
-connection - `same_client` - rather than the pid); `docs/proxy-measurements.md` lists every excluded
-test. Tests outside `PROXY_TESTS` never run behind a proxy and need no such marker.
+`BACKEND_TERMINATION_DIRECT_ONLY`) state why a test cannot hold there. A test that runs behind a
+proxy (a module listed in `PROXY_TESTS` in the `Makefile`) and does not hold there - it would fail,
+or pass only vacuously or only through PgBouncer's reuse of a released server connection (typical
+for backend pids, server session counts and server cursors) - carries the matching marker, and its
+proxy-independent assertions live in a separate unmarked test (for "the driver kept the
+connection", assert the client connection - `same_client` - rather than the pid). A pid read
+inside the transaction it describes holds in both modes and needs no marker.
+`docs/proxy-measurements.md` lists every excluded test, checked by
+`test_the_exclusion_table_lists_exactly_the_marked_tests_of_the_proxy_subset`. Tests outside
+`PROXY_TESTS` never run behind a proxy and need no such marker.

@@ -153,9 +153,15 @@ async def scrub(pids: Iterable[int] = ()) -> None:
         return await _released_servers(database) == 0
 
     await wait_until(none_released, within=5.0)  # TimeoutError: state may survive into later tests
-    for pid in sorted(set(pids)):
-        if not await backend_ends(pid, within=2.0) and not await terminate_backend(pid):
-            raise RuntimeError(f"backend {pid} survived pg_terminate_backend: its state may leak")
+    survivors = [pid for pid in sorted(set(pids)) if not await _gone_or_terminated(pid)]
+    if survivors:
+        raise RuntimeError(
+            f"backends {survivors} survived pg_terminate_backend: their state may leak"
+        )
+
+
+async def _gone_or_terminated(pid: int) -> bool:
+    return await backend_ends(pid, within=2.0) or await terminate_backend(pid)
 
 
 # A database every run can reach: advisory locks only conflict within one database, and runs with
@@ -252,9 +258,12 @@ def dockerfile_pgbouncer_version() -> str:
     return line.split("=", 1)[1].strip()
 
 
-def installed_psycopg() -> tuple[str, int, str]:
-    """psycopg's version, the libpq version it uses (as `PQlibVersion`) and its implementation."""
-    return psycopg.__version__, psycopg.pq.version(), psycopg.pq.__impl__
+def installed_psycopg() -> tuple[str, int, str, str]:
+    """psycopg's version, the libpq version it uses (as `PQlibVersion`), its implementation and
+    psycopg_pool's version (the pool's open timeout and log messages are psycopg_pool's)."""
+    import psycopg_pool
+
+    return psycopg.__version__, psycopg.pq.version(), psycopg.pq.__impl__, psycopg_pool.__version__
 
 
 async def database_major_version() -> int:
@@ -428,6 +437,14 @@ async def startup_options_refusal(options: str) -> str:
 async def _connect_with_options(options: str) -> None:
     async with proxy_client(options=options) as client:
         await _execute(client, "SELECT 1")
+
+
+def leave_a_released_server() -> None:
+    """A raw client runs one statement through the proxy and closes: PgBouncer keeps the server
+    connection it used for the next client (session mode resets it first). Synchronous."""
+    params: dict[str, Any] = {**_proxy_params(), "autocommit": True, "prepare_threshold": None}
+    with psycopg.connect(**params) as client:
+        client.execute("SELECT 1")
 
 
 def server_connections_to_test_database() -> int:
@@ -684,17 +701,18 @@ class BackendLoss:
     """The server backend of an idle client is terminated; the client then opens a transaction.
 
     `terminated`: the backend really ended (so an unaffected client is a measurement, not a
-    termination that silently failed). `message`: the first line of the first error's message
-    (`""` without one). `next_is_disconnect`: the driver classifies the next statement's error as a
-    disconnect."""
+    termination that silently failed). `error` / `next_error`: what the first statement and the
+    one after it raised (the driver's `django.db` exceptions, ADR-0003). `message`: the first line
+    of the first error's message (`""` without one). `is_disconnect` / `next_is_disconnect`: the
+    driver classifies that error as a disconnect."""
 
     terminated: bool
-    error: str
+    error: BaseException | None
     is_disconnect: bool
     connection_closed: bool
-    next_outcome: str
-    message: str = ""
-    next_is_disconnect: bool = False
+    next_error: BaseException | None
+    message: str
+    next_is_disconnect: bool
 
 
 async def terminate_then_transaction() -> BackendLoss:
@@ -709,10 +727,10 @@ async def terminate_then_transaction() -> BackendLoss:
         await conn.rollback()
         return BackendLoss(
             terminated,
-            outcome_name(error),
+            error,
             error is not None and driver.is_disconnect(error),
             closed,
-            outcome_name(next_error),
+            next_error,
             _first_line(error),
             next_error is not None and driver.is_disconnect(next_error),
         )

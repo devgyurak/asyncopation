@@ -85,5 +85,5 @@ async def test_after_a_cancelled_reset_the_next_borrower_is_clean(single_driver,
     # when
     outcome = await return_with_cancelled_reset(single_driver, scratch)
     # then
-    assert (outcome.rows_seen, outcome.in_transaction, outcome.open_cursors) == ([], False, 0)
+    assert (outcome.rows_seen, outcome.in_transaction) == ([], False)
     assert outcome.committed == 0

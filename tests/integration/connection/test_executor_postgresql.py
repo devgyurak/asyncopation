@@ -98,7 +98,8 @@ async def test_transaction_mode_gathered_queries_leave_no_proxy_client_after_clo
     outcome = await close_and_count_proxy_clients(app_name)
     # then: behind a transaction pooler the client connections are ours, the servers the proxy's
     assert outcome.close_error is None
-    assert (outcome.before_close >= 1, outcome.after_close) == (True, 0)
+    assert outcome.before_close >= 1
+    assert outcome.after_close == 0
 
 
 # --------------------------------------------------------------------------- pinned
@@ -154,7 +155,8 @@ async def test_transaction_mode_cancelling_the_owner_leaves_no_proxy_client_afte
     outcome = await close_and_count_proxy_clients(app_name)
     # then
     assert outcome.close_error is None
-    assert (outcome.before_close >= 1, outcome.after_close) == (True, 0)
+    assert outcome.before_close >= 1
+    assert outcome.after_close == 0
 
 
 # --------------------------------------------------------------------------- owner rule
@@ -223,7 +225,8 @@ async def test_transaction_mode_a_refused_use_after_the_block_leaves_no_proxy_cl
     outcome = await close_and_count_proxy_clients(app_name)
     # then
     assert outcome.close_error is None
-    assert (outcome.before_close >= 1, outcome.after_close) == (True, 0)
+    assert outcome.before_close >= 1
+    assert outcome.after_close == 0
 
 
 # --------------------------------------------------------------------------- broken transaction
@@ -378,7 +381,8 @@ async def test_transaction_mode_no_proxy_client_is_left_after_leaving_a_pin_clos
     # when
     clients = await proxy_clients_after_settling(app_name)
     # then: the tag reached PgBouncer while the pin was open, so 0 after is not vacuous
-    assert (outcome.proxy_clients_before_close >= 1, clients) == (True, 0)
+    assert outcome.proxy_clients_before_close >= 1
+    assert clients == 0
 
 
 # --------------------------------------------------------------------------- streams
@@ -434,7 +438,8 @@ async def test_transaction_mode_a_stream_left_open_at_pin_exit_leaves_no_proxy_c
     outcome = await close_and_count_proxy_clients(app_name)
     # then
     assert outcome.close_error is None
-    assert (outcome.before_close >= 1, outcome.after_close) == (True, 0)
+    assert outcome.before_close >= 1
+    assert outcome.after_close == 0
 
 
 # --------------------------------------------------------------------------- pool waiters

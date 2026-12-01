@@ -15,7 +15,6 @@ from tests.support.backends import (
 from tests.support.drivers import cancel_during_sleep
 from tests.support.executors.postgres import terminate_pinned_backend
 from tests.support.proxy import (
-    BackendLoss,
     CancelBeside,
     DiscardAftermath,
     StaleCancel,
@@ -74,13 +73,24 @@ async def test_cancel_leaves_another_clients_statement_alone(readonly_db):
     assert outcome == CancelBeside(cancelled=True, statement_stopped=True, other_outcome="ok")
 
 
-async def test_cancel_inside_a_transaction_closes_the_client_connection_and_loses_the_write(
-    scratch,
-):
+async def test_cancel_inside_a_transaction_closes_the_client_connection(scratch):
     # when
     outcome = await cancel_in_transaction(scratch)
     # then: the client side of ADR-0003 Decision 7 holds through the proxy
-    assert (outcome.cancelled, outcome.connection_closed, outcome.rows_left) == (True, True, 0)
+    assert (outcome.cancelled, outcome.connection_closed) == (True, True)
+
+
+async def test_cancel_inside_a_transaction_loses_the_write(scratch):
+    # when
+    outcome = await cancel_in_transaction(scratch)
+    # then
+    assert outcome.rows_left == 0
+
+
+async def test_after_a_cancel_inside_a_transaction_the_next_borrow_is_usable_and_idle(scratch):
+    # when
+    outcome = await cancel_in_transaction(scratch)
+    # then
     assert (outcome.next_rows, outcome.next_in_transaction) == ([(1,)], False)
 
 
@@ -92,19 +102,21 @@ async def test_cancel_inside_a_transaction_stops_the_statement_and_ends_the_back
     assert outcome.next_reuses_server is False
 
 
+async def test_a_cancelled_commit_closes_the_client_connection_and_loses_the_row(
+    slow_commit_table,
+):
+    # when
+    outcome = await discard_aftermath("commit", table=slow_commit_table)
+    # then
+    assert (outcome.cancelled, outcome.client_closed, outcome.rows_left) == (True, True, 0)
+
+
 async def test_a_cancelled_commit_keeps_its_backend_for_the_next_client(slow_commit_table):
     # when
     outcome = await discard_aftermath("commit", table=slow_commit_table)
     # then: the driver discards the client connection, but the backend (its transaction ended
-    # with the failed COMMIT) goes back to PgBouncer's pool and the next client gets it; the row
-    # was not committed
-    assert outcome == DiscardAftermath(
-        cancelled=True,
-        client_closed=True,
-        backend_ended=False,
-        next_gets_the_backend=True,
-        rows_left=0,
-    )
+    # with the failed COMMIT) goes back to PgBouncer's pool and the next client gets it
+    assert (outcome.backend_ended, outcome.next_gets_the_backend) == (False, True)
 
 
 async def test_a_client_discarded_inside_a_transaction_ends_its_backend(readonly_db):
@@ -175,17 +187,23 @@ async def test_session_mode_a_terminated_backend_fails_the_next_transaction_as_i
     # when
     outcome = await terminate_then_transaction()
     # then: PgBouncer forwards the server's FATAL while the client is idle; psycopg then reads two
-    # results for the lazy BEGIN. The driver discards the connection, but the error is not a
-    # disconnect (is_disconnect); the next statement's error is.
-    assert outcome == BackendLoss(
-        terminated=True,
-        error=InternalError.__name__,
-        is_disconnect=False,
-        connection_closed=True,
-        next_outcome=OperationalError.__name__,
-        message=TWO_RESULTS_FOR_BEGIN,
-        next_is_disconnect=True,
-    )
+    # results for the lazy BEGIN. The driver raises Django's InternalError (ADR-0003's
+    # normalization) and discards the connection, but the error is not a disconnect.
+    assert outcome.terminated is True
+    assert type(outcome.error) is InternalError
+    assert (outcome.message, outcome.is_disconnect) == (TWO_RESULTS_FOR_BEGIN, False)
+    assert outcome.connection_closed is True
+
+
+@PGBOUNCER_SESSION_ONLY
+async def test_session_mode_after_a_lost_idle_backend_the_next_statement_is_a_disconnect(
+    readonly_db,
+):
+    # when
+    outcome = await terminate_then_transaction()
+    # then
+    assert type(outcome.next_error) is OperationalError
+    assert outcome.next_is_disconnect is True
 
 
 @PGBOUNCER_SESSION_ONLY
@@ -226,9 +244,8 @@ async def test_transaction_mode_a_terminated_idle_backend_does_not_reach_the_cli
     # when
     outcome = await terminate_then_transaction()
     # then
-    assert outcome == BackendLoss(
-        terminated=True, error="ok", is_disconnect=False, connection_closed=False, next_outcome="ok"
-    )
+    assert outcome.terminated is True
+    assert (outcome.error, outcome.next_error, outcome.connection_closed) == (None, None, False)
 
 
 @PGBOUNCER_TRANSACTION_ONLY
@@ -239,5 +256,14 @@ async def test_transaction_mode_a_terminated_idle_pin_backend_does_not_reach_the
     assert outcome.terminated is True
     assert (outcome.next_error, outcome.broken) == (None, False)
     assert (outcome.second_error, outcome.broken_after_second) == (None, False)
-    assert (outcome.rollback_error, outcome.exit_error, outcome.in_flight) == (None, None, 0)
-    assert (outcome.pool.in_use, outcome.pool.waiting) == (0, 0)
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+async def test_transaction_mode_a_pin_whose_idle_backend_was_terminated_leaves_cleanly(
+    async_env,
+):
+    # when
+    outcome = await terminate_pinned_backend(second_statement=True)
+    # then: rollback and the pin exit raise nothing, nothing stays in flight or in use
+    assert (outcome.rollback_error, outcome.exit_error) == (None, None)
+    assert (outcome.in_flight, outcome.pool.in_use, outcome.pool.waiting) == (0, 0, 0)

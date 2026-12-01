@@ -14,6 +14,7 @@ from tests.support.proxy import (
     pool_counters_of,
     pool_delta,
 )
+from tests.support.proxy_exclusions import exclusion_table_mismatches, marked_tests
 
 ZEROS = dict.fromkeys(POOL_COUNTERS, 0)
 
@@ -157,3 +158,24 @@ def test_server_side_helpers_use_the_alias_port_without_a_proxy(monkeypatch):
     params = admin.direct_connection_params("postgres")
     # then
     assert (params["port"], params["dbname"]) == (PROXY_PORT, "postgres")
+
+
+def test_the_exclusion_table_lists_exactly_the_marked_tests_of_the_proxy_subset():
+    # when: docs/proxy-measurements.md against the decorators of the PROXY_TESTS modules
+    mismatches = exclusion_table_mismatches()
+    # then
+    assert mismatches == {}
+
+
+def test_the_exclusion_check_sees_markers_and_parametrized_marks():
+    # when
+    marked = marked_tests()
+    # then: a plain decorator and a `pytest.param(..., marks=...)` case are both found
+    assert (
+        "drivers/test_postgresql_stream.py",
+        "test_no_cursor_is_open_on_a_fresh_connection",
+    ) in marked["NEEDS_SERVER_SIDE_CURSORS"]
+    assert (
+        "drivers/test_postgresql_cancellation.py",
+        "test_cancelled_open_stream_discards_the_connection[autocommit-withhold]",
+    ) in marked["CLIENT_OWNS_BACKEND"]

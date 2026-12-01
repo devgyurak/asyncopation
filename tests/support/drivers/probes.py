@@ -74,15 +74,23 @@ def first_stream_cursor_names() -> list[str]:
 
 # --------------------------------------------------------------------------- session probes
 def client_of(conn: Any) -> Any:
-    """The client connection (psycopg) behind a borrowed driver connection."""
-    return conn._raw
+    """The client connection (psycopg) behind a borrowed driver connection. Call it inside the
+    borrow: once the borrow ended the driver replaced it, and this raises `InterfaceError`."""
+    return _borrowed_raw(conn)
 
 
 def same_open_client(conn: Any, client: Any) -> bool:
     """Whether a later borrow got `client` again, still open: the driver kept the client
     connection. Unlike equal backend pids this holds behind a pooler too, where a discarded
-    client's server connection may be handed to the next client (issue #89)."""
-    return conn._raw is client and not client.closed
+    client's server connection may be handed to the next client (issue #89). Call it inside the
+    later borrow: after it ended this raises `InterfaceError` instead of answering False."""
+    return _borrowed_raw(conn) is client and not client.closed
+
+
+def _borrowed_raw(conn: Any) -> Any:
+    raw = conn._raw
+    _ = raw.closed  # the released-connection placeholder raises InterfaceError on any attribute
+    return raw
 
 
 async def backend_pid(conn: AsyncDbConnection) -> int:

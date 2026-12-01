@@ -49,9 +49,10 @@ if hasattr(os, "register_at_fork"):  # POSIX only; there is no fork() to follow 
 
 
 def _stream_cursor_name() -> str:
-    """A server cursor name no other process uses: the counter keeps names in one process apart
-    (a pooled connection outlives the wrapper that borrowed it) and the process token keeps them
-    apart from other processes. Behind a transaction-pooling proxy a held cursor's FETCH can land
+    """A server cursor name other processes practically never use: the counter keeps names in one
+    process apart (a pooled connection outlives the wrapper that borrowed it) and the process
+    token, 64 random bits, makes a clash with another process's names improbable (not
+    impossible). Behind a transaction-pooling proxy a held cursor's FETCH can land
     on a server connection holding another process's cursor; with a shared name it would read
     that cursor's rows, with distinct names it fails (issue #89, docs/proxy-measurements.md)."""
     return f"_asyncopation_curs_{_PROCESS_TOKEN}_{next(_CURSOR_IDS)}"

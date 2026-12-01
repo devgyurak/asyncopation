@@ -252,6 +252,11 @@ def dockerfile_pgbouncer_version() -> str:
     return line.split("=", 1)[1].strip()
 
 
+def installed_psycopg() -> tuple[str, int, str]:
+    """psycopg's version, the libpq version it uses (as `PQlibVersion`) and its implementation."""
+    return psycopg.__version__, psycopg.pq.version(), psycopg.pq.__impl__
+
+
 async def database_major_version() -> int:
     """The PostgreSQL major version behind the proxy (asked directly: `server_version_num`)."""
     return int(await _admin_scalar("SHOW server_version_num")) // 10000
@@ -387,8 +392,9 @@ class ParameterHandoff:
     observer_shares_server: bool
     observer_value: str
     owner_value_after: str
-    owner_kept_server: bool = True
-    """The client's second statement ran on the server connection its `SET` ran on."""
+    owner_kept_server: bool
+    """The client's later statement ran on the server connection its pid query after the `SET`
+    ran on (the `SET` itself returns no pid)."""
 
 
 async def parameter_handoff(name: str, set_sql: str) -> ParameterHandoff:

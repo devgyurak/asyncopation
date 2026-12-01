@@ -4,6 +4,7 @@ from tests.support.backends import PROXY_ONLY
 from tests.support.proxy import (
     database_major_version,
     dockerfile_pgbouncer_version,
+    installed_psycopg,
     release_proxy_servers,
     running_pgbouncer_version,
     server_connections_to_test_database,
@@ -25,6 +26,13 @@ async def test_the_database_is_postgresql_17(readonly_db):
     major = await database_major_version()
     # then
     assert major == 17
+
+
+def test_the_installed_psycopg_is_the_recorded_one():
+    # when: the measured messages and protocol behaviour are psycopg's and libpq's
+    installed = installed_psycopg()
+    # then: an upgrade sends the record back for review (docs/proxy-measurements.md, Setup)
+    assert installed == ("3.3.9", 180006, "binary")
 
 
 async def test_a_startup_options_parameter_is_refused(readonly_db):

@@ -17,7 +17,7 @@ time per machine (see Method). Results marked *manual* were checked by hand once
 |---|---|
 | PgBouncer | 1.26.1, built from the release tarball (sha256 `00886a29...3f42d9`) in `docker/pgbouncer/Dockerfile` (Alpine 3.22, libevent 2.1, c-ares 1.34, OpenSSL 3.5) |
 | PostgreSQL | 17 (`postgres` compose service, `max_connections=500`; `test_the_database_is_postgresql_17`) |
-| psycopg | 3.3.9 (binary), libpq 18.6; psycopg_pool 3.3.3 |
+| psycopg | 3.3.9 (binary), libpq 18.6 (`test_the_installed_psycopg_is_the_recorded_one`); psycopg_pool 3.3.3 |
 | Django | 6.1 (pinned minor) |
 | Host ports | session mode 25433, transaction mode 25434 (the database stays on 25432) |
 | Version check | `make proxy-up` rebuilds the image (`--build`); `test_the_running_pgbouncer_is_the_dockerfile_version` (both modes) compares `SHOW VERSION` with the Dockerfile's `PGBOUNCER_VERSION` |

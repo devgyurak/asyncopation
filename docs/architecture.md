@@ -355,7 +355,9 @@ engine): both executors implement the `Executor` protocol (`alias`, `pinned`, `f
 release -> `statement_finished` (in `finally`, also on cancellation); a stream holds the connection
 and the in-flight count until it ends. `pin(alias)` (an async context manager) borrows one connection,
 counts as one in-flight unit for its whole lifetime, records the owner task and registers a
-`PinnedExecutor` in a contextvar *mapping* (alias -> executor, replaced never mutated, and a block exit removes only its own entry from the
+`PinnedExecutor` in a contextvar *mapping* (alias -> executor, replaced never mutated: entry adds its entry to the mapping current
+when it sets it, after the pool checkout, and refuses a live entry another coroutine of a shared Context set meanwhile -
+Django's `Signal.asend` runs async receivers in one Context, ADR-0001 Decision 3 amended for #22 -, and a block exit removes only its own entry from the
 current mapping; no counter lives in a contextvar because gathered children copy the context). A `PinnedExecutor` rejects, with
 `ConcurrentQueryError`, use from another task, re-entrant use while a statement or stream is in
 flight and any use after the block exited (a stale child task still sees the closed executor through

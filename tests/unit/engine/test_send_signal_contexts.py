@@ -10,6 +10,7 @@ Decision 10, not fixed."""
 from asyncopation import ConcurrentQueryError
 from tests.support.engine.signal_contexts import (
     receiver_block_left_while_a_sibling_waits,
+    receivers_in_blocks_on_the_same_alias,
     receivers_in_blocks_on_two_aliases,
     sibling_queries_inside_a_receiver_s_block,
 )
@@ -55,3 +56,12 @@ async def test_a_receiver_s_open_block_is_visible_to_its_sibling_receiver(compil
     assert seen.sibling_saw_pinned is True
     assert type(seen.sibling_error) is ConcurrentQueryError
     assert seen.signal_error is None
+
+
+async def test_two_receivers_opening_blocks_on_the_same_alias_refuse_the_second(compile_env):
+    # when: both receivers waited in the pool before either set the shared mapping
+    record = await receivers_in_blocks_on_the_same_alias(compile_env)
+    # then: the second is refused (as a block of another task), the first keeps its transaction,
+    # and the refused receiver gave its connection back
+    assert type(record.error) is ConcurrentQueryError
+    assert (record.first_stayed_pinned, record.in_flight) == (True, 0)

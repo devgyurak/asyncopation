@@ -13,6 +13,7 @@
 - Amended: 2026-11-30 (#19, PR #88) - Decision 3 (a pin opened inside an async generator is usable only while that generator runs, ADR-0011 Decision 5 amendment; only the pin's creator is recorded, so a nested block held by a generator goes through ADR-0011 Decision 6; the frame walks stop at the current task's coroutine frame (a task whose coroutine has no `cr_frame` walks the whole stack)), Decision 10b (`check_owner()` includes that check) and Validation; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #88 review (direction chosen by the maintainer 2026-11-30 on the #19 implementation review); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the generator-held pin guard, 6 changes applied; the bounded frame walk and the `cr_frame` limit: APPROVE WITH CHANGES, changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Decision 6c (a cancelled autocommit statement is cancelled and rolled back by the driver on PostgreSQL; on MySQL / MariaDB asyncmy discards the connection and the server keeps running the statement, ADR-0003 Decision 7; the cancel itself does not break the executor, but a later statement in the same `pin()` outside a transaction raises `InterfaceError` on MySQL / MariaDB, and a later `begin()` there breaks the executor; maintainer decision 2026-11-30: a documented limit of 7a, revisited before anything pins outside a transaction where users reach it, including #19's raw `pin()` block), Validation (new item); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
 - Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the executor integration items, and the live tests of Decision 6c's lost connection and Decision 10a, run on PostgreSQL, MySQL and MariaDB; the one backend difference is Decision 6c); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
+- Amended: 2026-12-01 (#22, PR #90) - Decision 3 (the owner finds its own open pins through a table keyed by its task's Context, not only through the contextvar mapping, which a coroutine sharing its Context can drop or replace by writing back a stale copy - Django's `Signal.asend` runs every async receiver of one send in one shared Context, asgiref's `sync_to_async` copies and restores the Context; `pin()` adds its entry to the mapping current after its awaits and refuses an open pin of the alias held by a task sharing its Context, found in that table; `current_executor` returns, when the mapping misses, the owner's own pin (put back) or a sibling's (refused) and prefers the owner's own pin over another task's entry; `adelete()`'s sends put the caller's Context pins back before the send and merge after it, keeping a pin closed before the send and an inherited one; the mapping keeps making a pin visible to other tasks; limits for tasks created in a drop window and for closed pins written back, ADR-0013 Decision 10), Decision 2 (pointer) and Validation; approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01 of the final PR #90 text after the third independent review of the stack (D2), checked against PR #93's `connection/executor.py` and `engine/runner.py` at bd395b4: the owner table keyed by the owner task's Context and its later changes - a sibling's pin found on a mapping miss returned and refused by its owner check, a pin inherited from another Context kept across a send, the pre-send repair of the caller's Context pins (c1) and the owner's own pin preferred over another task's open entry (c2); 5 required changes applied; replacing the earlier verdicts of 2026-12-01 on the PR #90 wording, the same-alias re-check (N1) and the owner lookup by task (R1); final text confirmed 2026-12-01 after the fourth independent review (a1: `request_started.asend` awaited in the task that then runs the request, checked against Django 6.1's `ASGIHandler.handle` and `_run_parallel`, the revived pin failing queries until the request's task opens a block on the alias; e2: a closed pin raises for any task but its owner): APPROVE)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -56,6 +57,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    buffered results the connection is released after the fetch and before materialization.
 2. **Pinned executor.** The outermost `async_atomic` pins one connection in a contextvar and
    records `asyncio.current_task()` as its owner. Both executors implement one protocol.
+   *Amended 2026-12-01 (#22, PR #90): the owner also finds its own open pins through a table keyed
+   by its task's Context (Decision 3).*
 3. **Owner rule.** Any use of a pinned executor from a task other than its owner raises
    `asyncopation.ConcurrentQueryError`. Re-entrant use within the owner task while a statement or
    stream is in flight also raises. Message: "queries inside async_atomic must run in the task that
@@ -106,6 +109,50 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    residual risk of identity reuse. The cost is one walk of the caller frames per new pin
    (`sys._getframe` creates the frame objects along it) and, only for a generator-held pin, one
    walk per use (a refusal walks the whole stack, on the error path only).
+   *Amended 2026-12-01 (#22, PR #90): the owner finds its own open pins through a table keyed by
+   its task's Context, not only through the contextvar. `pin()` records each executor it opens in
+   a module table keyed by the `id()` of the owner task's Context (tasks sharing one Context share
+   an entry, which holds at most one open pin per alias) and verified against the executor's weak
+   owner reference, whose task must run in that Context (the merge after a send compares the
+   Context itself, through a weak reference kept on the executor; a reused id never matches; neither a
+   task, a Context nor an executor is referenced strongly, ADR-0011 Decision 5); the block's exit
+   removes it, in whichever Context the exit runs. Code that copies a Context and later writes the
+   copy back - Django's `Signal.asend` (`_restore_context`), asgiref's `sync_to_async` - would
+   otherwise drop the entry of a coroutine sharing that Context (Django runs every async receiver
+   of one send in one shared Context) and run its statements on a borrowed connection outside its
+   transaction, or put a closed entry back. `current_executor` looks in the mapping first; when the
+   mapping has no open pin of the alias, it returns the open pin the table holds for the current
+   task's Context - the task's own (open, or given up by `close()`), put back into the mapping, or
+   a sibling's, whose owner check refuses the use instead of borrowing - and when the mapping holds
+   another task's open pin, it still prefers the task's own open pin from the table. `pin()` asks
+   the table first (a nested block reuses the task's own pin and puts it back), and refuses, with
+   `ConcurrentQueryError`, an open pin of the alias the table holds for another task of its
+   Context (which a write-back cannot hide) before its awaits (`ensure_driver`, the pool checkout)
+   and again after them, together with a live entry of the alias in the mapping current then, to
+   which it adds its own entry ("replaced on entry and on exit" now also "and on repair"). The
+   mapping keeps its role of making an open pin visible to tasks that copied the context and to
+   coroutines sharing it (they get `ConcurrentQueryError`, Decisions 3 and 5). The signal sends of
+   `adelete()` first put the open pins of the caller's Context back into its mapping (so the
+   receivers' copy carries them; `run_core` keeps its executor, so a core never repairs the
+   mapping through its own statements), and after the send merge the caller's mapping
+   ([ADR-0013](0013-async-collector-and-adelete.md) Decision 10): pins of the caller's Context
+   closed during the send are removed, open ones kept or put back, and a pin closed before the
+   send, or inherited from another Context (closed before or during the send: its later use still
+   raises for any task but its owner, Decision 5), kept. Limits: a task the owner creates after its entry was dropped and
+   before the next repair (its next statement through `current_executor`, block, `on_commit`, or
+   signal send of `adelete()`) borrows; a closed pin written back into a Context cannot be told
+   from one a child inherited (Decision 5), so a later query on that alias in that Context raises
+   `ConcurrentQueryError` - after any `Signal.asend` or `sync_to_async` that is not one of
+   `adelete()`'s sends, including Django's own: the ASGI handler awaits `request_started.asend`
+   in the task that then runs the request, so a pin revived there fails the request's queries on the alias until the request's task opens a block on that
+   alias (the block replaces the entry and its exit removes it). Cost (bytecode instruction counts, paired, measured for PR #93 and recorded in
+   its description): about 5-10 instructions per statement with no pin open in the process;
+   about 30 per statement inside a pin (the owner check); while another task holds a pin, about
+   55 per unpinned statement (0.3-0.7% of a no-I/O read); about 220 more per outermost block
+   entry and exit, about 320 for a block with one nested block (tracking, the sibling check);
+   about 180 per signal send of `adelete()` with receivers (the repair and the merge; about 5.6%
+   of the instructions of a 124-row cascade with receivers, 248 sends, of which the pre-send
+   repair adds 1.7%).*
 4. **Nested blocks.** `async_atomic` on the same alias in a non-owner task raises (it never opens an
    independent transaction on another connection; *amended 2026-11-25 (#5, PR #61): `pin()` raises
    `ConcurrentQueryError` with its own message*). `async_atomic` on a different alias is
@@ -329,3 +376,19 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
   MariaDB the next statement raises `InterfaceError` (asyncmy closed the connection, ADR-0003
   Decision 7) and the executor is not broken
   (`test_a_statement_cancelled_without_a_transaction_closes_the_pinned_connection`).
+- *Added 2026-12-01 (#22, PR #90):* unit (fake driver): a block's owner keeps its pinned executor
+  (its statements inside its BEGIN / COMMIT, no new connection) when a coroutine sharing its
+  Context writes back a stale copy (a nested `Signal.asend`, `sync_to_async`), and a nested block,
+  `on_commit` and children created after the repair see the pin; the owner's own open pin wins
+  over another task's open entry written back over it (a query) and over another task's closed
+  entry written back over it (a nested block reuses it, no second connection); a sibling's
+  query on an alias whose entry was dropped is refused; the owner table is empty after exits, exits
+  run in another task, an exit run with no running loop and collected tasks and executors (a pin
+  whose exit never runs leaves no row), and a reused id never matches; the documented limits are
+  characterization tests named `test_limit_*` (a task created between a drop and the owner's next
+  statement borrows; a sibling's query on a revived closed pin raises; a receiver's pin left open
+  after a send stays visible to the caller); two
+  coroutines sharing one Context that pin the same alias: the second is refused, also after a
+  write-back dropped the first's entry, the first keeps its pin, and the refused pin returns its
+  connection (the fake driver's release record) and ends its in-flight unit
+  ([ADR-0013](0013-async-collector-and-adelete.md) Validation).

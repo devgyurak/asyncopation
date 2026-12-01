@@ -55,6 +55,7 @@
   COMMIT / ROLLBACK case in the new row, the mark on the D3 row, the Amended-line wording, "tries"
   in the Decision 6 mark, the "not silent" and COMMIT-then-ROLLBACK statements limited to a block
   not marked for rollback))
+- Amended: 2026-12-01 (#22, PR #90) - Decision 1 (`mark_for_rollback_on_error` leaves the out-of-scope list: an internal port in `transaction.atomic`, not exported, arrives with #22's delete and update cores and marks only for the task that owns the pin; [ADR-0013](0013-async-collector-and-adelete.md) Decision 7), Decisions 7 and 8 (the exception that left it is a new source of the rollback mark and of `rollback_exc`) and Validation (a pointer to ADR-0013's tests); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied; re-confirmed 2026-12-01 after the `__all__` wording (PR #90 review))
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -169,6 +170,15 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    - Out of scope (D6): `set_rollback` / `get_rollback`, the manual savepoint API
      (`savepoint()`, `savepoint_commit()`, `savepoint_rollback()`, `clean_savepoints()`) and
      `mark_for_rollback_on_error` (#20 / #21).
+     *Amended 2026-12-01 (#22, PR #90): `mark_for_rollback_on_error(using)` arrives with #22 as an
+     internal (synchronous, Django's shape) context manager in `transaction/atomic.py` (listed in that
+     module's `__all__` for the engine's import, not exported from `asyncopation.transaction`), served to the
+     engine's `MarkForRollbackOnError` request ([ADR-0013](0013-async-collector-and-adelete.md)
+     Decision 7): when an `Exception` leaves it, the current executor of `using` is pinned with a
+     transaction state and the current task owns it (`check_owner()` passes), it sets
+     `needs_rollback` and `rollback_exc` (Decision 8); otherwise nothing is marked (a child task's
+     `ConcurrentQueryError` never marks its parent's transaction); the exception propagates either
+     way. Whether it becomes public is decided by #20 / #21.*
 
 2. **Layout and port.** `transaction/core.py` holds the sans-I/O part: the state class
    `AtomicState`, the enter and exit cores ported from `Atomic.__enter__` / `Atomic.__exit__`
@@ -361,7 +371,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    upstream keeps Django's behaviour. D3 applies to a rollback mark that an error
    left (the exception of an inner block without a savepoint, a failed ROLLBACK TO SAVEPOINT or
    RELEASE SAVEPOINT, the exception of Decision 9, or the `RuntimeError` of an exit out of nesting
-   order; Decision 6) and to a broken executor; how a
+   order; Decision 6; *amended 2026-12-01 (#22, PR #90):* or the exception that left
+   `mark_for_rollback_on_error`, ADR-0013 Decision 7) and to a broken executor; how a
    block exits after a deliberate `set_rollback(True)` (D6, #20 / #21) is decided when that API is
    introduced.
 
@@ -377,7 +388,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    every `needs_rollback = True`: to the exception of a nested block without a
    savepoint, to the `Error` of a failed ROLLBACK TO SAVEPOINT or RELEASE SAVEPOINT, to the
    exception of Decision 9, or (*amended 2026-11-30, PR #88*) to the `RuntimeError` of a nested
-   exit out of nesting order (Decision 6). A block that exits without an exception while
+   exit out of nesting order (Decision 6), or (*amended 2026-12-01, #22, PR #90*) to the
+   exception that left `mark_for_rollback_on_error` in the owner task (ADR-0013 Decision 7). A block that exits without an exception while
    marked keeps the earlier value. It is cleared when the transaction is healthy again (a savepoint
    rollback returned) or has ended. The reset at T:286 holds the value until the branch re-marks or
    clears it. Only `__cause__` differs from Django.
@@ -595,3 +607,6 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
 - bench-micro: `transaction.empty_block`, `transaction.nested_savepoint`,
   `transaction.on_commit_x10`; pinned `asyncopation.list20` inside a block within noise of
   `develop` (the gate's cost).
+- *Added 2026-12-01 (#22, PR #90):* `mark_for_rollback_on_error` (marking only in the owner task, and
+  the gate it arms) is validated with ADR-0013's engine tests ([ADR-0013](0013-async-collector-and-adelete.md)
+  Validation).

@@ -41,7 +41,7 @@ from asyncopation._django import aggregation
 from asyncopation._django import query as dq
 from asyncopation.compile.scope import compile_scope
 from asyncopation.connection import lifecycle
-from asyncopation.connection.executor import current_executor
+from asyncopation.connection.executor import current_executor, pinned_snapshot, restore_pinned
 from asyncopation.engine.compiled import CompiledQuery, ResultKind, compile_statement
 from asyncopation.engine.evaluate import evaluate_list, require_alias
 from asyncopation.engine.execute import execute_multi, execute_rowcount, execute_single
@@ -230,6 +230,9 @@ async def run_core[T](core: Core[T], alias: str) -> T:
                 request = step(core.throw, exc)
             else:
                 request = step(core.send, answer)
+            # Not kept across the next request: an `asend` answer holds the receivers, and a weak
+            # receiver collected meanwhile must not be called again (Django's loop would not).
+            answer = None
         return request.value
     except BaseException as original:
         # A cancelled or failed run must not leave the generator suspended. An Exception raised
@@ -256,7 +259,13 @@ async def _serve_write(request: Request, alias: str) -> Any:
         with mark_for_rollback_on_error(alias):
             return await run_core(request.core, alias)
     assert isinstance(request, SendSignal)  # `_require` refused the others
-    return await request.signal.asend(sender=request.sender, **request.named)
+    # `asend` copies this Context for its receivers and writes the copy back; a receiver's pin
+    # closed meanwhile must not stay in it (ADR-0013 Decision 10, ADR-0001 Decision 3).
+    snapshot = pinned_snapshot()
+    try:
+        return await request.signal.asend(sender=request.sender, **request.named)
+    finally:
+        restore_pinned(snapshot)
 
 
 def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> None:

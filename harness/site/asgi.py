@@ -4,18 +4,22 @@ import os
 from django.conf import settings
 from django.core.asgi import get_asgi_application
 
+from harness.settings import VENDOR
+
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "harness.settings")
 
-# e2e: tag this process's database sessions so tests (and the diagnostics below) can count them
+# e2e: tag this process's database sessions so tests (and the diagnostics below) can count them.
+# PostgreSQL tags them with an `application_name`. MySQL/MariaDB have none: there the process logs
+# in as a user of its own (`ASYNCOPATION_DB_USER`, created per test) and the tag is that user.
 _APP_NAME = os.environ.get("ASYNCOPATION_APP_NAME")
-if _APP_NAME and os.environ.get("ASYNCOPATION_DB", "postgresql") == "postgresql":
+if _APP_NAME and VENDOR == "postgresql":
     settings.DATABASES["default"].setdefault("OPTIONS", {})["application_name"] = _APP_NAME
 
 _django_application = get_asgi_application()
 
 
-async def _session_count() -> int:
-    """pg_stat_activity sessions tagged with this process's application name (e2e diagnostics)."""
+async def _pg_session_count() -> int:
+    """pg_stat_activity sessions tagged with this process's application name."""
     import psycopg
     from django.db import connections
 
@@ -34,6 +38,42 @@ async def _session_count() -> int:
         )
         row = await cursor.fetchone()
     return int(row[0]) if row else 0
+
+
+async def _my_session_count() -> int:
+    """Processlist sessions of the user this process logs in as (its tag, see above), the
+    diagnostic connection excluded. That user has no PROCESS privilege, so the server shows it its
+    own sessions only."""
+    import asyncmy
+    from django.db import connections
+
+    cfg = connections["default"].settings_dict
+    schema = "performance_schema" if VENDOR == "mysql" else "information_schema"
+    connection = await asyncmy.connect(
+        host=cfg["HOST"],
+        port=int(cfg["PORT"]),
+        user=cfg["USER"],
+        password=cfg["PASSWORD"],
+        db=cfg["NAME"],
+        autocommit=True,
+    )
+    try:
+        async with connection.cursor() as cursor:
+            await cursor.execute(
+                f"SELECT COUNT(*) FROM {schema}.processlist WHERE user = %s AND id <> CONNECTION_ID()",
+                [cfg["USER"]],
+            )
+            row = await cursor.fetchone()
+    finally:
+        await connection.ensure_closed()
+    return int(row[0]) if row else 0
+
+
+async def _session_count() -> int:
+    """The server sessions this process has open (e2e diagnostics)."""
+    if VENDOR == "postgresql":
+        return await _pg_session_count()
+    return await _my_session_count()
 
 
 async def _safe_session_count() -> int:
@@ -87,10 +127,4 @@ def _wrap_with_lifespan(app):
     return application
 
 
-# LifespanApp is wired on PostgreSQL only: its diagnostics count sessions through pg_stat_activity.
-# On MySQL/MariaDB the plain Django app serves every prefix and /aopt opens the asyncmy driver
-# lazily on first use; wiring the lifespan there (with a processlist count) is #7b.
-if os.environ.get("ASYNCOPATION_DB", "postgresql") == "postgresql":
-    application = _wrap_with_lifespan(_django_application)
-else:
-    application = _django_application
+application = _wrap_with_lifespan(_django_application)

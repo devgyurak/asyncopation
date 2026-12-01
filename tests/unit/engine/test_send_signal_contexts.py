@@ -5,15 +5,27 @@ copy of the caller's context, and copies that context back into the caller's aft
 (`_run_parallel`). A receiver's block on one alias must neither drop a sibling's block on another
 alias nor leave a closed pin in the caller's context. A sibling receiver sees an open block of
 another receiver on the same alias (one context): that limitation is documented in ADR-0013
-Decision 10, not fixed."""
+Decision 10, not fixed.
+
+Review R1: a receiver awaiting code that copies the shared context and writes the copy back (a
+nested `Signal.asend`, `sync_to_async`) must neither take a sibling receiver's open block away from
+it (drop) nor bring a sibling's closed block back into the caller's context (revive)."""
+
+import pytest
 
 from asyncopation import ConcurrentQueryError
 from tests.support.engine.signal_contexts import (
+    receiver_block_closed_before_a_sibling_receiver_s_write_back,
     receiver_block_left_while_a_sibling_waits,
+    receiver_block_while_a_sibling_receiver_writes_back,
     receivers_in_blocks_on_the_same_alias,
     receivers_in_blocks_on_two_aliases,
+    send_from_a_context_shared_with_a_pinning_sibling,
+    send_from_a_task_with_an_inherited_closed_pin,
     sibling_queries_inside_a_receiver_s_block,
+    sync_receiver_next_to_a_receiver_s_block,
 )
+from tests.support.executors.context_writers import WRITERS
 
 
 async def test_receivers_in_blocks_on_two_aliases_each_keep_their_own_pinned_executor(compile_env):
@@ -64,4 +76,96 @@ async def test_two_receivers_opening_blocks_on_the_same_alias_refuse_the_second(
     # then: the second is refused (as a block of another task), the first was still pinned when
     # that happened, and the refused receiver gave its connection back
     assert type(record.error) is ConcurrentQueryError
-    assert (record.first_stayed_pinned, record.in_flight) == (True, 0)
+    assert (record.first_stayed_pinned, record.released) == (True, [True, True])
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_receiver_s_block_keeps_its_pinned_executor_across_a_sibling_s_write_back(
+    compile_env, writer
+):
+    # when: the sibling's writer copied the shared context before the block was opened and wrote
+    # the copy back while it is open
+    sent = await receiver_block_while_a_sibling_receiver_writes_back(compile_env, writer)
+    # then
+    assert (sent.send_error, sent.owner.writer_error, sent.owner.block_error) == (None, None, None)
+    assert (sent.owner.still_mine, sent.owner.pinned_now) == (True, True)
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_receiver_s_statement_after_a_sibling_s_write_back_runs_in_its_own_block(
+    compile_env, writer
+):
+    # when
+    sent = await receiver_block_while_a_sibling_receiver_writes_back(compile_env, writer)
+    # then: no new connection, so the statement ran inside the block's BEGIN / COMMIT
+    assert sent.owner.statement_borrowed is False
+    assert compile_env.other.borrows == 1
+
+
+@pytest.mark.parametrize("in_block", [False, True], ids=["caller_unpinned", "caller_in_block"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_receiver_s_closed_block_written_back_by_a_sibling_does_not_reach_the_caller(
+    compile_env, writer, in_block
+):
+    # when: the sibling's copy was taken while the block was open, written back after it closed
+    after = await receiver_block_closed_before_a_sibling_receiver_s_write_back(
+        compile_env, writer, in_block
+    )
+    # then: the caller's context has no pinned executor for `other`
+    assert (after.send_error, after.writer_error) == (None, None)
+    assert after.other_pinned is False
+
+
+@pytest.mark.parametrize("in_block", [False, True], ids=["caller_unpinned", "caller_in_block"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_the_caller_queries_an_alias_whose_receiver_block_a_sibling_wrote_back(
+    compile_env, writer, in_block
+):
+    # when
+    after = await receiver_block_closed_before_a_sibling_receiver_s_write_back(
+        compile_env, writer, in_block
+    )
+    # then: no ConcurrentQueryError from the revived, closed pin
+    assert (after.query_error, after.rows) == (None, [(1,)])
+
+
+async def test_a_sync_receiver_does_not_take_an_async_receiver_s_block_away(compile_env):
+    # when: Django awaits the sync receivers (through `sync_to_async`) before the async ones
+    seen = await sync_receiver_next_to_a_receiver_s_block(compile_env)
+    # then
+    assert seen.after.send_error is None
+    assert (seen.sync_ran, seen.still_mine, seen.statement_borrowed) == (True, True, False)
+
+
+async def test_a_sync_receiver_next_to_a_receiver_s_block_leaves_the_caller_unpinned(compile_env):
+    # when
+    seen = await sync_receiver_next_to_a_receiver_s_block(compile_env)
+    # then
+    assert seen.after.other_pinned is False
+    assert (seen.after.query_error, seen.after.rows) == (None, [(1,)])
+
+
+async def test_a_sibling_s_block_opened_during_the_send_stays_in_the_shared_context(compile_env):
+    # when: the caller's context is shared with a task that opens a block during the send
+    after = await send_from_a_context_shared_with_a_pinning_sibling(compile_env)
+    # then: the send's write-back does not take the open block out of the shared mapping
+    assert (after.send_error, after.sibling_error) == (None, None)
+    assert after.opened_in_mapping is True
+
+
+async def test_a_sibling_s_block_left_during_the_send_is_not_brought_back(compile_env):
+    # when: the sibling's block was open when the send started and left during it
+    after = await send_from_a_context_shared_with_a_pinning_sibling(compile_env)
+    # then: the closed pin is not in the shared mapping; the caller's query borrows
+    assert (after.send_error, after.sibling_error) == (None, None)
+    assert (after.closed_pinned, after.query_error) == (False, None)
+
+
+async def test_an_inherited_closed_pin_stays_in_the_caller_s_context_across_a_send(compile_env):
+    # when: a receiver pinned the alias of the caller's inherited, closed pin during the send
+    after = await send_from_a_task_with_an_inherited_closed_pin(compile_env)
+    # then: the caller still holds the closed pin (ADR-0001 Decision 5): its query is refused
+    # instead of silently borrowing
+    assert (after.send_error, after.receiver_pinned) == (None, True)
+    assert after.still_x is True
+    assert type(after.query_error) is ConcurrentQueryError

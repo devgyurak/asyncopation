@@ -3,21 +3,37 @@ that open ``async_atomic`` blocks (review M1 of #22). ``Signal.asend`` runs its 
 through ``_run_parallel``: ``TaskGroup`` children that share ONE copy of the caller's Context, which
 is copied back into the caller's context afterwards. Over the gated recording drivers of
 ``compile_env`` (aliases ``default`` and ``other``, no database). Every function only observes and
-returns an outcome; the tests assert."""
+returns an outcome; the tests assert.
+
+Review R1: a receiver that awaits code copying the shared Context and writing the copy back (a
+nested ``Signal.asend``, ``sync_to_async``: ``tests.support.executors.context_writers``) next to a
+receiver that opens a block on ``other``. The caller's part runs in a child task, so that what the
+send leaves in the caller's context never reaches the test's own task."""
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
 from django.dispatch import Signal
 
-from asyncopation.connection.executor import current_executor
+from asyncopation.connection.executor import current_executor, pin
 from asyncopation.engine.runner import Core, SendSignal, run_core
 from asyncopation.transaction import async_atomic
 from harness.catalog.models import Book
 from tests.support.engine.evaluate import ALIAS, CompileEnv
+from tests.support.executors.context_writers import (
+    UPDATE,
+    ContextWriter,
+    OwnerAfterHop,
+    make_writer,
+    open_block_during_write,
+    owner_after_hop,
+    write_back,
+)
 from tests.support.executors.ops import raised_by
 
 OTHER = "other"
@@ -172,7 +188,9 @@ class SameAliasReceivers:
     error: BaseException | None = None
     """What the send raised (the refused receiver's error propagates out of ``asend``)."""
     first_stayed_pinned: bool = False
-    in_flight: int = -1
+    released: list[bool] = field(default_factory=list)
+    """The fake driver's own record, per connection it handed out on ``default``: returned to the
+    pool once the send ended (the refused receiver's connection included)."""
 
 
 async def receivers_in_blocks_on_the_same_alias(env: CompileEnv) -> SameAliasReceivers:
@@ -209,5 +227,279 @@ async def receivers_in_blocks_on_the_same_alias(env: CompileEnv) -> SameAliasRec
     except Exception as exc:
         record.error = exc
     await release
-    record.in_flight = env.default.in_flight()
+    record.released = env.default.released
     return record
+
+
+@dataclass(frozen=True)
+class SentWithWriteBack:
+    """A send whose receiver A ran a writer while its sibling receiver B had a block open."""
+
+    send_error: BaseException | None
+    """What ``run_core`` raised."""
+    owner: OwnerAfterHop
+    """What B saw of its own alias after A's write-back."""
+
+
+async def receiver_block_while_a_sibling_receiver_writes_back(
+    env: CompileEnv, writer_kind: str
+) -> SentWithWriteBack:
+    """Drop: receiver A starts a writer; once it is in flight, receiver B opens
+    ``async_atomic("other")``, lets the writer return and, after the write-back, uses ``other``.
+    The send runs inside the caller's ``async_atomic("default")`` (the delete's ``Atomic``), so
+    ``_pinned`` is set in the Context the receivers share and the writer's copy carries it."""
+    writer = make_writer(writer_kind)
+    returned = asyncio.Event()
+    out: dict[str, Any] = {}
+    errors: dict[str, BaseException | None] = {}
+
+    async def hopping(**kwargs: Any) -> None:
+        errors["writer"] = await raised_by(write_back(writer, returned))
+
+    async def opening(**kwargs: Any) -> None:
+        errors["block"] = await raised_by(
+            open_block_during_write(env.other, async_atomic, OTHER, writer, returned, out)
+        )
+
+    async def caller() -> BaseException | None:
+        async with async_atomic(ALIAS):
+            return await raised_by(run_core(_sending(_signal(hopping, opening)), ALIAS))
+
+    send_error = await asyncio.create_task(caller())
+    owner = owner_after_hop(out, errors.get("writer"), errors.get("block"))
+    return SentWithWriteBack(send_error, owner)
+
+
+@dataclass(frozen=True)
+class CallerAfterSend:
+    """The caller's context once the send returned (and the caller's own block, if any, ended)."""
+
+    send_error: BaseException | None
+    writer_error: BaseException | None
+    other_pinned: bool
+    """``current_executor("other").pinned`` in the caller's task afterwards."""
+    query_error: BaseException | None
+    """What a query on ``other`` in the caller's task raised afterwards."""
+    rows: list[Any]
+
+
+def _caller_block(in_block: bool) -> AbstractAsyncContextManager[Any]:
+    return async_atomic(ALIAS) if in_block else nullcontext()
+
+
+def _closed_block_written_back(
+    writer: ContextWriter, errors: dict[str, BaseException | None]
+) -> Signal:
+    """A signal with receiver A (starts the writer once B is inside its block) and receiver B
+    (``async_atomic("other")``, left once the writer took its copy; the writer returns after)."""
+    in_block = asyncio.Event()
+
+    async def hopping(**kwargs: Any) -> None:
+        await in_block.wait()
+        errors["writer"] = await raised_by(writer.run())
+
+    async def opening(**kwargs: Any) -> None:
+        try:
+            async with async_atomic(OTHER):
+                in_block.set()
+                await writer.started.wait()
+        finally:
+            writer.release()  # after the block was left (or failed)
+
+    return _signal(hopping, opening)
+
+
+async def _after_send(
+    send: Any, in_block: bool, errors: dict[str, BaseException | None]
+) -> CallerAfterSend:
+    async with _caller_block(in_block):
+        send_error = await raised_by(send)
+    other_pinned = current_executor(OTHER).pinned
+    rows: list[Any] = []
+    query_error = await raised_by(_fetch_other_into(rows))
+    return CallerAfterSend(send_error, errors.get("writer"), other_pinned, query_error, rows)
+
+
+async def receiver_block_closed_before_a_sibling_receiver_s_write_back(
+    env: CompileEnv, writer_kind: str, in_block: bool
+) -> CallerAfterSend:
+    """Revive through ``SendSignal``: A's writer copies the shared Context while B's block on
+    ``other`` is open and writes the copy back after B left it; ``asend`` then copies the shared
+    Context into the caller's. The caller runs the send inside ``async_atomic("default")`` when
+    ``in_block``; afterwards it queries ``other``."""
+    writer = make_writer(writer_kind)
+    errors: dict[str, BaseException | None] = {}
+    signal = _closed_block_written_back(writer, errors)
+    send = run_core(_sending(signal), ALIAS)
+    return await asyncio.create_task(_after_send(send, in_block, errors))
+
+
+async def user_awaited_asend_after_a_closed_block_written_back(
+    env: CompileEnv, writer_kind: str, in_block: bool = False
+) -> CallerAfterSend:
+    """The same revive for a ``Signal.asend`` the user awaits themselves (no ``SendSignal``, so no
+    asyncopation code runs around the send). Observes only: whether this is fixed or a documented
+    limit is decided by the R1 design review."""
+    writer = make_writer(writer_kind)
+    errors: dict[str, BaseException | None] = {}
+    signal = _closed_block_written_back(writer, errors)
+    send = signal.asend(sender=None)
+    return await asyncio.create_task(_after_send(send, in_block, errors))
+
+
+async def _fetch_other_into(rows: list[Any]) -> None:
+    rows.extend(await current_executor(OTHER).fetch_all(SELECT, None))
+
+
+@dataclass(frozen=True)
+class SyncNextToBlock:
+    """A send with a plain sync receiver and an async receiver that opens a block on ``other``
+    (control of review R1: Django awaits the sync receivers before it starts the async ones)."""
+
+    sync_ran: bool
+    still_mine: bool
+    """The async receiver's ``current_executor("other")`` after its statement is its entry's."""
+    statement_borrowed: bool
+    after: CallerAfterSend
+
+
+async def sync_receiver_next_to_a_receiver_s_block(env: CompileEnv) -> SyncNextToBlock:
+    """The send runs inside the caller's ``async_atomic("default")``; afterwards the caller
+    queries ``other``."""
+    seen: dict[str, Any] = {}
+
+    def plain(**kwargs: Any) -> None:
+        seen["sync_ran"] = True
+
+    async def opening(**kwargs: Any) -> None:
+        async with async_atomic(OTHER):
+            mine = current_executor(OTHER)
+            borrows = env.other.borrows
+            await mine.execute(UPDATE, None)
+            seen["statement_borrowed"] = env.other.borrows > borrows
+            seen["still_mine"] = current_executor(OTHER) is mine
+
+    send = run_core(_sending(_signal(plain, opening)), ALIAS)
+    after = await asyncio.create_task(_after_send(send, True, {}))
+    return SyncNextToBlock(
+        seen.get("sync_ran", False),
+        seen.get("still_mine", False),
+        seen.get("statement_borrowed", True),
+        after,
+    )
+
+
+@dataclass(frozen=True)
+class SharedCallerAfterSend:
+    """The Context shared by the ``SendSignal`` caller and a sibling task once the send returned:
+    the sibling had a block on ``other`` open when the send started, left it during the send and
+    opened one on ``default`` (still open) during the send."""
+
+    send_error: BaseException | None
+    sibling_error: BaseException | None
+    opened_in_mapping: bool
+    """The caller's ``current_executor("default")`` is the sibling's block opened during the send
+    (the shared mapping carries it: visible, so the caller would be refused, not borrow)."""
+    closed_pinned: bool
+    """The caller's ``current_executor("other").pinned``: the sibling's block left during the send
+    is back in the shared mapping."""
+    query_error: BaseException | None
+    """What the caller's query on ``other`` raised afterwards."""
+
+
+async def send_from_a_context_shared_with_a_pinning_sibling(
+    env: CompileEnv,
+) -> SharedCallerAfterSend:
+    """The caller and the sibling run in one Context (two tasks). The send's only receiver holds
+    the send open until the sibling has left its ``other`` block and entered a ``default`` block;
+    the sibling stays in it until the caller has looked at the shared mapping."""
+    context = contextvars.copy_context()
+    has_other, receiver_running, changed, checked = (asyncio.Event() for _ in range(4))
+    seen: dict[str, Any] = {}
+
+    async def receiver(**kwargs: Any) -> None:
+        receiver_running.set()
+        await changed.wait()
+
+    async def sibling() -> None:
+        try:
+            async with pin(OTHER):
+                has_other.set()
+                await receiver_running.wait()
+            async with pin(ALIAS) as opened:
+                seen["opened"] = opened
+                changed.set()
+                await checked.wait()
+        finally:
+            has_other.set()
+            changed.set()
+
+    async def caller() -> BaseException | None:
+        try:
+            await has_other.wait()
+            error = await raised_by(run_core(_sending(_signal(receiver)), ALIAS))
+            seen["opened_in_mapping"] = current_executor(ALIAS) is seen.get("opened")
+            seen["closed_pinned"] = current_executor(OTHER).pinned
+            rows: list[Any] = []
+            seen["query_error"] = await raised_by(_fetch_other_into(rows))
+            return error
+        finally:
+            checked.set()
+
+    sibling_task = asyncio.create_task(sibling(), context=context)
+    send_error = await asyncio.create_task(caller(), context=context)
+    sibling_error = await raised_by(sibling_task)
+    return SharedCallerAfterSend(
+        send_error,
+        sibling_error,
+        seen.get("opened_in_mapping", False),
+        seen.get("closed_pinned", True),
+        seen.get("query_error"),
+    )
+
+
+@dataclass(frozen=True)
+class InheritedClosedPin:
+    """A task that inherited a CLOSED pin X of ``other`` (created inside its parent's block, which
+    ended before the task ran) runs a send; a receiver pins ``other`` during it (allowed: X is
+    closed) and leaves its block (ADR-0001 Decision 5 against ``restore_pinned``)."""
+
+    send_error: BaseException | None
+    receiver_pinned: bool
+    """The receiver's block was opened (on a connection of its own)."""
+    still_x: bool
+    """The task's ``current_executor("other")`` is X after the send."""
+    query_error: BaseException | None
+    """What the task's next query on ``other`` raised (X is closed: an error, never a borrow)."""
+
+
+async def send_from_a_task_with_an_inherited_closed_pin(env: CompileEnv) -> InheritedClosedPin:
+    seen: dict[str, Any] = {}
+    may_run = asyncio.Event()
+
+    async def receiver(**kwargs: Any) -> None:
+        async with pin(OTHER) as executor:
+            seen["receiver_pinned"] = executor.pinned and executor is not seen["x"]
+
+    async def child() -> InheritedClosedPin:
+        await may_run.wait()
+        send_error = await raised_by(run_core(_sending(_signal(receiver)), ALIAS))
+        current = current_executor(OTHER)
+        rows: list[Any] = []
+        query_error = await raised_by(_fetch_other_into(rows))
+        return InheritedClosedPin(
+            send_error,
+            seen.get("receiver_pinned", False),
+            current is seen["x"],
+            query_error,
+        )
+
+    async def parent() -> asyncio.Task[InheritedClosedPin]:
+        async with pin(OTHER) as x:
+            seen["x"] = x
+            inheriting = asyncio.create_task(child())
+        may_run.set()
+        return inheriting
+
+    inheriting = await asyncio.create_task(parent())
+    return await inheriting

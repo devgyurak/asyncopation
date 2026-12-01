@@ -1,0 +1,187 @@
+"""The owner of a block keeps it after a Context write-back dropped its mapping entry (review R1 of
+#22): hooks, nested blocks, child tasks and a second block on the alias behave as before the drop.
+The per-task record of open pins (`_live_pins`) empties again whatever way a block ends, never
+matches a task by a reused id, and never keeps a task alive (ADR-0011 Decision 5)."""
+
+import pytest
+
+from asyncopation import ConcurrentQueryError
+from tests.support.executors.context_writers import WRITERS
+from tests.support.executors.ops import OWNER_MESSAGE
+from tests.support.executors.owner_pins import (
+    abandoned_owner_is_collectable,
+    abandoned_task_holding_an_open_pin,
+    child_task_after_a_repair,
+    entry_under_the_context_id,
+    live_pins_after_an_exit_in_another_task,
+    live_pins_after_blocks_end,
+    live_pins_around_a_block,
+    nested_block_after_a_drop,
+    on_commit_after_a_drop,
+    same_alias_block_after_a_drop,
+    same_alias_block_with_an_exhausted_pool,
+)
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_on_commit_after_a_drop_runs_at_the_commit_not_at_once(execenv, writer):
+    # when: the owner registers a hook after a sibling's write-back dropped its entry
+    after = await on_commit_after_a_drop(execenv, writer)
+    # then: deferred to the commit of the owner's block
+    assert (after.errors.writer, after.errors.owner) == (None, None)
+    assert (after.ran_when_registered, after.ran_after_block) == ([], ["hook"])
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_nested_block_after_a_drop_reuses_the_owner_s_pin(execenv, writer):
+    # when
+    after = await nested_block_after_a_drop(execenv, writer)
+    # then: the same executor, no second connection
+    assert (after.errors.writer, after.errors.owner) == (None, None)
+    assert (after.same_executor, after.borrowed) == (True, False)
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_nested_block_after_a_drop_puts_the_entry_back_into_the_context(execenv, writer):
+    # when
+    after = await nested_block_after_a_drop(execenv, writer)
+    # then: tasks created from now on inherit the pin again
+    assert after.entry_restored is True
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_child_task_created_after_the_owner_s_next_statement_gets_the_owner_error(
+    execenv, writer
+):
+    # when: the owner's statement repaired its entry, then the owner created a child task
+    after = await child_task_after_a_repair(execenv, writer)
+    # then: the child is refused instead of borrowing outside the transaction
+    assert (after.errors.writer, after.errors.owner) == (None, None)
+    assert type(after.child_error) is ConcurrentQueryError
+    assert str(after.child_error) == OWNER_MESSAGE
+
+
+@pytest.mark.parametrize("who", ["writer_task", "third_task"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_block_on_the_owner_s_alias_after_a_drop_is_refused(execenv, writer, who):
+    # when: the owner's entry is not in the shared context when the other task opens its block
+    after = await same_alias_block_after_a_drop(execenv, writer, who)
+    # then
+    assert type(after.refused) is ConcurrentQueryError
+    assert (after.errors.writer, after.errors.owner, after.errors.third) == (None, None, None)
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_block_on_the_owner_s_alias_after_a_drop_is_refused_before_the_pool_checkout(
+    execenv, writer
+):
+    # when: the pool has no connection left (the owner holds it)
+    refused = await same_alias_block_with_an_exhausted_pool(execenv, writer)
+    # then: refused at once, without waiting for a connection
+    assert (refused.errors.writer, refused.errors.owner) == (None, None)
+    assert type(refused.error) is ConcurrentQueryError
+    assert (refused.checkout_attempted, refused.released) == (False, [True])
+
+
+@pytest.mark.parametrize("who", ["writer_task", "third_task"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_sibling_s_pin_is_never_the_task_s_own_after_a_drop(execenv, writer, who):
+    # when
+    after = await same_alias_block_after_a_drop(execenv, writer, who)
+    # then: the sibling's open pin (same Context) is found, but not as the task's own
+    assert after.own_pin_of_attempter is None
+
+
+@pytest.mark.parametrize("who", ["writer_task", "third_task"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_the_owner_keeps_its_pin_when_a_block_on_its_alias_is_refused_after_a_drop(
+    execenv, writer, who
+):
+    # when
+    after = await same_alias_block_after_a_drop(execenv, writer, who)
+    # then: the refused block never took a connection (refused at entry); only the owner's
+    # connection was handed out, and returned
+    assert after.owner_still_mine is True
+    assert after.released == [True]
+
+
+async def test_live_pins_holds_an_open_block_and_is_empty_after_it(execenv):
+    # when
+    pins = await live_pins_around_a_block()
+    # then
+    assert len(pins.inside) == 1
+    assert pins.after == {}
+
+
+async def test_live_pins_is_empty_after_a_block_exited_in_another_task(execenv):
+    # when: an async generator holding the pin is finalized by another task
+    pins = await live_pins_after_an_exit_in_another_task()
+    # then
+    assert len(pins.inside) == 1
+    assert pins.after == {}
+
+
+async def test_live_pins_is_empty_after_an_abandoned_task_holding_a_pin_was_collected(execenv):
+    # when
+    abandoned = await abandoned_task_holding_an_open_pin(execenv)
+    # then
+    assert len(abandoned.inside) == 1
+    assert (abandoned.settled, abandoned.after, abandoned.in_flight) == (True, {}, 0)
+
+
+@pytest.mark.parametrize("owner_kind", ["other_context", "dead"])
+async def test_an_entry_under_a_reused_context_id_is_not_taken_for_the_task_s_own_pin(
+    execenv, owner_kind
+):
+    # when: the entry under this task's Context id points at a pin whose owner does not run in
+    # that Context (or is gone)
+    seen = await entry_under_the_context_id(execenv, owner_kind)
+    # then: this task borrows, as without the entry
+    assert seen.own_pin is None
+    assert (seen.current_is_foreign, seen.current_pinned) == (False, False)
+
+
+@pytest.mark.parametrize("owner_kind", ["other_context", "dead"])
+async def test_an_entry_under_a_reused_context_id_is_not_taken_for_a_sibling_s_pin(
+    execenv, owner_kind
+):
+    # when
+    seen = await entry_under_the_context_id(execenv, owner_kind)
+    # then: this task's block is opened on a connection of its own, not refused
+    assert (seen.pin_error, seen.pin_was_foreign) == (None, False)
+
+
+async def test_the_foreign_pin_of_the_dead_case_has_lost_its_owner(execenv):
+    # when
+    seen = await entry_under_the_context_id(execenv, "dead")
+    # then: the scenario is what it claims (the owner task was collected, its pin still open)
+    assert seen.owner_gone is True
+
+
+@pytest.mark.parametrize("shape", ["nested", "gather"])
+async def test_live_pins_is_empty_again_once_the_blocks_ended(execenv, shape):
+    # when
+    pins = await live_pins_after_blocks_end(shape)
+    # then: the `if _live_pins` fast path is off again
+    assert pins.after == {}
+
+
+async def test_live_pins_holds_one_entry_for_nested_blocks_of_one_task(execenv):
+    # when
+    pins = await live_pins_after_blocks_end("nested")
+    # then: one task, two aliases
+    assert list(map(len, pins.inside.values())) == [2]
+
+
+async def test_a_task_abandoned_with_an_open_pin_is_collectable(execenv):
+    # when: the task is never resumed and nothing else references it
+    collected = await abandoned_owner_is_collectable(execenv)
+    # then: neither the pin nor the per-task record keeps it alive
+    assert collected is True
+
+
+async def test_the_context_of_a_task_abandoned_with_an_open_pin_is_collectable(execenv):
+    # when
+    abandoned = await abandoned_task_holding_an_open_pin(execenv)
+    # then: the per-task record is keyed by the Context's id, never by the Context itself
+    assert abandoned.context_collected is True

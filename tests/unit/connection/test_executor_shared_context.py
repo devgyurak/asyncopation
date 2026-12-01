@@ -1,14 +1,18 @@
 """Two `pin()` blocks on two aliases in tasks that share ONE `Context` (Django's `_run_parallel`
 runs the async receivers of one signal that way): each block's mapping entry is set from the
-context's mapping at that moment, never from a copy read before the pool wait (review M1 of #22)."""
+context's mapping at that moment, never from a copy read before the pool wait (review M1 of #22).
+Code outside `pin()` that copies the shared Context and writes the copy back (a nested
+`Signal.asend`, `sync_to_async`) must not take a sibling's open block away from it (review R1)."""
 
 import pytest
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.connection.executor import pin
 from asyncopation.transaction import async_atomic
+from tests.support.executors.context_writers import WRITERS
 from tests.support.executors.shared_context import (
     both_entered_in_one_context,
+    owner_block_while_a_sibling_writes_back,
     same_alias_in_one_context,
     stale_snapshot_in_one_context,
 )
@@ -80,10 +84,35 @@ async def test_the_first_block_on_the_alias_stays_pinned_and_no_connection_leaks
 ):
     # when
     outcome = await same_alias_in_one_context(execenv, open_block)
-    # then: the first block still runs in its own transaction; the refused one returned its
-    # connection and ended its in-flight unit
-    assert (outcome.first_stays_pinned, outcome.in_flight, outcome.registry_in_flight) == (
+    # then: the first block still runs in its own transaction; both connections went back to
+    # the pool (the refused block's too) and the in-flight units ended
+    assert (outcome.first_stays_pinned, outcome.released, outcome.registry_in_flight) == (
         True,
-        0,
+        [True, True],
         0,
     )
+
+
+@pytest.mark.parametrize("open_block", [pin, async_atomic], ids=["pin", "async_atomic"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_sibling_s_context_write_back_leaves_the_owner_its_pinned_executor(
+    execenv, writer, open_block
+):
+    # when: the sibling's writer copied the shared context before the block was opened and
+    # wrote the copy back while the block is open
+    after = await owner_block_while_a_sibling_writes_back(execenv, writer, open_block)
+    # then: the owner still gets its own pinned executor, not a borrowed one
+    assert (after.writer_error, after.block_error) == (None, None)
+    assert (after.pinned_at_entry, after.still_mine, after.pinned_now) == (True, True, True)
+
+
+@pytest.mark.parametrize("open_block", [pin, async_atomic], ids=["pin", "async_atomic"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_the_owner_s_statement_after_a_sibling_s_write_back_runs_on_its_pinned_connection(
+    execenv, writer, open_block
+):
+    # when
+    after = await owner_block_while_a_sibling_writes_back(execenv, writer, open_block)
+    # then: no new connection, so the statement stays inside the block (its BEGIN / COMMIT)
+    assert after.statement_borrowed is False
+    assert execenv.other.borrows == 1

@@ -9,8 +9,8 @@ interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), transactio
 (`async_atomic`, `on_commit`; #19, ADR-0011) and deletes (`aq(qs).adelete()`; #22, ADR-0013,
 Proposed); the MySQL/MariaDB (asyncmy) driver and its server-info
 probe (#7a) are implemented as well, and the read path, the manager-level `aobjects`, the
-transactions and deletes run on MySQL and MariaDB like on PostgreSQL (the same differential and integration
-suites).
+transactions, the deletes, the executors, the observers and interceptors and the ASGI lifespan run on MySQL and
+MariaDB like on PostgreSQL (the same differential, integration and e2e suites; #7b).
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
 `aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.
@@ -361,10 +361,17 @@ engine): both executors implement the `Executor` protocol (`alias`, `pinned`, `f
 release -> `statement_finished` (in `finally`, also on cancellation); a stream holds the connection
 and the in-flight count until it ends. `pin(alias)` (an async context manager) borrows one connection,
 counts as one in-flight unit for its whole lifetime, records the owner task and registers a
-`PinnedExecutor` in a contextvar *mapping* (alias -> executor, replaced never mutated: `pin()` adds its entry to the mapping current
-when it sets it, after the pool checkout, and refuses a live entry another coroutine of a shared Context set meanwhile -
-Django's `Signal.asend` runs async receivers in one Context, ADR-0001 Decision 3 amended for #22 -, and a block exit removes only its own entry from the
-current mapping; no counter lives in a contextvar because gathered children copy the context). A `PinnedExecutor` rejects, with
+`PinnedExecutor` in a contextvar *mapping* (alias -> executor, replaced never mutated, and a block exit removes only its own entry from the
+current mapping; no counter lives in a contextvar because gathered children copy the context). The owner also finds its open
+pins through `_live_pins` (the `id()` of the owner task's Context -> alias -> a weak reference to the executor, checked against
+the executor's weak owner reference, whose task must run in that Context; tasks sharing a Context share an entry), so a coroutine sharing its Context that writes a stale copy back (Django's `Signal.asend` runs every
+async receiver of one send in one Context; a nested `asend` or `sync_to_async` copies and restores it) cannot take its pin away:
+`current_executor` returns the task's own open pin when the mapping has none and puts it back into the mapping, and `pin()`
+looks for it first. `pin()` refuses an open pin of the alias that `_live_pins` holds for its Context (another task sharing
+it) before and after the pool checkout, and a live entry of the alias in the mapping current after it, to which it adds its own. `run_core`'s
+`SendSignal` merges the caller's mapping back after `asend` (`pinned_snapshot` / `restore_pinned`: pins closed during the send
+are dropped, open ones kept, open pins of the caller's Context that the write-back erased put back, entries already closed
+before the send - ADR-0001 Decision 5 - restored). ADR-0001 Decision 3, amended for #22. A `PinnedExecutor` rejects, with
 `ConcurrentQueryError`, use from another task, re-entrant use while a statement or stream is in
 flight and any use after the block exited (a stale child task still sees the closed executor through
 its copied context; once `close(timeout)` gave up waiting for a pin it marks the pin closed before
@@ -500,6 +507,6 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 | `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, and a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion; the on_delete coverage models of migration `0005_ondelete_coverage` (#22: `Hub` / `Spoke` / `Rim`, `Guard` PROTECT, `Fallback` SET_NULL / SET_DEFAULT / `SET(value)`, `Loose` DO_NOTHING, the `Artist` / `Album` / `Song` RESTRICT diamond, `GuardNote` / `SongNote` (CASCADE notes on a guard and a song, so Django defers the objects of a `ProtectedError` / `RestrictedError`), `Venue` / `Market` / `Kiosk` (an MTI child reached by CASCADE), `DbHub` / `DbChild` / `DbGrandchild` / `DbNullable` for DB_CASCADE / DB_SET_NULL) |
 | `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`; `DbDefaultChild`, DB_SET_DEFAULT, migration `0002`, #22), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
 | `harness/seed.py` | deterministic dataset |
-| `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; on PostgreSQL the ASGI app is wrapped in `LifespanApp`, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them in `pg_stat_activity`) |
+| `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; the ASGI app is wrapped in `LifespanApp` on every backend, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them: an `application_name` in `pg_stat_activity` on PostgreSQL, the processlist sessions of a per-server user, `ASYNCOPATION_DB_USER`, on MySQL/MariaDB) |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |
 | `bench/` | micro-benchmarks, k6 load orchestrator, comparison |

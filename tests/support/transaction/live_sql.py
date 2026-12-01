@@ -22,6 +22,7 @@ from django.db import connections
 
 from harness.settings import VENDOR
 from tests.support.aio import gather_or_stop_all, wait_until
+from tests.support.live_backend import IN_TRANSACTION_SQL
 from tests.support.seeded import in_sync
 
 ALIAS = "default"
@@ -37,27 +38,8 @@ _BACKEND_PID = {
     "mysql": "SELECT CONNECTION_ID()",
     "mariadb": "SELECT CONNECTION_ID()",
 }
-# True when the session is inside a transaction that already ran an earlier statement (in
-# autocommit every statement is its own transaction, so this is false). On MySQL / MariaDB
-# `innodb_trx` lists a transaction only once it touched InnoDB (a `BEGIN; SELECT 1` reads false);
-# every expectation here follows an InnoDB write.
-_IN_TRANSACTION = {
-    "postgresql": (
-        "SELECT xact_start < query_start FROM pg_stat_activity WHERE pid = pg_backend_pid()"
-    ),
-    "mysql": (
-        "SELECT COUNT(*) > 0 FROM information_schema.innodb_trx "
-        "WHERE trx_mysql_thread_id = CONNECTION_ID()"
-    ),
-    "mariadb": (
-        "SELECT COUNT(*) > 0 FROM information_schema.innodb_trx "
-        "WHERE trx_mysql_thread_id = CONNECTION_ID()"
-    ),
-}
-
 SLEEP_SQL = _SLEEP[VENDOR]
 BACKEND_PID_SQL = _BACKEND_PID[VENDOR]
-IN_TRANSACTION_SQL = _IN_TRANSACTION[VENDOR]
 
 
 # --------------------------------------------------------------------------- scratch table

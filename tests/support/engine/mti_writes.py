@@ -7,7 +7,8 @@ Every function only observes and returns an outcome; the tests assert."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -72,6 +73,30 @@ def create_tables() -> None:
     Base.objects.create(title="lone")
     for seats in range(3):
         Kid.objects.create(title=f"kid-{seats}", label=f"kid-{seats}", seats=seats)
+
+
+@contextmanager
+def tables_created() -> Generator[None]:
+    """The tables and rows for the block, dropped afterwards. A ``create_tables`` that fails
+    part-way drops what it created; an error of that cleanup never replaces the creation error,
+    and one of the final drop never replaces an error of the block."""
+    try:
+        create_tables()
+    except BaseException as creating:
+        try:
+            drop_tables()
+        except Exception as dropping:
+            creating.add_note(f"dropping the tables afterwards also failed: {dropping!r}")
+        raise
+    try:
+        yield
+    except BaseException as failing:
+        try:
+            drop_tables()
+        except Exception as dropping:
+            failing.add_note(f"dropping the tables afterwards also failed: {dropping!r}")
+        raise
+    drop_tables()
 
 
 def drop_tables() -> None:

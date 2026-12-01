@@ -546,7 +546,11 @@ async def cancel_beside_another_client() -> CancelBeside:
 
 @dataclass(frozen=True)
 class StaleCancel:
-    """A client that is not running anything sends a cancel request."""
+    """A client that is not running anything sends a cancel request.
+
+    `victim_slept_fully`: the victim's statement slept its whole `VICTIM_SLEEP`, measured by the
+    server's own clock inside the statement (a cancel that reached it would end it early, with an
+    error). The host clock is not used: it is not the clock `pg_sleep` runs on."""
 
     victim_shares_server: bool
     victim_outcome: str
@@ -554,6 +558,13 @@ class StaleCancel:
 
 
 VICTIM_SLEEP = 5.0
+# The time from the statement's start to after its pg_sleep, both on the server's clock; the
+# MATERIALIZED CTE makes the sleep run before the outer target list reads clock_timestamp().
+_TIMED_SLEEP_SQL = (
+    "WITH slept AS MATERIALIZED (SELECT pg_sleep({seconds})) "
+    "SELECT extract(epoch FROM clock_timestamp() - statement_timestamp())::float8 "
+    "FROM slept /* {marker} */"
+)
 
 
 async def stale_cancel() -> StaleCancel:
@@ -563,15 +574,14 @@ async def stale_cancel() -> StaleCancel:
     async with proxy_client() as sender, proxy_client() as victim:
         sender_pid = await _scalar(sender, "SELECT pg_backend_pid()")
         async with holding_a_server(victim) as victim_pid:
-            started = time.monotonic()
-            sql = f"SELECT pg_sleep({VICTIM_SLEEP}) /* {marker} */"
-            sleeping = asyncio.create_task(_execute(victim, sql))
+            sql = _TIMED_SLEEP_SQL.format(seconds=VICTIM_SLEEP, marker=marker)
+            sleeping = asyncio.create_task(_scalar(victim, sql))
             async with _cancelled_on_exit(sleeping):
                 await wait_until(lambda: _active_like(f"%{marker}%"))
                 await sender.cancel_safe(timeout=5.0)
                 error = await raised_by(sleeping)  # holding_a_server's ROLLBACK ends a failed one
-            elapsed = time.monotonic() - started
-    return StaleCancel(victim_pid == sender_pid, outcome_name(error), elapsed >= VICTIM_SLEEP)
+            slept = sleeping.result() if error is None else 0.0
+    return StaleCancel(victim_pid == sender_pid, outcome_name(error), slept >= VICTIM_SLEEP)
 
 
 @dataclass(frozen=True)

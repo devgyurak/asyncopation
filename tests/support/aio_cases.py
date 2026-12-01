@@ -57,3 +57,32 @@ async def gather_three_results() -> list[Any]:
     """Three children that finish: their results, in order."""
     children = [asyncio.ensure_future(asyncio.sleep(0, result=n)) for n in (1, 2, 3)]
     return await gather_or_stop_all(children, within=1.0)
+
+
+async def wait_for_a_worker(worker: str) -> str | None:
+    """`wait_while_running` for an event the worker sets: `"sets"` sets it and keeps running,
+    `"fails"` raises `RuntimeError` first, `"returns"` returns without setting it. The name of what
+    `wait_while_running` raised, or None."""
+    from tests.support.aio import wait_while_running
+
+    reached = asyncio.Event()
+
+    async def run() -> None:
+        if worker == "fails":
+            raise RuntimeError("the worker failed")
+        if worker == "sets":
+            reached.set()
+            await asyncio.Event().wait()
+
+    async def is_reached() -> bool:
+        return reached.is_set()
+
+    task = asyncio.ensure_future(run())
+    try:
+        await wait_while_running(task, is_reached, within=2.0)
+    except Exception as exc:
+        return type(exc).__name__
+    finally:
+        task.cancel()
+        await asyncio.wait([task])
+    return None

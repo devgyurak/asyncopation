@@ -34,7 +34,7 @@ async def table(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]
 async def single_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
     """`table` with a pool of exactly one connection: the next borrower gets the connection the
     block held (or its replacement)."""
-    from tests.support.lifecycle.postgres import patched_alias_settings
+    from tests.support.lifecycle.live import patched_alias_settings
     from tests.support.transaction.live_sql import single_pool_settings
 
     with patched_alias_settings("default", **single_pool_settings()):

@@ -1,5 +1,6 @@
-"""Interceptors on a real PostgreSQL connection (the `spy` fixture): rewritten and annotated SQL,
-suppressed statements, and a pinned transaction whose interceptor is cancelled.
+"""Interceptors on a real connection of the configured backend (the `spy` fixture; PostgreSQL,
+MySQL and MariaDB since #7b): rewritten and annotated SQL, suppressed statements, and a pinned
+transaction whose interceptor is cancelled.
 
 Every function only *observes* and returns an outcome; the tests assert.
 """
@@ -12,17 +13,23 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from tests.support.aio import wait_while_running
 from tests.support.executors.ops import raised_by
-from tests.support.executors.postgres import in_open_transaction
 from tests.support.executors.scenarios import executor_module
 from tests.support.hooks.events import Recorder, hooks
 from tests.support.hooks.interceptors import Prefixing, Rewriting, Suppressing, Waiting
 from tests.support.hooks.scenarios import Observed, outcome_of
 from tests.support.hooks.transactions import Seen
+from tests.support.live_backend import (
+    CURRENT_QUERY_SQL,
+    INT_PARAM,
+    IS_MYSQL_FAMILY,
+    in_open_transaction,
+)
 
 ALIAS = "default"
 ANNOTATION = "/* asyncopation-interceptor */ "
-CURRENT_QUERY = "SELECT current_query()"
+CURRENT_QUERY = CURRENT_QUERY_SQL
 MISSING_TABLE = "SELECT * FROM asyncopation_no_such_table"
 SUPPLIED = [(42,), (43,)]
 
@@ -50,15 +57,15 @@ async def _intercepted(interceptor: Any, sql: str, params: Any, *, pinned: bool)
 
 
 async def annotated_real_fetch(*, pinned: bool) -> Observed:
-    """`SELECT current_query()` under an interceptor that prepends a SQL comment: the server
-    reports the text it really ran."""
+    """The session's current statement text (`CURRENT_QUERY`) under an interceptor that prepends
+    a SQL comment: the server reports the text it really ran."""
     return await _intercepted(Prefixing(ANNOTATION), CURRENT_QUERY, None, pinned=pinned)
 
 
 async def rewritten_real_fetch(*, pinned: bool) -> Observed:
-    """`SELECT %s::int` with `(1,)`, rewritten to other SQL and parameters by an interceptor."""
-    rewriting = Rewriting("SELECT %s::int * 10", (2,))
-    return await _intercepted(rewriting, "SELECT %s::int", (1,), pinned=pinned)
+    """`SELECT <int %s>` with `(1,)`, rewritten to other SQL and parameters by an interceptor."""
+    rewriting = Rewriting(f"SELECT {INT_PARAM} * 10", (2,))
+    return await _intercepted(rewriting, f"SELECT {INT_PARAM}", (1,), pinned=pinned)
 
 
 async def suppressed_real_fetch(*, pinned: bool) -> Observed:
@@ -72,7 +79,8 @@ class SuppressedInTransaction:
     result: Any
     error: BaseException | None
     still_in_transaction: bool
-    """A failed statement would have aborted the PostgreSQL transaction."""
+    """A failed statement would have aborted the PostgreSQL transaction (MySQL / MariaDB keep a
+    transaction open after a failed statement, so there it only shows nothing ended it)."""
 
 
 async def suppressed_in_real_transaction() -> SuppressedInTransaction:
@@ -94,35 +102,67 @@ class CancelledInTransaction:
     broken: bool
     still_in_transaction: bool
     rollback_error: BaseException | None
-    table_after_rollback: Any
-    """`to_regclass` of the temporary table created in the transaction, after the rollback
-    (`None`: the rollback really undid it)."""
+    work_left_after_rollback: bool
+    """Whether the work the transaction did is still there after the rollback (False: the
+    rollback really undid it)."""
+
+
+# The work a transaction does, and the check that a rollback undid it. PostgreSQL rolls back a
+# `CREATE TEMPORARY TABLE`. MySQL / MariaDB do not (the table stays until the session ends), so
+# there the table exists before BEGIN and the transaction inserts a row into it.
+async def _before_begin(executor: Any, table: str) -> None:
+    if IS_MYSQL_FAMILY:
+        await executor.execute(f"CREATE TEMPORARY TABLE {table} (id int)", None)
+
+
+async def _transaction_work(executor: Any, table: str) -> None:
+    if IS_MYSQL_FAMILY:
+        await executor.execute(f"INSERT INTO {table} (id) VALUES (1)", None)
+    else:
+        await executor.execute(f"CREATE TEMPORARY TABLE {table} (id int)", None)
+
+
+async def _work_left(executor: Any, table: str) -> bool:
+    if IS_MYSQL_FAMILY:
+        rows = await executor.fetch_all(f"SELECT COUNT(*) FROM {table}", None)
+        await executor.execute(f"DROP TEMPORARY TABLE {table}", None)
+        return rows[0][0] > 0
+    rows = await executor.fetch_all("SELECT to_regclass(%s)::text", (f"pg_temp.{table}",))
+    return rows[0][0] is not None
 
 
 async def cancel_interceptor_in_real_transaction(*, after: bool) -> CancelledInTransaction:
-    """In a real pinned transaction that created a temporary table, a `fetch_all` whose interceptor
-    waits (before calling `execute`, or after it returned) is really cancelled; the worker then
-    checks the transaction, rolls back and looks for the table."""
+    """In a real pinned transaction that did some work, a `fetch_all` whose interceptor waits
+    (before calling `execute`, or after it returned) is really cancelled; the worker then checks
+    the transaction, rolls back and looks for the work."""
     table = f"asyncopation_icpt_{uuid.uuid4().hex[:12]}"
     interceptor = Waiting(after=after)
     seen = Seen()
 
     async def worker() -> None:
         async with executor_module().pin(ALIAS) as executor:
+            await _before_begin(executor, table)
             await executor.begin()
-            await executor.execute(f"CREATE TEMPORARY TABLE {table} (id int)", None)
+            await _transaction_work(executor, table)
             with hooks().intercept(interceptor):
                 seen["error"] = await raised_by(executor.fetch_all("SELECT 1", None))
             seen["broken"] = executor.broken
             seen["usable"] = await in_open_transaction(executor)
             seen["rollback_error"] = await raised_by(executor.rollback())
-            rows = await executor.fetch_all("SELECT to_regclass(%s)::text", (f"pg_temp.{table}",))
-            seen["table"] = rows[0][0]
+            seen["left"] = await _work_left(executor, table)
 
     task = seen.task = asyncio.create_task(worker())
-    await interceptor.entered.wait()
-    task.cancel()
-    await asyncio.wait([task])
+
+    async def entered() -> bool:
+        return interceptor.entered.is_set()
+
+    # Bounded (a regression that never reaches the interceptor fails in 5 s, not 120 s), and a
+    # worker that fails before it is raised as itself.
+    try:
+        await wait_while_running(task, entered, within=5.0)
+    finally:
+        task.cancel()
+        await asyncio.wait([task])
     return CancelledInTransaction(
-        seen["error"], seen["broken"], seen["usable"], seen["rollback_error"], seen["table"]
+        seen["error"], seen["broken"], seen["usable"], seen["rollback_error"], seen["left"]
     )

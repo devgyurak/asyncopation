@@ -1,4 +1,5 @@
-"""`gather_or_stop_all` cancels and awaits the other children when one fails or time runs out."""
+"""`gather_or_stop_all` cancels and awaits the other children when one fails or time runs out;
+`wait_while_running` surfaces how a worker ended."""
 
 import pytest
 
@@ -7,6 +8,7 @@ from tests.support.aio_cases import (
     gather_past_the_bound,
     gather_three_results,
     gather_with_one_failing,
+    wait_for_a_worker,
 )
 
 
@@ -34,3 +36,19 @@ async def test_children_that_all_finish_return_their_results_in_order():
     results = await gather_three_results()
     # then
     assert results == [1, 2, 3]
+
+
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize(
+    ("worker", "raised"),
+    [
+        pytest.param("sets", None, id="state-reached"),
+        pytest.param("fails", "RuntimeError", id="worker-failed-first"),
+        pytest.param("returns", "AssertionError", id="worker-ended-first"),
+    ],
+)
+async def test_waiting_while_a_worker_runs_surfaces_how_the_worker_ended(worker, raised):
+    # when
+    outcome = await wait_for_a_worker(worker)
+    # then: never a bare timeout when the worker ended before the state was reached
+    assert outcome == raised

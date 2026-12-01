@@ -21,7 +21,7 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 | Format | `make fmt` (ruff format + ruff check --fix) |
 | Integration | `make test-int` (`ASYNCOPATION_DB=postgresql\|mysql\|mariadb`) |
 | Pure-Python psycopg | `make test-compose-python` (PostgreSQL; `compose_sql` live and compile differential tests with `PSYCOPG_IMPL=python`; needs libpq and `make db-up`; checks that the pure-Python implementation is the one loaded) |
-| E2E | `make test-e2e` |
+| E2E | `make test-e2e` (`ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |
 | Everything | `make check-all` |
 | Benchmarks | `make bench-micro`, `make bench` |
 | Agent config | `make agents-sync` after editing `.agents/` |

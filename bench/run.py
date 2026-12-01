@@ -6,6 +6,9 @@
 Per (config, scenario): start the server, wait for /health/, probe the endpoint (configs that
 cannot serve it yet are reported as unavailable), run k6 (native binary if on PATH, otherwise
 the docker compose `k6` service) while sampling DB connections and server RSS.
+
+The servers get `bench.db.bench_env()`: the bench database, persistent connections and the default
+account (`ASYNCOPATION_DB_USER=asyncopation`, whatever the shell exports).
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from typing import Any
 import httpx
 import psutil
 
-from bench.db import BENCH_DB, ROOT, bench_env, ensure_bench_db
+from bench.db import BENCH_DB, BENCH_DB_USER, ROOT, bench_env, ensure_bench_db
 
 RESULTS = ROOT / "bench/results"
 CONFIGS = {
@@ -95,9 +98,12 @@ class ConnectionCounter:
             )
             row = await cur.fetchone()
         else:
+            # MySQL 8.4 deprecates information_schema.processlist; MariaDB ships with
+            # performance_schema off.
+            schema = "performance_schema" if self.vendor == "mysql" else "information_schema"
             async with self.conn.cursor() as cur:
                 await cur.execute(
-                    "SELECT COUNT(*) FROM information_schema.processlist "
+                    f"SELECT COUNT(*) FROM {schema}.processlist "
                     "WHERE db = %s AND id <> CONNECTION_ID()",
                     [BENCH_DB],
                 )
@@ -172,15 +178,6 @@ async def run_one(
     config: str, scenario: str, args: argparse.Namespace, pk_range: tuple[int, int]
 ) -> dict[str, Any]:
     prefix, template = CONFIGS[config]
-    if config == "asyncopation" and args.vendor != "postgresql":
-        # `--lifespan on` needs LifespanApp, which the harness wires on PostgreSQL only (its
-        # diagnostics use pg_stat_activity; MySQL/MariaDB wiring is #7b); starting it would abort
-        # uvicorn and the whole run.
-        row = {"config": config, "scenario": scenario}
-        return row | {
-            "status": "unavailable",
-            "reason": f"the harness wires LifespanApp on PostgreSQL only ({args.vendor}: #7b)",
-        }
     host = "127.0.0.1" if shutil.which("k6") else "0.0.0.0"  # docker k6 must reach the host
     cmd = [part.format(workers=args.workers, host=host, port=args.port) for part in template]
     base = f"http://127.0.0.1:{args.port}"
@@ -235,7 +232,11 @@ async def run_one(
 
 def book_pk_range() -> tuple[int, int]:
     os.environ.update(
-        {"ASYNCOPATION_DB_NAME": BENCH_DB, "DJANGO_SETTINGS_MODULE": "harness.settings"}
+        {
+            "ASYNCOPATION_DB_NAME": BENCH_DB,
+            "ASYNCOPATION_DB_USER": BENCH_DB_USER,
+            "DJANGO_SETTINGS_MODULE": "harness.settings",
+        }
     )
     import django
 

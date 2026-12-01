@@ -1,14 +1,15 @@
-"""Executors against a real PostgreSQL: concurrency, pinning, owner rule, broken transactions,
-streams and cancellation while waiting for a pooled connection (ADR-0001 Validation)."""
+"""Executors against a real server (PostgreSQL, MySQL, MariaDB): concurrency, pinning, owner rule,
+broken transactions, streams and cancellation while waiting for a pooled connection (ADR-0001
+Validation; MySQL/MariaDB since #7b)."""
 
 import pytest
-from django.db import OperationalError
+from django.db import InterfaceError, OperationalError
 from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.drivers.base import PoolStats
-from harness.settings import VENDOR
-from tests.support.executors.postgres import (
+from tests.support.backends import NO_SERVER_SIDE_CANCEL_ONLY, SERVER_SIDE_CANCEL_ONLY
+from tests.support.executors.live import (
     break_out_of_a_pinned_stream,
     cancel_a_pin_waiting_for_a_connection,
     cancel_pin_mid_statement,
@@ -17,6 +18,7 @@ from tests.support.executors.postgres import (
     child_queries_inside_transaction,
     close_and_count_sessions,
     close_while_a_transaction_is_pinned,
+    configured_spy_registry,
     create_task_child_after_exit,
     deadline_inside_transaction,
     deadline_outside_transaction,
@@ -26,12 +28,6 @@ from tests.support.executors.postgres import (
     pinned_backends,
     savepoint_from_taskgroup_child,
     terminate_pinned_backend,
-)
-
-pytestmark = pytest.mark.skipif(
-    VENDOR != "postgresql",
-    reason="PostgreSQL executor tests (they count pg_stat_activity backends); the "
-    "MySQL/MariaDB versions are #7b",
 )
 
 CHILDREN = pytest.mark.parametrize("taskgroup", [False, True], ids=["gather", "taskgroup"])
@@ -49,6 +45,28 @@ RACES = pytest.mark.parametrize(
 )
 
 
+# Slow scenarios (seconds on MySQL/MariaDB) run once per module; their tests assert on the outcome.
+@pytest.fixture(scope="module")
+async def broken_pin(lifecycle_configured, seeded_db, django_db_blocker):
+    with django_db_blocker.unblock():
+        async with configured_spy_registry():
+            return await deadline_inside_transaction()
+
+
+@pytest.fixture(scope="module")
+async def broken_stream_pin(lifecycle_configured, seeded_db, django_db_blocker):
+    with django_db_blocker.unblock():
+        async with configured_spy_registry():
+            return await deadline_inside_transaction(stream=True)
+
+
+@pytest.fixture(scope="module")
+async def close_gave_up(lifecycle_configured, seeded_db, django_db_blocker):
+    with django_db_blocker.unblock():
+        async with configured_spy_registry() as sessions:
+            return await close_while_a_transaction_is_pinned(0.3, sessions)
+
+
 # --------------------------------------------------------------------------- borrowed
 async def test_gathered_queries_run_on_separate_backends(spy):
     # when
@@ -57,28 +75,28 @@ async def test_gathered_queries_run_on_separate_backends(spy):
     assert outcome.backends == 4
 
 
-async def test_gathered_queries_overlap_on_the_server(spy, app_name):
+async def test_gathered_queries_overlap_on_the_server(spy):
     # when
-    outcome = await observe_gathered_queries_on_the_server(app_name, 3)
+    outcome = await observe_gathered_queries_on_the_server(3)
     # then
     assert outcome.active_on_server == 3
 
 
-async def test_gathered_queries_cancelled_while_overlapping_leak_nothing(spy, app_name):
+async def test_gathered_queries_cancelled_while_overlapping_leak_nothing(spy):
     # when
-    outcome = await observe_gathered_queries_on_the_server(app_name, 3)
+    outcome = await observe_gathered_queries_on_the_server(3)
     # then
     assert outcome.all_cancelled is True
     assert (outcome.in_flight, outcome.pool.in_use, outcome.pool.waiting) == (0, 0, 0)
 
 
-async def test_gathered_queries_leave_nothing_on_the_server_after_close(spy, app_name):
+async def test_gathered_queries_leave_nothing_on_the_server_after_close(spy, sessions):
     # given
     await gather_sleeping_queries(3, 0.2)
     # when
-    error, sessions = await close_and_count_sessions(app_name)
+    error, left = await close_and_count_sessions(sessions)
     # then
-    assert (error, sessions) == (None, 0)
+    assert (error, left) == (None, 0)
 
 
 # --------------------------------------------------------------------------- pinned
@@ -89,37 +107,36 @@ async def test_a_pin_reuses_one_backend_for_all_its_statements(spy):
     assert len(set(pids)) == 1
 
 
-async def test_cancelling_the_owner_mid_statement_cancels_the_pin_task(spy, app_name):
+async def test_cancelling_the_owner_mid_statement_cancels_the_pin_task(spy):
     # when
-    outcome = await cancel_pin_mid_statement(app_name)
+    outcome = await cancel_pin_mid_statement()
     # then
     assert outcome.cancelled is True
 
 
-async def test_cancelling_the_owner_mid_statement_releases_the_connection_and_the_unit(
-    spy, app_name
-):
+async def test_cancelling_the_owner_mid_statement_releases_the_connection_and_the_unit(spy):
     # when
-    outcome = await cancel_pin_mid_statement(app_name)
+    outcome = await cancel_pin_mid_statement()
     # then
     assert outcome.in_flight == 0
     assert (outcome.pool.in_use, outcome.pool.waiting) == (0, 0)
 
 
-async def test_cancelling_an_autocommit_pin_does_not_break_it(spy, app_name):
+async def test_cancelling_an_autocommit_pin_does_not_break_it(spy):
     # when
-    outcome = await cancel_pin_mid_statement(app_name)
+    outcome = await cancel_pin_mid_statement()
     # then
     assert outcome.broken is False
 
 
-async def test_cancelling_the_owner_leaves_no_session_behind_after_close(spy, app_name):
+async def test_cancelling_the_owner_leaves_no_session_behind_after_close(spy, sessions):
     # given
-    await cancel_pin_mid_statement(app_name)
+    await cancel_pin_mid_statement()
     # when
-    error, sessions = await close_and_count_sessions(app_name)
-    # then
-    assert (error, sessions) == (None, 0)
+    error, left = await close_and_count_sessions(sessions)
+    # then: on MySQL / MariaDB the cancel already discarded the connection, so what this shows
+    # there is that the server ended the cancelled session (ADR-0003 Decision 7)
+    assert (error, left) == (None, 0)
 
 
 # --------------------------------------------------------------------------- owner rule
@@ -162,82 +179,95 @@ async def test_a_create_task_child_querying_after_the_block_exited_raises(spy):
     assert isinstance(error, ConcurrentQueryError)
 
 
-async def test_a_refused_use_after_the_block_takes_no_connection_from_the_pool(spy, app_name):
+async def test_a_refused_use_after_the_block_takes_no_connection_from_the_pool(spy, sessions):
     # given
     await create_task_child_after_exit()
     # when
-    error, sessions = await close_and_count_sessions(app_name)
+    error, left = await close_and_count_sessions(sessions)
     # then
-    assert (error, sessions) == (None, 0)
+    assert (error, left) == (None, 0)
 
 
 # --------------------------------------------------------------------------- broken transaction
-async def test_a_statement_cancelled_in_a_transaction_marks_the_pin_broken(spy):
-    # when
-    outcome = await deadline_inside_transaction()
+async def test_a_statement_cancelled_in_a_transaction_marks_the_pin_broken(broken_pin):
+    # when: the scenario ran once for the module (the `broken_pin` fixture)
+    outcome = broken_pin
     # then
     assert (outcome.timed_out, outcome.broken) == (True, True)
 
 
-async def test_the_next_statement_of_a_broken_pin_raises_transaction_management_error(spy):
-    # when
-    outcome = await deadline_inside_transaction()
+async def test_the_next_statement_of_a_broken_pin_raises_transaction_management_error(broken_pin):
+    # when: the scenario ran once for the module (the `broken_pin` fixture)
+    outcome = broken_pin
     # then
     assert isinstance(outcome.next_error, TransactionManagementError)
 
 
-async def test_rollback_on_the_broken_pin_is_a_no_op(spy):
-    # when
-    outcome = await deadline_inside_transaction()
+async def test_rollback_on_the_broken_pin_is_a_no_op(broken_pin):
+    # when: the scenario ran once for the module (the `broken_pin` fixture)
+    outcome = broken_pin
     # then
     assert outcome.rollback_error is None
 
 
-async def test_leaving_the_broken_pin_discards_the_connection(spy):
-    # when
-    outcome = await deadline_inside_transaction()
+async def test_leaving_the_broken_pin_discards_the_connection(broken_pin):
+    # when: the scenario ran once for the module (the `broken_pin` fixture)
+    outcome = broken_pin
     # then
     assert outcome.backend_ended is True
 
 
-async def test_the_pool_settles_after_the_broken_pin_was_left(spy):
-    # when
-    outcome = await deadline_inside_transaction()
+async def test_the_pool_settles_after_the_broken_pin_was_left(broken_pin):
+    # when: the scenario ran once for the module (the `broken_pin` fixture)
+    outcome = broken_pin
     # then
     assert (outcome.pool.in_use, outcome.pool.waiting, outcome.in_flight) == (0, 0, 0)
 
 
+@SERVER_SIDE_CANCEL_ONLY
 async def test_a_statement_cancelled_without_a_transaction_does_not_break_the_pin(spy):
     # when
-    timed_out, next_error, broken = await deadline_outside_transaction()
+    outcome = await deadline_outside_transaction()
     # then
-    assert (timed_out, next_error, broken) == (True, None, False)
+    assert (outcome.timed_out, outcome.next_error, outcome.broken) == (True, None, False)
 
 
-async def test_a_stream_read_cancelled_in_a_transaction_marks_the_pin_broken(spy):
+@NO_SERVER_SIDE_CANCEL_ONLY
+async def test_a_statement_cancelled_without_a_transaction_closes_the_pinned_connection(spy):
     # when
-    outcome = await deadline_inside_transaction(stream=True)
+    outcome = await deadline_outside_transaction()
+    # then: asyncmy closed the pinned connection (ADR-0001 Decision 6c, a documented limit); the
+    # executor is not broken, the next statement fails on the closed connection
+    assert (outcome.timed_out, outcome.broken) == (True, False)
+    assert isinstance(outcome.next_error, InterfaceError)
+
+
+async def test_a_stream_read_cancelled_in_a_transaction_marks_the_pin_broken(broken_stream_pin):
+    # when: the scenario ran once for the module (the `broken_stream_pin` fixture)
+    outcome = broken_stream_pin
     # then
     assert (outcome.timed_out, outcome.broken) == (True, True)
 
 
-async def test_the_next_statement_after_a_cancelled_stream_read_is_refused(spy):
-    # when
-    outcome = await deadline_inside_transaction(stream=True)
+async def test_the_next_statement_after_a_cancelled_stream_read_is_refused(broken_stream_pin):
+    # when: the scenario ran once for the module (the `broken_stream_pin` fixture)
+    outcome = broken_stream_pin
     # then
     assert isinstance(outcome.next_error, TransactionManagementError)
 
 
-async def test_leaving_the_pin_after_a_cancelled_stream_read_discards_the_connection(spy):
-    # when
-    outcome = await deadline_inside_transaction(stream=True)
+async def test_leaving_the_pin_after_a_cancelled_stream_read_discards_the_connection(
+    broken_stream_pin,
+):
+    # when: the scenario ran once for the module (the `broken_stream_pin` fixture)
+    outcome = broken_stream_pin
     # then
     assert outcome.backend_ended is True
 
 
-async def test_the_pool_settles_after_a_cancelled_stream_read(spy):
-    # when
-    outcome = await deadline_inside_transaction(stream=True)
+async def test_the_pool_settles_after_a_cancelled_stream_read(broken_stream_pin):
+    # when: the scenario ran once for the module (the `broken_stream_pin` fixture)
+    outcome = broken_stream_pin
     # then
     assert (outcome.pool.in_use, outcome.pool.waiting, outcome.in_flight) == (0, 0, 0)
 
@@ -271,33 +301,33 @@ async def test_the_pool_replaces_a_terminated_backend_and_nothing_stays_in_fligh
     assert (outcome.pool.in_use, outcome.pool.waiting, outcome.in_flight) == (0, 0, 0)
 
 
-async def test_close_gives_up_on_an_open_pin_transaction_with_a_timeout_error(spy, app_name):
-    # when
-    outcome = await close_while_a_transaction_is_pinned(0.3, app_name)
+async def test_close_gives_up_on_an_open_pin_transaction_with_a_timeout_error(close_gave_up):
+    # when: the scenario ran once for the module (the `close_gave_up` fixture)
+    outcome = close_gave_up
     # then
     assert isinstance(outcome.close_error, TimeoutError)
 
 
-async def test_a_statement_on_a_pin_close_gave_up_on_raises_concurrent_query_error(spy, app_name):
-    # when
-    outcome = await close_while_a_transaction_is_pinned(0.3, app_name)
+async def test_a_statement_on_a_pin_close_gave_up_on_raises_concurrent_query_error(close_gave_up):
+    # when: the scenario ran once for the module (the `close_gave_up` fixture)
+    outcome = close_gave_up
     # then
     assert isinstance(outcome.statement_error, ConcurrentQueryError)
     assert "drivers were closed by close()" in str(outcome.statement_error)
 
 
-async def test_leaving_a_pin_after_close_gave_up_raises_nothing_and_ends_the_backend(spy, app_name):
-    # when
-    outcome = await close_while_a_transaction_is_pinned(0.3, app_name)
+async def test_leaving_a_pin_after_close_gave_up_raises_nothing_and_ends_the_backend(close_gave_up):
+    # when: the scenario ran once for the module (the `close_gave_up` fixture)
+    outcome = close_gave_up
     # then
     assert outcome.exit_error is None
     assert outcome.backend_ended is True
     assert outcome.in_flight == 0
 
 
-async def test_no_session_is_left_after_leaving_a_pin_close_gave_up_on(spy, app_name):
-    # when
-    outcome = await close_while_a_transaction_is_pinned(0.3, app_name)
+async def test_no_session_is_left_after_leaving_a_pin_close_gave_up_on(close_gave_up):
+    # when: the scenario ran once for the module (the `close_gave_up` fixture)
+    outcome = close_gave_up
     # then
     assert outcome.sessions == 0
 
@@ -335,13 +365,13 @@ async def test_leaving_the_pin_with_an_open_stream_closes_it_and_leaks_nothing(s
     assert pool.in_use == 0
 
 
-async def test_a_stream_left_open_at_pin_exit_leaves_no_session_after_close(spy, app_name):
+async def test_a_stream_left_open_at_pin_exit_leaves_no_session_after_close(spy, sessions):
     # given
     await leave_pin_with_open_stream()
     # when
-    error, sessions = await close_and_count_sessions(app_name)
+    error, left = await close_and_count_sessions(sessions)
     # then
-    assert (error, sessions) == (None, 0)
+    assert (error, left) == (None, 0)
 
 
 # --------------------------------------------------------------------------- pool waiters

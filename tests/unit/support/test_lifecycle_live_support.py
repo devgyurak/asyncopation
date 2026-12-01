@@ -1,6 +1,6 @@
 """`patched_alias_settings` and its helpers: overrides are visible inside, never leak out."""
 
-from tests.support.lifecycle.postgres import alias_value_during_and_after, other_alias_value_during
+from tests.support.lifecycle.live import alias_value_during_and_after, other_alias_value_during
 
 
 def test_patched_alias_settings_applies_the_override_inside_the_block(fake):

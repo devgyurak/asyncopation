@@ -1,10 +1,12 @@
 # ADR-0013: Async `Collector`, `aq(qs).adelete()` and the engine write requests
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-01
 - Deciders: maintainer (@devgyurak) - directions 1-6 of #22 agreed 2026-11-30 (signals through
   `Signal.asend` in #22, a free function `adelete(obj)`, engine write primitives decided in #22,
-  the harness `on_delete` models, the ContentType loader of PR #83 reused, this ADR first)
+  the harness `on_delete` models, the ContentType loader of PR #83 reused, this ADR first);
+  accepted by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review, with every amendment,
+  supersession and clarification it makes (ADR-0001, 0002, 0005, 0006, 0007, 0009, 0011)
 - Architect review: review of the draft 2026-12-01: APPROVE WITH CHANGES (16 required changes
   applied; no verdict differs from the approved directions); final wording 2026-12-01: APPROVE
   (3 wording fixes applied); supersession review 2026-12-01 (ADR-0009 in part, ADR-0006
@@ -16,8 +18,12 @@
   refused, an inherited pin kept across a send, the pre-send repair of the caller's Context pins
   (c1), the owner's own pin preferred (c2)) and PR #94 (the `_raw_delete` refusal,
   `test_another_wrapper_over_the_same_queryset_reads_*`): APPROVE (no required change to this ADR; the
-  changes of the same review are recorded on ADR-0001's #22 Amended line); amendment verdicts on
-  their own Amended lines
+  changes of the same review are recorded on ADR-0001's #22 Amended line); final text after the
+  fourth independent review of the stack 2026-12-01 (a1-a3, e2), Decision 10 checked against
+  Django 6.1's `ASGIHandler.handle` / `Signal._run_parallel` and PR #93's `pin()` /
+  `_forget_pin`: APPROVE WITH CHANGES (1 wording fix applied: the revived pin fails the
+  request's queries on the alias until the request's task opens a block on it); final: APPROVE;
+  amendment verdicts on their own Amended lines
 - Supersedes in part: [ADR-0009](0009-async-manager-level-aobjects.md) Decision 3 step 4, question 5
   and the Validation item "sync evaluators raise `SyncEvaluationError` and unimplemented `a*` names
   `NotImplementedError` as on `aq()`", for the names Django marks `queryset_only` (`delete`,
@@ -388,16 +394,17 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       the open ones, including a pin that a task sharing the caller's Context opened during the
       send (merged, not overwritten: the caller's Context may itself be shared), and keeps a pin
       of the caller's Context that was already closed before the send and a pin inherited from
-      another Context, closed before or during the send (their later use still raises, ADR-0001
-      Decision 5). A pin of the caller's Context whose block closed during the send through an
+      another Context, closed before or during the send (their later use still raises for any
+      task but their owner, ADR-0001 Decision 5). A pin of the caller's Context whose block closed during the send through an
       exit run in another Context (a finalizer) is dropped, so a query that would have raised
       borrows. A receiver's pin left open after the send (a suspended async generator holding
       it) stays visible to the caller, whose next query on that alias raises
       `ConcurrentQueryError`. A task a receiver creates between a write-back and the receiver's
       next statement inherits no pin. Outside `adelete()`'s sends nothing cleans up: after a
       `Signal.asend` or `sync_to_async` the user awaits, or one of Django's own - the ASGI handler
-      awaits `request_started.asend` before it creates the request's task, so a receiver's closed
-      pin revived there fails every query of that request on the alias - a revived closed pin
+      awaits `request_started.asend` in the task that then runs the request, so a receiver's closed
+      pin revived there fails the request's queries on the alias until the request's task opens a block on
+      that alias (the block replaces the entry and its exit removes it) - a revived closed pin
       makes the next query on its alias raise (README receiver limits, ADR-0001 Decision 3). The
       ADR-0005 scoped hooks (`observe()`, `intercept()`, and with them `capture_queries` /
       `assert_num_queries`) live in a contextvar too and are exposed to the same write-backs inside

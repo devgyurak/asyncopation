@@ -88,6 +88,16 @@ fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`) are in
 `tests/integration/mysql/conftest.py`; a test that uses mysqlclient needs `readonly_db` (it unblocks
 Django's database access).
 
+## Write paths: Django's own call as the oracle
+A write core (update, delete) is compared with Django's own method run on the same input, not
+with expected SQL written by hand: `tests/support/engine/update_oracle.py` runs Django's real
+`QuerySet.update` and `execute_sql` through a recording cursor on the PostgreSQL and MySQL
+compile-only wrappers, and compares statements and params with the requests the core yields. An
+ORM shape the
+harness lacks (an MTI ancestor off the pk chain) uses throwaway models in a private `Apps()`
+registry whose tables a fixture creates and drops (`tests/support/engine/mti_models.py`,
+`mti_tables`; see the testing rule).
+
 ## Adding coverage for a new QuerySet feature
 1. Extend `QuerySetSpec` + `queryset_specs()` with the new dimension (keep generation
    deterministic and bounded: small lists, fields from the catalog models only).

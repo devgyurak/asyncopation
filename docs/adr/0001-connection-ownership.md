@@ -124,10 +124,10 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    put a closed entry back. The mapping keeps two roles: it makes an open pin visible to tasks that
    copied the context and to coroutines sharing it (they get `ConcurrentQueryError`, Decisions 3
    and 5), and it is the first lookup ("replaced on entry and on exit" now also "and on repair").
-   `pin()` adds its entry to the mapping current after its awaits (`ensure_driver`, the pool
-   checkout) and refuses, with `ConcurrentQueryError`, a live entry of the alias found there or an
-   open pin of the alias that the table holds for the current task's Context (another task sharing
-   it), which a write-back cannot hide. Limits: a task the owner creates after its entry
+   `pin()` refuses, with `ConcurrentQueryError`, an open pin of the alias that the table holds for
+   the current task's Context (another task sharing it, which a write-back cannot hide) before its
+   awaits (`ensure_driver`, the pool checkout) and again after them, together with a live entry of
+   the alias in the mapping current then, to which it adds its own entry. Limits: a task the owner creates after its entry
    was dropped and before its next statement, block or `on_commit` borrows; a closed pin written
    back into a Context cannot be told from one a child inherited (Decision 5), so another task's
    later query on that alias in that Context raises `ConcurrentQueryError`. The signal sends of

@@ -141,10 +141,9 @@ class SameAlias:
 
 
 async def _same_alias_first(
-    open_block: Opener, inside: asyncio.Event, second_done: asyncio.Event, out: dict[str, Any]
+    open_block: Opener, second_done: asyncio.Event, out: dict[str, Any]
 ) -> None:
     async with open_block(DEFAULT) as block:
-        inside.set()
         await second_done.wait()
         own = current_executor(DEFAULT)
         out["stays"] = own.pinned and (block is None or own is block)
@@ -160,14 +159,16 @@ async def _same_alias_second(open_block: Opener, second_done: asyncio.Event) -> 
 
 async def same_alias_in_one_context(env: ExecEnv, open_block: Opener = pin) -> SameAlias:
     """Both blocks read the mapping before either is handed its connection; the first enters,
-    then the second gets its connection (and must be refused, not overwrite the first's entry)."""
+    then the second gets its connection (and must be refused, not overwrite the first's entry).
+
+    The order is the pool gate's: both wait on one ``asyncio.Event``, which wakes its waiters in
+    the order they started waiting (the order the tasks were created), and the first runs from
+    the gate to its mapping entry without an ``await``."""
     context = contextvars.copy_context()
     hold = env.default.hold_borrows()
-    inside, second_done = asyncio.Event(), asyncio.Event()
+    second_done = asyncio.Event()
     out: dict[str, Any] = {}
-    first = asyncio.create_task(
-        _same_alias_first(open_block, inside, second_done, out), context=context
-    )
+    first = asyncio.create_task(_same_alias_first(open_block, second_done, out), context=context)
     second = asyncio.create_task(_same_alias_second(open_block, second_done), context=context)
     await hold.wait_entered(2)
     hold.release()

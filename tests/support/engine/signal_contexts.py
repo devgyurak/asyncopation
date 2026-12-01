@@ -177,14 +177,18 @@ class SameAliasReceivers:
 
 async def receivers_in_blocks_on_the_same_alias(env: CompileEnv) -> SameAliasReceivers:
     """Both receivers read the shared mapping (no entry yet) and wait in the pool; the first is
-    handed its connection and enters, then the second is handed its own (re-review N1)."""
+    handed its connection and enters, then the second is handed its own (re-review N1).
+
+    The order is the pool gate's (one ``asyncio.Event`` wakes its waiters in the order they
+    waited: the receivers' order). ``first_stayed_pinned`` is read once the second was refused;
+    Django's ``TaskGroup`` then cancels the first receiver, whose block ends as any cancelled
+    block does (not asserted here)."""
     record = SameAliasReceivers()
     hold = env.default.hold_borrows()
-    inside, second_done = asyncio.Event(), asyncio.Event()
+    second_done = asyncio.Event()
 
     async def first(**kwargs: Any) -> None:
         async with async_atomic(ALIAS):
-            inside.set()
             await second_done.wait()
             record.first_stayed_pinned = current_executor(ALIAS).pinned
 

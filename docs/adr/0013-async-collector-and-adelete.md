@@ -10,8 +10,14 @@
   (3 wording fixes applied); supersession review 2026-12-01 (ADR-0009 in part, ADR-0006
   clarified, Decisions 1 and 4 after the implementation review): APPROVE WITH CHANGES (6 fixes
   applied); final: APPROVE; after the independent review of the stack 2026-12-01 (M1-M3, m1-m4,
-  m8-m10, m17): APPROVE WITH CHANGES (5 fixes applied); amendment verdicts on their own Amended
-  lines
+  m8-m10, m17): APPROVE WITH CHANGES (5 fixes applied); final text after the third independent
+  review of the stack 2026-12-01 (D1, D2, c1-c4, d1, d2, n3, n4), Decision 10 and Validation
+  checked against PR #93 at bd395b4 (the Context-keyed owner table, a sibling's pin returned and
+  refused, an inherited pin kept across a send, the pre-send repair of the caller's Context pins
+  (c1), the owner's own pin preferred (c2)) and PR #94 (the `_raw_delete` refusal,
+  `test_another_wrapper_over_the_same_queryset_reads_*`): APPROVE (no change to this ADR; the
+  changes of the same review are recorded on ADR-0001's #22 Amended line); amendment verdicts on
+  their own Amended lines
 - Supersedes in part: [ADR-0009](0009-async-manager-level-aobjects.md) Decision 3 step 4, question 5
   and the Validation item "sync evaluators raise `SyncEvaluationError` and unimplemented `a*` names
   `NotImplementedError` as on `aq()`", for the names Django marks `queryset_only` (`delete`,

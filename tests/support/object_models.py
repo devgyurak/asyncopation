@@ -165,6 +165,11 @@ class CountingManager(models.Manager):
         type(self).reads += 1
         return "snapshot"
 
+    @property
+    def count(self) -> Any:
+        type(self).reads += 1
+        raise RuntimeError("the property ran")
+
 
 class Counted(Labelled):
     objects = CountingManager()
@@ -180,6 +185,17 @@ def reads_of_a_manager_property_through_aobjects() -> tuple[str, int]:
     CountingManager.reads = 0
     value = Counted.aobjects.snapshot
     return value, CountingManager.reads
+
+
+def reads_of_a_blocked_manager_property_through_aobjects() -> tuple[BaseException | None, int]:
+    """``Counted.aobjects.count`` (a property on the manager): what it raised and how often the
+    property was read."""
+    CountingManager.reads = 0
+    try:
+        Counted.aobjects.count  # noqa: B018 - the lookup is the action
+    except Exception as exc:
+        return exc, CountingManager.reads
+    return None, CountingManager.reads
 
 
 def manager_names(model: Any) -> list[str]:

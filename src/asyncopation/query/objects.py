@@ -30,6 +30,7 @@ from django.db.models import QuerySet
 
 from asyncopation._django import managers as dm
 from asyncopation.query.queryset import (
+    BLOCKED_NAMES,
     aq,
     call_on_manager_queryset,
     manager_queryset,
@@ -179,6 +180,20 @@ class AsyncObjects:
         return f"<{type(self).__name__} of {self._asyncopation_model._meta.label}>"
 
     # -- steps 4 and 5 ---------------------------------------------------------------------------
+    def _asyncopation_queryset_only(self, name: str) -> AttributeError:
+        # Django keeps `delete()` / `adelete()` off managers: neither exists here (ADR-0013
+        # Decision 1), as `Model.objects.delete` does not; a manager that defines the name keeps
+        # the blocking tables.
+        hint = (
+            f"filter first, e.g. aobjects.all().{name}()"
+            if name in _DELETES
+            else "Django keeps it off managers"
+        )
+        return AttributeError(
+            f"{type(self).__name__!r} object has no attribute {name!r} (QuerySet.{name}() is "
+            f"queryset-only: {hint})"
+        )
+
     def __getattr__(self, name: str) -> Any:
         if name in _NOT_PROXIED or (name.startswith("__") and name.endswith("__")):
             # Protocol lookups (copy, pickle, async for) and the binding slots never reach the
@@ -187,23 +202,17 @@ class AsyncObjects:
         manager = self._asyncopation_manager
         if manager is None:
             raise self._asyncopation_unbound(name)
+        if name in BLOCKED_NAMES:
+            # Refused before the manager is read (a property of that name never runs), except
+            # that a queryset-only name the manager lacks says so first.
+            if dm.is_queryset_only(manager, name) and not hasattr(manager, name):
+                raise self._asyncopation_queryset_only(name)
+            refuse_blocked(name)
         # Read once: the queryset-only test runs only for a name the manager lacks, and an
         # attribute it has (a property, say) is not read a second time below.
         attribute = getattr(manager, name, _MISSING)
         if attribute is _MISSING and dm.is_queryset_only(manager, name):
-            # Django keeps `delete()` / `adelete()` off managers: neither exists here (ADR-0013
-            # Decision 1), as `Model.objects.delete` does not; a manager that defines the name
-            # keeps the blocking tables.
-            hint = (
-                f"filter first, e.g. aobjects.all().{name}()"
-                if name in _DELETES
-                else "Django keeps it off managers"
-            )
-            raise AttributeError(
-                f"{type(self).__name__!r} object has no attribute {name!r} (QuerySet.{name}() is "
-                f"queryset-only: {hint})"
-            )
-        refuse_blocked(name)
+            raise self._asyncopation_queryset_only(name)
         if dm.is_queryset_copy(manager, name):
             # `manager_method` is `getattr(self.get_queryset(), name)(...)` at call time: the
             # QuerySet comes from `aq(manager)` on each call, one clone fewer than the manager.

@@ -5,7 +5,7 @@ import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Manager
 
-from asyncopation import AsyncObjects, aq
+from asyncopation import AsyncObjects, SyncEvaluationError, aq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.query import AsyncQuerySet
 from asyncopation.query.objects import EVALUATORS
@@ -34,6 +34,7 @@ from tests.support.object_models import (
     detach_from_content_type,
     fetch_mode_of,
     manager_names,
+    reads_of_a_blocked_manager_property_through_aobjects,
     reads_of_a_manager_property_through_aobjects,
     restore_marker,
     where_conditions,
@@ -488,3 +489,10 @@ def test_a_manager_property_is_read_once_through_aobjects():
     value, reads = reads_of_a_manager_property_through_aobjects()
     # then: the queryset-only test does not read the manager's attribute a second time
     assert (value, reads) == ("snapshot", 1)
+
+
+def test_a_blocked_name_is_refused_before_a_manager_property_of_that_name_is_read():
+    # when
+    error, reads = reads_of_a_blocked_manager_property_through_aobjects()
+    # then: the blocking table answers; the manager's property never ran
+    assert (type(error), reads) == (SyncEvaluationError, 0)

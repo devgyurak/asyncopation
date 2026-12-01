@@ -299,6 +299,12 @@ def refuse_blocked(name: str) -> None:
         raise NotImplementedError(f"AsyncQuerySet.{name}() is not implemented yet")
 
 
+# Every name `refuse_blocked` raises for: `aobjects` refuses them before reading the manager.
+BLOCKED_NAMES = frozenset().union(
+    _PENDING_ADVICE, _SYNC_EVALUATORS, _UNSUPPORTED, _DJANGO_COROUTINES
+)
+
+
 # The functions Django defines on QuerySet: a method (a bound method's function, or the class
 # attribute for an operator, all() or slicing) that is one of them is not an override or a
 # user-defined method.

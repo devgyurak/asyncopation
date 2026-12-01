@@ -81,5 +81,9 @@ async def test_the_first_block_on_the_alias_stays_pinned_and_no_connection_leaks
     # when
     outcome = await same_alias_in_one_context(execenv, open_block)
     # then: the first block still runs in its own transaction; the refused one returned its
-    # connection
-    assert (outcome.first_stays_pinned, outcome.in_flight) == (True, 0)
+    # connection and ended its in-flight unit
+    assert (outcome.first_stays_pinned, outcome.in_flight, outcome.registry_in_flight) == (
+        True,
+        0,
+        0,
+    )

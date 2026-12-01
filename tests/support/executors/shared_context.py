@@ -136,6 +136,8 @@ class SameAlias:
     the second block was refused (or left)."""
     in_flight: int
     """Connections still checked out once both tasks ended."""
+    registry_in_flight: int
+    """The registry's in-flight units of ``default`` once both tasks ended."""
 
 
 async def _same_alias_first(
@@ -171,4 +173,12 @@ async def same_alias_in_one_context(env: ExecEnv, open_block: Opener = pin) -> S
     hold.release()
     first_error = await raised_by(first)
     second_error = await raised_by(second)
-    return SameAlias(first_error, second_error, out.get("stays", False), env.default.in_flight())
+    from asyncopation.connection import registry
+
+    return SameAlias(
+        first_error,
+        second_error,
+        out.get("stays", False),
+        env.default.in_flight(),
+        registry.in_flight(DEFAULT),
+    )

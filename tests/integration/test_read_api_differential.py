@@ -625,12 +625,24 @@ async def test_a_filled_result_cache_answers_with_the_sync_value(async_env, op):
     assert cached.value == expected
 
 
-@pytest.mark.parametrize("op", ["acount", "aexists", "afirst"])
-async def test_a_filled_result_cache_answers_without_a_statement(async_env, op):
+@pytest.mark.parametrize(
+    ("build", "op", "queries"),
+    [
+        pytest.param(Book.objects.all, "acount", 0, id="ordered-acount"),
+        pytest.param(Book.objects.all, "aexists", 0, id="ordered-aexists"),
+        pytest.param(Book.objects.all, "afirst", 0, id="ordered-afirst"),
+        pytest.param(AuthorProfile.objects.all, "acount", 0, id="unordered-acount"),
+        pytest.param(AuthorProfile.objects.all, "aexists", 0, id="unordered-aexists"),
+        # Django's `first()` of an unordered QuerySet (no Meta ordering) queries
+        # `order_by("pk")[:1]`, cache or not
+        pytest.param(AuthorProfile.objects.all, "afirst", 1, id="unordered-afirst"),
+    ],
+)
+async def test_a_filled_result_cache_runs_the_queries_django_runs(async_env, build, op, queries):
     # when
-    cached = await read_with_filled_cache(Book.objects.all, op)
+    cached = await read_with_filled_cache(build, op)
     # then
-    assert cached.sync_queries == (("default", 0),)
+    assert cached.sync_queries == (("default", queries),)
     assert cached.queries == cached.sync_queries
 
 

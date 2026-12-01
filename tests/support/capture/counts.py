@@ -47,12 +47,14 @@ def fresh_capture(alias: str) -> CaptureQueriesContext:
     The capture keeps its queries when the block exits (`_FrozenCapture`): Django's slices the
     live log by index, so the next `fresh_capture` would change what an earlier one reports.
 
-    Two things this count cannot survive, which no caller does:
+    Two things this count cannot survive:
     - another capture of the same connection still open (its `force_debug_cursor` is on): emptying
       the log would move the queries that capture slices by index, so this raises instead;
     - closing and reopening the connection inside the block: Django logs the new connection's
       setup statements (MySQL's `SET SESSION TRANSACTION ISOLATION LEVEL`, ...) while the capture
-      forces the debug cursor, so they would be counted as the block's queries."""
+      forces the debug cursor, so they are counted as the block's queries. No differential does
+      this; `tests.support.capture.broken` does it on purpose, since `assertNumQueries` counts
+      them too."""
     connection = connections[alias]
     if connection.force_debug_cursor:
         raise RuntimeError(f"another query capture of {alias!r} is still open in this thread")
@@ -176,7 +178,7 @@ async def thread_counted() -> AsyncGenerator[SyncCounter]:
         # Shielded: asgiref cancels a job still queued for the thread when its caller is
         # cancelled, so a second cancellation while `leave` waits would skip it and leave the
         # captures open (the debug cursor on, every later `fresh_capture` refused). The shielded
-        # job is queued before anything that thread runs next.
+        # task submits the job on the next loop iteration, so it still runs, in submission order.
         await asyncio.shield(sync_to_async(leave)())
 
 
@@ -297,34 +299,51 @@ async def _yield_to_others() -> None:
 
 
 async def thread_counted_cancelled(where: str) -> AfterCancelling:
-    """Cancel a `thread_counted` block while the worker thread is occupied: `"entering"` - its
-    entry is still queued for the thread; `"leaving"` - in its body, then a second time while its
-    exit is queued behind the occupied thread."""
-    entered, release = asyncio.Event(), threading.Event()
+    """Cancel a `thread_counted` block: `"entering"` - while its entry runs in the worker thread
+    (held in `ensure_connection`), so its caller is cancelled before the entry finished;
+    `"leaving"` - in its body, then a second time while its exit is queued behind an occupied
+    worker thread (only the `asyncio.shield` around the exit survives this one)."""
+    from tests.support.aio import wait_until
+
+    entered, release, holding = asyncio.Event(), threading.Event(), threading.Event()
 
     async def block() -> None:
         async with thread_counted():
             entered.set()
             await asyncio.Event().wait()
 
-    def occupy() -> asyncio.Future[bool]:
-        return asyncio.ensure_future(sync_to_async(release.wait)())
+    def hold_the_entry() -> None:
+        connection = connections["default"]
+        original = connection.ensure_connection
+
+        def held() -> None:
+            del connection.ensure_connection
+            holding.set()
+            release.wait()
+            original()
+
+        connection.ensure_connection = held
+
+    async def is_holding() -> bool:
+        return holding.is_set()
 
     if where == "entering":
-        occupied = occupy()
+        await sync_to_async(hold_the_entry)()
         task = asyncio.create_task(block())
-        await _yield_to_others()
+        await wait_until(is_holding)
         task.cancel()
+        await _yield_to_others()  # the caller is cancelled while the entry still runs
+        release.set()
     else:
         task = asyncio.create_task(block())
         await entered.wait()
-        occupied = occupy()
+        occupied = asyncio.ensure_future(sync_to_async(release.wait)())
         task.cancel()
         await _yield_to_others()  # the task reaches the exit of its `finally` and waits there
         task.cancel()
-    await _yield_to_others()  # the task takes the (last) cancellation while its job is queued
-    release.set()
-    await occupied
+        await _yield_to_others()  # the task takes the second cancellation while its exit is queued
+        release.set()
+        await occupied
     try:
         await task
     except asyncio.CancelledError as exc:

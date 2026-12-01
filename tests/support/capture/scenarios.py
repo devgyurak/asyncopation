@@ -58,7 +58,10 @@ class Run:
     capture: QueryCapture
     error: BaseException | None = None
     bound: Any = None
-    observers_after: tuple[Any, ...] = ()
+    observers_inside: tuple[Any, ...] = ()
+    """The task's scoped observers inside the block (`run_in` only)."""
+    observers_after: tuple[Any, ...] | None = None
+    """The same once the block exited (`run_in` only)."""
 
     @property
     def sqls(self) -> list[str]:
@@ -73,13 +76,16 @@ def scoped_observers() -> tuple[Any, ...]:
 async def run_in(capture: QueryCapture, form: str, body: Callable[[], Awaitable[Any]]) -> Run:
     """Run `body()` inside `capture`; an exception leaving the block is returned, not raised."""
     bound: list[Any] = []
+    observers: list[tuple[Any, ...]] = []
     try:
         async with entered(capture, form) as inside:
             bound.append(inside)
+            observers.append(scoped_observers())
             await body()
     except BaseException as exc:
-        return Run(capture, exc, bound[0] if bound else None, scoped_observers())
-    return Run(capture, None, bound[0], scoped_observers())
+        inside_observers = observers[0] if observers else ()
+        return Run(capture, exc, bound[0] if bound else None, inside_observers, scoped_observers())
+    return Run(capture, None, bound[0], observers[0], scoped_observers())
 
 
 def unfinished(capture: Iterable[CapturedQuery]) -> list[str]:

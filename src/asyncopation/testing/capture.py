@@ -25,18 +25,20 @@ Differences from Django, by design:
 - A statement, stream or savepoint call the ``async_atomic`` rollback gate refuses (ADR-0011
   Decision 8) is refused before the executors' ``_run`` and is not counted; Django logs the
   refused call, so ``assertNumQueries`` counts it.
-- A broken transaction inside ``async_atomic``: when a statement or stream of the block lost the
-  connection or was cancelled while it ran, the driver closed the connection and the server rolls
-  back by itself, so no COMMIT or ROLLBACK is sent or counted, and a later call in the block is
-  refused before ``_run`` and not counted either. When the block's own COMMIT or ROLLBACK is the
+- A broken transaction inside ``async_atomic``: when a call of the block other than its outermost
+  COMMIT / ROLLBACK (a statement, stream or savepoint call) lost the connection or was cancelled
+  while it ran, the driver closed the connection and the server rolls back by itself, so no
+  COMMIT, ROLLBACK or savepoint call follows or is counted, and a later call in the block is
+  refused before ``_run`` and not counted either. When the outermost COMMIT or ROLLBACK is the
   first call to find the connection lost, that call is sent and counted once, failed. Django
   counts the ROLLBACK it still tries after a lost connection, or the COMMIT and then the ROLLBACK
   when the block exits without an exception (and, on MySQL / MariaDB, the later calls in the block
   and its reconnection's setup statement as the block exits). For a block that ran one statement
   before the connection was lost (pinned by integration tests; MySQL / MariaDB in brackets): a
-  statement that finds the loss counts 4 (5) in Django and 3 here, 5 (6) and 3 when the block
-  caught its error, and one later statement adds one in Django on MySQL / MariaDB only; a COMMIT
-  that finds it counts 4 (5) and 3, a ROLLBACK 3 (4) and 3.
+  statement or stream that finds the loss counts 4 (5) in Django and 3 here, 5 (6) and 3 when the
+  block caught its error, and one later statement adds one in Django on MySQL / MariaDB only; a
+  nested block's RELEASE SAVEPOINT that finds it counts 5 (7) and 4; a COMMIT that finds it 4 (5)
+  and 3, a ROLLBACK 3 (4) and 3.
 - Inside Django's ``TestCase`` the sync ``atomic()`` is a savepoint of the test's transaction,
   while ``async_atomic`` runs its own transaction on its own connection (outside the test's
   transaction): a block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK

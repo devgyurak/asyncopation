@@ -7,8 +7,7 @@ documented differences, pinned: a call refused in a transaction marked for rollb
 
 import pytest
 
-from harness.settings import VENDOR
-from tests.support.capture.broken import BROKEN_CASES, broken_transaction
+from tests.support.capture.broken import BROKEN_CASES, broken_transaction, per_backend
 from tests.support.capture.parity import (
     REFUSED_CALLS,
     SCRIPT_FORMS,
@@ -64,7 +63,8 @@ async def test_the_sync_orm_run_in_a_thread_is_not_captured(async_env):
 async def test_a_call_in_a_transaction_marked_for_rollback_is_refused_on_both_sides(
     async_env, call
 ):
-    # when: a read, a stream or a savepoint call after a nested block without a savepoint raised
+    # when: a read, a stream or one of the three savepoint calls after a nested block without a
+    # savepoint raised
     result = await refused_in_a_marked_transaction(call)
     # then
     assert result.sync_error == result.async_error == "TransactionManagementError"
@@ -106,84 +106,103 @@ async def test_a_sync_atomic_in_a_test_case_transaction_is_a_savepoint(
 
 # (Django's count, asyncopation's) for a block that ran one statement (reading its session id)
 # before a second session ended its connection; `tests.support.capture.broken` has the cases.
+_MYSQL_FAMILY_COUNTS = {
+    "statement-uncaught": (5, 3),
+    "statement-caught": (6, 3),
+    "later-statement": (7, 3),
+    "stream-uncaught": (5, 3),
+    "nested-release": (7, 4),
+    "exit-commit": (5, 3),
+    "exit-rollback": (4, 3),
+}
 BROKEN_COUNTS = {
     "postgresql": {
         "statement-uncaught": (4, 3),
         "statement-caught": (5, 3),
         "later-statement": (5, 3),
+        "stream-uncaught": (4, 3),
+        "nested-release": (5, 4),
         "exit-commit": (4, 3),
         "exit-rollback": (3, 3),
     },
-    "mysql": {
-        "statement-uncaught": (5, 3),
-        "statement-caught": (6, 3),
-        "later-statement": (7, 3),
-        "exit-commit": (5, 3),
-        "exit-rollback": (4, 3),
-    },
-    "mariadb": {
-        "statement-uncaught": (5, 3),
-        "statement-caught": (6, 3),
-        "later-statement": (7, 3),
-        "exit-commit": (5, 3),
-        "exit-rollback": (4, 3),
-    },
+    "mysql": _MYSQL_FAMILY_COUNTS,
+    "mariadb": _MYSQL_FAMILY_COUNTS,
 }
-# What Django logs after the block's BEGIN and first statement. On MySQL / MariaDB a statement
-# sent on the lost connection is logged as `None` (mysqlclient's last executed query), and the
-# reconnection as the block exits logs its `SET SESSION TRANSACTION ISOLATION LEVEL`.
-DJANGO_BROKEN_TAILS = {
+# The statement types Django logs. On MySQL / MariaDB a call sent on the lost connection is logged
+# as `None` (mysqlclient's last executed query) and the reconnection as the block exits logs its
+# `SET SESSION TRANSACTION ISOLATION LEVEL`; on PostgreSQL psycopg refuses a later cursor before
+# Django logs it, and `iterator()` in a transaction is a server-side cursor (`DECLARE`).
+_MYSQL_FAMILY_SHAPES = {
+    "statement-uncaught": ["BEGIN", "SELECT", "NONE", "ROLLBACK", "SET"],
+    "statement-caught": ["BEGIN", "SELECT", "NONE", "COMMIT", "ROLLBACK", "SET"],
+    "later-statement": ["BEGIN", "SELECT", "NONE", "NONE", "COMMIT", "ROLLBACK", "SET"],
+    "stream-uncaught": ["BEGIN", "SELECT", "NONE", "ROLLBACK", "SET"],
+    "nested-release": ["BEGIN", "SAVEPOINT", "SELECT", "NONE", "NONE", "ROLLBACK", "SET"],
+    "exit-commit": ["BEGIN", "SELECT", "COMMIT", "ROLLBACK", "SET"],
+    "exit-rollback": ["BEGIN", "SELECT", "ROLLBACK", "SET"],
+}
+DJANGO_BROKEN_SHAPES = {
     "postgresql": {
-        "statement-uncaught": ["SELECT", "ROLLBACK"],
-        "statement-caught": ["SELECT", "COMMIT", "ROLLBACK"],
-        "later-statement": ["SELECT", "COMMIT", "ROLLBACK"],
-        "exit-commit": ["COMMIT", "ROLLBACK"],
-        "exit-rollback": ["ROLLBACK"],
+        "statement-uncaught": ["BEGIN", "SELECT", "SELECT", "ROLLBACK"],
+        "statement-caught": ["BEGIN", "SELECT", "SELECT", "COMMIT", "ROLLBACK"],
+        "later-statement": ["BEGIN", "SELECT", "SELECT", "COMMIT", "ROLLBACK"],
+        "stream-uncaught": ["BEGIN", "SELECT", "DECLARE", "ROLLBACK"],
+        "nested-release": ["BEGIN", "SAVEPOINT", "SELECT", "RELEASE SAVEPOINT", "ROLLBACK"],
+        "exit-commit": ["BEGIN", "SELECT", "COMMIT", "ROLLBACK"],
+        "exit-rollback": ["BEGIN", "SELECT", "ROLLBACK"],
     },
-    "mysql": {
-        "statement-uncaught": ["NONE", "ROLLBACK", "SET"],
-        "statement-caught": ["NONE", "COMMIT", "ROLLBACK", "SET"],
-        "later-statement": ["NONE", "NONE", "COMMIT", "ROLLBACK", "SET"],
-        "exit-commit": ["COMMIT", "ROLLBACK", "SET"],
-        "exit-rollback": ["ROLLBACK", "SET"],
-    },
-    "mariadb": {
-        "statement-uncaught": ["NONE", "ROLLBACK", "SET"],
-        "statement-caught": ["NONE", "COMMIT", "ROLLBACK", "SET"],
-        "later-statement": ["NONE", "NONE", "COMMIT", "ROLLBACK", "SET"],
-        "exit-commit": ["COMMIT", "ROLLBACK", "SET"],
-        "exit-rollback": ["ROLLBACK", "SET"],
-    },
+    "mysql": _MYSQL_FAMILY_SHAPES,
+    "mariadb": _MYSQL_FAMILY_SHAPES,
 }
-# asyncopation's captured types and the failed ones, on every backend: a statement that finds the
-# loss breaks the transaction (nothing more is sent, a later call is refused before any event); a
-# COMMIT or ROLLBACK that finds it first is sent and counted, failed.
+# asyncopation's captured types and the failed ones, on every backend: a call of the block other
+# than its outermost COMMIT / ROLLBACK that finds the loss breaks the transaction (nothing more is
+# sent, a later call is refused before any event); a COMMIT or ROLLBACK that finds it first is
+# sent and counted, failed.
 OUR_BROKEN = {
     "statement-uncaught": (["BEGIN", "SELECT", "SELECT"], ["SELECT"]),
     "statement-caught": (["BEGIN", "SELECT", "SELECT"], ["SELECT"]),
     "later-statement": (["BEGIN", "SELECT", "SELECT"], ["SELECT"]),
+    "stream-uncaught": (["BEGIN", "SELECT", "SELECT"], ["SELECT"]),
+    "nested-release": (
+        ["BEGIN", "SAVEPOINT", "SELECT", "RELEASE SAVEPOINT"],
+        ["RELEASE SAVEPOINT"],
+    ),
     "exit-commit": (["BEGIN", "SELECT", "COMMIT"], ["COMMIT"]),
     "exit-rollback": (["BEGIN", "SELECT", "ROLLBACK"], ["ROLLBACK"]),
 }
+# The error that leaves the block (Django's, asyncopation's): a block that caught the statement's
+# error and exits normally ends with Django's failed COMMIT, and with `async_atomic`'s
+# `TransactionManagementError` for a broken block that exits without an exception (ADR-0011
+# Decision 7).
+BROKEN_ERRORS = {
+    "statement-uncaught": ("OperationalError", "OperationalError"),
+    "statement-caught": ("OperationalError", "TransactionManagementError"),
+    "later-statement": ("OperationalError", "TransactionManagementError"),
+    "stream-uncaught": ("OperationalError", "OperationalError"),
+    "nested-release": ("OperationalError", "OperationalError"),
+    "exit-commit": ("OperationalError", "OperationalError"),
+    "exit-rollback": ("ScenarioError", "ScenarioError"),
+}
 
 
-@pytest.mark.parametrize("case", BROKEN_CASES)
+@pytest.mark.parametrize(("case", "counts"), per_backend(BROKEN_COUNTS))
 async def test_a_transaction_whose_connection_the_server_ended_counts_as_documented(
-    async_env, case
+    async_env, case, counts
 ):
     # when: a second session ends the block's own connection after its first statement
     result = await broken_transaction(case)
     # then: (Django's count, asyncopation's)
-    assert result.counts == BROKEN_COUNTS[VENDOR][case]
+    assert result.counts == counts
 
 
-@pytest.mark.parametrize("case", BROKEN_CASES)
-async def test_django_logs_the_calls_it_tries_on_a_connection_the_server_ended(async_env, case):
+@pytest.mark.parametrize(("case", "shapes"), per_backend(DJANGO_BROKEN_SHAPES))
+async def test_django_logs_the_calls_it_tries_on_a_connection_the_server_ended(
+    async_env, case, shapes
+):
     # when
     result = await broken_transaction(case)
     # then
-    assert result.django.shapes[:2] == ["BEGIN", "SELECT"]
-    assert result.django.shapes[2:] == DJANGO_BROKEN_TAILS[VENDOR][case]
+    assert result.django.shapes == shapes
 
 
 @pytest.mark.parametrize("case", BROKEN_CASES)
@@ -192,3 +211,13 @@ async def test_async_atomic_counts_the_call_that_found_the_connection_ended(asyn
     result = await broken_transaction(case)
     # then
     assert (result.ours.shapes, result.ours.failed) == OUR_BROKEN[case]
+
+
+@pytest.mark.parametrize("case", BROKEN_CASES)
+async def test_a_transaction_whose_connection_the_server_ended_raises_the_documented_error(
+    async_env, case
+):
+    # when
+    result = await broken_transaction(case)
+    # then: (Django's, asyncopation's)
+    assert (result.django.error, result.ours.error) == BROKEN_ERRORS[case]

@@ -5,12 +5,12 @@ Status: Phase 1 in progress. The driver layer and the registry/lifecycle (`setup
 the recording driver, and so are the executors (borrowed/pinned connection ownership, #5), the first
 read path (`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the
 manager-level `aobjects`: the same evaluators except `async for`, #72) and the query observers and
-interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), the async query capture
-built on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005
-Decision 7) and transactions (`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/MariaDB (asyncmy) driver and its server-info
-probe (#7a) are implemented as well, and the read path, the manager-level `aobjects` and the
-transactions run on MySQL and MariaDB like on PostgreSQL (the same differential and integration
-suites).
+interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), the async query capture built
+on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005 Decision 7) and
+transactions (`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/MariaDB (asyncmy) driver and
+its server-info probe (#7a) are implemented as well, and the read path, the manager-level `aobjects`
+and the transactions run on MySQL and MariaDB like on PostgreSQL (the same differential and
+integration suites).
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
 `aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.

@@ -580,7 +580,7 @@ async def test_a_sync_capture_that_could_not_connect_leaves_the_debug_cursor_off
 
 @pytest.mark.parametrize("where", ["entering", "leaving"])
 async def test_a_cancelled_thread_count_leaves_the_debug_cursor_off(readonly_db, where):
-    # when: cancelled while its entry waits for the worker thread, or in its body and then again
+    # when: cancelled while its entry runs in the worker thread, or in its body and then again
     # while its exit waits for the thread
     after = await thread_counted_cancelled(where)
     # then: a later count of the thread is not refused as nested

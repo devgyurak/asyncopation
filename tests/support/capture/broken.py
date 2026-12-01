@@ -11,6 +11,9 @@ block read is ever ended. Then one of the `BROKEN_CASES` follows:
 - `statement-caught`: the same, the block catches the error and exits normally;
 - `later-statement`: as `statement-caught`, then one more statement in the block (its error
   caught too);
+- `stream-uncaught`: a stream finds the loss (Django: `iterator()`), its error leaves the block;
+- `nested-release`: the session is read and ended inside a nested block, whose RELEASE SAVEPOINT
+  finds the loss as the nested block exits normally;
 - `exit-commit`: no statement follows, the block exits normally (its COMMIT finds the loss);
 - `exit-rollback`: no statement follows, the block raises (its ROLLBACK finds the loss).
 
@@ -22,11 +25,14 @@ from __future__ import annotations
 import contextlib
 import time
 from dataclasses import dataclass
+from typing import Any
 
-from django.db import connections, transaction
+from django.db import DatabaseError, connections, transaction
+from django.db.transaction import TransactionManagementError
 
 from asyncopation.testing import capture_queries
 from asyncopation.transaction import async_atomic
+from harness.catalog.models import Book
 from harness.settings import VENDOR
 from tests.support.capture.counts import fresh_capture
 from tests.support.capture.parity import shape
@@ -37,6 +43,8 @@ BROKEN_CASES = (
     "statement-uncaught",
     "statement-caught",
     "later-statement",
+    "stream-uncaught",
+    "nested-release",
     "exit-commit",
     "exit-rollback",
 )
@@ -96,24 +104,46 @@ class Broken:
         return self.django.count, self.ours.count
 
 
+class SessionNotEnded(Exception):
+    """`end_session` could not end the block's session (never caught as the block's error)."""
+
+
+def _ended(pid: int) -> None:
+    try:
+        end_session(pid)
+    except Exception as exc:
+        raise SessionNotEnded(f"could not end session {pid}") from exc
+
+
+def _sync_lose_the_connection(connection: Any) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(BACKEND_PID_SQL)
+        pid = cursor.fetchall()[0][0]
+    _ended(pid)
+
+
+def _sync_statement(connection: Any) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
+
+
 def _sync_block(case: str) -> None:
     connection = connections[ALIAS]
     with transaction.atomic(using=ALIAS):
-        with connection.cursor() as cursor:
-            cursor.execute(BACKEND_PID_SQL)
-            pid = cursor.fetchall()[0][0]
-        end_session(pid)
-        if case.startswith("statement"):
-            with contextlib.ExitStack() as stack:
-                if case == "statement-caught":
-                    stack.enter_context(contextlib.suppress(Exception))
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT 1")
-        if case == "later-statement":
-            for _ in range(2):
-                with contextlib.suppress(Exception), connection.cursor() as cursor:
-                    cursor.execute("SELECT 1")
-        if case == "exit-rollback":
+        if case == "nested-release":
+            with transaction.atomic(using=ALIAS):
+                _sync_lose_the_connection(connection)
+            return
+        _sync_lose_the_connection(connection)
+        if case == "statement-uncaught":
+            _sync_statement(connection)
+        elif case == "stream-uncaught":
+            list(Book.objects.iterator(chunk_size=10))
+        elif case in ("statement-caught", "later-statement"):
+            for _ in range(2 if case == "later-statement" else 1):
+                with contextlib.suppress(DatabaseError):
+                    _sync_statement(connection)
+        elif case == "exit-rollback":
             raise ScenarioError("the block fails")
 
 
@@ -122,26 +152,36 @@ def _django_side(case: str) -> BrokenSide:
     with fresh_capture(ALIAS) as captured:
         try:
             _sync_block(case)
+        except SessionNotEnded:
+            raise
         except Exception as exc:
             error = type(exc).__name__
     sqls = [query["sql"] for query in captured]
     return BrokenSide(len(sqls), [shape(sql) for sql in sqls], error, [])
 
 
+async def _lose_the_connection() -> None:
+    pid = (await current().fetch_all(BACKEND_PID_SQL, None))[0][0]
+    await in_sync(lambda: _ended(pid))
+
+
 async def _our_block(case: str) -> None:
     async with async_atomic(using=ALIAS):
-        pid = (await current().fetch_all(BACKEND_PID_SQL, None))[0][0]
-        await in_sync(lambda: end_session(pid))
-        if case.startswith("statement"):
-            with contextlib.ExitStack() as stack:
-                if case == "statement-caught":
-                    stack.enter_context(contextlib.suppress(Exception))
-                await current().fetch_all("SELECT 1", None)
-        if case == "later-statement":
-            for _ in range(2):
-                with contextlib.suppress(Exception):
+        if case == "nested-release":
+            async with async_atomic(using=ALIAS):
+                await _lose_the_connection()
+            return
+        await _lose_the_connection()
+        if case == "statement-uncaught":
+            await current().fetch_all("SELECT 1", None)
+        elif case == "stream-uncaught":
+            async with current().stream("SELECT 1", None, 10) as chunks:
+                _ = [chunk async for chunk in chunks]
+        elif case in ("statement-caught", "later-statement"):
+            for _ in range(2 if case == "later-statement" else 1):
+                with contextlib.suppress(DatabaseError, TransactionManagementError):
                     await current().fetch_all("SELECT 1", None)
-        if case == "exit-rollback":
+        elif case == "exit-rollback":
             raise ScenarioError("the block fails")
 
 
@@ -150,6 +190,8 @@ async def _our_side(case: str) -> BrokenSide:
     with capture_queries(ALIAS) as captured:
         try:
             await _our_block(case)
+        except SessionNotEnded:
+            raise
         except Exception as exc:
             error = type(exc).__name__
     failed = [shape(query.sql) for query in captured if query.error is not None]
@@ -160,3 +202,20 @@ async def broken_transaction(case: str) -> Broken:
     """Case `case` of `BROKEN_CASES` on Django's sync connection, then with `async_atomic`."""
     django = await in_sync(lambda: _django_side(case))
     return Broken(django, await _our_side(case))
+
+
+def per_backend(table: dict[str, dict[str, Any]]) -> list[Any]:
+    """`pytest.param(case, expected)` for every case of `table[vendor]`, run on that vendor only
+    (id `<vendor>-<case>`)."""
+    import pytest
+
+    return [
+        pytest.param(
+            case,
+            expected,
+            id=f"{vendor}-{case}",
+            marks=pytest.mark.skipif(vendor != VENDOR, reason=f"{vendor} only"),
+        )
+        for vendor, cases in table.items()
+        for case, expected in cases.items()
+    ]

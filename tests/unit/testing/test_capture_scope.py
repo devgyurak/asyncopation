@@ -73,7 +73,8 @@ async def test_a_statement_after_the_block_is_not_captured(execenv, raised, form
 async def test_the_capture_stops_observing_when_its_block_exits(execenv, ending, form):
     # when
     run = await ended(ending, form)
-    # then: no scoped observer is left in the task's context
+    # then: one scoped observer inside the block, none left in the task's context after it
+    assert len(run.observers_inside) == 1
     assert run.observers_after == ()
 
 

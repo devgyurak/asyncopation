@@ -185,10 +185,11 @@ class AsyncObjects:
         manager = self._asyncopation_manager
         if manager is None:
             raise self._asyncopation_unbound(name)
-        if not hasattr(manager, name) and dm.is_queryset_only(manager, name):
+        if dm.is_queryset_only(manager, name) and not hasattr(manager, name):
             # Django keeps `delete()` / `adelete()` off managers: neither exists here (ADR-0013
-            # Decision 1), as `Model.objects.delete` does not. (`hasattr` first: it is the cheap
-            # test, and a manager that defines the name keeps the blocking tables.)
+            # Decision 1), as `Model.objects.delete` does not; a manager that defines the name
+            # keeps the blocking tables. (The queryset-only test first: one cached set lookup per
+            # manager class; `hasattr` would read every proxied name twice.)
             hint = (
                 f"filter first, e.g. aobjects.all().{name}()"
                 if name in _DELETES

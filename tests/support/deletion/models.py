@@ -265,6 +265,20 @@ class SuperDeleteQuerySet(models.QuerySet):
         return super().delete()
 
 
+class AsyncSoftDeleteQuerySet(models.QuerySet):
+    """Overrides only ``adelete()`` (an async soft delete), which Django's ``qs.adelete()`` calls
+    (re-review of #22)."""
+
+    async def adelete(self) -> Any:
+        return await self.aupdate(name="removed")
+
+
+class AliasedDeleteQuerySet(models.QuerySet):
+    """``delete`` is another of Django's own QuerySet functions (an alias): not Django's delete."""
+
+    delete = models.QuerySet.update
+
+
 class SoftDeletable(_Labelled):
     name = models.CharField(max_length=10)
 

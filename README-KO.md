@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=ace7d91600af -->
+<!-- i18n: source=README.md source-sha256=f8ffc49ea883 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -214,9 +214,9 @@ AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(
 삭제가 닿는 모델의 `on_delete` 규칙을 모두 따르며 `pre_delete` / `post_delete`를 보낸다
 ([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). Django 매니저와 마찬가지로 매니저
 수준에는 `adelete()`가 없고, 매니저를 감싼 래퍼(`aq(Book.objects)`)에도 없으므로 먼저 필터링하거나
-`.all()`을 호출한다. 클래스가 `delete()`를 오버라이드한 QuerySet(소프트 삭제)은 아무것도 실행하기
-전에 `NotImplementedError`로 거부된다. `adelete()`는 오버라이드를 건너뛰고 행을 삭제해 버리기
-때문이다. 대신 직접 정의한 `delete()`를 호출하라.
+`.all()`을 호출한다. 클래스가 `delete()`나 `adelete()`를 오버라이드한 QuerySet(소프트 삭제)은
+아무것도 실행하기 전에 `NotImplementedError`로 거부된다. `adelete()`는 오버라이드를 건너뛰고 행을
+삭제해 버리기 때문이다. 대신 직접 정의한 메서드를 호출하라.
 
 ```python
 from asyncopation import aq

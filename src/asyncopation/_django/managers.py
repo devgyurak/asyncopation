@@ -88,16 +88,17 @@ def default_manager(model: Any) -> Any:
 def is_queryset_only(manager: Any, name: str) -> bool:
     """Whether Django keeps the QuerySet method ``name`` off ``manager`` (``queryset_only = True``
     on the manager's QuerySet class or a base: ``delete``, ``adelete``, ``as_manager``...)."""
-    queryset_class = getattr(type(manager), "_queryset_class", None) or QuerySet
-    names = _QUERYSET_ONLY.get(queryset_class)
+    manager_class = type(manager)
+    names = _QUERYSET_ONLY.get(manager_class)
     if names is None:
-        names = _QUERYSET_ONLY[queryset_class] = _queryset_only_names(queryset_class)
+        queryset_class = getattr(manager_class, "_queryset_class", None) or QuerySet
+        names = _QUERYSET_ONLY[manager_class] = _queryset_only_names(queryset_class)
     return name in names
 
 
 _QUERYSET_ONLY: weakref.WeakKeyDictionary[type, frozenset[str]] = weakref.WeakKeyDictionary()
-"""The ``queryset_only`` names of each QuerySet class: ``AsyncObjects.__getattr__`` asks on every
-proxied name."""
+"""The ``queryset_only`` names of each manager class's QuerySet class: ``AsyncObjects.__getattr__``
+asks on every proxied name, so this is one dictionary lookup."""
 
 
 def _queryset_only_names(queryset_class: type) -> frozenset[str]:

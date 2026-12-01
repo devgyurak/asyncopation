@@ -234,9 +234,9 @@ AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
 every `on_delete` rule of the models it reaches and sends `pre_delete` / `post_delete`
 ([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). As on a Django manager, the
 manager level has no `adelete()`, and neither has the wrapper of a manager (`aq(Book.objects)`):
-filter first, or call `.all()`. A QuerySet whose class overrides `delete()` (a soft delete) is
-refused with `NotImplementedError` before anything runs: `adelete()` would bypass the override and
-delete the rows; call your `delete()` instead.
+filter first, or call `.all()`. A QuerySet whose class overrides `delete()` or `adelete()` (a soft
+delete) is refused with `NotImplementedError` before anything runs: `adelete()` would bypass the
+override and delete the rows; call your own method instead.
 
 ```python
 from asyncopation import aq

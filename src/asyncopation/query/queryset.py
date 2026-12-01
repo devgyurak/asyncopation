@@ -149,21 +149,23 @@ class AsyncQuerySet:
         Checked when called, before the coroutine exists (ADR-0013 Decision 1): queryset-only, as
         in Django, so the wrapper of a manager (``aq(Model.objects)``) raises ``AttributeError``
         (``all()`` first; ``Model.aobjects`` has no ``adelete`` either); a QuerySet whose class
-        overrides ``delete()`` (a soft delete) raises ``NotImplementedError``, because the ported
-        ``QuerySet.delete`` would bypass the override and hard-delete with cascades."""
+        overrides ``delete()`` or ``adelete()`` (a soft delete) raises ``NotImplementedError``,
+        because the ported ``QuerySet.delete`` would bypass the override and hard-delete with
+        cascades."""
         if self._manager:
             raise AttributeError(
                 "'AsyncQuerySet' of a manager has no adelete(): QuerySet.delete() is "
                 "queryset-only, as Manager.delete does not exist; use aq(manager.all()).adelete()"
             )
         queryset_class = type(self._queryset)
-        if queryset_class.delete not in _DJANGO_FUNCTIONS:
-            raise NotImplementedError(
-                f"aq(qs).adelete() of a {queryset_class.__qualname__}: the class overrides "
-                "delete(), which asyncopation's port of Django's QuerySet.delete would bypass "
-                "(a soft delete would become a hard delete with cascades); call that delete() "
-                "through Django instead (#22)"
-            )
+        for name in ("delete", "adelete"):
+            if getattr(queryset_class, name) is not _DJANGO_DELETES[name]:
+                raise NotImplementedError(
+                    f"aq(qs).adelete() of a {queryset_class.__qualname__}: the class overrides "
+                    f"{name}(), which asyncopation's port of Django's QuerySet.delete would bypass "
+                    "(a soft delete would become a hard delete with cascades); call that "
+                    f"{name}() instead (#22)"
+                )
         return self._adelete()
 
     async def _adelete(self) -> tuple[int, dict[str, int]]:
@@ -301,6 +303,9 @@ def refuse_blocked(name: str) -> None:
 # attribute for an operator, all() or slicing) that is one of them is not an override or a
 # user-defined method.
 _DJANGO_FUNCTIONS = frozenset(v for v in vars(QuerySet).values() if inspect.isfunction(v))
+
+# Django's own deletes: `adelete()` refuses a QuerySet class that overrides either (ADR-0013).
+_DJANGO_DELETES = {"delete": vars(QuerySet)["delete"], "adelete": vars(QuerySet)["adelete"]}
 
 
 def _proxy(method: Any, owner: AsyncQuerySet) -> Any:

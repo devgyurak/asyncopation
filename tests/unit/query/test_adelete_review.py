@@ -13,6 +13,8 @@ from asyncopation import SyncEvaluationError, aq
 from harness.catalog.models import Hub
 from tests.support.aq_wrapper import related_books_manager
 from tests.support.deletion.models import (
+    AliasedDeleteQuerySet,
+    AsyncSoftDeleteQuerySet,
     ManagerDeletable,
     SoftDeletable,
     SuperDeleteQuerySet,
@@ -48,6 +50,16 @@ from tests.support.object_models import Plain
             lambda: aq(soft_delete_queryset(SuperDeleteQuerySet)),
             "SuperDeleteQuerySet",
             id="override-calling-django-s",
+        ),
+        pytest.param(
+            lambda: aq(soft_delete_queryset(AsyncSoftDeleteQuerySet)),
+            "AsyncSoftDeleteQuerySet",
+            id="adelete-override",
+        ),
+        pytest.param(
+            lambda: aq(soft_delete_queryset(AliasedDeleteQuerySet)),
+            "AliasedDeleteQuerySet",
+            id="delete-aliased-to-another-django-function",
         ),
     ],
 )

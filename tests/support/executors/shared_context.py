@@ -5,6 +5,10 @@ Each block waits in the pool (``hold_borrows``) after ``pin()`` read the context
 second block to be handed its connection sets the mapping while the first block's entry is already
 in the shared context (scenario *both entered*), or after the first block has been left (scenario
 *stale snapshot*). Every function only observes and returns an outcome; the tests assert.
+
+``owner_block_while_a_sibling_writes_back`` (review R1): the Context is not written by ``pin()``
+but by a sibling task's code that copies it and writes the copy back
+(``tests.support.executors.context_writers``).
 """
 
 from __future__ import annotations
@@ -17,6 +21,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from asyncopation.connection.executor import current_executor, pin
+from tests.support.executors.context_writers import (
+    OwnerAfterHop,
+    make_writer,
+    open_block_during_write,
+    owner_after_hop,
+    write_back,
+)
 from tests.support.executors.fakes import ExecEnv
 from tests.support.executors.ops import raised_by
 
@@ -134,8 +145,9 @@ class SameAlias:
     first_stays_pinned: bool
     """The first block's ``current_executor("default")`` is still its own pinned executor after
     the second block was refused (or left)."""
-    in_flight: int
-    """Connections still checked out once both tasks ended."""
+    released: list[bool]
+    """The fake driver's own record, per connection it handed out: returned to the pool once both
+    tasks ended (the refused block's connection included)."""
     registry_in_flight: int
     """The registry's in-flight units of ``default`` once both tasks ended."""
 
@@ -180,6 +192,31 @@ async def same_alias_in_one_context(env: ExecEnv, open_block: Opener = pin) -> S
         first_error,
         second_error,
         out.get("stays", False),
-        env.default.in_flight(),
+        env.default.released,
         registry.in_flight(DEFAULT),
     )
+
+
+async def owner_block_while_a_sibling_writes_back(
+    env: ExecEnv, writer_kind: str, open_block: Opener = pin
+) -> OwnerAfterHop:
+    """Two tasks of one shared Context (review R1 of #22): task A starts a writer (a copy of the
+    Context, written back when it returns); once it is in flight, task B opens a block on ``other``,
+    lets the writer return and, after the write-back, uses its alias.
+
+    The shared Context is copied inside the caller's own ``pin("default")`` (as the delete's
+    ``Atomic`` is open around its sends): ``_pinned`` is set in it, so the writer's copy carries a
+    mapping without B's entry."""
+    out: dict[str, Any] = {}
+    async with pin(DEFAULT):
+        context = contextvars.copy_context()
+        writer = make_writer(writer_kind)
+        returned = asyncio.Event()
+        hopping = asyncio.create_task(write_back(writer, returned), context=context)
+        opening = asyncio.create_task(
+            open_block_during_write(env.other, open_block, OTHER, writer, returned, out),
+            context=context,
+        )
+        writer_error = await raised_by(hopping)
+        block_error = await raised_by(opening)
+    return owner_after_hop(out, writer_error, block_error)

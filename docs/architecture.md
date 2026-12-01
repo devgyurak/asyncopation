@@ -335,10 +335,17 @@ engine): both executors implement the `Executor` protocol (`alias`, `pinned`, `f
 release -> `statement_finished` (in `finally`, also on cancellation); a stream holds the connection
 and the in-flight count until it ends. `pin(alias)` (an async context manager) borrows one connection,
 counts as one in-flight unit for its whole lifetime, records the owner task and registers a
-`PinnedExecutor` in a contextvar *mapping* (alias -> executor, replaced never mutated: `pin()` adds its entry to the mapping current
-when it sets it, after the pool checkout, and refuses a live entry another coroutine of a shared Context set meanwhile -
-Django's `Signal.asend` runs async receivers in one Context, ADR-0001 Decision 3 amended for #22 -, and a block exit removes only its own entry from the
-current mapping; no counter lives in a contextvar because gathered children copy the context). A `PinnedExecutor` rejects, with
+`PinnedExecutor` in a contextvar *mapping* (alias -> executor, replaced never mutated, and a block exit removes only its own entry from the
+current mapping; no counter lives in a contextvar because gathered children copy the context). The owner also finds its open
+pins through `_live_pins` (the `id()` of the owner task's Context -> alias -> a weak reference to the executor, checked against
+the executor's weak owner reference, whose task must run in that Context; tasks sharing a Context share an entry), so a coroutine sharing its Context that writes a stale copy back (Django's `Signal.asend` runs every
+async receiver of one send in one Context; a nested `asend` or `sync_to_async` copies and restores it) cannot take its pin away:
+`current_executor` returns the task's own open pin when the mapping has none and puts it back into the mapping, and `pin()`
+looks for it first. `pin()` refuses an open pin of the alias that `_live_pins` holds for its Context (another task sharing
+it) before and after the pool checkout, and a live entry of the alias in the mapping current after it, to which it adds its own. `run_core`'s
+`SendSignal` merges the caller's mapping back after `asend` (`pinned_snapshot` / `restore_pinned`: pins closed during the send
+are dropped, open ones kept, open pins of the caller's Context that the write-back erased put back, entries already closed
+before the send - ADR-0001 Decision 5 - restored). ADR-0001 Decision 3, amended for #22. A `PinnedExecutor` rejects, with
 `ConcurrentQueryError`, use from another task, re-entrant use while a statement or stream is in
 flight and any use after the block exited (a stale child task still sees the closed executor through
 its copied context; once `close(timeout)` gave up waiting for a pin it marks the pin closed before

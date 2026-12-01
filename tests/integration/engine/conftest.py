@@ -23,10 +23,7 @@ async def write_env(writable_db: None, lifecycle_configured: None) -> AsyncItera
 def mti_tables(write_env: None) -> Iterator[None]:
     """The tables of the throwaway ``Kid(Base, Extra)`` models (an MTI ancestor off the pk chain),
     created with rows before the test and dropped after it (review M6 of #22)."""
-    from tests.support.engine.mti_writes import create_tables, drop_tables
+    from tests.support.engine.mti_writes import tables_created
 
-    try:
-        create_tables()
+    with tables_created():
         yield
-    finally:
-        drop_tables()

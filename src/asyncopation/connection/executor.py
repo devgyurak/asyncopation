@@ -21,7 +21,10 @@ when there are any, the time it asked for a pooled connection (``queue_time``).
 The owner is a task, so the pinned executor is stored in a contextvar *mapping* (alias -> executor)
 that is replaced, never mutated: a child task copies the context, sees the executor and is
 rejected by the owner check instead of silently borrowing another connection. No counter lives in
-a contextvar (children copy the context).
+a contextvar (children copy the context). The owner itself finds its open pins by its task's
+Context (``_live_pins``) when the mapping misses: code that copies a Context and writes the copy back later
+(Django's ``Signal.asend``, asgiref's ``sync_to_async``) can drop or replace the entry of a
+coroutine sharing that Context (ADR-0001 Decision 3, amended for #22).
 """
 
 from __future__ import annotations
@@ -57,6 +60,8 @@ __all__ = [
     "TransactionState",
     "current_executor",
     "pin",
+    "pinned_snapshot",
+    "restore_pinned",
 ]
 
 OWNER_MESSAGE = (
@@ -358,6 +363,7 @@ class PinnedExecutor:
         self._driver = driver
         self._connection: AsyncDbConnection | None = connection
         self._owner = weakref.ref(owner)
+        self._context_key: int | None = None  # its `_live_pins` key, also once the owner is gone
         self._busy = False
         self._in_transaction = False
         self._streams: set[_PinnedStream] = set()  # open streams
@@ -382,6 +388,11 @@ class PinnedExecutor:
     @property
     def alias(self) -> str:
         return self._alias
+
+    @property
+    def block_open(self) -> bool:
+        """The block that opened this pin has not exited (``close()`` may have given up on it)."""
+        return not self.closed or self.drivers_closed
 
     # -- checks --------------------------------------------------------------------------
     def _is_owner(self) -> bool:
@@ -560,6 +571,7 @@ class PinnedExecutor:
     async def _invalidate(self) -> None:
         """The block exited: refuse further use and close the streams still open."""
         registry.unregister_pin(self._alias, self)  # close() must not flag a block that ended
+        _untrack(self)
         self.closed = True
         self.drivers_closed = False  # the block is over: the owner may borrow again
         try:
@@ -574,14 +586,100 @@ _pinned: contextvars.ContextVar[Mapping[str, PinnedExecutor]] = contextvars.Cont
 )
 _borrowed: dict[str, BorrowedExecutor] = {}
 
+_live_pins: dict[int, dict[str, weakref.ref[PinnedExecutor]]] = {}
+"""``id(Context of the owner task)`` -> alias -> weak reference to the open pin of that alias held
+by a task running in that Context (ADR-0001 Decision 3, amended for #22). Tasks that share one
+Context - the async receivers of one ``Signal.asend`` - share one entry, and at most one of them
+holds an open pin of an alias (the same-alias refusal). How the owner finds its own pin, and how
+``pin()`` and ``restore_pinned`` find a sibling's, when a Context write-back dropped or replaced a
+mapping entry. Nothing is referenced strongly (ADR-0011 Decision 5): a reused id is told apart by
+the executor's weak owner reference (its task must run in that Context), a collected executor
+removes its entry, a block's exit removes it wherever the exit runs, and an empty Context entry
+is deleted, so ``if _live_pins`` is false again once no pin is open."""
+
+
+def _track(executor: PinnedExecutor, task: asyncio.Task[Any]) -> None:
+    key = executor._context_key = id(task.get_context())
+    alias = executor.alias
+
+    def collected(ref: weakref.ref[PinnedExecutor]) -> None:
+        _drop_ref(key, alias, ref)
+
+    _live_pins.setdefault(key, {})[alias] = weakref.ref(executor, collected)
+
+
+def _drop_ref(key: int, alias: str, ref: weakref.ref[PinnedExecutor]) -> None:
+    pins = _live_pins.get(key)
+    if pins is not None and pins.get(alias) is ref:
+        del pins[alias]
+        if not pins:
+            _live_pins.pop(key, None)  # a weakref callback may run at any point: never raise
+
+
+def _untrack(executor: PinnedExecutor) -> None:
+    key = executor._context_key
+    if key is None:  # never tracked (refused before)
+        return
+    pins = _live_pins.get(key)
+    ref = pins.get(executor.alias) if pins is not None else None
+    if ref is not None and ref() is executor:
+        _drop_ref(key, executor.alias, ref)
+
+
+def _context_pin(alias: str) -> tuple[asyncio.Task[Any] | None, PinnedExecutor | None]:
+    """The current task and the open pin of ``alias`` held by a task of the current task's
+    Context (that task itself or one sharing its Context), whatever the mapping says."""
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:  # no running loop: no task owns anything here
+        return None, None
+    if task is None:
+        return None, None
+    context = task.get_context()
+    pins = _live_pins.get(id(context))
+    ref = pins.get(alias) if pins is not None else None
+    executor = ref() if ref is not None else None
+    if executor is None or not executor.block_open:
+        return task, None
+    owner = executor._owner()
+    if owner is None or owner.get_context() is not context:  # a reused id
+        return task, None
+    return task, executor
+
+
+def _own_pin(alias: str) -> PinnedExecutor | None:
+    """The current task's own pin of ``alias`` whose block is open, whatever the mapping says."""
+    task, executor = _context_pin(alias)
+    return executor if executor is not None and executor._owner() is task else None
+
+
+def _repair(alias: str, executor: PinnedExecutor) -> None:
+    """Put the owner's open pin back into the current mapping (a write-back dropped or replaced
+    it), so that tasks the owner creates from now on inherit it again."""
+    current = _pinned.get()
+    if current.get(alias) is not executor:
+        _pinned.set(MappingProxyType({**current, alias: executor}))
+
+
+def _sibling_pin(alias: str) -> bool:
+    """Another task sharing the current task's Context has an open pin of ``alias`` (two async
+    receivers of one ``Signal.asend``), even when a write-back dropped its mapping entry."""
+    task, executor = _context_pin(alias)
+    return executor is not None and executor._owner() is not task
+
 
 @asynccontextmanager
 async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
     """Pin one connection of ``alias`` to the current task for the block (``async_atomic``,
     ADR-0011). The owner pinning the same alias again reuses the executor; another task
     doing so raises ``ConcurrentQueryError``; another alias is independent."""
-    mapping = _pinned.get()
-    existing = mapping.get(alias)
+    existing = _own_pin(alias) if _live_pins else None
+    if existing is None:
+        existing = _pinned.get().get(alias)
+        if (existing is None or existing.closed) and _live_pins and _sibling_pin(alias):
+            # A task sharing this Context holds an open pin of the alias that a write-back erased
+            # from the mapping: refused before the pool checkout, as a visible one is.
+            raise ConcurrentQueryError(_REPIN_MESSAGE)
     if existing is not None and existing.drivers_closed and existing._is_owner():
         raise ConcurrentQueryError(_DRIVERS_CLOSED_MESSAGE)  # no new block inside a lost one
     if existing is not None and not existing.closed:
@@ -589,6 +687,7 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             raise ConcurrentQueryError(_REPIN_MESSAGE)
         if existing._holder is not None and existing._holder_suspended():
             raise ConcurrentQueryError(_SUSPENDED_HOLDER_MESSAGE)
+        _repair(alias, existing)
         existing.depth += 1
         try:
             yield existing
@@ -604,15 +703,18 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             # Re-checked after the awaits above: a coroutine sharing this Context (Django's
             # `Signal.asend` runs every async receiver of one send in one Context) may have pinned
             # the alias meanwhile; its live block is another task's, as for a block found on entry
-            # (the connection goes back to the pool on the way out).
+            # (the connection goes back to the pool on the way out). `_live_pins` (keyed by the task's
+            # Context) is asked too: a write-back may have dropped that sibling's entry.
             raced = _pinned.get().get(alias)
-            if raced is not None and not raced.closed:
+            if (raced is not None and not raced.closed) or _sibling_pin(alias):
                 raise ConcurrentQueryError(_REPIN_MESSAGE)
             # The owner is looked up here, not kept in a local: this suspended frame must not hold
             # the task strongly (async_atomic keeps its blocks per task, weakly - ADR-0011 Decision 5).
             executor = PinnedExecutor(alias, driver, connection, _current_task())
             executor._holder = _holding_generator()
             registry.register_pin(alias, executor)
+            # No await since the re-check: a refused pin is never tracked.
+            _track(executor, _current_task())
             if registry.pins_closed(asyncio.get_running_loop()):  # close() passed while we waited
                 executor.mark_drivers_closed()
             # The mapping current now, not the one read before the awaits above: coroutines that
@@ -700,6 +802,7 @@ def _forget_pin(alias: str, executor: PinnedExecutor) -> None:
     entries of other pins.
     """
     registry.unregister_pin(alias, executor)
+    _untrack(executor)
     current = _pinned.get()
     if current.get(alias) is executor:
         _pinned.set(MappingProxyType({k: v for k, v in current.items() if k != alias}))
@@ -716,9 +819,56 @@ def current_executor(alias: str) -> Executor:
     transaction.
     """
     found = _pinned.get().get(alias)
-    if found is not None and not (found.closed and not found.drivers_closed and found._is_owner()):
+    if found is not None and (not found.closed or found.drivers_closed):
+        return found  # an open block: the owner's, or another task's (whose use is refused)
+    if _live_pins:
+        own = _own_pin(alias)
+        if own is not None:  # a write-back dropped the owner's entry or put a closed one back
+            _repair(alias, own)
+            return own
+    if found is not None and not (found.closed and found._is_owner()):
         return found
     borrowed = _borrowed.get(alias)
     if borrowed is None:
         borrowed = _borrowed[alias] = BorrowedExecutor(alias)
     return borrowed
+
+
+def pinned_snapshot() -> Mapping[str, tuple[PinnedExecutor, bool]]:
+    """The current mapping with whether each block was open, for :func:`restore_pinned`."""
+    return {alias: (executor, executor.block_open) for alias, executor in _pinned.get().items()}
+
+
+def restore_pinned(snapshot: Mapping[str, tuple[PinnedExecutor, bool]]) -> None:
+    """After code that copies the Context and writes it back (``Signal.asend``) returned, set each
+    alias of the current mapping, of the snapshot and of this Context's open pins to, in order:
+    the current entry if its block is open; else the snapshot's if its block is still open; else
+    the open pin a task of this Context holds (one the write-back erased: a task sharing the
+    caller's Context pinned during the send); else the snapshot's entry if it was already closed
+    then (a pin inherited after its block ended, ADR-0001 Decision 5); else nothing (a pin closed
+    during the send that the write-back put back). Merged, not overwritten: the caller's Context
+    may be shared with tasks that pinned or closed meanwhile (ADR-0013 Decision 10)."""
+    current = _pinned.get()
+    kept: dict[str, PinnedExecutor] = {}
+    for alias in dict.fromkeys([*current, *snapshot, *_context_aliases()]):
+        found = current.get(alias)
+        before = snapshot.get(alias)
+        if found is not None and found.block_open:
+            kept[alias] = found
+        elif before is not None and before[0].block_open:
+            kept[alias] = before[0]
+        elif (held := _context_pin(alias)[1]) is not None:
+            kept[alias] = held
+        elif before is not None and not before[1]:
+            kept[alias] = before[0]
+    if kept != dict(current):
+        _pinned.set(MappingProxyType(kept))
+
+
+def _context_aliases() -> list[str]:
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:  # pragma: no cover - restore_pinned runs in a task
+        return []
+    pins = _live_pins.get(id(task.get_context())) if task is not None else None
+    return list(pins) if pins is not None else []

@@ -620,7 +620,7 @@ async def test_a_descriptor_subclass_overriding_only_get_is_loaded_with_the_port
     assert outcome.value_pk == 7
 
 
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE], ids=["peers", "one"])
 async def test_a_base_manager_selecting_for_update_is_refused_on_both_paths(compile_env, mode):
     # given: two live peers (the many-path under AFETCH_PEERS)
     peers = drafts(2)

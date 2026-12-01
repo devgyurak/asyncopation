@@ -155,10 +155,20 @@ REUSED: Pins = {
     ("db/models/fields/files.py", "ImageField.update_dimension_fields"): ("9695b06b8fa3b366",),
     ("db/models/fields/files.py", "ImageFileDescriptor.__set__"): ("dc3a12cc840f6a6e",),
     ("db/models/fields/files.py", "FileDescriptor.__get__"): ("d2c9a84028dfc594",),
+    # `FileDescriptor.__set__` (a `FileField`'s value written back): a plain `__dict__` write.
+    ("db/models/fields/files.py", "FileDescriptor.__set__"): ("94868c699214908f",),
     # Run by the deferred-field loads' `setattr` of a foreign key attname: it drops the cached
     # relation when the value changes (no I/O). The same digest on 6.1.3, stable/6.1.x and main
     # (2026-12-01).
     (_DESCRIPTORS, "ForeignKeyDeferredAttribute.__set__"): ("a7ada39ac8228ad2",),
+    # The relation cache the ported fetchers read and fill, and that `afetch` takes the key
+    # write-back's copy off and puts back (`detach_copy` / `restore_copy`, which rely on
+    # `get_cached_value(default=)`): `fields_cache` dict operations, no I/O. The same digests on
+    # 6.1.3, stable/6.1.x and main (2026-12-01).
+    ("db/models/fields/mixins.py", "FieldCacheMixin.get_cached_value"): ("ccd719be93575196",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.is_cached"): ("eb1efcca2f1e8cde",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.set_cached_value"): ("d36e536571c2bea4",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.delete_cached_value"): ("35ce8278eb093e53",),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.

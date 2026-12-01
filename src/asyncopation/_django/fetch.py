@@ -10,8 +10,8 @@ generators that yield the requests live in ``asyncopation.fetch``. ``FetchPeers.
 No awaits and no I/O: where Django would read a deferred attname (and so load it through the
 instance's fetch mode), the pre-checks return :class:`LoadAttname` instead; ``afetch`` loads it with
 the call's mode (Decision 2's nested load) and runs ``__get__`` again from its start (after taking
-the relation cache entry the requester's own key write-back left off the instance:
-:func:`detach_copy`). The deferred
+off the relation cache entry left by a requester's own key write-back that covered the relation's
+field: :func:`detach_copy`). The deferred
 field fetcher's own halves live in ``asyncopation._django.deferred``. The GFK descriptor class is
 imported only when ``django.contrib.contenttypes`` is installed (its ``fields`` module imports its
 models).
@@ -27,7 +27,8 @@ models).
 # (`parent_from_columns`); `super().get_object` is the caller's `get_core`. Where the forward
 # `__get__` reads a deferred local attname it returns `LoadAttname` (Decision 2's nested load,
 # awaited by `afetch`, which then runs `__get__` again; after the requester's own key load whose
-# write-back ran, `afetch` takes the relation cache entry that write-back left off the instance,
+# write-back covered the relation's field (`WriteBack.covers`: its loop processed it), `afetch`
+# takes the relation cache entry that write-back left off the instance,
 # `detach_copy`, as Django's single pass, which read the cache before the key, never sees it, and
 # puts it back on an error exit, `restore_copy`).
 # `missing_instances` is the first line of both `fetch_many`s (the rest is in `fetch/`).
@@ -136,8 +137,9 @@ UNCACHED: Any = _Uncached()
 class LoadAttname:
     """Django's ``__get__`` would read ``attname`` of ``instance`` here, which is deferred, and so load
     it through the instance's fetch mode: ``afetch`` loads it with the call's mode first (ADR-0010
-    Decision 2's nested load), then runs ``__get__`` again from its start (after taking the entry
-    the requester's own key write-back left off the instance, see :func:`detach_copy`)."""
+    Decision 2's nested load), then runs ``__get__`` again from its start (after taking off the entry
+    left by a requester's own key write-back that covered the relation's field, see
+    :func:`detach_copy`)."""
 
     instance: Any
     attname: str
@@ -511,7 +513,8 @@ def _cached_entry(fetcher: Fetcher, instance: Any) -> Any:
 
 
 def detach_copy(fetcher: Fetcher, instance: Any) -> tuple[Any, Any]:
-    """Take the relation cache entry the requester's own key write-back just left off ``instance``
+    """Take the relation cache entry the requester's own key write-back just left off ``instance``,
+    when that write-back covered the relation's field (the caller checks ``WriteBack.covers``)
     (ADR-0010 Decision 2's nested load): Django's ``__get__`` read the cache once, before the key,
     so its single pass never sees it, and nothing else should while the relation's query is
     awaited. The entry (:data:`UNCACHED` when there was none) and the key it belongs to, for

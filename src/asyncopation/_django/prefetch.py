@@ -65,7 +65,7 @@ from django.db.models.query import get_prefetcher, normalize_prefetch_lookups  #
 from django.db.models.query_utils import DeferredAttribute
 
 from asyncopation._django.fetch import deferred_read, key_fields, refuse_overrides
-from asyncopation._django.query import select_for_update
+from asyncopation._django.query import has_prefetch, select_for_update
 
 __all__ = ["Level", "assign_level", "prepare_level", "prepare_objects"]
 
@@ -211,7 +211,7 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
             " selects for update (select_for_update()): not supported"
         )
     # Django merges a manager's own prefetch_related lookups into the next levels (#17).
-    if getattr(rel_qs, "_prefetch_related_lookups", ()):
+    if has_prefetch(rel_qs):
         raise NotImplementedError(
             "asyncopation cannot prefetch through a manager whose QuerySet has its own"
             " prefetch_related lookups yet (issue #17)"

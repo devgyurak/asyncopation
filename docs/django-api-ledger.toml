@@ -513,7 +513,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.fields.mixins.FieldCacheMixin"
 names = ["is_cached", "get_cached_value", "set_cached_value", "delete_cached_value", "cache_name"]
 used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
-reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do; the ported `refresh_from_db` write-back copies or deletes them as Django's does; `_django.fetch.detach_copy` deletes the entry the requester's own key write-back copied (ADR-0010 Decision 2's nested load) and `restore_copy` sets it back on an error exit"
+reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do; the ported `refresh_from_db` write-back copies or deletes them as Django's does; `_django.fetch.detach_copy` deletes the entry the requester's own key write-back copied (ADR-0010 Decision 2's nested load) and `restore_copy` sets it back on an error exit. `get_cached_value`, `is_cached`, `set_cached_value` and `delete_cached_value` are AST pinned in `REUSED`"
 verified_against = "6.1.3"
 signatures = { is_cached = "(self, instance)", set_cached_value = "(self, instance, value)", delete_cached_value = "(self, instance)" }
 
@@ -797,7 +797,7 @@ ported = true
 module = "django.db.models.base"
 names = ["Model.refresh_from_db"]
 used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/fetch/field.py"]
-reason = "Ported: only the `fields=[attname]` call of `DeferredAttribute.fetch_one`, split around `db_instance_qs.get()` (`engine.cores.get_core`, one `Evaluate`): the prefetched-objects early return, the `only()` QuerySet of `_base_manager.db_manager(None, hints=...)`, and the write-back loop (pk and the attname through `setattr`, relation caches copied or cleared, `_state.db`), skipped as one unit when the attname appeared or the pk changed during the await (ADR-0010 Decision 8). A user override of `refresh_from_db` is not called (Decision 4, a recorded divergence). AST pinned"
+reason = "Ported: only the `fields=[attname]` call of `DeferredAttribute.fetch_one`, split around `db_instance_qs.get()` (`engine.cores.get_core`, one `Evaluate`): the prefetched-objects early return, the `only()` QuerySet of `_base_manager.db_manager(None, hints=...)`, and the write-back loop (pk and the attname through `setattr`, relation caches copied or cleared, `_state.db`), skipped as one unit when the attname appeared or the pk changed during the await (ADR-0010 Decision 8). A user override of `refresh_from_db` is not called (Decision 4, a recorded divergence). AST pinned; the write-back returns a `WriteBack` naming the relation fields its loop processed, from which `afetch` decides whether to take a copied relation off (ADR-0010 Decision 2's nested load)"
 verified_against = "6.1.3"
 ported = true
 
@@ -835,7 +835,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.fields.files.FileDescriptor"
 names = ["field"]
 used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/fetch.py"]
-reason = "A `FileField`'s `DeferredAttribute` subclass, whose `field` the deferred-field fetcher reads like any `DeferredAttribute`'s; its `__get__` (the `FieldFile` wrapping, no I/O: it builds the file object, never opens it) runs through `getattr` once the value is loaded, and `ImageFileDescriptor.__set__` (the `update_dimension_fields(force=True)` call only when a previous value was in `__dict__`, never for a deferred load; refused `ImageField`s aside) through the write-back's `setattr`. Both AST pinned in `REUSED`"
+reason = "A `FileField`'s `DeferredAttribute` subclass, whose `field` the deferred-field fetcher reads like any `DeferredAttribute`'s; its `__get__` (the `FieldFile` wrapping, no I/O: it builds the file object, never opens it) runs through `getattr` once the value is loaded, and `ImageFileDescriptor.__set__` (the `update_dimension_fields(force=True)` call only when a previous value was in `__dict__`, never for a deferred load; refused `ImageField`s aside) through the write-back's `setattr`. Both AST pinned in `REUSED`; its `__set__` (a plain `__dict__` write, run by the write-back's `setattr` of a `FileField`) is AST pinned in `REUSED` too"
 verified_against = "6.1.3"
 
 [[attribute]]

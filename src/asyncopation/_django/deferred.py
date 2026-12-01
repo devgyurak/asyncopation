@@ -28,7 +28,8 @@ back through the class attribute (``getattr(instance, name)``), so ``FileDescrip
 # `from_queryset` None): the `fields is None` branches, `using` and the unused `deferred_fields` are
 # left out. Split around `db_instance_qs.get()` (the caller's `get_core`): `refresh_queryset` is the
 # part before it (None for the prefetched-objects early return), `write_back` the part after it,
-# which writes nothing when the attname appeared or the pk changed during the await (Decision 8).
+# which writes nothing when the attname appeared or the pk changed during the await (Decision 8),
+# and returns a `WriteBack` (the relation fields its loop processed) instead of nothing.
 # The write-back's two loops over `related_objects` and `private_fields` clear an entry named like
 # the one field loaded, which only a relation can be: kept for structure, untested.
 # Ported from django/db/models/query.py::QuerySet.in_bulk @ 6.1.3
@@ -54,6 +55,7 @@ from asyncopation._django.fetch import FETCH, Fetcher, LoadAttname
 
 __all__ = [
     "Bulk",
+    "WriteBack",
     "assign_many",
     "bulk_batches",
     "bulk_query",
@@ -167,13 +169,27 @@ def skips_write_back(fetcher: Fetcher, instance: Any, key: Any) -> bool:
     return fetcher.descriptor.field.attname in instance.__dict__ or fetcher.key(instance) != key
 
 
-def write_back(fetcher: Fetcher, instance: Any, db_instance: Any, key: Any) -> bool:
+@dataclass(frozen=True, slots=True)
+class WriteBack:
+    """What one ``refresh_from_db`` write-back did: the names of the relation fields its loop
+    processed (copied or cleared their caches; a field deferred on ``refresh_from_db``'s instance is
+    skipped, its cache left as it was)."""
+
+    relations: frozenset[str]
+
+    def covers(self, field: Any) -> bool:
+        """Whether the write-back processed ``field``'s relation cache."""
+        return field.name in self.relations
+
+
+def write_back(fetcher: Fetcher, instance: Any, db_instance: Any, key: Any) -> WriteBack | None:
     """``refresh_from_db`` after ``db_instance_qs.get()``: copy the loaded fields and relation
     caches from ``db_instance`` onto ``instance`` and clear the stale ones, as one unit, unless the
-    attname appeared or the pk changed during the await (then nothing is written). Whether it
-    wrote."""
+    attname appeared or the pk changed during the await (then nothing is written: None). The
+    relation fields it processed."""
     if skips_write_back(fetcher, instance, key):
-        return False
+        return None
+    relations: set[str] = set()
     fields = {fetcher.descriptor.field.attname}
     non_loaded_fields = db_instance.get_deferred_fields()
     for field in instance._meta.fields:
@@ -184,6 +200,7 @@ def write_back(fetcher: Fetcher, instance: Any, db_instance: Any, key: Any) -> b
             setattr(instance, field.attname, getattr(db_instance, field.attname))
         # Clear or copy cached foreign keys.
         if field.is_relation:
+            relations.add(field.name)
             if field.is_cached(db_instance):
                 field.set_cached_value(instance, field.get_cached_value(db_instance))
             elif field.is_cached(instance):
@@ -200,7 +217,7 @@ def write_back(fetcher: Fetcher, instance: Any, db_instance: Any, key: Any) -> b
             field.delete_cached_value(instance)
 
     instance._state.db = db_instance._state.db
-    return True
+    return WriteBack(frozenset(relations))
 
 
 # -- fetch_many: values_list(attname, flat=True).in_bulk(pks) ---------------------------------

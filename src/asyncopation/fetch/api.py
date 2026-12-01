@@ -12,9 +12,10 @@ columns without a query) on ``run_scopeless_core``; then the cache is read as Dj
 ``fetch()``. Where Django reads a deferred attname on the way (a relation's key, the parent chain's
 link), it loads it first through the instance's mode: here the pure parts return ``LoadAttname``,
 the field is loaded with the call's mode, and ``__get__`` runs again from its start (Decision 2's
-nested loads); after the requester's own key load whose write-back ran, the relation cache entry
-that write-back left is taken off the instance, as Django's single pass never sees it, and put back
-when the call ends with an exception while the relation is uncached and the key unchanged. Every
+nested loads); after the requester's own key load whose write-back covered the relation's field
+(processed its cache), the relation cache entry that write-back left is taken off the instance, as
+Django's single pass never sees it, and put back when the call ends with an exception while the
+relation is uncached and the key unchanged. Every
 model instance the load creates is ``FETCH_RAISE_PEERS`` (Decision 3).
 """
 
@@ -29,6 +30,7 @@ from types import MethodType
 from typing import Any
 
 from asyncopation._django import deferred, fetch, prefetch
+from asyncopation._django.deferred import WriteBack
 from asyncopation._django.fetch import Kind, LoadAttname
 from asyncopation.engine.runner import run_scopeless_core
 from asyncopation.fetch import field, forward, reverse
@@ -78,48 +80,65 @@ async def afetch(instance: Any, name: str, /, *, mode: AFetchMode = AFETCH_PEERS
 
 async def _afetch(
     fetcher: fetch.Fetcher, instance: Any, mode: AFetchMode, asked: str
-) -> tuple[Any, bool]:
-    """``afetch``'s loop: the value, and whether its last pass ran a field one-path's write-back
-    (``refresh_from_db``'s, which may copy relation caches onto ``instance``). ``asked`` is the
-    relation or field the caller asked for, which a nested refusal names."""
+) -> tuple[Any, WriteBack | None]:
+    """``afetch``'s loop: the value, and the field one-path write-back (``refresh_from_db``'s,
+    which may copy or clear relation caches on ``instance``) that the loop's last await ran on
+    ``instance``, or None when it ran none. ``asked`` is the relation or field the caller asked
+    for, which a nested refusal names."""
     # The entry the requester's own key write-back left, taken off the instance (Decision 2), and
     # the key it belongs to.
     held: list[Any] = [fetch.UNCACHED, None]
     try:
         return await _passes(fetcher, instance, mode, asked, held)
-    except BaseException:
-        fetch.restore_copy(fetcher, instance, *held)  # then re-raised: never swallowed
+    except BaseException as original:
+        # Then re-raised: never swallowed. An Exception the restore raises (a user descriptor or
+        # `__eq__` read by the key comparison) becomes a note on the original, as `run_scopeless_core`
+        # does for `close()`, so it never replaces a cancellation or `GeneratorExit`.
+        try:
+            fetch.restore_copy(fetcher, instance, *held)
+        except Exception as restore_error:
+            failed = type(restore_error).__qualname__  # never the error's own repr: it may raise
+            original.add_note(f"putting the key write-back's copy back also raised {failed}")
         raise
 
 
 async def _passes(
     fetcher: fetch.Fetcher, instance: Any, mode: AFetchMode, asked: str, held: list[Any]
-) -> tuple[Any, bool]:
+) -> tuple[Any, WriteBack | None]:
     """The passes of ``_afetch``; ``held`` receives the entry :func:`fetch.detach_copy` took and its
     key, for the restore on an error exit."""
-    # Whether the last await ran a field one-path's write-back on `instance` (a parent chain's link
-    # load included, which the next pass answers without a load).
-    wrote_back = False
+    # The write-back the last await of this loop ran on `instance` (a parent-chain link's, which the
+    # next pass answers without a load, included), None when that await ran none: a write-back
+    # from an earlier await could describe a cache another task has changed since.
+    last_write_back: WriteBack | None = None
     while True:
         rel_obj = _BEFORE_FETCH[fetcher.kind](fetcher, instance)
         if isinstance(rel_obj, LoadAttname):
-            nested_wrote_back = await _load_attname(rel_obj, mode, asked)
-            wrote_back = nested_wrote_back and rel_obj.instance is instance
-            if fetcher.kind is Kind.FORWARD and wrote_back:
-                # Nothing awaited since the write-back: exactly the entry it left (or none).
+            # Always on `instance`: the forward pre-checks build it with `key_load(fetcher,
+            # instance)`, `_check_parent_chain` with its own instance; the reverse ones never do.
+            last_write_back = await _load_attname(rel_obj, mode, asked)
+            if (
+                fetcher.kind is Kind.FORWARD
+                and last_write_back is not None
+                and last_write_back.covers(fetcher.cache)
+            ):
+                # Nothing awaited since that write-back processed the relation's cache: exactly the
+                # entry it left (or none).
                 held[:] = fetch.detach_copy(fetcher, instance)
             continue
         if rel_obj is not fetch.FETCH:
-            return rel_obj, wrote_back
+            return rel_obj, last_write_back
         key = fetcher.key(instance)
         assigned = await _load(fetcher, instance, mode)
         if isinstance(assigned, LoadAttname):
             await _load_attname(assigned, mode, asked)
-            wrote_back = False  # a peer's key, or the reverse one-path's: no copy on `instance`
+            # A peer's key, or the reverse one-path's `to_field` value: a relation frame's, whose
+            # returned write-back nothing reads; none of this frame's own.
+            last_write_back = None
             continue
-        wrote_back = fetcher.kind is Kind.FIELD and assigned is True
+        last_write_back = assigned if isinstance(assigned, WriteBack) else None
         if fetcher.key(instance) == key and assigned is not False:
-            return _AFTER_FETCH[fetcher.kind](fetcher, instance), wrote_back
+            return _AFTER_FETCH[fetcher.kind](fetcher, instance), last_write_back
         # Another task changed the key, or cached the relation, while the load was awaited
         # (ADR-0010 Decision 8): the one-path left the instance as it was, or the many-path left it
         # uncached. `__get__` runs again with the same mode, as a later `obj.<name>` would: its
@@ -128,26 +147,27 @@ async def _passes(
         # key during an await.
 
 
-async def _load_attname(load: LoadAttname, mode: AFetchMode, name: str) -> bool:
+async def _load_attname(load: LoadAttname, mode: AFetchMode, name: str) -> WriteBack | None:
     """Decision 2's nested load: the deferred attname Django's ``__get__`` reads (and so loads
     through the instance's mode) is loaded with the call's ``mode`` first. It returns only with the
     attname loaded (or raises), and nothing is awaited between its return and the caller's next
-    ``__get__`` pass, which therefore reads it loaded (from its start, but for the entry a
-    requester's key write-back left: see ``_afetch``). ``name`` (the relation or field asked for)
-    names a refusal of an attname whose descriptor is no ``DeferredAttribute``. Whether the field
-    one-path's write-back ran."""
+    ``__get__`` pass, which therefore reads it loaded (from its start, after taking off the entry a
+    requester's key write-back that covered the relation left: see ``_passes``). ``name`` (the
+    relation or field asked for) names a refusal of an attname whose descriptor is no
+    ``DeferredAttribute``. The write-back the nested load's last await ran, or None."""
     fetch.refuse_nested_target(load, name)
     nested = fetch.resolve(load.instance, load.attname)
-    _value, wrote_back = await _afetch(nested, load.instance, mode, name)
-    return wrote_back
+    _value, write_back = await _afetch(nested, load.instance, mode, name)
+    return write_back
 
 
 async def _load(
     fetcher: fetch.Fetcher, instance: Any, mode: AFetchMode
-) -> bool | LoadAttname | None:
+) -> WriteBack | bool | LoadAttname | None:
     """``fetch_mode.fetch(fetcher, instance)`` of ``FETCH_PEERS`` / ``FETCH_ONE``: whether the
-    one-path assigned (None after the many-path, whose result Django's ``__get__`` reads as it is
-    after ``fetch()``), or the :class:`LoadAttname` Django's fetcher would run before its query."""
+    relation one-path assigned, the field one-path's :class:`WriteBack` (False when skipped), None
+    after the many-path (whose result Django's ``__get__`` reads as it is after ``fetch()``), or
+    the :class:`LoadAttname` Django's fetcher would run before its query."""
     cores = _CORES[fetcher.kind]
     instances = fetch.live_peers(instance) if mode is AFETCH_PEERS else []
     if fetcher.kind is Kind.FIELD:

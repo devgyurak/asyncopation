@@ -32,6 +32,7 @@ from tests.support.afetch_unit import (
     authors,
     books,
     deferring,
+    entered_or_failed,
     outside_its_own_peers,
     peered,
     restaurants,
@@ -291,16 +292,18 @@ async def with_a_second_call(
         if seen[0] == 2:
             other = asyncio.ensure_future(afetch(instance, name, mode=mode))
             second.append(other)
-            entered = asyncio.ensure_future(in_flight.wait())
-            await asyncio.wait([other, entered], return_when=asyncio.FIRST_COMPLETED)
-            if not entered.done():  # B ended without a statement: fail at once, never wait
-                entered.cancel()
-                raise AssertionError(f"the second afetch() ran no statement: {other!r}")
+            await entered_or_failed(
+                [other], in_flight.wait(), "the second afetch() ran no statement"
+            )
         if seen[0] == 3:
             in_flight.set()
 
     env.default.during = during
     first = await run(env, instance, name, mode=mode)
+    if isinstance(first.error, AssertionError):  # the helper's own failure, raised in A's statement
+        raise first.error
+    if not second:
+        raise AssertionError(f"afetch() ended before its second statement: {first!r}")
     return first, await second[0]
 
 
@@ -322,13 +325,7 @@ async def cancelled_during(
 
     env.default.during = during
     task = asyncio.ensure_future(afetch(instance, name, mode=mode))
-    reached = asyncio.ensure_future(entered.wait())
-    await asyncio.wait([task, reached], return_when=asyncio.FIRST_COMPLETED)
-    if not reached.done():  # the load ended before that statement: never wait for it
-        reached.cancel()
-        await asyncio.wait([reached])
-        ended = task.exception() if not task.cancelled() else None  # retrieved: no loop noise
-        raise AssertionError(f"afetch() ended before statement {statement}: {ended!r}")
+    await entered_or_failed([task], entered.wait(), f"afetch() ended before statement {statement}")
     task.cancel()
     await asyncio.wait([task])
     return Run(statements=list(env.default.statements), cancelled=task.cancelled())
@@ -536,6 +533,43 @@ class Doodle(models.Model):
         return f"doodle {self.pk}"
 
 
+class PrefetchingCoverManager(models.Manager):
+    """A base manager whose QuerySets have their own prefetch_related lookup."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().prefetch_related("book")
+
+
+class Cover(models.Model):
+    """The reverse one-to-one `sketchbook.cover` goes through this base manager."""
+
+    book = models.OneToOneField(Sketchbook, on_delete=models.CASCADE, related_name="cover")
+
+    objects = PrefetchingCoverManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return f"cover {self.pk}"
+
+
+class PrefetchedPlace(models.Model):
+    name = models.CharField(max_length=20)
+
+    objects = PrefetchingManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class PrefetchedShop(PrefetchedPlace):
+    """An MTI child of a parent whose base manager has its own prefetch lookup."""
+
+    Meta = _meta()
+
+
 class FirstParent(models.Model):
     first_id = models.AutoField(primary_key=True)
 
@@ -569,6 +603,51 @@ class Owner(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+class RSecond(models.Model):
+    """A parent whose pk is a one-to-one to `Owner`: a child reads `owner_id` through its parent
+    chain (the link to this parent)."""
+
+    owner = models.OneToOneField(
+        Owner, primary_key=True, on_delete=models.CASCADE, related_name="+"
+    )
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"rsecond {self.pk}"
+
+
+class RBoth(FirstParent, RSecond):
+    """`owner_id` (the second parent's pk) is answered by the parent chain from `rsecond_ptr_id`."""
+
+    Meta = _meta()
+
+
+class RLinked(FirstParent, RSecond):
+    """`owner_obj`, a non-concrete `ForeignObject` over the inherited `owner_id`: the link's
+    write-back processes its cache (a non-concrete field is never deferred), and a `post_init`
+    handler caches an owner on `refresh_from_db`'s instance, which that write-back copies."""
+
+    owner_obj = models.ForeignObject(
+        Owner,
+        on_delete=models.DO_NOTHING,
+        from_fields=["owner"],
+        to_fields=["id"],
+        related_name="+",
+    )
+
+    Meta = _meta()
+
+
+def _cache_handler_copy(sender: Any, instance: Any, **kwargs: Any) -> None:
+    if "first_id" not in instance.__dict__:  # `refresh_from_db`'s instance, not a test's own
+        field: Any = RLinked._meta.get_field("owner_obj")
+        field.set_cached_value(instance, Owner(pk=7, name="handler copy"))
+
+
+signals.post_init.connect(_cache_handler_copy, sender=RLinked)
 
 
 class SelectingManager(models.Manager):
@@ -840,6 +919,42 @@ def locked_ledger_without_writer_id() -> LockedLedger:
     return deferring(peered([saved(LockedLedger(pk=1, writer_id=7))]), "writer_id", 0)[0]
 
 
+def rboth_without_owner_id(model: Any = None) -> Any:
+    """An `RBoth` (or ``model``, another child of `FirstParent` and `RSecond`), its own only live
+    peer, whose `owner_id` and link to `RSecond` are deferred: its `owner` key is loaded through
+    the parent chain, by the link's load."""
+    return rboths_without_owner_id(1, model)[0]
+
+
+def rboths_without_owner_id(count: int, model: Any = None) -> list[Any]:
+    """Peered `RBoth`s 3, 4, ... of owners 7, 8, ..., `owner_id` and the link deferred."""
+    model = model or RBoth
+    peers = peered(
+        [
+            saved(model(first_id=pk, firstparent_ptr_id=pk, rsecond_ptr_id=pk + 4, owner_id=pk + 4))
+            for pk in range(3, 3 + count)
+        ]
+    )
+    for child in peers:
+        forget(child, "owner_id")
+        forget(child, "rsecond_ptr_id")
+    return peers
+
+
+def failing_restore(monkeypatch: Any) -> None:
+    """Make putting the key write-back's copy back raise (a user descriptor or ``__eq__`` failing
+    during the key comparison)."""
+
+    def restore(*args: Any) -> None:
+        raise RuntimeError("restore failed")
+
+    monkeypatch.setattr(fetch, "restore_copy", restore)
+
+
+def notes_of(outcome: Run) -> list[str]:
+    return list(getattr(outcome.error, "__notes__", []))
+
+
 def cache_relation(instance: Any, name: str, obj: Any) -> None:
     """Cache ``obj`` as ``instance.<name>`` without touching the key (no I/O)."""
     type(instance)._meta.get_field(name).set_cached_value(instance, obj)
@@ -927,6 +1042,26 @@ def sketchbooks(count: int) -> list[Sketchbook]:
     """Peered sketchbooks (a base manager with its own prefetch lookup) whose title is deferred."""
     peers = peered([saved(Sketchbook(pk=pk, title=f"b{pk}")) for pk in range(1, count + 1)])
     return deferring(peers, "title", *range(count))
+
+
+# What refuses a base manager with its own prefetch lookups (Decision 6, until #17): the
+# single-level prefetch core on the many-path, `alist()`'s evaluation on the one-path's `get()`.
+MANY_PATH_PREFETCH_REFUSAL = (
+    "asyncopation cannot prefetch through a manager whose QuerySet has its own prefetch_related"
+    " lookups yet (issue #17)"
+)
+ONE_PATH_PREFETCH_REFUSAL = "prefetch_related evaluation is not implemented yet (Phase 4)"
+
+
+def prefetching_peers(kind: str, count: int) -> tuple[list[Any], str]:
+    """``through_a_prefetching_manager``'s instances as a list (kept alive: live peers)."""
+    if kind == "forward":
+        return doodles(count), "book"
+    return peered([saved(Sketchbook(pk=pk, title=f"b{pk}")) for pk in range(1, count + 1)]), "cover"
+
+
+def prefetched_shop() -> PrefetchedShop:
+    return saved(PrefetchedShop(pk=1, prefetchedplace_ptr_id=1, name="shop"))
 
 
 def doodles(count: int, *deferred: int) -> list[Doodle]:

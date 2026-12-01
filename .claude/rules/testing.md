@@ -103,8 +103,12 @@ tzinfo, a `values()` dict's key order. Deferred fields
 GenericRelation) is out of scope until #17.
 Every differential outcome also carries its **query count** per alias, so comparing outcomes
 compares counts by default (#9; Django 6.1 counting, BEGIN / COMMIT / ROLLBACK and savepoints
-included). A count mismatch is investigated, never compared away; the one documented difference
-is a statement the `async_atomic` rollback gate refuses (Django counts it, ADR-0005 Decision 7).
+included); the afetch, cores (count / exists / aggregation, fetch, prefetch) and peers comparisons
+count too. Driver-level comparisons (below the executors) have no such count. A count mismatch is
+investigated, never compared away. The documented differences (ADR-0005 Decisions 2 and 7): a
+statement, stream or savepoint call the `async_atomic` rollback gate refuses, and the ROLLBACK and
+later calls of a broken transaction (lost connection, cancelled statement), are counted by Django
+only; inside a `TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3).
 Add Hypothesis strategies when adding QuerySet features. Generated `only()`/`defer()` specs may
 be invalid (`FieldError`, same type on both sides); use `valid_deferred_specs()` when rows are needed.
 

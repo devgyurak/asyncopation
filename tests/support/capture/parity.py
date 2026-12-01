@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from django.db import transaction
+from django.db import connections, transaction
 
 from asyncopation import aq
 from asyncopation.connection.executor import pin
@@ -158,9 +158,18 @@ class Marked(Exception):
     """Raised in a nested block without a savepoint: the outer transaction needs a rollback."""
 
 
+type RefusedCall = Literal["read", "stream", "savepoint"]
+# The calls the rollback gate refuses: a statement (a read through the public API), a stream and a
+# savepoint call. asyncopation has no public streaming read or savepoint call that reaches the gate
+# (a nested `async_atomic` in a marked transaction makes no savepoint, as Django's `atomic()`), so
+# those two are made on the pinned executor of the block; Django's side makes the same calls on its
+# connection (`iterator()` and `connection.savepoint()`).
+REFUSED_CALLS: tuple[RefusedCall, ...] = ("read", "stream", "savepoint")
+
+
 @dataclass(frozen=True)
 class Refused:
-    """A read refused in a transaction marked for rollback, on each side."""
+    """A call refused in a transaction marked for rollback, on each side."""
 
     sync_count: int  # Django's log text of the refused statement is not the SQL: count only
     async_shapes: list[str]
@@ -168,18 +177,39 @@ class Refused:
     async_error: str | None
 
 
-def _refused_sync() -> str | None:
+def _sync_call(call: RefusedCall) -> None:
+    if call == "read":
+        Book.objects.count()
+    elif call == "stream":
+        list(Book.objects.iterator(chunk_size=10))
+    else:
+        connections[ALIAS].savepoint()
+
+
+async def _async_call(call: RefusedCall) -> None:
+    if call == "read":
+        await aq(Book.objects.all()).acount()
+        return
+    async with pin(ALIAS) as executor:  # the block's own executor (the owner re-pins it)
+        if call == "stream":
+            async with executor.stream("SELECT 1", None, 10):
+                pass
+        else:
+            await executor.savepoint("s1")
+
+
+def _refused_sync(call: RefusedCall) -> str | None:
     with transaction.atomic(using=ALIAS):
         with contextlib.suppress(Marked), transaction.atomic(using=ALIAS, savepoint=False):
             raise Marked
         try:
-            Book.objects.count()
+            _sync_call(call)
         except transaction.TransactionManagementError as exc:
             return type(exc).__name__
     return None
 
 
-async def _refused_async() -> str | None:
+async def _refused_async(call: RefusedCall) -> str | None:
     error: str | None = None
     with contextlib.suppress(transaction.TransactionManagementError):  # D3: the exit raises too
         async with async_atomic(using=ALIAS):
@@ -187,25 +217,25 @@ async def _refused_async() -> str | None:
                 async with async_atomic(using=ALIAS, savepoint=False):
                     raise Marked
             try:
-                await aq(Book.objects.all()).acount()
+                await _async_call(call)
             except transaction.TransactionManagementError as exc:
                 error = type(exc).__name__
     return error
 
 
-async def refused_in_a_marked_transaction() -> Refused:
-    """Django logs a statement its rollback gate refuses (`debug_sql` writes the log entry in a
+async def refused_in_a_marked_transaction(call: RefusedCall = "read") -> Refused:
+    """Django logs a call its rollback gate refuses (`debug_sql` writes the log entry in a
     `finally`), so `assertNumQueries` counts it; `async_atomic` refuses it before the executors'
     `_run` (ADR-0011 Decision 8), so no event is sent and `capture_queries` does not."""
 
     def run() -> tuple[list[str], str | None]:
         with fresh_capture(ALIAS) as captured:
-            error = _refused_sync()
+            error = _refused_sync(call)
         return [query["sql"] for query in captured], error
 
     sync_sqls, sync_error = await in_sync(run)
     with capture_queries(ALIAS) as captured:
-        async_error = await _refused_async()
+        async_error = await _refused_async(call)
     return Refused(
         len(sync_sqls), [shape(query.sql) for query in captured], sync_error, async_error
     )

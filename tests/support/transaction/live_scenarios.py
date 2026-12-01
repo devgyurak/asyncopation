@@ -217,8 +217,8 @@ async def _async_run(block: Atomic, table: str) -> tuple[list[str], list[str], C
     with observe(recorder), AsyncCounter() as counter:
         try:
             await _async_block(block, table, ran)
-        # Only what a scenario can raise: anything else (an `ImproperlyConfigured` for a backend
-        # without a driver) must fail the test, not become an outcome equal on both sides.
+        # Only what a scenario can raise: anything else (a configuration error such as
+        # `ImproperlyConfigured`) must fail the test, not become an outcome equal on both sides.
         except (ScenarioError, RuntimeError, TransactionManagementError) as exc:
             error = exc
     return ran, observed_controls(recorder), counter.counts, error_name(error)

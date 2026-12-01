@@ -21,6 +21,7 @@ from tests.support.capture.scenarios import (
     misuse,
     nested,
     sqls_of,
+    unconfigured_settings,
 )
 
 
@@ -138,6 +139,15 @@ async def test_capture_queries_of_an_unknown_alias_raises_connection_does_not_ex
     # when / then
     with pytest.raises(ConnectionDoesNotExist, match=r"The connection 'nope' doesn't exist\."):
         capture_queries(using="nope")
+
+
+def test_capture_queries_does_not_check_the_alias_while_settings_are_not_configured(monkeypatch):
+    # given
+    unconfigured_settings(monkeypatch)
+    # when
+    capture = capture_queries(using="missing")
+    # then
+    assert repr(capture) == "<QueryCapture using='missing' queries=0>"
 
 
 async def test_assert_num_queries_of_an_unknown_alias_raises_connection_does_not_exist(execenv):

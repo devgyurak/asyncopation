@@ -67,6 +67,7 @@ async def test_the_assertion_binds_the_capture_of_its_block(execenv, form):
     # when
     run = await asserted(1, ["fetch_all"], form)
     # then
+    assert run.error is None
     assert run.bound is run.capture
     assert run.capture[0].sql == SELECT
 

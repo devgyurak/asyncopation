@@ -3,7 +3,10 @@ Validation): the same parents are loaded on both sides, one relation is read, an
 compared by the outcome (the value's snapshot with its type, or the exception's type and message),
 the state of every parent and peer afterwards (snapshots with every cached relation, the
 `_prefetched_objects_cache` Django's prefetch sets, the mode and peers of every cached related
-object, which parents share one) and the statements (SQL and parameters) that reached the database.
+object, which parents share one), the statements (SQL and parameters) that reached the database
+and the query counts (#9: Django's `CaptureQueriesContext` against `capture_queries`, which also see
+what `execute_wrapper` and the observer's statement list leave out, such as a BEGIN or a second
+connection's query).
 
 `AFETCH_PEERS` is compared with Django's `FETCH_PEERS`. `AFETCH_ONE` is compared with Django's
 `FETCH_ONE` dispatch in `FETCH_ONE_TRACKING`, a `FetchOne` that also tracks peers: its loads are
@@ -36,6 +39,7 @@ from harness.catalog.models import (
     Review,
 )
 from harness.seed import MISSING_BOOK_ID
+from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot
 
@@ -269,6 +273,7 @@ class Side:
     outcome: Any
     state: Any
     statements: Statements = field(default_factory=list)
+    queries: Counts = ()  # per alias, around the read only (`tests.support.capture.counts`)
 
 
 @dataclass(frozen=True)
@@ -343,12 +348,12 @@ def _django_side(case: Case, mode: Any) -> Side:
     objects = _level(case, parents)
     if case.prepare is not None:
         case.prepare(objects)
-    with sync_statements() as log:
+    with SyncCounter() as counter, sync_statements() as log:
         try:
             outcome = outcome_of(getattr(objects[case.index], case.name))
         except Exception as exc:
             outcome = error_of(exc)
-    return Side(outcome, state_of(objects, django=True), log)
+    return Side(outcome, state_of(objects, django=True), log, counter.counts)
 
 
 async def _our_parents(case: Case) -> list[Any]:
@@ -377,12 +382,12 @@ async def _afetch_side(case: Case, mode: Any) -> Side:
     objects = _level(case, parents)
     if case.prepare is not None:
         case.prepare(objects)
-    with async_statements() as log:
+    with AsyncCounter() as counter, async_statements() as log:
         try:
             outcome = outcome_of(await afetch(objects[case.index], case.name, mode=mode))
         except Exception as exc:
             outcome = error_of(exc)
-    return Side(outcome, state_of(objects, django=False), log)
+    return Side(outcome, state_of(objects, django=False), log, counter.counts)
 
 
 async def afetch_differential(name: str, mode: str) -> Differential:

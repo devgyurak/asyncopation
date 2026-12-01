@@ -15,7 +15,7 @@ query sent to the wrong alias does not cancel out.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from types import TracebackType
 
@@ -43,8 +43,17 @@ def fresh_capture(alias: str) -> CaptureQueriesContext:
     short). Django's `TransactionTestCase` clears it after every test for the same reason.
 
     The capture keeps its queries when the block exits (`_FrozenCapture`): Django's slices the
-    live log by index, so the next `fresh_capture` would change what an earlier one reports."""
+    live log by index, so the next `fresh_capture` would change what an earlier one reports.
+
+    Two things this count cannot survive, which no caller does:
+    - another capture of the same connection still open (its `force_debug_cursor` is on): emptying
+      the log would move the queries that capture slices by index, so this raises instead;
+    - closing and reopening the connection inside the block: Django logs the new connection's
+      setup statements (MySQL's `SET SESSION TRANSACTION ISOLATION LEVEL`, ...) while the capture
+      forces the debug cursor, so they would be counted as the block's queries."""
     connection = connections[alias]
+    if connection.force_debug_cursor:
+        raise RuntimeError(f"another query capture of {alias!r} is still open in this thread")
     connection.queries_log.clear()
     return _FrozenCapture(connection)
 
@@ -103,6 +112,12 @@ class SyncCounter:
     def counts(self) -> Counts:
         return tuple((alias, len(context)) for alias, context in self._contexts)
 
+    def sql(self, alias: str) -> list[str]:
+        """The SQL of the queries counted on ``alias``, in order."""
+        return [
+            query["sql"] for name, context in self._contexts if name == alias for query in context
+        ]
+
 
 class AsyncCounter:
     """`with AsyncCounter() as counter:` around asyncopation calls in the evaluating task."""
@@ -138,7 +153,6 @@ async def thread_counted() -> AsyncGenerator[SyncCounter]:
     `CaptureQueriesContext` in the thread-sensitive worker thread their `sync_to_async` calls run
     in. The thread's connections are closed afterwards (dropping the test database would hang)."""
     counter = SyncCounter()
-    await sync_to_async(counter.__enter__)()
 
     def leave() -> None:
         try:
@@ -146,10 +160,25 @@ async def thread_counted() -> AsyncGenerator[SyncCounter]:
         finally:
             connections.close_all()
 
-    try:
+    try:  # entering inside: a cancelled entry still leaves (`leave` runs after it in that thread)
+        await sync_to_async(counter.__enter__)()
         yield counter
     finally:
         await sync_to_async(leave)()
+
+
+def counted_sync[T](run: Callable[[], T]) -> tuple[T, Counts]:
+    """``run()`` and its counts, in the thread that runs the sync ORM (inside `in_sync`)."""
+    with SyncCounter() as counter:
+        value = run()
+    return value, counter.counts
+
+
+async def counted_async[T](run: Callable[[], Awaitable[T]]) -> tuple[T, Counts]:
+    """``await run()`` and its counts, in the evaluating task."""
+    with AsyncCounter() as counter:
+        value = await run()
+    return value, counter.counts
 
 
 async def fill_worker_query_log() -> None:
@@ -186,3 +215,55 @@ async def capture_after_a_later_one() -> Kept:
         return Kept(before, [query["sql"] for query in first])
 
     return await in_sync(run)  # closes the worker thread's connection afterwards
+
+
+async def capture_kept_after_an_error() -> Kept:
+    """A capture whose block raised after one `SELECT 1`, before and after a later capture emptied
+    the log (the queries are frozen on the error path too)."""
+
+    def run() -> Kept:
+        connection = connections["default"]
+        first = fresh_capture("default")
+        with contextlib.suppress(ZeroDivisionError), first, connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            _ = 1 / 0
+        before = [query["sql"] for query in first]
+        with fresh_capture("default"), connection.cursor() as cursor:
+            cursor.execute("SELECT 2")
+            cursor.execute("SELECT 3")
+        return Kept(before, [query["sql"] for query in first])
+
+    return await in_sync(run)
+
+
+async def capture_entered_twice() -> Kept:
+    """One capture entered twice: what it reports inside the second block (before it exits) and
+    after (`before` must not be the first block's frozen queries)."""
+
+    def run() -> Kept:
+        connection = connections["default"]
+        connection.queries_log.clear()
+        capture = _FrozenCapture(connection)
+        with capture, connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+        with capture, connection.cursor() as cursor:
+            cursor.execute("SELECT 2")
+            cursor.execute("SELECT 3")
+            before = [query["sql"] for query in capture]
+        return Kept(before, [query["sql"] for query in capture])
+
+    return await in_sync(run)
+
+
+async def nested_fresh_capture() -> str:
+    """The error a `fresh_capture` raises inside another capture of the same connection."""
+
+    def run() -> str:
+        with fresh_capture("default"):
+            try:
+                fresh_capture("default")
+            except RuntimeError as exc:
+                return str(exc)
+        return ""
+
+    return await in_sync(run)

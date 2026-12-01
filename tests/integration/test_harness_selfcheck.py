@@ -13,7 +13,13 @@ from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
-from tests.support.capture.counts import capture_after_a_later_one, fill_worker_query_log
+from tests.support.capture.counts import (
+    capture_after_a_later_one,
+    capture_entered_twice,
+    capture_kept_after_an_error,
+    fill_worker_query_log,
+    nested_fresh_capture,
+)
 from tests.support.deferred_queries import (
     count_deferred_markers,
     deferred_field_names,
@@ -536,3 +542,26 @@ async def test_a_sync_capture_keeps_its_queries_after_a_later_one(readonly_db):
     # then
     assert len(kept.before) == 1
     assert kept.after == kept.before
+
+
+async def test_a_sync_capture_whose_block_raised_keeps_its_queries_after_a_later_one(readonly_db):
+    # when: the block raised after one statement; a later fresh capture empties the log
+    kept = await capture_kept_after_an_error()
+    # then
+    assert len(kept.before) == 1
+    assert kept.after == kept.before
+
+
+async def test_a_sync_capture_entered_again_reports_its_second_block(readonly_db):
+    # when: one capture around `SELECT 1`, then entered again around two statements
+    kept = await capture_entered_twice()
+    # then: live inside the second block and frozen after it, never the first block's queries
+    assert len(kept.before) == 2
+    assert kept.after == kept.before
+
+
+async def test_a_fresh_capture_inside_another_capture_of_the_connection_raises(readonly_db):
+    # when: emptying the log would move the queries the open capture slices by index
+    error = await nested_fresh_capture()
+    # then
+    assert error == "another query capture of 'default' is still open in this thread"

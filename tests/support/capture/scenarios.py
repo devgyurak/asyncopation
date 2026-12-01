@@ -489,3 +489,120 @@ async def overlapping(env: ExecEnv) -> QueryCapture:
         hold.release()
         await first
     return capture
+
+
+# -- pinned calls share the `queue_time` object `0.0` ------------------------------------------
+PARAM_SQL = "SELECT %s"
+FIRST_PARAMS = (1,)
+SECOND_PARAMS = (2,)
+INSERT = "INSERT INTO t VALUES (%s)"
+BATCH = [(1,), (2,)]
+
+
+async def pinned_siblings_overlapping(
+    env: ExecEnv,
+    first: Callable[[Any], Awaitable[Any]],
+    second: Callable[[Any], Awaitable[Any]],
+    *,
+    params: bool = False,
+) -> Run:
+    """Two sibling tasks, each on its own pinned connection (their calls share the `queue_time`
+    object `0.0`), overlap inside the capture: the first starts `first(executor)` and waits at the
+    driver, the second runs `second(executor)` to the end (it takes the queued three rows), then
+    the first goes on (one row). They finish in reverse start order."""
+    env.default.queue([(1,), (2,), (3,)], [(1,)])
+
+    async def pinned(work: Callable[[Any], Awaitable[Any]]) -> None:
+        async with executor_module().pin(ALIAS) as executor:
+            await work(executor)
+
+    async def body() -> None:
+        hold = env.default.hold_statements()
+        first_task = asyncio.create_task(pinned(first))
+        await hold.wait_entered(1)
+        env.default.hold = None
+        await asyncio.create_task(pinned(second))
+        hold.release()
+        await first_task
+
+    return await run_in(capture_queries(params=params), "with", body)
+
+
+async def pinned_siblings_with_different_sql(env: ExecEnv) -> Run:
+    """`SELECT 1` (first, waits) and `UPDATE t SET x = 1` (second): only the SQL differs."""
+    return await pinned_siblings_overlapping(
+        env,
+        lambda executor: call(executor, "fetch_all"),
+        lambda executor: call(executor, "execute"),
+    )
+
+
+async def pinned_siblings_with_different_params(env: ExecEnv) -> Run:
+    """The same `SELECT %s` object with `FIRST_PARAMS` (first, waits) and `SECOND_PARAMS`
+    (second), parameters captured: only the params objects differ."""
+    return await pinned_siblings_overlapping(
+        env,
+        lambda executor: call_with(executor, "fetch_all", PARAM_SQL, FIRST_PARAMS),
+        lambda executor: call_with(executor, "fetch_all", PARAM_SQL, SECOND_PARAMS),
+        params=True,
+    )
+
+
+async def pinned_siblings_execute_and_execute_many(env: ExecEnv) -> Run:
+    """The same `INSERT` object as an `execute` without parameters (first, waits) and an
+    `execute_many` (second), parameters not captured (both events carry `None`): only `many`
+    differs."""
+    return await pinned_siblings_overlapping(
+        env,
+        lambda executor: call_with(executor, "execute", INSERT, None),
+        lambda executor: call_with(executor, "execute_many", INSERT, BATCH),
+    )
+
+
+@dataclass(frozen=True)
+class ObservedRun:
+    run: Run
+    finished: Any
+    """The `query_finished` event a separate observer recorded."""
+
+
+async def observed_alongside() -> ObservedRun:
+    """One borrowed `SELECT 1` inside the capture, also recorded by a separate observer."""
+    recorder = Recorder()
+
+    async def body() -> None:
+        await call(borrowed(), "fetch_all")
+
+    with observe(recorder):
+        run = await run_in(capture_queries(), "with", body)
+    return ObservedRun(run, recorder.only_finished)
+
+
+# -- async_atomic ------------------------------------------------------------------------------
+async def cancelled_in_atomic(env: ExecEnv) -> Run:
+    """A task runs `async_atomic()` around one `SELECT 1` inside the capture and is cancelled
+    while the driver holds the statement."""
+    from asyncopation.transaction import async_atomic
+
+    capture = capture_queries()
+    hold = env.default.hold_statements()
+
+    async def run() -> None:
+        with capture:
+            async with async_atomic():
+                await executor_module().current_executor(ALIAS).fetch_all(SELECT, None)
+
+    task = asyncio.create_task(run())
+    await hold.wait_entered(1)
+    task.cancel()
+    error = await raised_by(task)
+    env.default.hold = None
+    return Run(capture, error)
+
+
+# -- settings ----------------------------------------------------------------------------------
+def unconfigured_settings(monkeypatch: Any) -> None:
+    """Make `django.conf.settings.configured` false for the rest of the test."""
+    from django.conf import LazySettings
+
+    monkeypatch.setattr(LazySettings, "configured", property(lambda self: False))

@@ -40,10 +40,15 @@ Asyncopation must give identical snapshots on every backend.
   `counted_in_thread`) in the thread-sensitive worker thread (`tests/support/capture/counts.py`).
   Both sides count BEGIN / COMMIT / ROLLBACK and savepoints (Django 6.1 logs them), so the async
   side of an `atomic()` comparison runs `async_atomic` (`read_api.compare_in_transaction`). A
-  count mismatch is a finding: investigate it, never drop the count from the comparison. The one
-  documented difference: a statement the `async_atomic` rollback gate refuses is counted by
-  Django only (ADR-0005 Decision 7). Counts only, never SQL text (placeholders and savepoint text
-  differ).
+  count mismatch is a finding: investigate it, never drop the count from the comparison. The
+  afetch (`afetch_differential.py`), cores (`core_trio.py`, `fetch_trio.py`, `prefetch_trio.py`)
+  and peers (`peers.py`) comparisons count each side too (`SyncCounter` / `AsyncCounter`,
+  `counted_sync` / `counted_async`); driver-level comparisons run below the executors and have no
+  such count. Documented differences (ADR-0005 Decisions 2 and 7): a statement, stream or
+  savepoint call the `async_atomic` rollback gate refuses, and the ROLLBACK and later calls of a
+  broken transaction (lost connection, cancelled statement), are counted by Django only; inside a
+  `TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3). Counts only, never
+  SQL text (placeholders and savepoint text differ).
 - `evaluators.py` - `ASYNCOPATION` (the subject) and `REFERENCE` (Django core async API; used
   for the harness self-check; `counted_in_thread=True`).
 - `strategies.py` - Hypothesis strategies producing `QuerySetSpec`s (filters, excludes,

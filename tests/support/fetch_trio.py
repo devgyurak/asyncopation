@@ -4,7 +4,7 @@
 loads its own parents with the sync ORM in ``FETCH_PEERS``, runs the load, and is compared by the
 parents' state (``afetch_differential.state_of``: snapshots with every cached relation, the modes
 and peers of the loaded objects, under Decision 3's ``FETCH_RAISE_PEERS`` name on Django's side),
-the error (type and message) and the statements."""
+the error (type and message), the statements and the query counts (#9)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from tests.support.afetch_differential import (
     state_of,
     sync_statements,
 )
+from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.seeded import in_sync
 from tests.support.sync_runner import run_core_sync
 
@@ -87,6 +88,10 @@ class FetchTrio:
     django_statements: Statements
     sync_statements: Statements
     async_statements: Statements
+    # (#9) per alias, around the load only: Django's `CaptureQueriesContext` / `capture_queries`
+    django_queries: Counts
+    sync_queries: Counts
+    async_queries: Counts
 
 
 def _load(case: FetchCase) -> list[Any]:
@@ -119,44 +124,58 @@ def _outcome(run: Callable[[], Any], instances: list[Any], *, django: bool) -> A
     return None, state_of(instances, django=django)
 
 
-def _django_side(name: str) -> tuple[Any, Statements]:
+type SideRun = tuple[Any, Statements, Counts]
+
+
+def _django_side(name: str) -> SideRun:
     case = CASES[name]
     instances = _load(case)
-    with sync_statements() as log:
+    with SyncCounter() as counter, sync_statements() as log:
         outcome = _outcome(lambda: _django_load(case, instances), instances, django=True)
-    return outcome, log
+    return outcome, log, counter.counts
 
 
-def _sync_runner_side(name: str) -> tuple[Any, Statements]:
+def _sync_runner_side(name: str) -> SideRun:
     case = CASES[name]
     instances = _load(case)
-    with sync_statements() as log:
+    with SyncCounter() as counter, sync_statements() as log:
         outcome = _outcome(
             lambda: run_core_sync(_core(case, instances), ALIAS), instances, django=False
         )
-    return outcome, log
+    return outcome, log, counter.counts
 
 
-async def _async_side(name: str) -> tuple[Any, Statements]:
+async def _async_side(name: str) -> SideRun:
     case = CASES[name]
     instances = await in_sync(lambda: _load(case))
-    with async_statements() as log:
+    error = None
+    with AsyncCounter() as counter, async_statements() as log:
         try:
             await run_scopeless_core(_core(case, instances))
         except Exception as exc:
-            return (error_of(exc), state_of(instances, django=False)), log
-    return (None, state_of(instances, django=False)), log
+            error = error_of(exc)
+    return (error, state_of(instances, django=False)), log, counter.counts
 
 
-def runner_side(trio: FetchTrio, runner: str) -> tuple[Any, Statements]:
-    """The outcome and statements of ``runner`` (``"sync"`` or ``"async"``)."""
+def runner_side(trio: FetchTrio, runner: str) -> SideRun:
+    """The outcome, statements and query counts of ``runner`` (``"sync"`` or ``"async"``)."""
     if runner == "sync":
-        return trio.sync_runner, trio.sync_statements
-    return trio.async_runner, trio.async_statements
+        return trio.sync_runner, trio.sync_statements, trio.sync_queries
+    return trio.async_runner, trio.async_statements, trio.async_queries
 
 
 async def fetch_trio(name: str) -> FetchTrio:
-    django, django_log = await in_sync(lambda: _django_side(name))
-    sync_runner, sync_log = await in_sync(lambda: _sync_runner_side(name))
-    async_runner, async_log = await _async_side(name)
-    return FetchTrio(django, sync_runner, async_runner, django_log, sync_log, async_log)
+    django, django_log, django_queries = await in_sync(lambda: _django_side(name))
+    sync_runner, sync_log, sync_queries = await in_sync(lambda: _sync_runner_side(name))
+    async_runner, async_log, async_queries = await _async_side(name)
+    return FetchTrio(
+        django,
+        sync_runner,
+        async_runner,
+        django_log,
+        sync_log,
+        async_log,
+        django_queries,
+        sync_queries,
+        async_queries,
+    )

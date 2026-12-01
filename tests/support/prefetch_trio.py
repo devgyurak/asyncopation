@@ -3,7 +3,9 @@
 same core on ``run_scopeless_core``. Each side loads its own instances with the sync ORM, prefetches
 them, and is compared by the instances' snapshots (fields and relation caches), the
 ``_prefetched_objects_cache`` they were given, the fetch modes and peers of the loaded objects,
-the error (type and message) and the statements (SQL and parameters) that reached the database."""
+the error (type and message), the statements (SQL and parameters) that reached the database and
+the query counts per alias (#9: Django's `CaptureQueriesContext` / `capture_queries`, which also see
+what `execute_wrapper` and the observer's statement list leave out, such as a BEGIN)."""
 
 from __future__ import annotations
 
@@ -28,7 +30,13 @@ from harness.seed import (
     N_RESTAURANTS,
     N_REVIEWS,
 )
-from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
+from tests.support.capture.counts import (
+    AsyncCounter,
+    Counts,
+    SyncCounter,
+    counted_async,
+    counted_sync,
+)
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_row
 from tests.support.sync_runner import run_core_sync
@@ -239,42 +247,56 @@ class PrefetchTrio:
     django_statements: Statements = field(default_factory=list)
     sync_statements: Statements = field(default_factory=list)
     async_statements: Statements = field(default_factory=list)
+    # (#9) per alias, around the prefetch only: Django's, the sync runner's, the async runner's
+    queries: tuple[Counts, Counts, Counts] = ((), (), ())
 
 
-def _django_side(name: str) -> tuple[Any, Statements]:
+type SideRun = tuple[Any, Statements, Counts]
+
+
+def _django_side(name: str) -> SideRun:
     build, lookup = CASES[name]
     instances = build()
-    with _sync_statements() as log:
+    with SyncCounter() as counter, _sync_statements() as log:
         outcome = _outcome(lambda: prefetch_related_objects(instances, lookup), instances)
-    return outcome, log
+    return outcome, log, counter.counts
 
 
-def _sync_runner_side(name: str) -> tuple[Any, Statements]:
+def _sync_runner_side(name: str) -> SideRun:
     build, lookup = CASES[name]
     instances = build()
-    with _sync_statements() as log:
+    with SyncCounter() as counter, _sync_statements() as log:
         outcome = _outcome(
             lambda: run_core_sync(prefetch_level_core(instances, lookup), ALIAS), instances
         )
-    return outcome, log
+    return outcome, log, counter.counts
 
 
-async def _async_side(name: str) -> tuple[Any, Statements]:
+async def _async_side(name: str) -> SideRun:
     build, lookup = CASES[name]
     instances = await in_sync(build)
-    with _async_statements() as log:
+    error = None
+    with AsyncCounter() as counter, _async_statements() as log:
         try:
             await run_scopeless_core(prefetch_level_core(instances, lookup))
         except Exception as exc:
-            return ("error", type(exc).__name__, str(exc)), log
-    return state_of(instances), log
+            error = ("error", type(exc).__name__, str(exc))
+    return (state_of(instances) if error is None else error), log, counter.counts
 
 
 async def prefetch_trio(name: str) -> PrefetchTrio:
-    django, django_log = await in_sync(lambda: _django_side(name))
-    sync_runner, sync_log = await in_sync(lambda: _sync_runner_side(name))
-    async_runner, async_log = await _async_side(name)
-    return PrefetchTrio(django, sync_runner, async_runner, django_log, sync_log, async_log)
+    django, django_log, django_queries = await in_sync(lambda: _django_side(name))
+    sync_runner, sync_log, sync_queries = await in_sync(lambda: _sync_runner_side(name))
+    async_runner, async_log, async_queries = await _async_side(name)
+    return PrefetchTrio(
+        django,
+        sync_runner,
+        async_runner,
+        django_log,
+        sync_log,
+        async_log,
+        (django_queries, sync_queries, async_queries),
+    )
 
 
 # -- the requests themselves (their `src` consumers arrive with the afetch() cores) -------------
@@ -317,25 +339,13 @@ class RequestTrio:
     queries: tuple[Counts, Counts, Counts]  # (#9) Django's, the sync runner's, the async runner's
 
 
-def _counted_sync(run: Callable[[], Any]) -> tuple[Any, Counts]:
-    with SyncCounter() as counter:
-        value = run()
-    return value, counter.counts
-
-
-async def _counted_async(run: Callable[[], Any]) -> tuple[Any, Counts]:
-    with AsyncCounter() as counter:
-        value = await run()
-    return value, counter.counts
-
-
 async def _request_trio(
     django: Callable[[], Any], sync_runner: Callable[[], Any], async_runner: Callable[[], Any]
 ) -> RequestTrio:
     """Each side counted in the thread or task that runs it (`tests.support.capture.counts`)."""
-    django_value, django_queries = await in_sync(lambda: _counted_sync(django))
-    sync_value, sync_queries = await in_sync(lambda: _counted_sync(sync_runner))
-    async_value, async_queries = await _counted_async(async_runner)
+    django_value, django_queries = await in_sync(lambda: counted_sync(django))
+    sync_value, sync_queries = await in_sync(lambda: counted_sync(sync_runner))
+    async_value, async_queries = await counted_async(async_runner)
     return RequestTrio(
         django_value, sync_value, async_value, (django_queries, sync_queries, async_queries)
     )

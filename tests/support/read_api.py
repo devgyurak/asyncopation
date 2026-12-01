@@ -604,7 +604,7 @@ async def sync_connection_attempts(
 ) -> ConnectionAttempts:
     """Calls into Django's sync connect paths and executor statements during one `<op>()` of
     `build()`; an error of the read itself (`DoesNotExist`, a refused `get()`) is not the point
-    here and is swallowed, but a configuration error (a backend without a driver yet) is not."""
+    here and is swallowed, but a configuration error (`ImproperlyConfigured`) is not."""
     with (
         count_sync_connection_attempts() as counter,
         recorded_statements() as log,

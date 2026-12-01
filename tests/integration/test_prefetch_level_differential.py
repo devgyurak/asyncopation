@@ -1,6 +1,6 @@
 """The single-level prefetch core against Django's `prefetch_related_objects` (ADR-0007 and
 ADR-0010 Validation): the same instances, relation caches, fetch modes and peers of the loaded
-objects, errors and statements from Django, from the core on the sync runner and from the core on
+objects, errors, statements and query counts (#9) from Django, from the core on the sync runner and from the core on
 `run_scopeless_core`, on every backend."""
 
 import pytest
@@ -34,9 +34,10 @@ async def test_the_prefetch_core_on_both_runners_matches_django(async_env, name)
 async def test_the_prefetch_core_on_both_runners_runs_django_s_statements(async_env, name):
     # when
     trio = await prefetch_trio(name)
-    # then
+    # then: the same SQL and parameters, and as many queries per alias on each side (#9)
     assert trio.sync_statements == trio.django_statements
     assert trio.async_statements == trio.django_statements
+    assert trio.queries == (trio.queries[0],) * 3
 
 
 @pytest.mark.parametrize("name", CASE_NAMES)
@@ -45,6 +46,7 @@ async def test_django_runs_the_expected_statements_in_each_prefetch_trio_case(as
     trio = await prefetch_trio(name)
     # then: a case that queries runs one statement, so equal empty runs cannot pass
     assert len(trio.django_statements) == EXPECTED_STATEMENTS[name]
+    assert trio.queries[0] == (("default", EXPECTED_STATEMENTS[name]),)
 
 
 @pytest.mark.parametrize("name", CASE_NAMES)
@@ -81,10 +83,11 @@ async def test_a_batch_size_request_is_answered_like_django_on_both_runners(asyn
     assert trio.async_runner == trio.django
 
 
-@pytest.mark.parametrize("name", ["book-pk", "no-field"])
-async def test_a_batch_size_request_runs_no_query_on_any_side(async_env, name):
+@pytest.mark.parametrize("name", ["book-pk", "two-fields", "no-field"])
+@pytest.mark.parametrize("count", [1, 70_000])
+async def test_a_batch_size_request_runs_no_query_on_any_side(async_env, name, count):
     # when
-    trio = await batch_size_trio(name, 1)
+    trio = await batch_size_trio(name, count)
     # then
     assert trio.queries == ((("default", 0),),) * 3
 

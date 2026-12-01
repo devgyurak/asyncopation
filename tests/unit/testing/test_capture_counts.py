@@ -12,6 +12,7 @@ from tests.support.capture.scenarios import (
     UPDATE,
     Boom,
     Stop,
+    cancelled_in_atomic,
     cancelled_statement,
     failing_call,
     on_both_aliases,
@@ -33,6 +34,7 @@ async def test_one_statement_is_captured_once(execenv, op, pinned, form):
     # when
     run = await one_statement(op, form, pinned=pinned)
     # then
+    assert run.error is None
     assert len(run.capture) == 1
 
 
@@ -41,6 +43,7 @@ async def test_a_committed_transaction_captures_every_statement_and_control_call
     # when
     run = await transaction_script("commit", form)
     # then
+    assert run.error is None
     assert run.sqls == ["BEGIN", SELECT, "SAVEPOINT sp", UPDATE, "RELEASE SAVEPOINT sp", "COMMIT"]
 
 
@@ -49,6 +52,7 @@ async def test_a_rolled_back_transaction_captures_every_statement_and_control_ca
     # when
     run = await transaction_script("rollback", form)
     # then
+    assert run.error is None
     assert run.sqls == [
         "BEGIN",
         "SAVEPOINT sp",
@@ -61,7 +65,14 @@ async def test_a_rolled_back_transaction_captures_every_statement_and_control_ca
 
 @pytest.mark.parametrize(
     ("script", "index", "sql"),
-    [("commit", 0, "BEGIN"), ("commit", -1, "COMMIT"), ("rollback", -1, "ROLLBACK")],
+    [
+        ("commit", 0, "BEGIN"),
+        ("commit", -1, "COMMIT"),
+        ("rollback", -1, "ROLLBACK"),
+        ("rollback", 1, "SAVEPOINT sp"),
+        ("rollback", 3, "ROLLBACK TO SAVEPOINT sp"),
+        ("rollback", 4, "RELEASE SAVEPOINT sp"),
+    ],
 )
 async def test_a_transaction_control_call_is_captured_finished_without_rowcount(
     execenv, script, index, sql
@@ -69,9 +80,11 @@ async def test_a_transaction_control_call_is_captured_finished_without_rowcount(
     # when
     run = await transaction_script(script)
     # then
+    assert run.error is None
     assert run.capture[index].sql == sql
     assert run.capture[index].rowcount is None
     assert run.capture[index].time is not None
+    assert run.capture[index].error is None
 
 
 @pytest.mark.parametrize(
@@ -82,6 +95,7 @@ async def test_only_the_statements_of_the_captured_alias_are_captured(execenv, u
     # when
     run = await on_both_aliases(using)
     # then
+    assert run.error is None
     assert run.sqls == expected
 
 
@@ -89,6 +103,7 @@ async def test_the_sql_is_captured_as_passed_with_its_placeholders(execenv):
     # when
     run = await with_params(params=False)
     # then
+    assert run.error is None
     assert run.capture[0].sql == "SELECT %s"
 
 
@@ -96,6 +111,7 @@ async def test_parameters_are_not_captured_by_default(execenv):
     # when
     run = await with_params(params=False)
     # then
+    assert run.error is None
     assert run.capture[0].params is None
 
 
@@ -103,6 +119,7 @@ async def test_parameters_are_captured_when_asked_for(execenv):
     # when
     run = await with_params(params=True)
     # then
+    assert run.error is None
     assert run.capture[0].params == (7,)
 
 
@@ -110,6 +127,7 @@ async def test_a_finished_statement_is_captured_with_its_rowcount_and_time(exece
     # when
     run = await one_statement("fetch_all")
     # then
+    assert run.error is None
     captured = run.capture[0]
     assert captured.rowcount == 1
     assert captured.time is not None
@@ -121,6 +139,7 @@ async def test_an_execute_many_is_captured_as_many(execenv):
     # when
     run = await one_statement("execute_many")
     # then
+    assert run.error is None
     assert run.capture[0].many is True
 
 
@@ -139,6 +158,7 @@ async def test_a_statement_an_interceptor_suppressed_is_captured(execenv):
     # when
     run = await suppressed_statement()
     # then
+    assert run.error is None
     assert run.sqls == [SELECT]
     assert run.capture[0].rowcount == 2
     assert execenv.default.statements == []
@@ -173,4 +193,14 @@ async def test_parameters_are_captured_under_debug_without_asking(execenv, monke
     # when
     run = await with_params(params=False)
     # then
+    assert run.error is None
     assert run.capture[0].params == (7,)
+
+
+async def test_a_statement_cancelled_in_async_atomic_is_captured_without_a_rollback(execenv):
+    # when: the cancellation breaks the transaction, so the block's exit sends nothing
+    run = await cancelled_in_atomic(execenv)
+    # then
+    assert isinstance(run.error, asyncio.CancelledError)
+    assert run.sqls == ["BEGIN", SELECT]
+    assert isinstance(run.capture[1].error, asyncio.CancelledError)

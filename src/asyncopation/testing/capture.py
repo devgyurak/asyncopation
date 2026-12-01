@@ -24,6 +24,15 @@ Differences from Django, by design:
 - A statement, stream or savepoint call the ``async_atomic`` rollback gate refuses (ADR-0011
   Decision 8) is refused before the executors' ``_run`` and is not counted; Django logs the
   refused call, so ``assertNumQueries`` counts it.
+- A broken transaction (the connection was lost, or a statement was cancelled while it ran, inside
+  ``async_atomic``): the driver closed the connection and the server rolls back by itself, so no
+  ROLLBACK is sent or counted, and a later call in the block is refused before ``_run`` and not
+  counted either. Django, after a lost connection, tries the ROLLBACK (and the later calls) and
+  counts them; measured on PostgreSQL: 3 queries in Django, 2 here.
+- Inside Django's ``TestCase`` the sync ``atomic()`` is a savepoint of the test's transaction,
+  while ``async_atomic`` runs its own transaction on its own connection: a block that rolls back
+  counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT, RELEASE SAVEPOINT) and 3
+  here (BEGIN, the query, ROLLBACK); a block that commits counts the same on both sides.
 
 A ``query_finished`` event is matched to its ``query_started`` by the identity of the ``sql``,
 ``params`` and ``queue_time`` objects it carries over (ADR-0005 Decision 7). Calls on pinned
@@ -220,7 +229,8 @@ def _checked_alias(using: str) -> str:
     ``connection.hooks``; no query can run then anyway).
 
     The public ``settings.DATABASES`` is the source, not asyncopation's lifecycle: ADR-0005
-    Decision 7 builds ``testing`` on public APIs only, and the lifecycle refuses to answer before
+    Decision 7 builds the capture itself on the public observer API only (the error class is
+    Django's, through ``_django.query``), and the lifecycle refuses to answer before
     ``configure()``, which a unit test with a ``RecordingDriver`` may never call."""
     if not isinstance(using, str):
         raise TypeError(f"the database alias must be a str, got {using!r}")

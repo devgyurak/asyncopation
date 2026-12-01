@@ -34,6 +34,23 @@
   APPROVE WITH CHANGES, 3 changes applied; the generator-held fallback (N4) after the second
   re-review: APPROVE WITH CHANGES, 3 changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Decision 12 (the asyncmy driver arrives and `XFAIL_UNTIL_ASYNCMY` is removed, so the #19 integration tests will need no marker); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, round 9 of PR #70, changes applied)
+- Amended: 2026-12-01 (#9, PR #79) - Decision 6 (the broken branch follows Django's
+  `closed_in_transaction` branch by analogy only: after a call of the block lost the connection
+  Django still tries the ROLLBACK, or the COMMIT and then the ROLLBACK, closes the connection and
+  reconnects at the outermost exit, while `async_atomic` sends nothing more), Decision 7 (Django is
+  not silent after a lost connection: its failed COMMIT ends the block with an `OperationalError`)
+  and the divergence table (a new row, and a mark on the row of a marked or broken block); the
+  chosen Option, the decided behaviour of `async_atomic` and every Validation item are unchanged (PR
+  #79's integration tests pin both sides, ADR-0005 Decision 7); approved by: to be confirmed in the
+  PR #79 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, final PR #79
+  text: the Decision 6 Broken mark, the Decision 7 mark and the divergence-table row checked against
+  Django 6.1.3's `Atomic.__exit__` and `BaseDatabaseWrapper.close()` (`closed_in_transaction` set
+  only by a `close()` inside a block; the outermost exit's failed ROLLBACK closes, and its `finally`
+  reconnects) and against the broken-transaction counts, statement types and errors PR #79 pins on
+  PostgreSQL, MySQL and MariaDB; an in-place clarification with the Option, the behaviour of
+  `async_atomic` and every Validation item unchanged; 4 required changes applied (the outermost
+  COMMIT / ROLLBACK case in the new row, the mark on the D3 row, the Amended-line wording, "tries"
+  in the Decision 6 mark))
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
 
@@ -285,6 +302,12 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    - **Broken** (a cancelled statement or a lost connection, ADR-0001 6c): Django's
      `closed_in_transaction` branch - no request at any level, not even the outermost ROLLBACK;
      the connection is already closed by the driver and the pool drops it when the pin exits.
+     *Amended 2026-12-01 (#9, PR #79): by analogy only. Django sets `closed_in_transaction` when
+     `close()` runs inside a block; after a call lost the connection it still tries the ROLLBACK
+     (after a normal exit, the COMMIT and then the ROLLBACK), closes the connection when that
+     fails and reconnects in the outermost exit's `finally`. `async_atomic` treats every broken
+     executor like `closed_in_transaction` on purpose (the driver has already closed the
+     connection, ADR-0003); the resulting query counts are in ADR-0005 Decision 7.*
    - **Normal exit, not marked for rollback**: nested with a sid -> `_SavepointRelease`; on a
      `DatabaseError`, `_SavepointRollback` + `_SavepointRelease` (an `Error` there sets
      `needs_rollback`) and re-raise. Nested without a sid -> nothing. Outermost -> `_Commit`, and
@@ -328,7 +351,9 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    writes is the same bug as an outermost one, and an outer block can catch the error. At the
    outermost level the error is raised after the pin has exited. A realistic broken case is an
    `asyncio.timeout` inside the block whose `TimeoutError` the block catches. Django passes
-   silently here; upstream keeps Django's behaviour. D3 applies to a rollback mark that an error
+   silently here (*amended 2026-12-01, #9, PR #79:* except after a lost connection: Django's
+   COMMIT fails and the block ends with its `OperationalError`); upstream keeps Django's
+   behaviour. D3 applies to a rollback mark that an error
    left (the exception of an inner block without a savepoint, a failed ROLLBACK TO SAVEPOINT or
    RELEASE SAVEPOINT, the exception of Decision 9, or the `RuntimeError` of an exit out of nesting
    order; Decision 6) and to a broken executor; how a
@@ -425,7 +450,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
 |---|---|---|
 | `on_commit` | sync; upstream: awaitable connection method | awaitable module function, sync or async callables |
 | When hooks run | inside the outermost exit, connection held | after the pin returned the connection (D2) |
-| Marked/broken block exits without an exception | silent rollback | rollback, then `TransactionManagementError` (D3) |
+| Marked/broken block exits without an exception | silent rollback (*amended 2026-12-01, #9, PR #79:* not after a lost connection, see the next row) | rollback, then `TransactionManagementError` (D3) |
+| Connection lost inside the block (broken; *added 2026-12-01, #9, PR #79*) | ROLLBACK tried (after a normal exit: COMMIT, then ROLLBACK), then `close()` and a reconnect at the outermost exit; a caught error ends with the COMMIT's `OperationalError` | after the call that found the loss nothing more is sent at any level (an outermost COMMIT or ROLLBACK that finds it is sent once, with no ROLLBACK after a failed COMMIT) and later calls are refused; a normal exit after a statement, stream or savepoint call found it raises `TransactionManagementError` (Decisions 6, 7; counts in ADR-0005 Decision 7) |
 | Decorator on a non-coroutine function | Django: a sync wrapper; upstream: fails when awaited | `TypeError` at decoration (D4) |
 | Savepoint id | thread id + per-connection counter | per-transaction counter (D5) |
 | Non-autocommit entry, `_from_testcase` | supported | dropped (D5) |

@@ -320,8 +320,9 @@ reads of `aq()` / `aobjects` and the commit hooks.
 - **Divergence from Django:** a block that ends *without* an exception although an earlier error
   marked its transaction for rollback (an inner `async_atomic(savepoint=False)` that failed and
   whose exception you caught, or a statement that was cancelled) is rolled back as in Django and
-  then raises `TransactionManagementError` - Django rolls back silently. While the transaction is
-  marked, queries raise `TransactionManagementError`, as in Django.
+  then raises `TransactionManagementError` - Django rolls back silently (after a lost connection,
+  Django's COMMIT fails instead and the block ends with its `OperationalError`). While the
+  transaction is marked, queries raise `TransactionManagementError`, as in Django.
 - Cancellation inside a block rolls it back and returns (or discards) the connection; it is never
   swallowed.
 - An async generator that holds a block must be closed in the task that iterates it (`async with

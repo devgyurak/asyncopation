@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=55bbe83dc9e3 -->
+<!-- i18n: source=README.md source-sha256=67a3bb792066 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -280,8 +280,9 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
   최대 한 번 실행된다: COMMIT 이후에 취소되면 아직 실행되지 않은 훅은 버려진다.
 - **Django와 다른 점:** 앞선 오류로 트랜잭션이 롤백 대상으로 표시되었는데(실패한 안쪽
   `async_atomic(savepoint=False)`의 예외를 잡은 경우, 또는 구문이 취소된 경우) 블록이 예외 *없이* 끝나면,
-  Django처럼 롤백한 뒤 `TransactionManagementError`를 낸다. Django는 조용히 롤백한다. 트랜잭션이 표시된
-  동안 쿼리는 Django와 마찬가지로 `TransactionManagementError`를 낸다.
+  Django처럼 롤백한 뒤 `TransactionManagementError`를 낸다. Django는 조용히 롤백한다(연결이 끊긴 뒤라면
+  Django의 COMMIT이 대신 실패하고 블록은 그 `OperationalError`로 끝난다). 트랜잭션이 표시된 동안 쿼리는
+  Django와 마찬가지로 `TransactionManagementError`를 낸다.
 - 블록 안에서 취소가 일어나면 블록을 롤백하고 연결을 돌려준다(또는 폐기한다). 취소를 삼키는 일은 없다.
 - 블록을 쥔 async generator는 그것을 순회하는 태스크에서 닫아야 한다
   (`async with contextlib.aclosing(gen()) as rows:`). `async for ... break`로는 닫히지 않는다. 블록 안에서

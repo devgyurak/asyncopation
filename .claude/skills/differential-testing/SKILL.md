@@ -93,9 +93,8 @@ A write core (update, delete) is compared with Django's own method run on the sa
 with expected SQL written by hand: `tests/support/engine/update_oracle.py` runs Django's real
 `QuerySet.update` and `execute_sql` through a recording cursor on the PostgreSQL and MySQL
 compile-only wrappers, and compares statements and params with the requests the core yields. An
-ORM shape the
-harness lacks (an MTI ancestor off the pk chain) uses throwaway models in a private `Apps()`
-registry whose tables a fixture creates and drops (`tests/support/engine/mti_models.py`,
+ORM shape the harness lacks (an MTI ancestor off the pk chain) uses throwaway models in a private
+`Apps()` registry whose tables a fixture creates and drops (`tests/support/engine/mti_models.py`,
 `mti_tables`; see the testing rule).
 
 ## Adding coverage for a new QuerySet feature

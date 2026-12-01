@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+from collections.abc import AsyncGenerator
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,7 +37,7 @@ from tests.support.executors.context_writers import (
     owner_after_hop,
     write_back,
 )
-from tests.support.executors.ops import raised_by
+from tests.support.executors.ops import in_gather_child, raised_by
 
 OTHER = "other"
 SELECT = "SELECT 1"
@@ -605,3 +606,61 @@ async def child_with_an_inherited_pin_closed_during_its_send(env: CompileEnv) ->
 
     inheriting = await asyncio.create_task(parent())
     return await inheriting
+
+
+@dataclass(frozen=True)
+class ClosedBeforeTheSend:
+    """A task S runs a send in a Context whose mapping holds a CLOSED pin Z of ``other`` that a task
+    of that same Context opened (its block was exited by a finalizer in another task, so the entry
+    stayed); a receiver pins ``other`` during the send and leaves its block."""
+
+    closed_entry_before: bool
+    """Z (closed) was in the shared mapping when S started (the scenario is what it claims)."""
+    z_of_this_context: bool
+    """Z was opened by a task of S's Context (it is not an inherited pin of another Context)."""
+    send_error: BaseException | None
+    receiver_pinned: bool
+    z_in_mapping: bool
+    """S's mapping still holds Z after the send."""
+    query_error: BaseException | None
+    """What S's query on ``other`` raised afterwards (Z is closed: an error, never a borrow)."""
+
+
+async def _pinning_generator(alias: str) -> AsyncGenerator[Any]:
+    async with pin(alias) as executor:
+        yield executor
+
+
+async def _open_in_generator(kept: list[Any]) -> None:
+    generator = _pinning_generator(OTHER)
+    kept.append(await anext(generator))
+    kept.append(generator)
+
+
+async def send_with_a_closed_pin_of_this_context(env: CompileEnv) -> ClosedBeforeTheSend:
+    context = contextvars.copy_context()
+    kept: list[Any] = []
+    seen: dict[str, Any] = {}
+    await asyncio.create_task(_open_in_generator(kept), context=context)  # O: a task of C
+    z, generator = kept
+    await in_gather_child(generator.aclose())  # the exit runs in another Context
+    entry = context.run(executors._pinned.get).get(OTHER)
+
+    async def receiver(**kwargs: Any) -> None:
+        async with pin(OTHER) as executor:
+            seen["receiver_pinned"] = executor.pinned and executor is not z
+
+    async def sibling() -> ClosedBeforeTheSend:
+        send_error = await raised_by(run_core(_sending(_signal(receiver)), ALIAS))
+        in_mapping = executors._pinned.get().get(OTHER) is z
+        query_error = await raised_by(_fetch_other_into([]))
+        return ClosedBeforeTheSend(
+            entry is z and z.closed,
+            z._context_key == id(context),
+            send_error,
+            seen.get("receiver_pinned", False),
+            in_mapping,
+            query_error,
+        )
+
+    return await asyncio.create_task(sibling(), context=context)

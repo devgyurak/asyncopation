@@ -24,6 +24,7 @@ from tests.support.engine.signal_contexts import (
     receivers_in_blocks_on_two_aliases,
     send_from_a_context_shared_with_a_pinning_sibling,
     send_from_a_task_with_an_inherited_closed_pin,
+    send_with_a_closed_pin_of_this_context,
     sibling_queries_inside_a_receiver_s_block,
     sync_receiver_next_to_a_receiver_s_block,
     user_awaited_asend_after_a_closed_block_written_back,
@@ -213,3 +214,17 @@ async def test_a_user_awaited_asend_leaves_a_revived_closed_pin_and_the_next_que
     assert (after.send_error, after.writer_error) == (None, None)
     assert after.other_pinned is True
     assert (type(after.query_error), after.rows) == (ConcurrentQueryError, [])
+
+
+async def test_a_pin_of_this_context_closed_before_the_send_stays_in_the_caller_s_context(
+    compile_env,
+):
+    # given: a closed pin of the caller's own Context, left in its mapping (the block was exited
+    # by a finalizer in another task)
+    # when: a receiver pins that alias during the send and leaves its block
+    after = await send_with_a_closed_pin_of_this_context(compile_env)
+    # then: the closed entry is kept, so the caller's query raises instead of borrowing
+    assert (after.closed_entry_before, after.z_of_this_context) == (True, True)
+    assert (after.send_error, after.receiver_pinned) == (None, True)
+    assert after.z_in_mapping is True
+    assert type(after.query_error) is ConcurrentQueryError

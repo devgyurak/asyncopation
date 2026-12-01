@@ -349,8 +349,10 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       which Django copies back into the caller's: one receiver's `async_atomic` pin is visible to
       its sibling receivers on any alias, so a sibling's query on that alias raises
       `ConcurrentQueryError` (the owner rule) where the sync ORM runs both; `pin()` publishes its
-      entry into the mapping current when it is set, so siblings pinning different aliases keep
-      both pins and a closed pin is never revived (ADR-0001 Decision 3);
+      entry into the mapping current when it is set and checks it again for the alias there, so
+      siblings pinning different aliases keep both pins, a sibling opening a block on the same
+      alias is refused (`ConcurrentQueryError`) instead of replacing the first, and a closed pin
+      is never revived (ADR-0001 Decision 3);
     - an `adelete()` failure caught inside `async_atomic` leaves the transaction marked, so the
       block raises at its exit (ADR-0011 Decision 7), where Django's block rolls back silently;
     - no parallel `Batch` in the collect phase; no `force_collection`; the deferred MTI parents in
@@ -389,9 +391,10 @@ This makes the collector items of ADR-0007 Validation concrete:
   sent the later instances.
 - differential: PROTECT / RESTRICT error objects are fully loaded with Django's statement count;
   a `_base_manager` with `prefetch_related` issues no prefetch query.
-- integration: two async receivers of one send pinning different aliases both keep their pins
-  and run in their own transactions; after the send no closed pin is visible to the caller; a
-  sibling querying the other's pinned alias gets `ConcurrentQueryError`.
+- unit (fake driver): two async receivers of one send pinning different aliases both keep their
+  pins and run in their own transactions; after the send no closed pin is visible to the caller; a
+  sibling querying the other's pinned alias gets `ConcurrentQueryError`, and so does a sibling
+  opening a block on the same alias (the first block keeps its pin).
 - unit: `Model.aobjects.delete` / `adelete` and `aq(manager).adelete()` raise `AttributeError`,
   `aq(manager).delete` raises `SyncEvaluationError`; the delete query has no deferred fields and no
   prefetch lookups; a related model with a `post_init` receiver, and one with an `__init__` or

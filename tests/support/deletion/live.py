@@ -1156,6 +1156,36 @@ async def alist_after_adelete_of_a_filled_cache(kind: str) -> ReusedCache:
     return ReusedCache([row.label for row in rows], lazy_error)
 
 
+async def alist_of_another_wrapper_after_adelete() -> ReusedCache:
+    """Documented limit (ADR-0013 Decision 10, third review t3): two wrappers over one QuerySet of
+    hub-2's nulled fallbacks whose cache was filled synchronously (each wraps that object as it
+    is); the first deletes its rows (emptying the object's cache), a new fallback of hub-2 is
+    created, and the second wrapper's ``alist()`` evaluates the object in the caller's fetch mode:
+    the new row's ``defaulted`` hub is then read lazily by Django's sync query."""
+    from asyncopation import aq
+
+    def evaluated() -> Any:
+        queryset = Fallback.objects.filter(nulled__name="hub-2")
+        list(queryset)
+        return queryset
+
+    def create() -> None:
+        hub = Hub.objects.get(name="hub-2")
+        Fallback.objects.create(nulled=hub, defaulted=hub, set_to=hub, label="f-new")
+
+    queryset = await in_sync(evaluated)
+    first, second = aq(queryset), aq(queryset)
+    await first.adelete()
+    await in_sync(create)
+    rows = await second.alist()
+    lazy_error = None
+    try:
+        rows[0].defaulted  # noqa: B018
+    except Exception as exc:
+        lazy_error = type(exc).__name__
+    return ReusedCache([row.label for row in rows], lazy_error)
+
+
 # -- a raising receiver in autocommit (review m18) -------------------------------------------------
 RAISING_POINTS = {"pre_delete": signals.pre_delete, "post_delete": signals.post_delete}
 

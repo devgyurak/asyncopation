@@ -396,6 +396,17 @@ reads of `aq()` / `aobjects`, the deletes of `aq(qs).adelete()` and the commit h
   another task at all: its connection is returned only once the task that opened the block has
   ended. Closing another task's generator that holds the same shared instance, even from inside your
   own block on it, raises that `RuntimeError` too; your block stays open.
+- Coroutines that share one context - the async receivers of one `Signal.asend`, or tasks you
+  create with `context=` - each keep their own block even when one of them awaits code that copies
+  the context and writes it back (a nested signal, `sync_to_async`, Django's native `acreate()` /
+  `aget()` ...); a second block on the same database in that shared context raises
+  `ConcurrentQueryError`. Such a write-back can bring a block that already ended back into the
+  shared context: the next query on that database there then raises `ConcurrentQueryError` (it
+  never runs outside a transaction). `aq(qs).adelete()` cleans its own signal sends up, but nothing
+  else does - a `Signal.asend` you await, or Django's own: the ASGI handler awaits
+  `request_started.asend` before it starts the request, so a block a `request_started` receiver
+  left behind that way makes every query of that request on that database raise. Avoid
+  `async_atomic` blocks in receivers of signals that asyncopation does not send itself.
 
 ## Observing queries
 

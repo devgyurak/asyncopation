@@ -44,6 +44,7 @@ from harness.catalog.models import (
     Venue,
 )
 from tests.support.deletion.models import (
+    Bale,
     Branch,
     Composer,
     Crate,
@@ -57,6 +58,7 @@ from tests.support.deletion.models import (
     Root,
     Shelf,
     Target,
+    Wharf,
 )
 from tests.support.deletion.store import (
     Store,
@@ -166,6 +168,11 @@ REFUSED: dict[str, Callable[[str], QuerySet[Any]]] = {
     # CASCADE (Crate's base manager), or as the root QuerySet itself
     "raw-delete-fast-related": lambda alias: Dock.objects.using(alias).filter(name="dock-1"),
     "raw-delete-root": lambda alias: Crate.objects.using(alias).all(),
+    # the same, with a QuerySet class that only inherits the override (third review t7)
+    "inherited-raw-delete-fast-related": lambda alias: Wharf.objects.using(alias).filter(
+        name="wharf-1"
+    ),
+    "inherited-raw-delete-root": lambda alias: Bale.objects.using(alias).all(),
 }
 """QuerySets the collect core refuses with ``NotImplementedError`` (ADR-0013 Decisions 6, 9)."""
 

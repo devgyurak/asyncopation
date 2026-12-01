@@ -271,6 +271,17 @@ def test_collect_core_plan_holds_the_instances_it_evaluated(alias):
             ("#22", "RawDeleteQuerySet", "deletion_unit.Crate", "_raw_delete()", "call delete()"),
             id="raw-delete-root",
         ),
+        # the QuerySet class only inherits the override (third review t7)
+        pytest.param(
+            "inherited-raw-delete-fast-related",
+            ("#22", "InheritedRawDeleteQuerySet", "deletion_unit.Bale", "_raw_delete()"),
+            id="inherited-raw-delete-fast-related",
+        ),
+        pytest.param(
+            "inherited-raw-delete-root",
+            ("#22", "InheritedRawDeleteQuerySet", "deletion_unit.Bale", "_raw_delete()"),
+            id="inherited-raw-delete-root",
+        ),
     ],
 )
 def test_collect_core_refuses_an_unsupported_relation_or_model(alias, case, words):
@@ -317,6 +328,12 @@ def test_collect_core_refuses_an_mti_child_before_reading_its_parent(alias):
             id="raw-delete-fast-related",
         ),
         pytest.param("raw-delete-root", [], id="raw-delete-root"),
+        pytest.param(
+            "inherited-raw-delete-fast-related",
+            [("Evaluate", "deletion_unit.Wharf"), ("BatchSize", ("wharf",), 1)],
+            id="inherited-raw-delete-fast-related",
+        ),
+        pytest.param("inherited-raw-delete-root", [], id="inherited-raw-delete-root"),
     ],
 )
 def test_collect_core_refuses_a_fast_delete_whose_queryset_overrides_raw_delete_without_a_plan(

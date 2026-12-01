@@ -40,6 +40,7 @@ from harness.catalog.models import (
 )
 from tests.support.deletion.models import (
     Badge,
+    Bale,
     Bin,
     Branch,
     Clamp,
@@ -65,6 +66,7 @@ from tests.support.deletion.models import (
     Target,
     Ticket,
     Track,
+    Wharf,
 )
 
 
@@ -288,6 +290,9 @@ def _review_rows() -> list[Model]:
         Dock(pk=1, name="dock-1"),
         Crate(pk=1, dock_id=1),
         Crate(pk=2, dock_id=1),
+        # wharf-1: one bale, its base manager's QuerySet class inherits the override (t7)
+        Wharf(pk=1, name="wharf-1"),
+        Bale(pk=1, wharf_id=1),
     ]
 
 

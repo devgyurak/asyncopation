@@ -16,6 +16,9 @@ from tests.support.aq_wrapper import related_books_manager
 from tests.support.deletion.models import (
     AliasedDeleteQuerySet,
     AsyncSoftDeleteQuerySet,
+    InheritedAsyncSoftDeleteQuerySet,
+    InheritedRawDeleteQuerySet,
+    InheritedSoftDeleteQuerySet,
     ManagerDeletable,
     Purgeable,
     RawDeleteQuerySet,
@@ -90,6 +93,25 @@ from tests.support.object_models import OwnAdeleted, Plain
             "RawDeleteQuerySet",
             "overrides _raw_delete()",
             id="raw-delete-override",
+        ),
+        # an override the class only inherits (third review t7)
+        pytest.param(
+            lambda: aq(soft_delete_queryset(InheritedSoftDeleteQuerySet)),
+            "InheritedSoftDeleteQuerySet",
+            "overrides delete()",
+            id="inherited-delete-override",
+        ),
+        pytest.param(
+            lambda: aq(soft_delete_queryset(InheritedAsyncSoftDeleteQuerySet)),
+            "InheritedAsyncSoftDeleteQuerySet",
+            "overrides adelete()",
+            id="inherited-adelete-override",
+        ),
+        pytest.param(
+            lambda: aq(soft_delete_queryset(InheritedRawDeleteQuerySet)),
+            "InheritedRawDeleteQuerySet",
+            "overrides _raw_delete()",
+            id="inherited-raw-delete-override",
         ),
     ],
 )

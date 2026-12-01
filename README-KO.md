@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=4467b16c4799 -->
+<!-- i18n: source=README.md source-sha256=856f0fc9b237 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -353,6 +353,16 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
   모듈 수준 `async_atomic()`)는 다른 태스크에서 아예 빠져나올 수 없다. 그 연결은 블록을 연 태스크가
   끝난 뒤에야 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 닫으면, 그 인스턴스로 연
   자기 블록 안에서라도 같은 `RuntimeError`가 난다. 자기 블록은 그대로 열려 있다.
+- 컨텍스트 하나를 공유하는 코루틴(한 `Signal.asend`의 async 리시버, 또는 `context=`로 만든 태스크)은
+  그중 하나가 컨텍스트를 복사했다가 다시 써 넣는 코드(중첩된 시그널, `sync_to_async`, Django의 네이티브
+  `acreate()` / `aget()` ...)를 await하더라도 각자 자기 블록을 유지한다. 그 공유 컨텍스트에서 같은
+  데이터베이스에 두 번째 블록을 열면 `ConcurrentQueryError`가 발생한다. 이런 써 넣기는 이미 끝난 블록을
+  공유 컨텍스트에 되살릴 수 있다. 그러면 그 컨텍스트에서 그 데이터베이스에 대한 다음 쿼리가
+  `ConcurrentQueryError`를 낸다(트랜잭션 밖에서 실행되는 일은 없다). `aq(qs).adelete()`는 자기가 보낸
+  시그널을 정리하지만, 그 밖에는 아무것도 정리하지 않는다. 직접 await하는 `Signal.asend`나 Django 자신이
+  보내는 시그널도 마찬가지다. ASGI 핸들러는 요청을 시작하기 전에 `request_started.asend`를 await하므로,
+  `request_started` 리시버가 그렇게 남긴 블록이 있으면 그 요청이 그 데이터베이스에 실행하는 모든 쿼리가
+  예외를 낸다. asyncopation이 직접 보내지 않는 시그널의 리시버에서는 `async_atomic` 블록을 쓰지 마라.
 
 ## 쿼리 관찰하기
 

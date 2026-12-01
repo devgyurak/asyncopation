@@ -14,6 +14,7 @@ from tests.support.deletion.live import (
     ERRORS,
     Receivers,
     alist_after_adelete_of_a_filled_cache,
+    alist_of_another_wrapper_after_adelete,
     asend_calls,
     cancelled_inside_a_user_block,
     column,
@@ -117,6 +118,15 @@ async def test_alist_after_adelete_of_a_filled_cache_raises_on_lazy_access(delet
     # never a synchronous query
     assert outcome.labels == ["f-new"]
     assert outcome.lazy_error == "FieldFetchBlocked"
+
+
+async def test_another_wrapper_over_the_same_queryset_reads_in_the_caller_s_fetch_mode(delete_env):
+    # when: a second wrapper over the QuerySet object the first one's adelete() emptied
+    outcome = await alist_of_another_wrapper_after_adelete()
+    # then: documented limit (ADR-0013 Decision 10): the rows are read again (Django's), but in
+    # the caller's fetch mode, so a lazy access is Django's sync query, refused on the event loop
+    assert outcome.labels == ["f-new"]
+    assert outcome.lazy_error == "SynchronousOnlyOperation"
 
 
 # --------------------------------------------------------------------------- raising receiver (m18)

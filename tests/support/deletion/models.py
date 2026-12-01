@@ -324,6 +324,19 @@ class RawDeleteQuerySet(models.QuerySet):
         return 0
 
 
+# Inherited overrides (third review t7): the subclass defines nothing itself.
+class InheritedSoftDeleteQuerySet(SoftDeleteQuerySet):
+    """Inherits ``SoftDeleteQuerySet.delete``."""
+
+
+class InheritedAsyncSoftDeleteQuerySet(AsyncSoftDeleteQuerySet):
+    """Inherits ``AsyncSoftDeleteQuerySet.adelete``."""
+
+
+class InheritedRawDeleteQuerySet(RawDeleteQuerySet):
+    """Inherits ``RawDeleteQuerySet._raw_delete``."""
+
+
 class SoftDeletable(_Labelled):
     name = models.CharField(max_length=10)
 
@@ -355,6 +368,24 @@ class Crate(_Labelled):
     dock = models.ForeignKey(Dock, on_delete=models.CASCADE, related_name="crates")
 
     objects = RawDeleteQuerySet.as_manager()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        base_manager_name = "objects"
+
+
+class Wharf(_Labelled):
+    """As ``Dock``, but its bales' base manager QuerySet class only inherits the ``_raw_delete``
+    override (third review t7)."""
+
+    name = models.CharField(max_length=10)
+
+
+class Bale(_Labelled):
+    wharf = models.ForeignKey(Wharf, on_delete=models.CASCADE, related_name="bales")
+
+    objects = InheritedRawDeleteQuerySet.as_manager()
 
     class Meta:
         app_label = LABEL

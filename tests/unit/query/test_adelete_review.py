@@ -6,6 +6,7 @@ and the queryset-only hint names `.all().<name>()` only for `delete` / `adelete`
 hop."""
 
 import copy
+import inspect
 
 import pytest
 
@@ -27,52 +28,91 @@ from tests.support.object_models import Plain
 
 # --------------------------------------------------------------------------- a delete() override
 @pytest.mark.parametrize(
-    ("wrap", "class_name"),
+    ("wrap", "class_name", "method"),
     [
-        pytest.param(lambda: aq(soft_delete_queryset()), "SoftDeleteQuerySet", id="queryset"),
+        pytest.param(
+            lambda: aq(soft_delete_queryset()),
+            "SoftDeleteQuerySet",
+            "overrides delete()",
+            id="queryset",
+        ),
         pytest.param(
             lambda: aq(soft_delete_queryset().filter(name="x")),
             "SoftDeleteQuerySet",
+            "overrides delete()",
             id="filtered-queryset",
         ),
         pytest.param(
             lambda: aq(SoftDeletable.objects.filter(name="x")),
             "SoftDeleteQuerySet",
+            "overrides delete()",
             id="manager-filter",
         ),
-        pytest.param(lambda: aq(SoftDeletable.objects).all(), "SoftDeleteQuerySet", id="aq-all"),
-        pytest.param(lambda: SoftDeletable.aobjects.all(), "SoftDeleteQuerySet", id="aobjects-all"),
+        pytest.param(
+            lambda: aq(SoftDeletable.objects).all(),
+            "SoftDeleteQuerySet",
+            "overrides delete()",
+            id="aq-all",
+        ),
+        pytest.param(
+            lambda: SoftDeletable.aobjects.all(),
+            "SoftDeleteQuerySet",
+            "overrides delete()",
+            id="aobjects-all",
+        ),
         pytest.param(
             lambda: SoftDeletable.aobjects.filter(name="x"),
             "SoftDeleteQuerySet",
+            "overrides delete()",
             id="aobjects-filter",
         ),
         pytest.param(
             lambda: aq(soft_delete_queryset(SuperDeleteQuerySet)),
             "SuperDeleteQuerySet",
+            "overrides delete()",
             id="override-calling-django-s",
         ),
         pytest.param(
             lambda: aq(soft_delete_queryset(AsyncSoftDeleteQuerySet)),
             "AsyncSoftDeleteQuerySet",
+            "overrides adelete()",
             id="adelete-override",
         ),
         pytest.param(
             lambda: aq(soft_delete_queryset(AliasedDeleteQuerySet)),
             "AliasedDeleteQuerySet",
+            "overrides delete()",
             id="delete-aliased-to-another-django-function",
         ),
     ],
 )
 async def test_adelete_refuses_a_queryset_class_that_overrides_delete(
-    no_sql, no_thread_hop, wrap, class_name
+    no_sql, no_thread_hop, wrap, class_name, method
 ):
     # given
     wrapper = wrap()
     # when / then: never Django's cascade in place of the user's delete()
     with pytest.raises(NotImplementedError) as raised:
         await wrapper.adelete()
-    assert missing_words(raised.value, (class_name, "delete()", "#22")) == []
+    assert missing_words(raised.value, (class_name, method, "#22")) == []
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        pytest.param(lambda: aq(Purgeable.objects.filter(pk=1)), id="custom-queryset"),
+        pytest.param(lambda: Purgeable.aobjects.filter(pk=1), id="aobjects-custom-queryset"),
+        pytest.param(lambda: aq(Hub.objects.filter(name="x")), id="django-s-queryset"),
+    ],
+)
+def test_adelete_accepts_a_queryset_class_that_keeps_django_s_deletes(no_sql, no_thread_hop, wrap):
+    # given: a QuerySet subclass with its own methods but Django's delete() and adelete()
+    wrapper = wrap()
+    # when: called without awaiting (the refusal would raise here)
+    coroutine = wrapper.adelete()
+    # then: not refused; the delete is a coroutine still to be awaited
+    assert inspect.iscoroutine(coroutine)
+    coroutine.close()
 
 
 # --------------------------------------------------------------------------- refused at call time

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,27 +34,41 @@ async def _backend_gone_after_borrow(driver: Any, pid: int, *, expect_gone: bool
     return not await backend_exists(pid)
 
 
+async def _running_statement(marker: str) -> int:
+    """The server pid of the statement tagged `marker`, read from `pg_stat_activity` once it runs:
+    the backend the measured statement itself uses (behind a transaction pooler an earlier
+    statement of the same borrow may have used another one, issue #89)."""
+    seen: list[int] = []
+
+    async def running() -> bool:
+        seen.append(
+            await admin_scalar(
+                "SELECT coalesce(min(pid), 0) FROM pg_stat_activity "
+                "WHERE query LIKE %s AND pid <> pg_backend_pid() AND state = 'active'",
+                (f"%{marker}%",),
+            )
+        )
+        return seen[-1] != 0
+
+    await wait_until(running)
+    return seen[-1]
+
+
+def _contract_marker(kind: str) -> str:
+    return f"{kind}_{uuid.uuid4().hex}"  # unique across concurrent runs on the same server
+
+
 async def cancel_then_rollback(driver: Any, *, begin: bool) -> CancelAndRollback:
     """Cancel a slow statement of a borrow (the borrow stays open), then call `rollback()` on the
-    same connection, then leave the borrow and inspect the backend."""
-    marker = f"contract_{id(driver)}"
+    same connection, then leave the borrow and inspect the backend the statement ran on."""
+    marker = _contract_marker("contract")
     async with driver.connection() as connection:
-        pid = await backend_pid(connection)
         if begin:
             await connection.begin()
         statement = asyncio.create_task(
             connection.fetch_all(f"SELECT pg_sleep({SLEEP}) /* {marker} */", None)
         )
-
-        async def running() -> bool:
-            count = await admin_scalar(
-                "SELECT count(*) FROM pg_stat_activity "
-                "WHERE pid = %s AND query LIKE %s AND state = 'active'",
-                (pid, f"%{marker}%"),
-            )
-            return count > 0
-
-        await wait_until(running)
+        pid = await _running_statement(marker)
         statement.cancel()
         await asyncio.wait([statement])
         rollback_error = await raised_by(connection.rollback())
@@ -73,23 +88,14 @@ class CancelThenReuse:
 
 
 async def cancel_then_reuse(driver: Any) -> CancelThenReuse:
-    """Cancel a slow autocommit statement, then use the same borrowed connection right away."""
-    marker = f"reuse_{id(driver)}"
+    """Cancel a slow autocommit statement, then use the same borrowed connection right away;
+    `pid_before` is the backend the cancelled statement ran on."""
+    marker = _contract_marker("reuse")
     async with driver.connection() as connection:
-        pid = await backend_pid(connection)
         statement = asyncio.create_task(
             connection.fetch_all(f"SELECT pg_sleep({SLEEP}) /* {marker} */", None)
         )
-
-        async def running() -> bool:
-            count = await admin_scalar(
-                "SELECT count(*) FROM pg_stat_activity "
-                "WHERE pid = %s AND query LIKE %s AND state = 'active'",
-                (pid, f"%{marker}%"),
-            )
-            return count > 0
-
-        await wait_until(running)
+        pid = await _running_statement(marker)
         statement.cancel()
         await asyncio.wait([statement])
         rows = await connection.fetch_all("SELECT 1", None)

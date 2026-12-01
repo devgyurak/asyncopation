@@ -4,7 +4,11 @@ import psycopg
 import pytest
 from django.db import DataError, InterfaceError, OperationalError, ProgrammingError
 
-from tests.support.backends import CLIENT_BOUND_TO_BACKEND, NEEDS_SERVER_SIDE_CURSORS
+from tests.support.backends import (
+    CLIENT_BOUND_TO_BACKEND,
+    CLIENT_OWNS_BACKEND,
+    NEEDS_SERVER_SIDE_CURSORS,
+)
 from tests.support.drivers import (
     POSTGRES_ONLY,
     flatten,
@@ -224,7 +228,17 @@ async def test_stream_left_open_at_release_leaves_no_cursor_for_the_next_borrowe
     assert outcome.cursors == []
 
 
-@CLIENT_BOUND_TO_BACKEND
+@TRANSACTIONAL
+async def test_stream_left_open_at_release_keeps_the_client_connection(
+    single_driver, transactional
+):
+    # when
+    outcome = await release_with_open_stream(single_driver, transactional=transactional)
+    # then
+    assert outcome.same_client is True
+
+
+@CLIENT_OWNS_BACKEND
 @TRANSACTIONAL
 async def test_stream_left_open_at_release_keeps_the_same_backend(single_driver, transactional):
     # when
@@ -243,6 +257,7 @@ async def test_iterating_a_stream_after_its_borrow_ended_raises_interface_error(
     assert type(outcome.stale_error) is InterfaceError
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @TRANSACTIONAL
 async def test_closing_a_stream_after_its_borrow_ended_is_a_no_op(single_driver, transactional):
     # when
@@ -251,6 +266,7 @@ async def test_closing_a_stream_after_its_borrow_ended_is_a_no_op(single_driver,
     assert outcome.stale_error is None
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @STALE_USE
 @TRANSACTIONAL
 async def test_stale_stream_does_not_disturb_the_next_borrowers_transaction(
@@ -291,6 +307,13 @@ async def test_stream_failing_under_a_savepoint_recovers_after_rollback_to_savep
     # then
     assert type(outcome.error) is DataError
     assert outcome.second_rows == [(1,), (2,), (3,)]
+
+
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_stream_failing_under_a_savepoint_leaks_no_cursor_object(single_driver):
+    # when
+    outcome = await stream_failure_then_savepoint_rollback(single_driver)
+    # then
     assert outcome.resource_warnings == 0
 
 
@@ -312,7 +335,14 @@ async def test_stream_error_after_a_raw_begin_maps_to_data_error(single_driver):
     assert type(outcome.error) is DataError
 
 
-@CLIENT_BOUND_TO_BACKEND
+async def test_stream_error_after_a_raw_begin_keeps_the_client_connection(single_driver):
+    # when
+    outcome = await raw_begin_then_failing_stream(single_driver)
+    # then
+    assert outcome.same_client is True
+
+
+@CLIENT_OWNS_BACKEND
 async def test_stream_error_after_a_raw_begin_keeps_the_healthy_connection(single_driver):
     # when
     outcome = await raw_begin_then_failing_stream(single_driver)
@@ -328,6 +358,7 @@ async def test_stream_error_after_a_raw_begin_leaves_no_held_cursor(single_drive
     assert outcome.cursors_after == []
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_stream_error_after_a_raw_begin_leaks_no_resource(single_driver):
     # when
     outcome = await raw_begin_then_failing_stream(single_driver)
@@ -355,6 +386,7 @@ async def test_failing_close_inside_a_transaction_raises_a_django_error(single_d
     assert isinstance(outcome.error.__cause__, psycopg.errors.InvalidCursorName)
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_rollback_after_a_failing_close_in_a_transaction_succeeds(single_driver):
     # when
     outcome = await stream_with_close_all_in_body(single_driver, transactional=True)
@@ -363,6 +395,7 @@ async def test_rollback_after_a_failing_close_in_a_transaction_succeeds(single_d
     assert outcome.resource_warnings == 0
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_rollback_after_a_failing_close_and_a_savepoint_rollback_succeeds(single_driver):
     # when
     outcome = await stream_exit_after_savepoint_rollback(single_driver)
@@ -386,6 +419,7 @@ async def test_failing_close_in_transaction_leaves_it_recoverable_by_rollback_to
     assert outcome.resource_warnings == 0
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_failing_close_in_autocommit_is_swallowed(single_driver):
     # when
     outcome = await stream_with_close_all_in_body(single_driver, transactional=False)
@@ -400,11 +434,13 @@ async def test_failing_close_in_autocommit_keeps_the_connection_and_leaves_no_cu
     # when
     outcome = await stream_with_close_all_in_body(single_driver, transactional=False)
     # then
+    assert outcome.same_client is True
     assert outcome.pid_after == outcome.pid_before
     assert outcome.cursors_after == []
     assert outcome.resource_warnings == 0
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @TRANSACTIONAL
 async def test_body_error_wins_over_a_failing_close(single_driver, transactional):
     # when
@@ -423,10 +459,12 @@ async def test_close_error_in_autocommit_is_retried_by_release_on_the_same_backe
     )
     # then
     assert outcome.exit_error is None
+    assert outcome.same_client is True
     assert outcome.pid_after == outcome.pid_before
     assert outcome.cursors_after == []
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 async def test_close_error_in_autocommit_leaks_no_cursor_object(single_driver):
     # when
     outcome = await stream_whose_close_fails_once(
@@ -460,7 +498,19 @@ async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_raises_a
     assert type(outcome.exit_error) is OperationalError
 
 
-@CLIENT_BOUND_TO_BACKEND
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_keeps_the_client(
+    single_driver,
+):
+    # when
+    outcome = await stream_whose_close_fails_once(
+        single_driver, psycopg.errors.QueryCanceled("simulated"), transactional=True
+    )
+    # then
+    assert outcome.same_client is True
+
+
+@CLIENT_OWNS_BACKEND
 async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_keeps_the_connection(
     single_driver,
 ):
@@ -472,6 +522,7 @@ async def test_non_cursor_close_error_on_a_held_cursor_in_a_transaction_keeps_th
     assert outcome.pid_after == outcome.pid_before
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @pytest.mark.parametrize("kill", [True, False], ids=["backend-killed", "task-cancelled"])
 async def test_discarded_connection_with_an_open_stream_leaves_no_unclosed_cursor_warning(
     single_driver, kill

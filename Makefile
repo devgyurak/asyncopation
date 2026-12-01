@@ -14,6 +14,7 @@ PROXY_TESTS ?= tests/integration/proxy \
 	tests/integration/test_read_api_differential.py tests/integration/test_alist_differential.py \
 	tests/integration/test_values_differential.py tests/integration/test_select_related_differential.py \
 	tests/integration/test_cores_differential.py tests/integration/test_prefetch_level_differential.py \
+	tests/integration/test_afetch_differential.py tests/integration/test_fetch_cores_differential.py \
 	tests/integration/drivers/test_postgresql_transactions.py tests/integration/drivers/test_postgresql_stream.py \
 	tests/integration/drivers/test_postgresql_cancellation.py tests/integration/drivers/test_postgresql_cancel_contract.py \
 	tests/integration/drivers/test_postgresql_return_contract.py \

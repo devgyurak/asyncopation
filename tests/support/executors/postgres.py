@@ -263,8 +263,8 @@ async def deadline_inside_transaction(*, stream: bool = False) -> BrokenByDeadli
     """A statement (or the first read of a stream) of an open transaction hits a deadline."""
     timed_out = False
     async with _executors().pin(ALIAS) as ex:
-        pid = await pid_of(ex)
         await ex.begin()
+        pid = await pid_of(ex)  # inside the transaction: its server, also behind a pooler
         try:
             async with asyncio.timeout(0.5):
                 await _slow_statement(ex, stream=stream)
@@ -420,11 +420,15 @@ class TerminatedBackend:
     exit_error: BaseException | None
     in_flight: int
     pool: PoolStats
+    second_error: BaseException | None = None
+    """The error of one more statement after the first (`next_error`) one."""
+    broken_after_second: bool = False
 
 
 async def terminate_pinned_backend() -> TerminatedBackend:
-    """`pg_terminate_backend` of the backend of a pin inside a transaction: what the next
-    statement, `rollback()` and the pin exit do."""
+    """`pg_terminate_backend` of the backend of a pin inside a transaction: what the next two
+    statements, `rollback()` and the pin exit do. The pid is read before `begin()` sends BEGIN
+    (deliberately: behind PgBouncer that is the lost-idle-backend case, issue #89)."""
     seen: dict[str, Any] = {}
 
     async def block() -> None:
@@ -434,6 +438,8 @@ async def terminate_pinned_backend() -> TerminatedBackend:
             seen["terminated"] = await terminate_backend(pid)
             seen["next_error"] = await raised_by(ex.fetch_all("SELECT 1", None))
             seen["broken"] = ex.broken
+            seen["second_error"] = await raised_by(ex.fetch_all("SELECT 1", None))
+            seen["broken_after_second"] = ex.broken
             seen["rollback_error"] = await raised_by(ex.rollback())
 
     exit_error = await raised_by(block())
@@ -446,6 +452,8 @@ async def terminate_pinned_backend() -> TerminatedBackend:
         exit_error,
         _registry().in_flight(ALIAS),
         pool,
+        seen["second_error"],
+        seen["broken_after_second"],
     )
 
 
@@ -458,9 +466,15 @@ class CloseUnderPin:
     in_flight: int
     pool: PoolStats
     sessions: int
+    proxy_clients_before_close: int = 0
+    """PgBouncer's client connections of `app_name` while the pin is open, right before `close()`
+    (counted only with `count_proxy_clients`, 0 otherwise): shows the tag reached PgBouncer
+    (issue #89)."""
 
 
-async def close_while_a_transaction_is_pinned(give_up_after: float, app_name: str) -> CloseUnderPin:
+async def close_while_a_transaction_is_pinned(
+    give_up_after: float, app_name: str, *, count_proxy_clients: bool = False
+) -> CloseUnderPin:
     """`close(timeout=give_up_after)` gives up on a pin whose transaction is open; then the owner
     runs a statement and leaves the block. `sessions` counts the server sessions of `app_name`
     left after that."""
@@ -470,6 +484,7 @@ async def close_while_a_transaction_is_pinned(give_up_after: float, app_name: st
     ex = await pin_cm.__aenter__()
     pid = await pid_of(ex)
     await ex.begin()
+    before = await _proxy_clients_named(app_name) if count_proxy_clients else 0
     close_error = await raised_by(close(timeout=give_up_after))
     statement_error = await raised_by(ex.fetch_all("SELECT 1", None))
     exit_error = await raised_by(pin_cm.__aexit__(None, None, None))
@@ -482,4 +497,11 @@ async def close_while_a_transaction_is_pinned(give_up_after: float, app_name: st
         _registry().in_flight(ALIAS),
         _registry().pool_stats(ALIAS),
         await server_connections_after_settling(app_name),
+        before,
     )
+
+
+async def _proxy_clients_named(app_name: str) -> int:
+    from tests.support.proxy import clients_named
+
+    return await clients_named(app_name)

@@ -314,6 +314,7 @@ async def test_a_terminated_backend_marks_the_pin_broken(spy):
     assert outcome.broken is True
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_rollback_and_the_pin_exit_after_a_terminated_backend_raise_nothing(spy):
     # when
     outcome = await terminate_pinned_backend()
@@ -321,6 +322,7 @@ async def test_rollback_and_the_pin_exit_after_a_terminated_backend_raise_nothin
     assert (outcome.rollback_error, outcome.exit_error) == (None, None)
 
 
+@CLIENT_BOUND_TO_BACKEND
 async def test_the_pool_replaces_a_terminated_backend_and_nothing_stays_in_flight(spy):
     # when
     outcome = await terminate_pinned_backend()
@@ -372,11 +374,11 @@ async def test_transaction_mode_no_proxy_client_is_left_after_leaving_a_pin_clos
     spy, app_name
 ):
     # given
-    await close_while_a_transaction_is_pinned(0.3, app_name)
+    outcome = await close_while_a_transaction_is_pinned(0.3, app_name, count_proxy_clients=True)
     # when
     clients = await proxy_clients_after_settling(app_name)
-    # then
-    assert clients == 0
+    # then: the tag reached PgBouncer while the pin was open, so 0 after is not vacuous
+    assert (outcome.proxy_clients_before_close >= 1, clients) == (True, 0)
 
 
 # --------------------------------------------------------------------------- streams

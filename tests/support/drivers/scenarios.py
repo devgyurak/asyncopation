@@ -42,12 +42,14 @@ from tests.support.drivers.admin import (
 from tests.support.drivers.probes import (
     CursorRow,
     backend_pid,
+    client_of,
     error_of_operation,
     flatten,
     in_transaction,
     insert_named,
     open_cursors,
     reuse_error,
+    same_open_client,
     session_setting,
     stream_chunks,
 )
@@ -169,8 +171,8 @@ async def cancel_stream_fetch(driver: Any) -> Aftermath:
 
     async def worker(held: dict[str, Any]) -> None:
         async with driver.connection() as conn:
-            held["conn"], held["pid"] = conn, await backend_pid(conn)
             await conn.begin()
+            held["conn"], held["pid"] = conn, await backend_pid(conn)  # the transaction's server
             async with conn.stream(SLEEPY_FETCH, None, 2) as chunks:
                 await anext(chunks)
 
@@ -183,8 +185,8 @@ async def cancel_write_in_transaction(driver: Any, table: str) -> Aftermath:
 
     async def worker(held: dict[str, Any]) -> None:
         async with driver.connection() as conn:
-            held["conn"], held["pid"] = conn, await backend_pid(conn)
             await conn.begin()
+            held["conn"], held["pid"] = conn, await backend_pid(conn)  # the transaction's server
             await insert_named(conn, table, "a")
             await conn.fetch_all(f"SELECT pg_sleep({SLEEP_SECONDS}) /* {marker} */", None)
 
@@ -196,8 +198,8 @@ async def cancel_commit(driver: Any, table: str) -> Aftermath:
 
     async def worker(held: dict[str, Any]) -> None:
         async with driver.connection() as conn:
-            held["conn"], held["pid"] = conn, await backend_pid(conn)
             await conn.begin()
+            held["conn"], held["pid"] = conn, await backend_pid(conn)  # the transaction's server
             await insert_named(conn, table, "a")
             await conn.commit()
 
@@ -668,11 +670,13 @@ class ReleaseWithStreamOutcome:
     cursors: list[CursorRow]
     pid_before: int
     pid_after: int
+    same_client: bool
 
 
 async def release_with_open_stream(driver: Any, *, transactional: bool) -> ReleaseWithStreamOutcome:
     """Leave the borrow with a stream still open; what the next borrower's session sees."""
     async with driver.connection() as conn:
+        client = client_of(conn)
         pid_before = await backend_pid(conn)
         if transactional:
             await conn.begin()
@@ -680,9 +684,10 @@ async def release_with_open_stream(driver: Any, *, transactional: bool) -> Relea
     async with driver.connection() as next_conn:
         cursors = await open_cursors(next_conn)
         pid_after = await backend_pid(next_conn)
+        same_client = same_open_client(next_conn, client)
     with contextlib.suppress(Exception):
         await stream.__aexit__(None, None, None)
-    return ReleaseWithStreamOutcome(cursors, pid_before, pid_after)
+    return ReleaseWithStreamOutcome(cursors, pid_before, pid_after, same_client)
 
 
 @dataclass(frozen=True)
@@ -820,6 +825,7 @@ class RawBeginCancel:
     pid_after: int
     rows_after: list[Row]
     in_transaction_after: bool
+    same_client: bool
 
 
 async def cancel_in_raw_begin(driver: Any, table: str) -> RawBeginCancel:
@@ -829,6 +835,7 @@ async def cancel_in_raw_begin(driver: Any, table: str) -> RawBeginCancel:
 
     async def worker() -> None:
         async with driver.connection() as conn:
+            held["client"] = client_of(conn)
             held["pid"] = await backend_pid(conn)
             await conn.execute("BEGIN", None)
             await insert_named(conn, table, "a")
@@ -842,7 +849,8 @@ async def cancel_in_raw_begin(driver: Any, table: str) -> RawBeginCancel:
         rows = await conn.fetch_all(f"SELECT name FROM {table}", None)
         inside = await in_transaction(conn)
         pid_after = await backend_pid(conn)
-    return RawBeginCancel(task.cancelled(), held["pid"], pid_after, rows, inside)
+        same_client = same_open_client(conn, held["client"])
+    return RawBeginCancel(task.cancelled(), held["pid"], pid_after, rows, inside, same_client)
 
 
 @dataclass(frozen=True)
@@ -994,6 +1002,7 @@ class RawBeginStreamFailure:
     pid_after: int
     cursors_after: list[CursorRow]
     resource_warnings: int
+    same_client: bool
 
 
 async def raw_begin_then_failing_stream(driver: Any) -> RawBeginStreamFailure:
@@ -1002,6 +1011,7 @@ async def raw_begin_then_failing_stream(driver: Any) -> RawBeginStreamFailure:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         async with driver.connection() as conn:
+            client = client_of(conn)
             pid_before = await backend_pid(conn)
             await conn.execute("BEGIN", None)
             try:
@@ -1016,7 +1026,10 @@ async def raw_begin_then_failing_stream(driver: Any) -> RawBeginStreamFailure:
     async with driver.connection() as next_conn:
         pid_after = await backend_pid(next_conn)
         cursors = await open_cursors(next_conn)
-    return RawBeginStreamFailure(error, pid_before, pid_after, cursors, _resource_warnings(caught))
+        same_client = same_open_client(next_conn, client)
+    return RawBeginStreamFailure(
+        error, pid_before, pid_after, cursors, _resource_warnings(caught), same_client
+    )
 
 
 # --------------------------------------------------------------------------- CLOSE failures
@@ -1055,6 +1068,7 @@ class CloseAllOutcome:
     pid_after: int
     cursors_after: list[CursorRow]
     resource_warnings: int
+    same_client: bool
 
 
 async def stream_with_close_all_in_body(
@@ -1066,6 +1080,7 @@ async def stream_with_close_all_in_body(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         async with driver.connection() as conn:
+            client = client_of(conn)
             pid_before = await backend_pid(conn)
             if transactional:
                 await conn.begin()
@@ -1083,8 +1098,15 @@ async def stream_with_close_all_in_body(
     async with driver.connection() as next_conn:
         pid_after = await backend_pid(next_conn)
         cursors = await open_cursors(next_conn)
+        same_client = same_open_client(next_conn, client)
     return CloseAllOutcome(
-        error, rollback_error, pid_before, pid_after, cursors, _resource_warnings(caught)
+        error,
+        rollback_error,
+        pid_before,
+        pid_after,
+        cursors,
+        _resource_warnings(caught),
+        same_client,
     )
 
 
@@ -1183,6 +1205,7 @@ class FailingCloseOnce:
     pid_after: int
     cursors_after: list[CursorRow]
     resource_warnings: int
+    same_client: bool
 
 
 async def stream_whose_close_fails_once(
@@ -1194,6 +1217,7 @@ async def stream_whose_close_fails_once(
         warnings.simplefilter("always")
         with close_fails_once(error):
             async with driver.connection() as conn:
+                client = client_of(conn)
                 pid_before = await backend_pid(conn)
                 try:
                     async with conn.stream(HUNDRED, None, 2) as chunks:
@@ -1207,7 +1231,10 @@ async def stream_whose_close_fails_once(
     async with driver.connection() as next_conn:
         pid_after = await backend_pid(next_conn)
         cursors = await open_cursors(next_conn)
-    return FailingCloseOnce(exit_error, pid_before, pid_after, cursors, _resource_warnings(caught))
+        same_client = same_open_client(next_conn, client)
+    return FailingCloseOnce(
+        exit_error, pid_before, pid_after, cursors, _resource_warnings(caught), same_client
+    )
 
 
 async def recording_error_after_stream_exit(

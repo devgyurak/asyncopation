@@ -120,6 +120,8 @@ Behind a connection proxy (`ASYNCOPATION_DB_PROXY`, issue #89) the same rule hol
 `tests/support/backends.py` (`PROXY_ONLY`, `PGBOUNCER_SESSION_ONLY`, `PGBOUNCER_TRANSACTION_ONLY`,
 `NEEDS_SERVER_SIDE_CURSORS`, `CLIENT_OWNS_BACKEND`, `CLIENT_BOUND_TO_BACKEND`,
 `BACKEND_TERMINATION_DIRECT_ONLY`) state why a test cannot hold there. A test that asserts a
-backend pid, a server session count or a server cursor carries the matching marker, and its
-proxy-independent assertions live in a separate unmarked test; `docs/proxy-measurements.md` lists
-every excluded test.
+backend pid, a server session count or a server cursor and runs behind a proxy (a module listed in
+`PROXY_TESTS` in the `Makefile`) carries the matching marker, and its proxy-independent assertions
+live in a separate unmarked test (for "the driver kept the connection", assert the client
+connection - `same_client` - rather than the pid); `docs/proxy-measurements.md` lists every excluded
+test. Tests outside `PROXY_TESTS` never run behind a proxy and need no such marker.

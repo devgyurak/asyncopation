@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from tests.support.drivers import in_transaction, insert_named, scratch_count, scratch_rows
-from tests.support.drivers.probes import backend_pid
+from tests.support.drivers.probes import backend_pid, client_of, same_open_client
 from tests.support.executors.ops import raised_by
 from tests.support.transaction.live_cancel import gated
 from tests.support.transaction.live_sql import first_of
@@ -31,6 +31,7 @@ class NextBorrower:
     committed: int
     same_backend: bool
     body_error: BaseException | None
+    same_client: bool
 
 
 async def _open_cursor_count(conn: Any) -> int:
@@ -38,9 +39,12 @@ async def _open_cursor_count(conn: Any) -> int:
     return rows[0][0]
 
 
-async def _leave(conn: Any, table: str, how: str) -> None:
+async def _leave(conn: Any, table: str, how: str) -> int:
+    """Begin and write, then leave as `how` says; the transaction's server pid (read inside it,
+    so behind a transaction pooler too)."""
     await conn.begin()
     await insert_named(conn, table, "a")
+    pid = await backend_pid(conn)
     if how == "failed":
         with contextlib.suppress(Exception):
             await conn.fetch_all("SELECT 1/0", None)
@@ -48,26 +52,33 @@ async def _leave(conn: Any, table: str, how: str) -> None:
         manager = conn.stream(f"SELECT name FROM {table}", None, 1)
         chunks = await manager.__aenter__()
         await anext(chunks)
+    return pid
 
 
 async def return_inside_transaction(driver: Any, table: str, how: str) -> NextBorrower:
     """Begin, write, then leave the borrow with the transaction ``open``, ``failed`` (a statement
     error inside it) or with a ``stream`` still open; the next borrower looks around."""
 
-    async def first() -> int:
+    async def first() -> tuple[int, Any]:
         async with driver.connection() as conn:
-            pid = await backend_pid(conn)
-            await _leave(conn, table, how)
-            return pid
+            return await _leave(conn, table, how), client_of(conn)
 
-    pid_before = await first()
+    pid_before, client = await first()
     async with driver.connection() as conn:
         rows = await scratch_rows(conn, table)
         inside = await in_transaction(conn)
         cursors = await _open_cursor_count(conn)
         pid_after = await backend_pid(conn)
+        same_client = same_open_client(conn, client)
     return NextBorrower(
-        how, rows, inside, cursors, await scratch_count(table), pid_before == pid_after, None
+        how,
+        rows,
+        inside,
+        cursors,
+        await scratch_count(table),
+        pid_before == pid_after,
+        None,
+        same_client,
     )
 
 
@@ -80,14 +91,15 @@ async def return_with_cancelled_reset(driver: Any, table: str) -> NextBorrower:
     def resetting(connection: Any, *args: Any) -> bool:
         return not connection.autocommit
 
-    seen: dict[str, Any] = {"pid": None}
+    seen: dict[str, Any] = {"pid": None, "client": None}
     entered = asyncio.Event()
 
     async def first() -> None:
         async with driver.connection() as conn:
-            seen["pid"] = await backend_pid(conn)
+            seen["client"] = client_of(conn)
             await conn.begin()
             await insert_named(conn, table, "a")
+            seen["pid"] = await backend_pid(conn)  # inside the transaction: its server
             entered.set()
             await asyncio.Event().wait()  # cancelled here; the reset then hits the gate
 
@@ -103,6 +115,7 @@ async def return_with_cancelled_reset(driver: Any, table: str) -> NextBorrower:
         inside = await in_transaction(conn)
         cursors = await _open_cursor_count(conn)
         pid_after = await backend_pid(conn)
+        same_client = same_open_client(conn, seen["client"])
     return NextBorrower(
         "cancelled-reset",
         rows,
@@ -111,4 +124,5 @@ async def return_with_cancelled_reset(driver: Any, table: str) -> NextBorrower:
         await scratch_count(table),
         seen["pid"] == pid_after,
         body_error,
+        same_client,
     )

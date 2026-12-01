@@ -3,11 +3,7 @@
 import pytest
 
 from asyncopation.drivers.base import PoolStats
-from tests.support.backends import (
-    CLIENT_BOUND_TO_BACKEND,
-    CLIENT_OWNS_BACKEND,
-    NEEDS_SERVER_SIDE_CURSORS,
-)
+from tests.support.backends import CLIENT_OWNS_BACKEND, NEEDS_SERVER_SIDE_CURSORS
 from tests.support.drivers import (
     POSTGRES_ONLY,
     cancel_after_own_backend_killed,
@@ -205,7 +201,14 @@ async def test_cancelled_raw_begin_is_rolled_back(single_driver, scratch):
     assert outcome.in_transaction_after is False
 
 
-@CLIENT_BOUND_TO_BACKEND
+async def test_cancelled_raw_begin_keeps_the_client_connection(single_driver, scratch):
+    # when
+    outcome = await cancel_in_raw_begin(single_driver, scratch)
+    # then
+    assert outcome.same_client is True
+
+
+@CLIENT_OWNS_BACKEND
 async def test_cancelled_raw_begin_keeps_the_same_backend(single_driver, scratch):
     # when
     outcome = await cancel_in_raw_begin(single_driver, scratch)

@@ -38,6 +38,7 @@ from tests.support.executors.context_writers import (
     write_back,
 )
 from tests.support.executors.ops import in_gather_child, raised_by
+from tests.support.executors.owner_pins import record_block
 
 OTHER = "other"
 SELECT = "SELECT 1"
@@ -1019,8 +1020,6 @@ async def stale_closed_entry_over_the_caller_s_pin(
     Z); P leaves Z; the caller R pins ``other`` (X); A's write-back puts the closed Z over X's entry;
     then R runs a ``SendSignal`` (``run_core`` on ``default``) whose receiver queries ``other`` and
     opens a block on it. ``scenario``: R's entry was the closed Z right before the send."""
-    from tests.support.executors.owner_pins import _record_block
-
     errors: dict[str, BaseException | None] = {}
     seen: dict[str, Any] = {}
     z_seen: dict[str, Any] = {}
@@ -1045,7 +1044,7 @@ async def stale_closed_entry_over_the_caller_s_pin(
             r_inside.set()
 
     holder = asyncio.create_task(
-        _record_block(OTHER, z_inside, z_may_leave, z_seen), context=context
+        record_block(OTHER, z_inside, z_may_leave, z_seen), context=context
     )
     try:
         await z_inside.wait()
@@ -1206,3 +1205,104 @@ async def sibling_pin_closed_elsewhere_during_the_send(
         seen.get("pinned", True),
         seen.get("query"),
     )
+
+
+# -- final test review of #93: the pre-send repair of every alias (P2) ----------------------------
+@dataclass(frozen=True)
+class SnapshotAfterTwoDrops:
+    scenario: bool
+    """Neither entry was in the caller's mapping right before the snapshot."""
+    in_snapshot: tuple[bool, bool]
+    """``default`` / ``other`` are in the returned snapshot."""
+    in_mapping: tuple[bool, bool]
+    """``default`` / ``other`` are in the caller's mapping afterwards."""
+
+
+async def pinned_snapshot_after_two_drops(
+    env: CompileEnv, writer_kind: str
+) -> SnapshotAfterTwoDrops:
+    """A's writer copies the shared Context; the caller R pins ``default`` then ``other``; the
+    write-back drops both entries; R takes ``pinned_snapshot()`` itself (nothing else looks up
+    either alias first)."""
+    seen: dict[str, Any] = {}
+    r_inside, r_may_look = asyncio.Event(), asyncio.Event()
+    context = await _shared_context()
+    writer = make_writer(writer_kind)
+    returned = asyncio.Event()
+
+    async def caller() -> None:
+        try:
+            await writer.started.wait()
+            async with pin(ALIAS), pin(OTHER):
+                r_inside.set()
+                await r_may_look.wait()
+                before = executors._pinned.get()
+                seen["scenario"] = ALIAS not in before and OTHER not in before
+                snapshot = executors.pinned_snapshot()
+                after = executors._pinned.get()
+                seen["in_snapshot"] = (ALIAS in snapshot, OTHER in snapshot)
+                seen["in_mapping"] = (ALIAS in after, OTHER in after)
+        finally:
+            r_inside.set()
+
+    hopping = asyncio.create_task(write_back(writer, returned), context=context)
+    looking = asyncio.create_task(caller(), context=context)
+    try:
+        await r_inside.wait()
+        writer.release()
+        await returned.wait()
+    finally:
+        writer.release()
+        r_may_look.set()
+    await raised_by(looking)
+    await raised_by(hopping)
+    return SnapshotAfterTwoDrops(
+        seen.get("scenario", False),
+        seen.get("in_snapshot", (False, False)),
+        seen.get("in_mapping", (False, False)),
+    )
+
+
+async def sibling_s_two_pins_dropped_before_the_send(
+    env: CompileEnv, writer_kind: str
+) -> ReceiversOfARepairedSend:
+    """A's writer copies the shared Context; the sibling S pins ``default`` then ``other``; the
+    write-back drops both entries; the caller R (same Context, no pin of its own) runs a
+    ``SendSignal`` on ``default`` whose receiver queries and opens a block on both aliases.
+    ``run_core``'s own lookup of ``default`` does not repair a sibling's pin: both are up to the
+    pre-send repair. ``scenario``: neither entry was in the mapping right before the send."""
+    errors: dict[str, BaseException | None] = {}
+    seen: dict[str, Any] = {}
+    s_inside, s_may_leave = asyncio.Event(), asyncio.Event()
+    context = await _shared_context()
+    writer = make_writer(writer_kind)
+    returned = asyncio.Event()
+
+    async def sibling() -> None:
+        try:
+            await writer.started.wait()
+            async with pin(ALIAS), pin(OTHER):
+                s_inside.set()
+                await s_may_leave.wait()
+        finally:
+            s_inside.set()
+
+    async def caller() -> None:
+        mapping = executors._pinned.get()
+        seen["scenario"] = ALIAS not in mapping and OTHER not in mapping
+        signal = _signal(_receiver_trying((ALIAS, OTHER), errors))
+        seen["send"] = await raised_by(run_core(_sending(signal), ALIAS))
+
+    hopping = asyncio.create_task(write_back(writer, returned), context=context)
+    holding = asyncio.create_task(sibling(), context=context)
+    try:
+        await s_inside.wait()
+        writer.release()
+        await returned.wait()
+        await asyncio.create_task(caller(), context=context)
+    finally:
+        writer.release()
+        s_may_leave.set()
+    await raised_by(holding)
+    await raised_by(hopping)
+    return ReceiversOfARepairedSend(seen.get("scenario", False), seen.get("send"), errors)

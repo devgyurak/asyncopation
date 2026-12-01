@@ -30,15 +30,25 @@ from asyncopation.connection.executor import pin
 ALIAS = "default"
 
 
+def raised_where(error: BaseException) -> str:
+    """``"<type> in <function>"``: the exception's type and the innermost Python function of its
+    traceback (where it was raised)."""
+    frame = error.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    where = frame.tb_frame.f_code.co_name if frame is not None else "?"
+    return f"{type(error).__name__} in {where}"
+
+
 @contextmanager
 def unraisable_kept() -> Generator[list[str]]:
-    """Collect the type names of the exceptions the interpreter reports as unraisable (and ignore
+    """Collect ``raised_where`` of the exceptions the interpreter reports as unraisable (and ignore
     warnings) while the block runs; both hooks are restored afterwards."""
     seen: list[str] = []
     previous = sys.unraisablehook
 
     def keep(unraisable: Any) -> None:
-        seen.append(type(unraisable.exc_value).__name__)
+        seen.append(raised_where(unraisable.exc_value))
 
     sys.unraisablehook = keep
     try:
@@ -70,8 +80,8 @@ class ClosedLoopPin:
     """``keep_executor``: the kept executor's ``closed`` once the loop was collected (``None``
     when it was not kept)."""
     unraisable: list[str]
-    """The type names the interpreter reported as unraisable meanwhile (an exit that needed a
-    running loop raises while the collected coroutine is closed)."""
+    """``raised_where`` of what the interpreter reported as unraisable meanwhile (an exit that
+    needs a running loop raises while the collected coroutine is closed)."""
 
 
 async def _with_block(
@@ -186,7 +196,8 @@ class DrivenExit:
     """A block's exit run inside its task's Context while no loop is running."""
 
     error: str | None
-    """The type name of what the exit raised (the registry needs a running loop)."""
+    """``raised_where`` of what the exit raised: the registry's accounting of the block
+    (``statement_finished``) needs a running loop, and its error is the one that propagates."""
     closed: bool
     """The executor is closed afterwards (its connection went back to the pool)."""
     entry_in_context: bool
@@ -217,7 +228,7 @@ def exit_without_a_running_loop() -> DrivenExit:
         except StopIteration:
             out["error"] = None
         except Exception as exc:
-            out["error"] = type(exc).__name__
+            out["error"] = raised_where(exc)
         out["closed"] = executor.closed
         out["entry"] = context.run(executors._pinned.get).get(ALIAS) is executor
         out["rows_after"] = len(executors._live_pins)

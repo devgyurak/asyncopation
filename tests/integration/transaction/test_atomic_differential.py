@@ -1,6 +1,6 @@
 """`async_atomic` against Django's sync `transaction.atomic` on a scratch table (ADR-0011
 Validation): the same scenario gives the same committed rows, hook order, transaction-control
-statements and error - except where ADR-0011 D3 diverges on purpose."""
+statements, query count (#9) and error - except where ADR-0011 D3 diverges on purpose."""
 
 import pytest
 
@@ -36,6 +36,30 @@ async def test_async_atomic_sends_the_same_transaction_statements_as_sync_atomic
     result = await atomic_differential(name, table)
     # then
     assert result.async_.controls == result.sync.controls
+
+
+@pytest.mark.parametrize("name", ALL)
+async def test_async_atomic_runs_as_many_queries_as_sync_atomic(table, name):
+    # when
+    result = await atomic_differential(name, table)
+    # then
+    assert result.async_.queries == result.sync.queries
+
+
+async def test_an_empty_async_atomic_block_counts_begin_and_commit_like_sync(table):
+    # when
+    result = await atomic_differential("empty-block", table)
+    # then
+    assert result.sync.queries == (("default", 2),)
+    assert result.async_.queries == result.sync.queries
+
+
+async def test_a_caught_nested_failure_counts_every_statement_like_sync(table):
+    # when: BEGIN, INSERT, SAVEPOINT, INSERT, ROLLBACK TO, RELEASE, INSERT, COMMIT
+    result = await atomic_differential("nested-failure-caught", table)
+    # then
+    assert result.sync.queries == (("default", 8),)
+    assert result.async_.queries == result.sync.queries
 
 
 @pytest.mark.parametrize("name", SAME_ERROR_SCENARIOS)

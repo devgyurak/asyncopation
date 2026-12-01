@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=ed56d655c799 -->
+<!-- i18n: source=README.md source-sha256=4467b16c4799 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -336,8 +336,9 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
   최대 한 번 실행된다: COMMIT 이후에 취소되면 아직 실행되지 않은 훅은 버려진다.
 - **Django와 다른 점:** 앞선 오류로 트랜잭션이 롤백 대상으로 표시되었는데(실패한 안쪽
   `async_atomic(savepoint=False)`의 예외를 잡은 경우, 또는 구문이 취소된 경우) 블록이 예외 *없이* 끝나면,
-  Django처럼 롤백한 뒤 `TransactionManagementError`를 낸다. Django는 조용히 롤백한다. 트랜잭션이 표시된
-  동안 쿼리는 Django와 마찬가지로 `TransactionManagementError`를 낸다.
+  Django처럼 롤백한 뒤 `TransactionManagementError`를 낸다. Django는 조용히 롤백한다(롤백 대상으로 표시되지
+  않은 블록에서 연결이 끊긴 뒤라면 Django의 COMMIT이 대신 실패하고 블록은 그 `OperationalError`로 끝난다).
+  트랜잭션이 표시된 동안 쿼리는 Django와 마찬가지로 `TransactionManagementError`를 낸다.
 - 블록 안에서 취소가 일어나면 블록을 롤백하고 연결을 돌려준다(또는 폐기한다). 취소를 삼키는 일은 없다.
 - 블록을 쥔 async generator는 그것을 순회하는 태스크에서 닫아야 한다
   (`async with contextlib.aclosing(gen()) as rows:`). `async for ... break`로는 닫히지 않는다. 블록 안에서
@@ -411,6 +412,61 @@ async def no_writes(execute, sql, params, many, context):
 with asyncopation.intercept(no_writes):
     books = await Book.aobjects.filter(published=True).alist()
 ```
+
+## 테스트에서 쿼리 수 세기
+
+`asyncopation.testing.capture_queries()`와 `assert_num_queries(n)`은 Django의 `CaptureQueriesContext`와
+`assertNumQueries`에 대응하는 async 버전이며, 옵저버 위에 구축되어 있다. 둘 다 `with`와 `async with`로
+쓸 수 있다. Django 6.1이 세는 것을 그대로 센다: 모든 구문과 스트림, 모든 SAVEPOINT / RELEASE SAVEPOINT /
+ROLLBACK TO SAVEPOINT, 모든 BEGIN / COMMIT / ROLLBACK이며, 실패한 쿼리와 인터셉터가 대신 응답한 쿼리도
+포함된다. `assert_num_queries`는 Django의 `assertNumQueries`가 던지는 것과 같은 텍스트(`"2 != 1 : 2 queries
+executed, 1 expected\nCaptured queries were:\n1. ..."`)로 `AssertionError`를 던진다. 단, 블록이 예외를 던졌다면 그 예외가 그대로 전파된다.
+
+```python
+from asyncopation.testing import assert_num_queries, capture_queries
+
+
+async def test_book_list_runs_one_query():
+    async with assert_num_queries(1):
+        books = await Book.aobjects.filter(published=True).alist()
+
+    with capture_queries(params=True) as captured:  # using="default"
+        await Book.aobjects.aget(pk=books[0].pk)
+    assert len(captured) == 1
+    assert captured[0].params is not None
+```
+
+각 항목은 고정된(frozen) `CapturedQuery`(`sql`, `params`, `many`, `rowcount`, `error`, `time`)이다.
+Django와 다른 점:
+
+- 범위는 커넥션이 아니라 블록의 태스크 트리다. `gather` 자식의 쿼리도 캡처되며, 자식 안에서 연 캡처는
+  그 자식의 쿼리만 본다.
+- asyncopation이 실행하는 쿼리만 캡처된다. 동기 ORM과 Django 코어 async(일반 QuerySet의 `aget()`은
+  스레드에서 동기 ORM을 실행한다)는 캡처되지 않는다.
+- `sql`은 플레이스홀더가 남아 있는 구문이고, 트랜잭션 제어에는 설명용 텍스트(`SAVEPOINT s1`)가 들어간다.
+  Django와 비교할 때는 SQL 텍스트가 아니라 개수를 비교한다.
+- `params`는 `params=True`를 넘길 때(또는 `settings.DEBUG`가 참일 때)만 채워지고, 그 밖에는 `None`이다.
+- 트랜잭션이 롤백되어야 하는 상태(예: savepoint 없는 중첩 블록에서 오류가 난 뒤의 `TransactionManagementError`)라서
+  `async_atomic`이 거부한 구문(또는 스트림 / savepoint 호출)은 세지 않는다. 실행되기 전에 거부되기 때문이다.
+  Django는 이런 구문도 기록하므로 `assertNumQueries`는 이를 센다.
+- `async_atomic` 안의 구문, 스트림, savepoint 호출이 실행 중에 연결을 잃거나 취소되면 트랜잭션이 깨지고, 서버가
+  스스로 롤백한다. 그래서 그 뒤의 COMMIT, ROLLBACK, savepoint 호출은 보내지도 세지도 않으며, 블록 안의 이후
+  호출도 거부되고 세지 않는다. 가장 바깥의 COMMIT이나 ROLLBACK이 연결이 끊긴 것을 처음 발견하면 그 호출은
+  (실패한) 1개로 센다. Django는 연결이 끊긴 뒤에도 시도하는 ROLLBACK을 세고, 블록이 롤백 대상으로 표시되지
+  않은 채 예외 없이 끝나면 COMMIT과 그 뒤의 ROLLBACK을 모두 센다(MySQL / MariaDB에서는 블록 안의 이후 호출과,
+  블록이 끝나면서 일어나는 재연결의 설정 구문도 센다). 연결이 끊기기 전에 쿼리를 하나 실행한 블록이라면,
+  구문이나 스트림이 끊김을 발견할 때 Django는 PostgreSQL에서 4개(MySQL / MariaDB에서 5개), 여기서는 3개로 세고,
+  블록이 그 오류를 잡았으면 5(6)개와 3개, 중첩 블록의 RELEASE SAVEPOINT가 발견하면 5(7)개와 4개, COMMIT이
+  발견하면 4(5)개와 3개, ROLLBACK이 발견하면 3(4)개와 3개로 센다.
+- Django의 `TestCase` 안에서 동기 `atomic()`은 테스트 트랜잭션의 savepoint가 되지만, `async_atomic`은 자기
+  연결에서 테스트 트랜잭션 밖의 트랜잭션을 따로 연다. 그래서 롤백되는 블록은 Django에서 4개(SAVEPOINT, 쿼리,
+  ROLLBACK TO SAVEPOINT, RELEASE SAVEPOINT), 여기서는 3개(BEGIN, 쿼리, ROLLBACK)로 센다. 커밋되는 블록은
+  개수가 같다.
+- 캡처는 블록이 끝날 때 고정되며, 블록이 예외를 던졌을 때도 마찬가지다. 끝날 때 아직 열려 있는 스트림은
+  한 번으로 세며, `time`과 `rowcount`는 `None`으로 남는다.
+- 캡처는 한 번만 쓸 수 있다(다시 진입하면 `RuntimeError`). `DATABASES`에 없는 별칭은
+  `ConnectionDoesNotExist`를 던진다. `assert_num_queries`에서 `using`은 키워드 전용이며, 호출 가능 객체를
+  넘기는 형태 `assertNumQueries(n, func)`는 제공하지 않는다.
 
 ## 데이터베이스 없이 상위 레이어 테스트하기
 

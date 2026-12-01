@@ -30,7 +30,7 @@ from tests.support.snapshot_graphs import make_one_to_one_cycle
 )
 def test_none_depths_reports_the_depths_loaded_as_none(chains, expected):
     # given
-    outcome = Outcome(snapshot_result(category_rows(*chains)), None)
+    outcome = Outcome(snapshot_result(category_rows(*chains)), None, ())
     # when
     depths = none_depths(outcome, "parent", "parent")
     # then
@@ -66,7 +66,7 @@ def test_select_related_paths_lists_every_followed_path(build, expected):
 
 def test_none_depths_reads_the_one_row_of_a_single_outcome():
     # given
-    outcome = Outcome(snapshot_result(category_chain("loaded", None)), None)
+    outcome = Outcome(snapshot_result(category_chain("loaded", None)), None, ())
     # when
     depths = none_depths(outcome, "parent", "parent")
     # then
@@ -75,7 +75,7 @@ def test_none_depths_reads_the_one_row_of_a_single_outcome():
 
 def test_none_depths_stops_at_a_back_reference():
     # given: author -> profile -> author is a back-reference to the root
-    outcome = Outcome(snapshot_result([make_one_to_one_cycle()]), None)
+    outcome = Outcome(snapshot_result([make_one_to_one_cycle()]), None, ())
     # when
     depths = none_depths(outcome, "profile", "author", "profile")
     # then
@@ -92,7 +92,7 @@ def test_none_depths_stops_at_a_back_reference():
 )
 def test_annotation_set_flags_tells_which_rows_carry_the_attribute(flags, expected):
     # given
-    outcome = Outcome(snapshot_result(categories_with_attribute("matched", *flags)), None)
+    outcome = Outcome(snapshot_result(categories_with_attribute("matched", *flags)), None, ())
     # when
     present = annotation_set_flags(outcome, "matched")
     # then

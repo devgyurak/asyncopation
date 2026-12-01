@@ -109,8 +109,9 @@ the drift test. See the `port-django-internals` skill.
 re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
 `AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`; ADR-0010, #15; the `FETCH_RAISE_PEERS` mode object in
 `_django.fetch_modes` is not public) and
-`asyncopation.testing` (`__all__`: `RecordingDriver`, `RecordingConnection`, `Statement`,
-`NoQueuedResult`, `Capabilities`, `ExecResult`). `asyncopation.drivers` is internal and
+`asyncopation.testing` (`__all__`: `capture_queries`, `assert_num_queries`, `QueryCapture`,
+`CapturedQuery`, `RecordingDriver`, `RecordingConnection`, `Statement`, `NoQueuedResult`,
+`Capabilities`, `ExecResult`). `asyncopation.drivers` is internal and
 experimental, not public API.
 A public API that pins a connection outside a transaction must first settle ADR-0001 Decision 6c's MySQL/MariaDB limit (maintainer decision 2026-11-30).
 Changing a public signature needs an ADR (`write-adr` skill) and a CHANGELOG entry.

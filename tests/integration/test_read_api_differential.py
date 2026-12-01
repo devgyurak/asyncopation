@@ -29,6 +29,7 @@ from tests.support.read_api import (
     compare,
     compare_aobjects,
     compare_chained_aobjects,
+    compare_in_pin,
     compare_in_transaction,
     compare_manager_method,
     gathered_aget_and_iteration,
@@ -206,6 +207,32 @@ async def test_aget_with_select_related_matches_sync(async_env, book_pk):
     assert pair.async_ == pair.sync
 
 
+@pytest.mark.parametrize("op", ["acount", "afirst", "aexists"])
+async def test_a_read_and_its_sync_counterpart_each_count_one_query(async_env, op):
+    # when
+    pair = await compare(Book.objects.all, op)
+    # then: a broken counter must not pass as 0 == 0 (#9)
+    assert pair.sync.queries == (("default", 1),)
+    assert pair.async_.queries == (("default", 1),)
+
+
+async def test_a_read_in_a_transaction_counts_begin_and_commit_like_sync(async_env, book_pk):
+    # when
+    pair = await compare_in_transaction(Book.objects.select_for_update, "aget", pk=book_pk)
+    # then: BEGIN, SELECT ... FOR UPDATE, COMMIT, as Django 6.1 counts them
+    assert pair.sync.queries == (("default", 3),)
+    assert pair.async_.queries == pair.sync.queries
+
+
+async def test_a_failing_read_in_a_transaction_counts_begin_and_rollback_like_sync(async_env):
+    # when: no book has this pk, so both transactions roll back
+    pair = await compare_in_transaction(Book.objects.select_for_update, "aget", pk=-1)
+    # then: BEGIN, SELECT ... FOR UPDATE, ROLLBACK
+    assert pair.sync.error_type == "harness.catalog.models.Book.DoesNotExist"
+    assert pair.sync.queries == (("default", 3),)
+    assert pair.async_ == pair.sync
+
+
 async def test_aget_with_select_for_update_in_a_transaction_matches_sync(async_env, book_pk):
     # when
     pair = await compare_in_transaction(Book.objects.select_for_update, "aget", pk=book_pk)
@@ -364,16 +391,36 @@ async def test_aexists_matches_sync(async_env, build):
     assert pair.async_ == pair.sync
 
 
-# -- inside and outside a pinned connection ------------------------------------------------------
+# -- in async_atomic, in a pin alone, outside a pin ------------------------------------------------
 
 
 @pytest.mark.parametrize("op", ["acount", "aexists"])
-async def test_a_locking_read_inside_a_pin_matches_sync_in_a_transaction(async_env, op):
+async def test_a_locking_read_in_async_atomic_matches_sync_in_a_transaction(async_env, op):
     # when
     pair = await compare_in_transaction(locked_sliced, op)
     # then
     assert pair.sync.error is None
     assert pair.async_ == pair.sync
+
+
+@pytest.mark.parametrize("op", ["acount", "aexists"])
+async def test_a_locking_read_inside_a_pin_alone_returns_the_sync_value_of_a_transaction(
+    async_env, op
+):
+    # when
+    pair = await compare_in_pin(locked_sliced, op)
+    # then
+    assert pair.sync.error is None
+    assert (pair.async_.value, pair.async_.error) == (pair.sync.value, pair.sync.error)
+
+
+@pytest.mark.parametrize("op", ["acount", "aexists"])
+async def test_a_locking_read_inside_a_pin_alone_runs_only_the_read(async_env, op):
+    # when
+    pair = await compare_in_pin(locked_sliced, op)
+    # then: no BEGIN / COMMIT on the async side, the sync transaction counts both
+    assert pair.async_.queries == (("default", 1),)
+    assert pair.sync.queries == (("default", 3),)
 
 
 async def test_aexists_of_a_locking_queryset_outside_a_pin_raises_like_sync(async_env):
@@ -578,12 +625,25 @@ async def test_a_filled_result_cache_answers_with_the_sync_value(async_env, op):
     assert cached.value == expected
 
 
-@pytest.mark.parametrize("op", ["acount", "aexists", "afirst"])
-async def test_a_filled_result_cache_answers_without_a_statement(async_env, op):
+@pytest.mark.parametrize(
+    ("build", "op", "queries"),
+    [
+        pytest.param(Book.objects.all, "acount", 0, id="ordered-acount"),
+        pytest.param(Book.objects.all, "aexists", 0, id="ordered-aexists"),
+        pytest.param(Book.objects.all, "afirst", 0, id="ordered-afirst"),
+        pytest.param(AuthorProfile.objects.all, "acount", 0, id="unordered-acount"),
+        pytest.param(AuthorProfile.objects.all, "aexists", 0, id="unordered-aexists"),
+        # Django's `first()` of an unordered QuerySet (no Meta ordering) queries
+        # `order_by("pk")[:1]`, cache or not
+        pytest.param(AuthorProfile.objects.all, "afirst", 1, id="unordered-afirst"),
+    ],
+)
+async def test_a_filled_result_cache_runs_the_queries_django_runs(async_env, build, op, queries):
     # when
-    cached = await read_with_filled_cache(Book.objects.all, op)
+    cached = await read_with_filled_cache(build, op)
     # then
-    assert cached.statements == 0
+    assert cached.sync_queries == (("default", queries),)
+    assert cached.queries == cached.sync_queries
 
 
 _NO_ROWS = [
@@ -606,13 +666,14 @@ async def test_acount_of_an_empty_result_cache_is_zero_without_a_statement(async
     # when
     cached = await read_with_filled_cache(build, "acount")
     # then
-    assert cached.statements == 0
+    assert cached.sync_queries == (("default", 0),)
+    assert cached.queries == cached.sync_queries
 
 
 # -- async for ------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
+_ITERATED = pytest.mark.parametrize(
     "build",
     [
         pytest.param(Book.objects.all, id="books"),
@@ -621,6 +682,9 @@ async def test_acount_of_an_empty_result_cache_is_zero_without_a_statement(async
         pytest.param(partial(Book.objects.filter, pk__in=[]), id="empty"),
     ],
 )
+
+
+@_ITERATED
 async def test_async_for_yields_what_the_sync_list_holds(async_env, build):
     # when
     iterated = await iterate_twice(build)
@@ -636,11 +700,13 @@ async def test_async_for_fills_the_result_cache(async_env):
     assert iterated.cached
 
 
-async def test_a_second_async_for_issues_no_statement(async_env):
+@_ITERATED
+async def test_a_second_async_for_issues_no_statement(async_env, build):
     # when
-    iterated = await iterate_twice(Book.objects.all)
+    iterated = await iterate_twice(build)
     # then
-    assert iterated.second_statements == 0
+    assert iterated.sync_second_queries == (("default", 0),)
+    assert iterated.second_queries == iterated.sync_second_queries
 
 
 async def test_a_second_async_for_yields_the_same_rows(async_env):
@@ -659,6 +725,7 @@ async def test_gathered_reads_run_concurrently(async_env, book_pk):
     # when
     gathered = await gathered_reads(partial(Book.objects.filter, pk=book_pk))
     # then
+    assert gathered.errors == (None, None, None)
     assert gathered.peak_on_the_server == 3
 
 
@@ -682,6 +749,7 @@ async def test_gathered_reads_release_every_connection(async_env, book_pk):
     # when
     gathered = await gathered_reads(partial(Book.objects.filter, pk=book_pk))
     # then
+    assert gathered.errors == (None, None, None)
     assert gathered.in_use_after == 0
 
 

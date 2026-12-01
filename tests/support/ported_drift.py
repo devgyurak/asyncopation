@@ -52,6 +52,7 @@ _SRC = _ROOT / "src" / "asyncopation"
 _LEDGER = _ROOT / "docs" / "django-api-ledger.toml"
 _DESCRIPTORS = "db/models/fields/related_descriptors.py"
 _RELATED = "db/models/fields/related.py"
+_QUERY_UTILS = "db/models/query_utils.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
@@ -92,6 +93,16 @@ PORTED: Pins = {
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.fetch_one"): ("9e0299b1f959855b",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.fetch_many"): ("171501f5d8fdccbd",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.get_prefetch_querysets"): ("0be7db77372ee4a1",),
+    # The deferred-field fetcher and the nested attname loads of `afetch()` (#15, PR 4;
+    # `_django/deferred.py`, `fetch/field.py`, `_django/fetch.py`'s `deferred_read`). The same digests
+    # on 6.1.3, stable/6.1.x (6.1.4 alpha) and main, checked 2026-12-01.
+    (_QUERY_UTILS, "DeferredAttribute.__get__"): ("1654febd11992b7c",),
+    (_QUERY_UTILS, "DeferredAttribute._check_parent_chain"): ("5280494f4eb4fa72",),
+    (_QUERY_UTILS, "DeferredAttribute.fetch_one"): ("74c2007e5ebdfc3e",),
+    (_QUERY_UTILS, "DeferredAttribute.fetch_many"): ("637931d7efc09554",),
+    ("db/models/base.py", "Model.refresh_from_db"): ("0069ebaa6af9ec14",),
+    ("db/models/query.py", "QuerySet.in_bulk"): ("92897af0c210b2c5",),
+    (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -118,18 +129,46 @@ REUSED: Pins = {
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_queryset"): ("5d79a247e186d98b",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.is_cached"): ("03d9517ebb1fc2fb",),
     # Called by the `afetch()` fetchers (#15, PR 3). The relation-value readers run no I/O once the
-    # attnames they read are loaded, which `_django.fetch.refuse_deferred` makes sure of first.
+    # attnames they read are loaded, which `afetch()` makes sure of first (ADR-0010 Decision 2's
+    # nested loads: `_django.fetch.deferred_read`, the port of `get_instance_value_for_fields`'
+    # attname choice, finds a deferred one).
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.RelatedObjectDoesNotExist"): ("940012d5e2131e76",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.RelatedObjectDoesNotExist"): ("064c75b6acaed9d9",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.get_queryset"): ("5c2e4c991c6c2687",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.is_cached"): ("b305faebd8f75797",),
-    (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
     (_RELATED, "ForeignObject.get_local_related_value"): ("01f658cbfffd0231",),
     (_RELATED, "ForeignObject.get_foreign_related_value"): ("7a411ee6a573bf60",),
     (_RELATED, "RelatedField.get_reverse_related_filter"): ("8b801bedd6055065",),
     (_RELATED, "RelatedField.get_forward_related_filter"): ("5f71fd138f2cce85",),
     ("db/models/base.py", "Model._is_pk_set"): ("3b6c5663032cede6",),
     ("db/models/options.py", "Options.get_ancestor_link"): ("0a8da3b911ff418f",),
+    # Called by the deferred-field fetcher (#15, PR 4): `get_deferred_fields` reads `__dict__` only;
+    # `ImageField.contribute_to_class` connects the `post_init` handler that
+    # `_django.fetch.refuse_image_field` refuses only with dimension fields (a behaviour pin).
+    ("db/models/base.py", "Model.get_deferred_fields"): ("e675e19189791431",),
+    ("db/models/fields/files.py", "ImageField.contribute_to_class"): ("a59a1577f27de1aa",),
+    # Run through `getattr` / `setattr` on a loaded `FileField` / `ImageField` value, no I/O:
+    # `FileDescriptor.__get__` builds the `FieldFile`, never opens it; `ImageFileDescriptor.__set__`
+    # updates the dimensions only when a previous value was in `__dict__` (never for a deferred
+    # load); `update_dimension_fields` returns at once without dimension fields (the condition
+    # `refuse_image_field` mirrors). The same digests on 6.1.3, stable/6.1.x and main (2026-12-01).
+    ("db/models/fields/files.py", "ImageField.update_dimension_fields"): ("9695b06b8fa3b366",),
+    ("db/models/fields/files.py", "ImageFileDescriptor.__set__"): ("dc3a12cc840f6a6e",),
+    ("db/models/fields/files.py", "FileDescriptor.__get__"): ("d2c9a84028dfc594",),
+    # `FileDescriptor.__set__` (a `FileField`'s value written back): a plain `__dict__` write.
+    ("db/models/fields/files.py", "FileDescriptor.__set__"): ("94868c699214908f",),
+    # Run by the deferred-field loads' `setattr` of a foreign key attname: it drops the cached
+    # relation when the value changes (no I/O). The same digest on 6.1.3, stable/6.1.x and main
+    # (2026-12-01).
+    (_DESCRIPTORS, "ForeignKeyDeferredAttribute.__set__"): ("a7ada39ac8228ad2",),
+    # The relation cache the ported fetchers read and fill, and that `afetch` takes the key
+    # write-back's copy off and puts back (`detach_copy` / `restore_copy`, which rely on
+    # `get_cached_value(default=)`): `fields_cache` dict operations, no I/O. The same digests on
+    # 6.1.3, stable/6.1.x and main (2026-12-01).
+    ("db/models/fields/mixins.py", "FieldCacheMixin.get_cached_value"): ("ccd719be93575196",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.is_cached"): ("eb1efcca2f1e8cde",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.set_cached_value"): ("d36e536571c2bea4",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.delete_cached_value"): ("35ce8278eb093e53",),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
@@ -138,6 +177,8 @@ PORT_FILES = (
     "engine/prefetch_level.py",
     "_django/query.py",
     "_django/fetch.py",
+    "_django/deferred.py",
+    "fetch/field.py",
     "fetch/forward.py",
     "fetch/reverse.py",
     "fetch/api.py",
@@ -192,7 +233,7 @@ def ledger_version(key: tuple[str, str]) -> str:
     """The ``verified_against`` of the ledger entry that covers the function ``key`` names: an
     ``[[internal]]`` entry naming it or its class, else an ``[[attribute]]`` entry of its class (a
     reused method called through registered attributes of its class, such as
-    ``ForeignObject.get_instance_value_for_fields`` behind ``get_local_related_value``)."""
+    ``ForeignKeyDeferredAttribute.__set__`` behind ``ForeignKeyDeferredAttribute.field``)."""
     module = "django." + key[0].removesuffix(".py").replace("/", ".")
     names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
     ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))

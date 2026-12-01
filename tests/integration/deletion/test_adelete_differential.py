@@ -9,7 +9,7 @@ import pytest
 from hypothesis import given, settings
 
 from harness.catalog.models import DB_HUB_FALLBACK
-from tests.support.backends import POSTGRESQL_ONLY
+from tests.support.backends import PGCATALOG_ONLY
 from tests.support.deletion.live import (
     CASE_NAMES,
     CASE_PARAMS,
@@ -161,13 +161,15 @@ async def test_adelete_lets_the_database_delete_children_and_null_nullables(dele
     assert pair.ours.rows["catalog.DbNullable"][0][1] is None
 
 
-@POSTGRESQL_ONLY
+@PGCATALOG_ONLY
 async def test_adelete_lets_the_database_set_the_default_on_postgresql(delete_env):
     # when
     pair = await compare("db-hub-0")
     # then: d-0 now references the fallback hub
-    assert pair.ours.rows["catalog.DbDefaultChild"] == pair.django.rows["catalog.DbDefaultChild"]
-    assert pair.ours.rows["catalog.DbDefaultChild"][0][1] == DB_HUB_FALLBACK
+    assert (
+        pair.ours.rows["pgcatalog.DbDefaultChild"] == pair.django.rows["pgcatalog.DbDefaultChild"]
+    )
+    assert pair.ours.rows["pgcatalog.DbDefaultChild"][0][1] == DB_HUB_FALLBACK
 
 
 async def test_adelete_of_a_hub_past_a_chunk_deletes_every_spoke(delete_env):

@@ -3,7 +3,7 @@
 Relations: FK (Book.author, Author.publisher), O2O (AuthorProfile.author), M2M (Book.tags),
 reverse FK (Author.books), GenericForeignKey (Comment.target), self-referential FK
 (Category.parent), multi-table inheritance (Restaurant extends Place, whose FK Place.owner the
-child inherits).
+child inherits), an FK without a database constraint whose seeded value may dangle (Review.book).
 Composite primary key: BookEdition (book FK + number).
 FieldZoo exists to catch per-driver type conversion differences (datetime/Decimal/JSON/UUID/bytes).
 on_delete coverage (#22, ADR-0013): every built-in handler in two groups that share no model,
@@ -13,8 +13,8 @@ along one reference chain (checks models.E050, fields.E323). Python group: `Hub`
 `SET(value)`), `Loose` (DO_NOTHING, no constraint); the RESTRICT diamond `Artist` / `Album` /
 `Song` (Django's documentation example); `Kiosk`, a multi-table child of `Venue` whose own FK to
 `Market` cascades. Database group: `DbHub` with `DbChild` (DB_CASCADE) -> `DbGrandchild`
-(DB_CASCADE), `DbNullable` (DB_SET_NULL) and `DbDefaultChild` (DB_SET_DEFAULT, PostgreSQL only:
-MySQL and MariaDB do not support ON DELETE SET DEFAULT).
+(DB_CASCADE) and `DbNullable` (DB_SET_NULL); `harness.pgcatalog.DbDefaultChild` adds DB_SET_DEFAULT
+(PostgreSQL only: MySQL and MariaDB do not support ON DELETE SET DEFAULT).
 """
 
 from __future__ import annotations
@@ -210,7 +210,7 @@ never collides with an auto-generated pk."""
 HUB_FALLBACK_SET = -2
 """The pk of the `Hub` that `Fallback.set_to` is set to (`SET(value)`)."""
 DB_HUB_FALLBACK = -1
-"""The pk of the `DbHub` the database sets `DbDefaultChild.hub` to (DB_SET_DEFAULT)."""
+"""The pk of the `DbHub` the database sets `pgcatalog.DbDefaultChild.hub` to (DB_SET_DEFAULT)."""
 
 
 class Hub(models.Model):
@@ -410,21 +410,17 @@ class DbNullable(models.Model):
         ordering = ["pk"]
 
 
-class DbDefaultChild(models.Model):
-    """DB_SET_DEFAULT: PostgreSQL only (MySQL and MariaDB have no ON DELETE SET DEFAULT, Django's
-    `supports_on_delete_db_default`), so the table is not created there and nothing references
-    it."""
+class Review(models.Model):
+    """A non-null FK without a database constraint (`db_constraint=False`): the seed points some
+    reviews at a Book that does not exist, the dangling key on which Django's `fetch_one` and
+    `fetch_many` differ (ADR-0010 Context: `DoesNotExist` vs. `None` cached)."""
 
     aobjects = AsyncObjects()
 
-    hub = models.ForeignKey(  # ty: ignore[no-matching-overload] - django-types lacks Django 6.1's on_delete API
-        DbHub,
-        db_default=DB_HUB_FALLBACK,
-        on_delete=models.DB_SET_DEFAULT,  # ty: ignore[missing-attribute] - django-types lacks Django 6.1's on_delete API
-        related_name="default_children",
+    book = models.ForeignKey(
+        Book, on_delete=models.DO_NOTHING, db_constraint=False, related_name="reviews"
     )
-    label = models.CharField(max_length=50)
+    rating = models.PositiveSmallIntegerField()
 
     class Meta:
         ordering = ["pk"]
-        required_db_features = {"supports_on_delete_db_default"}

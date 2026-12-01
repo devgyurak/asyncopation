@@ -35,7 +35,3 @@ MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific 
 SELF_SELECT_UPDATE_ONLY = pytest.mark.skipif(
     VENDOR == "mysql", reason="MySQL runs a pre-select query while compiling a joined UPDATE"
 )
-DB_SET_DEFAULT_ONLY = pytest.mark.skipif(
-    VENDOR != "postgresql",
-    reason="MySQL and MariaDB have no ON DELETE SET DEFAULT: catalog.DbDefaultChild is not created",
-)

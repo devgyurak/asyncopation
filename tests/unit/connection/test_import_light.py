@@ -38,6 +38,9 @@ from tests.support.lifecycle_scripts import (
             id="lazy-transaction",
         ),
         pytest.param(
+            "from asyncopation import afetch, AsyncFetch, AFETCH_ONE, AFETCH_PEERS", id="fetch-api"
+        ),
+        pytest.param(
             "import asyncopation.connection as c; c.setup; c.close; c.configure", id="reexports"
         ),
     ],
@@ -214,3 +217,27 @@ def test_the_transaction_api_is_listed_in_the_package_all_without_loading_it():
     )
     # then
     assert (ran.returncode, ran.stdout) == (0, "['asyncopation', 'asyncopation.errors']")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param("import asyncopation", id="package"),
+        pytest.param("from asyncopation import ConcurrentQueryError", id="error-import"),
+    ],
+)
+def test_the_fetch_api_is_not_loaded_until_it_is_accessed(statement):
+    # when
+    ran = run_isolated(module_loaded_script(statement, "asyncopation.fetch"))
+    # then
+    assert (ran.returncode, ran.stdout) == (0, "False")
+
+
+@pytest.mark.parametrize("name", ["afetch", "AsyncFetch", "AFETCH_ONE", "AFETCH_PEERS"])
+def test_accessing_a_fetch_export_loads_the_fetch_api(name):
+    # when
+    ran = run_isolated(
+        module_loaded_script(f"import asyncopation; asyncopation.{name}", "asyncopation.fetch")
+    )
+    # then
+    assert (ran.returncode, ran.stdout) == (0, "True")

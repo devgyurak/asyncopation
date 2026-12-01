@@ -33,7 +33,8 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 import pytest
-from django.db import connection, connections, transaction
+from django.apps import apps
+from django.db import connections, transaction
 from django.db.models import Model, QuerySet, signals
 from django.test.utils import CaptureQueriesContext
 
@@ -43,7 +44,6 @@ from harness.catalog.models import (
     Book,
     Category,
     DbChild,
-    DbDefaultChild,
     DbGrandchild,
     DbHub,
     DbNullable,
@@ -154,7 +154,9 @@ def ondelete_tables() -> tuple[type[Model], ...]:
         Hub, Spoke, Rim, Guard, Fallback, Loose, Artist, Album, Song, Venue, Market, Kiosk,
         DbHub, DbChild, DbGrandchild, DbNullable, Tag, Book.tags.through, Category,
     ]  # fmt: skip
-    if DbDefaultChild._meta.can_migrate(cast(Any, connection)):
+    if apps.is_installed("harness.pgcatalog"):
+        from harness.pgcatalog.models import DbDefaultChild
+
         models.append(DbDefaultChild)
     return tuple(models)
 

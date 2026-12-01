@@ -13,6 +13,7 @@
 - Amended: 2026-11-30 (#81, PR #87) - Decision 2 (a deprecation warning that Django attributes to the first frame outside Django points at an Asyncopation frame instead of the caller when a proxied Django method builds the QuerySet or the engine compiles or materializes it; the location is accepted, and patching Django's location helpers is deferred to #84) and Decision 4 (the instances of a `from_db()` override that does not accept `fetch_mode` get the QuerySet's fetch mode, which Django's sync ORM leaves at `FETCH_ONE`), a new Consequences bullet and new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #87 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, changes applied)
 - Amended: 2026-11-30 (#15, PR #85) - Decision 4 (under `FETCH_RAISE_PEERS`, the mode #15 applies, a None that a `from_db()` override returns is passed through without becoming a peer, at the root and at a `select_related()` level, where Django's `FETCH_PEERS` raises `TypeError`; the populators of a model that overrides `from_db()` get a ported `populate`) and the PR #87 Validation item on `from_db()` overrides without `fetch_mode` (the `FETCH_RAISE_PEERS` cases it announces are added, `afetch()` over legacy peers moves to the PR that adds `afetch()`; the None case is pinned in `FETCH_RAISE` and `FETCH_RAISE_PEERS`; an override that accepts `fetch_mode` and the AST pin of the ported `populate` are added); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #85 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Validation (the two #81 integration items run on MySQL and MariaDB now that the asyncmy driver exists); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
+- Amended: 2026-12-01 (#15, PR #91) - Validation (the `afetch()` part of the `from_db()` item, which the PR #85 amendment moved to the PR that adds `afetch()`, is done); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #91 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, 2 required changes applied); L418 rewrite re-confirmed by maintainer (@devgyurak), 2026-12-01 in the PR #91 review
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -416,3 +417,8 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   `_django.query._populate` against Django's `RelatedPopulator.populate` by its AST (the body is
   equal once the one `obj is not None` guard is removed; the parameters are equal). The sync ORM's
   `FETCH_RAISE` gives the same rows and caches for a legacy None. The `afetch()` part moves to the #15 PR that adds `afetch()`.*
+  *Amended 2026-12-01 (#15, PR #91): the `afetch()` part is done:
+  `tests/integration/test_afetch_legacy_from_db.py` (PostgreSQL, MySQL, MariaDB) loads a
+  relation of legacy instances (peers of one `aq()` evaluation) and one whose loaded objects come
+  through a legacy `from_db()`: one statement for all the peers, each caching the object its key
+  names, and the loaded objects are `FETCH_RAISE_PEERS` sharing one peers list.*

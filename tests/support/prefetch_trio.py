@@ -19,8 +19,15 @@ from django.db.models import FETCH_PEERS, prefetch_related_objects  # ty: ignore
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import run_scopeless_core
-from harness.catalog.models import Author, Book, Category, Restaurant
-from harness.seed import N_AUTHORS, N_BOOKS, N_CATEGORIES, N_RESTAURANTS
+from harness.catalog.models import Author, AuthorProfile, Book, Category, Place, Restaurant, Review
+from harness.seed import (
+    N_AUTHORS,
+    N_BOOKS,
+    N_CATEGORIES,
+    N_PLACES,
+    N_RESTAURANTS,
+    N_REVIEWS,
+)
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_row
 from tests.support.sync_runner import run_core_sync
@@ -59,6 +66,12 @@ CASES: dict[str, tuple[Build, str]] = {
     "restaurant-inherited-fk": (lambda: list(Restaurant.objects.order_by("pk")), "owner"),
     "partly-cached": (_partly_cached_books, "author"),
     "dangling-author": (_books_with_a_dangling_author, "author"),
+    "review-dangling-book": (lambda: list(Review.objects.order_by("pk")), "book"),
+    # one-to-ones (#15, PR 3): their `get_prefetch_querysets` is ported split before evaluation
+    "profile-author": (lambda: list(AuthorProfile.objects.order_by("pk")), "author"),
+    "restaurant-place-ptr": (lambda: list(Restaurant.objects.order_by("pk")), "place_ptr"),
+    "author-profile": (lambda: list(Author.objects.order_by("pk")), "profile"),
+    "place-restaurant": (lambda: list(Place.objects.order_by("pk")), "restaurant"),
     "no-instance": (lambda: [], "author"),
     "unknown-name": (lambda: list(Book.objects.order_by("pk")[:2]), "nothing"),
     "not-a-relation": (lambda: list(Book.objects.order_by("pk")[:2]), "title"),
@@ -83,7 +96,19 @@ EXPECTED_CACHED = {
     "restaurant-inherited-fk": N_RESTAURANTS,
     "partly-cached": N_BOOKS,
     "dangling-author": 4,  # the slice of four; the dangling one caches None
+    "review-dangling-book": N_REVIEWS,  # the two dangling reviews cache None
+    "profile-author": N_AUTHORS // 2,  # every profile's author
+    "restaurant-place-ptr": N_RESTAURANTS,
+    "author-profile": N_AUTHORS,  # an author without a profile caches None
+    "place-restaurant": N_PLACES,  # a place that is not a restaurant caches None
     "no-instance": 0,
+}
+# Of those, the instances whose relation is cached as None, for the cases where some are: a
+# dangling key or a missing reverse one-to-one, not only "every instance cached something".
+EXPECTED_NONE = {
+    "review-dangling-book": 2,
+    "author-profile": N_AUTHORS - N_AUTHORS // 2,
+    "place-restaurant": N_PLACES - N_RESTAURANTS,
 }
 # every case Django does not reject: one without an `EXPECTED_CACHED` entry fails with a KeyError
 SUCCEEDING_CASES = [pytest.param(name, id=name) for name in CASES if name not in FAILING_CASES]
@@ -96,6 +121,15 @@ def cached_relation_count(name: str, outcome: Any) -> int | None:
     lookup = CASES[name][1]
     rows = outcome[0]
     return sum(1 for _snapshot, _prefetched, cached in rows if lookup in dict(cached))
+
+
+def cached_none_count(name: str, outcome: Any) -> int | None:
+    """How many instances in the state `outcome` cache None for the case's lookup."""
+    if outcome_kind(outcome) == "error":
+        return None
+    lookup = CASES[name][1]
+    rows = outcome[0]
+    return sum(1 for _snapshot, _prefetched, cached in rows if dict(cached).get(lookup, 0) is None)
 
 
 def outcome_kind(outcome: Any) -> str:

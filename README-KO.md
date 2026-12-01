@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=5c08020c7f46 -->
+<!-- i18n: source=README.md source-sha256=f45132c68a29 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -75,8 +75,8 @@ titles = await aq(Book.objects.values_list("title", flat=True)).alist()
 `aq()`는 넘겨받은 QuerySet의 복제본을 감싼다(예외는 결과 캐시가 이미 채워진 QuerySet이며, `alist()`는 그 캐시를 읽기만 한다. prefetch된 관계 매니저나 사용자 정의 메서드가 돌려주는 보관된 QuerySet이 여기에 해당한다). 따라서 `alist()`는 래퍼 자신의 캐시를 채울 뿐 사용자의 QuerySet은 건드리지 않는다. 클래스 속성에 보관한 QuerySet이 이후 요청에 오래된 행을 돌려주는 일이 없다. 조합에도 같은 규칙이 적용된다(`aq(Book.objects.none()) | qs`, `.union(qs)`는 Django가 `qs` 자체를 돌려주지만 결과는 복제본이다). 사용자 정의 체이닝 메서드는 새 QuerySet을 돌려줘야 한다. 인자 안에 중첩된 래퍼(`Prefetch(queryset=aq(...))`, 리스트, `Q`)는 풀리지 않으며 지원하지 않는다. 대신 `.queryset`을 넘긴다. `|`, `&`, `^`에서는 래퍼를 왼쪽에 두어야 한다. `QuerySet | aq(...)`는 래퍼에 위임하지 않는 Django 연산자를 그대로 실행하므로 `aq()`의 예외 발생 fetch 모드가 적용되지 않은 일반 QuerySet을 돌려준다. 결과 캐시가 이미 채워진 QuerySet(prefetch된 관계 매니저, 동기로 평가된 QuerySet)을 감싸면 그 캐시의 인스턴스는 처음 로드될 때의 fetch 모드를 유지하며, 그 모드는 동기로 지연 로드할 수 있다(`aq()`의 예외 발생 모드가 아니다). Manager가 막 만든 QuerySet은 그대로 사용한다(`Manager.get_queryset()`은 Django의 매니저와 관계 매니저처럼 새 QuerySet을 돌려준다고 가정한다). `aq()`와 `aobjects`는 예외를 내는 fetch 모드를 적용한다. 로드되지 않은 관계나 deferred 필드에 접근하면 동기 쿼리를
 실행하는 대신 `FieldFetchBlocked`(Django의 메시지에 `afetch()`를 안내하는 note가 붙는다)가 발생한다.
 이 모드는 `FETCH_PEERS`처럼 peers도 추적하는 Django의 `FETCH_RAISE`다(내부 이름 `FETCH_RAISE_PEERS`, ADR-0010).
-한 쿼리가 로드한 인스턴스는 peers 리스트를 공유하므로, 앞으로 추가될 `afetch()`(#15)는 그 인스턴스 전체의 관계를 쿼리 한 번으로
-로드할 수 있다. 인스턴스를 pickle하면 모드는 `asyncopation._django.fetch_modes`에 대한 참조로 저장되므로, unpickle하려면
+한 쿼리가 로드한 인스턴스는 peers 리스트를 공유하므로, `afetch()`(아래)는 그 인스턴스 전체의 관계를 쿼리 한 번으로
+로드한다. 인스턴스를 pickle하면 모드는 `asyncopation._django.fetch_modes`에 대한 참조로 저장되므로, unpickle하려면
 Asyncopation이 설치돼 있어야 한다. Django의 `FETCH_RAISE`인 QuerySet을 넘기면 이 모드로 복제된다. 동기 평가(`list(aq(qs))`, `aq(qs).get()`,
 `len(...)`, `aq(qs).iterator()`, `aq(qs)[::2]` 같은 step 슬라이스)는
 `asyncopation.SyncEvaluationError`를 내고, 아직 구현되지 않은 `a*` 메서드(`acreate`, `aiterator` 등)와
@@ -157,6 +157,56 @@ password=make_password(password))` 같은 서브클래스 메서드로 만들 �
 이벤트 루프에서 해시를 계산하므로, 그 CPU 시간 동안 루프를 막는다.
 
 `aobjects`는 교체되어 쓰이지 않는 모델을 거부하지 않으므로, 실제로 사용하는 모델에 붙여야 한다.
+
+## 관계 로드하기: `afetch()`
+
+`aq()` / `aobjects`가 로드하지 않은 관계를 읽으면 `FieldFetchBlocked`가 발생한다. 관계는
+`afetch()`로 로드하며(ADR-0010), 그 뒤에는 일반 속성 접근이 동작한다.
+
+```python
+from asyncopation import AFETCH_ONE, AsyncFetch, AsyncObjects, afetch
+
+
+class Book(models.Model):
+    aobjects = AsyncObjects()
+    afetch = AsyncFetch()  # 선택: `await book.afetch("author")`
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+
+
+books = await Book.aobjects.filter(published=True).alist()
+author = await afetch(books[0], "author")  # `books`의 모든 책의 저자: 쿼리 한 번
+books[1].author  # 이미 로드됨: 쿼리도 오류도 없다
+profile = await afetch(author, "profile", mode=AFETCH_ONE)  # 이 저자만
+AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(...)`
+```
+
+- `await afetch(instance, name)`은 Django의 `FETCH_PEERS`(기본값, `AFETCH_PEERS`) 또는
+  `FETCH_ONE`(`AFETCH_ONE`)에서 `instance.<name>`이 돌려주거나 발생시키는 것을 그대로 돌려주거나
+  발생시킨다. Django의 예외와 메시지(`RelatedObjectDoesNotExist`, 행이 사라진 키의 `DoesNotExist`)도
+  같다.
+- `AFETCH_PEERS`는 인스턴스에 살아 있는 다른 peer가 있으면, 아직 관계가 없는 모든 peer의 관계를
+  쿼리 한 번으로 로드한다. peer는 한 `alist()`의 인스턴스, 한 `select_related` 단계의 인스턴스, 앞선
+  `afetch()` 한 번이 로드한 인스턴스, 동기 ORM이 `FETCH_PEERS`로 로드한 인스턴스다. 그렇지 않으면
+  인스턴스 자신의 관계만 로드한다(`aget()` 결과, unpickle한 인스턴스, 자식에서 만든 MTI 부모).
+  Django처럼 두 경로는 행이 사라진 키에서 다르게 동작한다. peer가 있으면 관계가 None으로 캐시되고
+  (Django 6.1.3은 그 읽기에서 None을 돌려주고 다음 읽기에서 예외를 발생시키며, 6.1.4는 두 번 모두
+  예외를 발생시킨다), 혼자이면 `DoesNotExist`가 발생하고 아무것도 캐시되지 않는다.
+- 지원하는 이름: 정방향 외래 키와 일대일 관계(MTI 부모 링크 포함. `AFETCH_ONE`은 자식의 컬럼으로
+  쿼리 없이 부모를 만든다), 역방향 일대일 관계. 이미 로드된 관계(`select_related`, 앞선 `afetch()`,
+  대입)는 쿼리를 실행하지 않는다. 역방향 외래 키, 다대다, `GenericRelation`은 `TypeError`가
+  발생하므로 `aq(instance.<name>)`을 평가한다. 필드(`afetch(book, "title")`), `GenericForeignKey`,
+  키 컬럼이 지연된 관계는 아직 `NotImplementedError`가 발생한다(#15).
+- `afetch()`가 로드하는 모든 객체는 호출한 인스턴스의 모드와 상관없이 접근 시 예외를 발생시키며,
+  한 쿼리가 로드한 객체끼리는 peer이므로 그 객체들에 대한 다음 `afetch()`도 한 번에 로드된다.
+- 다른 태스크와 함께: 쿼리가 실행되는 동안 다른 태스크가 캐시한 관계는 유지되고 반환된다. 그 사이
+  다른 태스크가 인스턴스의 키를 바꾸면 `afetch()`는 새 키로 다시 실행된다(그 태스크가 캐시한 관계는
+  쿼리 없이 반환된다). 취소된 `afetch()`는 모든
+  관계 캐시를 그대로 둔다.
+- 지원하지 않는 것: 기본 매니저가 select for update를 하는 관계 모델을 쿼리로 로드하는 경우
+  (`NotImplementedError`. Django는 그 경우 트랜잭션이 필요하다. `AFETCH_ONE`이 자식의 컬럼으로 만드는 MTI
+  부모는 쿼리를 실행하지 않으므로 거부되지 않는다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
+  `get_prefetch_querysets`를 재정의한 Django 관계 디스크립터의 서브클래스(`NotImplementedError`).
+  그 밖의 서브클래스는 기반 클래스처럼 처리되며, 그 서브클래스의 `__get__`은 호출되지 않는다.
 
 ## 데이터 삭제하기
 

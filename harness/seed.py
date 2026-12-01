@@ -16,7 +16,7 @@ import random
 import uuid
 from collections.abc import Iterable
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.apps import apps
 from django.db import connection, models, transaction
@@ -48,6 +48,8 @@ N_SPOKES = 128
 N_RIMS = 10
 N_SONGS = 11
 N_DB_HUBS = 4
+# 6 reviews, 2 of them (`_DANGLING_REVIEWS`) of a Book that does not exist.
+N_REVIEWS = 6
 
 EXPECTED_COUNTS = {
     "Publisher": N_PUBLISHERS,
@@ -77,10 +79,9 @@ EXPECTED_COUNTS = {
     "DbChild": 3,
     "DbGrandchild": 2,
     "DbNullable": 2,
+    "Review": N_REVIEWS,
 }
-PG_EXPECTED_COUNTS = {"PgFieldZoo": 4}  # harness.pgcatalog, installed on PostgreSQL only
-# catalog models whose table exists only where the backend supports them (`required_db_features`)
-DB_SET_DEFAULT_EXPECTED_COUNTS = {"DbDefaultChild": 2}
+PG_EXPECTED_COUNTS = {"PgFieldZoo": 4, "DbDefaultChild": 2}  # harness.pgcatalog, PostgreSQL only
 
 _EPOCH = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 
@@ -202,6 +203,7 @@ def seed() -> None:
         _seed_categories()
         _seed_places(authors)
         _seed_ondelete()
+        _seed_reviews(books)
 
 
 def _seed_categories() -> None:
@@ -247,7 +249,6 @@ def _seed_ondelete() -> None:
         Album,
         Artist,
         DbChild,
-        DbDefaultChild,
         DbGrandchild,
         DbHub,
         DbNullable,
@@ -343,13 +344,33 @@ def _seed_ondelete() -> None:
     DbNullable.objects.bulk_create(
         [DbNullable(hub=db_hubs[0], label="n-0"), DbNullable(hub=db_hubs[1], label="n-1")]
     )
-    if DbDefaultChild._meta.can_migrate(connection.alias):
+    if apps.is_installed("harness.pgcatalog"):
+        from harness.pgcatalog.models import DbDefaultChild
+
         DbDefaultChild.objects.bulk_create(
             [
                 DbDefaultChild(hub=db_hubs[0], label="d-0"),
                 DbDefaultChild(hub=db_hubs[2], label="d-1"),
             ]
         )
+
+
+_DANGLING_REVIEWS = {1, 4}  # reviews whose book does not exist
+MISSING_BOOK_ID = 10**9
+
+
+def _seed_reviews(books: list[Any]) -> None:
+    """`N_REVIEWS` reviews of the first books, the `_DANGLING_REVIEWS` ones pointing at
+    `MISSING_BOOK_ID` (the FK has no database constraint). Deterministic (no `rnd`)."""
+    from harness.catalog.models import Review
+
+    Review.objects.bulk_create(
+        Review(
+            book_id=MISSING_BOOK_ID if i in _DANGLING_REVIEWS else books[i % 3].pk,
+            rating=1 + i % 5,
+        )
+        for i in range(N_REVIEWS)
+    )
 
 
 def _field_zoo_rows() -> list[FieldZoo]:
@@ -433,11 +454,13 @@ def reset() -> None:
         Order,
         Place,
         Publisher,
+        Review,
         Tag,
     )
 
     with transaction.atomic():
         _reset_ondelete()
+        Review.objects.all().delete()  # no database constraint: nothing cascades to it
         Category.objects.all().delete()
         Place.objects.all().delete()  # cascades to the restaurants
         Order.objects.all().delete()
@@ -459,7 +482,6 @@ def _reset_ondelete() -> None:
     the fallbacks and the RESTRICT songs first; the database cascades the `Db*` children)."""
     from harness.catalog.models import (
         Artist,
-        DbDefaultChild,
         DbHub,
         DbNullable,
         Fallback,
@@ -481,7 +503,9 @@ def _reset_ondelete() -> None:
     Artist.objects.all().delete()  # cascades to the albums
     Market.objects.all().delete()  # cascades to the kiosks
     Venue.objects.all().delete()
-    if DbDefaultChild._meta.can_migrate(connection.alias):
+    if apps.is_installed("harness.pgcatalog"):
+        from harness.pgcatalog.models import DbDefaultChild
+
         DbDefaultChild.objects.all().delete()
     DbHub.objects.all().delete()  # the database cascades to the children
     DbNullable.objects.all().delete()  # set to NULL by the database, not deleted

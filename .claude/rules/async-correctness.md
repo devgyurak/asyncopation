@@ -13,7 +13,11 @@ paths:
    If Django code you call might touch a connection, route it through the compile-only wrapper
    (ADR-0008: `compile_scope` swaps it into `connections[alias]` synchronously; never `await` inside).
 2. **Ownership through `contextvars`, never thread-locals.** A task inherits a *copy* of the
-   context; children spawned by `asyncio.gather`/`TaskGroup` see the parent's values.
+   context; children spawned by `asyncio.gather`/`TaskGroup` see the parent's values. Coroutines
+   may also *share* one Context: Django's `Signal.asend` runs every async receiver of one send in
+   one Context and copies it back into the caller's. So a contextvar update reads the current
+   value when it sets it, never a value read before an `await` (`pin()`, ADR-0001 Decision 3), and
+   one receiver's pin is visible to its siblings (ADR-0013 Decision 10).
 3. **One connection = one in-flight query.** Outside a transaction borrow a pooled connection
    per query and return it in `finally`/`async with` (buffered results: release before
    materialization). Inside `async_atomic` the connection is pinned to the task that opened it;

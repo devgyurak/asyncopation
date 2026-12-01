@@ -34,9 +34,9 @@
   APPROVE WITH CHANGES, 3 changes applied; the generator-held fallback (N4) after the second
   re-review: APPROVE WITH CHANGES, 3 changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Decision 12 (the asyncmy driver arrives and `XFAIL_UNTIL_ASYNCMY` is removed, so the #19 integration tests will need no marker); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, round 9 of PR #70, changes applied)
+- Amended: 2026-12-01 (#22, PR #90) - Decision 1 (`mark_for_rollback_on_error` leaves the out-of-scope list: an internal port in `transaction.atomic`, not exported, arrives with #22's delete and update cores and marks only for the task that owns the pin; [ADR-0013](0013-async-collector-and-adelete.md) Decision 7), Decisions 7 and 8 (the exception that left it is a new source of the rollback mark and of `rollback_exc`) and Validation (a pointer to ADR-0013's tests); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied; re-confirmed 2026-12-01 after the `__all__` wording (PR #90 review))
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
-- Amended: 2026-12-01 (#22, PR #90) - Decision 1 (`mark_for_rollback_on_error` leaves the out-of-scope list: an internal port in `transaction.atomic`, not exported, arrives with #22's delete and update cores and marks only for the task that owns the pin; [ADR-0013](0013-async-collector-and-adelete.md) Decision 7), Decisions 7 and 8 (the exception that left it is a new source of the rollback mark and of `rollback_exc`) and Validation (a pointer to ADR-0013's tests); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied)
 
 ## Context
 Django 6.1.3 has no async transaction API: `django/db/transaction.py` and
@@ -150,7 +150,8 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
      (`savepoint()`, `savepoint_commit()`, `savepoint_rollback()`, `clean_savepoints()`) and
      `mark_for_rollback_on_error` (#20 / #21).
      *Amended 2026-12-01 (#22, PR #90): `mark_for_rollback_on_error(using)` arrives with #22 as an
-     internal (synchronous, Django's shape) context manager in `transaction/atomic.py` (not in `__all__`), served to the
+     internal (synchronous, Django's shape) context manager in `transaction/atomic.py` (listed in that
+     module's `__all__` for the engine's import, not exported from `asyncopation.transaction`), served to the
      engine's `MarkForRollbackOnError` request ([ADR-0013](0013-async-collector-and-adelete.md)
      Decision 7): when an `Exception` leaves it, the current executor of `using` is pinned with a
      transaction state and the current task owns it (`check_owner()` passes), it sets

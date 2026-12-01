@@ -11,3 +11,10 @@ from django.db.models import deletion as _deletion
 
 models: Any = _models
 deletion: Any = _deletion
+
+
+def queryset_only_marker(name: str) -> bool:
+    """Whether Django's ``QuerySet.<name>`` carries ``queryset_only = True``."""
+    from django.db.models import QuerySet
+
+    return getattr(vars(QuerySet)[name], "queryset_only", False) is True

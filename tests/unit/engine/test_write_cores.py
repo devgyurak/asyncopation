@@ -509,8 +509,7 @@ def test_update_queryset_core_leaves_the_queryset_s_query_untouched(alias):
 
 
 async def test_update_core_given_another_alias_than_its_run_raises_before_any_request(alias):
-    # given: driven on `alias`, told to update on `default`, inside an event loop (outside one,
-    # Django's own connection is what a synchronous runner uses)
+    # given: driven on `alias`, told to update on `default`, inside an event loop
     query = update_query(books_over(alias), {"pages": 5})
     # when
     trace = drive_scripted(update_core(query, "default"), alias)
@@ -520,14 +519,16 @@ async def test_update_core_given_another_alias_than_its_run_raises_before_any_re
     assert trace.requests == []
 
 
-def test_update_core_given_another_alias_outside_an_event_loop_runs_on_it(alias):
-    # given: no running loop, as in the sync runner on Django's own connection (ADR-0007
-    # Decision 7): Django's wrapper of `default` is what Django itself would use
+def test_update_core_given_another_alias_outside_an_event_loop_raises_too(alias):
+    # given: no running loop; a synchronous runner drives the core inside the compile scope of
+    # its alias as well (review m5 of #22: no exception for Django's real wrapper)
     query = update_query(books_over(alias), {"pages": 5})
     # when
-    trace = drive_scripted(update_core(query, "default"), alias, [3])
+    trace = drive_scripted(update_core(query, "default"), alias)
     # then
-    assert (trace.error, trace.request_names, trace.result) == (None, ["Compile", "Execute"], 3)
+    assert type(trace.error) is RuntimeError
+    assert "using='default'" in str(trace.error)
+    assert trace.requests == []
 
 
 async def test_update_queryset_core_given_another_alias_than_its_run_compiles_nothing(alias):

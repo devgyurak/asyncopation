@@ -20,7 +20,6 @@ deletion cores of #22 use them; #21's ``aupdate()`` reuses the update cores.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Sequence
 from typing import Any
 
@@ -70,9 +69,9 @@ def update_core(query: Any, using: str) -> Core[int]:
     which ``pre_sql_setup`` does nothing more) and each ancestor update. Returns the row count of
     the first non-empty statement, as Django (never ``None``). ``query`` is not mutated.
     """
-    pre = dupdate.pre_select(query, using, _require_compile_scope)
+    probe, pre = dupdate.pre_select(query, using, _require_compile_scope)
     if pre is None:
-        statement, related = query.clone(), []
+        statement, related = probe, []
     else:
         compiled = yield Compile(pre.query, ResultKind.MULTI)
         rows = yield Execute(compiled)
@@ -93,24 +92,15 @@ def update_core(query: Any, using: str) -> Core[int]:
 
 
 def _require_compile_scope(connection: Any) -> None:
-    """Refuse, inside an event loop, a ``using`` that is not the alias the core runs on:
+    """Refuse a ``using`` that is not the alias of the compile scope the core runs in:
     ``connections[using]`` would be Django's real wrapper (whose MySQL features may query the
-    server), not the compile-only one. Outside a running loop (a synchronous runner on Django's
-    own connection, ADR-0007 Decision 7) Django's wrapper is what Django itself would use."""
-    if isinstance(connection, CompileOnlyMixin) or not _loop_is_running():
+    server), not the compile-only one."""
+    if isinstance(connection, CompileOnlyMixin):
         return
     raise RuntimeError(
         f"an update core given using={connection.alias!r} must be driven by run_core() on "
         "that alias (its compile scope)"
     )
-
-
-def _loop_is_running() -> bool:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return False
-    return True
 
 
 def update_batch_core(

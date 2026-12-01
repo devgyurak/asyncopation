@@ -265,7 +265,17 @@ async def atomic_cancelled_in_flight(env: CompileEnv) -> CancelledRun:
     return CancelledRun(task.cancelled(), list(log), env.default.kinds(), registry.in_flight(ALIAS))
 
 
-async def mark_cancelled_in_flight(env: CompileEnv) -> tuple[CancelledRun, bool]:
+@dataclass(frozen=True)
+class CancelledMark:
+    run: CancelledRun
+    finally_ran: bool
+    """The ``finally`` that reads the block's state ran (so ``marked`` was observed, not assumed)."""
+    marked: bool | None
+    """Whether the cancellation marked the block's state through the mark (``None`` when the
+    ``finally`` never ran)."""
+
+
+async def mark_cancelled_in_flight(env: CompileEnv) -> CancelledMark:
     """Cancel a run inside a block while the statement of its ``MarkForRollbackOnError``'s nested
     core is in flight; also whether the cancellation marked the state through the mark (it must
     not: a ``BaseException`` passes through unmarked)."""
@@ -290,7 +300,7 @@ async def mark_cancelled_in_flight(env: CompileEnv) -> tuple[CancelledRun, bool]
     cancelled = CancelledRun(
         task.cancelled(), list(log), env.default.kinds(), registry.in_flight(ALIAS)
     )
-    return cancelled, seen == [True]
+    return CancelledMark(cancelled, len(seen) == 1, seen[0] if len(seen) == 1 else None)
 
 
 # -- signals ------------------------------------------------------------------------------------
@@ -324,12 +334,27 @@ def _receivers(kind: str, record: SignalRun) -> list[Any]:
     async def failing_receiver(**kwargs: Any) -> str:
         raise ValueError("receiver failed")
 
+    def failing_sync_receiver(**kwargs: Any) -> str:
+        raise ValueError("receiver failed")
+
     return {
         "none": [],
         "async": [async_receiver],
+        "two-async": [async_receiver, async_receiver_too(record)],
         "sync": [sync_receiver],
         "failing": [failing_receiver],
+        "failing-sync": [failing_sync_receiver],
     }[kind]
+
+
+def async_receiver_too(record: SignalRun) -> Any:
+    """A second async receiver (a distinct function: a Signal keeps one connection per receiver)."""
+
+    async def another_async_receiver(**kwargs: Any) -> str:
+        record.calls.append(kwargs)
+        return "pong"
+
+    return another_async_receiver
 
 
 async def send_signal(

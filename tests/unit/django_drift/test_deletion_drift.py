@@ -1,10 +1,13 @@
 """Drift: the shape of Django's `on_delete` handlers that `classify_on_delete` relies on (ADR-0013
 Decision 6). `SET(...)` returns a new closure per call, recognised by its module, qualified name and
 `deconstruct()`; only the non-callable form is lazy; `SKIP_COLLECTION` lists the handlers `collect`
-skips. A change here means the classifier may misread a handler."""
+skips. A change here means the classifier may misread a handler. Also the `queryset_only` marker
+on `QuerySet.delete` / `adelete` that `Model.aobjects` follows (Decision 1)."""
+
+import pytest
 
 from tests.support.deletion import lookalike
-from tests.support.deletion.handlers import deletion, models
+from tests.support.deletion.handlers import deletion, models, queryset_only_marker
 
 
 def test_set_returns_a_closure_of_django_s_deletion_module():
@@ -53,3 +56,11 @@ def test_skip_collection_holds_do_nothing_and_the_database_handlers():
     assert members == frozenset(
         {models.DO_NOTHING, models.DB_CASCADE, models.DB_SET_DEFAULT, models.DB_SET_NULL}
     )
+
+
+@pytest.mark.parametrize("name", ["delete", "adelete"])
+def test_django_marks_the_deletes_queryset_only(name):
+    # when: `Model.aobjects` refuses them because Django keeps them off managers (ADR-0013)
+    marked = queryset_only_marker(name)
+    # then
+    assert marked is True

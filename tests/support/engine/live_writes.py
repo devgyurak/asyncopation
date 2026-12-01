@@ -22,6 +22,7 @@ from django.db import IntegrityError, connections, transaction
 from django.db.models import F, Model, QuerySet, sql
 from django.dispatch import Signal
 
+from asyncopation.connection import lifecycle
 from asyncopation.engine.compiled import ResultKind
 from asyncopation.engine.cores import count_core
 from asyncopation.engine.runner import (
@@ -416,8 +417,8 @@ def _comment_delete(queryset: QuerySet[Any]) -> Core[Any]:
 
 
 def _failing_update() -> Core[Any]:
-    """One ROWCOUNT UPDATE that violates NOT NULL, through ``update_core`` (outside an event loop
-    the sync runner's Django connection is accepted)."""
+    """One ROWCOUNT UPDATE that violates NOT NULL, through ``update_core`` (driven inside the
+    compile scope of the alias's compile-only wrapper, as ``run_core`` drives it)."""
     return (yield from update_core(update_query(Book.objects.all(), FAILING_UPDATE), ALIAS))
 
 
@@ -437,18 +438,21 @@ class SyncServed:
     rows_unchanged: bool = True
 
 
-def _sync_rowcount() -> SyncServed:
+def _sync_rowcount(wrapper: Any) -> SyncServed:
     expected = Comment.objects.filter(body__startswith="on book-1").count()
     with transaction.atomic(using=ALIAS):
         result = run_core_sync(
-            _comment_delete(Comment.objects.filter(body__startswith="on book-1")), ALIAS
+            _comment_delete(Comment.objects.filter(body__startswith="on book-1")),
+            ALIAS,
+            wrapper=wrapper,
         )
         transaction.set_rollback(True, using=ALIAS)
     return SyncServed(typed(result), typed(expected))
 
 
-def _sync_empty() -> SyncServed:
-    return SyncServed(run_core_sync(_comment_delete(Comment.objects.filter(pk__in=[])), ALIAS))
+def _sync_empty(wrapper: Any) -> SyncServed:
+    core = _comment_delete(Comment.objects.filter(pk__in=[]))
+    return SyncServed(run_core_sync(core, ALIAS, wrapper=wrapper))
 
 
 def _delete_then_fail() -> Core[Any]:
@@ -457,38 +461,38 @@ def _delete_then_fail() -> Core[Any]:
     return (yield from _failing_update())
 
 
-def _sync_atomic_failure() -> SyncServed:
+def _sync_atomic_failure(wrapper: Any) -> SyncServed:
     before = table_rows()
-    result = run_core_sync(_catching(Atomic(_delete_then_fail(), False)), ALIAS)
+    result = run_core_sync(_catching(Atomic(_delete_then_fail(), False)), ALIAS, wrapper=wrapper)
     connection = connections[ALIAS]
     return SyncServed(
         result, None, connection.in_atomic_block, connection.needs_rollback, table_rows() == before
     )
 
 
-def _sync_mark_failure() -> SyncServed:
+def _sync_mark_failure(wrapper: Any) -> SyncServed:
     with transaction.atomic(using=ALIAS):
-        result = run_core_sync(_catching(MarkForRollbackOnError(_failing_update())), ALIAS)
+        core = _catching(MarkForRollbackOnError(_failing_update()))
+        result = run_core_sync(core, ALIAS, wrapper=wrapper)
         connection = connections[ALIAS]
         served = SyncServed(result, None, connection.in_atomic_block, connection.needs_rollback)
     return served
 
 
-def _sync_update() -> SyncServed:
+def _sync_update(wrapper: Any) -> SyncServed:
     """``update_queryset_core`` of an MTI update (pk pre-select, ancestor UPDATE) driven by the sync
     runner, beside Django's own ``update()``; both rolled back."""
     django = _django_side(lambda: Restaurant.objects.all().update(name="synced", seats=7))
 
     def ours() -> Any:
         queryset = Restaurant.objects.all()
-        return run_core_sync(
-            update_queryset_core(queryset, {"name": "synced", "seats": 7}, ALIAS), ALIAS
-        )
+        core = update_queryset_core(queryset, {"name": "synced", "seats": 7}, ALIAS)
+        return run_core_sync(core, ALIAS, wrapper=wrapper)
 
     return SyncServed(_django_side(ours), django)
 
 
-def _sync_signal() -> SyncServed:
+def _sync_signal(wrapper: Any) -> SyncServed:
     signal = Signal()
     calls: list[dict[str, Any]] = []
 
@@ -497,14 +501,15 @@ def _sync_signal() -> SyncServed:
         return "pong"
 
     signal.connect(receiver, weak=False)
-    answer = run_core_sync(_catching(SendSignal(signal, Book, {"using": ALIAS})), ALIAS)
+    core = _catching(SendSignal(signal, Book, {"using": ALIAS}))
+    answer = run_core_sync(core, ALIAS, wrapper=wrapper)
     return SyncServed(
         (answer == [(receiver, "pong")], [(call["sender"], call["using"]) for call in calls]),
         (True, [(Book, ALIAS)]),
     )
 
 
-SYNC_SCENARIOS: dict[str, Callable[[], SyncServed]] = {
+SYNC_SCENARIOS: dict[str, Callable[[Any], SyncServed]] = {
     "rowcount": _sync_rowcount,
     "empty": _sync_empty,
     "atomic-failure": _sync_atomic_failure,
@@ -515,4 +520,8 @@ SYNC_SCENARIOS: dict[str, Callable[[], SyncServed]] = {
 
 
 async def sync_served(name: str) -> SyncServed:
-    return await in_sync(SYNC_SCENARIOS[name])
+    """The scenario on Django's sync connection in a worker thread, its cores driven inside the
+    compile scope of the alias's compile-only wrapper (obtained here, in the event loop)."""
+    await lifecycle.ensure_driver(ALIAS)
+    wrapper = lifecycle.compile_wrapper(ALIAS)
+    return await in_sync(lambda: SYNC_SCENARIOS[name](wrapper))

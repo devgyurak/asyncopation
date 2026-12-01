@@ -608,7 +608,11 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             registry.register_pin(alias, executor)
             if registry.pins_closed(asyncio.get_running_loop()):  # close() passed while we waited
                 executor.mark_drivers_closed()
-            _pinned.set(MappingProxyType({**mapping, alias: executor}))
+            # The mapping current now, not the one read before the awaits above: coroutines that
+            # share one Context (Django's `Signal.asend` runs every async receiver of one send in
+            # one Context) would otherwise drop a sibling's entry or revive a closed pin
+            # (ADR-0001 Decision 3, amended for #22).
+            _pinned.set(MappingProxyType({**_pinned.get(), alias: executor}))
             try:
                 try:
                     yield executor

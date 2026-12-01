@@ -1,0 +1,56 @@
+"""Two `pin()` blocks on two aliases in tasks that share ONE `Context` (Django's `_run_parallel`
+runs the async receivers of one signal that way): each block's mapping entry is set from the
+context's mapping at that moment, never from a copy read before the pool wait (review M1 of #22)."""
+
+from asyncopation.transaction import async_atomic
+from tests.support.executors.shared_context import (
+    both_entered_in_one_context,
+    stale_snapshot_in_one_context,
+)
+
+
+async def test_two_pins_in_one_shared_context_each_keep_their_own_executor(execenv):
+    # when: both wait in the pool after reading the mapping, then both enter
+    seen = await both_entered_in_one_context(execenv)
+    # then: the second entry did not drop the first one
+    assert seen["default"].same_after_peer_entered is True
+    assert seen["other"].same_after_peer_entered is True
+
+
+async def test_two_pins_in_one_shared_context_stay_pinned_once_both_entered(execenv):
+    # when
+    seen = await both_entered_in_one_context(execenv)
+    # then: no block silently runs on a borrowed executor in autocommit
+    assert (seen["default"].pinned_after_peer_entered, seen["other"].pinned_after_peer_entered) == (
+        True,
+        True,
+    )
+
+
+async def test_two_async_atomic_blocks_in_one_shared_context_stay_pinned(execenv):
+    # when
+    seen = await both_entered_in_one_context(execenv, async_atomic)
+    # then
+    assert seen["default"].same_after_peer_entered is True
+    assert seen["other"].same_after_peer_entered is True
+
+
+async def test_a_pin_left_while_a_peer_waits_in_the_pool_is_not_restored_by_the_peer(execenv):
+    # when: the peer read the mapping while the `default` block was open
+    after = await stale_snapshot_in_one_context(execenv)
+    # then: the closed `default` pin is not in the shared context any more
+    assert after.default_pinned is False
+
+
+async def test_a_query_after_a_pin_left_while_a_peer_waited_runs_on_a_borrowed_executor(execenv):
+    # when
+    after = await stale_snapshot_in_one_context(execenv)
+    # then: no ConcurrentQueryError from a resurrected, closed pin
+    assert (after.query_error, after.rows) == (None, [(1,)])
+
+
+async def test_an_async_atomic_block_left_while_a_peer_waits_is_not_restored(execenv):
+    # when
+    after = await stale_snapshot_in_one_context(execenv, async_atomic)
+    # then
+    assert (after.default_pinned, after.query_error) == (False, None)

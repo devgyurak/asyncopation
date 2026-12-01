@@ -9,16 +9,18 @@
   applied; no verdict differs from the approved directions); final wording 2026-12-01: APPROVE
   (3 wording fixes applied); supersession review 2026-12-01 (ADR-0009 in part, ADR-0006
   clarified, Decisions 1 and 4 after the implementation review): APPROVE WITH CHANGES (6 fixes
-  applied); final: APPROVE; amendment verdicts on their own Amended lines
+  applied); final: APPROVE; after the independent review of the stack 2026-12-01 (M1-M3, m1-m4,
+  m8-m10, m17): APPROVE WITH CHANGES (5 fixes applied); amendment verdicts on their own Amended
+  lines
 - Supersedes in part: [ADR-0009](0009-async-manager-level-aobjects.md) Decision 3 step 4, question 5
   and the Validation item "sync evaluators raise `SyncEvaluationError` and unimplemented `a*` names
   `NotImplementedError` as on `aq()`", for the names Django marks `queryset_only` (`delete`,
   `adelete`): they raise `AttributeError` on `Model.aobjects` (Decision 1)
 - Clarifies: [ADR-0006](0006-public-api-attachment.md) Decision 1 (the wrapper of a Manager itself
   has no `adelete()`)
-- Depends on amendments made in the same PR: ADR-0002 Decision 2, ADR-0007 Decisions 1 and 3,
-  ADR-0011 Decisions 1, 7 and 8. Depends on PR #83 (`_django/contenttypes.py`, ADR-0012) for
-  #22's last PR and on PR #70 (asyncmy) for the MySQL / MariaDB validation.
+- Depends on amendments made in the same PR: ADR-0001 Decision 3, ADR-0002 Decision 2, ADR-0007 Decisions 1 and 3,
+  ADR-0011 Decisions 1, 7 and 8. Depends on PR #83 (`_django/contenttypes.py`; ADR-0012 arrives with it) for
+  #22's last PR (open); PR #70 (asyncmy) is merged.
 
 ## Context
 Plan §4.4 lists `Collector.collect` among the Django code that runs queries while it builds its
@@ -128,8 +130,16 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    `_for_write = True`, `select_for_update = False`, `select_related = False` and
    `clear_ordering(force=True)`, the alias is its `.db` (the write router), the collector's
    `origin` is the wrapped Django QuerySet, and the QuerySet's `_result_cache` is reset after the
-   delete. The delete query also drops its `prefetch_related` lookups: the collected instances do
-   not need them (a divergence in query count, and the receivers' instances carry no prefetched
+   delete. Before any of this, a QuerySet whose class overrides `delete()` (any `delete` that is
+   not Django's own `QuerySet.delete`, e.g. a soft delete that only sets a flag) is refused with
+   `NotImplementedError`: running the ported `QuerySet.delete` would ignore the override and
+   hard-delete with cascades, irreversibly, where `qs.delete()` and Django's `qs.adelete()` call
+   it. The instance form has the same hazard when the model class overrides `Model.delete()`
+   (Django's `Model.adelete` calls the override); whether `adelete(obj)` refuses it the same way is
+   decided in #22's last PR. Instances reached by cascade are deleted without calling
+   `Model.delete`, as in Django. The delete query also drops its `prefetch_related` lookups, and so does every QuerySet
+   the collect core evaluates (related objects, `GenericRelation` targets, deferred MTI parents):
+   the collected instances do not need them (a divergence in query count, and the receivers' instances carry no prefetched
    caches). It also loads every field (its deferred loading is cleared: the collector may read a
    deferred field, a foreign key's `to_field` target, which Django loads with one query per
    instance) and is in `FETCH_RAISE_PEERS`. `adelete` is queryset-only, as in Django:
@@ -139,7 +149,7 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    supersedes in part ADR-0009 Decision 3 step 4), and so does `adelete()` on the wrapper of a
    manager itself (`aq(Model.objects)`, `aq(author.books)`: Django's managers have no `delete()`,
    so the whole table is never deleted without `.all()` or a filter; this clarifies ADR-0006
-   Decision 1); `delete` on that wrapper still raises `SyncEvaluationError` (ADR-0006 Decision 2). The instance form is the free function
+   Decision 1; `adelete` checks this when it is called, before it returns its coroutine); `delete` on that wrapper still raises `SyncEvaluationError` (ADR-0006 Decision 2). The instance form is the free function
    `asyncopation.deletion.adelete(obj, *, using=None, keep_parents=False)`, re-exported lazily from
    the package root like `afetch` (implemented in #22's last PR). Django's own
    `QuerySet.adelete` and `Model.adelete` (`sync_to_async`) are not touched and keep running the
@@ -165,10 +175,11 @@ in the engine, and one more `await` boundary between collecting and deleting tha
 3. **The pure half.** `_django/deletion.py` ports the parts of `Collector` without I/O with their
    names and branch order: `add` (its `if not objs` is evaluated by the core first), `add_dependency`,
    `add_field_update`, `add_restricted_objects`, `clear_restricted_objects_from_set`,
-   `can_fast_delete`, `_has_signal_listeners`, `related_objects`, `instances_with_model`, `sort`,
+   `can_fast_delete`, `_has_signal_listeners`, `related_objects`, `sort`,
    `get_candidate_relations_to_delete` (reused as it is), the error messages of `ProtectedError` /
    `RestrictedError` (Django's classes are raised), and the handler classification of Decision 6.
-   The generators in `asyncopation/deletion/` port `collect`, `delete`, the `QuerySet.delete`
+   `instances_with_model` is inlined in the delete core, which iterates the plan. The generators
+   in `asyncopation/deletion/` port `collect`, `delete`, the `QuerySet.delete`
    preamble and, in #22's last PR, `Model.delete`; the write cores of Decision 8 live in the
    engine (`engine/write.py`), so #21 reuses them without depending on `deletion`. Each Django
    function they port carries a `# Ported from` header, a `ported = true` ledger row and an AST pin
@@ -184,7 +195,12 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    receiver for the model, or a class in its MRO below `Model` overrides `__init__` or
    `from_db`): such a read would fail (a synchronous load during `__init__` / `post_init`, before
    `from_db` sets the fetch mode; `FieldFetchBlocked` after it), where Django runs one query per
-   instance, so every field is loaded (a divergence in the SELECT's columns only). A collect run uses one alias (every sub-QuerySet is
+   instance, so every field is loaded (a divergence in the SELECT's columns only). Nor are the
+   related objects of a PROTECT or RESTRICT relation deferred: they end up in
+   `ProtectedError.protected_objects` / `RestrictedError.restricted_objects`, which the caller
+   reads after the error (`str(obj)`), where Django lazy-loads a deferred field; the delete's
+   statement count is Django's (Django's later lazy loads in `str(obj)` are not part of it), only
+   the SELECT's columns differ. A collect run uses one alias (every sub-QuerySet is
    `.using(using)`), so `can_defer_constraint_checks` is read once by the `asyncopation.deletion`
    entry function from the compile-only wrapper of the alias after `ensure_driver` (a `_django`
    accessor, as `supports_select_for_update_with_limit` is read) and passed to the core: no new
@@ -193,12 +209,15 @@ in the engine, and one more `await` boundary between collecting and deleting tha
 
 5. **The delete core.** `delete_core(plan)` follows `Collector.delete`: the single-object fast path
    is `MarkForRollbackOnError(delete_batch core)`; otherwise one `Atomic(core, savepoint=False)`
-   whose core sends `pre_delete` (`SendSignal`), runs the fast deletes (`_raw_delete`: `Compile` +
+   whose core sends `pre_delete` (`SendSignal`, yielded only while `pre_delete.has_listeners(model)`
+   is true, checked for each instance, which is what `Signal.asend` does with no live receivers
+   for the sender (it starts no thread and no task); a receiver connected by an earlier receiver is
+   honoured for the later instances, and a deletion without receivers sends no request at all), runs the fast deletes (`_raw_delete`: `Compile` +
    `Execute` of a `DeleteQuery`, `ROWCOUNT`), the field updates (the minimal UPDATE of Decision 8
    under `MarkForRollbackOnError` for a lazy QuerySet, as `QuerySet.update` does; `update_batch`
    for objects), runs `delete_batch` per model over the reversed pk lists (`GET_ITERATOR_CHUNK_SIZE`
    chunks, rowcounts summed, `None` added as Django adds it) and sends `post_delete` after each
-   model (reversed instance order). The pk attnames are set to `None` by the entry function once
+   model (reversed instance order, the same per-instance listener check). The pk attnames are set to `None` by the entry function once
    the run returned (Decision 2), not after a failed or cancelled run. The count dict is built as
    Django builds it (the fast path keeps a 0 count, the atomic path drops it). The plan is not
    mutated.
@@ -250,9 +269,13 @@ in the engine, and one more `await` boundary between collecting and deleting tha
      the current task owns it (`check_owner()` passes), the state is marked
      (`needs_rollback = True`, `rollback_exc = exc`, ADR-0011 Decision 8); otherwise nothing is
      marked (a child task's `ConcurrentQueryError` never marks its parent's transaction); the
-     exception propagates either way. It lives in `asyncopation.transaction.atomic`, is not
-     exported (`__all__` unchanged) and becomes public API only if #20 / #21 decide so. Engine
-     imports transaction downward.
+     exception propagates either way. Any `Exception` marks, as in Django, whose
+     `mark_for_rollback_on_error` marks on every exception inside an atomic block: also an error
+     raised before anything reached the server, such as the owner task's own `ConcurrentQueryError`
+     (a stream still in flight on the pin) or a compile error. It lives in
+     `asyncopation.transaction.atomic` (that module's `__all__` lists it for the engine's import);
+     it is not exported from `asyncopation.transaction` (whose `__all__` is unchanged) and becomes
+     public API only if #20 / #21 decide so. Engine imports transaction downward.
    - `SendSignal(signal, sender, named)`: answered by `await signal.asend(sender=sender, **named)`,
      served outside `compile_scope`, like `Convert`, because receivers are user code that must see
      Django's real connection registry. An exception from a receiver is thrown into the core; the
@@ -301,7 +324,16 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       related model whose instances may read a deferred field while they are built is loaded
       whole (Decision 4): different SELECT columns, fewer queries;
     - `adelete()` on `aq(manager)` and `Model.aobjects.delete` / `adelete` raise `AttributeError`
-      (Decision 1);
+      (Decision 1); a QuerySet whose class overrides `delete()` is refused with
+      `NotImplementedError` (Decision 1);
+    - the `prefetch_related` lookups of a related model's `_base_manager` are dropped too
+      (Decision 1), and PROTECT / RESTRICT objects are loaded whole (Decision 4);
+    - `delete_core` decides the single-object fast path (`can_fast_delete(instance)`, which reads
+      the signal registry) after the `await` between the two phases: a receiver connected in
+      between makes it take the atomic path and send signals, where Django, with no `await`
+      between `collect` and `delete`, decides on the registry as it was at `collect`;
+    - the delete query is `FETCH_RAISE_PEERS` even when the caller set another fetch mode on the
+      QuerySet it passed: deliberate, the collected instances never lazy-load (receivers below);
     - receivers (direction 1, [ADR-0001](0001-connection-ownership.md) Decision 9): sync receivers
       run in a thread on Django's sync connection, outside the delete's transaction, so their
       writes are not rolled back with it, Django's `transaction.on_commit` runs immediately there,
@@ -313,7 +345,12 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       runs on Django's sync connection with the sync receivers' caveats. Collected instances use
       `FETCH_RAISE_PEERS` ([ADR-0010](0010-async-fetch-modes-afetch.md) Decision 1), so a receiver
       loads relations with `afetch()` and cannot lazy-load. Without receivers `asend` returns
-      without a thread or a task;
+      without a thread or a task. All async receivers of one send run in **one shared Context**,
+      which Django copies back into the caller's: one receiver's `async_atomic` pin is visible to
+      its sibling receivers on any alias, so a sibling's query on that alias raises
+      `ConcurrentQueryError` (the owner rule) where the sync ORM runs both; `pin()` publishes its
+      entry into the mapping current when it is set, so siblings pinning different aliases keep
+      both pins and a closed pin is never revived (ADR-0001 Decision 3);
     - an `adelete()` failure caught inside `async_atomic` leaves the transaction marked, so the
       block raises at its exit (ADR-0011 Decision 7), where Django's block rolls back silently;
     - no parallel `Batch` in the collect phase; no `force_collection`; the deferred MTI parents in
@@ -347,6 +384,14 @@ This makes the collector items of ADR-0007 Validation concrete:
   `NotImplementedError` before any write request; the `on_delete` classifier recognises every
   built-in handler, `SET(value)` and `SET(callable)`, and rejects a look-alike from another
   module.
+- unit: a QuerySet class overriding `delete()` raises `NotImplementedError` before any request;
+  no `SendSignal` request without listeners, and a receiver connected by an earlier receiver is
+  sent the later instances.
+- differential: PROTECT / RESTRICT error objects are fully loaded with Django's statement count;
+  a `_base_manager` with `prefetch_related` issues no prefetch query.
+- integration: two async receivers of one send pinning different aliases both keep their pins
+  and run in their own transactions; after the send no closed pin is visible to the caller; a
+  sibling querying the other's pinned alias gets `ConcurrentQueryError`.
 - unit: `Model.aobjects.delete` / `adelete` and `aq(manager).adelete()` raise `AttributeError`,
   `aq(manager).delete` raises `SyncEvaluationError`; the delete query has no deferred fields and no
   prefetch lookups; a related model with a `post_init` receiver, and one with an `__init__` or
@@ -377,7 +422,8 @@ This makes the collector items of ADR-0007 Validation concrete:
   rowcount (matched rows); MySQL's `update_can_self_select = False` path; the
   `delete_can_self_reference_subquery = False` path (MySQL and MariaDB); the nullable-CASCADE
   `None` update and `sort()` order.
-- e2e: an async view deletes a cascade with and without `@async_atomic`; a receiver scenario.
+- e2e (#22's last PR, with the instance `adelete()`): an async view deletes a cascade with and
+  without `@async_atomic`; a receiver scenario.
 - benchmark: `make bench-micro` shows no regression of the read path after the `run_core`
   branches; a write-path micro-benchmark (e.g. `deletion.cascade_100`) is recorded as the
   baseline.

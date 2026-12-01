@@ -23,6 +23,10 @@ foreign keys / one-to-ones and reverse one-to-ones on PostgreSQL, MySQL and Mari
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.
+ADR-0013 ([async `Collector` and `aq(qs).adelete()`](adr/0013-async-collector-and-adelete.md), #22)
+is Proposed; it amends ADR-0001 Decision 3, ADR-0002 Decision 2, ADR-0007 Decisions 1 and 3 and
+ADR-0011 Decisions 1, 7 and 8, partially supersedes ADR-0009 (Decision 3 step 4, question 5 and a
+Validation item, for the queryset-only `delete` / `adelete`) and clarifies ADR-0006 Decision 1.
 The plan behind it: [design/plan.md](design/plan.md). Decisions: [adr/](adr/).
 
 ## The split

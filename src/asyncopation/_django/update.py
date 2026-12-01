@@ -122,10 +122,13 @@ class PreSelect:
     is_composite_pk: bool
 
 
-def pre_select(query: Any, using: str, check_connection: Callable[[Any], None]) -> PreSelect | None:
-    """The pk ``SELECT`` that ``pre_sql_setup`` of ``query``'s compiler would execute, or ``None``
-    when it executes none (no related updates and one table, or the subquery path); ``query`` is
-    not touched. Runs inside ``compile_scope`` of ``using``: ``check_connection`` is given the
+def pre_select(
+    query: Any, using: str, check_connection: Callable[[Any], None]
+) -> tuple[Any, PreSelect | None]:
+    """A clone of ``query`` and the pk ``SELECT`` that ``pre_sql_setup`` of its compiler would
+    execute, or ``None`` when it executes none (no related updates and one table, or the subquery
+    path; the clone is then the UPDATE to compile: only its base alias was referenced once more,
+    which Django's own ``pre_sql_setup`` does again at compile time); ``query`` is not touched. Runs inside ``compile_scope`` of ``using``: ``check_connection`` is given the
     compiler's ``connection`` before anything reads it and must raise unless it is that scope's
     compile-only wrapper, whose features carry the server's (``update_can_self_select``)."""
     self = query.clone().get_compiler(using)
@@ -133,11 +136,11 @@ def pre_select(query: Any, using: str, check_connection: Callable[[Any], None]) 
     self.query.get_initial_alias()
     count = self.query.count_active_tables()
     if not self.query.related_updates and count == 1:
-        return None
+        return self.query, None
     if not self.query.related_updates and self.connection.features.update_can_self_select:
         # The fast path (filters and updates in one query, a subquery): Django's own
         # pre_sql_setup does it at compile time, without I/O (must_pre_select is False).
-        return None
+        return self.query, None
     query = self.query.chain(klass=Query)
     query.select_related = False
     query.clear_ordering(force=True)
@@ -166,7 +169,7 @@ def pre_select(query: Any, using: str, check_connection: Callable[[Any], None]) 
     # the db backend doesn't support selecting from the updating table (e.g. MySQL): the subquery
     # path returned above, so `related_updates or must_pre_select` holds here.
     assert self.query.related_updates or must_pre_select
-    return PreSelect(query, tuple(related_ids_index), is_composite_pk)
+    return self.query, PreSelect(query, tuple(related_ids_index), is_composite_pk)
 
 
 def prepared_update(query: Any, pre: PreSelect, rows: Sequence[Any]) -> tuple[Any, list[Any]]:

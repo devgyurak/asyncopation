@@ -706,7 +706,7 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             # (the connection goes back to the pool on the way out). `_live_pins` (keyed by the task's
             # Context) is asked too: a write-back may have dropped that sibling's entry.
             raced = _pinned.get().get(alias)
-            if (raced is not None and not raced.closed) or _sibling_pin(alias):
+            if (raced is not None and not raced.closed) or (_live_pins and _sibling_pin(alias)):
                 raise ConcurrentQueryError(_REPIN_MESSAGE)
             # The owner is looked up here, not kept in a local: this suspended frame must not hold
             # the task strongly (async_atomic keeps its blocks per task, weakly - ADR-0011 Decision 5).
@@ -816,16 +816,20 @@ def current_executor(alias: str) -> Executor:
     the owner task itself, whose own block ended in a context it does not share (a finalizer ran
     the exit elsewhere), falls back to a borrowed connection - never while the block is still open
     because ``close()`` gave up on it: its owner must get the error, not run outside the
-    transaction.
+    transaction. When the mapping has no open pin of ``alias``, the open pin held by a task of the
+    current task's Context is returned (``_live_pins``): the owner's own, put back into the
+    mapping, or a sibling's, whose owner check refuses - a Context write-back cannot make either
+    borrow (ADR-0001 Decision 3, amended for #22).
     """
     found = _pinned.get().get(alias)
     if found is not None and (not found.closed or found.drivers_closed):
         return found  # an open block: the owner's, or another task's (whose use is refused)
     if _live_pins:
-        own = _own_pin(alias)
-        if own is not None:  # a write-back dropped the owner's entry or put a closed one back
-            _repair(alias, own)
-            return own
+        task, held = _context_pin(alias)
+        if held is not None:  # a write-back dropped the entry of a pin of this Context
+            if held._owner() is task:
+                _repair(alias, held)  # the owner's own: put it back
+            return held  # a sibling's (another task of this Context): its owner check refuses
     if found is not None and not (found.closed and found._is_owner()):
         return found
     borrowed = _borrowed.get(alias)
@@ -845,10 +849,13 @@ def restore_pinned(snapshot: Mapping[str, tuple[PinnedExecutor, bool]]) -> None:
     the current entry if its block is open; else the snapshot's if its block is still open; else
     the open pin a task of this Context holds (one the write-back erased: a task sharing the
     caller's Context pinned during the send); else the snapshot's entry if it was already closed
-    then (a pin inherited after its block ended, ADR-0001 Decision 5); else nothing (a pin closed
-    during the send that the write-back put back). Merged, not overwritten: the caller's Context
+    then or belongs to another Context (a pin inherited from a parent, which must keep raising,
+    ADR-0001 Decision 5); else nothing (a pin of this Context closed during the send, which the
+    write-back put back). Merged, not overwritten: the caller's Context
     may be shared with tasks that pinned or closed meanwhile (ADR-0013 Decision 10)."""
     current = _pinned.get()
+    task = asyncio.current_task()
+    context_key = id(task.get_context()) if task is not None else None
     kept: dict[str, PinnedExecutor] = {}
     for alias in dict.fromkeys([*current, *snapshot, *_context_aliases()]):
         found = current.get(alias)
@@ -859,7 +866,10 @@ def restore_pinned(snapshot: Mapping[str, tuple[PinnedExecutor, bool]]) -> None:
             kept[alias] = before[0]
         elif (held := _context_pin(alias)[1]) is not None:
             kept[alias] = held
-        elif before is not None and not before[1]:
+        elif before is not None and (not before[1] or before[0]._context_key != context_key):
+            # Closed before the send, or opened in another Context and inherited (ADR-0001
+            # Decision 5: its later use must still raise); only a pin of this Context that closed
+            # during the send can have been put back by the write-back.
             kept[alias] = before[0]
     if kept != dict(current):
         _pinned.set(MappingProxyType(kept))

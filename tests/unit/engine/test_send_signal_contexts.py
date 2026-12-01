@@ -15,15 +15,18 @@ import pytest
 
 from asyncopation import ConcurrentQueryError
 from tests.support.engine.signal_contexts import (
+    child_with_an_inherited_pin_closed_during_its_send,
     receiver_block_closed_before_a_sibling_receiver_s_write_back,
     receiver_block_left_while_a_sibling_waits,
     receiver_block_while_a_sibling_receiver_writes_back,
+    receiver_queries_the_alias_of_a_sibling_s_dropped_block,
     receivers_in_blocks_on_the_same_alias,
     receivers_in_blocks_on_two_aliases,
     send_from_a_context_shared_with_a_pinning_sibling,
     send_from_a_task_with_an_inherited_closed_pin,
     sibling_queries_inside_a_receiver_s_block,
     sync_receiver_next_to_a_receiver_s_block,
+    user_awaited_asend_after_a_closed_block_written_back,
 )
 from tests.support.executors.context_writers import WRITERS
 
@@ -77,6 +80,7 @@ async def test_two_receivers_opening_blocks_on_the_same_alias_refuse_the_second(
     # that happened, and the refused receiver gave its connection back
     assert type(record.error) is ConcurrentQueryError
     assert (record.first_stayed_pinned, record.released) == (True, [True, True])
+    assert record.released_at_refusal == [False, True]
 
 
 @pytest.mark.parametrize("writer", WRITERS)
@@ -148,9 +152,11 @@ async def test_a_sync_receiver_next_to_a_receiver_s_block_leaves_the_caller_unpi
 async def test_a_sibling_s_block_opened_during_the_send_stays_in_the_shared_context(compile_env):
     # when: the caller's context is shared with a task that opens a block during the send
     after = await send_from_a_context_shared_with_a_pinning_sibling(compile_env)
-    # then: the send's write-back does not take the open block out of the shared mapping
+    # then: the send's write-back does not take the open block out of the shared mapping, so a
+    # task created afterwards still sees it (and is refused instead of borrowing)
     assert (after.send_error, after.sibling_error) == (None, None)
     assert after.opened_in_mapping is True
+    assert type(after.child_query_error) is ConcurrentQueryError
 
 
 async def test_a_sibling_s_block_left_during_the_send_is_not_brought_back(compile_env):
@@ -169,3 +175,41 @@ async def test_an_inherited_closed_pin_stays_in_the_caller_s_context_across_a_se
     assert (after.send_error, after.receiver_pinned) == (None, True)
     assert after.still_x is True
     assert type(after.query_error) is ConcurrentQueryError
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_receiver_s_query_on_the_alias_of_a_sibling_s_dropped_block_is_refused(
+    compile_env, writer
+):
+    # when: the receiver's own write-back dropped its sibling's entry, then it queries that alias
+    seen = await receiver_queries_the_alias_of_a_sibling_s_dropped_block(compile_env, writer)
+    # then: refused as while the entry was visible, never a silent borrow
+    assert seen.send_error is None
+    assert type(seen.query_error) is ConcurrentQueryError
+
+
+async def test_an_inherited_pin_whose_block_closed_during_the_send_still_raises_afterwards(
+    compile_env,
+):
+    # when: a child task inherited its parent's open pin, and the parent's block closed while
+    # the child's send ran
+    after = await child_with_an_inherited_pin_closed_during_its_send(compile_env)
+    # then: the child still holds the closed pin (ADR-0001 Decision 5), never a borrow
+    assert after.send_error is None
+    assert (after.still_x, after.x_closed) == (True, True)
+    assert type(after.query_error) is ConcurrentQueryError
+
+
+@pytest.mark.parametrize("in_block", [False, True], ids=["caller_unpinned", "caller_in_block"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_user_awaited_asend_leaves_a_revived_closed_pin_and_the_next_query_raises(
+    compile_env, writer, in_block
+):
+    # when: the user awaits `Signal.asend` themselves (no `SendSignal` around it)
+    after = await user_awaited_asend_after_a_closed_block_written_back(
+        compile_env, writer, in_block
+    )
+    # then: the documented limit (ADR-0013 Decision 10) - loud, never a silent borrow
+    assert (after.send_error, after.writer_error) == (None, None)
+    assert after.other_pinned is True
+    assert (type(after.query_error), after.rows) == (ConcurrentQueryError, [])

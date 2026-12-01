@@ -84,13 +84,12 @@ async def test_the_first_block_on_the_alias_stays_pinned_and_no_connection_leaks
 ):
     # when
     outcome = await same_alias_in_one_context(execenv, open_block)
-    # then: the first block still runs in its own transaction; both connections went back to
-    # the pool (the refused block's too) and the in-flight units ended
-    assert (outcome.first_stays_pinned, outcome.released, outcome.registry_in_flight) == (
-        True,
-        [True, True],
-        0,
-    )
+    # then: the first block still runs in its own transaction; the refused block's connection
+    # was back in the pool when the refusal reached it (not left to a finalizer), the first
+    # block's once it ended; the in-flight units ended
+    assert outcome.first_stays_pinned is True
+    assert (outcome.released_at_refusal, outcome.released) == ([False, True], [True, True])
+    assert outcome.registry_in_flight == 0
 
 
 @pytest.mark.parametrize("open_block", [pin, async_atomic], ids=["pin", "async_atomic"])

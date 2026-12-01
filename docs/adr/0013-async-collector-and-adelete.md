@@ -15,7 +15,7 @@
   checked against PR #93 at bd395b4 (the Context-keyed owner table, a sibling's pin returned and
   refused, an inherited pin kept across a send, the pre-send repair of the caller's Context pins
   (c1), the owner's own pin preferred (c2)) and PR #94 (the `_raw_delete` refusal,
-  `test_another_wrapper_over_the_same_queryset_reads_*`): APPROVE (no change to this ADR; the
+  `test_another_wrapper_over_the_same_queryset_reads_*`): APPROVE (no required change to this ADR; the
   changes of the same review are recorded on ADR-0001's #22 Amended line); amendment verdicts on
   their own Amended lines
 - Supersedes in part: [ADR-0009](0009-async-manager-level-aobjects.md) Decision 3 step 4, question 5
@@ -401,7 +401,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       makes the next query on its alias raise (README receiver limits, ADR-0001 Decision 3). The
       ADR-0005 scoped hooks (`observe()`, `intercept()`, and with them `capture_queries` /
       `assert_num_queries`) live in a contextvar too and are exposed to the same write-backs inside
-      one send (an observation dropped or kept after its block); not addressed by #22, tracked in
+      one send (a sibling's registration dropped; one put back after its block exited is ignored,
+      since `active()` skips exited registrations); not addressed by #22, tracked in
       #97 (ADR-0005 Decisions 6 and 7 point there);
     - an `adelete()` failure caught inside `async_atomic` leaves the transaction marked, so the
       block raises at its exit (ADR-0011 Decision 7), where Django's block rolls back silently;

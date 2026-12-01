@@ -54,7 +54,12 @@
   `capture_queries`); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #79 review (the
   `afetch()` differential and the fetch cores' three-way differential compare query counts), to be
   confirmed in the PR #79 review (the same counts in the single-level prefetch core's and
-  `core_trio.py`'s three-way differentials); architect verdict: ARCHITECT-VERDICT-0010
+  `core_trio.py`'s three-way differentials); architect verdict: APPROVE (architect review
+  2026-12-01, PR #79 commit 4edfd32: the `afetch()` differential and the three-way differentials of
+  the fetch cores, the single-level prefetch core and `core_trio.py` compare query counts per alias
+  against Django's `CaptureQueriesContext`, the async runner counted by `capture_queries`; the PR
+  #91 Amended line unedited; the approval narrowed to the `afetch()` and fetch-core counts, the
+  others to be confirmed; replacing the earlier verdict of 2026-12-01)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /

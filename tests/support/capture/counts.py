@@ -303,6 +303,8 @@ async def capture_entered_while_connecting_fails() -> FailedEntry:
             error = ""
         finally:
             del connection.ensure_connection
-        return FailedEntry(error, connection.force_debug_cursor)
+        left_on = connection.force_debug_cursor
+        connection.force_debug_cursor = False  # a regression fails this check only, not the rest
+        return FailedEntry(error, left_on)
 
     return await in_sync(run)

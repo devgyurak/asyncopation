@@ -104,9 +104,9 @@ included); the afetch, cores (count / exists / aggregation, fetch, prefetch), pe
 prefetched-manager / combination-cache comparisons count too. Driver-level comparisons (below the
 executors) have no such count, and compile-only differentials run no query. A count mismatch is
 investigated, never compared away. The documented differences (ADR-0005 Decisions 2 and 7): a
-statement, stream or savepoint call the `async_atomic` rollback gate refuses, and the COMMIT /
-ROLLBACK Django still tries in a broken transaction (lost connection, cancelled statement), are
-counted by Django only; inside a `TestCase` a rolled-back sync `atomic()` is a savepoint (4
+statement, stream or savepoint call the `async_atomic` rollback gate refuses, and the ROLLBACK (or
+COMMIT and ROLLBACK) Django still tries in a broken transaction (lost connection, cancelled
+statement), are counted by Django only; inside a `TestCase` a rolled-back sync `atomic()` is a savepoint (4
 queries against 3).
 Add Hypothesis strategies when adding QuerySet features. Generated `only()`/`defer()` specs may
 be invalid (`FieldError`, same type on both sides); use `valid_deferred_specs()` when rows are needed.

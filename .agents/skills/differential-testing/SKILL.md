@@ -46,8 +46,8 @@ Asyncopation must give identical snapshots on every backend.
   count each side too (`SyncCounter` / `AsyncCounter`, `counted_sync` / `counted_async`);
   driver-level comparisons run below the executors and have no such count, and compile-only
   differentials run no query. Documented differences (ADR-0005 Decisions 2 and 7): a statement,
-  stream or savepoint call the `async_atomic` rollback gate refuses, and the COMMIT / ROLLBACK
-  Django still tries in a broken transaction (lost connection, cancelled statement), are counted by
+  stream or savepoint call the `async_atomic` rollback gate refuses, and the ROLLBACK (or COMMIT
+  and ROLLBACK) Django still tries in a broken transaction (lost connection, cancelled statement), are counted by
   Django only; inside a `TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against
   3). Counts only, never SQL text (placeholders and savepoint text differ).
 - `evaluators.py` - `ASYNCOPATION` (the subject) and `REFERENCE` (Django core async API; used

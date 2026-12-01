@@ -26,10 +26,11 @@ Differences from Django, by design:
   refused call, so ``assertNumQueries`` counts it.
 - A broken transaction (the connection was lost, or a statement was cancelled while it ran, inside
   ``async_atomic``): the driver closed the connection and the server rolls back by itself, so no
-  ROLLBACK is sent or counted, and a later call in the block is refused before ``_run`` and not
-  counted either. Django counts the COMMIT or ROLLBACK it still tries after a lost connection (and,
-  on MySQL / MariaDB, its reconnection's setup statement and the later calls); measured on
-  PostgreSQL for one statement: 3 queries in Django, 2 here.
+  COMMIT or ROLLBACK is sent or counted, and a later call in the block is refused before ``_run``
+  and not counted either. Django counts the ROLLBACK it still tries after a lost connection, or
+  the COMMIT and then the ROLLBACK when the block caught the error (and, on MySQL / MariaDB, the
+  later calls in the block and its reconnection's setup statement as the block exits);
+  measured on PostgreSQL for one uncaught statement: 3 queries in Django, 2 here.
 - Inside Django's ``TestCase`` the sync ``atomic()`` is a savepoint of the test's transaction,
   while ``async_atomic`` runs its own transaction on its own connection (outside the test's
   transaction): a block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK

@@ -1049,3 +1049,13 @@ names = ["connection", "query"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "The ported pre_sql_setup runs on a probe compiler: its `query` (a clone) and its `connection`, checked to be the compile-only wrapper of the scope before its features are read (ADR-0013 Decision 8)"
 verified_against = "6.1.3"
+
+# Reused as is: the engine's SendSignal request awaits `Signal.asend` (ADR-0013 Decision 7). Its AST
+# and those of the private helpers it calls (`_run_parallel`, `_restore_context`, covered by this
+# entry) are pinned in tests/support/ported_drift.py `REUSED`.
+[[attribute]]
+owner = "django.dispatch.dispatcher.Signal"
+names = ["asend"]
+used_by = ["src/asyncopation/engine/runner.py"]
+reason = "SendSignal relies on `Signal.asend`'s behaviour (ADR-0013 Decisions 7 and 10): it returns `[]` before any thread hop when no receiver is connected; the sync receivers run as one group in a single `sync_to_async` call (the only thread hop) before the async ones; the async receivers run in `_run_parallel`, `TaskGroup` children that share ONE copy of the caller's Context, copied back into the caller's context afterwards by `_restore_context` (so a receiver's `async_atomic` pin is visible to its sibling receivers, and a closed pin must never be left in it)"
+verified_against = "6.1.3"

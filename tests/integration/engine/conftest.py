@@ -3,7 +3,7 @@ registry over the writable seed, re-seeded after each test."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
@@ -17,3 +17,16 @@ async def write_env(writable_db: None, lifecycle_configured: None) -> AsyncItera
     prepare_registry()
     yield
     await release_drivers()
+
+
+@pytest.fixture
+def mti_tables(write_env: None) -> Iterator[None]:
+    """The tables of the throwaway ``Kid(Base, Extra)`` models (an MTI ancestor off the pk chain),
+    created with rows before the test and dropped after it (review M6 of #22)."""
+    from tests.support.engine.mti_writes import create_tables, drop_tables
+
+    create_tables()
+    try:
+        yield
+    finally:
+        drop_tables()

@@ -90,6 +90,11 @@ class WriteTrace:
         return [statement.sql for statement in self.statements]
 
     @property
+    def params(self) -> list[tuple[Any, ...]]:
+        """The params of every non-EMPTY statement, in order."""
+        return [statement.params for statement in self.statements]
+
+    @property
     def param_counts(self) -> list[int]:
         return [len(statement.params) for statement in self.statements]
 

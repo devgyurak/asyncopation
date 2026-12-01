@@ -261,8 +261,9 @@ async def _serve_write(request: Request, alias: str) -> Any:
 
 def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> None:
     """Refuse a request this runner does not serve: a programming error (a core mixing the two
-    kinds of request, or yielding something that is no request), raised to the caller, never
-    thrown into the core."""
+    kinds of request, or yielding something that is no request), raised to the runner's caller,
+    never thrown into the core that yielded it (when that core runs nested in an ``Atomic`` /
+    ``MarkForRollbackOnError``, the nested run's caller is the outer core, which receives it)."""
     if isinstance(request, kinds):
         return
     if isinstance(request, (*_RUN_CORE, *_SCOPELESS)):
@@ -280,7 +281,8 @@ async def run_scopeless_core[T](core: Core[T]) -> T:
     managers and routers and run model ``__init__``, descriptor ``__set__`` and ``to_python``, which
     must see Django's real connection registry (ADR-0008 Decision 2); each ``Evaluate`` compiles in
     its own scope inside ``evaluate_list``, as ``alist()`` does, on the alias its QuerySet routes to,
-    so one run may use several aliases. A ``Compile``, ``Execute`` or ``Convert`` request raises
+    so one run may use several aliases. A request ``run_core`` serves (``Compile``, ``Execute``,
+    ``Convert``, ``Atomic``, ``MarkForRollbackOnError``, ``SendSignal``) raises
     ``TypeError`` (it is not thrown into the core). An exception from serving a request is thrown
     into the core; a cancelled or failed run ends with ``close()``, also outside any scope, whose
     ``Exception`` is attached to the original as a note (the contract of :func:`run_core`).

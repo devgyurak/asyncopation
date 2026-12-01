@@ -236,20 +236,20 @@ async def test_a_mark_request_in_a_gather_child_never_marks_the_parent(compile_e
 
 async def test_a_cancelled_mark_request_closes_both_cores_and_marks_nothing(compile_env):
     # when
-    cancelled, marked = await mark_cancelled_in_flight(compile_env)
-    # then
-    assert cancelled.cancelled is True
-    assert cancelled.log == ["inner closed", "outer closed"]
-    assert marked is False
+    outcome = await mark_cancelled_in_flight(compile_env)
+    # then: the block's state was read after the cancellation (its `finally` ran) and is unmarked
+    assert outcome.run.cancelled is True
+    assert outcome.run.log == ["inner closed", "outer closed"]
+    assert (outcome.finally_ran, outcome.marked) == (True, False)
 
 
 async def test_a_cancelled_mark_request_rolls_the_block_back_and_leaves_nothing_in_flight(
     compile_env,
 ):
     # when
-    cancelled, _marked = await mark_cancelled_in_flight(compile_env)
+    outcome = await mark_cancelled_in_flight(compile_env)
     # then
-    assert (cancelled.kinds, cancelled.in_flight) == (["begin", "rollback"], 0)
+    assert (outcome.run.kinds, outcome.run.in_flight) == (["begin", "rollback"], 0)
 
 
 # --------------------------------------------------------------------------- SendSignal
@@ -297,18 +297,37 @@ async def test_a_send_signal_request_runs_its_receivers_outside_the_compile_scop
     assert record.in_scope == [expected]
 
 
-async def test_a_receiver_s_error_is_thrown_into_the_core(compile_env):
+@pytest.mark.parametrize("kind", ["failing", "failing-sync"], ids=["async", "sync"])
+async def test_a_receiver_s_error_is_thrown_into_the_core(compile_env, kind):
     # when
-    record = await send_signal(compile_env, "failing", catch=True)
+    record = await send_signal(compile_env, kind, catch=True)
     # then
     assert record.answer == ("ValueError", None)
 
 
-async def test_a_receiver_s_error_the_core_does_not_handle_propagates(compile_env):
+@pytest.mark.parametrize("kind", ["failing", "failing-sync"], ids=["async", "sync"])
+async def test_a_receiver_s_error_the_core_does_not_handle_propagates(compile_env, kind):
     # when
-    record = await send_signal(compile_env, "failing")
+    record = await send_signal(compile_env, kind)
     # then
     assert (type(record.error), str(record.error)) == (ValueError, "receiver failed")
+
+
+@pytest.mark.parametrize("kind", ["none", "async", "two-async"])
+async def test_a_send_signal_request_without_sync_receivers_makes_no_thread_hop(
+    compile_env, no_thread_hop, kind
+):
+    # when: `Signal.asend` returns early without receivers and runs async ones on the loop
+    record = await send_signal(compile_env, kind)
+    # then
+    assert (record.error, record.answer) == (None, receiver_pairs(record))
+
+
+async def test_the_thread_hop_tripwire_catches_a_sync_receiver(compile_env, no_thread_hop):
+    # when: the control case of the test above (a sync receiver is the one thread hop)
+    record = await send_signal(compile_env, "sync")
+    # then
+    assert (type(record.error), str(record.error)) == (AssertionError, "unexpected sync_to_async")
 
 
 async def test_a_run_cancelled_while_a_real_receiver_waits_closes_the_core(compile_env):

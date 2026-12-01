@@ -10,12 +10,14 @@ from asyncopation import ConcurrentQueryError
 from tests.support.executors.context_writers import WRITERS
 from tests.support.executors.ops import OWNER_MESSAGE
 from tests.support.executors.owner_pins import (
+    CLOSED_MESSAGE,
     DRIVERS_CLOSED_MESSAGE,
     abandoned_owner_is_collectable,
     abandoned_task_holding_an_open_pin,
     child_task_after_a_repair,
     child_task_created_right_after_a_drop,
     closed_entry_written_back_over_a_sibling_s_pin,
+    context_of_a_collected_owner_with_a_live_pin,
     current_executor_from_a_thread,
     drivers_closed_after_a_drop,
     entry_under_the_context_id,
@@ -23,6 +25,7 @@ from tests.support.executors.owner_pins import (
     live_pins_after_blocks_end,
     live_pins_around_a_block,
     nested_block_after_a_drop,
+    older_executor_untracked_under_the_newer_pin_s_key,
     on_commit_after_a_drop,
     owner_nests_under_a_closed_stale_entry,
     pin_whose_context_dict_was_popped_before_the_store,
@@ -31,6 +34,8 @@ from tests.support.executors.owner_pins import (
     same_alias_block_with_an_exhausted_pool,
     sibling_pinned_during_the_pool_wait,
     sibling_query_after_a_drop,
+    stale_reference_dropped_under_the_newer_pin_s_key,
+    thread_view_of_a_pin,
 )
 
 
@@ -304,3 +309,39 @@ async def test_current_executor_in_a_thread_with_a_copied_context_returns_the_op
     is_mine, error = await current_executor_from_a_thread("default", how)
     # then: the block's executor (its use there is refused by the owner check), no exception
     assert (is_mine, error) == (True, None)
+
+
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [("open", OWNER_MESSAGE), ("closed", CLOSED_MESSAGE)],
+    ids=["open", "closed"],
+)
+async def test_a_thread_is_never_the_owner_of_a_pin_in_its_copied_context(execenv, state, message):
+    # when: a worker thread (no running loop) runs in a copy of the Context holding the pin
+    view = await thread_view_of_a_pin(execenv, state)
+    # then: no task owns it there - its use is refused, and the lookup returns the pin (a closed
+    # one too: an error on use, never a silent borrow)
+    assert view.is_owner is False
+    assert (type(view.check_error), str(view.check_error)) == (ConcurrentQueryError, message)
+    assert view.current_is_pin is True
+
+
+async def test_an_older_executor_s_untrack_keeps_a_newer_pin_s_row_under_the_same_key(execenv):
+    # when: an older executor under this Context's id (a reused id) is untracked
+    row = await older_executor_untracked_under_the_newer_pin_s_key(execenv)
+    # then: only its own row could go; the newer pin's row stays
+    assert (row.row_kept, row.own_pin_found) == (True, True)
+
+
+async def test_a_stale_reference_s_callback_keeps_a_newer_pin_s_row_under_the_same_key(execenv):
+    # when: the callback of a reference that is not the current row's runs for the same key
+    row = await stale_reference_dropped_under_the_newer_pin_s_key(execenv)
+    # then
+    assert (row.row_kept, row.own_pin_found) == (True, True)
+
+
+async def test_the_context_of_a_collected_owner_is_collectable_while_its_pin_lives(execenv):
+    # when: the owner task was collected; its executor is still referenced
+    owner_gone, context_gone = await context_of_a_collected_owner_with_a_live_pin(execenv)
+    # then: the executor holds its owner's Context weakly only
+    assert (owner_gone, context_gone) == (True, True)

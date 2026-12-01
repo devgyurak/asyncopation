@@ -814,6 +814,7 @@ async def closed_entry_written_back_over_a_sibling_s_pin(
 
 
 DRIVERS_CLOSED_MESSAGE = executors._DRIVERS_CLOSED_MESSAGE
+CLOSED_MESSAGE = executors._CLOSED_MESSAGE
 
 
 @dataclass(frozen=True)
@@ -932,3 +933,110 @@ async def child_task_created_right_after_a_drop(
 
     errors = await _after_a_drop(writer_kind, create_child)
     return ChildBeforeRepair(seen.get("child"), seen.get("pinned", True), errors)
+
+
+# -- fourth review of #22 --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ThreadView:
+    """What a worker thread (no running loop) with a copy of the Context makes of a pin of
+    ``default`` that the copy holds."""
+
+    is_owner: bool
+    """``pin._is_owner()`` in the thread."""
+    check_error: BaseException | None
+    """What ``pin.check_owner()`` raised in the thread."""
+    current_is_pin: bool
+    """``current_executor("default")`` in the thread is that pin (not a borrowed executor)."""
+
+
+async def thread_view_of_a_pin(env: ExecEnv, state: str) -> ThreadView:
+    """``state``: ``"open"`` - the Context is copied inside ``pin("default")`` and the thread runs
+    while the block is open; ``"closed"`` - copied inside the block, the thread runs after it was
+    left (the copy holds the closed pin, as a child's copy would, ADR-0001 Decision 5)."""
+    seen: dict[str, Any] = {}
+
+    def look(executor: PinnedExecutor) -> None:
+        seen["is_owner"] = executor._is_owner()
+        try:
+            executor.check_owner()
+        except ConcurrentQueryError as exc:
+            seen["check"] = exc
+        seen["current_is_pin"] = current_executor(DEFAULT) is executor
+
+    loop = asyncio.get_running_loop()
+    match state:
+        case "open":
+            async with pin(DEFAULT) as executor:
+                context = contextvars.copy_context()
+                await loop.run_in_executor(None, context.run, look, executor)
+        case "closed":
+            async with pin(DEFAULT) as executor:
+                context = contextvars.copy_context()
+            await loop.run_in_executor(None, context.run, look, executor)
+        case _:
+            raise ValueError(state)
+    return ThreadView(
+        seen.get("is_owner", True), seen.get("check"), seen.get("current_is_pin", False)
+    )
+
+
+@dataclass(frozen=True)
+class NewerRow:
+    row_kept: bool
+    """The newer pin's row is still in ``_live_pins`` afterwards."""
+    own_pin_found: bool
+    """``_own_pin("default")`` is the newer pin afterwards."""
+
+
+async def _closed_executor() -> PinnedExecutor:
+    async with pin(DEFAULT) as executor:
+        pass
+    return executor
+
+
+async def older_executor_untracked_under_the_newer_pin_s_key(env: ExecEnv) -> NewerRow:
+    """An older executor (opened and left in another task) whose ``_context_key`` is that of the
+    current task's Context (what a reused Context id looks like) is untracked while the current
+    task holds a newer pin of the same alias: the newer row must stay."""
+    older = await asyncio.create_task(_closed_executor())
+    async with pin(DEFAULT) as newer:
+        older._context_key = _context_key()
+        executors._untrack(older)
+        row = executors._live_pins.get(_context_key(), {}).get(DEFAULT)
+        return NewerRow(row is not None and row() is newer, executors._own_pin(DEFAULT) is newer)
+
+
+async def stale_reference_dropped_under_the_newer_pin_s_key(env: ExecEnv) -> NewerRow:
+    """A weak-reference callback of an older row (a reference that is not the current row's) runs
+    for the same key and alias while the current task holds a newer pin: the newer row must
+    stay. The callback is called directly (``_drop_ref`` with a stale reference)."""
+    older = await asyncio.create_task(_closed_executor())
+    stale = weakref.ref(older)
+    async with pin(DEFAULT) as newer:
+        executors._drop_ref(_context_key(), DEFAULT, stale)
+        row = executors._live_pins.get(_context_key(), {}).get(DEFAULT)
+        return NewerRow(row is not None and row() is newer, executors._own_pin(DEFAULT) is newer)
+
+
+async def context_of_a_collected_owner_with_a_live_pin(env: ExecEnv) -> tuple[bool, bool]:
+    """A task opens ``pin("other")``, ends with the block open and is collected, while the
+    executor and the block's manager stay referenced here. Whether the owner is gone, and whether
+    the owner's Context was collected too (the executor references it weakly only)."""
+    contexts: list[weakref.ref[contextvars.Context]] = []
+
+    async def opener() -> tuple[Any, PinnedExecutor]:
+        running = asyncio.current_task()
+        assert running is not None
+        contexts.append(weakref.ref(running.get_context()))
+        del running
+        return await _open_and_return(OTHER)
+
+    task = asyncio.create_task(opener())
+    manager, executor = await task
+    del task
+    try:
+        owner_gone = await settle(lambda: executor._owner() is None)
+        context_gone = await settle(lambda: contexts[0]() is None)
+    finally:
+        await manager.__aexit__(None, None, None)
+    return owner_gone, context_gone

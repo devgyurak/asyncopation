@@ -9,7 +9,7 @@
 - Amended: 2026-11-25 (#5, PR #61) - Decision 5 (`close()` also waits for open pin blocks and streams); approved by: maintainer (@devgyurak), 2026-11-25 in the PR #61 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied)
 - Amended: 2026-11-25 (#7, PR #70) - Decision 2 (the probe is the same pure synchronous function for every engine: MySQL/MariaDB read ~~`capabilities` and~~ `driver.server_data` only; no engine's probe runs a query), Decision 5 (asyncmy close sequence), Decision 6 (`PoolStats.waiting` differs per driver), Validation; approved by: maintainer (@devgyurak), 2026-11-25 (issue #7a design session); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied); later rewrites of L82 (Decision 2) re-confirmed by maintainer (@devgyurak), 2026-11-30 in the PR #70 review
 - Amended: 2026-11-26 (#7, PR #70) - Decision 1 (the unsupported-ENGINE example no longer names MySQL/MariaDB: they have a driver); the Decision 2 summary of the 2026-11-25 line is aligned with its inline mark (`capabilities` struck); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the working tree for PR #70; changes applied)
-- Amended: 2026-12-01 (#7, PR #TBD) - Validation (new item: the second-loop, probe, `configure()` and e2e lifespan items run on MySQL and MariaDB too, with the server info checked against the driver's `server_data` and a positive control for the zero sync connections); approved by: to be confirmed in the PR #TBD review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
+- Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the second-loop, probe, `configure()` and e2e lifespan items run on MySQL and MariaDB too, with the server info checked against the driver's `server_data` and a positive control for the zero sync connections); approved by: to be confirmed in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -185,7 +185,7 @@ race benign).
   retried; `close()` leaves no registry entry and zero pool stats; `import asyncopation` imports no
   database driver (subprocess test).
 - *Amended 2026-11-25 (#5, PR #52):* integration: an open after `DATABASES` changed (the test runner's `NAME` rename) fails closed until `configure()` is called again; the pool is verified closed through `pg_stat_activity` (a unique `application_name`), not through the registry alone; `configure()` survives a bad alias and a missing driver library; a close waits for an open in progress and closes its driver.
-- *Added 2026-12-01 (#7, PR #TBD):* integration on MySQL and MariaDB too: a second event loop gets
+- *Added 2026-12-01 (#7, PR #96):* integration on MySQL and MariaDB too: a second event loop gets
   its own driver and both entries are listed while it is open, the probe runs once per process
   across loops, the registry's server info equals the `server_data` the driver's `open()` read,
   `configure()` reflects the test database name and raises `RuntimeError` while a driver is open,

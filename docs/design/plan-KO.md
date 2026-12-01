@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=aeca4bb8d983 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=15d3f6c67476 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -296,7 +296,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 첫 차등 테스트 1개 통과 (`tests/integration/test_harness_selfcheck.py::test_asyncopation_list_matches_sync`): PostgreSQL. `aget` / `afirst` / `acount` / `aexists` / `async for`, `aobjects` 디스크립터, `get_aggregation` / `has_results` 코어가 있는 sans-I/O 러너 포함 (#6, PR #67; MySQL/MariaDB는 MySQL wrapper(#6, PR #68)와 asyncmy 드라이버(#7a, PR #70)로)
 - [x] 매니저 수준 `aobjects` (ADR-0009): 매니저 전용 메서드를 프록시하고 다시 래핑, async 매니저 메서드는 `AsyncObjects` 서브클래스에, 매니저가 정의한 코루틴은 거부 (#72)
 - [x] asyncmy로 같은 흐름 재현 (#7a); 인수 조건(#7): 서버 정보 프로브는 드라이버의 `MySQLServerData`(Django의 `mysql_server_data`가 실행하는 정확한 `SELECT`의 행을 `_django.mysql.mysql_server_data_from_row`로 매핑한 값)에서 `MySQLServerInfo`를 키워드로 만든다 (ADR-0008 결정 5, 2026-11-26 개정; 소스 drift 테스트가 행 인덱스와 필드 순서를 고정한다)
-- [x] MySQL/MariaDB 테스트와 하네스 동등성 (#7b, PR #TBD): executor, 옵저버, 인터셉터 통합 테스트가 모든 백엔드에서 돈다(`tests/integration/connection/test_executor_live.py`, `test_hooks_live.py`, `test_hooks_intercept_live.py`, 공통 헬퍼 `tests/support/live_backend.py`; ADR-0001, ADR-0004 Validation 개정); PostgreSQL 전용 드라이버·라이프사이클 테스트를 모두 MySQL/MariaDB 짝 있음, PostgreSQL 전용, 빠짐으로 분류하고 빠진 것을 포팅했다(분류표는 PR에 있다)(`tests/integration/mysql/`, `test_lifecycle_mysql.py`); 하네스 사이트는 모든 백엔드에서 `LifespanApp`으로 감싸고, e2e lifespan 테스트(MySQL/MariaDB 세션은 서버 전용 DB 사용자로 센다)와 CI e2e job이 PostgreSQL, MySQL, MariaDB에서 돈다; k6 `asyncopation` 구성은 MySQL/MariaDB에서 더 이상 unavailable로 보고되지 않는다(`--lifespan on`으로 서비스)
+- [x] MySQL/MariaDB 테스트와 하네스 동등성 (#7b, PR #96): executor, 옵저버, 인터셉터 통합 테스트가 모든 백엔드에서 돈다(`tests/integration/connection/test_executor_live.py`, `test_hooks_live.py`, `test_hooks_intercept_live.py`, 공통 헬퍼 `tests/support/live_backend.py`; ADR-0001, ADR-0004 Validation 개정); PostgreSQL 전용 드라이버·라이프사이클 테스트를 모두 MySQL/MariaDB 짝 있음, PostgreSQL 전용, 빠짐으로 분류하고 빠진 것을 포팅했다(분류표는 PR에 있다)(`tests/integration/mysql/`, `test_lifecycle_mysql.py`); 하네스 사이트는 모든 백엔드에서 `LifespanApp`으로 감싸고, e2e lifespan 테스트(MySQL/MariaDB 세션은 서버 전용 DB 사용자로 센다)와 CI e2e job이 PostgreSQL, MySQL, MariaDB에서 돈다; k6 `asyncopation` 구성은 MySQL/MariaDB에서 더 이상 unavailable로 보고되지 않는다(`--lifespan on`으로 서비스)
 - [ ] MySQL/MariaDB 후속 작업 (#7b): 조용한 머신에서의 `mysqldriver.*` 성능 재측정; 취소된 문장의 한계(메인테이너 결정 2026-11-30): asyncmy 드라이버는 취소된 문장을 서버에서 멈추지 않으며(`KILL` 없음), 7a에서는 이를 문서화된 한계로 받아들인다(ADR-0003 Decision 7); opt-in `KILL CONNECTION`(새 연결에서 백그라운드 태스크로 보내고, 다른 서버로 보낼 수 있는 프록시·로드 밸런서에 대한 가드를 두고 #89에서 검증하며, ADR-0003 Decision 7을 개정)을 다시 검토하고, 취소 뒤 문장이 끝날 때까지 서버에 남는 세션을 감안해 풀 크기를 정한다; `aiterator`가 stream을 공개하기 전(#15)의 미결 항목: MySQL/MariaDB에서 취소나 바깥쪽 ROLLBACK 때 열린 stream을 PostgreSQL처럼 drain하지 않고 버릴지 정한다(MySQL/MariaDB에서 버린다는 것은 연결을 폐기한다는 뜻이다; drain은 취소된 블록을 최대 5초 늦출 수 있다; ADR-0003 Decision 5 / ADR-0001 Decision 7 개정)
 
 ### Phase 2 체크리스트 (select_related와 values)

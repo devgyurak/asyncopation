@@ -82,8 +82,9 @@ Facts from Django 6.1.3 (`django/db/models/deletion.py` unless named; `D/` below
 - **Signals.** `pre_delete` / `post_delete` are `ModelSignal`s. `Signal.asend`
   (`D/dispatch/dispatcher.py:265-320`) returns `[]` early without receivers (no thread, no task);
   otherwise it runs all sync receivers in one `sync_to_async` call, then every async receiver in
-  its own task of an `asyncio.TaskGroup` with a copied context (`_run_parallel`, `:41-63`), even a
-  single one; an exception propagates.
+  its own task of an `asyncio.TaskGroup`, even a single one; the tasks share ONE copy of the
+  caller's context, which is copied back into the caller's context afterwards (`_run_parallel` /
+  `_restore_context`, `:27-63`; Decision 10); an exception propagates.
 - **Transactions.** `mark_for_rollback_on_error(using)` marks the connection
   (`needs_rollback = True`, `rollback_exc = exc`) when an exception leaves it inside an atomic
   block (`D/db/transaction.py:111-137`). `Atomic(savepoint=False)` nested in a block pushes `None`
@@ -130,12 +131,15 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    `_for_write = True`, `select_for_update = False`, `select_related = False` and
    `clear_ordering(force=True)`, the alias is its `.db` (the write router), the collector's
    `origin` is the wrapped Django QuerySet, and the QuerySet's `_result_cache` is reset after the
-   delete. Before any of this, a QuerySet whose class overrides `delete()` or `adelete()` (a
-   `delete` / `adelete` that is not Django's own function object, e.g. a soft delete that only
-   sets a flag, or an async one that Django's `qs.adelete()` would call) is refused with
-   `NotImplementedError`: running the ported `QuerySet.delete` would ignore the override and
-   hard-delete with cascades, irreversibly, where `qs.delete()` and Django's `qs.adelete()` call
-   it. The instance form has the same hazard when the model class overrides `Model.delete()`
+   delete. Before any of this, a QuerySet whose class overrides `delete()`, `adelete()` or
+   `_raw_delete()` (a `delete` / `adelete` / `_raw_delete` that is not Django's own function
+   object, e.g. a soft delete that only sets a flag, an async one that Django's `qs.adelete()`
+   would call, or a `_raw_delete` that Django's delete calls for a fast delete) is refused with
+   `NotImplementedError` when `adelete()` is called: running the ported `QuerySet.delete` would
+   ignore the override and hard-delete with cascades, irreversibly, where `qs.delete()` and
+   Django's `qs.adelete()` call it. The collect core refuses in the same way a fast-delete
+   QuerySet of a related model (its base manager's QuerySet class) that overrides `_raw_delete`,
+   before any write. The instance form has the same hazard when the model class overrides `Model.delete()`
    (Django's `Model.adelete` calls the override); whether `adelete(obj)` refuses it the same way is
    decided in #22's last PR. Instances reached by cascade are deleted without calling
    `Model.delete`, as in Django. The delete query also drops its `prefetch_related` lookups, and so does every QuerySet
@@ -146,7 +150,11 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    instance) and is in `FETCH_RAISE_PEERS`. `adelete` is queryset-only, as in Django:
    `Model.aobjects.filter(...).adelete()` works, while `Model.aobjects.adelete` and
    `Model.aobjects.delete` raise `AttributeError` (a name that is `queryset_only` on the bound
-   manager's QuerySet class and that the bound Django manager's class does not define (an `AsyncObjects` subclass's own attribute still wins at step 2; a Django manager that defines `delete` keeps the blocking table), checked before the blocking tables; this
+   manager's QuerySet class and that the bound Django manager's class does not define - a lookup
+   on the class, so a manager property of that name never runs (an `AsyncObjects` subclass's own
+   attribute still wins at step 2; a Django manager class that defines `delete` keeps the
+   blocking table, one that defines its own `adelete` gets the coroutine refusal of ADR-0009
+   Decision 3), checked before the blocking tables; this
    supersedes in part ADR-0009 Decision 3 step 4), and so does `adelete()` on the wrapper of a
    manager itself (`aq(Model.objects)`, `aq(author.books)`: Django's managers have no `delete()`,
    so the whole table is never deleted without `.all()` or a filter; this clarifies ADR-0006
@@ -300,7 +308,12 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    new `ResultKind`); `delete_batch` and `_raw_delete` are cores over the same requests. MySQL /
    MariaDB features (`update_can_self_select`, `delete_can_self_reference_subquery`) are read
    from the compile-only wrapper inside `compile_scope`, which carries the server data after
-   `ensure_driver` (ADR-0008); the UPDATE rowcount is the matched-row count because the asyncmy
+   `ensure_driver` (ADR-0008). `update_core(query, using)` takes the alias its compiler is built
+   for (Django's `get_compiler(using)`) and refuses, with `RuntimeError`, a `using` whose
+   `connections[using]` is not the compile-only wrapper of the scope it runs in (Django's real
+   wrapper, whose MySQL features may query the server): the core checks the compiler's
+   `connection` against `compile.wrapper.CompileOnlyMixin`, an `engine -> compile` import the
+   layering allows; the UPDATE rowcount is the matched-row count because the asyncmy
    driver connects with `FOUND_ROWS` as Django's backend does (ADR-0003). `aupdate()` stays "not
    implemented" until #21 reuses this.
 
@@ -325,8 +338,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       related model whose instances may read a deferred field while they are built is loaded
       whole (Decision 4): different SELECT columns, fewer queries;
     - `adelete()` on `aq(manager)` and `Model.aobjects.delete` / `adelete` raise `AttributeError`
-      (Decision 1); a QuerySet whose class overrides `delete()` is refused with
-      `NotImplementedError` (Decision 1);
+      (Decision 1); a QuerySet whose class overrides `delete()`, `adelete()` or `_raw_delete()`
+      is refused with `NotImplementedError` (Decision 1);
     - the `prefetch_related` lookups of a related model's `_base_manager` are dropped too
       (Decision 1), and PROTECT / RESTRICT objects are loaded whole (Decision 4);
     - `delete_core` decides the single-object fast path (`can_fast_delete(instance)`, which reads
@@ -354,11 +367,20 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       without a thread or a task. All async receivers of one send run in **one shared Context**,
       which Django copies back into the caller's: one receiver's `async_atomic` pin is visible to
       its sibling receivers on any alias, so a sibling's query on that alias raises
-      `ConcurrentQueryError` (the owner rule) where the sync ORM runs both; `pin()` publishes its
-      entry into the mapping current when it is set and checks it again for the alias there, so
-      siblings pinning different aliases keep both pins, a sibling opening a block on the same
-      alias is refused (`ConcurrentQueryError`) instead of replacing the first, and a closed pin
-      is never revived (ADR-0001 Decision 3);
+      `ConcurrentQueryError` (the owner rule) where the sync ORM runs both. A receiver keeps its
+      own block's connection and transaction even when a sibling's nested `Signal.asend` or
+      `sync_to_async` (every Django native `a*` method) writes a stale copy of the shared Context
+      back, and a sibling opening a block on the same alias is refused (`ConcurrentQueryError`)
+      instead of replacing the first, also after such a write-back (ADR-0001 Decision 3). Such a
+      write-back can put a receiver's closed pin back into the shared Context, where a sibling's
+      later query on that alias raises `ConcurrentQueryError`; when the send returns, `adelete()`
+      removes from the caller's Context every pin whose block closed during the send and keeps
+      the open ones (merged, not overwritten: the caller's Context may itself be shared), so the
+      caller's next query is unaffected. A `Signal.asend` the user awaits outside `adelete()` gets
+      no such cleanup, and a task a receiver creates between a write-back and its next statement
+      inherits no pin (README receiver limits). The ADR-0005 scoped hooks (`observe()`,
+      `intercept()`) live in a contextvar too and are exposed to the same write-backs inside one
+      send (an observation dropped or kept after its block); not addressed here;
     - an `adelete()` failure caught inside `async_atomic` leaves the transaction marked, so the
       block raises at its exit (ADR-0011 Decision 7), where Django's block rolls back silently;
     - no parallel `Batch` in the collect phase; no `force_collection`; the deferred MTI parents in
@@ -392,18 +414,23 @@ This makes the collector items of ADR-0007 Validation concrete:
   `NotImplementedError` before any write request; the `on_delete` classifier recognises every
   built-in handler, `SET(value)` and `SET(callable)`, and rejects a look-alike from another
   module.
-- unit: a QuerySet class overriding `delete()` or `adelete()` raises `NotImplementedError` before
-  any request;
+- unit: a QuerySet class overriding `delete()`, `adelete()` or `_raw_delete()` raises
+  `NotImplementedError` when `adelete()` is called, before any request; a related model's
+  fast-delete QuerySet overriding `_raw_delete()` is refused by the collect core before any write;
   no `SendSignal` request without listeners, and a receiver connected by an earlier receiver is
   sent the later instances.
 - differential: PROTECT / RESTRICT error objects are fully loaded with Django's statement count;
   a `_base_manager` with `prefetch_related` issues no prefetch query.
 - unit (fake driver): two async receivers of one send pinning different aliases both keep their
-  pins and run in their own transactions; after the send no closed pin is visible to the caller; a
-  sibling querying the other's pinned alias gets `ConcurrentQueryError`, and so does a sibling
-  opening a block on the same alias (the first block keeps its pin; the refused pin returns its
-  connection and ends its in-flight unit: pool statistics and the registry's in-flight count at
-  their baseline).
+  pins and run in their own transactions; with one receiver awaiting a nested `Signal.asend` and,
+  separately, `sync_to_async`, a sibling receiver's open block keeps its executor and its
+  statements run on its pinned connection, at pin level and through `SendSignal`; after the send
+  the caller's mapping holds no pin closed during it and still holds its own, also when the caller
+  shares its Context with a task that opens or closes a pin during the send; a sibling querying
+  the other's pinned alias gets `ConcurrentQueryError`, and so does a sibling opening a block on
+  the same alias, also after a write-back (the first block keeps its pin; the refused pin returns
+  its connection - the fake driver's release record - and ends its in-flight unit); a sync
+  receiver next to an async one changes nothing.
 - unit: `Model.aobjects.delete` / `adelete` and `aq(manager).adelete()` raise `AttributeError`,
   `aq(manager).delete` raises `SyncEvaluationError`; the delete query has no deferred fields and no
   prefetch lookups; a related model with a `post_init` receiver, and one with an `__init__` or
@@ -437,5 +464,5 @@ This makes the collector items of ADR-0007 Validation concrete:
 - e2e (#22's last PR, with the instance `adelete()`): an async view deletes a cascade with and
   without `@async_atomic`; a receiver scenario.
 - benchmark: `make bench-micro` shows no regression of the read path after the `run_core`
-  branches; a write-path micro-benchmark (e.g. `deletion.cascade_100`) is recorded as the
+  branches; a write-path micro-benchmark (e.g. `deletion.cascade_120`) is recorded as the
   baseline.

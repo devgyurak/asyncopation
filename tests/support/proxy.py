@@ -550,7 +550,9 @@ class StaleCancel:
 
     `victim_slept_fully`: the victim's statement slept its whole `VICTIM_SLEEP`, measured by the
     server's own clock inside the statement (a cancel that reached it would end it early, with an
-    error). The host clock is not used: it is not the clock `pg_sleep` runs on."""
+    error, and an errored statement counts as not slept). The host clock is not used: it is not
+    the clock `pg_sleep` runs on. With `victim_outcome == "ok"` it is true by construction; it
+    checks that the statement really slept."""
 
     victim_shares_server: bool
     victim_outcome: str

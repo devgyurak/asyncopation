@@ -144,11 +144,12 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    `ConcurrentQueryError` - after any `Signal.asend` or `sync_to_async` that is not one of
    `adelete()`'s sends, including Django's own: the ASGI handler awaits `request_started.asend`
    before it creates the request's task, so a pin revived there fails every query of that request
-   on the alias. Cost (instruction counts, paired, measured for PR #93 and recorded in its
-   description): about 5-10 bytecode instructions per statement with no pin open in the process
-   or inside a pin; while another task holds a pin, about 55 per unpinned statement (0.3-0.7% of
-   a no-I/O read); about 200-300 more per block entry and exit (tracking, the sibling check); about
-   125 per signal send of `adelete()` with receivers (the repair and the merge).*
+   on the alias. Cost (bytecode instruction counts, paired, measured for PR #93 and recorded in
+   its description): about 5-10 instructions per statement with no pin open in the process;
+   about 30 per statement inside a pin (the owner check); while another task holds a pin, about
+   55 per unpinned statement (0.3-0.7% of a no-I/O read); about 220-320 more per outermost block
+   entry and exit (tracking, the sibling check); about 180 per signal send of `adelete()` with
+   receivers (the repair and the merge; +1.7% of a 124-row cascade with receivers).*
 4. **Nested blocks.** `async_atomic` on the same alias in a non-owner task raises (it never opens an
    independent transaction on another connection; *amended 2026-11-25 (#5, PR #61): `pin()` raises
    `ConcurrentQueryError` with its own message*). `async_atomic` on a different alias is

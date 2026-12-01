@@ -1,0 +1,110 @@
+"""``afetch()``, the ``AsyncFetch`` descriptor and ``AFETCH_ONE`` / ``AFETCH_PEERS`` (ADR-0010
+Decision 2).
+
+``await afetch(obj, name)`` returns, or raises, what ``obj.<name>`` does under Django's
+``FETCH_PEERS`` (``AFETCH_PEERS``, the default) or ``FETCH_ONE`` (``AFETCH_ONE``), and leaves the
+relation cached so plain attribute access works afterwards. The ported ``__get__`` runs in three
+parts: its pure checks (a cached relation, a null key, an object cached on an MTI ancestor, an
+unsaved parent) answer without a core; the load follows ``FetchPeers.fetch``'s dispatch (more than
+one live peer: the many-path over the peers whose relation is missing, else the one-path, where an
+MTI parent link builds the parent from the child's columns without a query) on
+``run_scopeless_core``; then the cache is read as Django reads it after ``fetch()``. Every model
+instance the load creates is ``FETCH_RAISE_PEERS`` (Decision 3).
+"""
+
+# Ported from django/db/models/fetch_modes.py::FetchPeers.fetch @ 6.1.3
+# Changes: the dispatch only (`_load`): `AFETCH_PEERS` follows it whatever the instance's own mode;
+# the fetchers are our cores, not `fetcher.fetch_one` / `fetch_many`.
+
+from __future__ import annotations
+
+from enum import Enum
+from types import MethodType
+from typing import Any
+
+from asyncopation._django import fetch
+from asyncopation._django.fetch import Kind
+from asyncopation.engine.runner import run_scopeless_core
+from asyncopation.fetch import forward, reverse
+
+__all__ = ["AFETCH_ONE", "AFETCH_PEERS", "AFetchMode", "AsyncFetch", "afetch"]
+
+
+class AFetchMode(Enum):
+    """How ``afetch()`` loads: our own constants, never set on a QuerySet or an instance."""
+
+    ONE = "AFETCH_ONE"
+    PEERS = "AFETCH_PEERS"
+
+    def __repr__(self) -> str:
+        return self.value
+
+
+AFETCH_ONE = AFetchMode.ONE
+AFETCH_PEERS = AFetchMode.PEERS
+
+_BEFORE_FETCH = {Kind.FORWARD: fetch.forward_before_fetch, Kind.REVERSE: fetch.reverse_before_fetch}
+_AFTER_FETCH = {Kind.FORWARD: fetch.forward_after_fetch, Kind.REVERSE: fetch.reverse_after_fetch}
+_CORES = {Kind.FORWARD: forward, Kind.REVERSE: reverse}
+
+
+async def afetch(instance: Any, name: str, /, *, mode: AFetchMode = AFETCH_PEERS) -> Any:
+    """Load the relation ``name`` of ``instance`` and return it (ADR-0010 Decision 2).
+
+    ``AFETCH_PEERS`` loads it for every live peer of ``instance`` whose relation is missing, in one
+    query; ``AFETCH_ONE`` for ``instance`` only. A relation that is already loaded costs no query.
+    """
+    fetcher = fetch.resolve(instance, name)
+    if not isinstance(mode, AFetchMode):
+        raise TypeError(f"afetch() mode must be AFETCH_ONE or AFETCH_PEERS, not {mode!r}")
+    while True:
+        rel_obj = _BEFORE_FETCH[fetcher.kind](fetcher, instance)
+        if rel_obj is not fetch.FETCH:
+            return rel_obj
+        key = fetcher.key(instance)
+        assigned = await _load(fetcher, instance, mode)
+        if fetcher.key(instance) == key and assigned is not False:
+            return _AFTER_FETCH[fetcher.kind](fetcher, instance)
+        # Another task changed the key, or cached the relation, while the load was awaited
+        # (ADR-0010 Decision 8): the one-path left the instance as it was, or the many-path left it
+        # uncached. `__get__` runs again with the same mode, as a later `obj.<name>` would: its
+        # pre-checks answer a relation cached meanwhile (null check included) without a query, and
+        # only a changed key loads again. So it repeats a load only after another task changed the
+        # key during an await.
+
+
+async def _load(fetcher: fetch.Fetcher, instance: Any, mode: AFetchMode) -> bool | None:
+    """``fetch_mode.fetch(fetcher, instance)`` of ``FETCH_PEERS`` / ``FETCH_ONE``: whether the
+    one-path assigned the relation (None after the many-path, whose cache Django's `__get__` reads
+    as it is after ``fetch()``)."""
+    cores = _CORES[fetcher.kind]
+    instances = fetch.live_peers(instance) if mode is AFETCH_PEERS else []
+    if len(instances) > 1:
+        missing = fetch.missing_instances(fetcher, instances)
+        fetch.refuse_deferred(fetcher, missing)  # before the prefetch prepares any of them
+        await run_scopeless_core(cores.fetch_many_core(fetcher, missing))
+        return None
+    if fetcher.kind is Kind.FORWARD:
+        rel_obj = fetch.parent_from_columns(fetcher, instance)
+        if rel_obj is not None:  # an MTI parent built from the child's columns: no query
+            return fetch.forward_fetch_one_assign(fetcher, instance, fetcher.key(instance), rel_obj)
+    return await run_scopeless_core(cores.fetch_one_core(fetcher, instance))
+
+
+class AsyncFetch:
+    """``afetch = AsyncFetch()`` on a model: ``await instance.afetch(name, *, mode=AFETCH_PEERS)``.
+
+    A non-data descriptor; ``AsyncFetch.attach(Model)`` adds it to a model that cannot declare it.
+    """
+
+    __slots__ = ()
+
+    def __get__(self, instance: Any, owner: type | None = None) -> Any:
+        if instance is None:
+            return self
+        return MethodType(afetch, instance)
+
+    @classmethod
+    def attach(cls, model: type, name: str = "afetch") -> None:
+        """Add the descriptor to a model that cannot declare it (``auth.User``, ``ContentType``)."""
+        setattr(model, name, cls())

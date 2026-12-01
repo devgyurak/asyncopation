@@ -16,7 +16,7 @@ import random
 import uuid
 from collections.abc import Iterable
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.apps import apps
 from django.db import connection, models, transaction
@@ -37,6 +37,8 @@ N_EDITIONS = 199
 N_CATEGORIES = 9
 N_PLACES = 6
 N_RESTAURANTS = 3
+# 6 reviews, 2 of them (`_DANGLING_REVIEWS`) of a Book that does not exist.
+N_REVIEWS = 6
 
 EXPECTED_COUNTS = {
     "Publisher": N_PUBLISHERS,
@@ -50,6 +52,7 @@ EXPECTED_COUNTS = {
     "Category": N_CATEGORIES,
     "Place": N_PLACES,  # including the restaurants (multi-table inheritance: one parent row each)
     "Restaurant": N_RESTAURANTS,
+    "Review": N_REVIEWS,
 }
 PG_EXPECTED_COUNTS = {"PgFieldZoo": 4}  # harness.pgcatalog, installed on PostgreSQL only
 
@@ -172,6 +175,7 @@ def seed() -> None:
         )
         _seed_categories()
         _seed_places(authors)
+        _seed_reviews(books)
 
 
 def _seed_categories() -> None:
@@ -206,6 +210,24 @@ def _seed_places(authors: list[Author]) -> None:
             )
         else:
             Place.objects.create(**fields)
+
+
+_DANGLING_REVIEWS = {1, 4}  # reviews whose book does not exist
+MISSING_BOOK_ID = 10**9
+
+
+def _seed_reviews(books: list[Any]) -> None:
+    """`N_REVIEWS` reviews of the first books, the `_DANGLING_REVIEWS` ones pointing at
+    `MISSING_BOOK_ID` (the FK has no database constraint). Deterministic (no `rnd`)."""
+    from harness.catalog.models import Review
+
+    Review.objects.bulk_create(
+        Review(
+            book_id=MISSING_BOOK_ID if i in _DANGLING_REVIEWS else books[i % 3].pk,
+            rating=1 + i % 5,
+        )
+        for i in range(N_REVIEWS)
+    )
 
 
 def _field_zoo_rows() -> list[FieldZoo]:
@@ -289,10 +311,12 @@ def reset() -> None:
         Order,
         Place,
         Publisher,
+        Review,
         Tag,
     )
 
     with transaction.atomic():
+        Review.objects.all().delete()  # no database constraint: nothing cascades to it
         Category.objects.all().delete()
         Place.objects.all().delete()  # cascades to the restaurants
         Order.objects.all().delete()

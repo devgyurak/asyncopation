@@ -8,7 +8,8 @@ state that ``as_sql()`` has already computed.
 
 # Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate @ 6.1.3
 # Changes: the part of get() / first() before the evaluation, without `connections[...]` (get_clone,
-# first_queryset); see engine/read.py for the rest. RelatedPopulator.populate (`_populate`) is
+# first_queryset), and get()'s part after it (get_result); see engine/read.py and engine/cores.py
+# (get_core) for the evaluation. RelatedPopulator.populate (`_populate`) is
 # installed only on the populators of a model that overrides from_db() (deprecated or not), and a
 # None that from_db() returns is not added to the peers list: Django's raises TypeError
 # (`weak_ref(None)`) under a mode that tracks peers, while the None passes through, cached on the
@@ -54,9 +55,12 @@ __all__ = [
     "col_count",
     "compile_copy",
     "copy_filter_sticky",
+    "does_not_exist",
     "first_queryset",
     "from_db_callable",
     "get_clone",
+    "get_limit",
+    "get_result",
     "has_extra_select",
     "has_prefetch",
     "iterable_kind",
@@ -316,6 +320,37 @@ def get_clone(queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> A
     if query.can_filter() and not query.distinct_fields:
         clone = clone.order_by()
     return raise_on_fetch(clone)
+
+
+def get_limit(clone: Any, *, supports_limit: bool | None) -> int | None:
+    """Set ``get()``'s ``MAX_GET_RESULTS`` limit on ``clone`` unless it selects for update on a
+    backend without ``supports_select_for_update_with_limit`` (``supports_limit`` is that feature,
+    read by the caller from the compile-only wrapper only for a select-for-update clone); the limit."""
+    limit = None
+    if not select_for_update(clone) or supports_limit:
+        limit = MAX_GET_RESULTS
+    if limit is not None:
+        limit_results(clone, limit)
+    return limit
+
+
+def does_not_exist(model: Any) -> Exception:
+    """The ``DoesNotExist`` Django's ``get()`` raises for no row of ``model``, with its message."""
+    return model.DoesNotExist(f"{model._meta.object_name} matching query does not exist.")
+
+
+def get_result(model: Any, rows: list[Any], limit: int | None) -> Any:
+    """``get()`` after ``num = len(clone)``: the one object, or Django's ``DoesNotExist`` /
+    ``MultipleObjectsReturned`` with its messages."""
+    num = len(rows)
+    if num == 1:
+        return rows[0]
+    if not num:
+        raise does_not_exist(model)
+    returned = num if not limit or num < limit else f"more than {limit - 1}"
+    raise model.MultipleObjectsReturned(
+        f"get() returned more than one {model._meta.object_name} -- it returned {returned}!"
+    )
 
 
 def _own_clone(clone: Any, shared: Any) -> Any:

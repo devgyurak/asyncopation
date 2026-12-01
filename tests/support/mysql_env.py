@@ -7,10 +7,12 @@ without it. The admin connection is a plain asyncmy autocommit connection of the
 from __future__ import annotations
 
 import copy
+import re
 import time
 import uuid
-from collections.abc import AsyncGenerator, Generator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 from unittest import mock
@@ -89,11 +91,11 @@ async def open_my_driver(
 
 
 # --------------------------------------------------------------------------- admin connection
-async def admin_script(statements: Sequence[str], params: Sequence[Any] | None = None) -> list[Row]:
-    """Run statements in order on ONE separate autocommit connection; rows of the last one.
+# The admin connection of the polling loop running in this task (`admin_session`), if any.
+_POLLING_ADMIN: ContextVar[Any | None] = ContextVar("mysql_polling_admin", default=None)
 
-    `params` go to the last statement only. A statement without a result set yields `[]`.
-    """
+
+async def _admin_connect() -> Any:
     import asyncmy
 
     cfg = connections["default"].settings_dict
@@ -111,10 +113,58 @@ async def admin_script(statements: Sequence[str], params: Sequence[Any] | None =
             # A lock a regressed driver left behind must turn into a red test, not into a DROP
             # that waits for a year (the server default of `lock_wait_timeout`).
             await cursor.execute("SET SESSION lock_wait_timeout = 5")
-            for statement in statements[:-1]:
-                await cursor.execute(statement)
-            await cursor.execute(statements[-1], params)
-            return [tuple(row) for row in await cursor.fetchall()]
+    except BaseException:
+        await conn.ensure_closed()
+        raise
+    return conn
+
+
+@asynccontextmanager
+async def admin_session() -> AsyncGenerator[None]:
+    """Every admin statement of this task runs on ONE connection while active.
+
+    A polling loop asks the server every 50 ms; a new TCP connection per poll leaves thousands of
+    sockets in TIME_WAIT and runs out of local ports (`OSError: [Errno 49]` on macOS). A nested
+    session gets a connection of its own: a timeout of the inner wait cancels the query it is in,
+    and asyncmy closes a connection whose query was cancelled. Only for sequential polling: tasks
+    started inside inherit the connection.
+    """
+    conn = await _admin_connect()
+    token = _POLLING_ADMIN.set(conn)
+    try:
+        yield
+    finally:
+        _POLLING_ADMIN.reset(token)
+        await conn.ensure_closed()
+
+
+async def poll_server(predicate: Callable[[], Awaitable[bool]], *, within: float = 5.0) -> None:
+    """`wait_until` for a predicate that reads the server through the admin helpers: one admin
+    connection for the whole wait (see `admin_session`)."""
+    async with admin_session():
+        await wait_until(predicate, within=within)
+
+
+async def _run(conn: Any, statements: Sequence[str], params: Sequence[Any] | None) -> list[Row]:
+    async with conn.cursor() as cursor:
+        for statement in statements[:-1]:
+            await cursor.execute(statement)
+        await cursor.execute(statements[-1], params)
+        return [tuple(row) for row in await cursor.fetchall()]
+
+
+async def admin_script(statements: Sequence[str], params: Sequence[Any] | None = None) -> list[Row]:
+    """Run statements in order on ONE separate autocommit connection; rows of the last one.
+
+    `params` go to the last statement only. A statement without a result set yields `[]`. Inside
+    `admin_session` the session's connection is used; otherwise a new one, closed afterwards.
+    """
+    polling = _POLLING_ADMIN.get()
+    if polling is not None:
+        return await _run(polling, statements, params)
+    conn = await _admin_connect()
+    try:
+        return await _run(conn, statements, params)
     finally:
         await conn.ensure_closed()
 
@@ -199,7 +249,7 @@ async def live_threads_settle_to(
         return await live_thread_count(thread_ids) == expected
 
     with suppress(TimeoutError):
-        await wait_until(settled, within=within)
+        await poll_server(settled, within=within)
     return await live_thread_count(thread_ids)
 
 
@@ -225,6 +275,41 @@ async def statement_running(marker: str) -> bool:
     return bool(await admin_scalar(sql, (f"%{marker}%",)))
 
 
+# Whether a server thread waits for a row lock, read from views InnoDB builds on every query. Not
+# `information_schema.innodb_trx`: InnoDB refreshes that cache only when nobody read it for 0.1 s,
+# so any other session polling it (a parallel checkout on the shared server) keeps it stale.
+_MYSQL_LOCK_WAIT_SQL = (
+    "SELECT COUNT(*) FROM performance_schema.data_lock_waits w "
+    "JOIN performance_schema.threads t ON t.THREAD_ID = w.REQUESTING_THREAD_ID "
+    "WHERE t.PROCESSLIST_ID = %s"
+)
+_TRANSACTION_BLOCK = re.compile(r"^---TRANSACTION ", re.MULTILINE)
+_THREAD_ID = re.compile(r"(?:MySQL|MariaDB) thread id (\d+),")  # MariaDB names itself
+# The state line of a waiting transaction (not the text of its statement, which may say anything).
+_LOCK_WAIT_STATE = re.compile(r"^LOCK WAIT ", re.MULTILINE)
+
+
+def lock_waiting_threads(innodb_status: str) -> set[int]:
+    """The thread ids of the transactions `SHOW ENGINE INNODB STATUS` lists in `LOCK WAIT`."""
+    waiting = set()
+    for block in _TRANSACTION_BLOCK.split(innodb_status)[1:]:
+        found = _THREAD_ID.search(block)
+        if found is not None and _LOCK_WAIT_STATE.search(block):
+            waiting.add(int(found.group(1)))
+    return waiting
+
+
+async def waits_for_a_row_lock(thread_id: int) -> bool:
+    """True while `thread_id` waits for a row lock: `performance_schema.data_lock_waits` on MySQL;
+    on MariaDB (performance_schema off) the transaction list of `SHOW ENGINE INNODB STATUS`. That
+    output is truncated when it is very large, so under a very heavy shared load the waiter could
+    be cut off: the caller then times out (a visible failure, never a silent pass)."""
+    if VENDOR == "mysql":
+        return bool(await admin_scalar(_MYSQL_LOCK_WAIT_SQL, (thread_id,)))
+    rows = await admin_query("SHOW ENGINE INNODB STATUS")
+    return thread_id in lock_waiting_threads(rows[0][2])
+
+
 async def thread_ends(thread_id: int, *, within: float = 5.0) -> bool:
     """True once the server thread is gone, False when it is still there after `within` seconds."""
 
@@ -232,7 +317,7 @@ async def thread_ends(thread_id: int, *, within: float = 5.0) -> bool:
         return not await thread_exists(thread_id)
 
     try:
-        await wait_until(gone, within=within)
+        await poll_server(gone, within=within)
     except TimeoutError:
         return False
     return True

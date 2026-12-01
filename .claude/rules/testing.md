@@ -44,7 +44,7 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 |---|---|---|
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
 | `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB` |
-| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e` |
+| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill) |
 | `tests/support/` | - | the only place for helper logic; has its own unit tests when non-trivial |
 
 ## Markers
@@ -89,6 +89,12 @@ Async connections cannot see the sync test transaction, so pytest-django's defau
   in `tests/support/mysql_env.py` (`create_scratch_table`, `admin_query`, `open_my_driver`,
   `tracked_pool_threads` for per-run leak counts) and `mysql_scenarios.py`; mark them
   `MYSQL_FAMILY` (and `MARIADB_ONLY` / `MYSQL_ONLY` with a reason).
+- A wait whose predicate asks the server (admin queries: sessions, statements running, lock
+  waits) uses `poll_server` (`tests/support/live_backend.py`, `mysql_env.py`), not `wait_until`:
+  it keeps one admin connection for the whole wait, while a new connection per 50 ms poll runs out
+  of local ports under parallel runs. `wait_until` stays for in-process state (pool counters,
+  events). A wait for a worker task to reach a state uses `wait_while_running`
+  (`tests/support/aio.py`) so the worker's own error surfaces instead of a timeout.
 - Run one integration suite per backend at a time: the committed seed of `readonly_db` /
   `writable_db` is shared, so two concurrent runs against the same database (two checkouts, or
   agents in parallel) fail while seeding. Scratch-table tests are safe to overlap; schema-wide

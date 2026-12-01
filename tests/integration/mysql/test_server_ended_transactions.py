@@ -83,6 +83,7 @@ async def test_after_a_deadlock_the_next_statement_holds_its_locks_in_a_new_tran
     # when
     outcome = await driver_deadlock_victim(scratch, entry)
     # then
+    assert outcome.error_code == 1213  # the driver's statement really was the deadlock victim
     assert outcome.lock_error == 1205
 
 
@@ -90,6 +91,7 @@ async def test_a_deadlock_leaves_the_same_connection_in_use(scratch, readonly_db
     # when
     outcome = await driver_deadlock_victim(scratch)
     # then
+    assert outcome.error_code == 1213  # the driver's statement really was the deadlock victim
     assert outcome.same_connection is True
 
 

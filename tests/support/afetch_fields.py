@@ -289,8 +289,13 @@ async def with_a_second_call(
     async def during() -> None:
         seen[0] += 1
         if seen[0] == 2:
-            second.append(asyncio.ensure_future(afetch(instance, name, mode=mode)))
-            await in_flight.wait()
+            other = asyncio.ensure_future(afetch(instance, name, mode=mode))
+            second.append(other)
+            entered = asyncio.ensure_future(in_flight.wait())
+            await asyncio.wait([other, entered], return_when=asyncio.FIRST_COMPLETED)
+            if not entered.done():  # B ended without a statement: fail at once, never wait
+                entered.cancel()
+                raise AssertionError(f"the second afetch() ran no statement: {other!r}")
         if seen[0] == 3:
             in_flight.set()
 

@@ -68,7 +68,6 @@ __all__ = [
     "Fetcher",
     "Kind",
     "LoadAttname",
-    "cached_entry",
     "deferred_read",
     "detach_copy",
     "forward_after_fetch",
@@ -505,7 +504,7 @@ def parent_from_columns(fetcher: Fetcher, instance: Any) -> Any:
     return None
 
 
-def cached_entry(fetcher: Fetcher, instance: Any) -> Any:
+def _cached_entry(fetcher: Fetcher, instance: Any) -> Any:
     """The relation cache entry ``__get__``'s pre-checks read (:data:`UNCACHED` when there is
     none)."""
     return fetcher.cache.get_cached_value(instance, default=UNCACHED)
@@ -517,7 +516,7 @@ def detach_copy(fetcher: Fetcher, instance: Any) -> tuple[Any, Any]:
     so its single pass never sees it, and nothing else should while the relation's query is
     awaited. The entry (:data:`UNCACHED` when there was none) and the key it belongs to, for
     :func:`restore_copy`."""
-    held = cached_entry(fetcher, instance)
+    held = _cached_entry(fetcher, instance)
     if held is not UNCACHED:
         fetcher.cache.delete_cached_value(instance)
     return held, fetcher.key(instance)

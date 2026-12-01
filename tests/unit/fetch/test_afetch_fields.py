@@ -708,6 +708,29 @@ async def test_a_key_deferred_again_during_the_relation_load_is_reloaded_with_th
 
 
 @pytest.mark.parametrize("mode", MODES)
+async def test_an_error_exit_keeps_a_relation_another_task_cached_during_the_relation_load(
+    compile_env, mode
+):
+    # given
+    ledger = ledger_without_owner_id()
+    replaced = Owner(pk=7, name="replaced")
+    # when: another task caches an owner during the relation's get(), which then finds two rows
+    outcome = await run_at(
+        compile_env,
+        ledger,
+        "owner",
+        2,
+        lambda: cache_relation(ledger, "owner", replaced),
+        COPY,
+        [(7, "a"), (7, "b")],
+        mode=mode,
+    )
+    # then: the error propagates and the copy does not overwrite that owner (Decision 8)
+    assert outcome.error_type == "MultipleObjectsReturned"
+    assert cached(ledger, "owner") is replaced
+
+
+@pytest.mark.parametrize("mode", MODES)
 async def test_the_copy_of_an_old_key_is_not_put_back_when_the_call_then_raises(compile_env, mode):
     # given
     ledger = ledger_without_owner_id()

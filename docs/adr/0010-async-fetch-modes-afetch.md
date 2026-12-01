@@ -65,7 +65,8 @@
   review-round-1 re-review 2026-12-01: APPROVE; review-round-2 design check 2026-12-01: APPROVE WITH
   CHANGES, 11 required changes applied; review-round-2 re-review 2026-12-01: APPROVE WITH CHANGES, 3
   required changes applied; final re-review 2026-12-01: APPROVE; review-round-3 design check 2026-12-01: APPROVE WITH CHANGES
-  (detach-and-restore instead of the registry))
+  (detach-and-restore instead of the registry, and 2 required changes applied); review-round-3
+  re-review 2026-12-01: APPROVE)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -588,13 +589,18 @@ Banned (non-negotiable 1; ADR-0007 option B).
      without a query, a changed pk loads again. Otherwise the write-back runs as Django's, which may
      clear a relation cache another task set during the await (the parent link of an MTI child,
      which Django clears on every such refresh); nothing is lost, the relation loads again. When the
-     requester's pk changed during the many-path, `afetch` runs `__get__` again too; a pk another
-     task deferred again counts as changed and is not read through its descriptor. While the
+     requester's pk changed during the many-path, `afetch` runs `__get__` again too. A pk another
+     task deferred again counts as changed: the re-check does not read it through its descriptor (a
+     peer stays deferred); the requester's next `__get__` pass reads it as Django's `__get__` does
+     (`_is_pk_set`), which raises Django's own error without a query. While the
      relation's query is awaited after the requester's key write-back, the copy is off the instance
      (Decision 2's mark): another `afetch` of that relation loads it itself (the first assignment
      wins, the other is answered by the pre-checks), and plain attribute access raises as for any
      uncached relation; the copy is not put back when another relation was cached, or the key
-     changed or was deferred again, meanwhile. A peer whose key
+     changed or was deferred again, meanwhile. When the call that took the copy off ends with an
+     exception while another call's query for the same relation is in flight, the copy is put back
+     and that other call, finding the relation cached, keeps it (Decision 8) and returns it: the
+     outcome of the interrupted access followed by the other one, in that order, as in Django. A peer whose key
      attname another task deferred again during the many-path's query is left uncached without its
      key being read (reading it would load it through the instance's mode).*
    - **Cancellation.** A cancelled `afetch` leaves every relation cache and field value of the
@@ -903,7 +909,7 @@ Banned (non-negotiable 1; ADR-0007 option B).
   (plain access raises), a second `afetch` started meanwhile loading it itself with the first
   assignment winning (three statements), a key deferred again meanwhile reloaded with the relation
   (four statements, the copy not put back), the copy put back after no relation row, a refusal or a
-  cancellation and not after a re-key, a relation another task assigns during the many-path key load
+  cancellation and not after a re-key nor over a relation another task cached meanwhile, a relation another task assigns during the many-path key load
   kept (one statement), a null copy answered without a relation query, a peer's pk deferred again
   during the field many-path left deferred and the requester's on the one-path raising once, a
   forward FK peer's key and the requester's own key deferred again during the relation many-path

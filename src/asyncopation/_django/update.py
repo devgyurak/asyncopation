@@ -15,14 +15,15 @@ returns early, so compiling it does no I/O). No request, no ``await``.
 # Ported from django/db/models/sql/subqueries.py::UpdateQuery.update_batch @ 6.1.3
 # Changes: `QuerySet.update` stops before `mark_for_rollback_on_error` / `execute_sql` (the core
 # yields them; the caller resolves the alias, `self.db`, with `update_alias`, which runs the same
-# checks first and asks the router through a clone, before `add_update_values`' field checks,
-# so an update Django refuses for an unknown field still makes one router call); `pre_sql_setup` runs on a probe clone up to
-# the point where it would execute the pk SELECT, which the core yields as `Compile` + `Execute`
-# (its rows are one chunk), and returns before building the pk query on the subquery path (no
-# related updates and `update_can_self_select`: Django's own pre_sql_setup runs it at compile time); the rest is applied to a copy of the query that is compiled for the
-# UPDATE, with the related updates taken out and only the base alias referenced, so that Django's
-# own `pre_sql_setup` returns early at compile time; `execute_sql`'s related-update loop and count
-# rule live in the core; `update_batch`'s chunk loop lives in the core.
+# checks first and asks the router through a clone, before `add_update_values`' field checks, so an
+# update Django refuses for an unknown field still makes one router call); `pre_sql_setup` runs on a
+# probe clone up to the point where it would execute the pk SELECT, which the core yields as
+# `Compile` + `Execute` (its rows are one chunk), and returns before building the pk query on the
+# subquery path (no related updates and `update_can_self_select`: Django's own pre_sql_setup runs it
+# at compile time); the rest is applied to a copy of the query that is compiled for the UPDATE, with
+# the related updates taken out and only the base alias referenced, so that Django's own
+# `pre_sql_setup` returns early at compile time; `execute_sql`'s related-update loop and count rule
+# live in the core; `update_batch`'s chunk loop lives in the core.
 
 from __future__ import annotations
 
@@ -126,9 +127,10 @@ def pre_select(
     query: Any, using: str, check_connection: Callable[[Any], None]
 ) -> tuple[Any, PreSelect | None]:
     """A clone of ``query`` and the pk ``SELECT`` that ``pre_sql_setup`` of its compiler would
-    execute, or ``None`` when it executes none (no related updates and one table, or the subquery
-    path; the clone is then the UPDATE to compile: only its base alias was referenced once more,
-    which Django's own ``pre_sql_setup`` does again at compile time); ``query`` is not touched. Runs inside ``compile_scope`` of ``using``: ``check_connection`` is given the
+    execute, or ``None`` when it executes none (no related updates and one table, or the
+    subquery path; the clone is then the UPDATE to compile: only its base alias was referenced
+    once more, which Django's own ``pre_sql_setup`` does again at compile time); ``query`` is
+    not touched. Runs inside ``compile_scope`` of ``using``: ``check_connection`` is given the
     compiler's ``connection`` before anything reads it and must raise unless it is that scope's
     compile-only wrapper, whose features carry the server's (``update_can_self_select``)."""
     self = query.clone().get_compiler(using)

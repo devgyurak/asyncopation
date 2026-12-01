@@ -722,7 +722,7 @@ async def test_a_covering_link_write_back_s_copy_is_taken_off_as_django_ignores_
 
 @pytest.mark.parametrize(
     ("assigned_pk", "expected", "statements"),
-    [(7, "loaded", 2), (None, "RelatedObjectDoesNotExist", 1)],
+    [(7, (None, "loaded"), 2), (None, ("RelatedObjectDoesNotExist", "None"), 1)],
     ids=["saved", "unsaved"],
 )
 @pytest.mark.parametrize("mode", MODES)
@@ -745,7 +745,7 @@ async def test_a_covering_link_write_back_replaces_what_another_task_assigned_me
     )
     # then: as `refresh_from_db` replaces it in Django's access, which then reads the key: the
     # relation's own statement, or Django's error for the None key the assignment set
-    assert (outcome.error_type or str(outcome.value)) == expected
+    assert (outcome.error_type, str(outcome.value)) == expected
     assert len(outcome.statements) == statements
 
 

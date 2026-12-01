@@ -243,7 +243,8 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   called on, and the objects one query loads are peers of each other, so the next `afetch()` on
   them batches as well.
 - With other tasks: a relation another task caches, or a field value it writes, while the query runs
-  is kept and returned; if another task changes the instance's key (for a field, its pk) meanwhile,
+  is kept and returned (except a non-concrete relation that the reload of its deferred key
+  refreshes, as Django's `refresh_from_db` does, which is then loaded again); if another task changes the instance's key (for a field, its pk) meanwhile,
   `afetch()` runs again for the new key (a relation that task cached is returned without a query); a
   peer whose pk changed is left deferred. A cancelled `afetch()` leaves every relation cache and
   field as it was; a key column loaded before the relation's query stays loaded (with the related

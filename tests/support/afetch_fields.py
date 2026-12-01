@@ -919,6 +919,18 @@ def locked_ledger_without_writer_id() -> LockedLedger:
     return deferring(peered([saved(LockedLedger(pk=1, writer_id=7))]), "writer_id", 0)[0]
 
 
+def rlinked_from_db(**loaded: Any) -> RLinked:
+    """An `RLinked` built by `from_db` as `only("rsecond_ptr_id")` builds it, plus ``loaded``."""
+    values = {"firstparent_ptr_id": 3, "rsecond_ptr_id": 7, **loaded}
+    return RLinked.from_db("default", list(values), list(values.values()))
+
+
+def handler_copy_of(instance: RLinked) -> str:
+    """The name of the owner the `post_init` handler cached as `owner_obj`, or ``"<missing>"``."""
+    owner = instance._state.fields_cache.get("owner_obj")
+    return "<missing>" if owner is None else owner.name
+
+
 def rboth_without_owner_id(model: Any = None) -> Any:
     """An `RBoth` (or ``model``, another child of `FirstParent` and `RSecond`), its own only live
     peer, whose `owner_id` and link to `RSecond` are deferred: its `owner` key is loaded through

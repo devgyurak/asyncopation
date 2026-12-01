@@ -663,6 +663,8 @@ async def test_a_key_answered_by_the_parent_chain_loads_the_link_then_the_relati
     outcome = await run(compile_env, child, "owner", LINK, LOADED, mode=mode)
     # then: the link's statement, then the relation's
     assert len(outcome.statements) == 2
+    assert '"rsecond_ptr_id"' in sql_of(outcome, 0)
+    assert 'FROM "afetch_fields_owner"' in sql_of(outcome, 1)
     assert str(outcome.value) == "loaded"
     assert cached(child, "owner") is outcome.value
 
@@ -682,6 +684,7 @@ async def test_a_relation_another_task_assigns_during_a_parent_chain_link_load_i
     # then: never taken off the instance (Decision 8)
     assert outcome.value is assigned
     assert len(outcome.statements) == 1
+    assert '"rsecond_ptr_id"' in sql_of(outcome, 0)
 
 
 async def test_a_relation_another_task_assigns_during_a_peers_link_load_is_kept(compile_env):
@@ -717,6 +720,35 @@ async def test_a_covering_link_write_back_s_copy_is_taken_off_as_django_ignores_
     assert cached(child, "owner_obj") is outcome.value
 
 
+@pytest.mark.parametrize(
+    ("assigned_pk", "expected", "statements"),
+    [(7, "loaded", 2), (None, "RelatedObjectDoesNotExist", 1)],
+    ids=["saved", "unsaved"],
+)
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_covering_link_write_back_replaces_what_another_task_assigned_meanwhile(
+    compile_env, mode, assigned_pk, expected, statements
+):
+    # given: the link's write-back processes `owner_obj` (not concrete) and copies the handler's
+    child = rboth_without_owner_id(RLinked)
+    assigned = Owner(pk=assigned_pk, name="assigned")
+    # when: another task assigns `owner_obj` during the link's statement
+    outcome = await run_at(
+        compile_env,
+        child,
+        "owner_obj",
+        1,
+        lambda: setattr(child, "owner_obj", assigned),
+        LINK,
+        LOADED,
+        mode=mode,
+    )
+    # then: as `refresh_from_db` replaces it in Django's access, which then reads the key: the
+    # relation's own statement, or Django's error for the None key the assignment set
+    assert (outcome.error_type or str(outcome.value)) == expected
+    assert len(outcome.statements) == statements
+
+
 @pytest.mark.parametrize("mode", MODES)
 async def test_an_earlier_write_back_never_takes_off_what_another_task_cached_later(
     compile_env, mode
@@ -740,6 +772,7 @@ async def test_an_earlier_write_back_never_takes_off_what_another_task_cached_la
     # then: the link's write-back is not the last await's; nothing is taken off
     assert outcome.value is assigned
     assert len(outcome.statements) == 2
+    assert '"owner_id"' in sql_of(outcome, 1)
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -906,8 +939,9 @@ async def test_a_failing_restore_never_replaces_a_cancellation(compile_env, monk
     ledger = ledger_without_owner_id()
     # when
     outcome = await cancelled_during(compile_env, ledger, "owner", 2, COPY, mode=AFETCH_ONE)
-    # then
+    # then: cancelled during the relation's statement, after the key's
     assert outcome.cancelled
+    assert len(outcome.statements) == 1
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -1223,18 +1257,19 @@ async def test_a_relation_through_a_base_manager_with_its_own_prefetch_lookups_i
 
 
 @pytest.mark.parametrize(
-    ("mode", "rows", "message"),
+    ("mode", "count", "rows", "message"),
     [
-        (AFETCH_PEERS, [(1, 1), (2, 1)], MANY_PATH_PREFETCH_REFUSAL),
-        (AFETCH_ONE, [(1, 1)], ONE_PATH_PREFETCH_REFUSAL),
+        (AFETCH_PEERS, 2, [(1, 1), (2, 1)], MANY_PATH_PREFETCH_REFUSAL),
+        (AFETCH_PEERS, 1, [(1, 1)], ONE_PATH_PREFETCH_REFUSAL),
+        (AFETCH_ONE, 2, [(1, 1)], ONE_PATH_PREFETCH_REFUSAL),
     ],
-    ids=MODE_IDS,
+    ids=["many-path", "peers-alone", "one"],
 )
 async def test_a_prefetching_base_manager_is_refused_after_the_nested_key_load(
-    compile_env, mode, rows, message
+    compile_env, mode, count, rows, message
 ):
     # given
-    peers = doodles(2, 0, 1)
+    peers = doodles(count, *range(count))
     # when
     outcome = await run(compile_env, peers[0], "book", rows, mode=mode)
     # then: as Django, which loads the key before it evaluates that manager's QuerySet
@@ -1250,7 +1285,8 @@ async def test_an_mti_parent_built_from_columns_is_not_refused_for_a_prefetching
     # when
     outcome = await run(compile_env, shop, "prefetchedplace_ptr", mode=AFETCH_ONE)
     # then: no query, so nothing to refuse
-    assert str(outcome.value) == "shop"
+    assert type(outcome.value).__name__ == "PrefetchedPlace"
+    assert cached(shop, "prefetchedplace_ptr") is outcome.value
     assert outcome.statements == []
 
 

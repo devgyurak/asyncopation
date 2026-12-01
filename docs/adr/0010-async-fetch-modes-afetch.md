@@ -68,7 +68,7 @@
   required changes applied; final re-review 2026-12-01: APPROVE; review-round-3 design check 2026-12-01: APPROVE WITH CHANGES
   (detach-and-restore instead of the registry, and 2 required changes applied); review-round-3
   re-review 2026-12-01: APPROVE; review-findings design check 2026-12-01: APPROVE WITH CHANGES, 3
-  required changes)
+  required changes applied; re-review 2026-12-01: APPROVE)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -399,7 +399,11 @@ Banned (non-negotiable 1; ADR-0007 option B).
      requester in its reverse cache). A write-back that did not cover the field (a parent-chain
      link's, for the key the chain then answers) left the relation cache as it found it: nothing is
      taken off, and a relation another task cached during that statement is answered by the
-     pre-checks without the relation's statement (Decision 8). When the call ends with an exception (no row, a refusal, cancellation) while the
+     pre-checks without the relation's statement (Decision 8). A covering write-back (a non-concrete
+     relation, which Django's loop always processes) replaces or clears what another task assigned
+     during its statement, as `refresh_from_db` would (Decision 8 re-checks only the attname and the
+     pk), so the relation is loaded again, or, when that assignment set the key to None, raises as
+     Django's access does once it reads that key. When the call ends with an exception (no row, a refusal, cancellation) while the
      relation is still uncached and the key unchanged, the copy is put back, as an interrupted Django
      access leaves it. `Fetcher.key` never loads: it returns a `DEFERRED` sentinel while a key
      attname is deferred. Termination: the nested call returns only with the attname loaded (it raises
@@ -935,8 +939,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   statement then the relation's), a relation another task assigns during the link's statement kept
   (saved and unsaved, one statement) and during a peers' link `in_bulk`, a non-concrete
   `ForeignObject` whose link write-back copies a `post_init` handler's object (taken off, two
-  statements), a link write-back that is not the last await's never taking off a relation cached
-  later, a failing restore attached as a note (never replacing the error or a cancellation), the
+  statements) and replacing what another task assigned during its statement (the relation loaded
+  again, or Django's error for a None key), a link write-back that is not the last await's never
+  taking off a relation cached later, a failing restore attached as a note (never replacing the error or a cancellation), the
   saved peers' count in the many-path's `BatchSize`, and the exact refusal text of a prefetching
   base manager per path (many-path: issue #17; one-path and a lone peer: Phase 4; forward and
   reverse; after the nested key statement; an MTI parent built from columns not refused; the

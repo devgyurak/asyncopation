@@ -456,8 +456,8 @@ names = [
     "_fields",
     "_known_related_objects",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
-reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` reads `_prefetch_related_lookups` of the prefetch QuerySet a `_base_manager` hands out, to refuse its own lookups until #17, and `_django/deferred.py` reads `_iterable_class` as the ported `in_bulk` does (it refuses a deferred-field load's base manager QuerySet with its own lookups through `_django.query.has_prefetch`, before any I/O, ADR-0010 Decision 2)"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/deferred.py"]
+reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` refuses the prefetch QuerySet a `_base_manager` hands out with its own lookups until #17 through `_django.query.has_prefetch`, and `_django/deferred.py` reads `_iterable_class` as the ported `in_bulk` does (it refuses a deferred-field load's base manager QuerySet with its own lookups through `_django.query.has_prefetch`, before any I/O, ADR-0010 Decision 2)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -513,9 +513,9 @@ verified_against = "6.1.3"
 owner = "django.db.models.fields.mixins.FieldCacheMixin"
 names = ["is_cached", "get_cached_value", "set_cached_value", "delete_cached_value", "cache_name"]
 used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
-reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do; the ported `refresh_from_db` write-back copies or deletes them as Django's does; `_django.fetch.detach_copy` deletes the entry the requester's own key write-back copied (ADR-0010 Decision 2's nested load) and `restore_copy` sets it back on an error exit. `get_cached_value`, `is_cached`, `set_cached_value` and `delete_cached_value` are AST pinned in `REUSED`"
+reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do; the ported `refresh_from_db` write-back copies or deletes them as Django's does; `_django.fetch.detach_copy` deletes the entry the requester's own key write-back copied, when that write-back covered the relation's field (`WriteBack.covers`), (ADR-0010 Decision 2's nested load) and `restore_copy` sets it back on an error exit. `get_cached_value`, `is_cached`, `set_cached_value` and `delete_cached_value` are AST pinned in `REUSED`"
 verified_against = "6.1.3"
-signatures = { is_cached = "(self, instance)", set_cached_value = "(self, instance, value)", delete_cached_value = "(self, instance)" }
+signatures = { get_cached_value = "(self, instance, default=NOT_PROVIDED)", is_cached = "(self, instance)", set_cached_value = "(self, instance, value)", delete_cached_value = "(self, instance)" }
 
 [[attribute]]
 owner = "django.db.models.fetch_modes.FetchMode"
@@ -835,7 +835,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.fields.files.FileDescriptor"
 names = ["field"]
 used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/fetch.py"]
-reason = "A `FileField`'s `DeferredAttribute` subclass, whose `field` the deferred-field fetcher reads like any `DeferredAttribute`'s; its `__get__` (the `FieldFile` wrapping, no I/O: it builds the file object, never opens it) runs through `getattr` once the value is loaded, and `ImageFileDescriptor.__set__` (the `update_dimension_fields(force=True)` call only when a previous value was in `__dict__`, never for a deferred load; refused `ImageField`s aside) through the write-back's `setattr`. Both AST pinned in `REUSED`; its `__set__` (a plain `__dict__` write, run by the write-back's `setattr` of a `FileField`) is AST pinned in `REUSED` too"
+reason = "A `FileField`'s `DeferredAttribute` subclass, whose `field` the deferred-field fetcher reads like any `DeferredAttribute`'s; its `__get__` (the `FieldFile` wrapping, no I/O: it builds the file object, never opens it) runs through `getattr` once the value is loaded, and `ImageFileDescriptor.__set__` (the `update_dimension_fields(force=True)` call only when a previous value was in `__dict__`, never for a deferred load; refused `ImageField`s aside) through the write-back's `setattr`. `FileDescriptor.__get__` and `__set__` (a plain `__dict__` write, run by the write-back's `setattr` of a `FileField`) and `ImageFileDescriptor.__set__` are AST pinned in `REUSED`"
 verified_against = "6.1.3"
 
 [[attribute]]

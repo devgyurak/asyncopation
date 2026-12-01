@@ -130,10 +130,12 @@ that field with the call's mode first and runs `__get__` again from its start (A
 nested loads; on the many-path after `prepare_objects`, for the first missing peer whose key is
 deferred); after the requester's own key load whose write-back covered the relation's field (its
 loop processed it: not concrete, or loaded by that refresh; a parent-chain link's write-back
-included), the relation cache entry that write-back left (a `select_related` base manager's copy)
+included), the relation cache entry that write-back left (a `select_related` base manager's or a
+`post_init` handler's copy)
 is taken off the instance, as Django's single pass never sees it, and put back only when the call
 then raises while the relation is uncached and the key unchanged; a write-back that did not cover
-the field leaves the cache alone (a relation another task cached meanwhile is kept). A deferred field is loaded by `fetch.field`: `fetch_many_core` asks for the batch size
+the field leaves the cache alone (a relation another task cached meanwhile is kept), and one that
+did replaces or clears it, as `refresh_from_db` does, so the relation is loaded again. A deferred field is loaded by `fetch.field`: `fetch_many_core` asks for the batch size
 (`BatchSize`) and evaluates one `values_list("pk", attname)` QuerySet per batch, `fetch_one_core`
 runs the `refresh_from_db` subset's `get()` and its write-back (the value is then read through the
 class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the single-level prefetch core over the live

@@ -74,7 +74,7 @@ async def afetch(instance: Any, name: str, /, *, mode: AFetchMode = AFETCH_PEERS
     fetcher = fetch.resolve(instance, name)
     if not isinstance(mode, AFetchMode):
         raise TypeError(f"afetch() mode must be AFETCH_ONE or AFETCH_PEERS, not {mode!r}")
-    value, _wrote_back = await _afetch(fetcher, instance, mode, name)
+    value, _write_back = await _afetch(fetcher, instance, mode, name)
     return value
 
 

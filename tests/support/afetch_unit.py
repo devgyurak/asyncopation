@@ -187,9 +187,16 @@ async def entered_or_failed(
     await asyncio.wait([*tasks, waiter], return_when=asyncio.FIRST_COMPLETED)
     if not waiter.done():
         waiter.cancel()
-        await asyncio.wait([waiter])
         ended = [_ended(task) for task in tasks if task.done()]  # retrieved: no loop noise
+        pending = [task for task in tasks if not task.done()]
+        for task in pending:  # never left blocked on the session's loop
+            task.cancel()
+        await asyncio.wait([waiter, *pending])
         raise AssertionError(f"{what}: {ended!r}")
+
+
+async def nothing() -> None:
+    """A coroutine that ends at once (a task that finishes first)."""
 
 
 def _ended(task: asyncio.Future[Any]) -> Any:

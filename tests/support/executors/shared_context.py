@@ -1,0 +1,124 @@
+"""Two ``pin()`` blocks on two aliases, run by two tasks that share ONE ``contextvars.Context`` (what
+Django's ``_run_parallel`` does with the async receivers of one ``Signal.asend``, review M1 of #22).
+
+Each block waits in the pool (``hold_borrows``) after ``pin()`` read the context's mapping, so the
+second block to be handed its connection sets the mapping while the first block's entry is already
+in the shared context (scenario *both entered*), or after the first block has been left (scenario
+*stale snapshot*). Every function only observes and returns an outcome; the tests assert.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from typing import Any
+
+from asyncopation.connection.executor import current_executor, pin
+from tests.support.executors.fakes import ExecEnv
+from tests.support.executors.ops import raised_by
+
+DEFAULT = "default"
+OTHER = "other"
+SELECT = "SELECT 1"
+
+type Opener = Callable[[str], AbstractAsyncContextManager[Any]]
+
+
+@dataclass(frozen=True)
+class SeenInBlock:
+    """What one block saw of its own alias."""
+
+    pinned_at_entry: bool
+    """``current_executor(alias).pinned`` right after the block was entered."""
+    same_after_peer_entered: bool
+    """``current_executor(alias)`` is still the executor of the entry once the peer block was
+    entered too (the peer's entry must not drop this block's)."""
+    pinned_after_peer_entered: bool
+
+
+async def _block(
+    open_block: Opener,
+    alias: str,
+    entered: dict[str, asyncio.Event],
+    peer: str,
+    seen: dict[str, SeenInBlock],
+) -> None:
+    async with open_block(alias):
+        first = current_executor(alias)
+        entered[alias].set()
+        await entered[peer].wait()
+        later = current_executor(alias)
+        seen[alias] = SeenInBlock(first.pinned, later is first, later.pinned)
+
+
+async def both_entered_in_one_context(
+    env: ExecEnv, open_block: Opener = pin
+) -> dict[str, SeenInBlock]:
+    """Blocks on ``default`` and ``other`` in two tasks of one shared Context, both waiting in the
+    pool before they set the mapping; once both are inside, each reads its alias's executor."""
+    context = contextvars.copy_context()
+    holds = {DEFAULT: env.default.hold_borrows(), OTHER: env.other.hold_borrows()}
+    entered = {DEFAULT: asyncio.Event(), OTHER: asyncio.Event()}
+    seen: dict[str, SeenInBlock] = {}
+    tasks = [
+        asyncio.create_task(_block(open_block, DEFAULT, entered, OTHER, seen), context=context),
+        asyncio.create_task(_block(open_block, OTHER, entered, DEFAULT, seen), context=context),
+    ]
+    await holds[DEFAULT].wait_entered()
+    await holds[OTHER].wait_entered()
+    holds[DEFAULT].release()
+    holds[OTHER].release()
+    await asyncio.gather(*tasks)
+    return seen
+
+
+@dataclass(frozen=True)
+class AfterStale:
+    """The shared context after a block was left while its peer, which had read the mapping with
+    that block's entry, still waited in the pool."""
+
+    default_pinned: bool
+    """``current_executor("default").pinned`` in the shared context once both blocks were left."""
+    query_error: BaseException | None
+    """What a query on ``default`` in a later task of the shared context raised."""
+    rows: Any
+
+
+async def _first(open_block: Opener, inside: asyncio.Event, may_leave: asyncio.Event) -> None:
+    async with open_block(DEFAULT):
+        inside.set()
+        await may_leave.wait()
+
+
+async def _second(open_block: Opener, first_inside: asyncio.Event) -> None:
+    await first_inside.wait()
+    async with open_block(OTHER):  # reads the mapping (with `default`'s entry), then waits
+        pass
+
+
+async def stale_snapshot_in_one_context(env: ExecEnv, open_block: Opener = pin) -> AfterStale:
+    """The block on ``default`` is entered; the block on ``other`` reads the mapping and waits in
+    the pool; the ``default`` block is left; then ``other`` gets its connection, sets the mapping,
+    and is left."""
+    context = contextvars.copy_context()
+    hold = env.other.hold_borrows()
+    inside, may_leave = asyncio.Event(), asyncio.Event()
+    first = asyncio.create_task(_first(open_block, inside, may_leave), context=context)
+    second = asyncio.create_task(_second(open_block, inside), context=context)
+    await hold.wait_entered()
+    may_leave.set()
+    await first
+    hold.release()
+    await second
+    pinned = context.run(current_executor, DEFAULT).pinned
+    rows: list[Any] = []
+    query = asyncio.create_task(_query(DEFAULT, rows), context=context)
+    error = await raised_by(query)
+    return AfterStale(pinned, error, rows)
+
+
+async def _query(alias: str, rows: list[Any]) -> None:
+    rows.extend(await current_executor(alias).fetch_all(SELECT, None))

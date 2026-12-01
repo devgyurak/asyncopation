@@ -399,7 +399,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       next statement inherits no pin. Outside `adelete()`'s sends nothing cleans up: after a
       `Signal.asend` or `sync_to_async` the user awaits, or one of Django's own - the ASGI handler
       awaits `request_started.asend` in the task that then runs the request, so a receiver's closed
-      pin revived there fails the request's queries on the alias outside a block - a revived closed pin
+      pin revived there fails the request's queries on the alias until the request's task opens a block on
+      that alias (the block replaces the entry and its exit removes it) - a revived closed pin
       makes the next query on its alias raise (README receiver limits, ADR-0001 Decision 3). The
       ADR-0005 scoped hooks (`observe()`, `intercept()`, and with them `capture_queries` /
       `assert_num_queries`) live in a contextvar too and are exposed to the same write-backs inside

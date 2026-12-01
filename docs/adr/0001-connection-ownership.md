@@ -144,8 +144,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    from one a child inherited (Decision 5), so a later query on that alias in that Context raises
    `ConcurrentQueryError` - after any `Signal.asend` or `sync_to_async` that is not one of
    `adelete()`'s sends, including Django's own: the ASGI handler awaits `request_started.asend`
-   in the task that then runs the request, so a pin revived there fails the request's queries on
-   the alias outside a block. Cost (bytecode instruction counts, paired, measured for PR #93 and recorded in
+   in the task that then runs the request, so a pin revived there fails the request's queries on the alias until the request's task opens a block on that
+   alias (the block replaces the entry and its exit removes it). Cost (bytecode instruction counts, paired, measured for PR #93 and recorded in
    its description): about 5-10 instructions per statement with no pin open in the process;
    about 30 per statement inside a pin (the owner check); while another task holds a pin, about
    55 per unpinned statement (0.3-0.7% of a no-I/O read); about 220 more per outermost block

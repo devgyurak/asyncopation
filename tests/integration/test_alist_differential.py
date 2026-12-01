@@ -211,6 +211,14 @@ async def test_alist_of_model_instances_matches_sync(differential, build):
     assert result.async_outcome == result.sync_outcome
 
 
+async def test_alist_and_the_sync_list_each_count_one_query(differential):
+    # when
+    result = await differential(Book.objects.all)
+    # then: a broken counter must not pass as 0 == 0 (#9)
+    assert result.sync_outcome.queries == (("default", 1),)
+    assert result.async_outcome.queries == (("default", 1),)
+
+
 @pytest.mark.parametrize("build", VALUE_BUILDS)
 async def test_alist_of_values_rows_matches_sync(differential, build):
     # when

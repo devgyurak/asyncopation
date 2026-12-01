@@ -13,6 +13,17 @@ from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
+from tests.support.capture.counts import (
+    AfterCancelling,
+    FailedEntry,
+    capture_after_a_later_one,
+    capture_entered_twice,
+    capture_entered_while_connecting_fails,
+    capture_kept_after_an_error,
+    fill_worker_query_log,
+    nested_fresh_capture,
+    thread_counted_cancelled,
+)
 from tests.support.deferred_queries import (
     count_deferred_markers,
     deferred_field_names,
@@ -468,3 +479,109 @@ def test_deferred_querysets_defer_exactly_the_requested_fields(readonly_db, buil
     names = deferred_field_names(build)
     # then
     assert names == expected
+
+
+# -- query counts (#9): a broken counter must not pass as 0 == 0 ----------------------------------
+ONE_QUERY = (("default", 1),)
+
+
+@pytest.mark.parametrize("op", ["list", "count", "first", "exists"])
+async def test_the_differential_counts_one_query_on_each_side_of_a_reference_read(
+    readonly_db, reference_differential, op
+):
+    # when
+    result = await reference_differential(Book.objects.all, op)
+    # then
+    assert result.sync_outcome.queries == ONE_QUERY
+    assert result.async_outcome.queries == ONE_QUERY
+
+
+async def test_the_differential_counts_two_queries_on_each_side_of_a_prefetch(
+    readonly_db, reference_differential
+):
+    # when
+    result = await reference_differential(lambda: Author.objects.prefetch_related("books"))
+    # then
+    assert result.sync_outcome.queries == (("default", 2),)
+    assert result.async_outcome == result.sync_outcome
+
+
+async def test_the_differential_counts_no_query_on_each_side_of_an_empty_queryset(
+    readonly_db, reference_differential
+):
+    # when
+    result = await reference_differential(Book.objects.none)
+    # then
+    assert result.sync_outcome.queries == (("default", 0),)
+    assert result.async_outcome.queries == (("default", 0),)
+
+
+async def test_the_differential_counts_the_failed_query_of_a_missing_object(
+    readonly_db, reference_differential
+):
+    # given
+    build = partial(Book.objects.filter, title="missing")
+    # when
+    result = await reference_differential(build, "get")
+    # then
+    assert result.sync_outcome.queries == ONE_QUERY
+    assert result.async_outcome == result.sync_outcome
+
+
+async def test_the_differential_counts_correctly_after_a_full_sync_query_log(
+    readonly_db, reference_differential
+):
+    # given: a long session filled the sync worker thread's query log (9000 entries)
+    await fill_worker_query_log()
+    # when
+    result = await reference_differential(Book.objects.all)
+    # then
+    assert result.sync_outcome.queries == ONE_QUERY
+    assert result.async_outcome.queries == ONE_QUERY
+
+
+async def test_a_sync_capture_keeps_its_queries_after_a_later_one(readonly_db):
+    # when: Django's capture slices the live log, which the next fresh capture empties
+    kept = await capture_after_a_later_one()
+    # then
+    assert len(kept.before) == 1
+    assert kept.after == kept.before
+
+
+async def test_a_sync_capture_whose_block_raised_keeps_its_queries_after_a_later_one(readonly_db):
+    # when: the block raised after one statement; a later fresh capture empties the log
+    kept = await capture_kept_after_an_error()
+    # then
+    assert len(kept.before) == 1
+    assert kept.after == kept.before
+
+
+async def test_a_sync_capture_entered_again_reports_its_second_block(readonly_db):
+    # when: one capture around `SELECT 1`, then entered again around two statements
+    kept = await capture_entered_twice()
+    # then: live inside the second block and frozen after it, never the first block's queries
+    assert kept.before == ["SELECT 2", "SELECT 3"]
+    assert kept.after == kept.before
+
+
+async def test_a_fresh_capture_inside_another_capture_of_the_connection_raises(readonly_db):
+    # when: emptying the log would move the queries the open capture slices by index
+    error = await nested_fresh_capture()
+    # then
+    assert error == "another query capture of 'default' is still open in this thread"
+
+
+async def test_a_sync_capture_that_could_not_connect_leaves_the_debug_cursor_off(readonly_db):
+    # when: opening the connection fails inside the capture's entry
+    entry = await capture_entered_while_connecting_fails()
+    # then: no later capture of the connection is refused as nested
+    assert entry == FailedEntry("OperationalError", debug_cursor_left_on=False)
+
+
+@pytest.mark.parametrize("where", ["entering", "leaving"])
+async def test_a_cancelled_thread_count_leaves_the_debug_cursor_off(readonly_db, where):
+    # when: cancelled while its entry runs in the worker thread, or in its body and then again
+    # while its exit waits for the thread
+    after = await thread_counted_cancelled(where)
+    # then: a later count of the thread is not refused as nested
+    assert after == AfterCancelling("CancelledError", debug_cursor_left_on=False)

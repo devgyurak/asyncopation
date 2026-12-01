@@ -21,9 +21,9 @@ from tests.support.peers import (
 @pytest.mark.parametrize(("build", "paths"), PEERS_CASES)
 async def test_each_level_of_alist_results_shares_one_peers_list(async_env, build, paths):
     # when
-    levels = await alist_peers(build, paths)
+    run = await alist_peers(build, paths)
     # then: one list per level, holding exactly that level's objects in row order
-    assert levels == shared_levels(levels)
+    assert run.levels == shared_levels(run.levels)
 
 
 @pytest.mark.parametrize(("build", "paths"), PEERS_CASES)
@@ -32,8 +32,9 @@ async def test_the_peers_of_alist_results_match_the_sync_fetch_peers_ones(async_
     django = await sync_fetch_peers(build, paths)
     # when
     ours = await alist_peers(build, paths)
-    # then
+    # then: the same peers and the same query counts (one query, `select_related` included)
     assert ours == django
+    assert django.queries == (("default", 1),)
 
 
 @pytest.mark.parametrize(("build", "name"), UNLOADED_ACCESSES)

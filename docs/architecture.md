@@ -5,11 +5,12 @@ Status: Phase 1 in progress. The driver layer and the registry/lifecycle (`setup
 the recording driver, and so are the executors (borrowed/pinned connection ownership, #5), the first
 read path (`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the
 manager-level `aobjects`: the same evaluators except `async for`, #72) and the query observers and
-interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005) and transactions
-(`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/MariaDB (asyncmy) driver and its server-info
-probe (#7a) are implemented as well, and the read path, the manager-level `aobjects`, the
-transactions, the executors, the observers and interceptors and the ASGI lifespan run on MySQL and
-MariaDB like on PostgreSQL (the same differential, integration and e2e suites; #7b).
+interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), the async query capture built
+on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005 Decision 7) and
+transactions (`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/MariaDB (asyncmy) driver and
+its server-info probe (#7a) are implemented as well, and the read path, the manager-level `aobjects`,
+the transactions, the executors, the observers and interceptors and the ASGI lifespan run on MySQL
+and MariaDB like on PostgreSQL (the same differential, integration and e2e suites; #7b).
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
 `aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.
@@ -48,7 +49,7 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 |---|---|---|---|
 | - | `asyncopation.errors` | public exceptions of our own (`ConcurrentQueryError`, `SyncEvaluationError`); imports nothing (an import-linter contract keeps it free of `asyncopation` layers, a subprocess import test of Django and the drivers), so `import asyncopation` stays light; re-exported at the package root | import anything |
 | 9 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
-| 8 | `asyncopation.testing` | `assert_num_queries` on observers, recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | - |
+| 8 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | use executors, drivers or monkeypatching to capture |
 | 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)) | fall through to Django's `sync_to_async` methods |
 | 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector`, async `prefetch_related` as sans-I/O cores | import each other |
 | 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`; `fetch.api`), the per-fetcher sans-I/O cores (`fetch.forward`: forward FK / O2O and the MTI parent link, `fetch.reverse`: reverse O2O; implemented; GenericForeignKey and deferred fields follow, #15); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |

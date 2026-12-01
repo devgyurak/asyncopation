@@ -22,7 +22,7 @@ Row = namedtuple("Row", ["title", "name"])
 )
 def test_rows_with_none_counts_the_rows_holding_a_none_in_any_row_shape(rows, expected):
     # given
-    outcome = Outcome(snapshot_result(rows), None)
+    outcome = Outcome(snapshot_result(rows), None, ())
     # when
     count = rows_with_none(outcome)
     # then

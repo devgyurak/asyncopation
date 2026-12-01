@@ -245,6 +245,29 @@ def _reconnect_and_wait(
     raise TimeoutError(f"PgBouncer still holds server connections ({command}) after 10 s")
 
 
+# The versions docs/proxy-measurements.md records (Setup). An upgrade fails the version tests on
+# purpose: re-run `make test-proxy`, then update the record's rows and these constants.
+RECORDED_PGBOUNCER = "1.26.1"
+RECORDED_POSTGRESQL = 17
+RECORDED_PSYCOPG = ("3.3.9", 180006, "binary", "3.3.3")  # psycopg, libpq, impl, psycopg_pool
+
+
+def recorded_versions_missing_from_the_record() -> list[str]:
+    """The recorded versions the record's Setup table does not state (libpq as `18.6`)."""
+    from pathlib import Path
+
+    setup = Path(__file__).resolve().parents[2] / "docs" / "proxy-measurements.md"
+    rows = setup.read_text().split("## Setup", 1)[1].split("\n\n", 2)[1]
+    psycopg_version, libpq, _impl, pool_version = RECORDED_PSYCOPG
+    stated = {
+        "PgBouncer": f"| PgBouncer | {RECORDED_PGBOUNCER},",
+        "PostgreSQL": f"| PostgreSQL | {RECORDED_POSTGRESQL} (",
+        "psycopg": f"| psycopg | {psycopg_version} (binary), libpq {libpq // 10000}.{libpq % 100}; "
+        f"psycopg_pool {pool_version} ",
+    }
+    return [name for name, text in stated.items() if text not in rows]
+
+
 def dockerfile_pgbouncer_version() -> str:
     """The version `docker/pgbouncer/Dockerfile` builds (its `PGBOUNCER_VERSION` build arg)."""
     from pathlib import Path

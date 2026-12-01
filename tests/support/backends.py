@@ -75,6 +75,6 @@ CLIENT_BOUND_TO_BACKEND = pytest.mark.skipif(
 BACKEND_TERMINATION_DIRECT_ONLY = pytest.mark.skipif(
     PROXY is not None,
     reason="terminating a client's backend behind PgBouncer: session mode reports the next "
-    "transaction as psycopg InternalError (not a disconnect), transaction mode does not reach "
+    "transaction as Django's InternalError (not a disconnect), transaction mode does not reach "
     "the client at all (tests/integration/proxy/test_pgbouncer_cancel.py)",
 )

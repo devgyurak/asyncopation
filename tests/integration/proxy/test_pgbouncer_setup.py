@@ -2,6 +2,8 @@
 
 from tests.support.backends import PROXY_ONLY
 from tests.support.proxy import (
+    RECORDED_POSTGRESQL,
+    RECORDED_PSYCOPG,
     database_major_version,
     dockerfile_pgbouncer_version,
     installed_psycopg,
@@ -14,11 +16,6 @@ from tests.support.proxy import (
 
 pytestmark = PROXY_ONLY
 
-# The versions docs/proxy-measurements.md records (Setup). An upgrade fails these tests on purpose:
-# re-run `make test-proxy`, then update the record's rows and these constants.
-RECORDED_PGBOUNCER = "1.26.1"
-RECORDED_PSYCOPG = ("3.3.9", 180006, "binary", "3.3.3")  # psycopg, libpq, impl, psycopg_pool
-
 
 async def test_the_running_pgbouncer_is_the_dockerfile_version(readonly_db):
     # when: a stale image (built before a version bump) would measure another PgBouncer
@@ -27,18 +24,11 @@ async def test_the_running_pgbouncer_is_the_dockerfile_version(readonly_db):
     assert running == dockerfile_pgbouncer_version()
 
 
-def test_the_dockerfile_builds_the_recorded_pgbouncer():
-    # when: a Dockerfile bump alone would leave the record's version stale
-    built = dockerfile_pgbouncer_version()
-    # then
-    assert built == RECORDED_PGBOUNCER
-
-
 async def test_the_database_is_postgresql_17(readonly_db):
     # when: which parameters PostgreSQL reports, and so PgBouncer tracks, depends on its version
     major = await database_major_version()
     # then
-    assert major == 17
+    assert major == RECORDED_POSTGRESQL
 
 
 def test_the_installed_psycopg_is_the_recorded_one():

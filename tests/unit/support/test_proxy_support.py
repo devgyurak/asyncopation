@@ -9,12 +9,20 @@ from tests.support.drivers import admin
 from tests.support.harness_settings import HarnessDatabase, harness_database
 from tests.support.proxy import (
     POOL_COUNTERS,
+    RECORDED_PGBOUNCER,
     classify_rows,
+    dockerfile_pgbouncer_version,
     outcome_name,
     pool_counters_of,
     pool_delta,
+    recorded_versions_missing_from_the_record,
 )
-from tests.support.proxy_exclusions import exclusion_table_mismatches, marked_tests
+from tests.support.proxy_exclusions import (
+    exclusion_table_mismatches,
+    marked_tests,
+    suite_modules,
+    synthetic_module,
+)
 
 ZEROS = dict.fromkeys(POOL_COUNTERS, 0)
 
@@ -169,7 +177,7 @@ def test_the_exclusion_table_lists_exactly_the_marked_tests_of_the_proxy_subset(
 
 def test_the_exclusion_check_sees_markers_and_parametrized_marks():
     # when
-    marked = marked_tests()
+    marked = marked_tests(suite_modules())
     # then: a plain decorator and a `pytest.param(..., marks=...)` case are both found
     assert (
         "drivers/test_postgresql_stream.py",
@@ -179,3 +187,98 @@ def test_the_exclusion_check_sees_markers_and_parametrized_marks():
         "drivers/test_postgresql_cancellation.py",
         "test_cancelled_open_stream_discards_the_connection[autocommit-withhold]",
     ) in marked["CLIENT_OWNS_BACKEND"]
+
+
+SYNTHETIC_MODULE = """
+import pytest
+from tests.support.backends import CLIENT_OWNS_BACKEND, NEEDS_SERVER_SIDE_CURSORS
+
+@NEEDS_SERVER_SIDE_CURSORS
+async def test_listed():
+    pass
+
+@pytest.mark.parametrize("x", [pytest.param(1, id="one", marks=[CLIENT_OWNS_BACKEND])])
+async def test_param(x):
+    pass
+"""
+SYNTHETIC_RECORD = (
+    "| `NEEDS_SERVER_SIDE_CURSORS` | t | r | `drivers/test_x.py`: `test_listed` |\n"
+    "| `CLIENT_OWNS_BACKEND` | t | r | `drivers/test_x.py`: `test_param[one]` |\n"
+)
+
+
+def test_the_exclusion_check_accepts_a_matching_table(tmp_path):
+    # given
+    module = synthetic_module(tmp_path, SYNTHETIC_MODULE)
+    # when
+    mismatches = exclusion_table_mismatches([module], SYNTHETIC_RECORD, base=tmp_path)
+    # then: a list of marks in pytest.param is understood too
+    assert mismatches == {}
+
+
+def test_the_exclusion_check_reports_a_marked_test_missing_from_the_table(tmp_path):
+    # given
+    module = synthetic_module(
+        tmp_path, SYNTHETIC_MODULE + "\n@NEEDS_SERVER_SIDE_CURSORS\ndef test_new():\n    pass\n"
+    )
+    # when
+    mismatches = exclusion_table_mismatches([module], SYNTHETIC_RECORD, base=tmp_path)
+    # then
+    assert mismatches == {"NEEDS_SERVER_SIDE_CURSORS": ([("drivers/test_x.py", "test_new")], [])}
+
+
+def test_the_exclusion_check_reports_a_listed_test_that_is_not_marked(tmp_path):
+    # given
+    module = synthetic_module(tmp_path, SYNTHETIC_MODULE)
+    record = SYNTHETIC_RECORD.replace("`test_listed` |", "`test_listed`, `test_gone` |")
+    # when
+    mismatches = exclusion_table_mismatches([module], record, base=tmp_path)
+    # then
+    assert mismatches == {"NEEDS_SERVER_SIDE_CURSORS": ([], [("drivers/test_x.py", "test_gone")])}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        pytest.param("pytestmark = NEEDS_SERVER_SIDE_CURSORS\n", id="module-pytestmark"),
+        pytest.param(
+            "class TestX:\n    @NEEDS_SERVER_SIDE_CURSORS\n    def test_m(self):\n        pass\n",
+            id="class-method",
+        ),
+        pytest.param(
+            "from tests.support import backends\n@backends.NEEDS_SERVER_SIDE_CURSORS\n"
+            "def test_a():\n    pass\n",
+            id="attribute",
+        ),
+        pytest.param(
+            "from tests.support.backends import NEEDS_SERVER_SIDE_CURSORS as N\n",
+            id="import-alias",
+        ),
+        pytest.param(
+            "@pytest.mark.parametrize('y', [pytest.param(2, marks=CLIENT_OWNS_BACKEND)])\n"
+            "def test_b(y):\n    pass\n",
+            id="param-without-id",
+        ),
+    ],
+)
+def test_the_exclusion_check_reports_marker_uses_it_does_not_understand(tmp_path, extra):
+    # given
+    module = synthetic_module(tmp_path, SYNTHETIC_MODULE + "\n" + extra)
+    # when
+    mismatches = exclusion_table_mismatches([module], SYNTHETIC_RECORD, base=tmp_path)
+    # then
+    assert list(mismatches) == ["unrecognised"]
+
+
+def test_the_dockerfile_builds_the_recorded_pgbouncer():
+    # when: a Dockerfile bump alone would leave the record's version stale
+    built = dockerfile_pgbouncer_version()
+    # then
+    assert built == RECORDED_PGBOUNCER
+
+
+def test_the_record_states_the_recorded_versions():
+    # when: docs/proxy-measurements.md (Setup) against the constants the version tests use
+    missing = recorded_versions_missing_from_the_record()
+    # then
+    assert missing == []

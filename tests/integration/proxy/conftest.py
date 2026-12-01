@@ -21,9 +21,19 @@ from tests.support.drivers import (
 from tests.support.drivers.admin import temporary_role
 from tests.support.proxy import SINGLE, reset_proxy_settings
 
-# libpq sends these as startup parameters: a shell that sets one would change what the raw clients
-# of the measurements start with (and PGOPTIONS would be refused by PgBouncer).
-_LIBPQ_SESSION_VARIABLES = ("PGAPPNAME", "PGCLIENTENCODING", "PGDATESTYLE", "PGTZ", "PGOPTIONS")
+# libpq sends these as startup parameters (PGSERVICE can supply them from a service file): a shell
+# that sets one would change what the raw clients of the measurements start with (and PgBouncer
+# refuses PGOPTIONS and PGGEQO). Only the measurements compare against server defaults; elsewhere
+# such a variable fails loudly or does not matter.
+_LIBPQ_SESSION_VARIABLES = (
+    "PGAPPNAME",
+    "PGCLIENTENCODING",
+    "PGDATESTYLE",
+    "PGTZ",
+    "PGGEQO",
+    "PGOPTIONS",
+    "PGSERVICE",
+)
 
 
 @pytest.fixture(autouse=True)

@@ -21,13 +21,14 @@ statements marked "code, no test" describe what the harness code does and are no
 | psycopg | 3.3.9 (binary), libpq 18.6; psycopg_pool 3.3.3 (`test_the_installed_psycopg_is_the_recorded_one`) |
 | Django | 6.1 (pinned minor) |
 | Host ports | session mode 25433, transaction mode 25434 (the database stays on 25432) |
-| Version check | `make proxy-up` rebuilds the image (`--build`); `test_the_running_pgbouncer_is_the_dockerfile_version` (both modes) compares `SHOW VERSION` with the Dockerfile's `PGBOUNCER_VERSION`, and `test_the_dockerfile_builds_the_recorded_pgbouncer` that with the version above |
+| Version check | `make proxy-up` rebuilds the image (`--build`); `test_the_running_pgbouncer_is_the_dockerfile_version` (both modes) compares `SHOW VERSION` with the Dockerfile's `PGBOUNCER_VERSION`; `test_the_dockerfile_builds_the_recorded_pgbouncer` compares the Dockerfile's version with the one above, and `test_the_record_states_the_recorded_versions` checks that this table states the recorded versions |
 
 The version tests (PgBouncer, PostgreSQL, psycopg, libpq, psycopg_pool) fail on purpose after an
 upgrade: re-run `make test-proxy`, then update the rows of this document and the recorded
-constants in `tests/integration/proxy/test_pgbouncer_setup.py`. Like every test in
-`tests/integration/proxy/`, they run only behind a proxy (`make test-proxy`), not in
-`make test-int` or CI.
+constants (`RECORDED_*` in `tests/support/proxy.py`). The two that only read files (the
+Dockerfile, this table) are unit tests in `tests/unit/support/test_proxy_support.py` and run in
+`make check`; the others, like every test in `tests/integration/proxy/`, run only behind a proxy
+(`make test-proxy`), not in `make test-int` or CI.
 
 PgBouncer settings (`docker/pgbouncer/session.ini`, `docker/pgbouncer/transaction.ini`; the two
 files differ only in `pool_mode` and `default_pool_size`):
@@ -70,12 +71,17 @@ statement of another client must run elsewhere, and an **impostor** that leaves 
 prepared statement or cursor on another server connection (what a second application process
 would do). Server pids are read inside the statement or transaction being measured and returned,
 so a test pins both the hand-off and its consequence. In the suite tests that run in transaction
-mode, a pid they assert is read inside the transaction it describes (after `begin()`, psycopg
-sends the deferred `BEGIN` with the first statement), or, for an autocommit statement, is the one
-`pg_stat_activity` shows running that statement (its text carries a unique marker). Helpers that
-read a pid before `BEGIN` remain; the tests asserting those pids are excluded behind a proxy by
-the markers below, and `terminate_pinned_backend` reads it there on purpose (the lost-idle-backend
-case below).
+mode, the pid of the backend a test is about is read inside the transaction it describes (after
+`begin()`, psycopg sends the deferred `BEGIN` with the first statement), or, for an autocommit
+statement, is the one `pg_stat_activity` shows running that statement (its text carries a unique
+marker). The only other pid such a test compares is the next borrow's, read in autocommit, and
+only to assert that it differs from a backend that ended (for example
+`test_the_pool_replaces_the_connection_after_the_cancel`,
+`test_cancelled_statement_in_transaction_replaces_the_connection`,
+`test_a_connection_whose_reset_rollback_is_cancelled_is_discarded`): an ended backend cannot come
+back, whichever server connection that statement lands on. Helpers that read a pid before `BEGIN`
+remain; the tests asserting those pids are excluded behind a proxy by the markers below, and
+`terminate_pinned_backend` reads it there on purpose (the lost-idle-backend case below).
 
 Because they rely on PgBouncer handing server connections only to the scenario's own clients, some
 change PgBouncer-wide settings, and every other test through the same PgBouncer could get a server
@@ -215,7 +221,8 @@ Whether the driver kept a client connection is asserted on the client side inste
 (`same_client`: the next borrow gets the same psycopg connection, still open), in tests that run
 in every mode. `test_the_exclusion_table_lists_exactly_the_marked_tests_of_the_proxy_subset`
 (`tests/unit/support/test_proxy_support.py`, part of `make check`) compares this table with the
-decorators of the `PROXY_TESTS` modules:
+decorators of the `PROXY_TESTS` modules and reports any marker use it does not understand; the
+notes in parentheses (counterpart tests) are not part of that check:
 
 | Marker | Modes | Reason | Tests |
 |---|---|---|---|
@@ -250,8 +257,8 @@ Fixed in this PR (no design change):
 Recorded, not fixed (they need a design decision; input for PR 3):
 
 - **A backend lost while a session-pooled client is idle is not classified as a disconnect.** The
-  error is the one Django's sync backend raises too (`InternalError`), so ADR-0003's normalization
-  holds, but `is_disconnect()` is false and a pin is marked broken only by the next statement
+  error is the one Django's sync backend raises too (`InternalError`; *manual* for the sync
+  backend, see the cancel table), so ADR-0003's normalization holds, but `is_disconnect()` is false and a pin is marked broken only by the next statement
   (ADR-0001 6c). Of ADR-0003's Validation item "a killed connection raises `OperationalError` and
   is not returned to the pool", the first half does not hold there (the error is `InternalError`);
   the second does (the driver discards the connection). Classifying it needs psycopg message
@@ -285,13 +292,13 @@ These follow from the measurements above; the conclusions drawn from them are PR
   to the next client: in session mode for an idle autocommit client (reset by `DISCARD ALL` first:
   the next client saw no cursor and a reset setting) and for a cancelled `COMMIT` (whether it was
   reset was not measured); in transaction mode, which runs no reset query, for a cancelled
-  `COMMIT` (an idle client holds no backend there). On PostgreSQL behind PgBouncer a discarded client's backend is a pool member,
-  not an extra server session. The
-  MySQL/MariaDB sessions a cancel leaves on the server (Decision 7: asyncmy closes the socket and
-  the statement runs on; #7b, #8) are not covered here; PR 2 measures them behind ProxySQL.
+  `COMMIT` (an idle client holds no backend there). On PostgreSQL behind PgBouncer a discarded
+  client's backend is a pool member, not an extra server session. The MySQL/MariaDB sessions a
+  cancel leaves on the server (Decision 7: asyncmy closes the socket and the statement runs on;
+  #7b, #8) are not covered here; PR 2 measures them behind ProxySQL.
 - Pool mapping (#8): in session mode each client connection held a server connection while open,
   idle or not (4 idle clients, 4 server connections); in transaction mode only clients inside a
   transaction did (4 idle clients, 0; 3 in a transaction, 3; clients in the middle of an
-  autocommit statement were not measured). Not
-  measured: the behaviour when the clients of all processes exceed `default_pool_size` (PgBouncer
-  queues them up to `query_wait_timeout`, per its documentation).
+  autocommit statement were not measured). Not measured: the behaviour when the clients of all
+  processes exceed `default_pool_size` (PgBouncer queues them up to `query_wait_timeout`, per its
+  documentation).

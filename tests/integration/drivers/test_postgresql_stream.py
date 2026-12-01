@@ -447,8 +447,8 @@ async def test_failing_close_in_autocommit_keeps_the_backend(single_driver):
 async def test_failing_close_in_autocommit_leaves_no_cursor(single_driver):
     # when
     outcome = await stream_with_close_all_in_body(single_driver, transactional=False)
-    # then
-    assert outcome.cursors_after == []
+    # then: on the kept client connection (a replaced one would show no cursor anyway)
+    assert (outcome.same_client, outcome.cursors_after) == (True, [])
 
 
 @NEEDS_SERVER_SIDE_CURSORS
@@ -499,8 +499,8 @@ async def test_close_error_in_autocommit_is_retried_by_release_leaving_no_cursor
     outcome = await stream_whose_close_fails_once(
         single_driver, psycopg.errors.OperationalError("close failed"), transactional=False
     )
-    # then
-    assert outcome.cursors_after == []
+    # then: on the kept client connection (a replaced one would show no cursor anyway)
+    assert (outcome.same_client, outcome.cursors_after) == (True, [])
 
 
 @NEEDS_SERVER_SIDE_CURSORS

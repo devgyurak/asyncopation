@@ -22,10 +22,11 @@ async def test_a_block_exit_without_a_running_loop_removes_its_row(execenv):
     # when: collecting the task runs the block's exit with no running loop; the executor is kept
     seen = pin_left_open_in_a_closed_loop("async_with", keep_executor=True)
     # then: the row went at the exit, not with the executor; the executor is closed although the
-    # exit raised (the registry needs a running loop: the one unraisable error)
+    # exit raised - the registry's `statement_finished` needs a running loop, and its error is the
+    # one unraisable error
     assert (seen.thread_exited, seen.error) == (True, None)
     assert (seen.rows_open, seen.rows_after) == (1, 0)
-    assert (seen.executor_closed, seen.unraisable) == (True, ["RuntimeError"])
+    assert (seen.executor_closed, seen.unraisable) == (True, ["RuntimeError in statement_finished"])
 
 
 async def test_a_pin_raising_in_the_closed_loop_thread_fails_without_hanging(execenv):
@@ -50,7 +51,7 @@ async def test_the_closed_loop_scenario_leaves_the_surrounding_registry_alone(ex
 async def test_a_block_exit_without_a_running_loop_closes_the_executor_and_drops_its_entry(execenv):
     # when: the block's exit runs in its task's Context while no loop is running
     exit_ = exit_without_a_running_loop()
-    # then: it raises (the registry needs a running loop), but only after the executor was closed
-    # and its mapping entry and row were dropped
-    assert exit_.error == "RuntimeError"
+    # then: it raises (the registry's `statement_finished` needs a running loop), but only after
+    # the executor was closed and its mapping entry and row were dropped
+    assert exit_.error == "RuntimeError in statement_finished"
     assert (exit_.closed, exit_.entry_in_context, exit_.rows_after) == (True, False, 0)

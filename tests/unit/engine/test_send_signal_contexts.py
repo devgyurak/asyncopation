@@ -22,6 +22,7 @@ from tests.support.engine.signal_contexts import (
     child_with_an_inherited_pin_closed_during_its_send,
     delete_core_in_a_receiver_after_a_sibling_s_write_back,
     leaked_receiver_block_over_the_owner_s_entry,
+    pinned_snapshot_after_two_drops,
     raising_receiver_after_a_reviving_write_back,
     receiver_block_closed_before_a_sibling_receiver_s_write_back,
     receiver_block_left_while_a_sibling_waits,
@@ -37,6 +38,7 @@ from tests.support.engine.signal_contexts import (
     sibling_queries_inside_a_receiver_s_block,
     sibling_receiver_queries_a_revived_closed_pin,
     sibling_s_pin_dropped_before_the_send,
+    sibling_s_two_pins_dropped_before_the_send,
     stale_closed_entry_over_the_caller_s_pin,
     sync_receiver_next_to_a_receiver_s_block,
     two_aliases_dropped_before_the_send,
@@ -344,7 +346,8 @@ async def test_a_send_s_receivers_see_the_caller_s_pin_under_a_stale_closed_entr
 async def test_a_send_s_receivers_see_both_of_the_caller_s_dropped_pins(compile_env, writer):
     # when: a write-back dropped the caller's entries of two aliases, then the caller sends
     seen = await two_aliases_dropped_before_the_send(compile_env, writer)
-    # then: both are repaired before the send
+    # then: refused on both (`run_core` itself repairs `default`; `other` is the pre-send
+    # repair's - see the two tests below for every alias)
     assert (seen.scenario, seen.send_error) == (True, None)
     assert type(seen.errors["query default"]) is ConcurrentQueryError
     assert type(seen.errors["query other"]) is ConcurrentQueryError
@@ -383,3 +386,25 @@ async def test_limit_a_context_pin_closed_elsewhere_during_the_send_is_dropped_b
     # write-back revived and drops it: the caller's later query borrows
     assert (seen.z_open_before, seen.send_error) == (True, None)
     assert (seen.z_in_mapping, seen.other_pinned, seen.query_error) == (False, False, None)
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_pinned_snapshot_repairs_every_dropped_pin_of_the_context(compile_env, writer):
+    # when: a write-back dropped the caller's entries of two aliases; the caller takes the
+    # snapshot itself (nothing looked either alias up first)
+    seen = await pinned_snapshot_after_two_drops(compile_env, writer)
+    # then: both are back in the mapping and in the snapshot
+    assert seen.scenario is True
+    assert (seen.in_mapping, seen.in_snapshot) == ((True, True), (True, True))
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_send_s_receivers_see_both_of_a_sibling_s_dropped_pins(compile_env, writer):
+    # when: a write-back dropped a sibling's entries of two aliases; a caller with no pin sends
+    seen = await sibling_s_two_pins_dropped_before_the_send(compile_env, writer)
+    # then: both repaired before the send (`run_core` repairs no sibling's pin itself)
+    assert (seen.scenario, seen.send_error) == (True, None)
+    assert type(seen.errors["query default"]) is ConcurrentQueryError
+    assert type(seen.errors["query other"]) is ConcurrentQueryError
+    assert type(seen.errors["block default"]) is ConcurrentQueryError
+    assert type(seen.errors["block other"]) is ConcurrentQueryError

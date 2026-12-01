@@ -689,9 +689,12 @@ async def _enter_and_record(alias: str, driver: Any, seen: dict[str, Any]) -> No
         raise
 
 
-async def _record_block(
+async def record_block(
     alias: str, inside: asyncio.Event, may_leave: asyncio.Event, seen: dict[str, Any]
 ) -> None:
+    """``pin(alias)`` held until ``may_leave``: the executor goes to ``seen["block"]``; ``inside``
+    is set once entered (or once the attempt failed); ``seen["still_pinned"]`` records whether the
+    block's executor was still its own when it was released."""
     try:
         async with pin(alias) as mine:
             seen["block"] = mine
@@ -724,7 +727,7 @@ async def sibling_pinned_during_the_pool_wait(
             await hold.wait_entered()
             env.other.borrow_hold = None  # Y's checkout is not held: it gets its connection first
             sibling = asyncio.create_task(
-                _record_block(OTHER, y_inside, y_may_leave, seen), context=context
+                record_block(OTHER, y_inside, y_may_leave, seen), context=context
             )
             await y_inside.wait()
             writer.release()
@@ -776,7 +779,7 @@ async def closed_entry_written_back_over_a_sibling_s_pin(
         returned = asyncio.Event()
         z_seen: dict[str, Any] = {}
         holder = asyncio.create_task(
-            _record_block(OTHER, z_inside, z_may_leave, z_seen), context=context
+            record_block(OTHER, z_inside, z_may_leave, z_seen), context=context
         )
         try:
             await z_inside.wait()
@@ -785,7 +788,7 @@ async def closed_entry_written_back_over_a_sibling_s_pin(
             z_may_leave.set()
             await raised_by(holder)
             sibling = asyncio.create_task(
-                _record_block(OTHER, y_inside, y_may_leave, seen), context=context
+                record_block(OTHER, y_inside, y_may_leave, seen), context=context
             )
             await y_inside.wait()
             writer.release()
@@ -884,7 +887,7 @@ async def owner_nests_under_a_closed_stale_entry(
         writer = make_writer(writer_kind)
         returned = asyncio.Event()
         holder = asyncio.create_task(
-            _record_block(OTHER, z_inside, z_may_leave, z_seen), context=context
+            record_block(OTHER, z_inside, z_may_leave, z_seen), context=context
         )
         try:
             await z_inside.wait()

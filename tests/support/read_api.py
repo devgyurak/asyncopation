@@ -30,6 +30,7 @@ from tests.support.alist_cases import ALIAS, pool_in_use, wait_pool_settled
 from tests.support.alist_probe import recorded_statements
 from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.connect_counter import count_sync_connection_attempts
+from tests.support.live_backend import client_is_open, pinned_client
 from tests.support.seeded import in_sync
 from tests.support.slow_sql import (
     SLEEP_SECONDS,
@@ -465,7 +466,7 @@ async def read_after_a_cancelled_read_in_a_pin(build: Build) -> ReadAfterACancel
     token = new_token()
     same_session: bool | None = None
     async with pin(ALIAS) as executor:
-        raw = _raw_of(executor)
+        raw = pinned_client(executor)
         before = await _session_id(build)
         timed_out, first_read_ended = await _cancel_a_read_in_the_pin(build, token)
         try:
@@ -473,23 +474,12 @@ async def read_after_a_cancelled_read_in_a_pin(build: Build) -> ReadAfterACancel
             same_session = await _session_id(build) == before
         except Exception as exc:
             next_read = f"{type(exc).__module__}.{type(exc).__qualname__}"
-        same_client = _raw_of(executor) is raw and not _closed(raw)
+        same_client = pinned_client(executor) is raw and client_is_open(raw)
     with contextlib.suppress(TimeoutError):  # a leaked slot then shows in `in_use_after`
         await wait_pool_settled()
     return ReadAfterACancelInAPin(
         timed_out, first_read_ended, next_read, same_session, pool_in_use(), same_client
     )
-
-
-def _raw_of(executor: Any) -> Any:
-    """The driver's own connection object under a pinned executor (psycopg or asyncmy)."""
-    connection = executor._connection
-    return getattr(connection, "_raw", connection)
-
-
-def _closed(raw: Any) -> bool:
-    """Closed by the driver: psycopg's `closed`, asyncmy's `connected` false."""
-    return bool(getattr(raw, "closed", False)) or getattr(raw, "connected", True) is False
 
 
 @dataclass(frozen=True)

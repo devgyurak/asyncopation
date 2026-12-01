@@ -16,15 +16,19 @@ from typing import Any
 import pytest
 
 from asyncopation.drivers.base import PoolStats
+from harness.settings import PROXY
 from tests.support.aio import wait_until
 from tests.support.executors.ops import in_gather_child, in_taskgroup_child, raised_by
 from tests.support.live_backend import (
+    SESSIONS_SETTLE_WITHIN,
     Sessions,
     backend_ends,
     backend_id,
     backend_id_after_sleep_sql,
+    client_is_open,
     in_open_transaction,
     new_marker,
+    pinned_client,
     poll_server,
     series_sql,
     slow_sql,
@@ -34,6 +38,10 @@ from tests.support.live_backend import (
 )
 
 ALIAS = "default"
+# The pid of `close_while_a_transaction_is_pinned` is read before BEGIN: behind a pooler it names a
+# pooled server connection that never ends (the assertion is CLIENT_OWNS_BACKEND, issue #89), so
+# do not wait the full bound there.
+_ENDS_WITHIN = 1.0 if PROXY is not None else SESSIONS_SETTLE_WITHIN
 HUNDRED = series_sql(100)
 
 
@@ -163,6 +171,19 @@ async def pinned_backends(statements: int) -> list[int]:
         return [await backend_id(ex) for _ in range(statements)]
 
 
+async def pinned_clients(statements: int) -> bool:
+    """Whether every one of `statements` statements of one pin ran on the client connection the pin
+    started with, still open: what the pin owns behind a pooler, where a backend id is the
+    proxy's choice (issue #89)."""
+    async with _executors().pin(ALIAS) as ex:
+        client = pinned_client(ex)
+        same: list[bool] = []
+        for _ in range(statements):
+            await backend_id(ex)
+            same.append(pinned_client(ex) is client and client_is_open(client))
+        return all(same)
+
+
 @dataclass(frozen=True)
 class CancelledPin:
     cancelled: bool
@@ -198,6 +219,8 @@ class ChildInPin:
     in_transaction_after: bool
     broken: bool
     pid_stable: bool
+    client_stable: bool = False
+    """The pin ends on the client connection it started with, still open (issue #89)."""
 
 
 async def child_queries_inside_transaction(*, taskgroup: bool) -> ChildInPin:
@@ -205,6 +228,7 @@ async def child_queries_inside_transaction(*, taskgroup: bool) -> ChildInPin:
     rolls back."""
     run = in_taskgroup_child if taskgroup else in_gather_child
     async with _executors().pin(ALIAS) as ex:
+        client = pinned_client(ex)
         pid = await backend_id(ex)
         await ex.begin()
         await ex.fetch_all("SELECT 1", None)
@@ -212,8 +236,10 @@ async def child_queries_inside_transaction(*, taskgroup: bool) -> ChildInPin:
         inside = await in_open_transaction(ex)
         rollback_error = await raised_by(ex.rollback())
         after = await in_open_transaction(ex)
+        pid_stable = pid == await backend_id(ex)
+        client_stable = pinned_client(ex) is client and client_is_open(client)
         return ChildInPin(
-            error, inside, rollback_error, after, ex.broken, pid == await backend_id(ex)
+            error, inside, rollback_error, after, ex.broken, pid_stable, client_stable
         )
 
 
@@ -478,9 +504,9 @@ class CloseUnderPin:
     pool: PoolStats
     sessions: int
     proxy_clients_before_close: int = 0
-    """PgBouncer's client connections of the test's `application_name` while the pin is open, right before `close()`
-    (counted only with `count_proxy_clients`, 0 otherwise): shows the tag reached PgBouncer
-    (issue #89)."""
+    """PgBouncer's client connections of the test's `application_name` while the pin is open,
+    right before `close()` (counted only with `count_proxy_clients`, 0 otherwise): shows the tag
+    reached PgBouncer (issue #89)."""
 
 
 async def close_while_a_transaction_is_pinned(
@@ -499,7 +525,7 @@ async def close_while_a_transaction_is_pinned(
     close_error = await raised_by(close(timeout=give_up_after))
     statement_error = await raised_by(ex.fetch_all("SELECT 1", None))
     exit_error = await raised_by(pin_cm.__aexit__(None, None, None))
-    ended = await backend_ends(pid)
+    ended = await backend_ends(pid, within=_ENDS_WITHIN)
     return CloseUnderPin(
         close_error,
         statement_error,

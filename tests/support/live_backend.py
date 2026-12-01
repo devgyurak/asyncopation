@@ -107,6 +107,18 @@ async def backend_id(executor: Any) -> int:
     return (await executor.fetch_all(BACKEND_ID_SQL, None))[0][0]
 
 
+def pinned_client(executor: Any) -> Any:
+    """The driver's own connection object (psycopg or asyncmy) under a pinned executor: the
+    client connection, which a backend id does not identify behind a pooler (issue #89)."""
+    connection = executor._connection
+    return getattr(connection, "_raw", connection)
+
+
+def client_is_open(raw: Any) -> bool:
+    """Not closed by the driver: psycopg's `closed` false, asyncmy's `connected` true."""
+    return not (bool(getattr(raw, "closed", False)) or getattr(raw, "connected", True) is False)
+
+
 async def in_open_transaction(executor: Any) -> bool:
     """True when the executor's session is inside a transaction that already ran a statement."""
     return bool((await executor.fetch_all(IN_TRANSACTION_SQL, None))[0][0])

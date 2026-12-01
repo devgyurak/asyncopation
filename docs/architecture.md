@@ -191,8 +191,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   cursors are `scrollable=False` and `withhold` outside transactions. Their names
   (`_asyncopation_curs_<process token>_<n>`) carry a per-process token read from `os.urandom` and
   renewed after `fork()`, so two processes behind one transaction-pooling proxy practically never
-  share a cursor name (64 random bits; a collision is improbable, not impossible) (issue #89). The SQL shape difference stays in the compile-only wrapper's
-  `features.uses_server_side_binding`.
+  share a cursor name (64 random bits; a collision is improbable, not impossible) (issue #89).
+  The SQL shape difference stays in the compile-only wrapper's `features.uses_server_side_binding`.
 - **Pool options.** `OPTIONS["pool"]` accepts `None`, `True`, `False` or any mapping of
   `psycopg_pool` `AsyncConnectionPool` keyword arguments (`min_size`, `max_size`, `timeout`,
   `max_lifetime`, ...). `None`, `True` and `False` all mean "use the defaults" (provisional

@@ -34,6 +34,7 @@ from tests.support.executors.live import (
     leave_pin_with_open_stream,
     observe_gathered_queries_on_the_server,
     pinned_backends,
+    pinned_clients,
     proxy_clients_after_settling,
     savepoint_from_taskgroup_child,
     terminate_pinned_backend,
@@ -122,6 +123,13 @@ async def test_transaction_mode_gathered_queries_leave_no_proxy_client_after_clo
 
 
 # --------------------------------------------------------------------------- pinned
+async def test_a_pin_keeps_one_client_connection_for_all_its_statements(spy):
+    # when
+    same = await pinned_clients(4)
+    # then
+    assert same is True
+
+
 @CLIENT_BOUND_TO_BACKEND
 async def test_a_pin_reuses_one_backend_for_all_its_statements(spy):
     # when
@@ -200,6 +208,14 @@ async def test_the_owners_transaction_still_rolls_back_cleanly(spy, taskgroup):
     outcome = await child_queries_inside_transaction(taskgroup=taskgroup)
     # then
     assert (outcome.rollback_error, outcome.in_transaction_after) == (None, False)
+
+
+@CHILDREN
+async def test_the_owners_pin_keeps_its_client_connection_through_the_children(spy, taskgroup):
+    # when
+    outcome = await child_queries_inside_transaction(taskgroup=taskgroup)
+    # then
+    assert outcome.client_stable is True
 
 
 @CHILDREN

@@ -118,6 +118,7 @@ test runs in both modes.
 | `TimeZone` set by the driver's connection set-up (`DATABASES["TIME_ZONE"] = "Asia/Seoul"`) | stays with the client | **tracked**: the next client on that server connection sees its own `Etc/UTC`, the driver keeps `Asia/Seoul` on another server connection | `test_session_mode_keeps_the_time_zone_with_its_client`, `test_transaction_mode_tracks_the_time_zone_per_client` |
 | `SET ROLE` from `OPTIONS["assume_role"]` | stays with the client | **leaks**: the next client runs as the role; the driver runs as the login user once it lands on another server connection | `test_session_mode_keeps_the_assumed_role_with_its_client`, `test_transaction_mode_leaks_the_assumed_role_to_the_next_client` |
 | a user `SET` (custom setting) | stays with the client | **leaks** to the next client; lost by the client that set it | `test_session_mode_keeps_a_user_set_with_its_client`, `test_transaction_mode_leaks_a_user_set_to_the_next_client` |
+| `application_name` of a driver's idle client connections | each client's server session carries it (2 clients, 2 tagged server sessions; what the suite's session counts rely on in session mode) | not measured (an idle client holds no server connection, and a released one keeps the last client's name) | `test_session_mode_server_sessions_carry_the_clients_application_name` |
 | a `SET` of a parameter PgBouncer tracks (`application_name`, `client_encoding`, `DateStyle`, `default_transaction_read_only`, `IntervalStyle`, `scram_iterations`, `session_authorization`, `standard_conforming_strings`, `TimeZone`), raw clients | not measured (the client keeps its server connection) | **tracked**: the next client on that server connection sees the server default, the client that set it sees its value again | `test_transaction_mode_tracks_the_reported_parameters_per_client`, `test_transaction_mode_tracks_the_session_authorization_per_client` |
 | a `SET` of `search_path` (PostgreSQL 17) or `lock_timeout`, raw clients | not measured | **leaks** to the next client; the client that set it sees it again when it gets that server connection back (LIFO, asserted) | `test_transaction_mode_leaks_a_parameter_it_does_not_track` |
 
@@ -203,32 +204,33 @@ What was expected before measuring, and where the expectation came from:
 
 `make test-proxy` runs the measurements plus a subset of the suite (`PROXY_TESTS` in the
 `Makefile`): the read differentials (`test_read_api`, `test_alist`, `test_values`,
-`test_select_related`, `test_cores`, `test_prefetch_level`, `test_afetch`, `test_fetch_cores`),
-the driver transaction, stream, cancellation, cancel-contract and return-contract tests, the
+`test_select_related`, `test_cores`, `test_prefetch_level`, `test_afetch`, `test_fetch_cores`), the
+driver transaction, stream, cancellation, cancel-contract and return-contract tests, the
 executor/pin tests and the observer/interceptor tests (`connection/test_executor_live.py`,
 `test_hooks_live.py`, `test_hooks_intercept_live.py`, which run on every backend since #7b, PR #96,
 and the live `alist()` observer test, `test_hooks_live_alist.py`). The differentials compare query
 counts with Django's (#9, PR #79): they are counted on the client side, so a proxy does not enter
 them, and they are equal to Django's behind either mode. Server-side probes of these tests
 (`statements_running` in `tests/support/live_backend.py` and `tests/support/slow_sql.py`,
-`Sessions.count`, `backend_ends`, `terminate_backend`; all through `tests/support/drivers/admin.py`)
-connect to the database directly while a proxy is set, and their pids are read as Method
-describes. Not in the subset: `connection/test_poll_server.py` (it tests the admin connection,
-which never goes through the proxy) and `test_query_capture.py` (its query counts are the
-client-side counting the differentials already run behind the proxies; its cases with a connection
-the server ended fail behind PgBouncer as the lost-backend rows above record, the terminated-
-backend exclusion below). Every test of the subset that runs behind a proxy passes; tests
-that cannot hold there are excluded with markers from `tests/support/backends.py` that state the
-reason. An excluded test asserts only the proxy-dependent part; its proxy-independent assertions
-are separate tests that run. A test is excluded when, behind the proxy, it would fail, or would pass
-only vacuously (no server cursor to look at, or nothing that could fail; a test about server
-cursors is excluded in transaction mode as a whole, including its parameter cases that declare
-none, and a cursor check in a scenario that never opens a stream is not kept) or only through
-PgBouncer's LIFO reuse of the server connection a client just released (equal pids across
-statements outside a transaction, or across a client connection the driver may have discarded).
-Whether the driver kept a client connection is asserted on the client side instead
-(`same_client`: the next borrow gets the same psycopg connection, still open), in tests that run
-in every mode. `test_the_exclusion_table_lists_exactly_the_marked_tests_of_the_proxy_subset`
+`Sessions.count`, `backend_ends`, `terminate_backend`; all through
+`tests/support/drivers/admin.py`) connect to the database directly while a proxy is set, and their
+pids are read as Method describes. Not in the subset: `connection/test_poll_server.py` (it tests
+the admin connection, which never goes through the proxy) and `test_query_capture.py` (its query
+counts are the client-side counting the differentials already run behind the proxies; its cases
+with a connection the server ended fail behind PgBouncer (*manual*: run once in both modes) as the
+lost-backend rows above record, the terminated- backend exclusion below). Every test of the subset
+that runs behind a proxy passes; tests that cannot hold there are excluded with markers from
+`tests/support/backends.py` that state the reason. An excluded test asserts only the
+proxy-dependent part; its proxy-independent assertions are separate tests that run. A test is
+excluded when, behind the proxy, it would fail, or would pass only vacuously (no server cursor to
+look at, or nothing that could fail; a test about server cursors is excluded in transaction mode as
+a whole, including its parameter cases that declare none, and a cursor check in a scenario that
+never opens a stream is not kept) or only through PgBouncer's LIFO reuse of the server connection a
+client just released (equal pids across statements outside a transaction, or across a client
+connection the driver may have discarded). Whether the driver kept a client connection is asserted
+on the client side instead (`same_client`: the next borrow gets the same psycopg connection, still
+open), in tests that run in every mode.
+`test_the_exclusion_table_lists_exactly_the_marked_tests_of_the_proxy_subset`
 (`tests/unit/support/test_proxy_support.py`, part of `make check`) compares this table with the
 decorators of the `PROXY_TESTS` modules and reports any marker use it does not understand; the
 notes in parentheses (counterpart tests) are not part of that check:

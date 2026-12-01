@@ -1089,6 +1089,19 @@ async def clients_left_after_close() -> tuple[int, int]:
     return open_count, await clients_named_after_settling(name)
 
 
+async def server_sessions_tagged_while_open(clients: int = 2) -> int:
+    """Server sessions (`pg_stat_activity`, asked directly) carrying the `application_name` of a
+    driver with `clients` idle client connections, while it is open: whether a test's tag, which
+    the suite's session counts rely on, reaches the server through the proxy."""
+    from tests.support.lifecycle.postgres import server_connections
+
+    name = f"asyncopation_proxy_{uuid.uuid4().hex[:12]}"
+    pool = {"min_size": clients, "max_size": clients, "timeout": 10}
+    async with open_driver(options={"application_name": name}, pool=pool) as driver:
+        await wait_until(lambda: _settled(driver, clients))
+        return await server_connections(name)
+
+
 async def clients_named_after_settling(name: str) -> int:
     """PgBouncer client connections whose `application_name` is `name`, once closed ones are gone
     (polled, bounded; returns the count left at the bound)."""

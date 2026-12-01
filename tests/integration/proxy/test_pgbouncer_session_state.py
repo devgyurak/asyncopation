@@ -18,6 +18,7 @@ from tests.support.proxy import (
     ParameterHandoff,
     StateHandoff,
     parameter_handoff,
+    server_sessions_tagged_while_open,
     state_handoff,
 )
 
@@ -78,6 +79,15 @@ async def test_session_mode_keeps_a_user_set_with_its_client(readonly_db):
         owner_moved=False,
         owner_value_after="owner",
     )
+
+
+@PGBOUNCER_SESSION_ONLY
+async def test_session_mode_server_sessions_carry_the_clients_application_name(readonly_db):
+    # when: a driver with 2 idle client connections tagged by `application_name`
+    tagged = await server_sessions_tagged_while_open(2)
+    # then: each holds a server session with the tag, so the suite's session counts per
+    # application_name (`Sessions.count`) see a session-pooled client's sessions
+    assert tagged == 2
 
 
 # --------------------------------------------------------------------------- transaction mode

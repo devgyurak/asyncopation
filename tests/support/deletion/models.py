@@ -276,7 +276,7 @@ class AsyncSoftDeleteQuerySet(models.QuerySet):
 class AliasedDeleteQuerySet(models.QuerySet):
     """``delete`` is another of Django's own QuerySet functions (an alias): not Django's delete."""
 
-    delete = models.QuerySet.update
+    delete = models.QuerySet.update  # ty: ignore[incompatible-method-override] - the alias under test
 
 
 class SoftDeletable(_Labelled):

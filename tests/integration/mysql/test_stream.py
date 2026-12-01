@@ -1,9 +1,17 @@
 """Streams: chunking, early exit, cancellation, buffered fallback."""
 
 import pytest
-from django.db import InterfaceError
+from django.db import InterfaceError, OperationalError
 
 from asyncopation.drivers.base import PoolStats
+from tests.support.mysql_contract_streams import (
+    bound_stream_chunks,
+    kill_during_the_drain,
+    raw_begin_then_failing_stream,
+    stream_failure_then_savepoint_rollback,
+    use_stale_stream,
+    warnings_after_discard,
+)
 from tests.support.mysql_env import MYSQL_FAMILY
 from tests.support.mysql_scenarios import (
     EVERY_ROW,
@@ -256,3 +264,151 @@ async def test_a_slow_stream_left_early_is_drained_only_up_to_the_bound_then_dis
     assert 0.4 <= outcome.elapsed < 3.0
     assert outcome.same_connection is False
     assert outcome.next_rows == [(1,)]
+
+
+async def test_stream_binds_parameters(driver):
+    # when
+    chunks = await bound_stream_chunks(driver, limit=5, chunk=2)
+    # then
+    assert flatten(chunks) == [(1,), (2,), (3,), (4,), (5,)]
+
+
+async def test_buffered_stream_binds_parameters(no_cursor_driver):
+    # when
+    chunks = await bound_stream_chunks(no_cursor_driver, limit=5, chunk=2)
+    # then
+    assert flatten(chunks) == [(1,), (2,), (3,), (4,), (5,)]
+
+
+TRANSACTIONAL = pytest.mark.parametrize(
+    "transactional", [False, True], ids=["autocommit", "transaction"]
+)
+STALE_USE = pytest.mark.parametrize("close", [False, True], ids=["iterate", "close"])
+
+
+@STALE_USE
+@TRANSACTIONAL
+async def test_stale_stream_does_not_disturb_the_next_borrowers_transaction(
+    single_driver, scratch, close, transactional
+):
+    # when
+    outcome = await use_stale_stream(
+        single_driver, scratch, close=close, transactional=transactional
+    )
+    # then
+    assert outcome.b_error is None
+    assert outcome.b_rows == [(2,)]
+    assert outcome.committed == ["b"]
+
+
+@TRANSACTIONAL
+async def test_iterating_a_stale_stream_raises_interface_error(
+    single_driver, scratch, transactional
+):
+    # when
+    outcome = await use_stale_stream(
+        single_driver, scratch, close=False, transactional=transactional
+    )
+    # then
+    assert type(outcome.stale_error) is InterfaceError
+
+
+@TRANSACTIONAL
+async def test_closing_a_stale_stream_raises_nothing(single_driver, scratch, transactional):
+    # when
+    outcome = await use_stale_stream(
+        single_driver, scratch, close=True, transactional=transactional
+    )
+    # then
+    assert outcome.stale_error is None
+
+
+@STALE_USE
+@TRANSACTIONAL
+async def test_stale_stream_does_not_change_the_next_borrowers_backend(
+    single_driver, scratch, close, transactional
+):
+    # when
+    outcome = await use_stale_stream(
+        single_driver, scratch, close=close, transactional=transactional
+    )
+    # then
+    assert outcome.id_after == outcome.id_before
+
+
+async def test_stream_failing_under_a_savepoint_recovers_after_rollback_to_savepoint(
+    single_driver, readonly_db
+):
+    # given
+    expected = await django_class_of_late_error()
+    # when
+    outcome = await stream_failure_then_savepoint_rollback(single_driver)
+    # then
+    assert expected is not None
+    assert type(outcome.error) is expected
+    assert outcome.second_rows == [(1,), (2,), (3,)]
+    assert outcome.same_connection is True
+    assert outcome.warnings == []
+
+
+async def test_stream_error_after_a_raw_begin_maps_like_django(single_driver, scratch, readonly_db):
+    # given
+    expected = await django_class_of_late_error()
+    # when
+    outcome = await raw_begin_then_failing_stream(single_driver, scratch)
+    # then
+    assert expected is not None
+    assert type(outcome.error) is expected
+
+
+async def test_stream_error_after_a_raw_begin_keeps_the_healthy_connection(single_driver, scratch):
+    # when
+    outcome = await raw_begin_then_failing_stream(single_driver, scratch)
+    # then: healthy, back in autocommit, outside a transaction, the raw transaction rolled back
+    assert outcome.next_rows == [(1,)]
+    assert outcome.next_autocommit == 1
+    assert outcome.next_in_transaction is False
+    assert outcome.next_seen == 0
+    assert outcome.committed == 0
+    assert outcome.warnings == []
+
+
+async def test_a_drain_killed_in_a_transaction_raises_a_django_operational_error(
+    single_driver,
+):
+    # when: the server thread is killed while leaving the stream drains its unread rows
+    outcome = await kill_during_the_drain(single_driver)
+    # then: the drain failed (it did not run into its 5 s bound) with Django's error class
+    assert type(outcome.exit_error) is OperationalError
+    assert outcome.elapsed < 4.0
+
+
+async def test_the_body_error_wins_over_a_drain_killed_in_a_transaction(single_driver):
+    # when: the body raised, then the server thread is killed while the drain runs
+    outcome = await kill_during_the_drain(single_driver, body_error=True)
+    # then: leaving neither raises its own error nor suppresses the body's; the drain did fail
+    # (not run into its 5 s bound) and the connection was discarded
+    assert (outcome.exit_error, outcome.swallowed_body_error) == (None, False)
+    assert outcome.elapsed < 4.0
+    assert outcome.next_id != outcome.held_id
+
+
+async def test_a_drain_killed_in_a_transaction_discards_the_connection(
+    single_driver,
+):
+    # when
+    outcome = await kill_during_the_drain(single_driver)
+    # then
+    assert outcome.next_id != outcome.held_id
+    assert outcome.next_rows == [(1,)]
+
+
+@pytest.mark.parametrize("kill", [True, False], ids=["thread-killed", "task-cancelled"])
+async def test_discarded_connection_with_an_open_stream_leaves_no_unclosed_cursor_warning(
+    single_driver, kill
+):
+    # when
+    outcome = await warnings_after_discard(single_driver, kill=kill)
+    # then
+    assert outcome.next_id != outcome.held_id
+    assert outcome.warnings == []

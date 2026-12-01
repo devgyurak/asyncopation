@@ -8,9 +8,9 @@ manager-level `aobjects`: the same evaluators except `async for`, #72) and the q
 interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), the async query capture built
 on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005 Decision 7) and
 transactions (`async_atomic`, `on_commit`; #19, ADR-0011); the MySQL/MariaDB (asyncmy) driver and
-its server-info probe (#7a) are implemented as well, and the read path, the manager-level `aobjects`
-and the transactions run on MySQL and MariaDB like on PostgreSQL (the same differential and
-integration suites).
+its server-info probe (#7a) are implemented as well, and the read path, the manager-level `aobjects`,
+the transactions, the executors, the observers and interceptors and the ASGI lifespan run on MySQL
+and MariaDB like on PostgreSQL (the same differential, integration and e2e suites; #7b).
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
 `aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.
@@ -451,6 +451,6 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 | `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, and a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion |
 | `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
 | `harness/seed.py` | deterministic dataset |
-| `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; on PostgreSQL the ASGI app is wrapped in `LifespanApp`, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them in `pg_stat_activity`) |
+| `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; the ASGI app is wrapped in `LifespanApp` on every backend, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them: an `application_name` in `pg_stat_activity` on PostgreSQL, the processlist sessions of a per-server user, `ASYNCOPATION_DB_USER`, on MySQL/MariaDB) |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |
 | `bench/` | micro-benchmarks, k6 load orchestrator, comparison |

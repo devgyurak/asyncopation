@@ -3,11 +3,13 @@
 import pytest
 
 from asyncopation.drivers.base import PoolStats
+from tests.support.mysql_contract_streams import in_transaction_after, raw_begin_insert_exit
 from tests.support.mysql_env import (
     MYSQL_FAMILY,
     insert_named,
     scratch_count,
     scratch_names,
+    scratch_rows,
     settled_stats,
 )
 from tests.support.mysql_scenarios import rows_of
@@ -209,3 +211,59 @@ async def test_a_cancellation_landing_only_on_the_reset_rollback_propagates(sing
         next_autocommit=1,
         committed=0,
     )
+
+
+async def test_a_transaction_reads_its_own_uncommitted_rows(single_driver, scratch):
+    # given
+    async with single_driver.connection() as conn:
+        await conn.begin()
+        await insert_named(conn, scratch, "a")
+        # when
+        rows = await scratch_rows(conn, scratch)
+        await conn.rollback()
+    # then
+    assert rows == [("a", 0)]
+
+
+async def test_raw_begin_released_normally_does_not_leak_rows_to_the_next_borrower(
+    single_driver, scratch
+):
+    # when
+    released = await raw_begin_insert_exit(single_driver, scratch)
+    # then
+    assert released.next_names == []
+    assert released.committed == 0
+
+
+async def test_raw_begin_released_normally_hands_back_a_connection_outside_a_transaction(
+    single_driver, scratch
+):
+    # when
+    released = await raw_begin_insert_exit(single_driver, scratch)
+    # then
+    assert released.next_autocommit == 1
+    assert released.next_in_transaction is False
+
+
+async def test_raw_begin_released_normally_is_rolled_back_on_a_connection_the_pool_keeps(
+    single_driver, scratch
+):
+    # when
+    released = await raw_begin_insert_exit(single_driver, scratch)
+    # then: the release rolled the transaction back; the pool did not have to drop the connection
+    assert released.same_connection is True
+
+
+async def test_a_connection_is_in_a_transaction_after_begin(single_driver):
+    # when
+    inside = await in_transaction_after(single_driver, None)
+    # then
+    assert inside is True
+
+
+@pytest.mark.parametrize("ending", ["commit", "rollback"])
+async def test_a_connection_is_outside_a_transaction_after_it_ends(single_driver, ending):
+    # when
+    inside = await in_transaction_after(single_driver, ending)
+    # then
+    assert inside is False

@@ -61,7 +61,8 @@ async def gather_three_results() -> list[Any]:
 
 async def wait_for_a_worker(worker: str) -> str | None:
     """`wait_while_running` for an event the worker sets: `"sets"` sets it and keeps running,
-    `"fails"` raises `RuntimeError` first, `"returns"` returns without setting it. The name of what
+    `"sets-then-returns"` sets it and returns at once, `"fails"` raises `RuntimeError` first,
+    `"returns"` returns without setting it. The name of what
     `wait_while_running` raised, or None."""
     from tests.support.aio import wait_while_running
 
@@ -70,8 +71,9 @@ async def wait_for_a_worker(worker: str) -> str | None:
     async def run() -> None:
         if worker == "fails":
             raise RuntimeError("the worker failed")
-        if worker == "sets":
+        if worker in ("sets", "sets-then-returns"):
             reached.set()
+        if worker == "sets":
             await asyncio.Event().wait()
 
     async def is_reached() -> bool:

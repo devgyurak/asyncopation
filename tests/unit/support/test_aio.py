@@ -43,6 +43,7 @@ async def test_children_that_all_finish_return_their_results_in_order():
     ("worker", "raised"),
     [
         pytest.param("sets", None, id="state-reached"),
+        pytest.param("sets-then-returns", None, id="state-reached-then-worker-ended"),
         pytest.param("fails", "RuntimeError", id="worker-failed-first"),
         pytest.param("returns", "AssertionError", id="worker-ended-first"),
     ],

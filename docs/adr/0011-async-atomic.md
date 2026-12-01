@@ -42,10 +42,11 @@
   block not marked for rollback: its failed COMMIT ends the block with an `OperationalError`) and
   the divergence table (a new row, and a mark on the row of a marked or broken block); the chosen
   Option, the decided behaviour of `async_atomic` and every Validation item are unchanged (PR #79's
-  integration tests pin both sides, ADR-0005 Decision 7); approved by: to be confirmed in the PR #79
-  review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, final PR #79 text:
-  the Decision 6 Broken mark, the Decision 7 mark and the divergence-table rows checked against
-  Django 6.1.3's `Atomic.__exit__` and `BaseDatabaseWrapper.close()` (`closed_in_transaction` set
+  integration tests pin both sides, ADR-0005 Decision 7); approved by: maintainer (@devgyurak),
+  2026-12-01 in the PR #79 review; architect verdict: APPROVE WITH CHANGES (architect review
+  2026-12-01, final PR #79 text: the Decision 6 Broken mark, the Decision 7 mark and the
+  divergence-table rows checked against Django 6.1.3's `Atomic.__exit__` and
+  `BaseDatabaseWrapper.close()` (`closed_in_transaction` set
   only by a `close()` inside a block; the outermost exit's failed ROLLBACK closes, and its `finally`
   reconnects; a marked block's failed ROLLBACK is swallowed, so Django is silent there and sends no
   COMMIT) and against the broken-transaction counts, statement types and errors PR #79 pins on

@@ -52,11 +52,12 @@
   differential Validation item (the three-way differentials of the fetch cores, the single-level
   prefetch core and `core_trio.py` compare the same counts of each side, the async runner's counted
   by `capture_queries`); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #79 review (the
-  `afetch()` differential and the fetch cores' three-way differential compare query counts), to be
-  confirmed in the PR #79 review (the same counts in the single-level prefetch core's and
-  `core_trio.py`'s three-way differentials); architect verdict: APPROVE (architect review
-  2026-12-01, final PR #79 text: the three #9 marks (the differential item, the sync-runner item and
-  the PR #91 statement-comparison item) checked against `test_afetch_differential.py` (query counts
+  `afetch()` differential and the fetch cores' three-way differential compare query counts),
+  maintainer (@devgyurak), 2026-12-01 in the PR #79 review (the same counts in the single-level
+  prefetch core's and `core_trio.py`'s three-way differentials); architect verdict: APPROVE
+  (architect review 2026-12-01, final PR #79 text: the three #9 marks (the differential item, the
+  sync-runner item and the PR #91 statement-comparison item) checked against
+  `test_afetch_differential.py` (query counts
   per alias equal, Django's pinned at 0 or 1 per case), `fetch_trio.py`, `prefetch_trio.py` and
   `core_trio.py` (Django's method and the sync runner counted by `CaptureQueriesContext`, the async
   runner by `capture_queries`); the PR #91 Amended line unchanged from develop; the approval records

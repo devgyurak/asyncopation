@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=1392284dbbb1 -->
+<!-- i18n: source=README.md source-sha256=db5279adf434 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -224,7 +224,8 @@ author = await afetch(books[0], "author")  # 지연된 `author_id`를 먼저 로
 - 다른 태스크와 함께: 쿼리가 실행되는 동안 다른 태스크가 캐시한 관계나 쓴 필드 값은 유지되고
   반환된다. 예외는 필드를 인스턴스 하나로 다시 로드할 때(`refresh_from_db`의 write-back) 갱신되는
   관계 캐시다. Django처럼 그 로드가 캐시를 교체하거나 지우며(MTI 자식의 부모 링크, non-concrete 관계), 관계는
-  다시 로드된다. 그 사이 다른 태스크가 인스턴스의 키(필드라면 pk)를 바꾸면 `afetch()`는 새 키로 다시
+  다음 접근 때 다시 로드된다(그 태스크가 키도 썼다면 호출은 그 키를 유지한다. Django는 부모 링크의 값을 쓴다. ADR-0010
+  Decision 2). 그 사이 다른 태스크가 인스턴스의 키(필드라면 pk)를 바꾸면 `afetch()`는 새 키로 다시
   실행된다(그 태스크가 캐시한 관계는 쿼리 없이 반환된다). pk가 바뀐 peer는 지연된 채로 남는다.
   취소된 `afetch()`는 모든 관계 캐시와 필드를 그대로 두며, 관계 쿼리 전에 로드한 키 컬럼은 로드된
   채로 남는다(키를 다시 로드할 때 `select_related` 기본 매니저에서 복사된 관계 객체는 되돌려 놓는다. 중단된

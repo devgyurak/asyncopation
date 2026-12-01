@@ -637,6 +637,14 @@ class RLinked(FirstParent, RSecond):
         to_fields=["id"],
         related_name="+",
     )
+    owner_or_none = models.ForeignObject(
+        Owner,
+        on_delete=models.DO_NOTHING,
+        from_fields=["owner"],
+        to_fields=["id"],
+        related_name="+",
+        null=True,
+    )
 
     Meta = _meta()
 
@@ -948,14 +956,33 @@ def locked_ledger_without_writer_id() -> LockedLedger:
     return deferring(peered([saved(LockedLedger(pk=1, writer_id=7))]), "writer_id", 0)[0]
 
 
-def coupled_without_keys() -> Coupled:
-    """A `Coupled`, its own only live peer, whose two key columns are deferred."""
-    return deferring(peered([saved(Coupled(pk=1, px=5, py=6))]), "px", 0)[0]
+def coupled_without_keys(count: int) -> list[Coupled]:
+    """Peered `Coupled`s 1, 2, ... of pairs (5, 6), (5, 7), ..., both key columns deferred."""
+    peers = peered([saved(Coupled(pk=pk, px=5, py=5 + pk)) for pk in range(1, count + 1)])
+    deferring(peers, "px", *range(count))
+    return deferring(peers, "py", *range(count))
 
 
-def without_py(coupled: Coupled) -> Coupled:
-    forget(coupled, "py")
-    return coupled
+def reloaded_coupled(**loaded: Any) -> Coupled:
+    """The instance `refresh_from_db(fields=[...])` builds for `Coupled` 1 with ``loaded``."""
+    values = {"id": 1, **loaded}
+    return Coupled.from_db("default", list(values), list(values.values()))
+
+
+def field_write_back(instance: Any, name: str, reloaded: Any) -> Any:
+    """The `WriteBack` of the field one-path core of ``name``, its `get()` answered with
+    ``reloaded`` (driven by hand, no database)."""
+    core = field.fetch_one_core(fetch.resolve(instance, name), instance)
+    next(core)
+    try:
+        core.send([reloaded])
+    except StopIteration as done:
+        return done.value
+    raise AssertionError("the core asked for more than one request")
+
+
+def covers(write_back: Any, model: Any, name: str) -> bool:
+    return write_back.covers(model._meta.get_field(name))
 
 
 def rlinked_from_db(**loaded: Any) -> RLinked:
@@ -1017,7 +1044,8 @@ def aborting_restore(monkeypatch: Any) -> None:
 
 
 def second_calls_end_at_once(monkeypatch: Any) -> None:
-    """Make the second call of `with_a_second_call` end without a statement (a stub)."""
+    """Make the second call of `with_a_second_call` end without a statement (a stub). Only that
+    call goes through this module's `afetch`: the first runs through `afetch_unit.run`."""
     import tests.support.afetch_fields as module
 
     async def stub(*args: Any, **kwargs: Any) -> None:

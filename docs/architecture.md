@@ -137,8 +137,9 @@ then raises while the relation is uncached and the key unchanged; a write-back t
 the field leaves the cache alone (a relation another task cached meanwhile is kept), and one that
 did replaces or clears it, as `refresh_from_db` does, so the relation is loaded again. A deferred field is loaded by `fetch.field`: `fetch_many_core` asks for the batch size
 (`BatchSize`) and evaluates one `values_list("pk", attname)` QuerySet per batch, `fetch_one_core`
-runs the `refresh_from_db` subset's `get()` and its write-back (the value is then read through the
-class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the single-level prefetch core over the live
+runs the `refresh_from_db` subset's `get()` and its write-back (which replaces or clears the
+relation caches it covers even when another task set them during the await, ADR-0010 Decision 8's
+exception; the value is then read through the class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the single-level prefetch core over the live
 peers whose relation is missing) when `AFETCH_PEERS` finds more than one live peer, else
 `fetch_one_core` (one `get_core`). The statements run on `current_executor` of the QuerySet's alias.
 After the many-path, or a one-path load that assigned, the cache is read as Django's `__get__` reads

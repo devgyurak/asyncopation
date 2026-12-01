@@ -53,12 +53,15 @@
   refused; the select-for-update and prefetch-lookup refusals of a relation may
   follow a nested key statement; the nested-load mechanism, with the relation cache entry left by a
   requester's own key write-back that covered the relation's field taken off the instance and put
-  back on an error exit; the Result narrowed for these refusals and for
+  back on an error exit (a failing restore a note on the original, a `BaseException` propagating);
+  the key another task wrote during a parent-chain link load kept (a recorded difference); the
+  Result narrowed for these refusals and for
   lazy loads during construction), Decision 3 (`refresh_from_db`'s instance, once constructed),
   Decision 4 (`BatchSize`, the prefetched-objects early return, why a
   `refresh_from_db` override is not refused), Decision 5 (the module split), Decision 6 (the shared
   preparation loop; the core's deferred-key refusal as a backstop), Decision 8 (the field re-checks;
-  the relation while its copy is off the instance; cancellation per stage),
+  the field one-path write-back as an exception to the keep rule; the relation while its copy is
+  off the instance; cancellation per stage),
   Decision 9 (the ported functions, pins and ledger rows), Consequences (the divergences; the
   construction-time limitation) and new Validation items; approved by: to be confirmed in the PR
   review; architect verdict: APPROVE (design check 2026-12-01, 9 required changes applied; amendment
@@ -69,7 +72,7 @@
   (detach-and-restore instead of the registry, and 2 required changes applied); review-round-3
   re-review 2026-12-01: APPROVE; review-findings design check 2026-12-01: APPROVE WITH CHANGES, 3
   required changes applied; re-review 2026-12-01: APPROVE; re-review 2026-12-01 (Decision 8
-  write-back exception): APPROVE WITH CHANGES, 6 wording changes applied)
+  write-back exception): APPROVE WITH CHANGES, 6 wording changes applied; then APPROVE)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -836,7 +839,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   the last `Evaluate` leaves every relation cache and field value unchanged; `run_scopeless_core`
   rejects a `Compile`, `Execute` or `Convert` request with `TypeError` and runs the core's `close()`
   outside `compile_scope`; a value assigned by
-  another task during the await is kept; the ContentType loads fill `_cache` so the ported GFK
+  another task during the await is kept *(amended 2026-12-01 (#15, PR #95): the loaded value or
+  field and the relation the load would assign; a relation cache that a field one-path's
+  write-back covers is replaced or cleared, Decision 8's exception for the write-back)*; the ContentType loads fill `_cache` so the ported GFK
   code runs no further query; the core's stretches run outside `compile_scope` (user `__init__` /
   `__set__` see Django's connection registry).
 - unit (recording driver; *added 2026-11-30 (#15, PR #86)*): an instance whose key another task
@@ -965,8 +970,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
   `ForeignObject` whose link write-back copies a `post_init` handler's object (taken off, two
   statements) and replacing what another task assigned during its statement (the relation loaded
   again for a saved assignment; for an unsaved one, the None key kept and
-  `RelatedObjectDoesNotExist` raised after one statement, Decision 2's recorded difference; for
-  another pk, that pk's relation statement), a link write-back that is not the last await's never
+  `RelatedObjectDoesNotExist` raised after one statement (None for a nullable relation), Decision
+  2's recorded difference; for another pk, that pk's relation statement), a link write-back that is not the last await's never
   taking off a relation cached later, a failing restore attached as a note (never replacing the error or a cancellation), the
   saved peers' count in the many-path's `BatchSize`, a parent-chain key on the many-path, two deferred
   key columns of a `ForeignObject` (three statements; an object assigned during the second column's

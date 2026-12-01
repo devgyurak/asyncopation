@@ -13,9 +13,12 @@ from pathlib import Path
 import httpx
 import pytest
 
-from harness.settings import VENDOR
-from tests.support.e2e_server import ServerProcess, server_pythonpath, start_server
-from tests.support.lifecycle.postgres import new_application_name
+from tests.support.e2e_server import (
+    ServerProcess,
+    server_identity,
+    server_pythonpath,
+    start_server,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -81,18 +84,17 @@ def book_pk(readonly_db: None) -> int:
 
 
 @pytest.fixture
-def lifespan_server(seeded_db: None, tmp_path) -> Iterator[ServerProcess]:
-    """A fresh uvicorn with `--lifespan on` per test; stopped (gracefully) at teardown."""
+def lifespan_server(seeded_db: None, tmp_path, request) -> Iterator[ServerProcess]:
+    """A fresh uvicorn per test, stopped (gracefully) at teardown. `--lifespan on` unless the test
+    parametrizes the fixture indirectly with another mode (`"off"`: nothing opens the pools before
+    the first request)."""
     from django.db import connection
 
-    server = start_server(
-        connection.settings_dict["NAME"],
-        tmp_path,
-        new_application_name(),
-        lifespan="on" if VENDOR == "postgresql" else "off",
-    )
-    yield server
-    server.stop()
+    db_name = connection.settings_dict["NAME"]
+    with server_identity(db_name) as identity:
+        server = start_server(db_name, tmp_path, identity, lifespan=getattr(request, "param", "on"))
+        yield server
+        server.stop()
 
 
 @pytest.fixture

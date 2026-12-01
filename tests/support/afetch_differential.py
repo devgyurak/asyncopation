@@ -4,7 +4,10 @@ relation whose key is deferred loads the key first, Decision 2's nested load), a
 compared by the outcome (the value's snapshot with its type, or the exception's type and message),
 the state of every parent and peer afterwards (snapshots with every cached relation, the
 `_prefetched_objects_cache` Django's prefetch sets, the mode and peers of every cached related
-object, which parents share one) and the statements (SQL and parameters) that reached the database.
+object, which parents share one), the statements (SQL and parameters) that reached the database
+and the query counts (#9: Django's `CaptureQueriesContext` against `capture_queries`, which also see
+what `execute_wrapper` and the observer's statement list leave out, such as a BEGIN or a second
+connection's query).
 
 `AFETCH_PEERS` is compared with Django's `FETCH_PEERS`. `AFETCH_ONE` is compared with Django's
 `FETCH_ONE` dispatch in `FETCH_ONE_TRACKING`, a `FetchOne` that also tracks peers: its loads are
@@ -18,7 +21,7 @@ from __future__ import annotations
 import contextlib
 import pickle
 from collections.abc import Callable, Generator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 from unittest import mock
 
@@ -40,6 +43,7 @@ from harness.catalog.models import (
     Review,
 )
 from harness.seed import MISSING_BOOK_ID
+from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_value
 
@@ -463,7 +467,8 @@ def error_of(exc: BaseException) -> tuple[str, str, str]:
 class Side:
     outcome: Any
     state: Any
-    statements: Statements = field(default_factory=list)
+    statements: Statements
+    queries: Counts  # per alias, around the read only (`tests.support.capture.counts`)
 
 
 @dataclass(frozen=True)
@@ -564,13 +569,13 @@ def _django_side(case: Case, mode: Any) -> Side:
     if case.prepare is not None:
         case.prepare(objects)
     _django_preload(case, objects)
-    with _batch_size(case, django=True), sync_statements() as log:
+    with _batch_size(case, django=True), SyncCounter() as counter, sync_statements() as log:
         try:
             value = getattr(objects[case.index], case.name)
             outcome = with_back_pointers(case, outcome_of(value), value, objects[case.index])
         except Exception as exc:
             outcome = error_of(exc)
-    return Side(outcome, state_of(objects, django=True), log)
+    return Side(outcome, state_of(objects, django=True), log, counter.counts)
 
 
 async def _our_parents(case: Case) -> list[Any]:
@@ -601,13 +606,13 @@ async def _afetch_side(case: Case, mode: Any) -> Side:
         case.prepare(objects)
     if case.preload is not None:
         await afetch(objects[case.index], case.preload, mode=AFETCH_ONE)
-    with _batch_size(case, django=False), async_statements() as log:
+    with _batch_size(case, django=False), AsyncCounter() as counter, async_statements() as log:
         try:
             value = await afetch(objects[case.index], case.name, mode=mode)
             outcome = with_back_pointers(case, outcome_of(value), value, objects[case.index])
         except Exception as exc:
             outcome = error_of(exc)
-    return Side(outcome, state_of(objects, django=False), log)
+    return Side(outcome, state_of(objects, django=False), log, counter.counts)
 
 
 async def afetch_differential(name: str, mode: str) -> Differential:
@@ -626,7 +631,7 @@ async def django_read(name: str, mode: Any) -> Side:
     return await in_sync(lambda: _django_side(CASES[name], mode))
 
 
-def without_peers(side: Side) -> tuple[Any, Any, Statements]:
+def without_peers(side: Side) -> tuple[Any, Any, Statements, Counts]:
     """``side`` with the peers lengths and groups left out (`FETCH_ONE` builds none)."""
     per_object, sharing, _groups = side.state
     stripped = tuple(
@@ -637,7 +642,7 @@ def without_peers(side: Side) -> tuple[Any, Any, Statements]:
         )
         for snap, prepared, cached in per_object
     )
-    return side.outcome, (stripped, sharing), side.statements
+    return side.outcome, (stripped, sharing), side.statements, side.queries
 
 
 # -- afetch() over the peers of a `from_db()` override without `fetch_mode` (ADR-0006 #85) -----

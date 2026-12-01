@@ -44,6 +44,24 @@
   final-wording re-review 2026-12-01, 1 required change applied; stale-key `DoesNotExist` review
   2026-12-01, 2 required changes applied; one-path re-read and no-row sentinel review 2026-12-01, 4
   required changes applied; re-check cache review 2026-12-01, 2 required changes applied)
+- Amended: 2026-12-01 (#9, PR #79) - the differential Validation item and the PR #91 Validation item
+  on the statement comparison (the `assert_num_queries` / `CaptureQueriesContext` comparison they
+  announced for #79 is added: the `afetch()` differential compares, next to the SQL and parameters,
+  the query counts per alias of both sides, `asyncopation.testing.capture_queries` (what
+  `assert_num_queries` counts) against Django's `CaptureQueriesContext`), and the sync-runner
+  differential Validation item (the three-way differentials of the fetch cores, the single-level
+  prefetch core and `core_trio.py` compare the same counts of each side, the async runner's counted
+  by `capture_queries`); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #79 review (the
+  `afetch()` differential and the fetch cores' three-way differential compare query counts),
+  maintainer (@devgyurak), 2026-12-01 in the PR #79 review (the same counts in the single-level
+  prefetch core's and `core_trio.py`'s three-way differentials); architect verdict: APPROVE
+  (architect review 2026-12-01, final PR #79 text: the three #9 marks (the differential item, the
+  sync-runner item and the PR #91 statement-comparison item) checked against
+  `test_afetch_differential.py` (query counts
+  per alias equal, Django's pinned at 0 or 1 per case), `fetch_trio.py`, `prefetch_trio.py` and
+  `core_trio.py` (Django's method and the sync runner counted by `CaptureQueriesContext`, the async
+  runner by `capture_queries`); the PR #91 Amended line unchanged from develop; the approval records
+  as given; replacing the earlier verdict of 2026-12-01)
 - Amended: 2026-12-01 (#15, PR #95) - Context (where Django reads a deferred attname on the way, the
   vanished peer's second load, `refresh_from_db`'s instance and its prefetched-objects early return),
   Decision 1 (the mode reaches an instance only once it is constructed), Decision 2 (a field
@@ -826,13 +844,22 @@ Banned (non-negotiable 1; ADR-0007 option B).
   parameters through `asyncopation.observe()` and Django's `execute_wrapper`; #79 adds the
   `assert_num_queries` / `CaptureQueriesContext` comparison. The `FETCH_ONE` side is
   `FETCH_ONE_TRACKING`, a `FetchOne` that also tracks peers (see the PR #91 Validation item below).*
+  *Amended 2026-12-01 (#9, PR #79): added: every case also compares the query counts per alias of
+  the read, `asyncopation.testing.capture_queries` (what `assert_num_queries` counts) against
+  Django's `CaptureQueriesContext`, which also see what `execute_wrapper` does not (a BEGIN, a query
+  on another alias); the SQL and parameters stay compared, and Django's count is pinned per case
+  (one query, or none for a relation answered without one).*
 - differential (sync runner): the single-level prefetch core and the fetch cores driven by
   `tests/support/sync_runner.run_core_sync` (which learns `Evaluate` and `BatchSize`) and by the
   async runner both match Django (`tests/support/core_trio.py`), as ADR-0007's Validation requires
   for every prefetch-level core. *Amended 2026-12-01 (#15, PR #91): the fetch cores' three-way
   differential is `tests/support/fetch_trio.py`
   (`tests/integration/test_fetch_cores_differential.py`), the prefetch core's
-  `tests/support/prefetch_trio.py`.*
+  `tests/support/prefetch_trio.py`.* *Amended 2026-12-01 (#9, PR #79): each side of these
+  three-way differentials (and of `core_trio.py`'s) is also compared by its query counts per
+  alias: Django's `CaptureQueriesContext` for Django's method and the sync runner,
+  `capture_queries` for the async runner (what reached the driver, not the requests the core
+  made).*
 - unit: an already loaded relation or field costs no statement; reverse FK / M2M / `GenericRelation`
   names raise `TypeError` mentioning `aq()`; an unknown name raises `AttributeError`; a bad `mode`
   raises `TypeError`; `AsyncFetch.attach` adds the bound method to a model that cannot declare it.
@@ -894,7 +921,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   the selected variant's, and the descriptor subclassing the dispatch relies on.
 - *Added 2026-12-01 (#15, PR #91):* until `asyncopation.testing.assert_num_queries` lands (#9, PR
   #79), the differential compares the statements' SQL and parameters through
-  `asyncopation.observe()` and Django's `execute_wrapper`. Independently of #79, `AFETCH_ONE` is
+  `asyncopation.observe()` and Django's `execute_wrapper`. *Amended 2026-12-01 (#9, PR #79): it
+  landed, and the differential also compares the query counts (the differential item above); the
+  SQL and parameter comparison stays.* Independently of #79, `AFETCH_ONE` is
   compared with Django's `FETCH_ONE` dispatch in `FETCH_ONE_TRACKING`, a `FetchOne` that also tracks
   peers (`tests/support/afetch_differential.py`), so the peers lists of the loaded objects compare
   too; `test_fetch_one_tracking_matches_fetch_one` shows its loads and statements equal to

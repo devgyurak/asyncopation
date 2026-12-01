@@ -22,6 +22,14 @@ async def test_alist_of_a_failing_statement_raises_the_sync_exception_type(diffe
     assert result.async_outcome.error == result.sync_outcome.error
 
 
+async def test_alist_of_a_failing_statement_counts_the_failed_query_like_sync(differential):
+    # when
+    result = await differential(failing_statement)
+    # then
+    assert result.sync_outcome.queries == (("default", 1),)
+    assert result.async_outcome.queries == result.sync_outcome.queries
+
+
 @POSTGRESQL_ONLY
 async def test_alist_of_a_failing_statement_raises_the_django_programming_error(differential):
     # when
@@ -36,6 +44,14 @@ async def test_alist_on_an_unknown_alias_raises_connection_does_not_exist(differ
     # then
     assert result.sync_outcome.error == "django.utils.connection.ConnectionDoesNotExist"
     assert result.async_outcome.error == result.sync_outcome.error
+
+
+async def test_alist_on_an_unknown_alias_runs_no_query_like_sync(differential):
+    # when
+    result = await differential(unknown_alias)
+    # then
+    assert result.sync_outcome.queries == (("default", 0),)
+    assert result.async_outcome.queries == result.sync_outcome.queries
 
 
 async def test_gathered_alists_on_one_alias_each_return_their_own_result(async_env):
@@ -155,7 +171,8 @@ async def test_all_after_alist_on_a_manager_wrapper_issues_a_statement(async_env
     # when
     outcome = await alist_of_all_after_alist()
     # then
-    assert len(outcome.statements) == 1
+    assert outcome.sync_queries == (("default", 1),)
+    assert outcome.queries == outcome.sync_queries
 
 
 async def test_all_after_alist_on_a_manager_wrapper_returns_the_fresh_rows(async_env):

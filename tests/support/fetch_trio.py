@@ -8,14 +8,14 @@ loads its own parents with the sync ORM in ``FETCH_PEERS``, runs the load (a cas
 parent at a pk with no row first), and is compared by the
 parents' state (``afetch_differential.state_of``: snapshots with every cached relation, the modes
 and peers of the loaded objects, under Decision 3's ``FETCH_RAISE_PEERS`` name on Django's side),
-the error (type and message) and the statements."""
+the error (type and message), the statements and the query counts (#9)."""
 
 from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 from unittest import mock
 
 import pytest
@@ -44,6 +44,7 @@ from tests.support.afetch_differential import (
     state_of,
     sync_statements,
 )
+from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.seeded import in_sync
 from tests.support.sync_runner import run_core_sync
 
@@ -139,6 +140,10 @@ class FetchTrio:
     django_statements: Statements
     sync_statements: Statements
     async_statements: Statements
+    # (#9) per alias, around the load only: Django's `CaptureQueriesContext` / `capture_queries`
+    django_queries: Counts
+    sync_queries: Counts
+    async_queries: Counts
 
 
 def _load(case: FetchCase) -> list[Any]:
@@ -177,54 +182,70 @@ def _core(case: FetchCase, instances: list[Any]) -> Core[Any]:
     return cores.fetch_many_core(fetcher, fetch.missing_instances(fetcher, instances))
 
 
-def _outcome(run: Callable[[], Any], instances: list[Any], *, django: bool) -> Any:
-    """The state of the parents after the load, with the error it raised (None if none): caches
-    left by a failed load compare too."""
+def _error_of(run: Callable[[], Any]) -> Any:
+    """The error ``run()`` raised (type and message), None if none: caches left by a failed load
+    compare too."""
     try:
         run()
     except Exception as exc:
-        return error_of(exc), state_of(instances, django=django)
-    return None, state_of(instances, django=django)
+        return error_of(exc)
+    return None
 
 
-def _django_side(name: str) -> tuple[Any, Statements]:
+class SideRun(NamedTuple):
+    outcome: Any  # (error, the parents' state after the load)
+    statements: Statements
+    queries: Counts
+
+
+def _django_side(name: str) -> SideRun:
     case = CASES[name]
     instances = _load(case)
-    with _batch_size(case, django=True), sync_statements() as log:
-        outcome = _outcome(lambda: _django_load(case, instances), instances, django=True)
-    return outcome, log
+    with _batch_size(case, django=True), SyncCounter() as counter, sync_statements() as log:
+        error = _error_of(lambda: _django_load(case, instances))
+    # the state is read outside the counted window (as in `afetch_differential`)
+    return SideRun((error, state_of(instances, django=True)), log, counter.counts)
 
 
-def _sync_runner_side(name: str) -> tuple[Any, Statements]:
+def _sync_runner_side(name: str) -> SideRun:
     case = CASES[name]
     instances = _load(case)
-    with _batch_size(case, django=True), sync_statements() as log:
-        outcome = _outcome(
-            lambda: run_core_sync(_core(case, instances), ALIAS), instances, django=False
-        )
-    return outcome, log
+    with _batch_size(case, django=True), SyncCounter() as counter, sync_statements() as log:
+        error = _error_of(lambda: run_core_sync(_core(case, instances), ALIAS))
+    return SideRun((error, state_of(instances, django=False)), log, counter.counts)
 
 
-async def _async_side(name: str) -> tuple[Any, Statements]:
+async def _async_side(name: str) -> SideRun:
     case = CASES[name]
     instances = await in_sync(lambda: _load(case))
-    with _batch_size(case, django=False), async_statements() as log:
+    error = None
+    with _batch_size(case, django=False), AsyncCounter() as counter, async_statements() as log:
         try:
             await run_scopeless_core(_core(case, instances))
         except Exception as exc:
-            return (error_of(exc), state_of(instances, django=False)), log
-    return (None, state_of(instances, django=False)), log
+            error = error_of(exc)
+    return SideRun((error, state_of(instances, django=False)), log, counter.counts)
 
 
-def runner_side(trio: FetchTrio, runner: str) -> tuple[Any, Statements]:
-    """The outcome and statements of ``runner`` (``"sync"`` or ``"async"``)."""
+def runner_side(trio: FetchTrio, runner: str) -> SideRun:
+    """The outcome, statements and query counts of ``runner`` (``"sync"`` or ``"async"``)."""
     if runner == "sync":
-        return trio.sync_runner, trio.sync_statements
-    return trio.async_runner, trio.async_statements
+        return SideRun(trio.sync_runner, trio.sync_statements, trio.sync_queries)
+    return SideRun(trio.async_runner, trio.async_statements, trio.async_queries)
 
 
 async def fetch_trio(name: str) -> FetchTrio:
-    django, django_log = await in_sync(lambda: _django_side(name))
-    sync_runner, sync_log = await in_sync(lambda: _sync_runner_side(name))
-    async_runner, async_log = await _async_side(name)
-    return FetchTrio(django, sync_runner, async_runner, django_log, sync_log, async_log)
+    django, django_log, django_queries = await in_sync(lambda: _django_side(name))
+    sync_runner, sync_log, sync_queries = await in_sync(lambda: _sync_runner_side(name))
+    async_runner, async_log, async_queries = await _async_side(name)
+    return FetchTrio(
+        django,
+        sync_runner,
+        async_runner,
+        django_log,
+        sync_log,
+        async_log,
+        django_queries,
+        sync_queries,
+        async_queries,
+    )

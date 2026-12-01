@@ -290,6 +290,7 @@ async def test_the_owner_s_query_runs_on_its_own_pin_when_a_leaked_block_replace
     # then: the owner's own pin wins (as in pin()), its query is not refused
     assert seen.entry_was_foreign is True
     assert (seen.current_is_mine, seen.query_error) == (True, None)
+    assert seen.entry_repaired is True
 
 
 async def test_an_inherited_pin_under_a_reused_context_id_still_raises_after_the_send(compile_env):
@@ -313,9 +314,7 @@ async def test_limit_a_receiver_s_pin_left_open_after_the_send_stays_visible_to_
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_limit_a_sibling_receiver_s_query_on_a_revived_closed_pin_raises(compile_env, writer):
     # when: inside one send, a write-back revived a closed pin, and another receiver queries it
-    send_error, writer_error, query_error = await sibling_receiver_queries_a_revived_closed_pin(
-        compile_env, writer
-    )
+    seen = await sibling_receiver_queries_a_revived_closed_pin(compile_env, writer)
     # then: documented limit - loud (ConcurrentQueryError), never a silent borrow
-    assert (send_error, writer_error) == (None, None)
-    assert type(query_error) is ConcurrentQueryError
+    assert (seen.send_error, seen.writer_error, seen.saw_closed_entry) == (None, None, True)
+    assert type(seen.query_error) is ConcurrentQueryError

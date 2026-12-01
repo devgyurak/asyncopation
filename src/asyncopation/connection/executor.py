@@ -21,10 +21,11 @@ when there are any, the time it asked for a pooled connection (``queue_time``).
 The owner is a task, so the pinned executor is stored in a contextvar *mapping* (alias -> executor)
 that is replaced, never mutated: a child task copies the context, sees the executor and is
 rejected by the owner check instead of silently borrowing another connection. No counter lives in
-a contextvar (children copy the context). The owner itself finds its open pins by its task's
-Context (``_live_pins``) when the mapping misses: code that copies a Context and writes the copy back later
-(Django's ``Signal.asend``, asgiref's ``sync_to_async``) can drop or replace the entry of a
-coroutine sharing that Context (ADR-0001 Decision 3, amended for #22).
+a contextvar (children copy the context). The owner itself finds its open pins in a table keyed
+by its task's Context (``_live_pins``) when the mapping misses, and prefers them over another
+task's open entry: code that copies a Context and writes the copy back later (Django's
+``Signal.asend``, asgiref's ``sync_to_async``) can drop or replace the entry of a coroutine
+sharing that Context (ADR-0001 Decision 3, amended for #22).
 """
 
 from __future__ import annotations
@@ -398,8 +399,11 @@ class PinnedExecutor:
 
     # -- checks --------------------------------------------------------------------------
     def _is_owner(self) -> bool:
-        task, owner = asyncio.current_task(), self._owner()
-        return task is not None and task is owner
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:  # no running loop (a thread with a copied Context): no task owns it
+            return False
+        return task is not None and task is self._owner()
 
     def _holder_suspended(self) -> bool:
         """The pin was opened inside an async generator that is not running now: its frame is not

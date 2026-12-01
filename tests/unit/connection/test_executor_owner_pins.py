@@ -16,6 +16,7 @@ from tests.support.executors.owner_pins import (
     child_task_after_a_repair,
     child_task_created_right_after_a_drop,
     closed_entry_written_back_over_a_sibling_s_pin,
+    current_executor_from_a_thread,
     drivers_closed_after_a_drop,
     entry_under_the_context_id,
     live_pins_after_an_exit_in_another_task,
@@ -24,6 +25,8 @@ from tests.support.executors.owner_pins import (
     nested_block_after_a_drop,
     on_commit_after_a_drop,
     owner_nests_under_a_closed_stale_entry,
+    pin_whose_context_dict_was_popped_before_the_store,
+    pinned_snapshot_with_an_entry_under_the_context_id,
     same_alias_block_after_a_drop,
     same_alias_block_with_an_exhausted_pool,
     sibling_pinned_during_the_pool_wait,
@@ -267,3 +270,37 @@ async def test_limit_a_task_created_between_a_drop_and_the_owner_s_next_statemen
     # then: documented limit - the child inherits no pin (its own Context) and borrows
     assert (seen.errors.writer, seen.errors.owner) == (None, None)
     assert (seen.child_error, seen.child_pinned) == (None, False)
+
+
+async def test_pinned_snapshot_does_not_repair_a_pin_whose_owner_was_collected_under_a_reused_id(
+    execenv,
+):
+    # when: the row under this task's Context id points at an open pin whose owner was collected
+    seen = await pinned_snapshot_with_an_entry_under_the_context_id(execenv, "dead")
+    # then: not this Context's pin - the snapshot neither repairs nor reports it
+    assert seen.owner_gone is True
+    assert (seen.repaired, seen.snapshot_has_other) == (False, False)
+
+
+async def test_pinned_snapshot_does_not_repair_a_pin_of_another_context_under_a_reused_id(execenv):
+    # when: the row under this task's Context id points at an open pin of another Context
+    seen = await pinned_snapshot_with_an_entry_under_the_context_id(execenv, "other_context")
+    # then
+    assert (seen.repaired, seen.snapshot_has_other) == (False, False)
+
+
+async def test_a_pin_keeps_its_row_when_its_context_dict_was_dropped_before_the_store(execenv):
+    # when: a row's callback deleted the per-Context dict between `setdefault` and the store
+    row = await pin_whose_context_dict_was_popped_before_the_store()
+    # then: the dict was bound again, the owner finds its pin through the row
+    assert (row.rows_inside, row.own_pin_found) == (1, True)
+
+
+@pytest.mark.parametrize("how", ["to_thread", "run_in_executor"])
+async def test_current_executor_in_a_thread_with_a_copied_context_returns_the_open_pin(
+    execenv, how
+):
+    # when: a worker thread (no running loop) asks for the executor of the block's alias
+    is_mine, error = await current_executor_from_a_thread("default", how)
+    # then: the block's executor (its use there is refused by the owner check), no exception
+    assert (is_mine, error) == (True, None)

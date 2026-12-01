@@ -6,7 +6,8 @@ The loop runs in a thread of its own; the test's loop is not involved. With no r
 the interpreter cannot raise (a block exit that needs a running loop, run while a coroutine is
 collected) is caught here instead of reaching pytest as an unraisable-exception warning; the asyncio
 "Task was destroyed but it is pending!" report goes to the logging module. Every function only
-observes and returns an outcome; the tests assert.
+observes and returns an outcome; the tests assert. Only the scenario's own loop is forgotten by
+the registry afterwards; the surrounding test's registry state is left as it was.
 """
 
 from __future__ import annotations
@@ -47,6 +48,11 @@ def unraisable_kept() -> Generator[list[str]]:
         sys.unraisablehook = previous
 
 
+JOIN_TIMEOUT = 30.0
+"""How long the caller waits for the thread; a thread still alive then is reported, not waited
+for (it is a daemon: it cannot keep the test process alive)."""
+
+
 @dataclass(frozen=True)
 class ClosedLoopPin:
     rows_open: int
@@ -55,47 +61,74 @@ class ClosedLoopPin:
     """``len(_live_pins)`` once the loop was closed and garbage collected."""
     executor_kept: bool
     """The scenario keeps a strong reference to the executor until after it looked."""
+    error: str | None
+    """The type name of what the loop's task raised (``None``: it was left pending)."""
+    thread_exited: bool
+    """The thread ended within ``JOIN_TIMEOUT``."""
 
 
 async def _with_block(
-    loop: asyncio.AbstractEventLoop, kept: list[Any], out: dict[str, int]
+    loop: asyncio.AbstractEventLoop, kept: list[Any], out: dict[str, Any]
 ) -> None:
     """``async with pin()``: collecting the coroutine runs the block's exit (without a loop)."""
     never = asyncio.Event()
-    async with pin(ALIAS) as executor:
-        kept.append(executor)
-        out["rows_open"] = len(executors._live_pins)
-        loop.stop()
-        await never.wait()
+    try:
+        async with pin(ALIAS) as executor:
+            kept.append(executor)
+            out["rows_open"] = len(executors._live_pins)
+            loop.stop()
+            await never.wait()
+    finally:
+        loop.stop()  # also when pin() raised: run_forever() must return
 
 
 async def _entered_only(
-    loop: asyncio.AbstractEventLoop, kept: list[Any], out: dict[str, int]
+    loop: asyncio.AbstractEventLoop, kept: list[Any], out: dict[str, Any]
 ) -> None:
     """``pin().__aenter__()`` only: collecting the coroutine runs no exit at all (the pin's async
     generator is freed by its finalizer hook, which does nothing on a closed loop)."""
     never = asyncio.Event()
-    manager = pin(ALIAS)
-    kept.append(await manager.__aenter__())
-    out["rows_open"] = len(executors._live_pins)
-    loop.stop()
-    await never.wait()
+    try:
+        manager = pin(ALIAS)
+        kept.append(await manager.__aenter__())
+        out["rows_open"] = len(executors._live_pins)
+        loop.stop()
+        await never.wait()
+    finally:
+        loop.stop()  # also when pin() raised: run_forever() must return
 
 
-def pin_left_open_in_a_closed_loop(how: str, keep_executor: bool) -> ClosedLoopPin:
-    """``how``: ``"async_with"`` or ``"entered"``. A thread runs a new loop with one task that
-    opens a pin, stops the loop and waits forever; the loop is closed (no ``shutdown_asyncgens``),
-    the task dropped, garbage collected. ``keep_executor``: hold the executor meanwhile (only the
-    block's exit can then remove its row). The registry entries of that loop are dropped at the
-    end (``registry.reset()`` forgets drivers of the closed loop)."""
-    out: dict[str, int] = {}
+def forget_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """Drop the registry's entries of ``loop`` (a loop closed by the scenario), leaving those of
+    every other loop - the surrounding test's - alone."""
+    for table in (registry._entries, registry._flights, registry._pins):
+        for key in [key for key in table if key[1] is loop]:
+            del table[key]
+    registry._leaked[:] = [key for key in registry._leaked if key[1] is not loop]
+    registry._closing_loops.pop(loop, None)
+    registry._pins_closed.discard(loop)
+
+
+def pin_left_open_in_a_closed_loop(
+    how: str, keep_executor: bool, join_timeout: float = JOIN_TIMEOUT
+) -> ClosedLoopPin:
+    """``how``: ``"async_with"`` or ``"entered"``. A daemon thread runs a new loop with one task
+    that opens a pin, stops the loop and waits forever (if ``pin()`` raises, the task stops the
+    loop and ends with that error); the loop is closed (no ``shutdown_asyncgens``), the task
+    dropped, garbage collected. ``keep_executor``: hold the executor meanwhile (only the block's
+    exit can then remove its row). Afterwards the rows the scenario added to ``_live_pins`` and
+    the registry entries of its loop are dropped; nothing of the surrounding test is touched."""
+    out: dict[str, Any] = {}
     kept: list[Any] = []
+    rows_before = set(executors._live_pins)
 
     def run() -> None:
-        loop = asyncio.new_event_loop()
+        loop = out["loop"] = asyncio.new_event_loop()
         body = _with_block if how == "async_with" else _entered_only
         task = loop.create_task(body(loop, kept, out))
         loop.run_forever()
+        if task.done() and not task.cancelled() and task.exception() is not None:
+            out["error"] = type(task.exception()).__name__
         del task
         loop.close()
         if not keep_executor:
@@ -104,13 +137,34 @@ def pin_left_open_in_a_closed_loop(how: str, keep_executor: bool) -> ClosedLoopP
         out["rows_after"] = len(executors._live_pins)
 
     with unraisable_kept():
-        thread = threading.Thread(target=run)
+        thread = threading.Thread(target=run, daemon=True)
         thread.start()
-        thread.join()
+        thread.join(join_timeout)
+        exited = not thread.is_alive()
         gc.collect()
-    outcome = ClosedLoopPin(out.get("rows_open", 0), out.get("rows_after", -1), keep_executor)
+    outcome = ClosedLoopPin(
+        out.get("rows_open", 0),
+        out.get("rows_after", -1),
+        keep_executor,
+        out.get("error"),
+        exited,
+    )
     kept.clear()
     gc.collect()
-    executors._live_pins.clear()  # a row a broken exit left behind must not reach later tests
-    registry.reset()
+    for key in set(executors._live_pins) - rows_before:  # rows a broken exit left behind
+        del executors._live_pins[key]
+    if "loop" in out:
+        forget_loop(out.pop("loop"))
     return outcome
+
+
+async def registry_open(alias: str) -> None:
+    """Open ``alias`` on the running loop (as a first query would)."""
+    from asyncopation.connection.lifecycle import ensure_driver
+
+    await ensure_driver(alias)
+
+
+def opened_here(alias: str) -> bool:
+    """The registry still has an entry of ``alias`` for the running loop."""
+    return (alias, asyncio.get_running_loop()) in registry._entries

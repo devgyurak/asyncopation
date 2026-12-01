@@ -27,12 +27,14 @@ from harness.catalog.models import (
     DbHub,
     Fallback,
     Guard,
+    GuardNote,
     Hub,
     Kiosk,
     Loose,
     Market,
     Rim,
     Song,
+    SongNote,
     Spoke,
     Venue,
 )
@@ -41,7 +43,11 @@ from tests.support.deletion.models import (
     Bin,
     Branch,
     Clamp,
+    Composer,
     CustomTarget,
+    Gate,
+    Latch,
+    LatchNote,
     Leaf,
     Lid,
     LookalikeTarget,
@@ -49,12 +55,14 @@ from tests.support.deletion.models import (
     Owner,
     Pin,
     PinNote,
+    Record,
     Root,
     Shelf,
     Stake,
     Stub,
     Target,
     Ticket,
+    Track,
 )
 
 
@@ -177,6 +185,7 @@ def _protected_and_updated() -> list[Model]:
         Guard(pk=400, hub_id=hub(0), label="g-0"),
         Guard(pk=401, hub_id=hub(1), label="g-1"),
         Guard(pk=402, hub_id=hub(1), label="g-2"),
+        GuardNote(pk=450, guard_id=400, label="gn-0"),
         Fallback(pk=500, nulled_id=hub(2), defaulted_id=hub(3), set_to_id=hub(4), label="f-0"),
         Fallback(pk=501, nulled_id=hub(3), defaulted_id=hub(2), set_to_id=hub(2), label="f-1"),
         Fallback(pk=502, nulled_id=None, defaulted_id=hub(4), set_to_id=hub(3), label="f-2"),
@@ -201,7 +210,8 @@ def _diamond() -> list[Model]:
         for n in range(2)
     ]
     cross = Song(pk=730, artist_id=702, album_id=710, title="song-cross")
-    return [*artists, *albums, *songs, cross]
+    note = SongNote(pk=740, song_id=730, label="sn-0")  # song-cross (album 0, artist 2)
+    return [*artists, *albums, *songs, cross, note]
 
 
 def _inheritance() -> list[Model]:
@@ -246,6 +256,18 @@ def _review_rows() -> list[Model]:
         PinNote(pk=1, pin_id=3),
         Clamp(pk=1, branch_id=1),
         Stake(pk=1, root_id=1),
+        # gate-1: a latch (RESTRICT) that a note references (CASCADE)
+        Gate(pk=1, name="gate-1"),
+        Latch(pk=1, gate_id=1),
+        LatchNote(pk=1, latch_id=1),
+        # composer-1: record 1 with tracks 1, 2, and track 3 on composer-0's record 2 (the cross)
+        Composer(pk=1, name="composer-1"),
+        Composer(pk=2, name="composer-0"),
+        Record(pk=1, composer_id=1),
+        Record(pk=2, composer_id=2),
+        Track(pk=1, composer_id=1, record_id=1),
+        Track(pk=2, composer_id=1, record_id=1),
+        Track(pk=3, composer_id=1, record_id=2),
         # owner-a: two tickets by code (one with a stub) and a badge through the proxy
         Owner(pk=1, code="a"),
         Owner(pk=2, code="b"),

@@ -87,7 +87,8 @@ def default_manager(model: Any) -> Any:
 
 def is_queryset_only(manager: Any, name: str) -> bool:
     """Whether Django keeps the QuerySet method ``name`` off ``manager`` (``queryset_only = True``
-    on the manager's QuerySet class or a base: ``delete``, ``adelete``, ``as_manager``...)."""
+    on the manager's QuerySet class or a base: Django's ``delete``, ``adelete`` and
+    ``resolve_expression``, plus any custom method a user marked)."""
     manager_class = type(manager)
     names = _QUERYSET_ONLY.get(manager_class)
     if names is None:

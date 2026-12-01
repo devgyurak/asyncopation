@@ -16,6 +16,7 @@ from tests.support.deletion.models import (
     AliasedDeleteQuerySet,
     AsyncSoftDeleteQuerySet,
     ManagerDeletable,
+    Purgeable,
     SoftDeletable,
     SuperDeleteQuerySet,
     soft_delete_queryset,
@@ -128,12 +129,19 @@ def test_aobjects_queryset_only_hint_suggests_all_for_delete(no_sql, name):
     assert missing_words(raised.value, ("queryset-only", f".all().{name}()")) == []
 
 
-@pytest.mark.parametrize("name", ["as_manager", "resolve_expression"])
-def test_aobjects_queryset_only_error_gives_no_all_hint_for_other_names(no_sql, name):
+@pytest.mark.parametrize(
+    ("model", "name"),
+    [
+        pytest.param(Plain, "resolve_expression", id="django-s-own"),
+        # PurgeQuerySet.purge is marked queryset_only (Django's as_manager is not: a classmethod)
+        pytest.param(Purgeable, "purge", id="custom-queryset-method"),
+    ],
+)
+def test_aobjects_queryset_only_error_gives_no_all_hint_for_other_names(no_sql, model, name):
     # given
-    bound = Plain.aobjects
-    # when / then: `aobjects.all().as_manager()` would be no advice at all
+    bound = model.aobjects
+    # when / then: the queryset-only refusal, without `aobjects.all().<name>()` advice
     with pytest.raises(AttributeError) as raised:
         getattr(bound, name)
-    assert missing_words(raised.value, (name,)) == []
+    assert missing_words(raised.value, (name, "queryset-only", "keeps it off managers")) == []
     assert f"all().{name}" not in str(raised.value)

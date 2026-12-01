@@ -45,7 +45,9 @@ from harness.catalog.models import (
 )
 from tests.support.deletion.models import (
     Branch,
+    Composer,
     CustomTarget,
+    Gate,
     LookalikeTarget,
     Node,
     Owner,
@@ -101,6 +103,10 @@ COLLECT_CASES: dict[str, Callable[[str], QuerySet[Any]]] = {
     "root-two-protecting-relations": lambda alias: Root.objects.using(alias).filter(name="root-1"),
     "root-unprotected": lambda alias: Root.objects.using(alias).filter(name="root-2"),
     "branches-pinned-and-clamped": lambda alias: Branch.objects.using(alias).filter(root_id=1),
+    # RESTRICT of a referenced model (review m10): Django defers the latches to `id`
+    "gate-latched": lambda alias: Gate.objects.using(alias).filter(name="gate-1"),
+    # the RESTRICT diamond whose child is fast-deleted (kept in the data without instances)
+    "composer-1": lambda alias: Composer.objects.using(alias).filter(name="composer-1"),
     # a FK with to_field and a proxy (review m23)
     "owner-a": lambda alias: Owner.objects.using(alias).filter(code="a"),
     "owner-proxy-a": lambda alias: OwnerProxy.objects.using(alias).filter(code="a"),
@@ -115,6 +121,7 @@ REFUSED_BY_DJANGO = [
     "album-0-restricted",
     "artist-0-restricted",
     "branches-pinned-and-clamped",
+    "gate-latched",
     "hub-0-protected",
     "hubs-0-1-protected",
     "root-pinned-through-cascade",
@@ -122,7 +129,7 @@ REFUSED_BY_DJANGO = [
 ]
 """The cases Django's collector refuses (``ProtectedError`` / ``RestrictedError``)."""
 PLANNED_CASE_NAMES = sorted(set(COLLECT_CASES) - set(REFUSED_BY_DJANGO))
-FAST_DELETED = ["db-hub-0", "fallbacks", "guards", "loose", "rims", "songs"]
+FAST_DELETED = ["db-hub-0", "fallbacks", "loose", "rims"]
 """Cases whose QuerySet ``can_fast_delete`` (no receivers): collected without any request."""
 
 
@@ -256,6 +263,14 @@ def expected_trace(django_trace: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]
 def trace_deferrals(trace: list[tuple[Any, ...]], label: str) -> list[Any]:
     """The deferred shape of every ``Evaluate`` entry over ``label`` in ``trace``, in order."""
     return [entry[3] for entry in trace if entry[0] == "Evaluate" and entry[1] == label]
+
+
+def protect_or_restrict_deferrals(run: CollectRun, label: str) -> set[Any]:
+    """The deferred shape of every evaluation of a PROTECT / RESTRICT relation over ``label`` (a
+    CASCADE evaluation of the same model is left out: it is deferred as Django does)."""
+    return {
+        entry[3] for entry in run.trace if over_protect_or_restrict(entry) and entry[1] == label
+    }
 
 
 def protect_or_restrict_labels(trace: list[tuple[Any, ...]]) -> list[str]:
@@ -658,6 +673,7 @@ __all__ = [
     "over_protect_or_restrict",
     "plan_view",
     "post_init_on",
+    "protect_or_restrict_deferrals",
     "protect_or_restrict_labels",
     "receivers_connected",
     "trace_deferrals",

@@ -185,6 +185,43 @@ class Stake(_Labelled):
     root = models.ForeignKey(Root, on_delete=models.PROTECT, related_name="stakes")
 
 
+# -- RESTRICT of a referenced model (review m10) ---------------------------------------------------
+class Gate(_Labelled):
+    """Deleting a gate is restricted by its latches (RESTRICT) and nothing else collects them, so
+    the collect raises ``RestrictedError`` with the latches."""
+
+    name = models.CharField(max_length=10)
+
+
+class Latch(_Labelled):
+    gate = models.ForeignKey(Gate, on_delete=models.RESTRICT, related_name="latches")
+
+
+class LatchNote(_Labelled):
+    """Cascades from a latch, so Django's collector defers every latch field but ``id`` (the field
+    a note references): the latches in the ``RestrictedError`` would be deferred."""
+
+    latch = models.ForeignKey(Latch, on_delete=models.CASCADE, related_name="notes")
+
+
+# -- the RESTRICT diamond with a fast-deleted child ------------------------------------------------
+class Composer(_Labelled):
+    """The shape of the harness ``Artist`` / ``Album`` / ``Song`` diamond before ``SongNote``:
+    nothing references a track, so deleting a composer fast-deletes its tracks, and ``Track``
+    stays in the collector's data without instances (it was added as a RESTRICT dependency)."""
+
+    name = models.CharField(max_length=10)
+
+
+class Record(_Labelled):
+    composer = models.ForeignKey(Composer, on_delete=models.CASCADE, related_name="records")
+
+
+class Track(_Labelled):
+    composer = models.ForeignKey(Composer, on_delete=models.CASCADE, related_name="tracks")
+    record = models.ForeignKey(Record, on_delete=models.RESTRICT, related_name="tracks")
+
+
 # -- a FK with `to_field` and a proxy model (review m23) -------------------------------------------
 class Owner(_Labelled):
     """Referenced by its unique ``code`` (``Ticket.owner`` has ``to_field="code"``)."""

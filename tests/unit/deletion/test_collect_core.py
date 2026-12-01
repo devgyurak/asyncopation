@@ -162,26 +162,38 @@ def test_collect_core_refuses_an_artist_whose_album_has_another_artist_s_song(al
     )
 
 
-def test_collect_core_resolves_the_restrict_diamond_through_the_artist_cascade(alias):
-    # when
-    run = our_collect("artist-2", alias)
-    # then: the songs go as a fast delete; Song stays in the data without instances, first
+def test_collect_core_resolves_the_restrict_diamond_through_a_fast_deleted_cascade(alias):
+    # when: nothing references a track, so the composer's tracks are a fast delete
+    run = our_collect("composer-1", alias)
+    # then: Track stays in the data without instances, first
     assert plan_view(run.plan).data == (
-        ("catalog.Song", ()),
-        ("catalog.Album", (714,)),
-        ("catalog.Artist", (702,)),
+        ("deletion_unit.Track", ()),
+        ("deletion_unit.Record", (1,)),
+        ("deletion_unit.Composer", (1,)),
     )
-    assert fast_delete_labels(run) == ["catalog.Song"]
+    assert fast_delete_labels(run) == ["deletion_unit.Track"]
 
 
 def test_collect_core_records_the_restrict_and_cascade_dependencies(alias):
     # when
-    run = our_collect("artist-2", alias)
+    run = our_collect("composer-1", alias)
     # then
     assert plan_view(run.plan).dependencies == {
-        "catalog.Artist": frozenset({"catalog.Album"}),
-        "catalog.Album": frozenset({"catalog.Song"}),
+        "deletion_unit.Composer": frozenset({"deletion_unit.Record"}),
+        "deletion_unit.Record": frozenset({"deletion_unit.Track"}),
     }
+
+
+def test_collect_core_resolves_the_restrict_diamond_through_a_collected_cascade(alias):
+    # when: SongNote references a song, so artist-2's songs are collected, not fast-deleted
+    run = our_collect("artist-2", alias)
+    # then: the songs' notes are the fast delete
+    assert plan_view(run.plan).data == (
+        ("catalog.Song", (728, 729, 730)),
+        ("catalog.Album", (714,)),
+        ("catalog.Artist", (702,)),
+    )
+    assert fast_delete_labels(run) == ["catalog.SongNote"]
 
 
 def test_collect_core_plans_field_updates_for_set_null_set_default_and_set_value(alias):

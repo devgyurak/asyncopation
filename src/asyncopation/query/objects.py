@@ -39,8 +39,8 @@ from asyncopation.query.queryset import (
 
 __all__ = ["AsyncObjects"]
 
-# The queryset-only names whose refusal suggests `.all()` first (the others, `as_manager`, ...,
-# make no sense on a QuerySet of the manager either).
+# The queryset-only names whose refusal suggests `.all()` first (the others, Django's
+# `resolve_expression` or a user's own queryset-only method, get no hint).
 _DELETES = frozenset({"delete", "adelete"})
 
 # The manager-level evaluators (step 3): the single source of their names.

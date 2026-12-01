@@ -112,14 +112,14 @@ def test_delete_core_sends_instance_using_and_origin_to_every_receiver(alias):
 
 
 def test_delete_core_deletes_a_model_kept_without_instances_with_no_statement(alias):
-    # given: artist-2 keeps Song in the data without instances (its songs are a fast delete)
-    plan = planned("artist-2", alias)
-    # when: the songs' fast delete, then the album and the artist
+    # given: composer-1 keeps Track in the data without instances (its tracks are a fast delete)
+    plan = planned("composer-1", alias)
+    # when: the tracks' fast delete, then the record and the composer
     trace = drive_delete(plan, alias, [3, 1, 1])
     # then
     assert result_items(trace) == (
         5,
-        [("catalog.Song", 3), ("catalog.Album", 1), ("catalog.Artist", 1)],
+        [("deletion_unit.Track", 3), ("deletion_unit.Record", 1), ("deletion_unit.Composer", 1)],
     )
     assert len(trace.statements_on("DELETE")) == 3
 

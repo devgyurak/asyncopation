@@ -55,12 +55,14 @@ from harness.catalog.models import (
     DbNullable,
     Fallback,
     Guard,
+    GuardNote,
     Hub,
     Kiosk,
     Loose,
     Market,
     Rim,
     Song,
+    SongNote,
     Spoke,
     Tag,
     Venue,
@@ -157,7 +159,8 @@ def ondelete_tables() -> tuple[type[Model], ...]:
     """Every on_delete coverage model whose table exists on this backend, plus the tags with their
     auto-created M2M through table and the self-referential categories."""
     models: list[type[Model]] = [
-        Hub, Spoke, Rim, Guard, Fallback, Loose, Artist, Album, Song, Venue, Market, Kiosk,
+        Hub, Spoke, Rim, Guard, GuardNote, Fallback, Loose, Artist, Album, Song, SongNote, Venue,
+        Market, Kiosk,
         DbHub, DbChild, DbGrandchild, DbNullable, Tag, Book.tags.through, Category,
     ]  # fmt: skip
     if apps.is_installed("harness.pgcatalog"):
@@ -1058,6 +1061,15 @@ def _read_everything(objects: Any) -> list[str]:
     return errors
 
 
+def _error_objects(error: BaseException | None) -> list[Any]:
+    """The objects of a ``ProtectedError`` / ``RestrictedError`` (none for another outcome)."""
+    return list(
+        getattr(error, "protected_objects", None)
+        or getattr(error, "restricted_objects", None)
+        or ()
+    )
+
+
 async def error_objects_read_after_the_error(name: str) -> ErrorObjects:
     """``adelete()`` of an ``ERRORS`` case; the ``ProtectedError`` / ``RestrictedError`` is caught
     and its objects are read (``str()`` and every concrete field) under an observer."""
@@ -1068,11 +1080,7 @@ async def error_objects_read_after_the_error(name: str) -> ErrorObjects:
         await aq(CASES[name]()).adelete()
     except Exception as exc:
         error = exc
-    objects = list(
-        getattr(error, "protected_objects", None)
-        or getattr(error, "restricted_objects", None)
-        or ()
-    )
+    objects = _error_objects(error)
     recorder = Recorder()
     with observe(recorder):
         read_errors = _read_everything(objects)
@@ -1084,6 +1092,24 @@ async def error_objects_read_after_the_error(name: str) -> ErrorObjects:
         read_errors,
         len(recorder.started),
     )
+
+
+async def django_error_objects_deferred(name: str) -> set[str]:
+    """The deferred fields of the objects of Django's ``ProtectedError`` / ``RestrictedError`` for
+    an ``ERRORS`` case, read right after the error (rolled back; nothing is loaded lazily): the
+    guard that the "loaded whole" tests compare with a deferral Django really makes."""
+
+    def run() -> set[str]:
+        error: BaseException | None = None
+        with transaction.atomic(using=ALIAS):
+            try:
+                CASES[name]().delete()
+            except Exception as exc:
+                error = exc
+            transaction.set_rollback(True, using=ALIAS)
+        return set().union(*(obj.get_deferred_fields() for obj in _error_objects(error)))
+
+    return await in_sync(run)
 
 
 @dataclass(frozen=True)

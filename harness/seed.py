@@ -41,7 +41,8 @@ N_RESTAURANTS = 3
 # fallbacks; 2 + 2 + 3 + 120 spokes on hubs 0, 1, 2, 5 (hub 5 crosses the 100-pk chunk of
 # `delete_batch`) plus one without a hub; a rim on each spoke of hubs 0-2 and on the first three of
 # hub 5; 3 artists with 5 albums, 2 songs per album plus one song of artist 2 on album 0 (it
-# RESTRICTs the deletion of artist 0's albums); 2 markets with 3 kiosks, one more plain venue;
+# RESTRICTs the deletion of artist 0's albums); a note on guard g-0 and one on song-cross (album
+# 0), so Django defers the guards and songs it loads; 2 markets with 3 kiosks, one more plain venue;
 # 3 database hubs plus the fallback.
 N_HUBS = 8
 N_SPOKES = 128
@@ -67,11 +68,13 @@ EXPECTED_COUNTS = {
     "Spoke": N_SPOKES,
     "Rim": N_RIMS,
     "Guard": 3,
+    "GuardNote": 1,
     "Fallback": 3,
     "Loose": 3,
     "Artist": 3,
     "Album": 5,
     "Song": N_SONGS,
+    "SongNote": 1,
     "Venue": 4,  # including the kiosks (multi-table inheritance)
     "Market": 2,
     "Kiosk": 3,
@@ -254,12 +257,14 @@ def _seed_ondelete() -> None:
         DbNullable,
         Fallback,
         Guard,
+        GuardNote,
         Hub,
         Kiosk,
         Loose,
         Market,
         Rim,
         Song,
+        SongNote,
         Spoke,
         Venue,
     )
@@ -285,13 +290,15 @@ def _seed_ondelete() -> None:
     Rim.objects.bulk_create(
         Rim(spoke=spoke, label=f"rim-{i}") for i, spoke in enumerate(with_rims + on_hub_5[:3])
     )
-    Guard.objects.bulk_create(
+    guards = _bulk_create(
+        Guard,
         [
             Guard(hub=hubs[0], label="g-0"),
             Guard(hub=hubs[1], label="g-1"),
             Guard(hub=hubs[1], label="g-2"),
-        ]
+        ],
     )
+    GuardNote.objects.create(guard=guards[0], label="gn-0")
     Fallback.objects.bulk_create(
         [
             Fallback(nulled=hubs[2], defaulted=hubs[3], set_to=hubs[4], label="f-0"),
@@ -311,7 +318,8 @@ def _seed_ondelete() -> None:
     albums = _bulk_create(
         Album, [Album(artist=artists[a], title=f"album-{i}") for i, a in enumerate(album_artists)]
     )
-    Song.objects.bulk_create(
+    songs = _bulk_create(
+        Song,
         [
             *(
                 Song(artist=album.artist, album=album, title=f"song-{i}-{n}")
@@ -319,8 +327,9 @@ def _seed_ondelete() -> None:
                 for n in range(2)
             ),
             Song(artist=artists[2], album=albums[0], title="song-cross"),
-        ]
+        ],
     )
+    SongNote.objects.create(song=songs[-1], label="sn-0")  # song-cross (album 0, artist 2)
     markets = _bulk_create(Market, [Market(name=f"market-{i}") for i in range(2)])
     for i, market in enumerate([markets[0], markets[0], markets[1]]):
         Kiosk.objects.create(name=f"kiosk-{i}", market=market)
@@ -479,7 +488,8 @@ def reset() -> None:
 
 def _reset_ondelete() -> None:
     """Delete the on_delete coverage rows in an order no handler objects to (the PROTECT guards,
-    the fallbacks and the RESTRICT songs first; the database cascades the `Db*` children)."""
+    the fallbacks and the RESTRICT songs first, each cascading to its notes; the database cascades
+    the `Db*` children)."""
     from harness.catalog.models import (
         Artist,
         DbHub,
@@ -494,12 +504,12 @@ def _reset_ondelete() -> None:
         Venue,
     )
 
-    Guard.objects.all().delete()
+    Guard.objects.all().delete()  # cascades to the guard notes
     Fallback.objects.all().delete()
     Loose.objects.all().delete()
     Hub.objects.all().delete()  # cascades to the spokes and rims
     Spoke.objects.all().delete()  # the spoke without a hub
-    Song.objects.all().delete()
+    Song.objects.all().delete()  # cascades to the song notes
     Artist.objects.all().delete()  # cascades to the albums
     Market.objects.all().delete()  # cascades to the kiosks
     Venue.objects.all().delete()

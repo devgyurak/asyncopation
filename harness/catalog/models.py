@@ -9,9 +9,11 @@ FieldZoo exists to catch per-driver type conversion differences (datetime/Decima
 on_delete coverage (#22, ADR-0013): every built-in handler in two groups that share no model,
 because Django forbids mixing database-level (`DB_*`) and Python-level handlers in one model or
 along one reference chain (checks models.E050, fields.E323). Python group: `Hub` with `Spoke`
-(nullable CASCADE) -> `Rim` (CASCADE), `Guard` (PROTECT), `Fallback` (SET_NULL, SET_DEFAULT,
-`SET(value)`), `Loose` (DO_NOTHING, no constraint); the RESTRICT diamond `Artist` / `Album` /
-`Song` (Django's documentation example); `Kiosk`, a multi-table child of `Venue` whose own FK to
+(nullable CASCADE) -> `Rim` (CASCADE), `Guard` (PROTECT) <- `GuardNote` (CASCADE), `Fallback`
+(SET_NULL, SET_DEFAULT, `SET(value)`), `Loose` (DO_NOTHING, no constraint); the RESTRICT diamond
+`Artist` / `Album` / `Song` (Django's documentation example) with `SongNote` (CASCADE from a song);
+the notes make Django defer the guards and songs it loads (the objects of a `ProtectedError` /
+`RestrictedError`); `Kiosk`, a multi-table child of `Venue` whose own FK to
 `Market` cascades. Database group: `DbHub` with `DbChild` (DB_CASCADE) -> `DbGrandchild`
 (DB_CASCADE) and `DbNullable` (DB_SET_NULL); `harness.pgcatalog.DbDefaultChild` adds DB_SET_DEFAULT
 (PostgreSQL only: MySQL and MariaDB do not support ON DELETE SET DEFAULT).
@@ -261,6 +263,19 @@ class Guard(models.Model):
         ordering = ["pk"]
 
 
+class GuardNote(models.Model):
+    """Cascades from a guard: a model references `Guard`, so Django's collector defers every guard
+    field but `id` when it loads the guards of a hub (the objects of its `ProtectedError`)."""
+
+    aobjects = AsyncObjects()
+
+    guard = models.ForeignKey(Guard, on_delete=models.CASCADE, related_name="notes")
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
 class Fallback(models.Model):
     """SET_NULL, SET_DEFAULT and `SET(value)`: field updates instead of deletes."""
 
@@ -329,6 +344,19 @@ class Song(models.Model):
     artist = models.ForeignKey(Artist, on_delete=models.CASCADE, related_name="songs")
     album = models.ForeignKey(Album, on_delete=models.RESTRICT, related_name="songs")
     title = models.CharField(max_length=50)
+
+    class Meta:
+        ordering = ["pk"]
+
+
+class SongNote(models.Model):
+    """Cascades from a song: a model references `Song`, so Django's collector defers every song
+    field but `id` when it loads the songs of an album (the objects of its `RestrictedError`)."""
+
+    aobjects = AsyncObjects()
+
+    song = models.ForeignKey(Song, on_delete=models.CASCADE, related_name="notes")
+    label = models.CharField(max_length=50)
 
     class Meta:
         ordering = ["pk"]

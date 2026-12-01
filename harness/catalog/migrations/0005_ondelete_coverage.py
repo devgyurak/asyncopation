@@ -179,6 +179,28 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.CreateModel(
+            name='GuardNote',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('label', models.CharField(max_length=50)),
+                ('guard', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='notes', to='catalog.guard')),
+            ],
+            options={
+                'ordering': ['pk'],
+            },
+        ),
+        migrations.CreateModel(
+            name='SongNote',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('label', models.CharField(max_length=50)),
+                ('song', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='notes', to='catalog.song')),
+            ],
+            options={
+                'ordering': ['pk'],
+            },
+        ),
+        migrations.CreateModel(
             name='Kiosk',
             fields=[
                 ('venue_ptr', models.OneToOneField(auto_created=True, on_delete=django.db.models.deletion.CASCADE, parent_link=True, primary_key=True, serialize=False, to='catalog.venue')),

@@ -191,14 +191,21 @@ async def test_adelete_of_a_hub_past_a_chunk_deletes_every_spoke(delete_env):
 
 
 async def test_adelete_resolves_the_restrict_diamond_through_the_artist(delete_env):
-    # when: artist-2's album songs are its own; the cross song goes with the artist
+    # when: artist-2's album songs are its own; the cross song goes with the artist, and its note
+    # (SongNote, CASCADE) with it
     pair = await compare("artist-2-diamond")
     # then
     assert pair.ours.result == (
         "int",
-        5,
-        [("catalog.Song", 3), ("catalog.Album", 1), ("catalog.Artist", 1)],
+        6,
+        [
+            ("catalog.SongNote", 1),
+            ("catalog.Song", 3),
+            ("catalog.Album", 1),
+            ("catalog.Artist", 1),
+        ],
     )
+    assert pair.django.result == pair.ours.result
 
 
 # --------------------------------------------------------------------------- Hypothesis

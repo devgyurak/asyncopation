@@ -11,6 +11,7 @@ import pytest
 from tests.support.deletion.delete_oracle import (
     SCENARIO_NAMES,
     django_delete,
+    identifier_quotes,
     our_delete,
     signal_events,
     signal_senders,
@@ -20,6 +21,7 @@ CASES = [
     pytest.param("hub-2", "postgresql", id="hub-2"),
     pytest.param("hub-2", "mysql", id="hub-2-mysql"),
     pytest.param("artist-2", "postgresql", id="artist-2"),
+    pytest.param("composer-1", "postgresql", id="composer-1"),
     pytest.param("hubs-2-to-5", "postgresql", id="hubs-2-to-5"),
 ]
 
@@ -45,6 +47,19 @@ def test_delete_core_returns_django_s_counts(alias, case, variant, scenario):
     ours = our_delete(case, alias, scenario, variant)
     # then
     assert (ours.result, ours.error) == (django.result, None)
+
+
+@pytest.mark.parametrize(
+    ("variant", "quote"),
+    [pytest.param("postgresql", '"', id="postgresql"), pytest.param("mysql", "`", id="mysql")],
+)
+def test_delete_core_oracle_compiles_both_sides_on_the_variant_s_backend(alias, variant, quote):
+    # given
+    django = django_delete("hub-2", alias, "no-receivers", variant)
+    # when
+    ours = our_delete("hub-2", alias, "no-receivers", variant)
+    # then: not only the collect follows the variant, the SQL compiler does too
+    assert identifier_quotes(django) == identifier_quotes(ours) == {quote}
 
 
 # --------------------------------------------------------------------------- readable pins

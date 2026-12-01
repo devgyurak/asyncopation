@@ -10,7 +10,8 @@ connected (they change what is collected). Then each side deletes and records on
   executed statement -> ``("sql", sql, params)``, ``SendSignal`` -> ``("signal", name, sender,
   pk)``); ``SendSignal`` is answered by ``Signal.send`` so the receivers run (and may connect or
   disconnect others), but what they record is not an event: the request is.
-- Django's: ``collector.delete()`` inside ``compile_scope`` on the same compile-only wrapper, with
+- Django's: ``collector.delete()`` inside ``compile_scope`` on the same compile-only wrapper (the
+  variant's backend: ``WRAPPERS``), with
   ``transaction.atomic`` / ``mark_for_rollback_on_error`` recording ``("atomic", savepoint)`` /
   ``("mark",)``, ``SQLCompiler.execute_sql`` recording ``("sql", sql, params)`` and answering the
   same scripted counts (``NO_RESULTS`` takes one too, as our ``update_batch`` does), and the
@@ -45,6 +46,7 @@ from harness.catalog.models import Hub, Spoke
 from tests.support.compile_wrappers import make_wrapper
 from tests.support.deletion.scripted import django_collect, our_collect
 from tests.support.engine.writes import drive_scripted
+from tests.support.mysql_wrappers import make_mysql_wrapper
 
 deletion: Any = _deletion
 query_module: Any = _query
@@ -169,11 +171,21 @@ ANSWERS: dict[tuple[str, str], list[Any]] = {
     ("hub-2", "postgresql"): [3, 1, 1, 1, 1, 3],
     # MySQL plans the spokes' NULL update first (no deferred constraint checks)
     ("hub-2", "mysql"): [3, 3, 1, 1, 1, 1, 3],
-    # the songs' fast delete, the album, the artist
-    ("artist-2", "postgresql"): [3, 1, 1],
+    # song-cross's note (a fast delete, or collected when every sender has receivers), the songs,
+    # the album, the artist
+    ("artist-2", "postgresql"): [1, 3, 1, 1],
+    # the tracks' fast delete (Track kept in the data without instances), the record, the composer
+    ("composer-1", "postgresql"): [3, 1, 1],
     ("hubs-2-to-5", "postgresql"): [6, 2, 2, 2, 4, 8],
 }
 """Scripted row counts per ``(case, variant)``: one per executed statement, in order."""
+
+WRAPPERS: dict[str, Callable[[str], Any]] = {
+    "postgresql": make_wrapper,
+    "mysql": make_mysql_wrapper,
+}
+"""The compile-only wrapper both sides compile on, per variant (a variant changes what the collect
+and the SQL compiler see, so both follow it)."""
 
 
 # -- the two sides ---------------------------------------------------------------------------------------
@@ -213,7 +225,11 @@ def our_delete(case: str, alias: str, scenario: str, variant: str = "postgresql"
         if run.error is not None:
             raise AssertionError(f"collecting {case} failed: {run.error!r}")
         trace = drive_scripted(
-            delete_core(run.plan), alias, ANSWERS[case, variant], send_signals=True
+            delete_core(run.plan),
+            alias,
+            ANSWERS[case, variant],
+            wrapper=WRAPPERS[variant](alias),
+            send_signals=True,
         )
     error = None if trace.error is None else type(trace.error).__name__
     return DeleteEvents(_our_events(trace.requests), _describe(trace.result), error)
@@ -268,7 +284,7 @@ def django_delete(
         error = None
         result = None
         with (
-            compile_scope(alias, make_wrapper(alias), autocommit=True),
+            compile_scope(alias, WRAPPERS[variant](alias), autocommit=True),
             _recorded_django_io(events, answers),
         ):
             try:
@@ -288,12 +304,25 @@ def signal_senders(events: DeleteEvents) -> set[str]:
     return {event[2] for event in signal_events(events)}
 
 
+def identifier_quotes(events: DeleteEvents) -> set[str]:
+    """The identifier quote characters (``"`` PostgreSQL, a backtick MySQL) of the statements."""
+    return {
+        quote
+        for event in events.events
+        if event[0] == "sql"
+        for quote in ('"', "`")
+        if quote in event[1]
+    }
+
+
 __all__ = [
     "ANSWERS",
     "SCENARIOS",
     "SCENARIO_NAMES",
+    "WRAPPERS",
     "DeleteEvents",
     "django_delete",
+    "identifier_quotes",
     "our_delete",
     "signal_events",
     "signal_senders",

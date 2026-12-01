@@ -21,6 +21,7 @@ from tests.support.deletion.live import (
     compare_with_a_callable_default,
     compare_with_a_prefetching_base_manager,
     compare_with_a_raising_receiver,
+    django_error_objects_deferred,
     error_objects_read_after_the_error,
     gathered_in_a_block,
     gathered_in_autocommit,
@@ -88,6 +89,14 @@ async def test_the_objects_of_a_delete_error_are_loaded_whole(delete_env, name):
     # then
     assert outcome.count > 0
     assert outcome.deferred == set()
+
+
+@pytest.mark.parametrize("name", ERRORS)
+async def test_django_defers_the_objects_of_its_delete_error(delete_env, name):
+    # when: GuardNote / SongNote reference the guards / songs, so Django keeps only their `id`
+    deferred = await django_error_objects_deferred(name)
+    # then: the two tests around this one compare with a deferral Django really makes
+    assert deferred != set()
 
 
 @pytest.mark.parametrize("name", ERRORS)

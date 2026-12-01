@@ -7,7 +7,10 @@ path after earlier writes of the same block."""
 
 import pytest
 
-from tests.support.backends import MYSQL_FAMILY_ONLY, POSTGRESQL_ONLY
+from tests.support.backends import (
+    DEFERRED_CONSTRAINT_CHECKS_ONLY,
+    NO_DEFERRED_CONSTRAINT_CHECKS_ONLY,
+)
 from tests.support.deletion.live import (
     STATEMENT_POINTS,
     cancelled_in_a_receiver,
@@ -85,9 +88,13 @@ async def test_adelete_cancelled_in_a_statement_propagates_the_cancellation(dele
     [
         pytest.param("collect-select", 0, id="collect-select"),
         # the rims' fast delete and three field updates
-        pytest.param("hub-delete", 4, id="hub-delete-postgresql", marks=POSTGRESQL_ONLY),
+        pytest.param(
+            "hub-delete", 4, id="hub-delete-postgresql", marks=DEFERRED_CONSTRAINT_CHECKS_ONLY
+        ),
         # and the nullable CASCADE's NULL update of the spokes (no deferred constraint checks)
-        pytest.param("hub-delete", 5, id="hub-delete-mysql-family", marks=MYSQL_FAMILY_ONLY),
+        pytest.param(
+            "hub-delete", 5, id="hub-delete-mysql-family", marks=NO_DEFERRED_CONSTRAINT_CHECKS_ONLY
+        ),
     ],
 )
 async def test_adelete_cancelled_in_a_statement_rolls_back_its_writes(delete_env, point, writes):

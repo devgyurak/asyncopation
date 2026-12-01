@@ -21,6 +21,7 @@ from tests.support.deletion.scripted import (
     field_update_values,
     our_collect,
     plan_view,
+    protect_or_restrict_deferrals,
 )
 
 
@@ -115,20 +116,43 @@ def test_collect_core_plans_a_shelf_as_django_does(alias):
         pytest.param("album-0-restricted", "catalog.Song", id="restrict"),
         pytest.param("artist-1", "catalog.Song", id="restrict-and-its-check"),
         pytest.param("root-pinned-through-cascade", "deletion_unit.Pin", id="protect-in-cascade"),
+        pytest.param("gate-latched", "deletion_unit.Latch", id="restrict-referenced"),
     ],
 )
 def test_collect_core_loads_the_rows_of_a_protect_or_restrict_relation_whole(alias, case, label):
     # when
     run = our_collect(case, alias)
-    # then: they become the error's objects, which the caller reads after the error
-    assert evaluate_deferrals(run, label) == {WHOLE}
+    # then: they become the error's objects, which the caller reads after the error (a CASCADE
+    # evaluation of the same model, artist-1's songs, stays deferred as Django's)
+    assert protect_or_restrict_deferrals(run, label) == {WHOLE}
 
 
-def test_django_defers_the_rows_of_a_protect_relation_that_is_referenced(alias):
-    # when: Pin is referenced by PinNote, so Django keeps only `id` of the pins
-    django = django_collect("root-pinned-through-cascade", alias)
+@pytest.mark.parametrize(
+    ("case", "label"),
+    [
+        pytest.param("root-pinned-through-cascade", "deletion_unit.Pin", id="protect"),
+        pytest.param("gate-latched", "deletion_unit.Latch", id="restrict"),
+    ],
+)
+def test_django_defers_the_rows_of_a_protect_or_restrict_relation_that_is_referenced(
+    alias, case, label
+):
+    # when: Pin is referenced by PinNote, Latch by LatchNote, so Django keeps only their `id`
+    django = django_collect(case, alias)
     # then: the divergence the test above pins (Django loads a deferred field lazily)
-    assert evaluate_deferrals(django, "deletion_unit.Pin") == {(("id",), False)}
+    assert evaluate_deferrals(django, label) == {(("id",), False)}
+
+
+def test_collect_core_raises_django_s_restricted_error_for_a_referenced_restrict_child(alias):
+    # when: gate-1's latch (Latch.gate is RESTRICT) is collected by nothing else
+    run = our_collect("gate-latched", alias)
+    # then
+    assert run.error_view == (
+        "RestrictedError",
+        "Cannot delete some instances of model 'Gate' because they are referenced through "
+        "restricted foreign keys: 'Latch.gate'.",
+        (("deletion_unit.Latch", 1),),
+    )
 
 
 # --------------------------------------------------------------------------- the alias

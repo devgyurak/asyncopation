@@ -58,14 +58,30 @@ def test_expected_trace_finds_the_protect_relations_of_a_cascade(alias):
     assert labels == ["deletion_unit.Pin", "deletion_unit.Clamp", "deletion_unit.Stake"]
 
 
-def test_expected_trace_marks_a_deferred_protect_evaluation_whole(alias):
-    # given: Django defers the pins to `id` (PinNote references them)
-    django = django_collect("root-pinned-through-cascade", alias)
+@pytest.mark.parametrize(
+    ("case", "label"),
+    [
+        pytest.param("root-pinned-through-cascade", "deletion_unit.Pin", id="protect"),
+        pytest.param("gate-latched", "deletion_unit.Latch", id="restrict"),
+    ],
+)
+def test_expected_trace_marks_a_deferred_protect_or_restrict_evaluation_whole(alias, case, label):
+    # given: Django defers the pins / latches to `id` (PinNote / LatchNote references them)
+    django = django_collect(case, alias)
     # when
     expected = expected_trace(django.trace)
     # then
-    assert trace_deferrals(django.trace, "deletion_unit.Pin") == [(("id",), False)]
-    assert trace_deferrals(expected, "deletion_unit.Pin") == [WHOLE]
+    assert trace_deferrals(django.trace, label) == [(("id",), False)]
+    assert trace_deferrals(expected, label) == [WHOLE]
+
+
+def test_expected_trace_finds_the_restrict_relation_of_a_gate(alias):
+    # given: Gate <- Latch (RESTRICT) <- LatchNote (CASCADE)
+    django = django_collect("gate-latched", alias)
+    # when
+    labels = protect_or_restrict_labels(django.trace)
+    # then
+    assert labels == ["deletion_unit.Latch"]
 
 
 def test_expected_trace_keeps_a_cascade_evaluation_as_django_made_it(alias):

@@ -9,9 +9,12 @@ from asyncopation import ConcurrentQueryError
 from tests.support.executors.context_writers import WRITERS
 from tests.support.executors.ops import OWNER_MESSAGE
 from tests.support.executors.owner_pins import (
+    DRIVERS_CLOSED_MESSAGE,
     abandoned_owner_is_collectable,
     abandoned_task_holding_an_open_pin,
     child_task_after_a_repair,
+    closed_entry_written_back_over_a_sibling_s_pin,
+    drivers_closed_after_a_drop,
     entry_under_the_context_id,
     live_pins_after_an_exit_in_another_task,
     live_pins_after_blocks_end,
@@ -20,6 +23,8 @@ from tests.support.executors.owner_pins import (
     on_commit_after_a_drop,
     same_alias_block_after_a_drop,
     same_alias_block_with_an_exhausted_pool,
+    sibling_pinned_during_the_pool_wait,
+    sibling_query_after_a_drop,
 )
 
 
@@ -185,3 +190,55 @@ async def test_the_context_of_a_task_abandoned_with_an_open_pin_is_collectable(e
     abandoned = await abandoned_task_holding_an_open_pin(execenv)
     # then: the per-task record is keyed by the Context's id, never by the Context itself
     assert abandoned.context_collected is True
+
+
+@pytest.mark.parametrize("who", ["writer_task", "third_task"])
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_sibling_s_query_on_the_owner_s_alias_after_a_drop_is_refused(execenv, writer, who):
+    # when: a task of the shared Context queries the alias of the owner's open block, whose entry
+    # a write-back dropped
+    seen = await sibling_query_after_a_drop(execenv, writer, who)
+    # then: refused as while the entry was visible, never a silent borrow; the owner keeps its pin
+    assert (seen.errors.writer, seen.errors.owner, seen.errors.third) == (None, None, None)
+    assert type(seen.error) is ConcurrentQueryError
+    assert seen.owner_still_mine is True
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_sibling_pin_opened_and_erased_during_the_pool_wait_is_refused_after_the_checkout(
+    execenv, writer
+):
+    # when: X passed the entry check and waited in the pool; Y pinned meanwhile and a write-back
+    # erased Y's entry before X got its connection
+    seen = await sibling_pinned_during_the_pool_wait(execenv, writer)
+    # then: X is refused after the checkout, Y keeps its block, every connection went back
+    assert seen.entry_erased is True
+    assert seen.errors == (None, None)
+    assert type(seen.x_error) is ConcurrentQueryError
+    assert (seen.y_still_pinned, seen.released) == (True, [True, True])
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_block_on_the_alias_is_refused_when_a_write_back_restored_a_closed_entry_over_a_sibling_s_open_pin(
+    execenv, writer
+):
+    # when: the shared mapping holds a closed pin of the alias, put back over the entry of a
+    # sibling's open block
+    seen = await closed_entry_written_back_over_a_sibling_s_pin(execenv, writer)
+    # then: refused at entry (no checkout), the sibling keeps its block
+    assert seen.closed_entry_back is True
+    assert seen.errors == (None, None)
+    assert type(seen.error) is ConcurrentQueryError
+    assert (seen.checkout_attempted, seen.y_still_pinned) == (False, True)
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_after_a_drop_an_owner_whose_drivers_were_closed_gets_the_drivers_closed_error(
+    execenv, writer
+):
+    # when: `close()` gave up on the owner's pin after a write-back dropped its entry
+    seen = await drivers_closed_after_a_drop(execenv, writer)
+    # then: the owner's statement is refused with the drivers-closed error, not borrowed
+    assert seen.errors.writer is None
+    assert type(seen.statement_error) is ConcurrentQueryError
+    assert str(seen.statement_error) == DRIVERS_CLOSED_MESSAGE

@@ -20,6 +20,8 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any
 
+from asyncopation import ConcurrentQueryError
+from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor, pin
 from tests.support.executors.context_writers import (
     OwnerAfterHop,
@@ -145,9 +147,12 @@ class SameAlias:
     first_stays_pinned: bool
     """The first block's ``current_executor("default")`` is still its own pinned executor after
     the second block was refused (or left)."""
+    released_at_refusal: list[bool]
+    """The fake driver's own record, per connection it handed out, read in the refused task right
+    after the ``ConcurrentQueryError`` (before any await): the refused block's connection is
+    already back in the pool, not left to a finalizer."""
     released: list[bool]
-    """The fake driver's own record, per connection it handed out: returned to the pool once both
-    tasks ended (the refused block's connection included)."""
+    """The same record once both tasks ended."""
     registry_in_flight: int
     """The registry's in-flight units of ``default`` once both tasks ended."""
 
@@ -161,10 +166,15 @@ async def _same_alias_first(
         out["stays"] = own.pinned and (block is None or own is block)
 
 
-async def _same_alias_second(open_block: Opener, second_done: asyncio.Event) -> None:
+async def _same_alias_second(
+    env: ExecEnv, open_block: Opener, second_done: asyncio.Event, out: dict[str, Any]
+) -> None:
     try:
         async with open_block(DEFAULT):
             pass
+    except ConcurrentQueryError:
+        out["released_at_refusal"] = env.default.released
+        raise
     finally:
         second_done.set()
 
@@ -181,17 +191,18 @@ async def same_alias_in_one_context(env: ExecEnv, open_block: Opener = pin) -> S
     second_done = asyncio.Event()
     out: dict[str, Any] = {}
     first = asyncio.create_task(_same_alias_first(open_block, second_done, out), context=context)
-    second = asyncio.create_task(_same_alias_second(open_block, second_done), context=context)
+    second = asyncio.create_task(
+        _same_alias_second(env, open_block, second_done, out), context=context
+    )
     await hold.wait_entered(2)
     hold.release()
     first_error = await raised_by(first)
     second_error = await raised_by(second)
-    from asyncopation.connection import registry
-
     return SameAlias(
         first_error,
         second_error,
         out.get("stays", False),
+        out.get("released_at_refusal", []),
         env.default.released,
         registry.in_flight(DEFAULT),
     )

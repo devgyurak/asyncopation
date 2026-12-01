@@ -134,7 +134,13 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    `adelete()` remove pins closed during the send from the caller's Context
    and put back the open pins of tasks sharing the caller's Context that the write-back erased
    ([ADR-0013](0013-async-collector-and-adelete.md) Decision 10); a `Signal.asend` or
-   `sync_to_async` the user awaits does not.*
+   `sync_to_async` the user awaits does not. When the mapping misses, a sibling's open pin found in
+   the table is returned too, so its owner check refuses a query from another task of that
+   Context instead of borrowing. Cost (paired, instruction counts): nothing on the pinned path and
+   with no pin open in the process; while another task holds a pin, every unpinned statement pays
+   the table lookup (about 55 bytecode instructions, 0.3-0.7% of a no-I/O read); a block's entry
+   and exit cost about 200-300 instructions more (tracking, the sibling check); every signal send
+   of `adelete()` with receivers about 125 (the merge).*
 4. **Nested blocks.** `async_atomic` on the same alias in a non-owner task raises (it never opens an
    independent transaction on another connection; *amended 2026-11-25 (#5, PR #61): `pin()` raises
    `ConcurrentQueryError` with its own message*). `async_atomic` on a different alias is

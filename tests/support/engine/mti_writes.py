@@ -76,15 +76,20 @@ def create_tables() -> None:
 
 
 @contextmanager
-def tables_created() -> Generator[None]:
+def tables_created(
+    create: Callable[[], None] | None = None, drop: Callable[[], None] | None = None
+) -> Generator[None]:
     """The tables and rows for the block, dropped afterwards. A ``create_tables`` that fails
     part-way drops what it created; an error of that cleanup never replaces the creation error,
-    and one of the final drop never replaces an error of the block."""
+    and one of the final drop never replaces an error of the block. ``create`` / ``drop`` replace
+    ``create_tables`` / ``drop_tables`` (the support unit test passes fakes)."""
+    create = create_tables if create is None else create
+    drop = drop_tables if drop is None else drop
     try:
-        create_tables()
+        create()
     except BaseException as creating:
         try:
-            drop_tables()
+            drop()
         except Exception as dropping:
             creating.add_note(f"dropping the tables afterwards also failed: {dropping!r}")
         raise
@@ -92,11 +97,11 @@ def tables_created() -> Generator[None]:
         yield
     except BaseException as failing:
         try:
-            drop_tables()
+            drop()
         except Exception as dropping:
             failing.add_note(f"dropping the tables afterwards also failed: {dropping!r}")
         raise
-    drop_tables()
+    drop()
 
 
 def drop_tables() -> None:

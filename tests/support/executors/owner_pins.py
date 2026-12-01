@@ -511,3 +511,210 @@ async def abandoned_owner_is_collectable(env: ExecEnv) -> bool:
     """ADR-0011 Decision 5 for the per-task record: a task that opened a pin and was never resumed
     is collected (its weak reference is dead after ``gc``)."""
     return (await abandoned_task_holding_an_open_pin(env)).task_collected
+
+
+# -- a sibling of the owner after a drop (final review of #22) --------------------------------------
+@dataclass(frozen=True)
+class SiblingQuery:
+    error: BaseException | None
+    """What a query on ``other`` in A (or a third task) raised once B's entry was dropped."""
+    owner_still_mine: bool
+    errors: DropErrors
+
+
+async def sibling_query_after_a_drop(env: ExecEnv, writer_kind: str, who: str) -> SiblingQuery:
+    """Once A's write-back dropped B's entry (and before B asks for its executor again), ``who``
+    (``"writer_task"`` or ``"third_task"``) queries ``other``: the alias of B's open block, in the
+    same Context. Then B looks at its executor."""
+    queried, write_returned = asyncio.Event(), asyncio.Event()
+    seen: dict[str, Any] = {}
+
+    async def wait_then_look(mine: PinnedExecutor) -> None:
+        await queried.wait()
+        seen["still_mine"] = current_executor(OTHER) is mine
+
+    async def query() -> None:
+        try:
+            seen["error"] = await raised_by(_query(OTHER))
+        finally:
+            queried.set()
+
+    async def mark_returned() -> None:
+        write_returned.set()
+
+    async def from_third() -> None:
+        await write_returned.wait()
+        await query()
+
+    match who:
+        case "writer_task":
+            errors = await _after_a_drop(writer_kind, wait_then_look, after_write_back=query)
+        case "third_task":
+            errors = await _after_a_drop(
+                writer_kind, wait_then_look, after_write_back=mark_returned, third=from_third
+            )
+        case _:
+            raise ValueError(who)
+    return SiblingQuery(seen.get("error"), seen.get("still_mine", False), errors)
+
+
+@dataclass(frozen=True)
+class SiblingDuringPoolWait:
+    entry_erased: bool
+    """Y's mapping entry was gone from the shared Context when X got its connection (the scenario
+    is what it claims)."""
+    x_error: BaseException | None
+    """What X's ``pin("other")`` raised after its pool wait."""
+    y_still_pinned: bool
+    released: list[bool]
+    errors: tuple[BaseException | None, BaseException | None]
+    """Of the writer task and of Y."""
+
+
+async def _record_block(
+    alias: str, inside: asyncio.Event, may_leave: asyncio.Event, seen: dict[str, Any]
+) -> None:
+    try:
+        async with pin(alias) as mine:
+            seen["block"] = mine
+            inside.set()
+            await may_leave.wait()
+            seen["still_pinned"] = current_executor(alias) is mine and mine.pinned
+    finally:
+        inside.set()
+
+
+async def sibling_pinned_during_the_pool_wait(
+    env: ExecEnv, writer_kind: str
+) -> SiblingDuringPoolWait:
+    """Three tasks of one shared Context: A's writer copies the Context; X opens ``pin("other")``
+    (nothing to refuse yet) and waits in the pool; Y pins ``other`` on another connection; A's
+    write-back erases Y's entry; then X gets its connection and re-checks."""
+    seen: dict[str, Any] = {}
+    y_inside, y_may_leave = asyncio.Event(), asyncio.Event()
+    async with pin(DEFAULT):
+        context = contextvars.copy_context()
+        writer = make_writer(writer_kind)
+        returned = asyncio.Event()
+        hold = env.other.hold_borrows()
+        hopping = asyncio.create_task(write_back(writer, returned), context=context)
+        try:
+            await writer.started.wait()
+            waiting = asyncio.create_task(_enter_and_leave(OTHER), context=context)
+            await hold.wait_entered()
+            env.other.borrow_hold = None  # Y's checkout is not held: it gets its connection first
+            sibling = asyncio.create_task(
+                _record_block(OTHER, y_inside, y_may_leave, seen), context=context
+            )
+            await y_inside.wait()
+            writer.release()
+            await returned.wait()
+            seen["erased"] = context.run(mapping_entry, OTHER) is None
+            hold.release()
+            x_error = await raised_by(waiting)
+        finally:
+            hold.release()
+            writer.release()
+            y_may_leave.set()
+        y_error = await raised_by(sibling)
+        writer_error = await raised_by(hopping)
+    return SiblingDuringPoolWait(
+        seen.get("erased", False),
+        x_error,
+        seen.get("still_pinned", False),
+        env.other.released,
+        (writer_error, y_error),
+    )
+
+
+@dataclass(frozen=True)
+class ClosedOverOpen:
+    closed_entry_back: bool
+    """After the write-back the shared mapping holds Z (closed) for ``other`` while Y's block is
+    open (the scenario is what it claims)."""
+    error: BaseException | None
+    """What a new ``pin("other")`` in the shared Context raised."""
+    checkout_attempted: bool
+    y_still_pinned: bool
+    errors: tuple[BaseException | None, BaseException | None]
+    """Of the writer task and of Y."""
+
+
+async def closed_entry_written_back_over_a_sibling_s_pin(
+    env: ExecEnv, writer_kind: str
+) -> ClosedOverOpen:
+    """In one shared Context: P holds ``pin("other")`` (Z); A's writer copies the Context (with Z);
+    P leaves Z; Y pins ``other``; A's write-back puts the closed Z back over Y's entry; then a new
+    task of the Context opens ``pin("other")``."""
+    seen: dict[str, Any] = {}
+    z_inside, z_may_leave = asyncio.Event(), asyncio.Event()
+    y_inside, y_may_leave = asyncio.Event(), asyncio.Event()
+    async with pin(DEFAULT):
+        context = contextvars.copy_context()
+        writer = make_writer(writer_kind)
+        returned = asyncio.Event()
+        z_seen: dict[str, Any] = {}
+        holder = asyncio.create_task(
+            _record_block(OTHER, z_inside, z_may_leave, z_seen), context=context
+        )
+        try:
+            await z_inside.wait()
+            hopping = asyncio.create_task(write_back(writer, returned), context=context)
+            await writer.started.wait()
+            z_may_leave.set()
+            await raised_by(holder)
+            sibling = asyncio.create_task(
+                _record_block(OTHER, y_inside, y_may_leave, seen), context=context
+            )
+            await y_inside.wait()
+            writer.release()
+            await returned.wait()
+            entry = context.run(mapping_entry, OTHER)
+            seen["closed_back"] = (
+                entry is z_seen.get("block") and entry is not None and entry.closed
+            )
+            borrows = env.other.borrows
+            attempt = asyncio.create_task(_enter_and_leave(OTHER), context=context)
+            error = await raised_by(attempt)
+            attempted = env.other.borrows > borrows
+        finally:
+            z_may_leave.set()
+            writer.release()
+            y_may_leave.set()
+        y_error = await raised_by(sibling)
+        writer_error = await raised_by(hopping)
+    return ClosedOverOpen(
+        seen.get("closed_back", False),
+        error,
+        attempted,
+        seen.get("still_pinned", False),
+        (writer_error, y_error),
+    )
+
+
+DRIVERS_CLOSED_MESSAGE = executors._DRIVERS_CLOSED_MESSAGE
+
+
+@dataclass(frozen=True)
+class DriversClosedAfterDrop:
+    statement_error: BaseException | None
+    """What B's statement on ``other`` raised once ``close()`` gave up on its pin (after the
+    drop)."""
+    errors: DropErrors
+
+
+async def drivers_closed_after_a_drop(env: ExecEnv, writer_kind: str) -> DriversClosedAfterDrop:
+    """After the drop, ``close()`` gives up on the open pins of the loop (``registry.close_pins``,
+    as ``close(timeout)`` does when its wait runs out); then B runs a statement on ``other``."""
+    seen: dict[str, BaseException | None] = {}
+    loop = asyncio.get_running_loop()
+
+    async def give_up_then_run(mine: PinnedExecutor) -> None:
+        registry.close_pins(loop)
+        seen["statement"] = await raised_by(current_executor(OTHER).execute(UPDATE, None))
+
+    try:
+        errors = await _after_a_drop(writer_kind, give_up_then_run)
+    finally:
+        registry._pins_closed.discard(loop)  # close() itself would clear it when it finishes
+    return DriversClosedAfterDrop(seen.get("statement"), errors)

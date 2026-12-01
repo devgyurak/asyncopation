@@ -163,3 +163,47 @@ async def sibling_queries_inside_a_receiver_s_block(env: CompileEnv) -> SiblingQ
 
     error = await raised_by(run_core(_sending(_signal(opens_block, queries)), ALIAS))
     return SiblingQuery(error, seen["pinned"], seen["error"])
+
+
+@dataclass
+class SameAliasReceivers:
+    """Two async receivers of one send that both open ``async_atomic("default")``."""
+
+    error: BaseException | None = None
+    """What the send raised (the refused receiver's error propagates out of ``asend``)."""
+    first_stayed_pinned: bool = False
+    in_flight: int = -1
+
+
+async def receivers_in_blocks_on_the_same_alias(env: CompileEnv) -> SameAliasReceivers:
+    """Both receivers read the shared mapping (no entry yet) and wait in the pool; the first is
+    handed its connection and enters, then the second is handed its own (re-review N1)."""
+    record = SameAliasReceivers()
+    hold = env.default.hold_borrows()
+    inside, second_done = asyncio.Event(), asyncio.Event()
+
+    async def first(**kwargs: Any) -> None:
+        async with async_atomic(ALIAS):
+            inside.set()
+            await second_done.wait()
+            record.first_stayed_pinned = current_executor(ALIAS).pinned
+
+    async def second(**kwargs: Any) -> None:
+        try:
+            async with async_atomic(ALIAS):
+                pass
+        finally:
+            second_done.set()
+
+    async def releaser() -> None:
+        await hold.wait_entered(2)
+        hold.release()
+
+    release = asyncio.ensure_future(releaser())
+    try:
+        await run_core(_sending(_signal(first, second)), ALIAS)
+    except Exception as exc:
+        record.error = exc
+    await release
+    record.in_flight = env.default.in_flight()
+    return record

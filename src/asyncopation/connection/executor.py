@@ -601,6 +601,13 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
     unit = _Unit(alias)  # no await since ensure_driver returned
     try:
         async with driver.connection() as connection:
+            # Re-checked after the awaits above: a coroutine sharing this Context (Django's
+            # `Signal.asend` runs every async receiver of one send in one Context) may have pinned
+            # the alias meanwhile; its live block is another task's, as for a block found on entry
+            # (the connection goes back to the pool on the way out).
+            raced = _pinned.get().get(alias)
+            if raced is not None and not raced.closed:
+                raise ConcurrentQueryError(_REPIN_MESSAGE)
             # The owner is looked up here, not kept in a local: this suspended frame must not hold
             # the task strongly (async_atomic keeps its blocks per task, weakly - ADR-0011 Decision 5).
             executor = PinnedExecutor(alias, driver, connection, _current_task())

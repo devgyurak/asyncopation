@@ -122,3 +122,53 @@ async def stale_snapshot_in_one_context(env: ExecEnv, open_block: Opener = pin) 
 
 async def _query(alias: str, rows: list[Any]) -> None:
     rows.extend(await current_executor(alias).fetch_all(SELECT, None))
+
+
+@dataclass(frozen=True)
+class SameAlias:
+    """Two blocks on ``default`` in two tasks of one shared Context, both waiting in the pool after
+    ``pin()`` read the mapping (no entry yet), handed their connections one after the other."""
+
+    first_error: BaseException | None
+    second_error: BaseException | None
+    first_stays_pinned: bool
+    """The first block's ``current_executor("default")`` is still its own pinned executor after
+    the second block was refused (or left)."""
+    in_flight: int
+    """Connections still checked out once both tasks ended."""
+
+
+async def _same_alias_first(
+    open_block: Opener, inside: asyncio.Event, second_done: asyncio.Event, out: dict[str, Any]
+) -> None:
+    async with open_block(DEFAULT) as block:
+        inside.set()
+        await second_done.wait()
+        own = current_executor(DEFAULT)
+        out["stays"] = own.pinned and (block is None or own is block)
+
+
+async def _same_alias_second(open_block: Opener, second_done: asyncio.Event) -> None:
+    try:
+        async with open_block(DEFAULT):
+            pass
+    finally:
+        second_done.set()
+
+
+async def same_alias_in_one_context(env: ExecEnv, open_block: Opener = pin) -> SameAlias:
+    """Both blocks read the mapping before either is handed its connection; the first enters,
+    then the second gets its connection (and must be refused, not overwrite the first's entry)."""
+    context = contextvars.copy_context()
+    hold = env.default.hold_borrows()
+    inside, second_done = asyncio.Event(), asyncio.Event()
+    out: dict[str, Any] = {}
+    first = asyncio.create_task(
+        _same_alias_first(open_block, inside, second_done, out), context=context
+    )
+    second = asyncio.create_task(_same_alias_second(open_block, second_done), context=context)
+    await hold.wait_entered(2)
+    hold.release()
+    first_error = await raised_by(first)
+    second_error = await raised_by(second)
+    return SameAlias(first_error, second_error, out.get("stays", False), env.default.in_flight())

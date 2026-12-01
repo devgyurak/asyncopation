@@ -2,9 +2,14 @@
 runs the async receivers of one signal that way): each block's mapping entry is set from the
 context's mapping at that moment, never from a copy read before the pool wait (review M1 of #22)."""
 
+import pytest
+
+from asyncopation import ConcurrentQueryError
+from asyncopation.connection.executor import pin
 from asyncopation.transaction import async_atomic
 from tests.support.executors.shared_context import (
     both_entered_in_one_context,
+    same_alias_in_one_context,
     stale_snapshot_in_one_context,
 )
 
@@ -54,3 +59,27 @@ async def test_an_async_atomic_block_left_while_a_peer_waits_is_not_restored(exe
     after = await stale_snapshot_in_one_context(execenv, async_atomic)
     # then
     assert (after.default_pinned, after.query_error) == (False, None)
+
+
+@pytest.mark.parametrize("open_block", [pin, async_atomic], ids=["pin", "async_atomic"])
+async def test_a_second_block_on_the_same_alias_in_one_shared_context_is_refused(
+    execenv, open_block
+):
+    # when: two blocks on `default` both read the mapping before either got its connection
+    outcome = await same_alias_in_one_context(execenv, open_block)
+    # then: the second is refused as a block of another task would be (no silent overwrite)
+    assert (type(outcome.first_error), type(outcome.second_error)) == (
+        type(None),
+        ConcurrentQueryError,
+    )
+
+
+@pytest.mark.parametrize("open_block", [pin, async_atomic], ids=["pin", "async_atomic"])
+async def test_the_first_block_on_the_alias_stays_pinned_and_no_connection_leaks(
+    execenv, open_block
+):
+    # when
+    outcome = await same_alias_in_one_context(execenv, open_block)
+    # then: the first block still runs in its own transaction; the refused one returned its
+    # connection
+    assert (outcome.first_stays_pinned, outcome.in_flight) == (True, 0)

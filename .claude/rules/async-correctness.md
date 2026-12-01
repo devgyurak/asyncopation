@@ -16,7 +16,8 @@ paths:
    context; children spawned by `asyncio.gather`/`TaskGroup` see the parent's values. Coroutines
    may also *share* one Context: Django's `Signal.asend` runs every async receiver of one send in
    one Context and copies it back into the caller's. So a contextvar update reads the current
-   value when it sets it, never a value read before an `await` (`pin()`, ADR-0001 Decision 3), and
+   value when it sets it, never a value read before an `await`, and a check made before an
+   `await` (is the alias already pinned?) is made again after it (`pin()`, ADR-0001 Decision 3);
    one receiver's pin is visible to its siblings (ADR-0013 Decision 10).
 3. **One connection = one in-flight query.** Outside a transaction borrow a pooled connection
    per query and return it in `finally`/`async with` (buffered results: release before

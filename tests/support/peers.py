@@ -19,6 +19,7 @@ from django.db.models import FETCH_PEERS  # ty: ignore[missing-module-member] - 
 from asyncopation._django import query as dq
 from harness.catalog.models import Author, AuthorProfile, Book, Comment, Restaurant
 from tests.support.alist_probe import recorded_statements
+from tests.support.capture.counts import Counts, counted_async, counted_sync
 from tests.support.connect_counter import count_sync_connection_attempts
 from tests.support.seeded import in_sync
 
@@ -99,16 +100,30 @@ def shared_levels(levels: tuple[PeersLevel, ...]) -> tuple[PeersLevel, ...]:
     )
 
 
-async def alist_peers(build: Build, paths: tuple[str, ...]) -> tuple[PeersLevel, ...]:
+@dataclass(frozen=True)
+class PeersRun:
+    """The peers of each inspected level and the query counts of the evaluation (#9)."""
+
+    levels: tuple[PeersLevel, ...]
+    queries: Counts
+
+
+async def alist_peers(build: Build, paths: tuple[str, ...]) -> PeersRun:
     """The peers of each level of ``paths`` (``""`` = the rows) after ``aq(build()).alist()``."""
     from asyncopation import aq
 
-    return _levels(await aq(build()).alist(), paths)
+    rows, queries = await counted_async(lambda: aq(build()).alist())
+    return PeersRun(_levels(rows, paths), queries)
 
 
-async def sync_fetch_peers(build: Build, paths: tuple[str, ...]) -> tuple[PeersLevel, ...]:
+async def sync_fetch_peers(build: Build, paths: tuple[str, ...]) -> PeersRun:
     """The same for the sync ORM evaluating ``build()`` in ``FETCH_PEERS``."""
-    return await in_sync(lambda: _levels(list(build().fetch_mode(FETCH_PEERS)), paths))
+
+    def run() -> PeersRun:
+        rows, queries = counted_sync(lambda: list(build().fetch_mode(FETCH_PEERS)))
+        return PeersRun(_levels(rows, paths), queries)
+
+    return await in_sync(run)
 
 
 # (build, select_related paths to inspect): every level of a `select_related` chain.

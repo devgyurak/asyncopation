@@ -9,6 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BENCH_DB = "bench_asyncopation"
+# The default account (harness/settings.py): every bench process logs in with it, so an
+# `ASYNCOPATION_DB_USER` left in the shell (the e2e per-server user) never reaches the bench.
+BENCH_DB_USER = "asyncopation"
 
 
 def refuse_proxy() -> None:
@@ -21,6 +24,7 @@ def refuse_proxy() -> None:
 def bench_env(**extra: str) -> dict[str, str]:
     base = {
         "ASYNCOPATION_DB_NAME": BENCH_DB,
+        "ASYNCOPATION_DB_USER": BENCH_DB_USER,
         "PYTHONPATH": str(ROOT),
         "DJANGO_SETTINGS_MODULE": "harness.settings",
         # Persistent connections, as in production; avoids ephemeral-port exhaustion under load.

@@ -1,8 +1,8 @@
 """`await afetch(obj, name)` against Django's `getattr(obj, name)` (ADR-0010 Decision 2): forward
 foreign keys, forward one-to-ones (the MTI parent link included) and reverse one-to-ones, under
 `AFETCH_PEERS` / `FETCH_PEERS` and `AFETCH_ONE` / `FETCH_ONE`. The outcome (value and type, or the
-exception's type and message), the state of every parent and peer and the statements must be the
-same; every object `afetch()` loads is `FETCH_RAISE_PEERS` (Decision 3)."""
+exception's type and message), the state of every parent and peer, the statements and the query
+counts (#9) must be the same; every object `afetch()` loads is `FETCH_RAISE_PEERS` (Decision 3)."""
 
 import pytest
 from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
@@ -41,8 +41,9 @@ async def test_afetch_leaves_every_parent_and_peer_as_attribute_access_does(asyn
 async def test_afetch_runs_the_statements_attribute_access_runs(async_env, name, mode):
     # when
     differential = await afetch_differential(name, mode)
-    # then
+    # then: the same SQL and parameters, and as many queries per alias (#9)
     assert differential.afetch.statements == differential.django.statements
+    assert differential.afetch.queries == differential.django.queries
 
 
 @pytest.mark.parametrize("mode", ["peers", "one"])
@@ -52,6 +53,7 @@ async def test_attribute_access_runs_the_expected_statements_in_each_case(async_
     django = await django_read(name, DJANGO_MODES[mode])
     # then: one query for a relation to load, none for one answered without a query
     assert len(django.statements) == EXPECTED_STATEMENTS[(name, mode)]
+    assert django.queries == (("default", EXPECTED_STATEMENTS[(name, mode)]),)
 
 
 @pytest.mark.parametrize("name", CASE_NAMES)

@@ -1,28 +1,55 @@
-"""PostgreSQL scenarios for the executors: real pool, real backends, observed via pg_stat_activity.
+"""Live executor scenarios on PostgreSQL, MySQL and MariaDB: a real pool and real server sessions,
+observed through `tests.support.live_backend` (#7b; PostgreSQL only until then).
 
-Every function only *observes* and returns an outcome; the tests assert. Sessions of a test carry
-its unique `application_name` (the `app_name` fixture), so the server side of a leak is countable.
+Every function only *observes* and returns an outcome; the tests assert. A test's sessions are
+countable through the `Sessions` of the `sessions` fixture.
 """
 
 from __future__ import annotations
 
 import asyncio
-import uuid
-from contextlib import suppress
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
+
 from asyncopation.drivers.base import PoolStats
 from tests.support.aio import wait_until
-from tests.support.drivers.admin import admin_scalar, backend_ends, terminate_backend
 from tests.support.executors.ops import in_gather_child, in_taskgroup_child, raised_by
-from tests.support.lifecycle.postgres import server_connections_after_settling
+from tests.support.live_backend import (
+    Sessions,
+    backend_ends,
+    backend_id,
+    backend_id_after_sleep_sql,
+    in_open_transaction,
+    new_marker,
+    poll_server,
+    series_sql,
+    slow_sql,
+    statements_running,
+    tagged_sessions,
+    terminate_backend,
+)
 
 ALIAS = "default"
-HUNDRED = "SELECT g FROM generate_series(1, 100) g"
-IN_TRANSACTION_SQL = (
-    "SELECT xact_start < query_start FROM pg_stat_activity WHERE pid = pg_backend_pid()"
-)
+HUNDRED = series_sql(100)
+
+
+@asynccontextmanager
+async def configured_spy_registry() -> AsyncGenerator[Sessions]:
+    """What the `spy` and `sessions` fixtures set up, for a module-scoped fixture: the configured
+    backend's real engine behind a spy, `configure()`d, its sessions countable; torn down after.
+    A slow scenario (seconds on MySQL/MariaDB) then runs once for all the tests that assert on it.
+    """
+    from asyncopation.connection import configure
+    from tests.support.lifecycle.live import spied_live_engine
+
+    with pytest.MonkeyPatch.context() as monkeypatch, tagged_sessions() as sessions:
+        async with spied_live_engine(monkeypatch):
+            configure()
+            yield sessions
 
 
 def _executors() -> Any:
@@ -37,30 +64,8 @@ def _registry() -> Any:
     return registry
 
 
-def _marker() -> str:
-    return f"exec_{uuid.uuid4().hex}"
-
-
-async def pid_of(executor: Any) -> int:
-    return (await executor.fetch_all("SELECT pg_backend_pid()", None))[0][0]
-
-
-async def in_open_transaction(executor: Any) -> bool:
-    """True when the executor's connection is inside a transaction that ran an earlier statement."""
-    return bool((await executor.fetch_all(IN_TRANSACTION_SQL, None))[0][0])
-
-
-async def _active_count(app_name: str, pattern: str) -> int:
-    return await admin_scalar(
-        "SELECT count(*) FROM pg_stat_activity "
-        "WHERE application_name = %s AND query LIKE %s AND pid <> pg_backend_pid() "
-        "AND state = 'active'",
-        (app_name, pattern),
-    )
-
-
-async def _active_like(app_name: str, pattern: str) -> bool:
-    return await _active_count(app_name, pattern) > 0
+async def _running(marker: str) -> bool:
+    return await statements_running(marker) > 0
 
 
 async def settled_pool(within: float = 5.0) -> PoolStats:
@@ -75,12 +80,12 @@ async def settled_pool(within: float = 5.0) -> PoolStats:
     return _registry().pool_stats(ALIAS)
 
 
-async def close_and_count_sessions(app_name: str) -> tuple[BaseException | None, int]:
+async def close_and_count_sessions(sessions: Sessions) -> tuple[BaseException | None, int]:
     """`close()` (it waits for anything still in flight) and the server sessions left after it."""
     from asyncopation.connection import close
 
     error = await raised_by(close(timeout=3.0))
-    return error, await server_connections_after_settling(app_name)
+    return error, await sessions.after_settling()
 
 
 @dataclass(frozen=True)
@@ -117,14 +122,10 @@ class Gathered:
 
 
 async def gather_sleeping_queries(count: int, seconds: float) -> Gathered:
-    """`count` borrowed `pg_sleep(seconds)` queries gathered: how many backends served them."""
+    """`count` borrowed queries that each sleep `seconds`, gathered: how many sessions served them."""
     executor = _executors().BorrowedExecutor(ALIAS)
-    results = await asyncio.gather(
-        *[
-            executor.fetch_all(f"SELECT pg_backend_pid(), pg_sleep({seconds})", None)
-            for _ in range(count)
-        ]
-    )
+    sql = backend_id_after_sleep_sql(seconds)
+    results = await asyncio.gather(*[executor.fetch_all(sql, None) for _ in range(count)])
     return Gathered(len({rows[0][0] for rows in results}))
 
 
@@ -136,21 +137,19 @@ class Overlap:
     pool: PoolStats
 
 
-async def observe_gathered_queries_on_the_server(app_name: str, count: int) -> Overlap:
-    """`count` gathered borrowed queries, each tagged with a unique marker in its text: wait until
-    the server shows all of them active at the same time (then cancel them)."""
-    marker = _marker()
+async def observe_gathered_queries_on_the_server(count: int) -> Overlap:
+    """`count` gathered borrowed queries, each carrying one marker in its text: wait until the
+    server shows all of them running at the same time (then cancel them)."""
+    marker = new_marker()
     executor = _executors().BorrowedExecutor(ALIAS)
-    gathered = asyncio.gather(
-        *[executor.fetch_all(f"SELECT pg_sleep(30) /* {marker} */", None) for _ in range(count)]
-    )
+    gathered = asyncio.gather(*[executor.fetch_all(slow_sql(marker), None) for _ in range(count)])
     seen: list[int] = []
 
     async def all_active() -> bool:
-        seen.append(await _active_count(app_name, f"%{marker}%"))
+        seen.append(await statements_running(marker))
         return seen[-1] == count
 
-    await raised_by(wait_until(all_active))  # a timeout shows up as the last count seen
+    await raised_by(poll_server(all_active))  # a timeout shows up as the last count seen
     gathered.cancel()
     outcomes = await asyncio.gather(gathered, return_exceptions=True)
     pool = await settled_pool()
@@ -159,9 +158,9 @@ async def observe_gathered_queries_on_the_server(app_name: str, count: int) -> O
 
 
 async def pinned_backends(statements: int) -> list[int]:
-    """The backend pid seen by each of `statements` statements of one pin."""
+    """The server session seen by each of `statements` statements of one pin."""
     async with _executors().pin(ALIAS) as ex:
-        return [await pid_of(ex) for _ in range(statements)]
+        return [await backend_id(ex) for _ in range(statements)]
 
 
 @dataclass(frozen=True)
@@ -172,18 +171,18 @@ class CancelledPin:
     broken: bool
 
 
-async def cancel_pin_mid_statement(app_name: str) -> CancelledPin:
+async def cancel_pin_mid_statement() -> CancelledPin:
     """Cancel the owner of an autocommit pin while a slow statement runs on the server."""
-    marker = _marker()
+    marker = new_marker()
     seen: list[Any] = []
 
     async def worker() -> None:
         async with _executors().pin(ALIAS) as ex:
             seen.append(ex)
-            await ex.fetch_all(f"SELECT pg_sleep(30) /* {marker} */", None)
+            await ex.fetch_all(slow_sql(marker), None)
 
     task = asyncio.create_task(worker())
-    await wait_until(lambda: _active_like(app_name, f"%{marker}%"))
+    await poll_server(lambda: _running(marker))
     task.cancel()
     await asyncio.wait([task])
     pool = await settled_pool()
@@ -206,14 +205,16 @@ async def child_queries_inside_transaction(*, taskgroup: bool) -> ChildInPin:
     rolls back."""
     run = in_taskgroup_child if taskgroup else in_gather_child
     async with _executors().pin(ALIAS) as ex:
-        pid = await pid_of(ex)
+        pid = await backend_id(ex)
         await ex.begin()
         await ex.fetch_all("SELECT 1", None)
         error = await raised_by(run(ex.fetch_all("SELECT 2", None)))
         inside = await in_open_transaction(ex)
         rollback_error = await raised_by(ex.rollback())
         after = await in_open_transaction(ex)
-        return ChildInPin(error, inside, rollback_error, after, ex.broken, pid == await pid_of(ex))
+        return ChildInPin(
+            error, inside, rollback_error, after, ex.broken, pid == await backend_id(ex)
+        )
 
 
 async def savepoint_from_taskgroup_child() -> BaseException | None:
@@ -253,10 +254,10 @@ class BrokenByDeadline:
 async def _slow_statement(executor: Any, *, stream: bool) -> None:
     """A statement that keeps the server busy: a plain query, or the first read of a stream."""
     if stream:
-        async with executor.stream("SELECT pg_sleep(30)", None, 1) as chunks:
+        async with executor.stream(slow_sql(), None, 1) as chunks:
             await anext(chunks)
     else:
-        await executor.fetch_all("SELECT pg_sleep(30)", None)
+        await executor.fetch_all(slow_sql(), None)
 
 
 async def deadline_inside_transaction(*, stream: bool = False) -> BrokenByDeadline:
@@ -280,17 +281,24 @@ async def deadline_inside_transaction(*, stream: bool = False) -> BrokenByDeadli
     )
 
 
-async def deadline_outside_transaction() -> tuple[bool, BaseException | None, bool]:
-    """The same deadline without `begin()`: (timed_out, error of the next statement, broken)."""
+@dataclass(frozen=True)
+class OutsideTransaction:
+    timed_out: bool
+    next_error: BaseException | None
+    broken: bool
+
+
+async def deadline_outside_transaction() -> OutsideTransaction:
+    """The same deadline without `begin()`: the next statement of the pin and its broken flag."""
     timed_out = False
     async with _executors().pin(ALIAS) as ex:
         try:
             async with asyncio.timeout(0.5):
-                await ex.fetch_all("SELECT pg_sleep(30)", None)
+                await ex.fetch_all(slow_sql(), None)
         except TimeoutError:
             timed_out = True
         next_error = await raised_by(ex.fetch_all("SELECT 1", None))
-        return timed_out, next_error, ex.broken
+        return OutsideTransaction(timed_out, next_error, ex.broken)
 
 
 # --------------------------------------------------------------------------- streams
@@ -426,15 +434,15 @@ class TerminatedBackend:
 
 
 async def terminate_pinned_backend(*, second_statement: bool = False) -> TerminatedBackend:
-    """`pg_terminate_backend` of the backend of a pin inside a transaction: what the next statement
-    (and, with `second_statement`, one more), `rollback()` and the pin exit do. The pid is read
-    before `begin()` sends BEGIN (deliberately: behind PgBouncer that is the lost-idle-backend
-    case, issue #89)."""
+    """End the server session of a pin inside a transaction from the admin connection
+    (`pg_terminate_backend` / `KILL`): what the next statement (and, with `second_statement`, one
+    more), `rollback()` and the pin exit do. The session id is read before `begin()` sends BEGIN
+    (deliberately: behind PgBouncer that is the lost-idle-backend case, issue #89)."""
     seen: dict[str, Any] = {}
 
     async def block() -> None:
         async with _executors().pin(ALIAS) as ex:
-            pid = await pid_of(ex)
+            pid = await backend_id(ex)
             await ex.begin()
             seen["terminated"] = await terminate_backend(pid)
             seen["next_error"] = await raised_by(ex.fetch_all("SELECT 1", None))
@@ -476,16 +484,16 @@ class CloseUnderPin:
 
 
 async def close_while_a_transaction_is_pinned(
-    give_up_after: float, app_name: str, *, count_proxy_clients: bool = False
+    give_up_after: float, sessions: Sessions, *, count_proxy_clients: bool = False
 ) -> CloseUnderPin:
     """`close(timeout=give_up_after)` gives up on a pin whose transaction is open; then the owner
-    runs a statement and leaves the block. `sessions` counts the server sessions of `app_name`
-    left after that."""
+    runs a statement and leaves the block. `sessions` counts the server sessions of the test that
+    are left after that."""
     from asyncopation.connection import close
 
     pin_cm = _executors().pin(ALIAS)
     ex = await pin_cm.__aenter__()
-    pid = await pid_of(ex)
+    pid = await backend_id(ex)
     await ex.begin()
     before = await _proxy_clients_named(app_name) if count_proxy_clients else 0
     close_error = await raised_by(close(timeout=give_up_after))
@@ -499,7 +507,7 @@ async def close_while_a_transaction_is_pinned(
         ended,
         _registry().in_flight(ALIAS),
         _registry().pool_stats(ALIAS),
-        await server_connections_after_settling(app_name),
+        await sessions.after_settling(),
         before,
     )
 

@@ -59,6 +59,25 @@ async def test_cores_send_the_transaction_statements_django_atomic_sends(readonl
     assert trace.ours_controls == trace.django_controls
 
 
+@pytest.mark.parametrize("name", CASES)
+async def test_cores_run_as_many_queries_as_django_atomic(readonly_db, name):
+    # when
+    trace = await core_trace(name)
+    # then
+    assert trace.ours_queries == trace.django_queries
+
+
+@pytest.mark.parametrize(
+    ("name", "queries"), [("commit", 2), ("nested-commit-rollback", 5)], ids=["commit", "nested"]
+)
+async def test_cores_run_the_queries_django_atomic_runs(readonly_db, name, queries):
+    # when
+    trace = await core_trace(name)
+    # then: BEGIN, COMMIT; BEGIN, SAVEPOINT, ROLLBACK TO, RELEASE, COMMIT
+    assert trace.django_queries == (("default", queries),)
+    assert trace.ours_queries == trace.django_queries
+
+
 async def test_cores_trace_a_rolled_back_savepoint_then_a_commit_step_by_step(readonly_db):
     # when
     trace = await core_trace("nested-commit-rollback")

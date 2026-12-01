@@ -92,7 +92,7 @@ pool calls:
   release like the driver's reset), `getconn` (acquire, the same statement, release: the cheapest
   baseline; present in every group) and `driver` (`driver.connection()` + the driver API); the
   raw pool is built from the driver's own configuration;
-- no `executor` impl and no `noio-yield` group yet (the executor is not wired for MySQL);
+- no `executor` impl and no `noio-yield` group yet in the MySQL micro-benchmarks;
   on MySQL the `noio` ratio against `getconn` is large because the baseline is a few
   tenths of a microsecond: read `driver-getconn µs` instead.
 
@@ -102,8 +102,8 @@ make bench BENCH_ARGS="--configs wsgi,asgi-core,asyncopation --scenarios single,
 ```
 `bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed), starts the server
 (gunicorn for `wsgi`, uvicorn for ASGI configs, same worker count), waits for `/health/`,
-uses `--lifespan on` for the `asyncopation` config on PostgreSQL (its pools are opened at startup by `LifespanApp`, ADR-0004, so the first requests do not pay for the open and the probe) and `--lifespan off` for `asgi-core` (it does not use the registry). On MySQL/MariaDB the `asyncopation` config is reported `unavailable` (the harness wires `LifespanApp`, whose diagnostics use `pg_stat_activity`, on PostgreSQL only; the MySQL/MariaDB wiring is #7b), and a server that fails to start is reported as an `error` row instead of aborting the run. The runner
-samples DB connections (`pg_stat_activity` / `information_schema.processlist`) and server RSS
+pins the default database account (`ASYNCOPATION_DB_USER=asyncopation`, `bench.db.bench_env`), uses `--lifespan on` for the `asyncopation` config on every backend (its pools are opened at startup by `LifespanApp`, ADR-0004, so the first requests do not pay for the open and the probe) and `--lifespan off` for `asgi-core` (it does not use the registry). A server that fails to start is reported as an `error` row instead of aborting the run. The runner
+samples DB connections (`pg_stat_activity`; the processlist from `performance_schema` on MySQL and `information_schema` on MariaDB) and server RSS
 every 250 ms, runs k6 in docker (`docker compose --profile bench run k6`), and writes
 `bench/results/load-<ts>.json` plus a markdown table to stdout.
 

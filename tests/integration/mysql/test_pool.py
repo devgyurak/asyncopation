@@ -4,6 +4,10 @@ import pytest
 from django.db import InterfaceError, OperationalError
 
 from asyncopation.drivers.base import PoolStats
+from tests.support.mysql_contract_failures import (
+    cancel_right_after_the_pool_hands_out_a_connection,
+    release_and_cancel_waiter_together,
+)
 from tests.support.mysql_env import MYSQL_FAMILY, build_my_driver, open_my_driver, settled_stats
 from tests.support.mysql_scenarios import (
     acquire_while_saturated,
@@ -262,3 +266,38 @@ async def test_a_released_connection_refuses_every_operation(driver, operation):
     error = await released_connection_error(driver, operation)
     # then
     assert type(error) is InterfaceError
+
+
+async def test_release_and_waiter_cancellation_in_the_same_tick_leak_nothing(single_driver):
+    # when
+    outcome = await release_and_cancel_waiter_together(single_driver)
+    # then
+    assert outcome.cancelled is True
+    assert outcome.after == PoolStats(in_use=0, idle=1, waiting=0)
+
+
+async def test_release_and_waiter_cancellation_in_the_same_tick_keep_the_connection(
+    single_driver,
+):
+    # when
+    outcome = await release_and_cancel_waiter_together(single_driver)
+    # then
+    assert outcome.next_id == outcome.holder_id
+
+
+@pytest.mark.parametrize(
+    ("health_checks", "idle"),
+    [
+        pytest.param(False, 1, id="plain"),  # the borrow owned it and returned it
+        # the cancel lands in the ping, which drops it (asyncmy refills on the next borrow)
+        pytest.param(True, 0, id="health-checks"),
+    ],
+)
+async def test_a_cancel_landing_as_the_pool_hands_out_a_connection_leaks_nothing(
+    django_db_setup, health_checks, idle
+):
+    # when
+    outcome = await cancel_right_after_the_pool_hands_out_a_connection(health_checks=health_checks)
+    # then
+    assert outcome.cancelled is True
+    assert outcome.after == PoolStats(in_use=0, idle=idle, waiting=0)

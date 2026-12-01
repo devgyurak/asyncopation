@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -153,18 +154,49 @@ def direct_connection_params(dbname: str | None = None) -> dict[str, Any]:
     }
 
 
-async def admin_query(sql: str, params: Sequence[Any] | None = None) -> list[Row]:
-    """Run one statement on a separate autocommit connection (rows, or [] without a result)."""
-    async with (
-        await psycopg.AsyncConnection.connect(
-            **direct_connection_params(), options="-c lock_timeout=5s", autocommit=True
-        ) as admin,
-        admin.cursor() as cursor,
-    ):
+# The admin connection of the polling loop running in this task (`admin_session`), if any.
+_POLLING_ADMIN: ContextVar[psycopg.AsyncConnection[Any] | None] = ContextVar(
+    "pg_polling_admin", default=None
+)
+
+
+async def _admin_connect() -> psycopg.AsyncConnection[Any]:
+    """A direct autocommit connection to the database server (never through a proxy, issue #89)."""
+    return await psycopg.AsyncConnection.connect(
+        **direct_connection_params(), options="-c lock_timeout=5s", autocommit=True
+    )
+
+
+@asynccontextmanager
+async def admin_session() -> AsyncGenerator[None]:
+    """Every admin statement of this task runs on ONE connection while active (a polling loop:
+    a new TCP connection per 50 ms poll runs out of local ports). A nested session gets a
+    connection of its own (a timeout of the inner wait cancels the query it is in). Only for
+    sequential polling: tasks started inside inherit the connection."""
+    async with await _admin_connect() as admin:
+        token = _POLLING_ADMIN.set(admin)
+        try:
+            yield
+        finally:
+            _POLLING_ADMIN.reset(token)
+
+
+async def _run(admin: psycopg.AsyncConnection[Any], sql: str, params: Any) -> list[Row]:
+    async with admin.cursor() as cursor:
         await cursor.execute(sql, params)  # ty: ignore[invalid-argument-type]
         if cursor.description is None:
             return []
         return [tuple(row) for row in await cursor.fetchall()]
+
+
+async def admin_query(sql: str, params: Sequence[Any] | None = None) -> list[Row]:
+    """Run one statement on a separate autocommit connection (rows, or [] without a result);
+    inside `admin_session` on the session's connection."""
+    polling = _POLLING_ADMIN.get()
+    if polling is not None:
+        return await _run(polling, sql, params)
+    async with await _admin_connect() as admin:
+        return await _run(admin, sql, params)
 
 
 async def admin_scalar(sql: str, params: Sequence[Any] | None = None) -> Any:
@@ -263,7 +295,8 @@ async def backend_ends(pid: int, *, within: float = 5.0) -> bool:
         return not await backend_exists(pid)
 
     try:
-        await wait_until(gone, within=within)
+        async with admin_session():
+            await wait_until(gone, within=within)
     except TimeoutError:
         return False
     return True

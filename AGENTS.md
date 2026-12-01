@@ -22,7 +22,7 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 | Integration | `make test-int` (`ASYNCOPATION_DB=postgresql\|mysql\|mariadb`) |
 | Pure-Python psycopg | `make test-compose-python` (PostgreSQL; `compose_sql` live and compile differential tests with `PSYCOPG_IMPL=python`; needs libpq and `make db-up`; checks that the pure-Python implementation is the one loaded) |
 | Proxies | `make proxy-up` / `make test-proxy` (PgBouncer session + transaction mode in front of PostgreSQL, ports 25433/25434; measurements in `tests/integration/proxy` plus a suite subset, `ASYNCOPATION_DB_PROXY=pgbouncer-session\|pgbouncer-transaction`; results in `docs/proxy-measurements.md`) |
-| E2E | `make test-e2e` |
+| E2E | `make test-e2e` (`ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |
 | Everything | `make check-all` |
 | Benchmarks | `make bench-micro`, `make bench` |
 | Agent config | `make agents-sync` after editing `.agents/` |

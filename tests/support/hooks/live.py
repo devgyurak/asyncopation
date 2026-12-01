@@ -1,4 +1,5 @@
-"""Observed statements and streams on a real PostgreSQL connection (the `spy` fixture)."""
+"""Observed statements and streams on a real connection of the configured backend (the `spy`
+fixture; PostgreSQL, MySQL and MariaDB since #7b)."""
 
 from __future__ import annotations
 
@@ -7,10 +8,11 @@ from typing import Any
 from tests.support.aio import collect
 from tests.support.executors.scenarios import executor_module
 from tests.support.hooks.scenarios import Observed, observed
+from tests.support.live_backend import series_sql
 
 ALIAS = "default"
-THREE = "SELECT g FROM generate_series(1, 3) g"
-TWENTY_FIVE = "SELECT g FROM generate_series(1, 25) g"
+THREE = series_sql(3)
+TWENTY_FIVE = series_sql(25)
 
 
 async def observed_real_fetch_all() -> Observed:

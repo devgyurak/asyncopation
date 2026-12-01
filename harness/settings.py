@@ -4,6 +4,8 @@ The database is selected through environment variables:
     ASYNCOPATION_DB       postgresql (default) | mysql | mariadb
     ASYNCOPATION_DB_NAME  force the database name (e2e/bench server processes point at the test DB)
     ASYNCOPATION_DB_HOST  default 127.0.0.1
+    ASYNCOPATION_DB_USER  default asyncopation (the e2e lifespan server on MySQL/MariaDB logs in
+                          as a user of its own, so its sessions are countable in the processlist)
     ASYNCOPATION_CONN_MAX_AGE  Django CONN_MAX_AGE (default 0; benchmarks use persistent connections)
     ASYNCOPATION_DB_PROXY  unset: connect to the database directly (default) | pgbouncer-session |
                            pgbouncer-transaction (PostgreSQL only; `make proxy-up`, issue #89)
@@ -50,7 +52,7 @@ _db: dict[str, Any] = {
     **_BACKENDS[VENDOR],
     "HOST": HOST,
     "NAME": os.environ.get("ASYNCOPATION_DB_NAME", "asyncopation"),
-    "USER": "asyncopation",
+    "USER": os.environ.get("ASYNCOPATION_DB_USER", "asyncopation"),
     "PASSWORD": "asyncopation",
     "CONN_MAX_AGE": int(os.environ.get("ASYNCOPATION_CONN_MAX_AGE", "0")),
     "TEST": {"NAME": "test_asyncopation"},

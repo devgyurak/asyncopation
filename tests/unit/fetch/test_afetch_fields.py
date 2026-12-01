@@ -905,7 +905,7 @@ async def test_a_nullable_relation_keeps_the_none_key_another_task_wrote_during_
         LINK,
         mode=mode,
     )
-    # then: the covering write-back cleared it; the None key is kept and answered (Decision 2's
+    # then: the assignment is gone (replaced, then taken off); the None key is kept and answered (Decision 2's
     # recorded difference: Django would store the link's value and load owner 7)
     assert (outcome.error_type, outcome.value) == (None, None)
     assert len(outcome.statements) == 1

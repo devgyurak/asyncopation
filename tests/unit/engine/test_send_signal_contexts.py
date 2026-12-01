@@ -61,7 +61,7 @@ async def test_a_receiver_s_open_block_is_visible_to_its_sibling_receiver(compil
 async def test_two_receivers_opening_blocks_on_the_same_alias_refuse_the_second(compile_env):
     # when: both receivers waited in the pool before either set the shared mapping
     record = await receivers_in_blocks_on_the_same_alias(compile_env)
-    # then: the second is refused (as a block of another task), the first keeps its transaction,
-    # and the refused receiver gave its connection back
+    # then: the second is refused (as a block of another task), the first was still pinned when
+    # that happened, and the refused receiver gave its connection back
     assert type(record.error) is ConcurrentQueryError
     assert (record.first_stayed_pinned, record.in_flight) == (True, 0)

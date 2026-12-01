@@ -927,7 +927,8 @@ def rlinked_from_db(**loaded: Any) -> RLinked:
 
 def handler_copy_of(instance: RLinked) -> str:
     """The name of the owner the `post_init` handler cached as `owner_obj`, or ``"<missing>"``."""
-    owner = instance._state.fields_cache.get("owner_obj")
+    fields_cache: Any = instance._state.fields_cache
+    owner = fields_cache.get("owner_obj")
     return "<missing>" if owner is None else owner.name
 
 

@@ -4,8 +4,9 @@
 A scenario is data: an outermost ``Atomic`` whose steps insert a row, register a commit hook,
 raise ``ScenarioError`` or open a nested ``Atomic``. Both interpreters run it with the same
 semantics; each side records the committed rows, the hooks that ran (in order), the
-transaction-control statements (normalized savepoint ids) and the error that left the outermost
-block. The sync side runs in a worker thread on Django's own connection (tests only).
+transaction-control statements (normalized savepoint ids), the number of queries it ran per alias
+(#9: ``SyncCounter`` / ``AsyncCounter``, as every differential outcome) and the error that left
+the outermost block. The sync side runs in a worker thread on Django's own connection (tests only).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from django.db import DatabaseError, connections, transaction
 from django.db.transaction import TransactionManagementError
 from django.test.utils import CaptureQueriesContext
 
+from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.hooks.events import Recorder
 from tests.support.seeded import in_sync
 from tests.support.transaction.live_sql import (
@@ -133,6 +135,7 @@ class Run:
     rows: list[str]
     hooks: list[str]
     controls: list[str]
+    queries: Counts
     error: str | None
 
 
@@ -166,15 +169,16 @@ def _sync_block(block: Atomic, table: str, ran: list[str]) -> None:
             raise
 
 
-def _sync_run(block: Atomic, table: str) -> tuple[list[str], list[str], str | None]:
+def _sync_run(block: Atomic, table: str) -> tuple[list[str], list[str], Counts, str | None]:
     ran: list[str] = []
     error: BaseException | None = None
-    with CaptureQueriesContext(connections[ALIAS]) as captured:
+    # The counter empties the query log first; the inner capture reads the statements after it.
+    with SyncCounter() as counter, CaptureQueriesContext(connections[ALIAS]) as captured:
         try:
             _sync_block(block, table, ran)
         except Exception as exc:
             error = exc
-    return ran, django_controls(captured.captured_queries), error_name(error)
+    return ran, django_controls(captured.captured_queries), counter.counts, error_name(error)
 
 
 # --------------------------------------------------------------------------- async side
@@ -204,20 +208,20 @@ async def _async_block(block: Atomic, table: str, ran: list[str]) -> None:
             raise
 
 
-async def _async_run(block: Atomic, table: str) -> tuple[list[str], list[str], str | None]:
+async def _async_run(block: Atomic, table: str) -> tuple[list[str], list[str], Counts, str | None]:
     from asyncopation import observe
 
     ran: list[str] = []
     error: BaseException | None = None
     recorder = Recorder()
-    with observe(recorder):
+    with observe(recorder), AsyncCounter() as counter:
         try:
             await _async_block(block, table, ran)
-        # Only what a scenario can raise: anything else (an `ImproperlyConfigured` for a backend
-        # without a driver) must fail the test, not become an outcome equal on both sides.
+        # Only what a scenario can raise: anything else (a configuration error such as
+        # `ImproperlyConfigured`) must fail the test, not become an outcome equal on both sides.
         except (ScenarioError, RuntimeError, TransactionManagementError) as exc:
             error = exc
-    return ran, observed_controls(recorder), error_name(error)
+    return ran, observed_controls(recorder), counter.counts, error_name(error)
 
 
 # --------------------------------------------------------------------------- both
@@ -226,9 +230,13 @@ async def atomic_differential(name: str, table: str) -> AtomicDifferential:
     emptied before each side)."""
     block = SCENARIOS[name]
     await clear_table(table)
-    sync_hooks, sync_controls, sync_error = await in_sync(partial(_sync_run, block, table))
-    sync = Run(await committed_names(table), sync_hooks, sync_controls, sync_error)
+    sync_hooks, sync_controls, sync_queries, sync_error = await in_sync(
+        partial(_sync_run, block, table)
+    )
+    sync = Run(await committed_names(table), sync_hooks, sync_controls, sync_queries, sync_error)
     await clear_table(table)
-    async_hooks, async_controls, async_error = await _async_run(block, table)
-    async_ = Run(await committed_names(table), async_hooks, async_controls, async_error)
+    async_hooks, async_controls, async_queries, async_error = await _async_run(block, table)
+    async_ = Run(
+        await committed_names(table), async_hooks, async_controls, async_queries, async_error
+    )
     return AtomicDifferential(sync, async_)

@@ -6,7 +6,7 @@ import contextlib
 from dataclasses import dataclass
 from typing import Any
 
-from tests.support.lifecycle.postgres import patched_alias_settings
+from tests.support.lifecycle.live import patched_alias_settings
 
 MY_ENGINE = "django.db.backends.mysql"
 
@@ -128,3 +128,38 @@ async def pool_threads_during_setup_and_after_close() -> tuple[int, int]:
 
 def pool_stats_of(driver: Any) -> Any:
     return driver.pool_stats()
+
+
+def attempts_listing_tables_through_the_injected_wrapper(alias: str) -> int:
+    """Positive control for the tripwire: Django's introspection (`table_names()`, which asks the
+    wrapper for a cursor) through the wrapper `setup()` injected is counted. (Unlike PostgreSQL's,
+    a MySQL wrapper never injected has no `mysql_server_data` query to make: the attribute is only
+    ever injected.)"""
+    from tests.support.connect_counter import count_sync_connection_attempts
+
+    wrapper = injected_wrapper(alias)
+    with count_sync_connection_attempts() as counter, contextlib.suppress(BaseException):
+        wrapper.introspection.table_names()
+    return counter.count
+
+
+async def server_info_and_driver_data(
+    alias: str = "default",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(the registry's server info, the `server_data` the driver's `open()` read) as dicts."""
+    import dataclasses
+
+    from asyncopation.connection.lifecycle import ensure_driver
+
+    driver: Any = await ensure_driver(alias)  # the spy forwards the asyncmy driver's server_data
+    return registry_server_fields(alias), dataclasses.asdict(driver.server_data)
+
+
+async def current_database_of_driver(alias: str = "default") -> str:
+    """`SELECT DATABASE()` on a connection borrowed from the registry's driver."""
+    from asyncopation.connection.lifecycle import ensure_driver
+
+    driver = await ensure_driver(alias)
+    async with driver.connection() as connection:
+        rows = await connection.fetch_all("SELECT DATABASE()", None)
+    return rows[0][0]

@@ -1,23 +1,16 @@
-"""ADR-0005 observers on a real PostgreSQL connection (issue #4): events of a real statement and
-stream (the SQL of a live `alist()` is checked on every backend in `test_hooks_live_alist.py`)."""
+"""ADR-0005 observers on a real connection (issue #4; MySQL/MariaDB since #7b): events of a real
+statement and stream (the SQL of a live `alist()` is checked in `test_hooks_live_alist.py`)."""
 
 import pytest
 
-from harness.settings import VENDOR
 from tests.support.hooks.events import BOTH
-from tests.support.hooks.postgres import (
+from tests.support.hooks.live import (
     observed_real_fetch_all,
     observed_real_stream,
     observed_real_transaction,
     real_stream_with_consumer_error,
 )
 from tests.support.hooks.streams import ConsumerError
-
-pytestmark = pytest.mark.skipif(
-    VENDOR != "postgresql",
-    reason="these cases run PostgreSQL SQL against psycopg; the MySQL/MariaDB versions are #7b "
-    "(the live alist observer test runs everywhere: test_hooks_live_alist.py)",
-)
 
 PINNED = pytest.mark.parametrize("pinned", [False, True], ids=["borrowed", "pinned"])
 

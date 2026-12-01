@@ -12,6 +12,7 @@
 - Amended: 2026-11-30 (#19, PR #78) - Decision 7 (`async_atomic` closes a stream still open before the block's closing statement, ADR-0011), Decision 10b (the executor enforces one flag of the `async_atomic` policy: the `PinnedExecutor.transaction` slot typed by a read-only `TransactionState` Protocol (`needs_rollback`, `rollback_exc`), the `needs_rollback` gate on statements, streams and savepoint calls but not on `begin` / `commit` / `rollback`, public `check_owner()` and `close_streams()`; the policy itself is ADR-0011) and new Validation items; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #78 review (direction chosen by the maintainer 2026-11-30 on #19); architect verdict: APPROVE (architect review 2026-11-30, final PR #78 text)
 - Amended: 2026-11-30 (#19, PR #88) - Decision 3 (a pin opened inside an async generator is usable only while that generator runs, ADR-0011 Decision 5 amendment; only the pin's creator is recorded, so a nested block held by a generator goes through ADR-0011 Decision 6; the frame walks stop at the current task's coroutine frame (a task whose coroutine has no `cr_frame` walks the whole stack)), Decision 10b (`check_owner()` includes that check) and Validation; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #88 review (direction chosen by the maintainer 2026-11-30 on the #19 implementation review); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the generator-held pin guard, 6 changes applied; the bounded frame walk and the `cr_frame` limit: APPROVE WITH CHANGES, changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Decision 6c (a cancelled autocommit statement is cancelled and rolled back by the driver on PostgreSQL; on MySQL / MariaDB asyncmy discards the connection and the server keeps running the statement, ADR-0003 Decision 7; the cancel itself does not break the executor, but a later statement in the same `pin()` outside a transaction raises `InterfaceError` on MySQL / MariaDB, and a later `begin()` there breaks the executor; maintainer decision 2026-11-30: a documented limit of 7a, revisited before anything pins outside a transaction where users reach it, including #19's raw `pin()` block), Validation (new item); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
+- Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the executor integration items, and the live tests of Decision 6c's lost connection and Decision 10a, run on PostgreSQL, MySQL and MariaDB; the one backend difference is Decision 6c); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
 - Amended: 2026-12-01 (#22, PR #90) - Decision 3 (the owner finds its own open pins by task, not only through the contextvar mapping, which a coroutine sharing its Context can drop or replace by writing back a stale copy - Django's `Signal.asend` runs every async receiver of one send in one shared Context, asgiref's `sync_to_async` copies and restores the Context; `pin()` adds its entry to the mapping current after its awaits and refuses an open pin of the alias held by a task sharing its Context; the mapping keeps making a pin visible to other tasks; limits for tasks created in a drop window and for closed pins written back, ADR-0013 Decision 10), Decision 2 (pointer) and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect reviews 2026-12-01 of the PR #90 wording, of the same-alias re-check (N1) and of the owner lookup by task (R1); every required change applied)
 
 ## Context
@@ -340,6 +341,20 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
   (`test_a_begin_after_a_cancelled_read_keeps_the_pin`, all in
   `tests/integration/test_read_api_differential.py`; unit:
   `test_a_lost_connection_at_begin_breaks_the_pin`).
+- *Added 2026-12-01 (#7, PR #96):* the integration items above on gathered queries, the pinned
+  connection, the owner rule, a statement cancelled inside a pinned transaction (the PR #61 item),
+  breaking out of a stream and the pool waiters (6a), and the live tests of a session ended from
+  outside (Decision 6c, a lost connection) and of `close()` giving up on an open pin (Decision 10a),
+  run on PostgreSQL, MySQL and MariaDB
+  (`tests/integration/connection/test_executor_live.py`; on MySQL / MariaDB the slow statement is
+  `SLEEP()`, the test's sessions are its pool's server thread ids, a session is ended with `KILL`, and
+  "no session left" waits for the server to finish the cancelled statement, ADR-0003 Decision 7).
+  The one difference is Decision 6c: after a statement cancelled in a `pin()` with no open
+  transaction the pin stays usable on PostgreSQL
+  (`test_a_statement_cancelled_without_a_transaction_does_not_break_the_pin`), while on MySQL /
+  MariaDB the next statement raises `InterfaceError` (asyncmy closed the connection, ADR-0003
+  Decision 7) and the executor is not broken
+  (`test_a_statement_cancelled_without_a_transaction_closes_the_pinned_connection`).
 - *Added 2026-12-01 (#22, PR #90):* unit (fake driver): a block's owner keeps its pinned executor
   (its statements inside its BEGIN / COMMIT, no new connection) when a coroutine sharing its
   Context writes back a stale copy (a nested `Signal.asend`, `sync_to_async`), and a nested block,

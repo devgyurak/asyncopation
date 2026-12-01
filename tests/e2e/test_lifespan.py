@@ -2,17 +2,11 @@
 
 import pytest
 
-from harness.settings import VENDOR
 from tests.support.e2e_server import ServerProcess
 
-PG_ONLY = pytest.mark.skipif(
-    VENDOR != "postgresql",
-    reason="pool and session counting through pg_stat_activity, and the harness wires LifespanApp "
-    "on PostgreSQL only; the MySQL/MariaDB version is #7b",
-)
+LAZY_OPEN_WARNING = "lazily on first use"  # asyncopation.connection.lifecycle
 
 
-@PG_ONLY
 async def test_startup_opens_the_pool_before_any_request(lifespan_http):
     # when
     diag = (await lifespan_http.get("/diag/pool")).json()
@@ -21,7 +15,6 @@ async def test_startup_opens_the_pool_before_any_request(lifespan_http):
     assert diag["server_info"] is True
 
 
-@PG_ONLY
 async def test_the_registry_reports_a_pool_with_connections_after_startup(lifespan_http):
     # when
     diag = (await lifespan_http.get("/diag/pool")).json()
@@ -30,7 +23,6 @@ async def test_the_registry_reports_a_pool_with_connections_after_startup(lifesp
     assert stats["in_use"] + stats["idle"] > 0
 
 
-@PG_ONLY
 def test_shutdown_completes_the_lifespan_protocol(lifespan_server: ServerProcess):
     # when
     lifespan_server.stop()
@@ -39,7 +31,6 @@ def test_shutdown_completes_the_lifespan_protocol(lifespan_server: ServerProcess
     assert logged is True
 
 
-@PG_ONLY
 def test_the_server_had_sessions_open_when_the_shutdown_began(
     lifespan_server: ServerProcess,
 ):
@@ -50,7 +41,6 @@ def test_the_server_had_sessions_open_when_the_shutdown_began(
     assert before >= 1
 
 
-@PG_ONLY
 def test_the_server_reported_no_sessions_after_the_shutdown_completed(
     lifespan_server: ServerProcess,
 ):
@@ -80,9 +70,26 @@ async def test_health_is_served_through_the_wrapper(lifespan_http, readonly_db):
     assert response.status_code == 200
 
 
-@PG_ONLY
-def test_startup_opens_the_pools_without_the_lazy_open_warning(lifespan_server: ServerProcess):
+@pytest.mark.parametrize("lifespan_server", ["off"], indirect=True)
+async def test_without_startup_the_first_request_logs_the_lazy_open_warning(
+    lifespan_server: ServerProcess, lifespan_http, book_pk
+):
+    # given: a server whose lifespan protocol is off (the control for the test below)
+    response = await lifespan_http.get(f"/aopt/book/{book_pk}/")
     # when
-    clean = lifespan_server.lacks("lazily on first use")
+    warned = lifespan_server.logged(LAZY_OPEN_WARNING)
     # then
+    assert response.status_code == 200
+    assert warned is True
+
+
+async def test_startup_opens_the_pools_without_the_lazy_open_warning(
+    lifespan_server: ServerProcess, lifespan_http, book_pk
+):
+    # given: a request that would open the driver lazily if startup had not
+    response = await lifespan_http.get(f"/aopt/book/{book_pk}/")
+    # when
+    clean = lifespan_server.lacks(LAZY_OPEN_WARNING)
+    # then
+    assert response.status_code == 200
     assert clean is True

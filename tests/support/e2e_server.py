@@ -6,7 +6,13 @@ Registry state lives in the server process; tests read it through two harness ho
   * the process tags its database sessions with `ASYNCOPATION_APP_NAME` and, around the lifespan
     shutdown, prints one line
     `ASYNCOPATION_DIAG sessions before-close=<n> after-shutdown=<n>`
-    counting its pg_stat_activity sessions before `close()` and after `shutdown.complete`
+    counting its server sessions before `close()` and after `shutdown.complete`
+
+The tag (`server_identity`): on PostgreSQL an `application_name`; on MySQL/MariaDB, which have
+none, a database user created for the one server (`e2e_<epoch>_<hex>`, granted the test database
+only, dropped afterwards). The test account cannot grant privileges (no GRANT OPTION), so the user
+is created through the container's root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, default the
+docker-compose password).
 """
 
 from __future__ import annotations
@@ -18,10 +24,15 @@ import socket
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from collections.abc import Generator
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
+
+from harness.settings import VENDOR
+from tests.support.run_users import run_user_name, stale_run_users
 
 ROOT = Path(__file__).resolve().parents[2]
 DIAG_LINE = re.compile(r"ASYNCOPATION_DIAG sessions before-close=(-?\d+) after-shutdown=(-?\d+)")
@@ -78,16 +89,103 @@ def server_pythonpath() -> str:
     return os.pathsep.join(part for part in (str(ROOT), os.environ.get("PYTHONPATH")) if part)
 
 
+# --------------------------------------------------------------------------- server identity
+@dataclass(frozen=True)
+class ServerIdentity:
+    """How a server process tags its sessions: `tag` goes to `ASYNCOPATION_APP_NAME`, `env` holds
+    whatever else the process needs to log in as that tag."""
+
+    tag: str
+    env: dict[str, str] = field(default_factory=dict)
+
+
+E2E_USER_PREFIX = "e2e_"
+_PASSWORD = "asyncopation"
+
+
+def _root_connection() -> Any:
+    import MySQLdb
+    from django.db import connections
+
+    cfg = connections["default"].settings_dict
+    return MySQLdb.connect(
+        host=cfg["HOST"],
+        port=int(cfg["PORT"]),
+        user="root",
+        password=os.environ.get("ASYNCOPATION_DB_ROOT_PASSWORD", "asyncopation"),
+        autocommit=True,
+    )
+
+
+def new_e2e_user(now: float | None = None) -> str:
+    """`e2e_<epoch seconds>_<hex>` (see `tests.support.run_users`)."""
+    return run_user_name(E2E_USER_PREFIX, time.time() if now is None else now, suffix_length=10)
+
+
+def stale_e2e_users(users: list[str], now: float) -> list[str]:
+    """The `e2e_<epoch>_<hex>` users a killed run left behind (see `tests.support.run_users`)."""
+    return stale_run_users(users, E2E_USER_PREFIX, now)
+
+
+def grant_on_database_sql(db_name: str) -> str:
+    """`GRANT ALL PRIVILEGES` on the database `db_name` only, to the user given as the one
+    MySQLdb parameter. In a GRANT's database name `_` and `%` are wildcards and `\\` escapes them,
+    so all three are escaped; a backtick is doubled inside the quoted name; and `%` is doubled
+    once more because MySQLdb formats the statement with `%` when it has parameters."""
+    pattern = db_name.replace("\\", "\\\\").replace("_", "\\_").replace("%", "\\%")
+    quoted = "`" + pattern.replace("`", "``") + "`"
+    return f"GRANT ALL PRIVILEGES ON {quoted.replace('%', '%%')}.* TO %s@'%%'"
+
+
+def _drop_users(cursor: Any, users: list[str]) -> None:
+    for user in users:
+        cursor.execute("DROP USER IF EXISTS %s@'%%'", [user])
+
+
+@contextlib.contextmanager
+def server_identity(db_name: str) -> Generator[ServerIdentity]:
+    """The tag of one e2e server's sessions (see the module docstring); a MySQL/MariaDB user is
+    dropped on exit, whatever happened, and users that earlier runs left behind are swept first."""
+    from tests.support.lifecycle.postgres import new_application_name
+
+    if VENDOR == "postgresql":
+        yield ServerIdentity(new_application_name())
+        return
+    user = new_e2e_user()
+    try:  # from before CREATE USER: a failed GRANT must not leave the user behind for an hour
+        with contextlib.closing(_root_connection()) as root:
+            cursor = root.cursor()
+            cursor.execute("SELECT user FROM mysql.user WHERE user LIKE %s", ["e2e\\_%"])
+            _drop_users(cursor, stale_e2e_users([row[0] for row in cursor.fetchall()], time.time()))
+            cursor.execute("CREATE USER %s@'%%' IDENTIFIED BY %s", [user, _PASSWORD])
+            cursor.execute(grant_on_database_sql(db_name), [user])
+        yield ServerIdentity(user, {"ASYNCOPATION_DB_USER": user})
+    finally:
+        # A fresh root connection: the one above may be gone by now (a long debugging session
+        # outlives `wait_timeout`).
+        with contextlib.closing(_root_connection()) as root:
+            _drop_users(root.cursor(), [user])
+
+
 def start_server(
-    db_name: str, log_dir: Path, app_name: str, *, lifespan: str = "on", timeout: float = 30.0
+    db_name: str,
+    log_dir: Path,
+    identity: ServerIdentity,
+    *,
+    lifespan: str = "on",
+    timeout: float = 30.0,
 ) -> ServerProcess:
     port = _free_port()
     log_path = log_dir / f"server-{port}.log"
-    env = os.environ | {
-        "ASYNCOPATION_DB_NAME": db_name,
-        "ASYNCOPATION_APP_NAME": app_name,
-        "PYTHONPATH": server_pythonpath(),
-    }
+    env = (
+        os.environ
+        | identity.env
+        | {
+            "ASYNCOPATION_DB_NAME": db_name,
+            "ASYNCOPATION_APP_NAME": identity.tag,
+            "PYTHONPATH": server_pythonpath(),
+        }
+    )
     with log_path.open("w") as log:
         proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "harness.site.asgi:application",

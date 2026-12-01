@@ -1,14 +1,13 @@
-"""ADR-0005 interceptors on a real PostgreSQL connection (issue #4): rewritten and annotated SQL
-reaches the server, a suppressed query never does, and an interceptor cancelled inside a real
-pinned transaction leaves it usable and rollback-able."""
+"""ADR-0005 interceptors on a real connection (issue #4; MySQL/MariaDB since #7b): rewritten and
+annotated SQL reaches the server, a suppressed query never does, and an interceptor cancelled
+inside a real pinned transaction leaves it usable and rollback-able."""
 
 import asyncio
 
 import pytest
 
-from harness.settings import VENDOR
 from tests.support.hooks.events import BOTH
-from tests.support.hooks.postgres_intercept import (
+from tests.support.hooks.live_intercept import (
     ANNOTATION,
     CURRENT_QUERY,
     MISSING_TABLE,
@@ -18,11 +17,6 @@ from tests.support.hooks.postgres_intercept import (
     rewritten_real_fetch,
     suppressed_in_real_transaction,
     suppressed_real_fetch,
-)
-
-pytestmark = pytest.mark.skipif(
-    VENDOR != "postgresql",
-    reason="these cases run PostgreSQL SQL against psycopg; the MySQL/MariaDB versions are #7b",
 )
 
 PINNED = pytest.mark.parametrize("pinned", [False, True], ids=["borrowed", "pinned"])
@@ -103,4 +97,4 @@ async def test_rollback_after_an_interceptor_cancelled_in_a_real_transaction_und
     # when
     outcome = await cancel_interceptor_in_real_transaction(after=after)
     # then
-    assert (outcome.rollback_error, outcome.table_after_rollback) == (None, None)
+    assert (outcome.rollback_error, outcome.work_left_after_rollback) == (None, False)

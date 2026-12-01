@@ -341,12 +341,14 @@ current mapping; no counter lives in a contextvar because gathered children copy
 pins through `_live_pins` (the `id()` of the owner task's Context -> alias -> a weak reference to the executor, checked against
 the executor's weak owner reference, whose task must run in that Context; tasks sharing a Context share an entry), so a coroutine sharing its Context that writes a stale copy back (Django's `Signal.asend` runs every
 async receiver of one send in one Context; a nested `asend` or `sync_to_async` copies and restores it) cannot take its pin away:
-`current_executor` returns the task's own open pin when the mapping has none and puts it back into the mapping, and `pin()`
-looks for it first. `pin()` refuses an open pin of the alias that `_live_pins` holds for its Context (another task sharing
+`current_executor` returns, when the mapping has no open pin of the alias, the open pin `_live_pins` holds for the task's
+Context - its own, put back into the mapping, or a sibling's, whose owner check refuses the use - and prefers the task's own
+open pin over another task's open mapping entry; `pin()` looks for the task's own pin first. `pin()` refuses an open pin of the alias that `_live_pins` holds for its Context (another task sharing
 it) before and after the pool checkout, and a live entry of the alias in the mapping current after it, to which it adds its own. `run_core`'s
-`SendSignal` merges the caller's mapping back after `asend` (`pinned_snapshot` / `restore_pinned`: pins of the caller's Context
-closed during the send are dropped, open ones kept, open pins of the caller's Context that the write-back erased put back, a pin
-inherited from another Context - closed before or during the send, ADR-0001 Decision 5 - kept). ADR-0001 Decision 3, amended for #22. A `PinnedExecutor` rejects, with
+`SendSignal` puts the open pins of the caller's Context back into its mapping before `asend` copies it (`pinned_snapshot`) and
+merges the caller's mapping back afterwards (`restore_pinned`: pins of the caller's Context closed during the send are dropped,
+open ones kept, open pins of the caller's Context that the write-back erased put back, a pin closed before the send or inherited
+from another Context - closed before or during the send, ADR-0001 Decision 5 - kept). ADR-0001 Decision 3, amended for #22. A `PinnedExecutor` rejects, with
 `ConcurrentQueryError`, use from another task, re-entrant use while a statement or stream is in
 flight and any use after the block exited (a stale child task still sees the closed executor through
 its copied context; once `close(timeout)` gave up waiting for a pin it marks the pin closed before
@@ -362,7 +364,9 @@ block) has `needs_rollback`, statements, streams and savepoint calls raise
 `check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
 `async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its
-own block ended) or the alias's borrowed executor. Every call to a connection - statements,
+own block ended; another task's open pin is replaced by the task's own open pin from `_live_pins`),
+else the open pin `_live_pins` holds for the task's Context (its own, put back, or a sibling's,
+whose owner check refuses the use), else the alias's borrowed executor. Every call to a connection - statements,
 streams and transaction control - passes one internal function, `_run`, the ADR-0005 hook point.
 `ConcurrentQueryError` lives in
 `asyncopation.errors`, a module that imports nothing (import-linter contract), and is re-exported at

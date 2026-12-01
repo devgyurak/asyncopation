@@ -1,7 +1,8 @@
 """The owner of a block keeps it after a Context write-back dropped its mapping entry (review R1 of
 #22): hooks, nested blocks, child tasks and a second block on the alias behave as before the drop.
-The per-task record of open pins (`_live_pins`) empties again whatever way a block ends, never
-matches a task by a reused id, and never keeps a task alive (ADR-0011 Decision 5)."""
+The record of open pins keyed by the owner task's Context (`_live_pins`) empties again whatever
+way a block ends, never matches a task by a reused id, and never keeps a task alive (ADR-0011
+Decision 5)."""
 
 import pytest
 
@@ -13,6 +14,7 @@ from tests.support.executors.owner_pins import (
     abandoned_owner_is_collectable,
     abandoned_task_holding_an_open_pin,
     child_task_after_a_repair,
+    child_task_created_right_after_a_drop,
     closed_entry_written_back_over_a_sibling_s_pin,
     drivers_closed_after_a_drop,
     entry_under_the_context_id,
@@ -21,6 +23,7 @@ from tests.support.executors.owner_pins import (
     live_pins_around_a_block,
     nested_block_after_a_drop,
     on_commit_after_a_drop,
+    owner_nests_under_a_closed_stale_entry,
     same_alias_block_after_a_drop,
     same_alias_block_with_an_exhausted_pool,
     sibling_pinned_during_the_pool_wait,
@@ -216,6 +219,8 @@ async def test_a_sibling_pin_opened_and_erased_during_the_pool_wait_is_refused_a
     assert seen.errors == (None, None)
     assert type(seen.x_error) is ConcurrentQueryError
     assert (seen.y_still_pinned, seen.released) == (True, [True, True])
+    # X's connection was back in the pool when the refusal reached it; Y's still held
+    assert seen.released_at_refusal == [False, True]
 
 
 @pytest.mark.parametrize("writer", WRITERS)
@@ -242,3 +247,23 @@ async def test_after_a_drop_an_owner_whose_drivers_were_closed_gets_the_drivers_
     assert seen.errors.writer is None
     assert type(seen.statement_error) is ConcurrentQueryError
     assert str(seen.statement_error) == DRIVERS_CLOSED_MESSAGE
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_the_owner_nesting_under_a_closed_stale_entry_reuses_its_pin(execenv, writer):
+    # when: a write-back put a closed pin over the owner's open entry, then the owner nests
+    seen = await owner_nests_under_a_closed_stale_entry(execenv, writer)
+    # then: its own pin (the per-Context record is asked before the mapping): no second connection
+    assert (seen.stale_over_mine, seen.owner_error) == (True, None)
+    assert (seen.borrowed, seen.same_executor) == (False, True)
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_limit_a_task_created_between_a_drop_and_the_owner_s_next_statement_borrows(
+    execenv, writer
+):
+    # when: the owner creates a child task right after the drop, before asking for its executor
+    seen = await child_task_created_right_after_a_drop(execenv, writer)
+    # then: documented limit - the child inherits no pin (its own Context) and borrows
+    assert (seen.errors.writer, seen.errors.owner) == (None, None)
+    assert (seen.child_error, seen.child_pinned) == (None, False)

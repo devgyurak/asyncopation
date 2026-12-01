@@ -924,7 +924,13 @@ test_connection_handler_drift.py. The installed version must EQUAL `verified_aga
 Threads: a thread-critical `Local` keeps one contextvar per thread, so a context a thread \
 inherited (`copy_context().run`, or Python 3.14's `thread_inherit_context`) is not read; \
 the pins cover a copied context on 3.13 too (asgiref's thread-id tag on `_Storage` is moot \
-for a thread-critical `Local`; real 3.14 inheritance itself is not exercised on 3.13)"""
+for a thread-critical `Local`; real 3.14 inheritance itself is not exercised on 3.13). \
+Also runtime behaviour, not imported (#22, ADR-0001 Decision 3 amendment): `sync_to_async` copies \
+the calling Context and writes the copy back when the sync call returns (`SyncToAsync.__call__` / \
+`_restore_context`), which can overwrite the `pin()` mapping of a coroutine sharing that Context \
+(the async receivers of one `Signal.asend`); `connection/executor.py` keeps the owner's open pins \
+in `_live_pins` for that reason, pinned by tests/unit/connection/test_executor_shared_context.py \
+and test_executor_owner_pins.py (the `sync_to_async` writer)"""
 verified_against = "3.13.0"
 
 # -- #22 engine write primitives (ADR-0013 Decisions 7 and 8) ------------------------------------

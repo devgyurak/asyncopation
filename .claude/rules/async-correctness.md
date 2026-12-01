@@ -20,9 +20,13 @@ paths:
    `a*` call) can overwrite a contextvar of a coroutine sharing that Context with a stale value.
    So a contextvar update reads the current value when it sets it, never a value read before an
    `await`; a check made before an `await` (is the alias already pinned?) is made again after
-   it; and state a task must not lose is also kept per task, the contextvar only making it
-   visible to other tasks (`pin()`'s owner lookup by task, ADR-0001 Decision 3). One receiver's
-   pin is visible to its siblings (ADR-0013 Decision 10).
+   it; and state a task must not lose is also kept outside the contextvar, keyed by the task's
+   Context, the contextvar only making it visible to other tasks (`pin()`'s owner table,
+   ADR-0001 Decision 3). One receiver's pin is visible to its siblings (ADR-0013 Decision 10).
+   Known exception, not yet following this rule: the ADR-0005 scoped hooks (`observe()`,
+   `intercept()`, `capture_queries`) read their contextvar and set it again across the block
+   (`connection/hooks.py`), so a stale write-back can drop or revive a registration in a shared
+   Context (#97, ADR-0005 Decisions 6 and 7).
 3. **One connection = one in-flight query.** Outside a transaction borrow a pooled connection
    per query and return it in `finally`/`async with` (buffered results: release before
    materialization). Inside `async_atomic` the connection is pinned to the task that opened it;

@@ -1,16 +1,18 @@
 """The in-memory store that answers the collect core's `Evaluate` requests in the unit tests
 (`tests/support/deletion/store.py`): it reads `exact` / `in` / `isnull` lookups on the model's
 own table under `AND` / `OR` / `NOT`, returns fresh copies sorted by pk as loaded from the
-QuerySet's alias, and refuses what it cannot read (a join, another lookup) instead of answering
+QuerySet's alias (a proxy QuerySet gets proxy instances of the concrete model's rows), and refuses what it cannot read (a join, another lookup) instead of answering
 wrongly."""
 
 import pytest
 from django.db.models import Q
 
 from harness.catalog.models import Hub, Rim, Spoke
+from tests.support.deletion.models import OwnerProxy, Ticket
 from tests.support.deletion.store import (
     HUB_PK,
     UnsupportedFilter,
+    classes_and_pks,
     pks_of,
     seeded_store,
     stored,
@@ -99,3 +101,21 @@ def test_where_shape_ignores_the_order_of_an_in_list():
     shapes = (where_shape(first), where_shape(second))
     # then
     assert shapes[0] == shapes[1]
+
+
+def test_store_answers_a_proxy_queryset_with_proxy_instances_of_the_concrete_rows():
+    # given
+    store = seeded_store()
+    # when
+    rows = store.answer(OwnerProxy.objects.using(ALIAS).filter(code="a"))
+    # then
+    assert classes_and_pks(rows) == [("OwnerProxy", 1)]
+
+
+def test_store_answers_a_to_field_relation_by_the_target_value():
+    # given
+    store = seeded_store()
+    # when
+    rows = store.answer(Ticket.objects.using(ALIAS).filter(owner__in=["a"]))
+    # then
+    assert pks_of(rows) == [1, 2]

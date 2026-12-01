@@ -20,7 +20,8 @@ and ``delete_query_of`` is the preamble of ``QuerySet.delete``. No request, no `
 # clearing; `force_collection` is not ported); the error messages of PROTECT and of `collect` are
 # built by `protect_error` / `protected_error` / `restricted_error` (f-strings, same text); `SET(...)` is recognised by its
 # closure's shape instead of being called (`classify_on_delete`); `related_objects` gives its
-# QuerySet `FETCH_RAISE_PEERS`, and so does `delete_query_of` to the delete query (ADR-0013
+# QuerySet `FETCH_RAISE_PEERS` and drops the base manager's `prefetch_related` lookups, and so does
+# `delete_query_of` to the delete query (ADR-0013
 # Decision 10: the collected instances never lazy-load); `delete_query_of` also clears the delete
 # query's deferred loading, and `collect` keeps every field of a model whose instances may read one
 # while they are built (`can_defer`): Django would load such a field with one query per instance.
@@ -353,7 +354,7 @@ class CollectorState:
         """
         Get a QuerySet of the related model to objs via related fields (with
         ``FETCH_RAISE_PEERS``, as every QuerySet asyncopation evaluates for the caller: ADR-0013
-        Decision 10).
+        Decision 10; without the base manager's ``prefetch_related`` lookups: Decision 1).
         """
         predicate = Q.create(  # ty: ignore[missing-attribute] - missing from django-types
             [(f"{related_field.name}__in", objs) for related_field in related_fields],
@@ -362,6 +363,7 @@ class CollectorState:
         return (
             related_model._base_manager.using(self.using)
             .filter(predicate)
+            .prefetch_related(None)
             .fetch_mode(FETCH_RAISE_PEERS)
         )
 

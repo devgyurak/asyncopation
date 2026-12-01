@@ -153,6 +153,142 @@ class StrictPurgeable(_Labelled):
     aobjects = AsyncObjects()
 
 
+# -- PROTECT reached through a CASCADE (review M5) ------------------------------------------------
+class Root(_Labelled):
+    """Deleting a root cascades to its branches; a branch may be pinned (PROTECT) and clamped
+    (PROTECT), and a root may be staked (PROTECT): the nested ``ProtectedError`` of a branch is
+    caught by the root's ``collect`` and re-keyed by ``Branch.root``."""
+
+    name = models.CharField(max_length=10)
+
+
+class Branch(_Labelled):
+    root = models.ForeignKey(Root, on_delete=models.CASCADE, related_name="branches")
+
+
+class Pin(_Labelled):
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name="pins")
+
+
+class PinNote(_Labelled):
+    """Cascades from a pin, so the collector would defer every pin field but ``id`` (the field a
+    note references): the pins in the ``ProtectedError`` would be deferred."""
+
+    pin = models.ForeignKey(Pin, on_delete=models.CASCADE, related_name="notes")
+
+
+class Clamp(_Labelled):
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name="clamps")
+
+
+class Stake(_Labelled):
+    root = models.ForeignKey(Root, on_delete=models.PROTECT, related_name="stakes")
+
+
+# -- a FK with `to_field` and a proxy model (review m23) -------------------------------------------
+class Owner(_Labelled):
+    """Referenced by its unique ``code`` (``Ticket.owner`` has ``to_field="code"``)."""
+
+    code = models.CharField(max_length=10, unique=True)
+
+
+class OwnerProxy(Owner):
+    """A proxy of ``Owner``: ``Badge.holder`` points to it, so the collector's dependencies and
+    ``sort()`` go through its ``concrete_model``."""
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        proxy = True
+
+
+class Ticket(_Labelled):
+    owner = models.ForeignKey(
+        Owner, to_field="code", on_delete=models.CASCADE, related_name="tickets"
+    )
+    note = models.CharField(max_length=10, default="")
+
+
+class Stub(_Labelled):
+    """Cascades from a ticket, so tickets are collected (not fast-deleted)."""
+
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="stubs")
+
+
+class Badge(_Labelled):
+    holder = models.ForeignKey(OwnerProxy, on_delete=models.CASCADE, related_name="badges")
+
+
+# -- a base manager that prefetches (review m9) ---------------------------------------------------
+class _PrefetchingManager(models.Manager):
+    """A base manager whose QuerySets carry a ``prefetch_related`` lookup."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().prefetch_related("shelf")
+
+
+class Shelf(_Labelled):
+    name = models.CharField(max_length=10)
+
+
+class Bin(_Labelled):
+    """Collected through ``Bin._base_manager`` (a prefetching manager): cascades to ``Lid`` so the
+    bins are evaluated, not fast-deleted."""
+
+    shelf = models.ForeignKey(Shelf, on_delete=models.CASCADE, related_name="bins")
+
+    objects = models.Manager()
+    prefetching = _PrefetchingManager()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        base_manager_name = "prefetching"
+
+
+class Lid(_Labelled):
+    bin = models.ForeignKey(Bin, on_delete=models.CASCADE, related_name="lids")
+
+
+# -- a soft-delete QuerySet (review M2) and a manager defining delete() (m13 / m24) --------------
+class SoftDeleteQuerySet(models.QuerySet):
+    """Overrides ``delete()`` (a soft delete: an UPDATE, no cascade)."""
+
+    def delete(self) -> Any:
+        return self.update(name="removed")
+
+
+class SuperDeleteQuerySet(models.QuerySet):
+    """Overrides ``delete()`` and calls Django's: still not Django's own function."""
+
+    def delete(self) -> Any:
+        return super().delete()
+
+
+class SoftDeletable(_Labelled):
+    name = models.CharField(max_length=10)
+
+    objects = SoftDeleteQuerySet.as_manager()
+    aobjects = AsyncObjects()
+
+
+class _DeletingManager(models.Manager):
+    """A manager that defines ``delete()`` itself (its QuerySet class is Django's)."""
+
+    def delete(self) -> Any:
+        return self.get_queryset().delete()
+
+
+class ManagerDeletable(_Labelled):
+    objects = _DeletingManager()
+    aobjects = AsyncObjects()
+
+
+def soft_delete_queryset(cls: Any = SoftDeleteQuerySet) -> Any:
+    """An unevaluated ``cls`` QuerySet over ``SoftDeletable`` (no I/O)."""
+    return cls(model=SoftDeletable)
+
+
 def base_manager_of_hub() -> Any:
     """A ``BaseManager.from_queryset(QuerySet)`` manager (a manager that is no ``Manager``) bound to
     ``Hub``: it has no ``delete()`` either."""

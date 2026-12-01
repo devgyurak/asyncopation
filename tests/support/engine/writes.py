@@ -7,7 +7,9 @@ with ``CompileOnlyConnectionError``), ``Compile`` is answered by the real compil
 by the next scripted answer (an EMPTY statement takes none: ``[]`` for MULTI, ``None`` for SINGLE
 and ROWCOUNT, as ``execute_multi`` / ``execute_single`` / ``execute_rowcount`` answer it),
 ``MarkForRollbackOnError`` / ``Atomic`` by driving their nested core the same way (its requests are
-recorded in the same trace, after the wrapping request), and ``SendSignal`` by ``[]``. An
+recorded in the same trace, after the wrapping request), and ``SendSignal`` by ``[]`` (or, with
+``send_signals=True``, by ``Signal.send`` to the connected sync receivers, so a receiver that
+connects or disconnects receivers changes what the core asks next, as under ``Signal.asend``). An
 ``Exception`` raised while serving is thrown into the core. Scripted answers left over when the core
 returned are a broken script: ``drive_scripted`` raises ``UnusedAnswers`` (when the core raised,
 they are only recorded in ``WriteTrace.unused``). ``tests/unit/engine/test_drive_scripted.py``
@@ -113,7 +115,12 @@ class _Done:
 
 
 def drive_scripted(
-    core: Any, alias: str, answers: list[Any] | tuple[Any, ...] = (), *, wrapper: Any = None
+    core: Any,
+    alias: str,
+    answers: list[Any] | tuple[Any, ...] = (),
+    *,
+    wrapper: Any = None,
+    send_signals: bool = False,
 ) -> WriteTrace:
     """Run ``core`` to its end (see the module docstring); the core's error is recorded, leftover
     answers of a core that returned raise ``UnusedAnswers``."""
@@ -121,7 +128,7 @@ def drive_scripted(
     queue = list(answers)
     used = make_wrapper(alias) if wrapper is None else wrapper
     try:
-        trace.result = _drive(core, alias, used, queue, trace)
+        trace.result = _drive(core, alias, used, queue, trace, send_signals)
     except Exception as exc:
         trace.error = exc
         trace.unused = queue
@@ -131,7 +138,14 @@ def drive_scripted(
     return trace
 
 
-def _drive(core: Any, alias: str, wrapper: Any, queue: list[Any], trace: WriteTrace) -> Any:
+def _drive(
+    core: Any,
+    alias: str,
+    wrapper: Any,
+    queue: list[Any],
+    trace: WriteTrace,
+    send_signals: bool = False,
+) -> Any:
     def step(advance: Callable[..., Any], *args: Any) -> Any:
         with compile_scope(alias, wrapper, autocommit=True):
             try:
@@ -143,7 +157,7 @@ def _drive(core: Any, alias: str, wrapper: Any, queue: list[Any], trace: WriteTr
     while not isinstance(request, _Done):
         trace.requests.append(request)
         try:
-            answer = _serve(request, alias, wrapper, queue, trace)
+            answer = _serve(request, alias, wrapper, queue, trace, send_signals)
         except Exception as exc:
             request = step(core.throw, exc)
         else:
@@ -151,7 +165,14 @@ def _drive(core: Any, alias: str, wrapper: Any, queue: list[Any], trace: WriteTr
     return request.value
 
 
-def _serve(request: Any, alias: str, wrapper: Any, queue: list[Any], trace: WriteTrace) -> Any:
+def _serve(
+    request: Any,
+    alias: str,
+    wrapper: Any,
+    queue: list[Any],
+    trace: WriteTrace,
+    send_signals: bool = False,
+) -> Any:
     if isinstance(request, Compile):
         compiled = compile_statement(
             request.query,
@@ -170,8 +191,10 @@ def _serve(request: Any, alias: str, wrapper: Any, queue: list[Any], trace: Writ
             raise NoScriptedAnswer(f"no scripted answer for {request.compiled.sql}")
         return queue.pop(0)
     if isinstance(request, (MarkForRollbackOnError, Atomic)):
-        return _drive(request.core, alias, wrapper, queue, trace)
+        return _drive(request.core, alias, wrapper, queue, trace, send_signals)
     if isinstance(request, SendSignal):
+        if send_signals:
+            return request.signal.send(request.sender, **request.named)
         return []
     raise TypeError(f"drive_scripted() serves no {type(request).__name__} request")
 

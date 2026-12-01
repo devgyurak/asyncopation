@@ -18,7 +18,8 @@ raised before the delete core writes anything.
 # ADR-0013 Decision 6); until #22's last PR a model with a concrete parent and a private field with
 # `bulk_related_objects` (GenericRelation) raise NotImplementedError where Django would read them;
 # CASCADE reads `can_defer_constraint_checks` from the argument the entry function read from the
-# compile-only wrapper; `force_collection` is not ported.
+# compile-only wrapper; the related objects of a PROTECT / RESTRICT relation are not deferred (they
+# end up in the error); `force_collection` is not ported.
 
 from __future__ import annotations
 
@@ -152,6 +153,9 @@ class _Collect:
                     sub_objs.query.select_related
                     or state._has_signal_listeners(related_model)
                     or not state.can_defer(related_model)
+                    # Their objects end up in ProtectedError / RestrictedError, read by the caller.
+                    or kind is OnDelete.PROTECT
+                    or kind is OnDelete.RESTRICT
                 ):
                     sub_objs = sub_objs.only(*state.referenced_fields(related_model))
                 lazy = kind is OnDelete.SET_NULL or kind is OnDelete.SET_VALUE

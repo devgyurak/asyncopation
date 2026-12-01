@@ -23,6 +23,7 @@ from tests.support.deletion.scripted import (
     django_collect,
     evaluate_deferrals,
     evaluated_attnames,
+    expected_trace,
     fast_delete_labels,
     field_update_values,
     instances_in_pk_order,
@@ -55,8 +56,9 @@ def test_collect_core_makes_django_s_requests_in_django_s_order(alias, case, var
     django = django_collect(case, alias, variant)
     # when
     ours = our_collect(case, alias, variant)
-    # then
-    assert ours.trace == django.trace
+    # then: the same requests, aliases included; the rows of a PROTECT / RESTRICT relation are
+    # loaded whole (ADR-0013 Decision 10, `expected_trace`)
+    assert ours.trace == expected_trace(django.trace)
 
 
 @pytest.mark.parametrize("variant", VARIANT_NAMES)

@@ -39,6 +39,10 @@ from asyncopation.query.queryset import (
 
 __all__ = ["AsyncObjects"]
 
+# The queryset-only names whose refusal suggests `.all()` first (the others, `as_manager`, ...,
+# make no sense on a QuerySet of the manager either).
+_DELETES = frozenset({"delete", "adelete"})
+
 # The manager-level evaluators (step 3): the single source of their names.
 EVALUATORS = ("alist", "aget", "afirst", "acount", "aexists")
 
@@ -181,12 +185,18 @@ class AsyncObjects:
         manager = self._asyncopation_manager
         if manager is None:
             raise self._asyncopation_unbound(name)
-        if dm.is_queryset_only(manager, name) and not hasattr(manager, name):
+        if not hasattr(manager, name) and dm.is_queryset_only(manager, name):
             # Django keeps `delete()` / `adelete()` off managers: neither exists here (ADR-0013
-            # Decision 1), as `Model.objects.delete` does not.
+            # Decision 1), as `Model.objects.delete` does not. (`hasattr` first: it is the cheap
+            # test, and a manager that defines the name keeps the blocking tables.)
+            hint = (
+                f"filter first, e.g. aobjects.all().{name}()"
+                if name in _DELETES
+                else "Django keeps it off managers"
+            )
             raise AttributeError(
                 f"{type(self).__name__!r} object has no attribute {name!r} (QuerySet.{name}() is "
-                "queryset-only: filter first, e.g. aobjects.all()." + name + "())"
+                f"queryset-only: {hint})"
             )
         refuse_blocked(name)
         if dm.is_queryset_copy(manager, name):

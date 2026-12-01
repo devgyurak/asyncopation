@@ -16,6 +16,7 @@ from django.dispatch import Signal
 from asyncopation.compile.wrapper import AUTOCOMMIT
 from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
+from asyncopation.deletion.delete import delete_core
 from asyncopation.engine.compiled import CompiledQuery, ResultKind
 from asyncopation.engine.runner import (
     Atomic,
@@ -38,6 +39,7 @@ from asyncopation.testing import ExecResult
 from asyncopation.transaction import async_atomic
 from harness.catalog.models import Book, Restaurant
 from tests.support.connection_entry import has_entry
+from tests.support.deletion.deleting import HUB_2_ANSWERS, planned, single_rim_plan
 from tests.support.engine.cores import book_query
 from tests.support.engine.evaluate import ALIAS, CompileEnv
 from tests.support.engine.writes import (
@@ -447,9 +449,33 @@ SCRIPTS: dict[str, tuple[Callable[[str], Core[Any]], list[Any]]] = {
         lambda alias: update_queryset_core(books_over(alias), {"pages": 5}, alias),
         [7],
     ),
+    # the branches of drive_scripted that serve nested cores and signals (review m20)
+    "atomic": (lambda alias: atomic_raw_delete(alias), [4]),
+    "atomic-with-a-savepoint": (lambda alias: atomic_raw_delete(alias, savepoint=True), [4]),
+    "marked-delete-batch": (lambda alias: marked_delete_batch(), [100, 50]),
+    "send-signal": (lambda alias: signalled_raw_delete(alias), [4]),
+    "delete-core-of-a-cascade": (lambda alias: delete_core(planned("hub-2", alias)), HUB_2_ANSWERS),
+    "delete-core-of-one-instance": (lambda alias: delete_core(single_rim_plan(alias)), [1]),
 }
 """Write cores with the answers their statements get: an int is a ROWCOUNT statement's count, a
 list a MULTI statement's rows."""
+
+
+def atomic_raw_delete(alias: str, *, savepoint: bool = False) -> Core[Any]:
+    """``_raw_delete`` inside an ``Atomic`` request (the delete core's block)."""
+    return (yield Atomic(raw_delete_core(books_over(alias)), savepoint=savepoint))
+
+
+def marked_delete_batch() -> Core[Any]:
+    """``delete_batch`` of 150 books under ``MarkForRollbackOnError``."""
+    return (yield MarkForRollbackOnError(delete_batch_core(Book, pks(150))))
+
+
+def signalled_raw_delete(alias: str) -> Core[Any]:
+    """A ``SendSignal`` of a signal without receivers (``asend`` answers ``[]``), then a delete."""
+    responses = yield SendSignal(Signal(), Book, {"instance": None})
+    count = yield from raw_delete_core(books_over(alias))
+    return responses, count
 
 
 def driver_results(answers: list[Any]) -> list[Any]:
@@ -479,5 +505,11 @@ async def drive_both_ways(env: CompileEnv, name: str) -> DrivenTwice:
     trace: WriteTrace = drive_scripted(build(ALIAS), ALIAS, answers)
     env.default.queue(*driver_results(answers))
     result = await run_core(build(ALIAS), ALIAS)
-    executed = [(statement.sql, statement.params) for statement in env.default.statements]
+    # BEGIN / COMMIT / SAVEPOINT are the runner's (transaction-control calls carry no SQL);
+    # drive_scripted serves an Atomic without them
+    executed: list[tuple[str | None, Any]] = [
+        (statement.sql, statement.params)
+        for statement in env.default.statements
+        if statement.sql is not None
+    ]
     return DrivenTwice(Driven(trace.result, list(trace.executed)), Driven(result, executed))

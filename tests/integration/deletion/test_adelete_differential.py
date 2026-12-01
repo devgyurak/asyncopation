@@ -3,7 +3,8 @@ Validation): the result (total and per-model counts, in Django's order), the row
 table keeps (CASCADE, nullable CASCADE, PROTECT, RESTRICT and its diamond, SET_NULL, SET_DEFAULT,
 SET(value), DO_NOTHING, the DB_* handlers, an MTI parent), `ProtectedError` / `RestrictedError`
 with Django's message and objects, the model signals with their arguments, the pks of the deleted
-instances and the statement counts, in autocommit and inside `async_atomic`."""
+instances and the statements (verb and table, one by one), in autocommit and inside
+`async_atomic`."""
 
 import pytest
 from hypothesis import given, settings
@@ -17,6 +18,8 @@ from tests.support.deletion.live import (
     CHANGING_WITH_RECEIVERS,
     COUNTED_PARAMS,
     ERRORS,
+    MANAGER_KINDS,
+    POST_INIT_READERS,
     RECEIVER_CASE_NAMES,
     autocommit_counts,
     build_spec,
@@ -28,6 +31,7 @@ from tests.support.deletion.live import (
     origin_identity,
     result_labels,
     signalled_senders,
+    spec_receivers,
 )
 from tests.support.strategies import DeletionSpec, deletion_specs
 
@@ -118,12 +122,13 @@ async def test_adelete_sets_the_deleted_instances_pks_to_none(delete_env, name):
 
 # --------------------------------------------------------------------------- statement counts
 @pytest.mark.parametrize(("name", "receivers"), COUNTED_PARAMS)
-async def test_adelete_inside_a_block_runs_as_many_statements_as_django(
+async def test_adelete_inside_a_block_runs_django_s_statements_in_django_s_order(
     delete_env, name, receivers
 ):
     # when: both sides inside a block (no BEGIN / COMMIT on either)
     pair = await compare(name, receivers=receivers, mode="in-block")
-    # then
+    # then: each statement's verb and table, not only their number
+    assert pair.ours.shapes == pair.django.shapes
     assert pair.ours.statements == pair.django.statements
 
 
@@ -135,6 +140,7 @@ async def test_adelete_in_autocommit_runs_as_many_statements_as_django(delete_en
     assert (counts.our_result, counts.our_error) == (counts.django_result, None)
     assert counts.ours == counts.django
     assert counts.our_controls == counts.django_controls
+    assert counts.our_shapes == counts.django_shapes
 
 
 async def test_adelete_with_prefetch_related_runs_fewer_statements_than_django(delete_env):
@@ -201,15 +207,17 @@ async def test_adelete_resolves_the_restrict_diamond_through_the_artist(delete_e
 @settings(max_examples=25)
 @given(spec=deletion_specs())
 async def test_adelete_of_random_querysets_matches_django(delete_env, spec: DeletionSpec):
-    # given
+    # given: no receivers, receivers for every sender or for one model only
     build = build_spec(spec.root, spec.names)
+    receivers = spec_receivers(spec.receivers)
     # when: our side inside a rolled-back block, so every example starts from the seed
-    pair = await compare_build(build, mode="in-block")
+    pair = await compare_build(build, receivers=receivers, mode="in-block")
     # then
-    assert (pair.ours.result, pair.ours.error, pair.ours.rows) == (
+    assert (pair.ours.result, pair.ours.error, pair.ours.rows, pair.ours.calls) == (
         pair.django.result,
         pair.django.error,
         pair.django.rows,
+        pair.django.calls,
     )
 
 
@@ -239,14 +247,22 @@ async def test_adelete_gives_receivers_fully_loaded_instances_of_a_deferred_quer
     assert set(deferred) == {()}
 
 
-@pytest.mark.parametrize("name", ["hub-2", "spokes-of-hub-5"])
+@pytest.mark.parametrize("name", sorted(POST_INIT_READERS))
 async def test_adelete_with_a_post_init_receiver_reading_a_field_matches_django(delete_env, name):
-    # when: Spoke's post_init receiver reads `position` (Django defers it and loads it per
+    # when: a cascaded model's post_init receiver reads a field (Django defers it and loads it per
     # instance; we load every field instead of raising SynchronousOnlyOperation)
     pair = await compare_with_post_init_reader(name)
     # then
     assert pair.ours.error is None
     assert (pair.ours.result, pair.ours.rows) == (pair.django.result, pair.django.rows)
+
+
+@pytest.mark.parametrize("name", sorted(POST_INIT_READERS))
+async def test_a_post_init_reader_case_reaches_a_deferred_cascade_in_django(delete_env, name):
+    # when: both sides inside a block
+    pair = await compare_with_post_init_reader(name, mode="in-block")
+    # then: Django loaded the deferred field with extra queries, so the case reaches `can_defer`
+    assert pair.django.statements > pair.ours.statements
 
 
 async def test_adelete_hands_receivers_the_queryset_aq_wrapped_as_origin(delete_env):
@@ -257,7 +273,7 @@ async def test_adelete_hands_receivers_the_queryset_aq_wrapped_as_origin(delete_
     assert (origins.all_the_wrapped_queryset, origins.django_all_the_queryset) == (True, True)
 
 
-@pytest.mark.parametrize("kind", ["aq-all", "aobjects-all"])
+@pytest.mark.parametrize("kind", MANAGER_KINDS)
 async def test_adelete_of_a_manager_s_all_matches_django(delete_env, kind):
     # when
     ours, django = await manager_all_deletes(kind)

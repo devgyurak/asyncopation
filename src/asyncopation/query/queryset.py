@@ -12,7 +12,7 @@ from __future__ import annotations
 import copy
 import functools
 import inspect
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from typing import Any
 
 from django.db.models import Manager, QuerySet
@@ -141,17 +141,39 @@ class AsyncQuerySet:
         """Whether the QuerySet has any row (a ``LIMIT 1`` query unless the result cache is filled)."""
         return await evaluate_exists(self._queryset)
 
-    async def adelete(self) -> tuple[int, dict[str, int]]:
-        """Delete the rows with Django's cascade rules, as ``QuerySet.delete()`` (ADR-0013): the
-        number of deleted rows and the count per model label. ``pre_delete`` / ``post_delete`` are
-        sent with ``Signal.asend``; queryset-only, as in Django: ``Model.aobjects`` has none and the
-        wrapper of a manager (``aq(Model.objects)``) raises ``AttributeError`` (``all()`` first)."""
+    def adelete(self) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
+        """Delete the rows with Django's cascade rules, as ``QuerySet.delete()`` (ADR-0013): await
+        it for the number of deleted rows and the count per model label. ``pre_delete`` /
+        ``post_delete`` are sent with ``Signal.asend``.
+
+        Checked when called, before the coroutine exists (ADR-0013 Decision 1): queryset-only, as
+        in Django, so the wrapper of a manager (``aq(Model.objects)``) raises ``AttributeError``
+        (``all()`` first; ``Model.aobjects`` has no ``adelete`` either); a QuerySet whose class
+        overrides ``delete()`` (a soft delete) raises ``NotImplementedError``, because the ported
+        ``QuerySet.delete`` would bypass the override and hard-delete with cascades."""
         if self._manager:
             raise AttributeError(
                 "'AsyncQuerySet' of a manager has no adelete(): QuerySet.delete() is "
                 "queryset-only, as Manager.delete does not exist; use aq(manager.all()).adelete()"
             )
-        return await delete_queryset(self._queryset)
+        queryset_class = type(self._queryset)
+        if queryset_class.delete not in _DJANGO_FUNCTIONS:
+            raise NotImplementedError(
+                f"aq(qs).adelete() of a {queryset_class.__qualname__}: the class overrides "
+                "delete(), which asyncopation's port of Django's QuerySet.delete would bypass "
+                "(a soft delete would become a hard delete with cascades); call that delete() "
+                "through Django instead (#22)"
+            )
+        return self._adelete()
+
+    async def _adelete(self) -> tuple[int, dict[str, int]]:
+        result = await delete_queryset(self._queryset)
+        if self._prefetched:
+            # The QuerySet was wrapped as it is because its cache was filled (a prefetched related
+            # manager); the delete emptied that cache, so later reads go through a raising clone.
+            self._queryset = _raise_clone(self._queryset)
+            self._prefetched = False
+        return result
 
     async def __aiter__(self) -> AsyncIterator[Any]:
         """Iterate the rows: evaluates like :meth:`alist` (filling the result cache) first."""

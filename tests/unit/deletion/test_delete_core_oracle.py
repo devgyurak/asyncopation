@@ -1,0 +1,78 @@
+"""The delete core (ADR-0013 Decision 5) beside Django's `Collector.delete` over the same collect
+(no database, `tests/support/deletion/delete_oracle.py`): the same transaction requests, statements
+(SQL and parameters) and signals in the same order, and the same result, under five receiver
+scenarios. A `SendSignal` is asked only when a receiver would run, checked per instance as
+`Signal.asend` returns early (review M3): none without receivers, only for the model that has one,
+for the spokes once a hub's receiver connected theirs, and not for the later spokes once a spoke's
+receiver disconnected itself."""
+
+import pytest
+
+from tests.support.deletion.delete_oracle import (
+    SCENARIO_NAMES,
+    django_delete,
+    our_delete,
+    signal_events,
+    signal_senders,
+)
+
+CASES = [
+    pytest.param("hub-2", "postgresql", id="hub-2"),
+    pytest.param("hub-2", "mysql", id="hub-2-mysql"),
+    pytest.param("artist-2", "postgresql", id="artist-2"),
+    pytest.param("hubs-2-to-5", "postgresql", id="hubs-2-to-5"),
+]
+
+
+# --------------------------------------------------------------------------- against Django
+@pytest.mark.parametrize("scenario", SCENARIO_NAMES)
+@pytest.mark.parametrize(("case", "variant"), CASES)
+def test_delete_core_makes_django_s_requests_in_django_s_order(alias, case, variant, scenario):
+    # given
+    django = django_delete(case, alias, scenario, variant)
+    # when
+    ours = our_delete(case, alias, scenario, variant)
+    # then
+    assert ours.events == django.events
+
+
+@pytest.mark.parametrize("scenario", SCENARIO_NAMES)
+@pytest.mark.parametrize(("case", "variant"), CASES)
+def test_delete_core_returns_django_s_counts(alias, case, variant, scenario):
+    # given
+    django = django_delete(case, alias, scenario, variant)
+    # when
+    ours = our_delete(case, alias, scenario, variant)
+    # then
+    assert (ours.result, ours.error) == (django.result, None)
+
+
+# --------------------------------------------------------------------------- readable pins
+def test_delete_core_asks_no_send_signal_without_receivers(alias):
+    # when
+    ours = our_delete("hub-2", alias, "no-receivers")
+    # then
+    assert signal_events(ours) == []
+
+
+def test_delete_core_signals_only_the_model_that_has_receivers(alias):
+    # when
+    ours = our_delete("hub-2", alias, "receivers-for-spokes-only")
+    # then: the three spokes, pre_delete and post_delete; never the hub
+    assert signal_senders(ours) == {"catalog.Spoke"}
+    assert len(signal_events(ours)) == 6
+
+
+def test_delete_core_signals_receivers_a_receiver_connected_during_the_delete(alias):
+    # when: the hub's pre_delete receiver connects the spokes' receivers
+    ours = our_delete("hub-2", alias, "hub-receiver-connects-spoke-receivers")
+    # then
+    assert signal_senders(ours) == {"catalog.Hub", "catalog.Spoke"}
+    assert len(signal_events(ours)) == 8
+
+
+def test_delete_core_stops_signalling_once_the_last_receiver_disconnected(alias):
+    # when: the spokes' only receiver disconnects itself at its first call
+    ours = our_delete("hub-2", alias, "spoke-receiver-disconnects-itself")
+    # then: checked per instance, so the later spokes are not signalled
+    assert signal_events(ours) == [("signal", "pre_delete", "catalog.Spoke", 104)]

@@ -23,7 +23,7 @@ from operator import attrgetter, or_
 from types import SimpleNamespace
 from typing import Any
 
-from django.db.models import QuerySet, signals
+from django.db.models import PROTECT, RESTRICT, QuerySet, signals
 from django.db.models import deletion as _deletion
 
 from asyncopation.engine.runner import BatchSize, Evaluate
@@ -43,7 +43,17 @@ from harness.catalog.models import (
     Spoke,
     Venue,
 )
-from tests.support.deletion.models import CustomTarget, LookalikeTarget, Node, Target
+from tests.support.deletion.models import (
+    Branch,
+    CustomTarget,
+    LookalikeTarget,
+    Node,
+    Owner,
+    OwnerProxy,
+    Root,
+    Shelf,
+    Target,
+)
 from tests.support.deletion.store import (
     Store,
     UnsupportedFilter,
@@ -85,6 +95,18 @@ COLLECT_CASES: dict[str, Callable[[str], QuerySet[Any]]] = {
     "no-match": lambda alias: Hub.objects.using(alias).filter(name="nothing"),
     "empty": lambda alias: Hub.objects.using(alias).filter(pk__in=[]),
     "self-dependent": lambda alias: Node.objects.using(alias).filter(pk=2),
+    # PROTECT reached through a CASCADE (review M5): the branches' ProtectedError is re-keyed by
+    # the root's collect; root-1 also has a direct PROTECT (two relations in one message)
+    "root-pinned-through-cascade": lambda alias: Root.objects.using(alias).filter(name="root-3"),
+    "root-two-protecting-relations": lambda alias: Root.objects.using(alias).filter(name="root-1"),
+    "root-unprotected": lambda alias: Root.objects.using(alias).filter(name="root-2"),
+    "branches-pinned-and-clamped": lambda alias: Branch.objects.using(alias).filter(root_id=1),
+    # a FK with to_field and a proxy (review m23)
+    "owner-a": lambda alias: Owner.objects.using(alias).filter(code="a"),
+    "owner-proxy-a": lambda alias: OwnerProxy.objects.using(alias).filter(code="a"),
+    "owners": lambda alias: Owner.objects.using(alias).all(),
+    # collected through a base manager with prefetch_related lookups (review m9)
+    "shelf-1": lambda alias: Shelf.objects.using(alias).filter(name="shelf-1"),
 }
 """QuerySets Django's collector and ours must collect alike (the store has their rows)."""
 
@@ -92,8 +114,11 @@ COLLECT_CASE_NAMES = sorted(COLLECT_CASES)
 REFUSED_BY_DJANGO = [
     "album-0-restricted",
     "artist-0-restricted",
+    "branches-pinned-and-clamped",
     "hub-0-protected",
     "hubs-0-1-protected",
+    "root-pinned-through-cascade",
+    "root-two-protecting-relations",
 ]
 """The cases Django's collector refuses (``ProtectedError`` / ``RestrictedError``)."""
 PLANNED_CASE_NAMES = sorted(set(COLLECT_CASES) - set(REFUSED_BY_DJANGO))
@@ -144,11 +169,16 @@ def django_del_query(queryset: QuerySet[Any]) -> QuerySet[Any]:
 
 # -- request descriptions ------------------------------------------------------------------------
 def describe_evaluate(queryset: Any) -> tuple[Any, ...]:
+    """``("Evaluate", label, where shape, deferred shape, alias)``: the alias is the QuerySet's own
+    ``_db`` (never the router's answer), so a lost ``.using()`` shows. ``only()`` of no field
+    loads every field, as no deferral does: both are ``WHOLE``."""
+    deferred = deferred_shape(queryset)
     return (
         "Evaluate",
         queryset.model._meta.label,
         where_shape(queryset.query.where),
-        deferred_shape(queryset),
+        WHOLE if not deferred[0] else deferred,
+        queryset._db,
     )
 
 
@@ -172,6 +202,110 @@ def _error_view(error: BaseException | None) -> tuple[Any, ...] | None:
         objects = getattr(error, "restricted_objects", None)
     keys = None if objects is None else tuple(sorted((o._meta.label, o.pk) for o in objects))
     return type(error).__name__, str(error.args[0]) if error.args else "", keys
+
+
+# -- whole rows for PROTECT / RESTRICT (review m10) --------------------------------------------------
+WHOLE = ((), True)
+"""``deferred_shape`` of a QuerySet that loads every field (no ``only()`` / ``defer()``)."""
+
+
+def _model_of(label: str) -> Any:
+    from django.apps import apps
+
+    from tests.support.deletion.models import registry
+
+    models = {model._meta.label: model for model in apps.get_models()}
+    models.update({model._meta.label: model for model in registry.get_models()})
+    return models[label]
+
+
+def _lookup_attnames(shape: Any) -> set[str]:
+    """The attnames of every lookup in a ``where_shape``."""
+    if len(shape) == 3 and isinstance(shape[2], tuple) and shape[0] in ("AND", "OR"):
+        return set().union(*(_lookup_attnames(child) for child in shape[2]))
+    if shape == ("nothing",):
+        return set()
+    return {shape[0]}
+
+
+def over_protect_or_restrict(entry: tuple[Any, ...]) -> bool:
+    """Whether a trace entry evaluates the rows of a PROTECT or RESTRICT relation (its filter is
+    on such a foreign key of the model)."""
+    if entry[0] != "Evaluate":
+        return False
+    model = _model_of(entry[1])
+    fields = {field.attname: field for field in model._meta.concrete_fields}
+    return any(
+        getattr(getattr(fields.get(attname), "remote_field", None), "on_delete", None)
+        in (PROTECT, RESTRICT)
+        for attname in _lookup_attnames(entry[2])
+    )
+
+
+def expected_trace(django_trace: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+    """Django's trace with the one divergence of ADR-0013 Decision 10 (review m10): the rows of a
+    PROTECT or RESTRICT relation end up in ``ProtectedError.protected_objects`` /
+    ``RestrictedError.restricted_objects``, which the caller reads after the error, so they are
+    loaded whole (Django defers their non-referenced fields and loads them lazily)."""
+    return [
+        (*entry[:3], WHOLE, *entry[4:]) if over_protect_or_restrict(entry) else entry
+        for entry in django_trace
+    ]
+
+
+def trace_deferrals(trace: list[tuple[Any, ...]], label: str) -> list[Any]:
+    """The deferred shape of every ``Evaluate`` entry over ``label`` in ``trace``, in order."""
+    return [entry[3] for entry in trace if entry[0] == "Evaluate" and entry[1] == label]
+
+
+def protect_or_restrict_labels(trace: list[tuple[Any, ...]]) -> list[str]:
+    """The labels of the trace's evaluations of a PROTECT / RESTRICT relation, in order."""
+    return [entry[1] for entry in trace if over_protect_or_restrict(entry)]
+
+
+def evaluated_prefetch_lookups(run: CollectRun, label: str) -> set[tuple[Any, ...]]:
+    """The ``prefetch_related`` lookups of every ``Evaluate`` request over ``label``."""
+    return {
+        tuple(request.queryset._prefetch_related_lookups)
+        for request in run.requests
+        if isinstance(request, Evaluate) and request.queryset.model._meta.label == label
+    }
+
+
+def evaluate_wheres(run: CollectRun, label: str) -> set[Any]:
+    """The ``where_shape`` of every ``Evaluate`` over ``label``."""
+    return {entry[2] for entry in run.trace if entry[0] == "Evaluate" and entry[1] == label}
+
+
+def evaluated_aliases(run: CollectRun) -> set[Any]:
+    """The ``_db`` of every QuerySet the run evaluated."""
+    return {entry[4] for entry in run.trace if entry[0] == "Evaluate"}
+
+
+@contextlib.contextmanager
+def default_returning(field_name: str, value: Any) -> Generator[None]:
+    """``Fallback.<field_name>``'s default becomes ``lambda: value`` (a callable that succeeds
+    without I/O); Django's cached ``_get_default`` is dropped and restored afterwards."""
+    model_field: Any = Fallback._meta.get_field(field_name)
+    saved_default = model_field.default
+    saved_cache = model_field.__dict__.pop("_get_default", None)
+    model_field.default = lambda: value
+    try:
+        yield
+    finally:
+        model_field.default = saved_default
+        model_field.__dict__.pop("_get_default", None)
+        if saved_cache is not None:
+            model_field.__dict__["_get_default"] = saved_cache
+
+
+def collected_with_default(case: str, alias: str, value: Any, side: str) -> CollectRun:
+    """``our_collect`` / ``django_collect`` of ``case`` while ``Fallback.defaulted``'s default is a
+    callable returning ``value``."""
+    with default_returning("defaulted", value):
+        if side == "ours":
+            return our_collect(case, alias)
+        return django_collect(case, alias)
 
 
 # -- our core --------------------------------------------------------------------------------------
@@ -498,25 +632,35 @@ __all__ = [
     "REFUSED_BY_DJANGO",
     "VARIANTS",
     "VARIANT_NAMES",
+    "WHOLE",
     "CollectRun",
     "PlanView",
     "brief",
     "can_defer",
+    "collected_with_default",
     "collected_with_post_init",
     "collector_view",
+    "default_returning",
     "django_collect",
     "django_del_query",
     "evaluate_deferrals",
+    "evaluate_wheres",
+    "evaluated_aliases",
     "evaluated_attnames",
+    "evaluated_prefetch_lookups",
+    "expected_trace",
     "fast_delete_labels",
     "field_update_values",
     "instances_in_pk_order",
     "later_evaluate_fetch_modes",
     "missing_words",
     "our_collect",
+    "over_protect_or_restrict",
     "plan_view",
     "post_init_on",
+    "protect_or_restrict_labels",
     "receivers_connected",
+    "trace_deferrals",
 ]
 
 

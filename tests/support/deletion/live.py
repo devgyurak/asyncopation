@@ -15,8 +15,13 @@ Hypothesis property does). Both sides compare:
 - the model signals when receivers are connected (``receivers=True``: which signal, sender,
   instance and its pk at the call, ``using``, and ``origin`` as type, model and where clause);
 - the pk of every instance ``pre_delete`` saw, after the delete returned (``None``);
-- the number of statements (in ``in-block`` mode both sides run inside a block, so neither sends
-  BEGIN / COMMIT; ``autocommit_counts`` compares a committed run with its BEGIN / COMMIT).
+- the statements, one by one by verb and table (``statement_shape``; in ``in-block`` mode both
+  sides run inside a block, so neither sends BEGIN / COMMIT; ``autocommit_counts`` compares a
+  committed run with its BEGIN / COMMIT).
+
+``receivers`` is ``False`` (none), ``True`` (every sender) or a ``Receivers`` (some senders only,
+and senders whose receivers the first hub ``pre_delete`` connects). ``around`` is a context manager
+factory entered around the delete call itself on both sides (not around reading the rows).
 
 Connected receivers change what is collected (no fast delete, no deferred fields), so
 ``receivers`` is a case dimension of its own. Every function only observes and returns an
@@ -28,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import itertools
+import re
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -226,20 +232,69 @@ class SignalLog:
 _UIDS = itertools.count()
 
 
+@dataclass(frozen=True)
+class Receivers:
+    """Which senders ``SignalLog``'s receivers are connected for: ``senders`` (``None``: every
+    sender) from the start, ``late_senders`` from the first ``pre_delete`` of a ``Hub`` (a
+    receiver connected while the delete runs)."""
+
+    senders: tuple[type[Model], ...] | None = None
+    late_senders: tuple[type[Model], ...] = ()
+
+
+EVERY_SENDER = Receivers()
+
+
+def receivers_setup(receivers: bool | Receivers) -> Receivers | None:
+    if receivers is True:
+        return EVERY_SENDER
+    if receivers is False:
+        return None
+    return receivers
+
+
+def _connect_log(log: SignalLog, senders: tuple[Any, ...] | None, uids: list[Any]) -> None:
+    for sender in senders or (None,):
+        uid = f"adelete-live-{next(_UIDS)}"
+        signals.pre_delete.connect(log.pre, sender=sender, weak=False, dispatch_uid=f"{uid}-pre")
+        signals.post_delete.connect(log.post, sender=sender, weak=False, dispatch_uid=f"{uid}-post")
+        uids.append((sender, uid))
+
+
 @contextlib.contextmanager
-def connected(log: SignalLog | None) -> Generator[None]:
-    """``log``'s receivers on ``pre_delete`` / ``post_delete`` for every sender (none for ``None``)."""
-    if log is None:
+def connected(log: SignalLog | None, setup: Receivers | None = EVERY_SENDER) -> Generator[None]:
+    """``log``'s receivers on ``pre_delete`` / ``post_delete`` as ``setup`` says (none for a
+    ``None`` log or setup)."""
+    if log is None or setup is None:
         yield
         return
-    uid = f"adelete-live-{next(_UIDS)}"
-    signals.pre_delete.connect(log.pre, weak=False, dispatch_uid=f"{uid}-pre")
-    signals.post_delete.connect(log.post, weak=False, dispatch_uid=f"{uid}-post")
+    uids: list[Any] = []
+    connector_uid = f"adelete-live-connector-{next(_UIDS)}"
+
+    def connect_late(sender: Any, **kwargs: Any) -> None:
+        signals.pre_delete.disconnect(sender=Hub, dispatch_uid=connector_uid)
+        _connect_log(log, setup.late_senders, uids)
+
+    _connect_log(log, setup.senders, uids)
+    if setup.late_senders:
+        signals.pre_delete.connect(connect_late, sender=Hub, weak=False, dispatch_uid=connector_uid)
     try:
         yield
     finally:
-        signals.pre_delete.disconnect(dispatch_uid=f"{uid}-pre")
-        signals.post_delete.disconnect(dispatch_uid=f"{uid}-post")
+        signals.pre_delete.disconnect(sender=Hub, dispatch_uid=connector_uid)
+        for sender, uid in uids:
+            signals.pre_delete.disconnect(sender=sender, dispatch_uid=f"{uid}-pre")
+            signals.post_delete.disconnect(sender=sender, dispatch_uid=f"{uid}-post")
+
+
+_TABLE = re.compile(r"\b(?:FROM|UPDATE|INTO)\s+[`\"]?(\w+)[`\"]?", re.IGNORECASE)
+
+
+def statement_shape(sql: str) -> tuple[str, str | None]:
+    """``(verb, first table)`` of a statement: ``("DELETE", "catalog_rim")``, ``("BEGIN", None)``."""
+    words = sql.split(None, 1)
+    match = _TABLE.search(sql)
+    return (words[0].upper() if words else "", match.group(1) if match else None)
 
 
 def describe_error(error: BaseException | None) -> tuple[Any, ...] | None:
@@ -268,6 +323,8 @@ class Side:
     pks_after: list[Any]
     statements: int
     controls: list[str]
+    shapes: list[tuple[str, str | None]] = field(default_factory=list)
+    """``statement_shape`` of every statement, in order."""
 
 
 @dataclass(frozen=True)
@@ -282,13 +339,22 @@ class Pair:
 
 
 # -- Django's side ---------------------------------------------------------------------------------
-def _django_side(build: Callable[[], QuerySet[Any]], receivers: bool) -> Side:
-    log = SignalLog() if receivers else None
+Around = Callable[[], contextlib.AbstractContextManager[Any]]
+
+
+def _django_side(
+    build: Callable[[], QuerySet[Any]],
+    receivers: bool | Receivers,
+    around: Around = contextlib.nullcontext,
+) -> Side:
+    setup = receivers_setup(receivers)
+    log = SignalLog() if setup else None
     result = error = None
-    with connected(log), transaction.atomic(using=ALIAS):
+    with connected(log, setup), transaction.atomic(using=ALIAS):
         with CaptureQueriesContext(connections[ALIAS]) as captured:
             try:
-                result = build().delete()
+                with around():
+                    result = build().delete()
             except Exception as exc:
                 error = exc
         rows = table_rows()
@@ -301,6 +367,7 @@ def _django_side(build: Callable[[], QuerySet[Any]], receivers: bool) -> Side:
         [] if log is None else log.pks_after,
         len(captured.captured_queries),
         django_controls(captured.captured_queries),
+        [statement_shape(query["sql"]) for query in captured.captured_queries],
     )
 
 
@@ -309,32 +376,41 @@ class _Rollback(Exception):
     """Raised to roll our block back on purpose."""
 
 
-async def _our_delete(build: Callable[[], QuerySet[Any]], recorder: Recorder) -> tuple[Any, Any]:
+async def _our_delete(
+    build: Callable[[], QuerySet[Any]], recorder: Recorder, around: Around = contextlib.nullcontext
+) -> tuple[Any, Any]:
     from asyncopation import aq, observe
 
     with observe(recorder):
         try:
-            return await aq(build()).adelete(), None
+            with around():
+                return await aq(build()).adelete(), None
         except Exception as exc:
             return None, exc
 
 
-async def _our_side(build: Callable[[], QuerySet[Any]], receivers: bool, mode: str) -> Side:
+async def _our_side(
+    build: Callable[[], QuerySet[Any]],
+    receivers: bool | Receivers,
+    mode: str,
+    around: Around = contextlib.nullcontext,
+) -> Side:
     from asyncopation.transaction import async_atomic
 
-    log = SignalLog() if receivers else None
+    setup = receivers_setup(receivers)
+    log = SignalLog() if setup else None
     recorder = Recorder()
     result: Any = None
     error: Any = None
     rows: dict[str, list[tuple[Any, ...]]] = {}
-    with connected(log):
+    with connected(log, setup):
         if mode == "autocommit":
-            result, error = await _our_delete(build, recorder)
+            result, error = await _our_delete(build, recorder, around)
             rows = await in_sync(table_rows)
         else:
             try:
                 async with async_atomic(ALIAS):
-                    result, error = await _our_delete(build, recorder)
+                    result, error = await _our_delete(build, recorder, around)
                     rows = await our_table_rows()
                     raise _Rollback
             except _Rollback:
@@ -347,20 +423,27 @@ async def _our_side(build: Callable[[], QuerySet[Any]], receivers: bool, mode: s
         [] if log is None else log.pks_after,
         len(recorder.started),
         observed_controls(recorder),
+        [statement_shape(sql) for sql in recorder.sqls],
     )
 
 
-async def compare(name: str, *, receivers: bool = False, mode: str = "autocommit") -> Pair:
+async def compare(
+    name: str, *, receivers: bool | Receivers = False, mode: str = "autocommit"
+) -> Pair:
     """Case ``name`` through Django (rolled back) and through ``aq(qs).adelete()``."""
     return await compare_build(CASES[name], receivers=receivers, mode=mode)
 
 
 async def compare_build(
-    build: Callable[[], QuerySet[Any]], *, receivers: bool = False, mode: str = "autocommit"
+    build: Callable[[], QuerySet[Any]],
+    *,
+    receivers: bool | Receivers = False,
+    mode: str = "autocommit",
+    around: Around = contextlib.nullcontext,
 ) -> Pair:
     seed = await in_sync(table_rows)
-    django = await in_sync(lambda: _django_side(build, receivers))
-    ours = await _our_side(build, receivers, mode)
+    django = await in_sync(lambda: _django_side(build, receivers, around))
+    ours = await _our_side(build, receivers, mode, around)
     return Pair(django, ours, seed)
 
 
@@ -374,23 +457,30 @@ class Counts:
     django_result: Any
     our_result: Any
     our_error: tuple[Any, ...] | None
+    django_shapes: list[tuple[str, str | None]] = field(default_factory=list)
+    our_shapes: list[tuple[str, str | None]] = field(default_factory=list)
 
 
-def _django_committed(build: Callable[[], QuerySet[Any]]) -> tuple[int, list[str], Any]:
+def _django_committed(
+    build: Callable[[], QuerySet[Any]],
+) -> tuple[int, list[str], Any, list[tuple[str, str | None]]]:
     from harness.seed import reset
 
     with CaptureQueriesContext(connections[ALIAS]) as captured:
         result = build().delete()
     queries = list(captured.captured_queries)
     reset()  # back to the seed (new pks: rows are not compared here)
-    return len(queries), django_controls(queries), _result(result)
+    shapes = [statement_shape(query["sql"]) for query in queries]
+    return len(queries), django_controls(queries), _result(result), shapes
 
 
 async def autocommit_counts(name: str) -> Counts:
     """Statements of a committed delete, BEGIN / COMMIT included, on both sides, and both
     results (our error, if any: a count is only meaningful for a delete that ran)."""
     build = CASES[name]
-    django_count, django_ctl, django_result = await in_sync(lambda: _django_committed(build))
+    django_count, django_ctl, django_result, django_shapes = await in_sync(
+        lambda: _django_committed(build)
+    )
     recorder = Recorder()
     result, error = await _our_delete(build, recorder)
     return Counts(
@@ -401,6 +491,8 @@ async def autocommit_counts(name: str) -> Counts:
         django_result,
         _result(result),
         describe_error(error),
+        django_shapes,
+        [statement_shape(sql) for sql in recorder.sqls],
     )
 
 
@@ -552,16 +644,49 @@ def build_spec(root: str, names: tuple[str, ...]) -> Callable[[], QuerySet[Any]]
     return lambda: cast(Any, model).objects.filter(**{lookup: list(names)})
 
 
+RECEIVER_CHOICES: dict[str, bool | Receivers] = {
+    "none": False,
+    "every-sender": True,
+    "hub-only": Receivers(senders=(Hub,)),
+    "spoke-only": Receivers(senders=(Spoke,)),
+    "rim-only": Receivers(senders=(Rim,)),
+    "album-only": Receivers(senders=(Album,)),
+    "song-only": Receivers(senders=(Song,)),
+    "category-only": Receivers(senders=(Category,)),
+    "fallback-only": Receivers(senders=(Fallback,)),
+}
+"""The receivers a generated delete runs with (review m22): none, every sender, or one model."""
+
+
+def spec_receivers(name: str) -> bool | Receivers:
+    return RECEIVER_CHOICES[name]
+
+
 # -- the review's scenarios (PR 3) -----------------------------------------------------------------
-async def manager_all_deletes(kind: str) -> tuple[Any, Any]:
-    """``aq(Rim.objects.all()).adelete()`` (``kind="aq-all"``) or ``Rim.aobjects.all().adelete()``
-    (``"aobjects-all"``) beside Django's ``Rim.objects.all().delete()`` (rolled back):
-    ``(ours, django's)`` results."""
+def _manager_wrappers() -> dict[str, tuple[Callable[[], Any], Callable[[], QuerySet[Any]]]]:
     from asyncopation import aq
 
-    django = await in_sync(lambda: _django_side(lambda: Rim.objects.all(), False))
-    wrapper = aq(Rim.objects.all()) if kind == "aq-all" else cast(Any, Rim).aobjects.all()
-    return _result(await wrapper.adelete()), django.result
+    return {
+        "aq-all": (lambda: aq(Rim.objects.all()), lambda: Rim.objects.all()),
+        "aobjects-all": (lambda: cast(Any, Rim).aobjects.all(), lambda: Rim.objects.all()),
+        # the manager wrapper's queryset-only flag must not survive chaining (review m25)
+        "aq-manager-all": (lambda: aq(Rim.objects).all(), lambda: Rim.objects.all()),
+        "aq-manager-filter": (
+            lambda: aq(Hub.objects).filter(name="hub-4"),
+            lambda: Hub.objects.filter(name="hub-4"),
+        ),
+    }
+
+
+MANAGER_KINDS = ["aobjects-all", "aq-all", "aq-manager-all", "aq-manager-filter"]
+
+
+async def manager_all_deletes(kind: str) -> tuple[Any, Any]:
+    """``adelete()`` of a wrapper made from a manager (``MANAGER_KINDS``) beside Django's
+    ``delete()`` of the same QuerySet (rolled back): ``(ours, django's)`` results."""
+    ours, django_build = _manager_wrappers()[kind]
+    django = await in_sync(lambda: _django_side(django_build, False))
+    return _result(await ours().adelete()), django.result
 
 
 @dataclass(frozen=True)
@@ -588,9 +713,10 @@ async def origin_identity(name: str) -> Origins:
     django = await in_sync(django_side)
     log = SignalLog()
     wrapper = aq(CASES[name]())
+    wrapped = wrapper.queryset  # before the delete: the wrapper may hold a new clone after it
     with connected(log):
         await wrapper.adelete()
-    same = bool(log.origins) and all(origin is wrapper.queryset for origin in log.origins)
+    same = bool(log.origins) and all(origin is wrapped for origin in log.origins)
     return Origins(len(log.origins), same, django)
 
 
@@ -620,10 +746,22 @@ def post_init_reading(model: type[Model], attname: str) -> Generator[None]:
         signals.post_init.disconnect(sender=model, dispatch_uid=uid)
 
 
-async def compare_with_post_init_reader(name: str) -> Pair:
-    """Case ``name`` through both paths while a ``post_init`` receiver reads ``Spoke.position``."""
-    with post_init_reading(Spoke, "position"):
-        return await compare(name)
+POST_INIT_READERS: dict[str, tuple[type[Model], str]] = {
+    "hub-2": (Spoke, "position"),
+    "artist-1": (Album, "title"),
+    "category-root-0": (Category, "name"),
+}
+"""Cases whose cascade evaluates a related model's rows with deferred fields in Django (no signal
+receivers, not fast-deletable), and the field a ``post_init`` receiver of that model reads (review
+n6: the collector reaches ``can_defer`` for that model)."""
+
+
+async def compare_with_post_init_reader(name: str, mode: str = "autocommit") -> Pair:
+    """Case ``name`` through both paths while a ``post_init`` receiver reads
+    ``POST_INIT_READERS[name]``."""
+    model, attname = POST_INIT_READERS[name]
+    with post_init_reading(model, attname):
+        return await compare(name, mode=mode)
 
 
 class ReceiverError(Exception):
@@ -723,15 +861,6 @@ async def with_a_querying_default(name: str) -> Refusal:
         _ignored, error = await _our_delete(CASES[name], recorder)
     writes = [sql for sql in recorder.sqls if not sql.lstrip().upper().startswith("SELECT")]
     return Refusal(error, await in_sync(table_rows) == before, writes)
-
-
-def writes_before_the_hub_delete() -> int:
-    """The writes of hub-2's atomic path before its DELETE: the rims' fast delete and three field
-    updates, plus (MySQL / MariaDB, `can_defer_constraint_checks` False) the nullable CASCADE's
-    NULL update of the spokes."""
-    from harness.settings import VENDOR
-
-    return 4 if VENDOR == "postgresql" else 5
 
 
 STATEMENT_POINTS: dict[str, Callable[[str], bool]] = {
@@ -856,4 +985,353 @@ async def deleted_on_another_alias() -> OtherAliasDelete:
         django_result,
         frozenset(usings),
         frozenset(event.alias for event in recorder.started),
+    )
+
+
+# -- the #94 review's scenarios (PR 4) -------------------------------------------------------------
+@contextlib.contextmanager
+def prefetching_base_manager(model: type[Model], lookup: str) -> Generator[None]:
+    """``model._base_manager`` adds ``prefetch_related(lookup)`` while inside (Django's cached
+    ``Options.base_manager`` is replaced, then restored)."""
+    from django.db import models
+
+    class Prefetching(models.Manager):
+        def get_queryset(self) -> Any:
+            return super().get_queryset().prefetch_related(lookup)
+
+    manager: Any = Prefetching()
+    manager.name = "_base_manager"
+    manager.model = model
+    manager.auto_created = True
+    options: Any = model._meta
+    saved = options.__dict__.pop("base_manager", None)
+    options.__dict__["base_manager"] = manager
+    try:
+        yield
+    finally:
+        options.__dict__.pop("base_manager", None)
+        if saved is not None:
+            options.__dict__["base_manager"] = saved
+
+
+async def compare_with_a_callable_default(name: str, value: Any) -> Pair:
+    """Case ``name`` while ``Fallback.defaulted``'s default is ``lambda: value`` (around the
+    deletes only)."""
+    from tests.support.deletion.scripted import default_returning
+
+    return await compare_build(CASES[name], around=lambda: default_returning("defaulted", value))
+
+
+def column(rows: dict[str, list[tuple[Any, ...]]], label: str, index: int) -> list[Any]:
+    """Column ``index`` of every row of ``label``."""
+    return [row[index] for row in rows[label]]
+
+
+async def compare_with_a_prefetching_base_manager(name: str) -> Pair:
+    """Case ``name`` while ``Spoke._base_manager`` prefetches the rims (only around the deletes)."""
+    return await compare_build(CASES[name], around=lambda: prefetching_base_manager(Spoke, "rims"))
+
+
+@dataclass(frozen=True)
+class ErrorObjects:
+    error: str | None
+    count: int
+    deferred: set[str]
+    """The deferred fields of every object of the error, together."""
+    read_errors: list[str]
+    """The errors of ``str(obj)`` and of reading every concrete field of every object."""
+    statements: int
+    """The statements those reads ran."""
+
+
+def _read_everything(objects: Any) -> list[str]:
+    errors = []
+    for obj in objects:
+        for read in [
+            str,
+            *(lambda o, f=f: getattr(o, f.attname) for f in obj._meta.concrete_fields),
+        ]:
+            try:
+                read(obj)
+            except Exception as exc:
+                errors.append(type(exc).__name__)
+    return errors
+
+
+async def error_objects_read_after_the_error(name: str) -> ErrorObjects:
+    """``adelete()`` of an ``ERRORS`` case; the ``ProtectedError`` / ``RestrictedError`` is caught
+    and its objects are read (``str()`` and every concrete field) under an observer."""
+    from asyncopation import aq, observe
+
+    error: BaseException | None = None
+    try:
+        await aq(CASES[name]()).adelete()
+    except Exception as exc:
+        error = exc
+    objects = list(
+        getattr(error, "protected_objects", None)
+        or getattr(error, "restricted_objects", None)
+        or ()
+    )
+    recorder = Recorder()
+    with observe(recorder):
+        read_errors = _read_everything(objects)
+    deferred = set().union(*(obj.get_deferred_fields() for obj in objects))
+    return ErrorObjects(
+        None if error is None else type(error).__name__,
+        len(objects),
+        deferred,
+        read_errors,
+        len(recorder.started),
+    )
+
+
+@dataclass(frozen=True)
+class ReusedCache:
+    rows: int
+    lazy_error: str | None
+    """What reading the first row's ``defaulted`` (a foreign key) lazily raised."""
+
+
+async def alist_after_adelete_of_a_filled_cache(kind: str) -> ReusedCache:
+    """A wrapper over a QuerySet of hub-2's nulled fallbacks whose result cache was filled
+    synchronously (``evaluated``: evaluated by ``list()``; ``prefetched``:
+    ``aq(hub.nulled_fallbacks).all()`` of a hub fetched with ``prefetch_related``) deletes its rows;
+    a new fallback of hub-2 is created; the wrapper's next ``alist()`` reads it and its
+    ``defaulted`` hub is accessed lazily (``nulled`` would be known from the related manager)."""
+    from asyncopation import aq
+
+    def evaluated() -> Any:
+        queryset = Fallback.objects.filter(nulled__name="hub-2")
+        list(queryset)
+        return queryset
+
+    def prefetched() -> Any:
+        return Hub.objects.prefetch_related("nulled_fallbacks").get(name="hub-2")
+
+    def create() -> None:
+        hub = Hub.objects.get(name="hub-2")
+        Fallback.objects.create(nulled=hub, defaulted=hub, set_to=hub, label="f-new")
+
+    if kind == "evaluated":
+        wrapper = aq(await in_sync(evaluated))
+    else:
+        wrapper = aq((await in_sync(prefetched)).nulled_fallbacks).all()
+    await wrapper.adelete()
+    await in_sync(create)
+    rows = await wrapper.alist()
+    lazy_error = None
+    try:
+        rows[0].defaulted  # noqa: B018
+    except Exception as exc:
+        lazy_error = type(exc).__name__
+    return ReusedCache(len(rows), lazy_error)
+
+
+# -- a raising receiver in autocommit (review m18) -------------------------------------------------
+RAISING_POINTS = {"pre_delete": signals.pre_delete, "post_delete": signals.post_delete}
+
+
+@contextlib.contextmanager
+def raising_on_hub(point: str, kind: str) -> Generator[None]:
+    """A receiver for ``Hub`` on ``point`` that raises ``ReceiverError`` (``kind``: a sync or an
+    async function)."""
+
+    def sync_receiver(**kwargs: Any) -> None:
+        raise ReceiverError(f"{point} failed")
+
+    async def async_receiver(**kwargs: Any) -> None:
+        raise ReceiverError(f"{point} failed")
+
+    signal = RAISING_POINTS[point]
+    uid = f"adelete-raising-{next(_UIDS)}"
+    receiver = sync_receiver if kind == "sync" else async_receiver
+    signal.connect(receiver, sender=Hub, weak=False, dispatch_uid=uid)
+    try:
+        yield
+    finally:
+        signal.disconnect(sender=Hub, dispatch_uid=uid)
+
+
+def _django_autocommit_side(build: Callable[[], QuerySet[Any]], point: str, kind: str) -> Side:
+    log = SignalLog()
+    result = error = None
+    with connected(log), raising_on_hub(point, kind):
+        try:
+            result = build().delete()
+        except Exception as exc:
+            error = exc
+    return Side(
+        _result(result), describe_error(error), table_rows(), log.calls, log.pks_after, 0, []
+    )
+
+
+async def compare_with_a_raising_receiver(name: str, point: str, kind: str) -> Pair:
+    """Case ``name`` in autocommit on both sides (nothing is committed: the receiver raises before
+    the delete's block ends) with a logging receiver for every sender and a raising one for
+    ``Hub``."""
+    build = CASES[name]
+    seed = await in_sync(table_rows)
+    django = await in_sync(lambda: _django_autocommit_side(build, point, kind))
+    log = SignalLog()
+    with connected(log), raising_on_hub(point, kind):
+        result, error = await _our_delete(build, Recorder())
+    ours = Side(
+        _result(result),
+        describe_error(error),
+        await in_sync(table_rows),
+        log.calls,
+        log.pks_after,
+        0,
+        [],
+    )
+    return Pair(django, ours, seed)
+
+
+# -- Signal.asend calls (review M3) ------------------------------------------------------------------
+async def asend_calls(name: str, receivers: bool | Receivers = False) -> int:
+    """How many times ``adelete()`` of case ``name`` called ``Signal.asend``."""
+    from django.dispatch import Signal
+
+    calls = []
+    original = Signal.asend
+
+    async def counting(self: Any, *args: Any, **kwargs: Any) -> Any:
+        calls.append(self)
+        return await original(self, *args, **kwargs)
+
+    setup = receivers_setup(receivers)
+    Signal.asend = counting
+    try:
+        with connected(SignalLog() if setup else None, setup):
+            await _our_delete(CASES[name], Recorder())
+    finally:
+        Signal.asend = original
+    return len(calls)
+
+
+# -- gathered adelete() calls (review m27) -----------------------------------------------------------
+GATHERED = ("hub-2", "artist-2-diamond")
+"""Two deletes over tables that share no row (no lock wait between their transactions)."""
+
+
+@dataclass(frozen=True)
+class GatheredDeletes:
+    django_results: list[Any]
+    our_results: list[Any]
+    django_rows: dict[str, list[tuple[Any, ...]]]
+    our_rows: dict[str, list[tuple[Any, ...]]]
+
+
+def _django_one_after_the_other(names: tuple[str, ...]) -> tuple[list[Any], dict[str, Any]]:
+    with transaction.atomic(using=ALIAS):
+        results = [_result(CASES[name]().delete()) for name in names]
+        rows = table_rows()
+        transaction.set_rollback(True, using=ALIAS)
+    return results, rows
+
+
+async def gathered_in_autocommit() -> GatheredDeletes:
+    """``asyncio.gather`` of two ``adelete()`` calls in autocommit beside Django's two deletes one
+    after the other (rolled back)."""
+    from asyncopation import aq
+
+    django_results, django_rows = await in_sync(lambda: _django_one_after_the_other(GATHERED))
+    outcomes = await asyncio.gather(*(aq(CASES[name]()).adelete() for name in GATHERED))
+    return GatheredDeletes(
+        django_results,
+        [_result(outcome) for outcome in outcomes],
+        django_rows,
+        await in_sync(table_rows),
+    )
+
+
+@dataclass(frozen=True)
+class GatheredInBlock:
+    errors: list[str | None]
+    needs_rollback: bool
+    later_count: int | None
+    exit_error: str | None
+    rows_unchanged: bool
+
+
+async def gathered_in_a_block() -> GatheredInBlock:
+    """Two ``adelete()`` calls in ``gather`` children of the task that owns an ``async_atomic``
+    block; then the parent counts the rims and leaves the block."""
+    from asyncopation import aq
+    from asyncopation.connection.executor import current_executor
+    from asyncopation.transaction import async_atomic
+
+    before = await in_sync(table_rows)
+    names: list[str | None] = []
+    needs_rollback = False
+    later: int | None = None
+    exit_error: str | None = None
+    try:
+        async with async_atomic(ALIAS):
+            outcomes = await asyncio.gather(
+                *(aq(CASES[name]()).adelete() for name in GATHERED), return_exceptions=True
+            )
+            names = [
+                type(outcome).__name__ if isinstance(outcome, BaseException) else None
+                for outcome in outcomes
+            ]
+            needs_rollback = cast(Any, current_executor(ALIAS)).transaction.needs_rollback
+            later = await aq(Rim.objects.all()).acount()
+    except Exception as exc:
+        exit_error = type(exc).__name__
+    return GatheredInBlock(
+        names, needs_rollback, later, exit_error, await in_sync(table_rows) == before
+    )
+
+
+@dataclass(frozen=True)
+class CancelledInBlock:
+    reached: bool
+    cancelled: bool
+    user_write_ran: bool
+    rows_unchanged: bool
+    pool_before: Any
+    pool_after: Any
+
+
+async def cancelled_inside_a_user_block() -> CancelledInBlock:
+    """Inside the user's ``async_atomic`` block: the loose rows are deleted, then ``adelete()`` of
+    hub-2 blocks in an async ``post_delete`` receiver of ``Hub`` (after the hub's DELETE ran) and
+    the task is cancelled there."""
+    from asyncopation import aq
+    from asyncopation.transaction import async_atomic
+
+    pool_before = await baseline_snapshot()
+    before = await in_sync(table_rows)
+    reached = asyncio.Event()
+    user_write: list[Any] = []
+
+    async def blocker(**kwargs: Any) -> None:
+        reached.set()
+        await asyncio.Event().wait()
+
+    async def user_code() -> None:
+        async with async_atomic(ALIAS):
+            user_write.append(await aq(Loose.objects.all()).adelete())
+            await aq(CASES["hub-2"]()).adelete()
+
+    uid = f"adelete-cancel-block-{next(_UIDS)}"
+    signals.post_delete.connect(blocker, sender=Hub, weak=False, dispatch_uid=uid)
+    try:
+        task = asyncio.ensure_future(user_code())
+        waiter = asyncio.ensure_future(reached.wait())
+        await asyncio.wait([task, waiter], timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        waiter.cancel()
+        task.cancel()
+        await asyncio.wait([task])
+    finally:
+        signals.post_delete.disconnect(sender=Hub, dispatch_uid=uid)
+    return CancelledInBlock(
+        reached.is_set(),
+        task.cancelled(),
+        bool(user_write) and user_write[0][0] > 0,
+        await in_sync(table_rows) == before,
+        pool_before,
+        await settled_snapshot(pool_before),
     )

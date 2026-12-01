@@ -485,8 +485,8 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 | Path | Purpose |
 |---|---|
 | `harness/settings.py` | Django settings for tests, e2e and benchmarks (`ASYNCOPATION_DB`) |
-| `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, and a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion |
-| `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
+| `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, and a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion; the on_delete coverage models of migration `0005_ondelete_coverage` (#22: `Hub` / `Spoke` / `Rim`, `Guard` PROTECT, `Fallback` SET_NULL / SET_DEFAULT / `SET(value)`, `Loose` DO_NOTHING, the `Artist` / `Album` / `Song` RESTRICT diamond, `Venue` / `Market` / `Kiosk` (an MTI child reached by CASCADE), `DbHub` / `DbChild` / `DbGrandchild` / `DbNullable` for DB_CASCADE / DB_SET_NULL) |
+| `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`; `DbDefaultChild`, DB_SET_DEFAULT, migration `0002`, #22), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
 | `harness/seed.py` | deterministic dataset |
 | `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; on PostgreSQL the ASGI app is wrapped in `LifespanApp`, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them in `pg_stat_activity`) |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |

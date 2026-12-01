@@ -36,7 +36,26 @@ from harness.catalog.models import (
     Spoke,
     Venue,
 )
-from tests.support.deletion.models import CustomTarget, Leaf, LookalikeTarget, Node, Target
+from tests.support.deletion.models import (
+    Badge,
+    Bin,
+    Branch,
+    Clamp,
+    CustomTarget,
+    Leaf,
+    Lid,
+    LookalikeTarget,
+    Node,
+    Owner,
+    Pin,
+    PinNote,
+    Root,
+    Shelf,
+    Stake,
+    Stub,
+    Target,
+    Ticket,
+)
 
 
 class UnsupportedFilter(LookupError):
@@ -92,9 +111,9 @@ def _matches(node: Any, obj: Model, base_table: str) -> bool:
     raise UnsupportedFilter(f"the store cannot evaluate a {lookup!r} lookup")
 
 
-def _copy(obj: Model, alias: str) -> Model:
-    """A fresh instance with the row's concrete values, as loaded from ``alias``."""
-    model = type(obj)
+def _copy(obj: Model, alias: str, model: Any) -> Model:
+    """A fresh ``model`` instance (a proxy of the row's model, or that model) with the row's
+    concrete values, as loaded from ``alias``."""
     copied = model(
         **{field.attname: getattr(obj, field.attname) for field in model._meta.concrete_fields}
     )
@@ -113,9 +132,10 @@ class Store:
 
     def answer(self, queryset: Any) -> list[Model]:
         query = queryset.query
-        rows = self.rows.get(queryset.model, [])
+        model = queryset.model
+        rows = self.rows.get(model._meta.concrete_model, [])
         matched = [row for row in rows if _matches(query.where, row, query.base_table)]
-        return [_copy(row, queryset.db) for row in sorted(matched, key=lambda row: row.pk)]
+        return [_copy(row, queryset.db, model) for row in sorted(matched, key=lambda row: row.pk)]
 
 
 # -- the seed ------------------------------------------------------------------------------------
@@ -208,6 +228,41 @@ def _others() -> list[Model]:
     ]
 
 
+def _review_rows() -> list[Model]:
+    """Rows of the review's unit models (``tests/support/deletion/models.py``)."""
+    return [
+        # root-1: branch 1 (pinned and clamped), branch 2 (pinned), and a stake
+        # root-2: branch 3, unprotected; root-3: branch 4, pinned only
+        Root(pk=1, name="root-1"),
+        Root(pk=2, name="root-2"),
+        Root(pk=3, name="root-3"),
+        Branch(pk=1, root_id=1),
+        Branch(pk=2, root_id=1),
+        Branch(pk=3, root_id=2),
+        Branch(pk=4, root_id=3),
+        Pin(pk=1, branch_id=1),
+        Pin(pk=2, branch_id=2),
+        Pin(pk=3, branch_id=4),
+        PinNote(pk=1, pin_id=3),
+        Clamp(pk=1, branch_id=1),
+        Stake(pk=1, root_id=1),
+        # owner-a: two tickets by code (one with a stub) and a badge through the proxy
+        Owner(pk=1, code="a"),
+        Owner(pk=2, code="b"),
+        Ticket(pk=1, owner_id="a", note="t-1"),
+        Ticket(pk=2, owner_id="a", note="t-2"),
+        Ticket(pk=3, owner_id="b", note="t-3"),
+        Stub(pk=1, ticket_id=1),
+        Badge(pk=1, holder_id=1),
+        Badge(pk=2, holder_id=2),
+        # shelf-1: two bins (collected through the prefetching base manager), one lid
+        Shelf(pk=1, name="shelf-1"),
+        Bin(pk=1, shelf_id=1),
+        Bin(pk=2, shelf_id=1),
+        Lid(pk=1, bin_id=1),
+    ]
+
+
 def seeded_store() -> Store:
     return Store(
         [
@@ -217,6 +272,7 @@ def seeded_store() -> Store:
             *_diamond(),
             *_inheritance(),
             *_others(),
+            *_review_rows(),
         ]
     )
 
@@ -239,3 +295,8 @@ def stored(store: Store, model: type[Model], pk: Any) -> Model:
 
 def pks_of(rows: Iterable[Model]) -> list[Any]:
     return [row.pk for row in rows]
+
+
+def classes_and_pks(rows: Iterable[Model]) -> list[tuple[str, Any]]:
+    """``(class name, pk)`` of every row."""
+    return [(type(row).__name__, row.pk) for row in rows]

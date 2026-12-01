@@ -2,12 +2,13 @@
 single-object fast path is one `MarkForRollbackOnError` DELETE with the count kept even at 0; every
 other plan runs in one `Atomic(savepoint=False)` with `pre_delete` per instance (pk ascending), the
 fast deletes, the field updates and the per-model deletes, each followed by `post_delete` (pk
-descending); zero counts are left out of the dict there; the plan and the instances' pks are left
+descending), the signals asked only while a receiver is connected; zero counts are left out of the dict there; the plan and the instances' pks are left
 as they were (the entry function resets the pks)."""
 
 from tests.support.deletion.deleting import (
     HUB_2_ANSWERS,
     HUB_2_DELETE_REQUESTS,
+    HUB_2_DELETE_REQUESTS_WITH_RECEIVERS,
     drive_delete,
     first_atomic_savepoint,
     instance_pks,
@@ -25,6 +26,15 @@ HUB = HUB_PK + 2
 
 # --------------------------------------------------------------------------- the atomic path
 def test_delete_core_runs_a_cascade_in_django_s_order(alias):
+    # given
+    plan = planned("hub-2", alias)
+    # when
+    trace = drive_delete(plan, alias, HUB_2_ANSWERS, receivers=True)
+    # then
+    assert trace.request_names == HUB_2_DELETE_REQUESTS_WITH_RECEIVERS
+
+
+def test_delete_core_without_receivers_asks_for_no_signal(alias):
     # given
     plan = planned("hub-2", alias)
     # when
@@ -76,7 +86,7 @@ def test_delete_core_sends_pre_delete_by_ascending_pk_and_post_delete_after_each
     # given
     plan = planned("hub-2", alias)
     # when
-    trace = drive_delete(plan, alias, HUB_2_ANSWERS)
+    trace = drive_delete(plan, alias, HUB_2_ANSWERS, receivers=True)
     # then
     assert signal_order(trace) == [
         ("pre_delete", "catalog.Hub", HUB),
@@ -94,7 +104,7 @@ def test_delete_core_sends_instance_using_and_origin_to_every_receiver(alias):
     # given
     plan = planned("hub-2", alias)
     # when
-    trace = drive_delete(plan, alias, HUB_2_ANSWERS)
+    trace = drive_delete(plan, alias, HUB_2_ANSWERS, receivers=True)
     # then
     first = signal_calls(trace)[0]
     assert first.named == ("instance", "origin", "using")

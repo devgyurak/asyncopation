@@ -4,7 +4,8 @@ Plans come from the collect core over the in-memory store (``planned``) or are b
 (``single_rim_plan``, the single-object fast path, which a QuerySet delete never reaches: such a
 model is fast-deleted as a QuerySet). ``drive_delete`` is ``drive_scripted`` of
 ``tests/support/engine/writes.py``: ``Execute`` takes the next scripted row count, ``SendSignal`` is
-answered by ``[]`` and recorded.
+answered by ``[]`` and recorded. ``receivers=True`` connects no-op receivers for every sender while
+the core runs (not while the plan was collected), so the same plan is signalled.
 """
 
 from __future__ import annotations
@@ -27,6 +28,17 @@ HUB_2_ANSWERS = [3, 1, 1, 1, 1, 3]
 
 HUB_2_DELETE_REQUESTS = [
     "Atomic",
+    "Compile", "Execute",  # the Rim fast delete
+    "MarkForRollbackOnError", "Compile", "Execute",  # Fallback.nulled = NULL (lazy QuerySet)
+    "Compile", "Execute",  # Fallback.defaulted = -1 (evaluated objects: update_batch)
+    "MarkForRollbackOnError", "Compile", "Execute",  # Fallback.set_to = -2 (lazy QuerySet)
+    "Compile", "Execute",  # the Hub delete
+    "Compile", "Execute",  # the Spoke delete
+]  # fmt: skip
+"""Without receivers: no ``SendSignal`` at all (``Signal.asend`` would return early, review M3)."""
+
+HUB_2_DELETE_REQUESTS_WITH_RECEIVERS = [
+    "Atomic",
     *["SendSignal"] * 4,  # pre_delete: the hub, then its 3 spokes
     "Compile", "Execute",  # the Rim fast delete
     "MarkForRollbackOnError", "Compile", "Execute",  # Fallback.nulled = NULL (lazy QuerySet)
@@ -35,6 +47,7 @@ HUB_2_DELETE_REQUESTS = [
     "Compile", "Execute", "SendSignal",  # the Hub delete, post_delete
     "Compile", "Execute", *["SendSignal"] * 3,  # the Spoke delete, post_delete x3
 ]  # fmt: skip
+"""With receivers for every sender connected while the core runs (the plan is the same)."""
 
 
 def planned(case: str, alias: str, variant: str = "postgresql") -> DeletionPlan:

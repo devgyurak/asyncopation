@@ -97,11 +97,18 @@ back through the sync ORM, `writable_db` re-seeds after the test) or inside an `
 block that reads the rows through our own connection and is rolled back by raising (nothing is
 committed, so a Hypothesis property can run many examples in one test). Compare the result with
 its type, the rows, the error (type, message, protected / restricted objects), the signals
-(origin by type, model and where clause, never identity) and, with both sides inside a block, the
-statement count (`tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). The
-collect core is compared without a database too: Django's `Collector.collect` and ours run over
-the same in-memory rows (`tests/support/deletion/store.py`, `scripted.py`), and the requests, the
-plan and the errors must match.
+(origin by type, model and where clause, never identity; receivers for every sender, for some
+senders only, or connected while the delete runs: `Receivers`) and, with both sides inside a
+block, the statements one by one by verb and table (`statement_shape`;
+`tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). The collect core is
+compared without a database too: Django's `Collector.collect` and ours run over the same in-memory
+rows (`tests/support/deletion/store.py`, `scripted.py`; test-only models such as proxies, a
+`to_field` FK or PROTECT behind a CASCADE live in `tests/support/deletion/models.py`), and the
+requests (with each QuerySet's alias), the plan and the errors must match; the one divergence,
+PROTECT / RESTRICT rows loaded whole, is applied to Django's trace by `expected_trace`. The delete
+core is compared with Django's `Collector.delete` over the same collect
+(`tests/support/deletion/delete_oracle.py`): transaction requests, statements and signals in one
+event list, under several receiver scenarios.
 
 ## Adding coverage for a new QuerySet feature
 1. Extend `QuerySetSpec` + `queryset_specs()` with the new dimension (keep generation

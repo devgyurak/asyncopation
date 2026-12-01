@@ -12,7 +12,8 @@ run returned, outside ``compile_scope``.
 # Changes: the instances are sorted and the models ordered in the collect phase (`DeletionPlan`);
 # `transaction.mark_for_rollback_on_error` / `atomic(savepoint=False)` are the
 # `MarkForRollbackOnError` / `Atomic` requests around nested cores; `signals.*.send` is a
-# `SendSignal` request (`Signal.asend`); `_raw_delete`, `QuerySet.update`, `update_batch` and
+# `SendSignal` request (`Signal.asend`), yielded only while the signal has live receivers for the
+# model, checked per instance (asend's own no-receiver return, without the request); `_raw_delete`, `QuerySet.update`, `update_batch` and
 # `delete_batch` are the engine's write cores; the lazy field-update QuerySets were combined in
 # the collect phase; the reversed instance lists are reversed copies (the plan is not mutated);
 # the final pk reset is the entry function's (`asyncopation.deletion.api`).
@@ -58,11 +59,12 @@ def _delete_in_block(plan: DeletionPlan) -> Core[Counter[str]]:
     # number of objects deleted for each model label
     deleted_counter: Counter[str] = Counter()
 
-    # send pre_delete signals
+    # send pre_delete signals (only to live receivers: `Signal.asend` returns at once without them)
     for deletion in plan.data:
         if not deletion.model._meta.auto_created:
             for obj in deletion.instances:
-                yield _signal(signals.pre_delete, deletion.model, obj, plan)
+                if signals.pre_delete.has_listeners(deletion.model):
+                    yield _signal(signals.pre_delete, deletion.model, obj, plan)
 
     # fast deletes
     for qs in plan.fast_deletes:
@@ -87,7 +89,8 @@ def _delete_in_block(plan: DeletionPlan) -> Core[Counter[str]]:
 
         if not model._meta.auto_created:
             for obj in reversed(deletion.instances):
-                yield _signal(signals.post_delete, model, obj, plan)
+                if signals.post_delete.has_listeners(model):
+                    yield _signal(signals.post_delete, model, obj, plan)
     return deleted_counter
 
 

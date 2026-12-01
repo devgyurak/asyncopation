@@ -274,7 +274,8 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
   `sync_to_async`) or a nested signal, but a task it creates between such an await and its next
   query does not inherit the block, and a block that ended may come back into the shared context
   (another receiver's later query on that database raises `ConcurrentQueryError`). After the
-  deletion the caller's context is cleaned up; a `Signal.asend` you await yourself is not. The
+  deletion the caller's context is cleaned up; a `Signal.asend` you await yourself, or Django's own
+  (see Concurrency and transactions), is not. The
   instances they get raise on lazy relation access: use `afetch()`. Signals are only
   sent while a receiver is connected for the model; without receivers the deletion sends none.
 - `prefetch_related()` on the deleted QuerySet, and on the base managers of related models, is

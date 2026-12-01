@@ -8,7 +8,7 @@ manager-level `aobjects`: the same evaluators except `async for`, #72) and the q
 interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), the async query capture built
 on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005 Decision 7),
 transactions (`async_atomic`, `on_commit`; #19, ADR-0011) and deletes (`aq(qs).adelete()`; #22,
-ADR-0013, Proposed); the MySQL/MariaDB (asyncmy) driver and its server-info probe (#7a) are
+ADR-0013); the MySQL/MariaDB (asyncmy) driver and its server-info probe (#7a) are
 implemented as well, and the read path, the manager-level `aobjects`, the transactions, the deletes,
 the executors, the observers and interceptors and the ASGI lifespan run on MySQL and MariaDB like
 on PostgreSQL (the same differential, integration and e2e suites; #7b).
@@ -159,7 +159,7 @@ early; the ancestor UPDATEs follow), `update_batch_core` and `update_queryset_co
 part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves are in
 `_django.update` and `_django.deletion`.
 
-Deletion (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md), Proposed):
+Deletion (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md)):
 `AsyncQuerySet.adelete()` first refuses, when called, a QuerySet class that overrides `delete`,
 `adelete` or `_raw_delete` (a soft delete the port would bypass: `NotImplementedError`), then calls
 `deletion.api.delete_queryset`, Django's `QuerySet.delete`: the preamble

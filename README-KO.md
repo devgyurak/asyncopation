@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=321ec0d43964 -->
+<!-- i18n: source=README.md source-sha256=5cd6efd45576 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -253,7 +253,7 @@ Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 OR
   `sync_to_async`에서 실행된다)나 중첩 시그널을 await해도 리시버는 자기 블록을 유지한다. 하지만 그런
   await와 다음 쿼리 사이에 리시버가 만든 태스크는 블록을 물려받지 않고, 끝난 블록이 공유 컨텍스트로
   되돌아올 수 있다(그 데이터베이스에서 다른 리시버가 나중에 실행하는 쿼리는 `ConcurrentQueryError`를
-  낸다). 삭제가 끝나면 호출자의 컨텍스트는 정리되지만, 직접 await한 `Signal.asend`는 정리되지 않는다.
+  낸다). 삭제가 끝나면 호출자의 컨텍스트는 정리되지만, 직접 await한 `Signal.asend`나 Django 자신이 보내는 시그널(동시성과 트랜잭션 참고)은 정리되지 않는다.
   리시버가 받는 인스턴스는 지연 관계 접근 시 예외를 낸다. `afetch()`를 쓰라. 시그널은 그 모델에 리시버가 연결되어 있을 때만
   보낸다. 리시버가 없으면 삭제는 시그널을 하나도 보내지 않는다.
 - 삭제되는 QuerySet의 `prefetch_related()`와 관련 모델 base 매니저의 `prefetch_related()`는

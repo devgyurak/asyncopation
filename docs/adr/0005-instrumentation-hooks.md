@@ -171,8 +171,8 @@ since an observer is not tied to an alias or a loop):
    Context (Django's `Signal.asend` runs every async receiver of one send in one shared Context),
    and code that copies a Context and writes it back later (a nested `asend`, asgiref's
    `sync_to_async`) can overwrite the scoped tuple of a coroutine sharing it with a stale value: a
-   sibling's `observe()` / `intercept()` block dropped, or an exited one put back. "Per task tree"
-   does not hold there. Not addressed by #22; tracked in #97 (the decision - fix, as #22 did for
+   sibling's `observe()` / `intercept()` block dropped (one put back after it exited is harmless:
+   it is marked exited and `active()` skips it). "Per task tree" does not hold there. Not addressed by #22; tracked in #97 (the decision - fix, as #22 did for
    pins in ADR-0001 Decision 3, or a documented limit - will amend this Decision).
 7. `asyncopation.testing` is built only on these APIs. Materialization (`decode`) timing is not part
    of v1 events. *Amended 2026-11-30, revised 2026-12-01 (#9, PR #79):* the capture itself is
@@ -230,7 +230,7 @@ since an observer is not tied to an alias or a loop):
    *Amended 2026-12-01 (#22, PR #90) - open limit, a pointer only:* the capture is an `observe()`
    block, so in a Context shared by coroutines it inherits Decision 6's exposure to stale
    write-backs (a `capture_queries` / `assert_num_queries` block inside one receiver of a send can
-   lose or keep its registration); tracked in #97.
+   lose its registration, and so miss queries); tracked in #97.
 
 ## Consequences
 + Unblocks #9 without layer violations. + OpenTelemetry integration is an observer, not core code.

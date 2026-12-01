@@ -147,15 +147,15 @@ async def scrub(pids: Iterable[int] = ()) -> None:
     clients closed): `RECONNECT <db>` closes every released one; wait until they are gone, then
     for the known backends (terminated directly if PgBouncer still holds one)."""
     database = _database()
-    await admin_console(f"RECONNECT {database}")
+    await admin_console(f'RECONNECT "{database}"')
 
     async def none_released() -> bool:
         return await _released_servers(database) == 0
 
     await wait_until(none_released, within=5.0)  # TimeoutError: state may survive into later tests
     for pid in sorted(set(pids)):
-        if not await backend_ends(pid, within=2.0):
-            await terminate_backend(pid)
+        if not await backend_ends(pid, within=2.0) and not await terminate_backend(pid):
+            raise RuntimeError(f"backend {pid} survived pg_terminate_backend: its state may leak")
 
 
 # A database every run can reach: advisory locks only conflict within one database, and runs with
@@ -195,26 +195,48 @@ def release_proxy_servers() -> None:
     """Close Django's own connections and every PgBouncer server connection to the test database,
     so the database can be dropped right after a run (`--create-db`, a manual `DROP DATABASE`).
     Synchronous: it runs from session fixtures outside the event loop's tests."""
-    import time as _time
-
     database = _database()
     connections.close_all()
+    with _sync_console() as console:
+        _reconnect_and_wait(console, database, lambda row: row["database"] == database)
+
+
+def reset_proxy_state() -> None:
+    """At the start of a run behind a proxy (it holds the measurement lock): PgBouncer's
+    configured `max_prepared_statements` and no released server connection with state an aborted
+    earlier run may have left on it, for every database. Synchronous, like the lock fixture."""
+    with _sync_console() as console:
+        console.execute(f"SET max_prepared_statements = {CONFIGURED_MAX_PREPARED}")
+        _reconnect_and_wait(console, None, lambda row: row["state"] != "active")
+
+
+@contextmanager
+def _sync_console() -> Generator[psycopg.Connection]:
     params: dict[str, Any] = {
         **_proxy_params("pgbouncer"),
         "autocommit": True,
         "prepare_threshold": None,
     }
     with psycopg.connect(**params) as console:
-        console.execute(f"RECONNECT {database}")  # ty: ignore[no-matching-overload]
-        deadline = _time.monotonic() + 10.0
-        while _time.monotonic() < deadline:
-            cursor = console.execute("SHOW SERVERS")
-            names = [column.name for column in cursor.description or []]
-            rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
-            if not any(row["database"] == database for row in rows):
-                return
-            _time.sleep(0.1)
-    raise TimeoutError(f"PgBouncer still holds server connections to {database} after 10 s")
+        yield console
+
+
+def _reconnect_and_wait(
+    console: psycopg.Connection, database: str | None, left: Callable[[dict[str, Any]], bool]
+) -> None:
+    """`RECONNECT` one database (all without one), then wait until no `SHOW SERVERS` row is
+    `left`."""
+    command = "RECONNECT" if database is None else f'RECONNECT "{database}"'
+    console.execute(command)  # ty: ignore[no-matching-overload]
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        cursor = console.execute("SHOW SERVERS")
+        names = [column.name for column in cursor.description or []]
+        rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+        if not any(left(row) for row in rows):
+            return
+        time.sleep(0.1)
+    raise TimeoutError(f"PgBouncer still holds server connections ({command}) after 10 s")
 
 
 def dockerfile_pgbouncer_version() -> str:
@@ -255,12 +277,23 @@ async def _cancelled_on_exit(*tasks: asyncio.Future[Any]) -> AsyncGenerator[None
 
 
 async def _active_pid(pattern: str) -> int | None:
+    """A backend of the test database running a statement matching `pattern` (a unique marker)."""
     rows = await admin_query(
-        "SELECT pid FROM pg_stat_activity "
-        "WHERE query LIKE %s AND pid <> pg_backend_pid() AND state = 'active'",
+        "SELECT pid FROM pg_stat_activity WHERE query LIKE %s AND pid <> pg_backend_pid() "
+        "AND state = 'active' AND datname = current_database()",
         (pattern,),
     )
     return rows[0][0] if rows else None
+
+
+async def _runs_on(pid: int, pattern: str) -> bool:
+    """Whether backend `pid` runs a statement matching `pattern` now (another session's statement
+    of the same text does not count)."""
+    rows = await admin_query(
+        "SELECT 1 FROM pg_stat_activity WHERE pid = %s AND query LIKE %s AND state = 'active'",
+        (pid, pattern),
+    )
+    return bool(rows)
 
 
 async def _active_like(pattern: str) -> bool:
@@ -334,6 +367,58 @@ async def state_handoff(
 
 def _pid_and(probe_sql: str) -> str:
     return f"SELECT pg_backend_pid(), ({probe_sql})"
+
+
+@dataclass(frozen=True)
+class ParameterHandoff:
+    """A raw client `SET`s a parameter and goes idle; an observer runs on the server connection it
+    released; then the client asks again. A tracked parameter is the observer's own value and the
+    client's again afterwards; an untracked one leaks to the observer."""
+
+    observer_shares_server: bool
+    observer_value: str
+    owner_value_after: str
+
+
+async def parameter_handoff(name: str, set_sql: str) -> ParameterHandoff:
+    """`set_sql` on one raw client, then `current_setting(name)` on an observer and on the client
+    (the pid and the value in one statement each)."""
+    probe = f"SELECT pg_backend_pid(), current_setting('{name}')"
+    seen: list[int] = []
+    try:
+        async with proxy_client() as owner, proxy_client() as observer:
+            await _execute(owner, set_sql)
+            owner_pid = await _scalar(owner, "SELECT pg_backend_pid()")
+            seen.append(owner_pid)
+            observer_pid, observer_value = (await _rows(observer, probe))[0]
+            seen.append(observer_pid)
+            after_pid, owner_after = (await _rows(owner, probe))[0]
+            seen.append(after_pid)
+    finally:
+        await scrub(seen)
+    return ParameterHandoff(observer_pid == owner_pid, observer_value, owner_after)
+
+
+async def startup_options_refusal(options: str) -> str:
+    """The first line of the error PgBouncer answers a client whose startup packet carries
+    `options` with (`""` when it connected)."""
+    error = await raised_by(_connect_with_options(options))
+    return "" if error is None else str(error).strip().splitlines()[-1]
+
+
+async def _connect_with_options(options: str) -> None:
+    async with proxy_client(options=options) as client:
+        await _execute(client, "SELECT 1")
+
+
+def server_connections_to_test_database() -> int:
+    """PgBouncer's server connections to the test database (`SHOW SERVERS`, synchronous)."""
+    database = _database()
+    with _sync_console() as console:
+        cursor = console.execute("SHOW SERVERS")
+        names = [column.name for column in cursor.description or []]
+        rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+    return sum(1 for row in rows if row["database"] == database)
 
 
 # --------------------------------------------------------------------------- pins
@@ -493,9 +578,19 @@ class DiscardAftermath:
     backend_ended: bool
     next_gets_the_backend: bool
     rows_left: int | None
+    next_cursors: int | None = None
+    """Open cursors (`pg_cursors`) the next client sees on its server connection; only for the
+    autocommit kinds, whose client left a held cursor and `SET` `PROBE_SETTING` before."""
+    next_setting: str | None = None
+    """`PROBE_SETTING` as the next client sees it (autocommit kinds only, like `next_cursors`)."""
 
 
 DISCARD_KINDS = ("commit", "stream-in-transaction", "stream-in-autocommit", "cursor-close")
+_AUTOCOMMIT_KINDS = ("stream-in-autocommit", "cursor-close")
+_NEXT_CLIENT_SQL = (
+    f"SELECT pg_backend_pid(), (SELECT count(*) FROM pg_cursors), "
+    f"current_setting('{PROBE_SETTING}', true)"
+)
 _STREAM_SQL_100 = "SELECT g FROM generate_series(1, 100) g"
 
 
@@ -523,6 +618,8 @@ async def discard_aftermath(kind: str, *, table: str | None = None) -> DiscardAf
                     return
                 if kind == "stream-in-transaction":
                     await conn.begin()
+                else:  # state the next client must not see on this server connection
+                    await conn.execute(f"SET {PROBE_SETTING} = 'discarded'", None)
                 held["pid"] = await backend_pid(conn)
                 async with conn.stream(_STREAM_SQL_100, None, 2) as rows:
                     await anext(rows)
@@ -532,7 +629,7 @@ async def discard_aftermath(kind: str, *, table: str | None = None) -> DiscardAf
 
         async def commit_running() -> bool:
             pid = held.get("pid")
-            return pid is not None and await _active_pid("COMMIT%") == pid
+            return pid is not None and await _runs_on(pid, "COMMIT%")
 
         with slow_cursor_close(ready) if kind == "cursor-close" else nullcontext():
             task = asyncio.create_task(worker())
@@ -541,14 +638,17 @@ async def discard_aftermath(kind: str, *, table: str | None = None) -> DiscardAf
                 task.cancel()
                 await asyncio.wait([task])
         ended = await backend_ends(held["pid"])
-        async with driver.connection() as conn:
-            next_pid = await backend_pid(conn)
+        async with driver.connection() as conn:  # one statement: one server connection
+            next_pid, cursors, setting = (await conn.fetch_all(_NEXT_CLIENT_SQL, None))[0]
+    autocommit = kind in _AUTOCOMMIT_KINDS
     return DiscardAftermath(
         task.cancelled(),
         held["raw"].closed,
         ended,
         next_pid == held["pid"],
         await scratch_count(table) if table else None,
+        cursors if autocommit else None,
+        setting if autocommit else None,
     )
 
 
@@ -565,13 +665,17 @@ class BackendLoss:
     """The server backend of an idle client is terminated; the client then opens a transaction.
 
     `terminated`: the backend really ended (so an unaffected client is a measurement, not a
-    termination that silently failed)."""
+    termination that silently failed). `message`: the first line of the first error's message
+    (`""` without one). `next_is_disconnect`: the driver classifies the next statement's error as a
+    disconnect."""
 
     terminated: bool
     error: str
     is_disconnect: bool
     connection_closed: bool
     next_outcome: str
+    message: str = ""
+    next_is_disconnect: bool = False
 
 
 async def terminate_then_transaction() -> BackendLoss:
@@ -590,7 +694,13 @@ async def terminate_then_transaction() -> BackendLoss:
             error is not None and driver.is_disconnect(error),
             closed,
             outcome_name(next_error),
+            _first_line(error),
+            next_error is not None and driver.is_disconnect(next_error),
         )
+
+
+def _first_line(error: BaseException | None) -> str:
+    return "" if error is None else str(error).splitlines()[0]
 
 
 # --------------------------------------------------------------------------- prepared statements
@@ -707,7 +817,8 @@ class StreamHop:
 
     `rows`: `"correct"`, `"wrong:<rows>"` or the error class. `close`: what leaving the stream
     raised (`"ok"` also when the driver swallowed a failed autocommit `CLOSE`, see
-    `still_tracked`). `moved`: the connection's next statement ran on another server.
+    `still_tracked`). `moved`: the connection's next statement ran on another server (`None`
+    when asking for its pid failed).
     `left_on_first_server`: the stream's cursors on the server connection it was declared on,
     counted by the holder in its transaction there after the stream was left (`None` when the
     holder did not get that server connection or the stream used no server cursor).
@@ -717,7 +828,7 @@ class StreamHop:
 
     rows: str
     close: str
-    moved: bool
+    moved: bool | None
     left_on_first_server: int | None = None
     still_tracked: bool = False
     impostor_cursor_left: int | None = None
@@ -772,7 +883,7 @@ async def stream_after_hop(
                 await raised_by(conn.rollback())
     finally:
         await scrub(seen)
-    moved = isinstance(second_pid, int) and second_pid != first_pid
+    moved = second_pid != first_pid if isinstance(second_pid, int) else None
     return StreamHop(
         classify_rows(error, rows, EXPECTED_STREAM),
         outcome_name(close_error),

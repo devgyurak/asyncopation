@@ -1,7 +1,11 @@
 """The pure helpers of the proxy measurement scenarios (tests/support/proxy.py, issue #89)."""
 
 import pytest
+from django.db import connections
 
+from bench.db import refuse_proxy
+from harness.settings import DIRECT_PORT
+from tests.support.drivers import admin
 from tests.support.harness_settings import HarnessDatabase, harness_database
 from tests.support.proxy import (
     POOL_COUNTERS,
@@ -110,3 +114,44 @@ def test_harness_settings_refuse_a_proxy_they_cannot_use(env, message):
     resolved = harness_database(**env)
     # then
     assert message in (resolved.error or "")
+
+
+def test_benchmarks_refuse_to_run_through_a_proxy(monkeypatch):
+    # given
+    monkeypatch.setenv("ASYNCOPATION_DB_PROXY", "pgbouncer-session")
+    # when / then
+    with pytest.raises(SystemExit, match="unset ASYNCOPATION_DB_PROXY"):
+        refuse_proxy()
+
+
+def test_benchmarks_run_without_a_proxy(monkeypatch):
+    # given
+    monkeypatch.delenv("ASYNCOPATION_DB_PROXY", raising=False)
+    # when
+    outcome = refuse_proxy()
+    # then
+    assert outcome is None
+
+
+def test_server_side_helpers_connect_to_the_database_port_behind_a_proxy(monkeypatch):
+    # given: the alias goes through a proxy (its port is the proxy's)
+    monkeypatch.setattr(admin, "PROXY", "pgbouncer-transaction")
+    # when
+    params = admin.direct_connection_params()
+    # then
+    assert (params["port"], params["dbname"]) == (
+        DIRECT_PORT,
+        connections["default"].settings_dict["NAME"],
+    )
+
+
+def test_server_side_helpers_use_the_alias_port_without_a_proxy(monkeypatch):
+    # given
+    monkeypatch.setattr(admin, "PROXY", None)
+    # when
+    params = admin.direct_connection_params("postgres")
+    # then
+    assert (params["port"], params["dbname"]) == (
+        connections["default"].settings_dict["PORT"],
+        "postgres",
+    )

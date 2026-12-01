@@ -22,18 +22,11 @@ from tests.support.drivers.admin import temporary_role
 from tests.support.proxy import SINGLE, reset_proxy_settings
 
 
-@pytest.fixture(scope="session")
-async def proxy_reset(django_db_setup: None) -> None:
-    """The measurements start from PgBouncer's configured state (the run already holds the lock,
-    `exclusive_proxy_run` in tests/integration/conftest.py)."""
-    if PROXY is not None:
-        await reset_proxy_settings()
-
-
 @pytest.fixture(autouse=True)
-async def scrubbed(proxy_reset: None) -> AsyncIterator[None]:
+async def scrubbed(django_db_setup: None) -> AsyncIterator[None]:
     """No state a measurement left on PgBouncer's server connections outlives its test, also
-    when the test failed before its scenario cleaned up."""
+    when the test failed before its scenario cleaned up (the run started from PgBouncer's
+    configured state: `exclusive_proxy_run` in tests/integration/conftest.py)."""
     yield
     if PROXY is not None:
         await reset_proxy_settings()  # max_prepared_statements as configured, then scrub

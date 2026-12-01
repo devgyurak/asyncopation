@@ -28,7 +28,7 @@ def exclusive_proxy_run() -> Iterator[None]:
     if PROXY is None:
         yield
         return
-    from tests.support.proxy import hold_measurement_lock
+    from tests.support.proxy import hold_measurement_lock, reset_proxy_state
 
     with hold_measurement_lock() as acquired:
         if not acquired:
@@ -37,6 +37,7 @@ def exclusive_proxy_run() -> Iterator[None]:
                 "ASYNCOPATION_DB_PROXY run) one at a time - docs/proxy-measurements.md",
                 returncode=1,
             )
+        reset_proxy_state()  # what an aborted earlier run may have left on PgBouncer
         yield
 
 

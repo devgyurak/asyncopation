@@ -62,11 +62,13 @@ def django_db_setup(
         config = setup_databases(verbosity=0, interactive=False, keepdb=keepdb, aliases={"default"})
     yield
     with django_db_blocker.unblock():
-        # before the test database is dropped (and while its name is still the test name): also
-        # with --reuse-db, so a later DROP DATABASE works right after the run
-        _release_proxy_servers()
-        if not keepdb:
-            teardown_databases(config, verbosity=0)
+        try:
+            # before the test database is dropped (and while its name is still the test name):
+            # also with --reuse-db, so a later DROP DATABASE works right after the run
+            _release_proxy_servers()
+        finally:
+            if not keepdb:  # also when releasing timed out: the drop then reports what is left
+                teardown_databases(config, verbosity=0)
 
 
 def _release_proxy_servers() -> None:

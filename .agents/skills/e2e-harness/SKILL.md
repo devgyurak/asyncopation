@@ -31,4 +31,6 @@ description: End-to-end tests against a real uvicorn process serving the harness
    `strict=True` turns the first passing run into a failure, forcing the marker's removal.
 4. Register the scenario for load testing in `bench/k6/scenarios.js`.
 
-Run: `make test-e2e` (needs `make db-up`).
+Run: `make test-e2e` (needs `make db-up`). e2e runs refuse `ASYNCOPATION_DB_PROXY` (the session
+counts above read `pg_stat_activity` of a direct connection); connection proxies are measured in
+`tests/integration/proxy/` (`make test-proxy`, docs/proxy-measurements.md).

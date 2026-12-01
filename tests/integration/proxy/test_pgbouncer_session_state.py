@@ -5,13 +5,21 @@ connection the driver released, and a holder keeps that one while the driver ask
 (`tests.support.proxy.state_handoff`). Measured, not wished for: transaction pooling leaks.
 """
 
+import pytest
+
 from tests.support.backends import (
     PGBOUNCER_SESSION_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
     PROXY_ONLY,
 )
 from tests.support.drivers import TzCase
-from tests.support.proxy import PROBE_SETTING, StateHandoff, state_handoff
+from tests.support.proxy import (
+    PROBE_SETTING,
+    ParameterHandoff,
+    StateHandoff,
+    parameter_handoff,
+    state_handoff,
+)
 
 pytestmark = PROXY_ONLY
 
@@ -117,4 +125,98 @@ async def test_transaction_mode_leaks_a_user_set_to_the_next_client(readonly_db)
         holder_took_owner_server=True,
         owner_moved=True,
         owner_value_after=None,
+    )
+
+
+# PgBouncer 1.26 tracks, with `track_extra_parameters` empty (its default), the parameters
+# PostgreSQL reports to the client and a client may change; search_path only from PostgreSQL 18
+# (it is not reported before), and lock_timeout is not on the list.
+TRACKED = pytest.mark.parametrize(
+    ("name", "set_sql", "value", "default"),
+    [
+        pytest.param(
+            "application_name", "SET application_name = 'owner'", "owner", "", id="application_name"
+        ),
+        pytest.param(
+            "client_encoding",
+            "SET client_encoding = 'LATIN1'",
+            "LATIN1",
+            "UTF8",
+            id="client_encoding",
+        ),
+        pytest.param(
+            "DateStyle", "SET DateStyle = 'SQL, DMY'", "SQL, DMY", "ISO, MDY", id="DateStyle"
+        ),
+        pytest.param(
+            "default_transaction_read_only",
+            "SET default_transaction_read_only = on",
+            "on",
+            "off",
+            id="default_transaction_read_only",
+        ),
+        pytest.param(
+            "IntervalStyle",
+            "SET IntervalStyle = 'iso_8601'",
+            "iso_8601",
+            "postgres",
+            id="IntervalStyle",
+        ),
+        pytest.param(
+            "scram_iterations", "SET scram_iterations = 4097", "4097", "4096", id="scram_iterations"
+        ),
+        pytest.param(
+            "standard_conforming_strings",
+            "SET standard_conforming_strings = off",
+            "off",
+            "on",
+            id="standard_conforming_strings",
+        ),
+        pytest.param(
+            "TimeZone", "SET TimeZone = 'Asia/Seoul'", "Asia/Seoul", "Etc/UTC", id="TimeZone"
+        ),
+    ],
+)
+UNTRACKED = pytest.mark.parametrize(
+    ("name", "set_sql", "value"),
+    [
+        pytest.param("search_path", "SET search_path = pg_catalog", "pg_catalog", id="search_path"),
+        pytest.param("lock_timeout", "SET lock_timeout = '7s'", "7s", id="lock_timeout"),
+    ],
+)
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+@TRACKED
+async def test_transaction_mode_tracks_the_reported_parameters_per_client(
+    readonly_db, name, set_sql, value, default
+):
+    # when
+    outcome = await parameter_handoff(name, set_sql)
+    # then: the observer on the client's former server connection has its own value, and the
+    # client has its own again
+    assert outcome == ParameterHandoff(
+        observer_shares_server=True, observer_value=default, owner_value_after=value
+    )
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+async def test_transaction_mode_tracks_the_session_authorization_per_client(readonly_db, role):
+    # when
+    outcome = await parameter_handoff("session_authorization", f"SET SESSION AUTHORIZATION {role}")
+    # then
+    assert outcome == ParameterHandoff(
+        observer_shares_server=True, observer_value=LOGIN_USER, owner_value_after=role
+    )
+
+
+@PGBOUNCER_TRANSACTION_ONLY
+@UNTRACKED
+async def test_transaction_mode_leaks_a_parameter_it_does_not_track(
+    readonly_db, name, set_sql, value
+):
+    # when
+    outcome = await parameter_handoff(name, set_sql)
+    # then: on PostgreSQL 17 search_path is not reported, so it leaks like any other setting
+    assert outcome == ParameterHandoff(
+        observer_shares_server=True, observer_value=value, owner_value_after=value
     )

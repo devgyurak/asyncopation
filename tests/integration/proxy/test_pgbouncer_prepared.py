@@ -49,6 +49,14 @@ async def test_session_mode_prepared_statements_stay_on_the_clients_server(
     assert outcome == PreparedHop("correct", "correct", "correct", moved=False)
 
 
+@PGBOUNCER_SESSION_ONLY
+async def test_session_mode_untracked_named_statements_without_set_up_stay_correct(readonly_db):
+    # when: the case transaction mode gets wrong (see below)
+    outcome = await prepared_after_hop(options=SERVER_PREPARE, max_prepared=0, case=NO_SETUP)
+    # then
+    assert outcome == PreparedHop("correct", "correct", "correct", moved=False)
+
+
 @pytest.mark.parametrize(
     ("options", "max_prepared"),
     [

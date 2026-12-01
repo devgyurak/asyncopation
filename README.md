@@ -87,6 +87,10 @@ Manager's own fresh QuerySet is used directly (`Manager.get_queryset()` is assum
 fresh QuerySet, as Django's and related managers do). `aq()` and `aobjects` apply a raising fetch mode: touching an
 unloaded relation or a deferred field raises
 `FieldFetchBlocked` (Django's message, plus a note naming `afetch()`) instead of querying synchronously.
+An instance gets this mode only once it is constructed (Django's `from_db()` sets it after `__init__`):
+code in `__init__`, in a `pre_init` / `post_init` handler or in a `from_db()` override before
+`super().from_db()` returns sees Django's default `FETCH_ONE`, so a lazy access there raises
+`SynchronousOnlyOperation` on the event loop, where the sync ORM queries.
 The mode is Django's `FETCH_RAISE` that also tracks peers, like `FETCH_PEERS` (internal: `FETCH_RAISE_PEERS`, ADR-0010):
 the instances one query loads share a peers list, so `afetch()` (below) loads a relation for all of them in
 one query. Instances pickle the mode as a reference to `asyncopation._django.fetch_modes`, so unpickling them needs
@@ -230,7 +234,10 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
 - A relation whose key column is deferred (`only("id")`, then `afetch(book, "author")`) loads the
   key first, then the relation, in Django's order and with the call's mode: two queries. A peer whose
   key is still missing when the relation is loaded for all peers (its row is gone) gets its own key
-  load, and its `DoesNotExist` ends the call, as in Django.
+  load, and its `DoesNotExist` ends the call, as in Django. When the model's base manager follows
+  the relation (`select_related`), the key's reload also brings a copy of the related object, as in
+  Django; the relation's own query still runs, and its object is the one cached (a one-to-one points
+  back at your instance).
 - Every object `afetch()` loads raises on access too, whatever the mode of the instance it was
   called on, and the objects one query loads are peers of each other, so the next `afetch()` on
   them batches as well.
@@ -238,20 +245,26 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   is kept and returned; if another task changes the instance's key (for a field, its pk) meanwhile,
   `afetch()` runs again for the new key (a relation that task cached is returned without a query); a
   peer whose pk changed is left deferred. A cancelled `afetch()` leaves every relation cache and
-  field as it was; a key column loaded before the relation's query stays loaded.
+  field as it was; a key column loaded before the relation's query stays loaded (with the related
+  object its reload copied from a `select_related` base manager, as an interrupted Django access
+  leaves it).
 - Not supported: a related model whose base manager selects for update, wherever a query would load
   it (`NotImplementedError`; Django needs a transaction there; an MTI parent that `AFETCH_ONE` builds
-  from the child's columns runs no query and is not refused), and a subclass of Django's relation descriptors that overrides
+  from the child's columns runs no query and is not refused), or has its own `prefetch_related()`
+  lookups (when the relation's key is deferred, its key query runs first, as in Django), and a subclass of Django's relation descriptors that overrides
   `get_object`, `fetch_one`, `fetch_many` or `get_prefetch_querysets` (`NotImplementedError`). Any
   other subclass is dispatched like its base class; its own `__get__` is not called. For fields: a
   model whose base manager selects for update or has its own `prefetch_related()` lookups, a
   subclass of `DeferredAttribute` that overrides `fetch_one`, `fetch_many` or `_check_parent_chain`
   (one that overrides `__get__` or `__set__`, as `FileDescriptor` does, is used as it is), and
   loading an `ImageField` with `width_field` / `height_field` (its `post_init` handler reads the
-  deferred dimension fields synchronously; a loaded one is returned) raise `NotImplementedError`. A model's own `refresh_from_db()`
-  override is not called; Django calls it on the one-instance path. Code that runs while the row is
-  turned into an instance (`__init__`, `post_init`, `from_db()`) and reads another deferred field
-  gets `FieldFetchBlocked`.
+  deferred dimension fields synchronously; a loaded one is returned) raise `NotImplementedError`, and
+  so does a relation or field whose deferred key Django would read through your own descriptor class
+  (a class attribute that is no `DeferredAttribute`). A model's own `refresh_from_db()`
+  override is not called; Django calls it on the one-instance path. A `from_db()` override that, after
+  `super().from_db()`, reads another deferred field of the reloaded row gets `FieldFetchBlocked`
+  (Django queries); code in `__init__` or a `post_init` handler that does it gets
+  `SynchronousOnlyOperation`, as with `aq()` (above).
 
 ## MySQL / MariaDB
 

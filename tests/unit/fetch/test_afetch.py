@@ -34,6 +34,7 @@ from tests.support.afetch_unit import (
     expected_error,
     fetch_one_core_after_a_miss,
     is_proxy_writer_does_not_exist,
+    live_peer_count,
     loaded,
     locked_shops,
     modes_and_peers,
@@ -621,8 +622,11 @@ async def test_a_descriptor_subclass_overriding_only_get_is_loaded_with_the_port
 
 @pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
 async def test_a_base_manager_selecting_for_update_is_refused_on_both_paths(compile_env, mode):
+    # given: two live peers (the many-path under AFETCH_PEERS)
+    peers = drafts(2)
+    assert live_peer_count(peers[0]) == 2
     # when
-    outcome = await run(compile_env, drafts(2)[0], "locked", mode=mode)
+    outcome = await run(compile_env, peers[0], "locked", mode=mode)
     # then: whatever the number of live peers
     assert outcome.error_type == "NotImplementedError"
     assert "select_for_update" in outcome.message

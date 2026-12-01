@@ -35,7 +35,8 @@ Django functions called as they are are pinned by their AST (tests/support/porte
 # the lookup raises Django's ValueError without being loaded (Django loads it, then raises).
 # Assignment skips an instance whose relation was cached, or whose key changed, while the evaluation
 # was awaited (ADR-0010 Decision 8): it is never overwritten, and a re-keyed one is left uncached
-# instead of getting `None` for a new key the batch did not fetch. Branches only #17 reaches (`single=False`, `to_attr`, a descriptor cache name) are
+# instead of getting `None` for a new key the batch did not fetch; one whose key attname was deferred
+# again is left uncached without reading it. Branches only #17 reaches (`single=False`, `to_attr`, a descriptor cache name) are
 # kept for structure and untested until then.
 # Ported from django/db/models/fields/related_descriptors.py::ForwardManyToOneDescriptor.get_prefetch_querysets, ReverseOneToOneDescriptor.get_prefetch_querysets @ 6.1.3
 # Changes: split before `for rel_obj in queryset` (Django evaluates there, for a one-to-one): the
@@ -76,6 +77,7 @@ class Level:
 
     instances: list[Any]
     keys: list[Any]  # `instance_attr(obj)` of each instance when the QuerySet was built
+    key_fields: tuple[Any, ...]  # the fields `instance_attr` reads (`_django.fetch.key_fields`)
     queryset: Any
     rel_obj_attr: Callable[[Any], Any]
     instance_attr: Callable[[Any], Any]
@@ -221,6 +223,7 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
     return Level(
         instances=obj_to_fetch,
         keys=[instance_attr(obj) for obj in obj_to_fetch],
+        key_fields=key_fields(prefetcher),
         queryset=rel_qs,
         rel_obj_attr=rel_obj_attr,
         instance_attr=instance_attr,
@@ -371,9 +374,13 @@ def assign_level(level: Level, all_related_objects: list[Any]) -> list[Any]:
             raise ValueError(msg.format(to_attr, model.__name__))
 
     for obj, key in zip(level.instances, level.keys, strict=True):
+        if level.is_fetched(obj) or deferred_read(level.key_fields, obj) is not None:
+            # Cached during the await, or its key deferred again (`del obj.<attname>`), which
+            # Django's getter would load through the instance's mode: leave it (ADR-0010 Decision 8).
+            continue
         instance_attr_val = level.instance_attr(obj)
-        if level.is_fetched(obj) or instance_attr_val != key:
-            continue  # cached, or re-keyed, during the await: leave it (ADR-0010 Decision 8)
+        if instance_attr_val != key:
+            continue  # re-keyed during the await: leave it (ADR-0010 Decision 8)
         vals = rel_obj_cache.get(instance_attr_val, [])
         val = vals[0] if vals else None
         if as_attr:

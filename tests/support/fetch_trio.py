@@ -2,22 +2,28 @@
 ``descriptor.fetch_one(instance)`` / ``fetch_many(instances)``, our ``fetch_one_core`` /
 ``fetch_many_core`` on the sync runner, and the same cores on ``run_scopeless_core``: the relation
 fetchers and the deferred-field fetcher (``DeferredAttribute``, whose ``fetch_many`` gets every
-instance; the sync runner answers its ``BatchSize`` with Django's ``bulk_batch_size``). Each side
-loads its own parents with the sync ORM in ``FETCH_PEERS``, runs the load, and is compared by the
+instance; the sync runner answers its ``BatchSize`` with Django's ``bulk_batch_size``, which a case
+can make smaller than the id list on every side). Each side
+loads its own parents with the sync ORM in ``FETCH_PEERS``, runs the load (a case can point one
+parent at a pk with no row first), and is compared by the
 parents' state (``afetch_differential.state_of``: snapshots with every cached relation, the modes
 and peers of the loaded objects, under Decision 3's ``FETCH_RAISE_PEERS`` name on Django's side),
 the error (type and message) and the statements."""
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from unittest import mock
 
 import pytest
+from django.db import connections
 from django.db.models import FETCH_PEERS  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation._django import fetch
+from asyncopation._django import query as dq
 from asyncopation.engine.runner import Core, run_scopeless_core
 from asyncopation.fetch import field, forward, reverse
 from harness.catalog.models import (
@@ -29,6 +35,7 @@ from harness.catalog.models import (
     Restaurant,
     Review,
 )
+from harness.seed import MISSING_BOOK_ID
 from tests.support.afetch_differential import (
     ALIAS,
     Statements,
@@ -47,6 +54,8 @@ class FetchCase:
     name: str
     path: str  # "one": fetch_one of the instance at `index`; "many": fetch_many of all of them
     index: int = 0
+    vanished: int | None = None  # the parent pointed at a pk with no row before the load
+    batch_size: int | None = None  # `bulk_batch_size` answered with this on every side
 
 
 CASES: dict[str, FetchCase] = {
@@ -80,6 +89,15 @@ CASES: dict[str, FetchCase] = {
     "book-title-many": FetchCase(
         lambda: Book.objects.only("id").order_by("pk")[:6], "title", "many"
     ),
+    "book-title-many-batched": FetchCase(
+        lambda: Book.objects.only("id").order_by("pk")[:6], "title", "many", batch_size=2
+    ),
+    "vanished-book-title-one": FetchCase(
+        lambda: Book.objects.only("id").order_by("pk")[:4], "title", "one", vanished=0
+    ),
+    "vanished-peer-book-title-many": FetchCase(
+        lambda: Book.objects.only("id").order_by("pk")[:4], "title", "many", vanished=1
+    ),
     "book-author-id-one": FetchCase(
         lambda: Book.objects.only("id").order_by("pk")[:4], "author_id", "one"
     ),
@@ -97,8 +115,12 @@ CASES: dict[str, FetchCase] = {
     ),
 }
 # Statements Django runs for each case: none for the MTI parent `fetch_one` builds from the child's
-# columns, one query otherwise, so a run where every side queried nothing cannot pass as equal.
-EXPECTED_STATEMENTS = {name: 0 if name == "restaurant-place-ptr-one" else 1 for name in CASES}
+# columns, one per batch for six ids in batches of two, one query otherwise, so a run where every
+# side queried nothing cannot pass as equal.
+EXPECTED_STATEMENTS = {
+    name: 0 if name == "restaurant-place-ptr-one" else 3 if name == "book-title-many-batched" else 1
+    for name in CASES
+}
 CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
 # (case, runner): every case on the sync runner and on the async one.
 CASE_RUNNERS = [
@@ -120,7 +142,21 @@ class FetchTrio:
 
 
 def _load(case: FetchCase) -> list[Any]:
-    return list(case.build().fetch_mode(FETCH_PEERS))
+    instances = list(case.build().fetch_mode(FETCH_PEERS))
+    if case.vanished is not None:  # as if its row was deleted after the evaluation
+        instances[case.vanished].pk = MISSING_BOOK_ID
+    return instances
+
+
+def _batch_size(case: FetchCase, *, django: bool) -> contextlib.AbstractContextManager[Any]:
+    """``bulk_batch_size`` answering ``case.batch_size``: Django's ``ops`` of this thread's
+    connection (Django and the sync runner), or the ``BatchSize`` answer of the async runner."""
+    if case.batch_size is None:
+        return contextlib.nullcontext()
+    if django:
+        ops = connections[ALIAS].ops
+        return mock.patch.object(ops, "bulk_batch_size", return_value=case.batch_size)
+    return mock.patch.object(dq, "bulk_batch_size", return_value=case.batch_size)
 
 
 def _django_load(case: FetchCase, instances: list[Any]) -> None:
@@ -154,7 +190,7 @@ def _outcome(run: Callable[[], Any], instances: list[Any], *, django: bool) -> A
 def _django_side(name: str) -> tuple[Any, Statements]:
     case = CASES[name]
     instances = _load(case)
-    with sync_statements() as log:
+    with _batch_size(case, django=True), sync_statements() as log:
         outcome = _outcome(lambda: _django_load(case, instances), instances, django=True)
     return outcome, log
 
@@ -162,7 +198,7 @@ def _django_side(name: str) -> tuple[Any, Statements]:
 def _sync_runner_side(name: str) -> tuple[Any, Statements]:
     case = CASES[name]
     instances = _load(case)
-    with sync_statements() as log:
+    with _batch_size(case, django=True), sync_statements() as log:
         outcome = _outcome(
             lambda: run_core_sync(_core(case, instances), ALIAS), instances, django=False
         )
@@ -172,7 +208,7 @@ def _sync_runner_side(name: str) -> tuple[Any, Statements]:
 async def _async_side(name: str) -> tuple[Any, Statements]:
     case = CASES[name]
     instances = await in_sync(lambda: _load(case))
-    with async_statements() as log:
+    with _batch_size(case, django=False), async_statements() as log:
         try:
             await run_scopeless_core(_core(case, instances))
         except Exception as exc:

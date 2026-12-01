@@ -86,6 +86,9 @@ class Case:
     preload: str | None = None
     # `bulk_batch_size` answered with this on both sides (Django's `ops`, our `BatchSize`)
     batch_size: int | None = None
+    # the outcome also names the relation caches of the loaded object that hold the target (the
+    # requester in a one-to-one's reverse cache)
+    back_pointers: bool = False
 
 
 def _dangling_reviews() -> Any:
@@ -132,6 +135,18 @@ def _untitled_books() -> Any:
 
 def _pizza_restaurants() -> Any:
     return Restaurant.objects.only("serves_pizza").order_by("pk")
+
+
+def _selecting_books(count: int) -> Callable[[], Any]:
+    from tests.support.selecting_models import SelectingBook
+
+    return lambda: SelectingBook.objects.only("id", "title").order_by("pk")[:count]
+
+
+def _selecting_profiles(count: int) -> Callable[[], Any]:
+    from tests.support.selecting_models import SelectingProfile
+
+    return lambda: SelectingProfile.objects.only("id", "bio").order_by("pk")[:count]
 
 
 def _named_authors() -> Any:
@@ -247,6 +262,10 @@ CASES: dict[str, Case] = {
         _deferred_books, "author_id", prepare=lambda books: _cache_author(books, 0)
     ),
     "unsaved-book-title": Case(_untitled_books, "title", prepare=lambda books: _unsave(books, 0)),
+    # an unsaved peer is left out of the many-path's id list (and stays deferred)
+    "unsaved-peer-book-title": Case(
+        _untitled_books, "title", prepare=lambda books: _unsave(books, 1)
+    ),
     "vanished-book-title": Case(_untitled_books, "title", prepare=lambda books: _vanish(books, 0)),
     "vanished-peer-book-title": Case(
         _untitled_books, "title", prepare=lambda books: _vanish(books, 1)
@@ -283,6 +302,17 @@ CASES: dict[str, Case] = {
     "restaurant-deferred-owner-id-owner": Case(_pizza_restaurants, "owner"),
     # the loaded key is null: no relation query after the key's
     "restaurant-deferred-owner-id-null-owner": Case(_pizza_restaurants, "owner", index=1),
+    # the key's write-back copies the relation a `select_related` base manager cached on
+    # `refresh_from_db`'s instance; Django's `__get__` still runs the relation's own query (one
+    # live peer, or `FETCH_ONE`) and caches its object
+    "selecting-book-deferred-author-id-author": Case(_selecting_books(6), "author"),
+    "lone-selecting-book-deferred-author-id-author": Case(_selecting_books(1), "author"),
+    "selecting-profile-deferred-author-id-author": Case(
+        _selecting_profiles(6), "author", back_pointers=True
+    ),
+    "lone-selecting-profile-deferred-author-id-author": Case(
+        _selecting_profiles(1), "author", back_pointers=True
+    ),
     # the parent's pk (`id`) is deferred, but the reverse one-to-one reads `instance.pk` (the loaded
     # `place_ptr_id`), and the filter reads `id` through the parent chain: no key load
     "restaurant-deferred-parent-id-restaurant": Case(_pizza_restaurants, "restaurant"),
@@ -321,6 +351,10 @@ _TWO_STATEMENTS = frozenset(
             "author-deferred-email-later-passport",
             "review-deferred-book-id-dangling-book",
             "restaurant-deferred-owner-id-owner",
+            "selecting-book-deferred-author-id-author",
+            "lone-selecting-book-deferred-author-id-author",
+            "selecting-profile-deferred-author-id-author",
+            "lone-selecting-profile-deferred-author-id-author",
         )
         for mode in MODES
     }
@@ -410,6 +444,15 @@ def outcome_of(value: Any) -> tuple[Any, ...]:
     if isinstance(value, Model):
         return ("value", type(value).__qualname__, snapshot(value))
     return ("value", snapshot_value(value))  # a field value, with its type
+
+
+def with_back_pointers(case: Case, outcome: tuple[Any, ...], value: Any, target: Any) -> Any:
+    """``outcome`` plus, for a case that compares them, the relation caches of the loaded ``value``
+    that hold ``target`` itself."""
+    if not case.back_pointers or not isinstance(value, Model):
+        return outcome
+    held = sorted(name for name, obj in value._state.fields_cache.items() if obj is target)
+    return (*outcome, ("holds the target as", tuple(held)))
 
 
 def error_of(exc: BaseException) -> tuple[str, str, str]:
@@ -523,7 +566,8 @@ def _django_side(case: Case, mode: Any) -> Side:
     _django_preload(case, objects)
     with _batch_size(case, django=True), sync_statements() as log:
         try:
-            outcome = outcome_of(getattr(objects[case.index], case.name))
+            value = getattr(objects[case.index], case.name)
+            outcome = with_back_pointers(case, outcome_of(value), value, objects[case.index])
         except Exception as exc:
             outcome = error_of(exc)
     return Side(outcome, state_of(objects, django=True), log)
@@ -559,7 +603,8 @@ async def _afetch_side(case: Case, mode: Any) -> Side:
         await afetch(objects[case.index], case.preload, mode=AFETCH_ONE)
     with _batch_size(case, django=False), async_statements() as log:
         try:
-            outcome = outcome_of(await afetch(objects[case.index], case.name, mode=mode))
+            value = await afetch(objects[case.index], case.name, mode=mode)
+            outcome = with_back_pointers(case, outcome_of(value), value, objects[case.index])
         except Exception as exc:
             outcome = error_of(exc)
     return Side(outcome, state_of(objects, django=False), log)

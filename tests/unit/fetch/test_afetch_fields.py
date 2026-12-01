@@ -7,14 +7,28 @@ import pytest
 
 from asyncopation import AFETCH_ONE, AFETCH_PEERS
 from tests.support.afetch_fields import (
+    Curious,
+    Follower,
+    HeightPhoto,
+    OldFussy,
+    Owner,
+    PlainPhoto,
+    Watched,
+    WidthPhoto,
     author_rows,
     batch_size_of,
+    cache_relation,
     cancelled_during,
     deferred_on,
+    doodles,
     emailless_authors,
+    evaluated,
     fetch_many_requests,
     fetch_one_requests,
+    forget,
     fussy_without_note,
+    holder_without_card_id,
+    image_peers,
     is_field_file,
     keyless_books,
     ledger_without_owner_id,
@@ -28,12 +42,16 @@ from tests.support.afetch_fields import (
     refreshed_book,
     restaurants_without_parent_id,
     run,
+    run_at,
     run_on,
     run_while,
+    seen_while,
     sheets,
     sketchbooks,
+    snapshot,
     title_rows,
     two_parents_without_second_link,
+    uncache_relation,
     unnamed_restaurants,
     unsaved,
     untitled_books,
@@ -43,11 +61,22 @@ from tests.support.afetch_fields import (
     with_cached_parent,
     with_prefetched_entry,
     without_db,
+    without_note,
 )
-from tests.support.afetch_unit import books, cached, deferring, drafts, prepared, sql_of
+from tests.support.afetch_unit import (
+    authors,
+    books,
+    cached,
+    deferring,
+    drafts,
+    live_peer_count,
+    prepared,
+    sql_of,
+)
 from tests.support.engine.scopeless import OTHER
 
-MODES = [AFETCH_PEERS, AFETCH_ONE]
+MODES = [pytest.param(AFETCH_PEERS, id="peers"), pytest.param(AFETCH_ONE, id="one")]
+MODE_IDS = ["peers", "one"]
 PASSPORT_ROWS = {10: (1, "ann@example.com", "P0010"), 11: (2, "bob@example.com", "P0011")}
 
 # -- the two paths ----------------------------------------------------------------------------
@@ -215,6 +244,28 @@ async def test_a_vanished_peer_row_leaves_that_peer_deferred(compile_env):
     assert deferred_on(peers, "title") == (False, True, False)
 
 
+async def test_an_unsaved_peer_is_left_out_of_the_many_path(compile_env):
+    # given
+    peers = untitled_books(3)
+    unsaved(peers[1])
+    # when
+    outcome = await run(compile_env, peers[0], "title", title_rows(1, 3))
+    # then: Django's `_is_pk_set()` filter
+    assert outcome.params == [(1, 3)]
+    assert deferred_on(peers, "title") == (False, True, False)
+
+
+async def test_the_many_path_reads_the_table_of_the_model_declaring_the_field(compile_env):
+    # given: `name` is declared by `Place`, the parent of `Restaurant`
+    peers = unnamed_restaurants(6, 7)
+    # when
+    outcome = await run(compile_env, peers[0], "name", [(6, "place-6"), (7, "place-7")])
+    # then: `field.model._base_manager`, as Django's `fetch_many`
+    assert outcome.value == "place-6"
+    assert 'FROM "catalog_place"' in sql_of(outcome)
+    assert "catalog_restaurant" not in sql_of(outcome)
+
+
 # -- the write-back ---------------------------------------------------------------------------
 
 
@@ -245,7 +296,9 @@ async def test_loading_a_field_of_an_mti_child_clears_its_cached_parent_link(com
 
 
 @pytest.mark.parametrize(
-    ("mode", "rows"), [(AFETCH_PEERS, title_rows(1, 2)), (AFETCH_ONE, title_rows(1))]
+    ("mode", "rows"),
+    [(AFETCH_PEERS, title_rows(1, 2)), (AFETCH_ONE, title_rows(1))],
+    ids=MODE_IDS,
 )
 async def test_a_value_another_task_writes_during_the_load_is_kept(compile_env, mode, rows):
     # given
@@ -346,6 +399,25 @@ async def test_a_value_written_while_the_one_path_finds_no_row_is_returned(compi
     assert len(outcome.statements) == 1
 
 
+async def test_a_peer_whose_key_is_deferred_again_during_the_relation_many_path_stays_uncached(
+    compile_env,
+):
+    # given
+    peers = authors(10, 11)
+    # when: another task defers peer 11's email (the passport's to_field) during the query
+    outcome = await run_while(
+        compile_env,
+        peers[0],
+        "passport",
+        lambda: forget(peers[1], "email"),
+        [(1, "10@x", "P1"), (2, "11@x", "P2")],
+    )
+    # then: its key is not read (no FieldFetchBlocked) and it is left uncached
+    assert outcome.value_pk == 1
+    assert cached(peers[1], "passport") == "<missing>"
+    assert deferred_on(peers, "email") == (False, True)
+
+
 async def test_a_peer_re_keyed_to_another_peer_s_pk_in_the_batch_stays_deferred(compile_env):
     # given
     peers = untitled_books(3)
@@ -369,7 +441,9 @@ async def test_the_one_path_copies_the_alias_onto_an_instance_without_one(compil
 
 
 @pytest.mark.parametrize(
-    ("mode", "rows"), [(AFETCH_PEERS, title_rows(1, 2)), (AFETCH_ONE, title_rows(1))]
+    ("mode", "rows"),
+    [(AFETCH_PEERS, title_rows(1, 2)), (AFETCH_ONE, title_rows(1))],
+    ids=MODE_IDS,
 )
 async def test_a_field_load_runs_on_the_alias_the_instance_was_loaded_from(compile_env, mode, rows):
     # given
@@ -403,16 +477,189 @@ async def test_objects_the_one_path_copies_from_a_select_related_base_manager_ra
     assert mode_and_peers(cached(ledger, "owner")) == ("FetchRaisePeers", 1)
 
 
+# -- a relation after its key's write-back (Decision 2's nested load) -------------------------
+
+COPY = [(1, 7, 7, "copy")]  # `refresh_from_db`'s get(): id, owner_id, then the owner's columns
+LOADED = [(7, "loaded")]  # the relation's own get()
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_relation_the_key_s_write_back_copied_is_loaded_again_as_in_django(
+    compile_env, mode
+):
+    # given: `owner_id` deferred, a base manager that follows `owner`, one live peer
+    ledger = ledger_without_owner_id()
+    assert live_peer_count(ledger) == 1
+    # when
+    outcome = await run(compile_env, ledger, "owner", COPY, LOADED, mode=mode)
+    # then: Django's `__get__` read the cache before the key: its second statement's object
+    assert len(outcome.statements) == 2
+    assert str(outcome.value) == "loaded"
+    assert cached(ledger, "owner") is outcome.value
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_one_to_one_loaded_after_its_key_s_write_back_points_back_at_the_requester(
+    compile_env, mode
+):
+    # given
+    holder = holder_without_card_id()
+    # when
+    outcome = await run(
+        compile_env, holder, "card", [(1, 5, 5, "copy")], [(5, "loaded")], mode=mode
+    )
+    # then: not the copy, whose reverse cache holds `refresh_from_db`'s instance
+    assert len(outcome.statements) == 2
+    assert str(outcome.value) == "loaded"
+    assert cached(outcome.value, "holder") is holder
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_relation_another_task_assigns_during_the_key_load_is_kept(compile_env, mode):
+    # given
+    ledger = ledger_without_owner_id()
+    assigned = Owner(pk=7, name="assigned")
+    # when: `ledger.owner = assigned` (key and cache) during the key's get(): no write-back
+    outcome = await run_at(
+        compile_env, ledger, "owner", 1, lambda: setattr(ledger, "owner", assigned), COPY, mode=mode
+    )
+    # then
+    assert outcome.value is assigned
+    assert len(outcome.statements) == 1
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_relation_another_task_caches_during_the_relation_load_is_kept(compile_env, mode):
+    # given
+    ledger = ledger_without_owner_id()
+    replaced = Owner(pk=7, name="replaced")
+    # when: the copy replaced during the relation's get()
+    outcome = await run_at(
+        compile_env,
+        ledger,
+        "owner",
+        2,
+        lambda: cache_relation(ledger, "owner", replaced),
+        COPY,
+        LOADED,
+        mode=mode,
+    )
+    # then: Decision 8, never overwritten
+    assert outcome.value is replaced
+    assert len(outcome.statements) == 2
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_copy_removed_during_the_relation_load_is_assigned_without_a_third_statement(
+    compile_env, mode
+):
+    # given
+    ledger = ledger_without_owner_id()
+    # when
+    outcome = await run_at(
+        compile_env,
+        ledger,
+        "owner",
+        2,
+        lambda: uncache_relation(ledger, "owner"),
+        COPY,
+        LOADED,
+        mode=mode,
+    )
+    # then
+    assert str(outcome.value) == "loaded"
+    assert cached(ledger, "owner") is outcome.value
+    assert len(outcome.statements) == 2
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_no_row_for_the_relation_after_its_key_raises_and_leaves_the_copy(compile_env, mode):
+    # given
+    ledger = ledger_without_owner_id()
+    # when
+    outcome = await run(compile_env, ledger, "owner", COPY, [], mode=mode)
+    # then: as Django's `get()`, after the write-back that cached the copy
+    assert (outcome.error_type, outcome.message) == (
+        "DoesNotExist",
+        "Owner matching query does not exist.",
+    )
+    assert str(cached(ledger, "owner")) == "copy"
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_load_cancelled_during_the_relation_after_its_key_leaves_the_copy(
+    compile_env, mode
+):
+    # given
+    ledger = ledger_without_owner_id()
+    # when
+    outcome = await cancelled_during(compile_env, ledger, "owner", 2, COPY, mode=mode)
+    # then: as an interrupted Django access leaves it
+    assert outcome.cancelled
+    assert values_of([ledger], "owner_id") == (7,)
+    assert str(cached(ledger, "owner")) == "copy"
+
+
 async def test_user_code_reading_another_deferred_field_of_the_reloaded_instance_is_blocked(
     compile_env,
 ):
     # given: a `from_db()` that reads `extra`, which `refresh_from_db`'s instance does not load
     fussy = fussy_without_note()
     # when
-    outcome = await run(compile_env, fussy, "note", [(1, "n")], mode=AFETCH_ONE)
-    # then: where Django's FETCH_ONE would query again, synchronously
+    outcome, seen = await seen_while(run(compile_env, fussy, "note", [(1, "n")], mode=AFETCH_ONE))
+    # then: after `super().from_db()` the mode is set; Django's FETCH_ONE would query again
+    assert seen == ["FetchRaisePeers"]
     assert outcome.error_type == "FieldFetchBlocked"
     assert len(outcome.statements) == 1
+
+
+# The mode reaches an instance only once constructed (Decision 1's mark): user code that loads
+# lazily during the construction sees FETCH_ONE and takes Django's sync path.
+
+
+@pytest.mark.parametrize(
+    ("model", "values"),
+    [(Watched, {"extra": "e"}), (Curious, {"extra": "e"}), (OldFussy, {"extra": "e"})],
+    ids=["post-init-handler", "init-override", "deprecated-from-db"],
+)
+async def test_user_code_loading_a_field_while_the_reloaded_instance_is_built_sees_fetch_one(
+    compile_env, model, values
+):
+    # given
+    instance = without_note(model, **values)
+    # when
+    outcome, seen = await seen_while(
+        run(compile_env, instance, "note", [(1, "n")], mode=AFETCH_ONE)
+    )
+    # then: Django's sync path, not the raising mode
+    assert seen == ["FetchOne"]
+    assert outcome.error_type != "FieldFetchBlocked"
+    assert len(outcome.statements) == 1
+
+
+async def test_user_code_following_a_relation_while_the_reloaded_instance_is_built_sees_fetch_one(
+    compile_env,
+):
+    # given
+    follower = without_note(Follower, owner_id=7)
+    del follower.__dict__["owner_id"]
+    # when: `refresh_from_db(fields=["owner_id"])` builds an instance without `note`
+    outcome, seen = await seen_while(
+        run(compile_env, follower, "owner_id", [(1, 7)], mode=AFETCH_ONE)
+    )
+    # then
+    assert seen == ["FetchOne"]
+    assert outcome.error_type != "FieldFetchBlocked"
+
+
+async def test_an_aq_evaluation_has_the_same_window(compile_env):
+    # when: `post_init` reads `extra`, which `only("note")` defers
+    outcome, seen = await seen_while(
+        evaluated(compile_env, Watched.objects.only("note"), [(1, "n")])
+    )
+    # then
+    assert seen == ["FetchOne"]
+    assert outcome.error_type != "FieldFetchBlocked"
 
 
 async def test_the_one_path_writes_nothing_back_when_the_field_appeared_during_the_await(
@@ -451,6 +698,33 @@ async def test_a_cancellation_during_a_later_batch_assigns_nothing(compile_env, 
     assert deferred_on(peers, "title") == (True, True, True, True)
 
 
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_field_load_cancelled_during_its_statement_changes_no_peer(compile_env, mode):
+    # given: two live peers, a cached relation, and a requester with no alias (the one-path's
+    # write-back would copy one)
+    peers = untitled_books(2)
+    without_db(peers[0])
+    with_cached_author(peers[1])
+    before = snapshot(peers, "title")
+    # when: cancelled during the in_bulk (many-path) or the get() (one-path)
+    outcome = await cancelled_during(compile_env, peers[0], "title", 1, mode=mode)
+    # then
+    assert outcome.cancelled
+    assert snapshot(peers, "title") == before
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_load_cancelled_during_the_nested_key_statement_changes_no_peer(compile_env, mode):
+    # given
+    peers = keyless_books(10, 11)
+    before = snapshot(peers, "author_id")
+    # when: cancelled during the key's own load, before the relation's
+    outcome = await cancelled_during(compile_env, peers[0], "author", 1, mode=mode)
+    # then
+    assert outcome.cancelled
+    assert snapshot(peers, "author_id") == before
+
+
 async def test_a_cancellation_between_the_key_and_the_relation_leaves_the_key_loaded(compile_env):
     # given
     peers = keyless_books(10, 11)
@@ -470,9 +744,11 @@ async def test_a_deferred_key_is_loaded_for_every_peer_before_the_relation(compi
     peers = keyless_books(10, 11)
     # when
     outcome = await run(compile_env, peers[0], "author", [(1, 10), (2, 11)], author_rows(10, 11))
-    # then
+    # then: the key's load with the call's mode (the in_bulk over the peers)
     assert outcome.value_pk == 10
     assert "author_id" in sql_of(outcome, 0)
+    assert outcome.params[0] == (1, 2)
+    assert "LIMIT" not in sql_of(outcome, 0)
     assert "catalog_author" in sql_of(outcome, 1)
     assert len(outcome.statements) == 2
 
@@ -484,9 +760,11 @@ async def test_a_deferred_key_is_reloaded_then_the_relation_got_on_the_one_path(
     outcome = await run(
         compile_env, peers[0], "author", [(1, 10)], author_rows(10), mode=AFETCH_ONE
     )
-    # then
+    # then: the key's load with the call's mode (`refresh_from_db`'s get() of the requester)
     assert outcome.value_pk == 10
     assert deferred_on(peers, "author_id") == (False, True)
+    assert outcome.params[0] == (1,)
+    assert "LIMIT 21" in sql_of(outcome, 0)
     assert len(outcome.statements) == 2
 
 
@@ -539,9 +817,11 @@ async def test_a_deferred_to_field_is_loaded_before_the_reverse_one_to_one(compi
         [(10, "ann@example.com"), (11, "bob@example.com")],
         [PASSPORT_ROWS[10], PASSPORT_ROWS[11]],
     )
-    # then
+    # then: the key's load with the call's mode (the in_bulk over the peers)
     assert outcome.value_pk == 1
     assert "email" in sql_of(outcome, 0)
+    assert outcome.params[0] == (10, 11)
+    assert "LIMIT" not in sql_of(outcome, 0)
     assert len(outcome.statements) == 2
 
 
@@ -559,9 +839,11 @@ async def test_a_deferred_to_field_is_reloaded_then_the_reverse_one_to_one_got_o
         [PASSPORT_ROWS[10]],
         mode=AFETCH_ONE,
     )
-    # then
+    # then: the key's load with the call's mode (`refresh_from_db`'s get() of the requester)
     assert outcome.value_pk == 1
     assert deferred_on(parents, "email") == (False, True)
+    assert outcome.params[0] == (10,)
+    assert "LIMIT 21" in sql_of(outcome, 0)
 
 
 async def test_a_requester_outside_its_peers_never_loads_its_deferred_to_field(compile_env):
@@ -576,7 +858,9 @@ async def test_a_requester_outside_its_peers_never_loads_its_deferred_to_field(c
 
 
 @pytest.mark.parametrize(
-    ("mode", "rows"), [(AFETCH_PEERS, [(1, 7), (2, 7)]), (AFETCH_ONE, [(1, 7)])]
+    ("mode", "rows"),
+    [(AFETCH_PEERS, [(1, 7), (2, 7)]), (AFETCH_ONE, [(1, 7)])],
+    ids=MODE_IDS,
 )
 async def test_a_select_for_update_base_manager_is_refused_after_the_nested_key_load(
     compile_env, mode, rows
@@ -588,6 +872,39 @@ async def test_a_select_for_update_base_manager_is_refused_after_the_nested_key_
     # then: as Django, which loads the key, then refuses the relation's query
     assert outcome.error_type == "NotImplementedError"
     assert "select_for_update" in outcome.message
+    assert len(outcome.statements) == 1
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_relation_through_a_base_manager_with_its_own_prefetch_lookups_is_refused(
+    compile_env, mode
+):
+    # given: two live peers (the many-path under AFETCH_PEERS), keys loaded
+    peers = doodles(2)
+    assert live_peer_count(peers[0]) == 2
+    # when
+    outcome = await run(compile_env, peers[0], "book", mode=mode)
+    # then
+    assert outcome.error_type == "NotImplementedError"
+    assert "prefetch_related" in outcome.message
+    assert outcome.statements == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "rows"),
+    [(AFETCH_PEERS, [(1, 1), (2, 1)]), (AFETCH_ONE, [(1, 1)])],
+    ids=MODE_IDS,
+)
+async def test_a_prefetching_base_manager_is_refused_after_the_nested_key_load(
+    compile_env, mode, rows
+):
+    # given
+    peers = doodles(2, 0, 1)
+    # when
+    outcome = await run(compile_env, peers[0], "book", rows, mode=mode)
+    # then: as Django, which loads the key before it evaluates that manager's QuerySet
+    assert outcome.error_type == "NotImplementedError"
+    assert "prefetch_related" in outcome.message
     assert len(outcome.statements) == 1
 
 
@@ -608,6 +925,7 @@ async def test_a_loaded_file_field_is_returned_wrapped_as_attribute_access_does(
         (AFETCH_PEERS, [(1, "sheets/1.txt"), (2, "sheets/2.txt")]),  # values_list("pk", "doc")
         (AFETCH_ONE, [(1, "sheets/1.txt")]),  # only("doc"): id, doc; written back through setattr
     ],
+    ids=MODE_IDS,
 )
 async def test_a_file_field_value_is_wrapped_after_its_load(compile_env, mode, rows):
     # given
@@ -634,12 +952,49 @@ async def test_a_loaded_image_field_with_dimension_fields_is_read_without_a_stat
 async def test_an_image_field_with_dimension_fields_is_refused_before_any_statement(
     compile_env, mode
 ):
+    # given: two live peers (the many-path under AFETCH_PEERS)
+    peers = photos(2)
+    assert live_peer_count(peers[0]) == 2
     # when
-    outcome = await run(compile_env, photos(2)[0], "image", mode=mode)
+    outcome = await run(compile_env, peers[0], "image", mode=mode)
     # then
     assert outcome.error_type == "NotImplementedError"
-    assert "width_field" in outcome.message
+    assert (
+        "afetch() of Photo.image, an ImageField with width_field / height_field" in outcome.message
+    )
     assert outcome.statements == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("model", [WidthPhoto, HeightPhoto], ids=["width-only", "height-only"])
+async def test_an_image_field_with_one_dimension_field_is_refused(compile_env, model, mode):
+    # given: two live peers (the many-path under AFETCH_PEERS)
+    peers = image_peers(model, 2)
+    assert live_peer_count(peers[0]) == 2
+    # when
+    outcome = await run(compile_env, peers[0], "image", mode=mode)
+    # then
+    assert outcome.error_type == "NotImplementedError"
+    assert f"afetch() of {model.__name__}.image" in outcome.message
+    assert outcome.statements == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "rows"),
+    [
+        (AFETCH_PEERS, [(1, "p1.png"), (2, "p2.png")]),  # values_list("pk", "image")
+        (AFETCH_ONE, [(1, "p1.png")]),  # only("image"): id, image
+    ],
+    ids=MODE_IDS,
+)
+async def test_an_image_field_without_dimension_fields_is_loaded(compile_env, mode, rows):
+    # given
+    peers = image_peers(PlainPhoto, 2)
+    # when
+    outcome = await run(compile_env, peers[0], "image", rows, mode=mode)
+    # then
+    assert is_field_file(outcome.value)
+    assert outcome.value.name == "p1.png"
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -674,6 +1029,21 @@ async def test_a_key_descriptor_overriding_a_ported_method_is_refused_at_the_nes
     assert outcome.statements == []
 
 
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_nested_load_through_a_key_descriptor_that_is_no_deferred_attribute_is_refused(
+    compile_env, mode
+):
+    # given
+    peers = pads(2, "memo_writer_id")
+    # when
+    outcome = await run(compile_env, peers[0], "memo_writer", mode=mode)
+    # then: named after the relation asked for
+    assert outcome.error_type == "NotImplementedError"
+    assert "afetch() cannot load Pad.memo_writer" in outcome.message
+    assert "'memo_writer_id'" in outcome.message
+    assert outcome.statements == []
+
+
 @pytest.mark.parametrize(
     ("mode", "rows", "value", "written"),
     [
@@ -682,6 +1052,7 @@ async def test_a_key_descriptor_overriding_a_ported_method_is_refused_at_the_nes
         # through `__set__` again
         (AFETCH_ONE, [(1, "d")], "D!!", ("D!!", "<deferred>")),
     ],
+    ids=MODE_IDS,
 )
 async def test_a_field_descriptor_s_own_get_and_set_are_honoured(
     compile_env, mode, rows, value, written
@@ -697,10 +1068,14 @@ async def test_a_field_descriptor_s_own_get_and_set_are_honoured(
 
 @pytest.mark.parametrize("mode", MODES)
 async def test_a_select_for_update_base_manager_is_refused_on_both_field_paths(compile_env, mode):
+    # given: two live peers (the many-path under AFETCH_PEERS)
+    peers = locked_writers(2)
+    assert live_peer_count(peers[0]) == 2
     # when
-    outcome = await run(compile_env, locked_writers(2)[0], "name", mode=mode)
-    # then
+    outcome = await run(compile_env, peers[0], "name", mode=mode)
+    # then: the field paths' own refusal, not the get() core's
     assert outcome.error_type == "NotImplementedError"
+    assert "afetch() cannot load LockedWriter.name" in outcome.message
     assert "select_for_update" in outcome.message
     assert outcome.statements == []
 
@@ -709,9 +1084,13 @@ async def test_a_select_for_update_base_manager_is_refused_on_both_field_paths(c
 async def test_a_base_manager_with_its_own_prefetch_lookups_is_refused_on_both_field_paths(
     compile_env, mode
 ):
+    # given: two live peers (the many-path under AFETCH_PEERS)
+    peers = sketchbooks(2)
+    assert live_peer_count(peers[0]) == 2
     # when
-    outcome = await run(compile_env, sketchbooks(2)[0], "title", mode=mode)
-    # then
+    outcome = await run(compile_env, peers[0], "title", mode=mode)
+    # then: the field paths' own refusal, not the evaluation's
     assert outcome.error_type == "NotImplementedError"
+    assert "afetch() cannot load Sketchbook.title" in outcome.message
     assert "prefetch_related" in outcome.message
     assert outcome.statements == []

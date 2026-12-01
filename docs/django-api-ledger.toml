@@ -457,7 +457,7 @@ names = [
     "_known_related_objects",
 ]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
-reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` reads `_prefetch_related_lookups` of the prefetch QuerySet a `_base_manager` hands out, to refuse its own lookups until #17, and `_django/deferred.py` that of the deferred-field loads' base manager QuerySets (refused before any I/O, ADR-0010 Decision 2) and `_iterable_class` as the ported `in_bulk` does"
+reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_django/prefetch.py` reads `_prefetch_related_lookups` of the prefetch QuerySet a `_base_manager` hands out, to refuse its own lookups until #17, and `_django/deferred.py` reads `_iterable_class` as the ported `in_bulk` does (it refuses a deferred-field load's base manager QuerySet with its own lookups through `_django.query.has_prefetch`, before any I/O, ADR-0010 Decision 2)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -822,6 +822,13 @@ owner = "django.db.models.fields.files.ImageField"
 names = ["width_field", "height_field"]
 used_by = ["src/asyncopation/_django/fetch.py"]
 reason = "`_django.fetch.refuse_image_field` refuses `afetch()` of an `ImageField` with dimension fields on both paths (ADR-0010 Decision 2): `contribute_to_class` connects `update_dimension_fields` to `post_init` only then, and that handler reads the deferred dimension fields of `refresh_from_db`'s instance (nested sync loads, or the image file); without dimension fields it returns before any read (its `has_dimension_fields` early return, which `refuse_image_field`'s condition mirrors). `contribute_to_class` and `update_dimension_fields` are AST pinned in `REUSED`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.related_descriptors.ForeignKeyDeferredAttribute"
+names = ["field"]
+used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/fetch.py"]
+reason = "A foreign key attname's `DeferredAttribute` subclass (`book.author_id`), whose `field` the deferred-field fetcher reads like any `DeferredAttribute`'s (a nested key load goes through it); its `__set__` (it drops the cached relation when the value changes, no I/O) runs through the many-path's `setattr` and the one-path write-back's, as in Django, so a reloaded key clears the relation it no longer matches. AST pinned in `REUSED`"
 verified_against = "6.1.3"
 
 [[attribute]]

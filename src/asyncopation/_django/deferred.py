@@ -29,6 +29,8 @@ back through the class attribute (``getattr(instance, name)``), so ``FileDescrip
 # left out. Split around `db_instance_qs.get()` (the caller's `get_core`): `refresh_queryset` is the
 # part before it (None for the prefetched-objects early return), `write_back` the part after it,
 # which writes nothing when the attname appeared or the pk changed during the await (Decision 8).
+# The write-back's two loops over `related_objects` and `private_fields` clear an entry named like
+# the one field loaded, which only a relation can be: kept for structure, untested.
 # Ported from django/db/models/query.py::QuerySet.in_bulk @ 6.1.3
 # Changes: only `id_list` given, `field_name="pk"` and the `FlatValuesListIterable` branch that
 # `DeferredAttribute.fetch_many` reaches (another iterable raises TypeError, as an unported branch);
@@ -120,7 +122,7 @@ def _refuse_base_manager(queryset: Any, model: Any, attname: str) -> None:
             f"afetch() cannot load {model.__name__}.{attname} through a base manager whose"
             " QuerySet selects for update (select_for_update()): not supported"
         )
-    if queryset._prefetch_related_lookups:
+    if dq.has_prefetch(queryset):
         raise NotImplementedError(
             f"afetch() cannot load {model.__name__}.{attname} through a base manager whose"
             " QuerySet has its own prefetch_related lookups: not supported"

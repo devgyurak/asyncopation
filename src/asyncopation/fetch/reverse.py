@@ -31,13 +31,14 @@ def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[bool]:
     await)."""
     descriptor = fetcher.descriptor
     key = fetcher.key(instance)
+    baseline = fetch.cached_entry(fetcher, instance)  # UNCACHED: the pre-checks found none
     # Kept for backwards compatibility with overridden get_forward_related_filter()
     filter_args = descriptor.related.field.get_forward_related_filter(instance)
     try:
         rel_obj = yield from get_core(descriptor.get_queryset(instance=instance), (), filter_args)
     except descriptor.related.related_model.DoesNotExist:
         rel_obj = None
-    return fetch.reverse_fetch_one_assign(fetcher, instance, key, rel_obj)
+    return fetch.reverse_fetch_one_assign(fetcher, instance, key, rel_obj, baseline)
 
 
 def fetch_many_core(fetcher: fetch.Fetcher, missing_instances: Sequence[Any]) -> Core[None]:

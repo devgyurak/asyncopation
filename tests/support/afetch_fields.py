@@ -6,16 +6,19 @@ subclasses Django ships (`FileDescriptor`) and the ones the port refuses."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import warnings
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
 from django.apps.registry import Apps
 from django.db import models
+from django.db.models import signals
 from django.db.models.fields.related_descriptors import ForeignKeyDeferredAttribute  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
+from django.utils.deprecation import RemovedInDjango2028Warning  # ty: ignore[missing-module-member] - missing from django-types
 
-from asyncopation import AFETCH_PEERS, afetch
+from asyncopation import AFETCH_PEERS, afetch, aq
 from asyncopation._django import fetch
 from asyncopation._django import query as dq
 from asyncopation.engine.runner import BatchSize, Core, Evaluate
@@ -214,6 +217,28 @@ async def run_while(
     return await run(env, instance, name, *rows, mode=mode)
 
 
+async def run_at(
+    env: CompileEnv,
+    instance: Any,
+    name: str,
+    statement: int,
+    act: Callable[[], None],
+    *rows: Any,
+    mode: Any = AFETCH_PEERS,
+) -> Run:
+    """``afetch(instance, name)``; during its statement number ``statement`` (from 1) another task
+    runs ``act()`` (an assignment: no I/O)."""
+    seen = [0]
+
+    async def during() -> None:
+        seen[0] += 1
+        if seen[0] == statement:
+            act()
+
+    env.default.during = during
+    return await run(env, instance, name, *rows, mode=mode)
+
+
 async def cancelled_during(
     env: CompileEnv, instance: Any, name: str, statement: int, *rows: Any, mode: Any = AFETCH_PEERS
 ) -> Run:
@@ -232,10 +257,28 @@ async def cancelled_during(
 
     env.default.during = during
     task = asyncio.ensure_future(afetch(instance, name, mode=mode))
-    await entered.wait()
+    reached = asyncio.ensure_future(entered.wait())
+    await asyncio.wait([task, reached], return_when=asyncio.FIRST_COMPLETED)
+    if not reached.done():  # the load ended before that statement: never wait for it
+        reached.cancel()
+        raise AssertionError(f"afetch() ended before statement {statement}: {task!r}")
     task.cancel()
     await asyncio.wait([task])
     return Run(statements=list(env.default.statements), cancelled=task.cancelled())
+
+
+def forget(instance: Any, attname: str) -> None:
+    """Defer ``attname`` on ``instance`` again (``del instance.<attname>`` of a plain field)."""
+    del instance.__dict__[attname]
+
+
+def snapshot(instances: list[Any], attname: str) -> tuple[Any, ...]:
+    """What a load could change on each instance: whether ``attname`` is loaded, the alias and the
+    relation caches."""
+    return tuple(
+        (attname in instance.__dict__, instance._state.db, dict(instance._state.fields_cache))
+        for instance in instances
+    )
 
 
 # -- throwaway models -------------------------------------------------------------------------
@@ -272,6 +315,41 @@ class Photo(models.Model):
 
     def __str__(self) -> str:
         return self.caption
+
+
+class WidthPhoto(models.Model):
+    """An `ImageField` with a `width_field` only: refused."""
+
+    image = models.ImageField(upload_to="photos/", width_field="width")
+    width = models.PositiveIntegerField(null=True)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.image.name
+
+
+class HeightPhoto(models.Model):
+    """An `ImageField` with a `height_field` only: refused."""
+
+    image = models.ImageField(upload_to="photos/", height_field="height")
+    height = models.PositiveIntegerField(null=True)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.image.name
+
+
+class PlainPhoto(models.Model):
+    """An `ImageField` without dimension fields: no `post_init` handler, loaded as a `FileField`."""
+
+    image = models.ImageField(upload_to="photos/")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.image.name
 
 
 class FetchOneOverridingAttribute(DeferredAttribute):
@@ -316,6 +394,23 @@ class OverridingKeyForeignKey(models.ForeignKey):
     descriptor_class = OverridingKeyAttribute
 
 
+class PlainKeyAttribute:
+    """A key attname descriptor that is no `DeferredAttribute`: it reads and writes `__dict__`."""
+
+    def __init__(self, field: Any) -> None:
+        self.field = field
+
+    def __get__(self, instance: Any, cls: Any = None) -> Any:
+        return self if instance is None else instance.__dict__[self.field.attname]
+
+    def __set__(self, instance: Any, value: Any) -> None:
+        instance.__dict__[self.field.attname] = value
+
+
+class PlainKeyForeignKey(models.ForeignKey):
+    descriptor_class = PlainKeyAttribute
+
+
 class PrefetchingManager(models.Manager):
     """A base manager whose QuerySets have their own prefetch_related lookup."""
 
@@ -331,6 +426,7 @@ class Pad(models.Model):
     chain = _char_field(ParentChainOverridingAttribute)(max_length=10)
     shout = _char_field(ShoutingAttribute)(max_length=10)
     writer = OverridingKeyForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
+    memo_writer = PlainKeyForeignKey(Writer, on_delete=models.CASCADE, related_name="+")
 
     Meta = _meta()
 
@@ -356,6 +452,17 @@ class Sketch(models.Model):
 
     def __str__(self) -> str:
         return f"sketch {self.pk}"
+
+
+class Doodle(models.Model):
+    """A foreign key to a model whose base manager has its own prefetch lookup."""
+
+    book = models.ForeignKey(Sketchbook, on_delete=models.CASCADE, related_name="+")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"doodle {self.pk}"
 
 
 class FirstParent(models.Model):
@@ -415,6 +522,37 @@ class Ledger(models.Model):
         return self.note
 
 
+class Card(models.Model):
+    note = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.note
+
+
+class SelectingCardManager(models.Manager):
+    """A base manager whose QuerySets follow `card` (`select_related`)."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().select_related("card")
+
+
+class Holder(models.Model):
+    """A one-to-one whose base manager follows it: `refresh_from_db(fields=["card_id"])` caches a
+    card on its temporary instance (pointing back at that instance), which the write-back copies."""
+
+    card = models.OneToOneField(Card, on_delete=models.CASCADE, related_name="holder")
+    label = models.CharField(max_length=20)
+
+    objects = SelectingCardManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return self.label
+
+
 class Fussy(models.Model):
     """A `from_db()` that reads another field: deferred on `refresh_from_db`'s instance."""
 
@@ -429,12 +567,138 @@ class Fussy(models.Model):
     @classmethod
     def from_db(cls, db: Any, field_names: Any, values: Any, **kwargs: Any) -> Any:
         instance = super().from_db(db, field_names, values, **kwargs)
+        _record(instance)
         instance.extra  # noqa: B018 - user code reading another field
         return instance
 
 
+# The fetch mode user code saw while an instance was built, in order (`seen_while`).
+_SEEN: list[str] = []
+
+
+def _record(instance: Any) -> None:
+    _SEEN.append(type(instance._state.fetch_mode).__name__)
+
+
+class Watched(models.Model):
+    """A `post_init` handler reads `extra` (deferred on `refresh_from_db`'s instance)."""
+
+    note = models.CharField(max_length=20)
+    extra = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.note
+
+
+def _read_extra(sender: Any, instance: Any, **kwargs: Any) -> None:
+    _record(instance)
+    instance.extra  # noqa: B018 - user code reading another field
+
+
+class Curious(models.Model):
+    """An `__init__` override that reads `extra` once constructed."""
+
+    note = models.CharField(max_length=20)
+    extra = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        _record(self)
+        self.extra  # noqa: B018 - user code reading another field
+
+    def __str__(self) -> str:
+        return self.note
+
+
+class Follower(models.Model):
+    """A `post_init` handler that follows `owner` on a partly loaded instance (`note` deferred)."""
+
+    note = models.CharField(max_length=20)
+    owner = models.ForeignKey(Owner, on_delete=models.CASCADE, related_name="+")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.note
+
+
+def _follow_owner(sender: Any, instance: Any, **kwargs: Any) -> None:
+    if "note" not in instance.__dict__:  # the reloaded instance, not a test's own construction
+        _record(instance)
+        instance.owner  # noqa: B018 - user code reading an unloaded relation
+
+
+class OldFussy(models.Model):
+    """A deprecated `from_db()` (no `fetch_mode`) that reads `extra` in its body."""
+
+    note = models.CharField(max_length=20)
+    extra = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.note
+
+    @classmethod
+    def from_db(cls, db: Any, field_names: Any, values: Any) -> Any:  # no fetch_mode: deprecated
+        instance = super().from_db(db, field_names, values)
+        _record(instance)
+        instance.extra  # noqa: B018 - user code reading another field
+        return instance
+
+
+signals.post_init.connect(_read_extra, sender=Watched)
+signals.post_init.connect(_follow_owner, sender=Follower)
+
+
+def without_note(model: type, **values: Any) -> Any:
+    """A saved ``model`` instance, its own only live peer, whose ``note`` is deferred."""
+    return deferring(peered([saved(model(pk=1, note="n", **values))]), "note", 0)[0]
+
+
+async def seen_while(load: Awaitable[Run]) -> tuple[Run, list[str]]:
+    """``load``'s run and the fetch modes user code saw while it built instances. On a database
+    Django's sync path that a ``FetchOne`` read takes raises ``SynchronousOnlyOperation`` on the
+    event loop (the integration tests); the unit settings stop it earlier, at the fake engine."""
+    _SEEN.clear()
+    with warnings.catch_warnings():  # a `from_db()` without `fetch_mode` is deprecated
+        warnings.simplefilter("ignore", RemovedInDjango2028Warning)
+        outcome = await load
+    return outcome, list(_SEEN)
+
+
+async def evaluated(env: CompileEnv, queryset: Any, *rows: Any) -> Run:
+    """``await aq(queryset).alist()``; each of ``rows`` answers one statement."""
+    for result in rows:
+        env.default.queue(list(result))
+    try:
+        value = await aq(queryset).alist()
+    except Exception as exc:
+        return Run(error=exc, statements=list(env.default.statements))
+    return Run(value=value, statements=list(env.default.statements))
+
+
 def ledger_without_owner_id() -> Ledger:
-    return deferring([saved(Ledger(pk=1, owner_id=7, note="n"))], "owner_id", 0)[0]
+    """A ledger, its own only live peer, whose ``owner_id`` is deferred."""
+    return deferring(peered([saved(Ledger(pk=1, owner_id=7, note="n"))]), "owner_id", 0)[0]
+
+
+def holder_without_card_id() -> Holder:
+    """A holder, its own only live peer, whose ``card_id`` is deferred."""
+    return deferring(peered([saved(Holder(pk=1, card_id=5, label="h"))]), "card_id", 0)[0]
+
+
+def cache_relation(instance: Any, name: str, obj: Any) -> None:
+    """Cache ``obj`` as ``instance.<name>`` without touching the key (no I/O)."""
+    type(instance)._meta.get_field(name).set_cached_value(instance, obj)
+
+
+def uncache_relation(instance: Any, name: str) -> None:
+    type(instance)._meta.get_field(name).delete_cached_value(instance)
 
 
 def fussy_without_note() -> Fussy:
@@ -480,11 +744,23 @@ def photos(count: int) -> list[Photo]:
     return deferring(peers, "image", *range(count))
 
 
+def image_peers(model: Any, count: int) -> list[Any]:
+    """Two or more peered ``model`` instances whose ``image`` is deferred (dimensions given, so
+    `post_init` never opens the file)."""
+    dimensions = {f.name: 1 for f in model._meta.fields if f.name in ("width", "height")}
+    peers = peered(
+        [saved(model(pk=pk, image=f"p{pk}.png", **dimensions)) for pk in range(1, count + 1)]
+    )
+    return deferring(peers, "image", *range(count))
+
+
 def pads(count: int, *deferred: str) -> list[Pad]:
     """Peered pads with ``deferred`` attnames deferred on each."""
     peers = peered(
         [
-            saved(Pad(pk=pk, one="a", many="b", chain="c", shout="d", writer_id=7))
+            saved(
+                Pad(pk=pk, one="a", many="b", chain="c", shout="d", writer_id=7, memo_writer_id=7)
+            )
             for pk in range(1, count + 1)
         ]
     )
@@ -503,6 +779,12 @@ def sketchbooks(count: int) -> list[Sketchbook]:
     """Peered sketchbooks (a base manager with its own prefetch lookup) whose title is deferred."""
     peers = peered([saved(Sketchbook(pk=pk, title=f"b{pk}")) for pk in range(1, count + 1)])
     return deferring(peers, "title", *range(count))
+
+
+def doodles(count: int, *deferred: int) -> list[Doodle]:
+    """Peered doodles of sketchbook 1, with ``book_id`` deferred on the ones at ``deferred``."""
+    peers = peered([saved(Doodle(pk=pk, book_id=1)) for pk in range(1, count + 1)])
+    return deferring(peers, "book_id", *deferred) if deferred else peers
 
 
 def is_field_file(value: Any) -> bool:

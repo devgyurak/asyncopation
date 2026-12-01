@@ -155,6 +155,10 @@ REUSED: Pins = {
     ("db/models/fields/files.py", "ImageField.update_dimension_fields"): ("9695b06b8fa3b366",),
     ("db/models/fields/files.py", "ImageFileDescriptor.__set__"): ("dc3a12cc840f6a6e",),
     ("db/models/fields/files.py", "FileDescriptor.__get__"): ("d2c9a84028dfc594",),
+    # Run by the deferred-field loads' `setattr` of a foreign key attname: it drops the cached
+    # relation when the value changes (no I/O). The same digest on 6.1.3, stable/6.1.x and main
+    # (2026-12-01).
+    (_DESCRIPTORS, "ForeignKeyDeferredAttribute.__set__"): ("a7ada39ac8228ad2",),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
@@ -219,7 +223,7 @@ def ledger_version(key: tuple[str, str]) -> str:
     """The ``verified_against`` of the ledger entry that covers the function ``key`` names: an
     ``[[internal]]`` entry naming it or its class, else an ``[[attribute]]`` entry of its class (a
     reused method called through registered attributes of its class, such as
-    ``ForeignObject.get_instance_value_for_fields`` behind ``get_local_related_value``)."""
+    ``ImageFileDescriptor.__set__`` behind ``FileDescriptor.field``)."""
     module = "django." + key[0].removesuffix(".py").replace("/", ".")
     names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
     ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))

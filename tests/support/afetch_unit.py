@@ -45,6 +45,12 @@ def saved[M: models.Model](instance: M, mode: Any = FETCH_RAISE_PEERS, alias: st
     return instance
 
 
+def live_peer_count(instance: Any) -> int:
+    """How many live peers ``FetchPeers.fetch`` would see for ``instance`` (more than one: the
+    many-path under ``AFETCH_PEERS``)."""
+    return len(fetch.live_peers(instance))
+
+
 def peered[M: models.Model](instances: list[M]) -> list[M]:
     """``instances`` sharing one peers list of all of them, as one evaluation leaves them."""
     peers = [weakref.ref(instance) for instance in instances]

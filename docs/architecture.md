@@ -124,7 +124,9 @@ would read a deferred attname (a relation's key, the parent's `to_field` value o
 one-to-one, the parent chain's link), the pure halves return `LoadAttname` instead: `afetch()` loads
 that field with the call's mode first and runs `__get__` again from its start (ADR-0010 Decision 2's
 nested loads; on the many-path after `prepare_objects`, for the first missing peer whose key is
-deferred). A deferred field is loaded by `fetch.field`: `fetch_many_core` asks for the batch size
+deferred); after the requester's own key load whose write-back ran, the relation cache entry that
+write-back left (a `select_related` base manager's copy) is read as a miss, as Django's single pass
+never sees it, and the one-path's re-check compares the cache with the entry it started from. A deferred field is loaded by `fetch.field`: `fetch_many_core` asks for the batch size
 (`BatchSize`) and evaluates one `values_list("pk", attname)` QuerySet per batch, `fetch_one_core`
 runs the `refresh_from_db` subset's `get()` and its write-back (the value is then read through the
 class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the single-level prefetch core over the live
@@ -132,7 +134,7 @@ peers whose relation is missing) when `AFETCH_PEERS` finds more than one live pe
 `fetch_one_core` (one `get_core`). The statements run on `current_executor` of the QuerySet's alias.
 After the many-path, or a one-path load that assigned, the cache is read as Django's `__get__` reads
 it after `fetch()`; when another task changed the instance's key during the await (the load then
-left it uncached, or that task cached a relation for the new key), or cached the relation during a
+left it uncached, or that task cached a relation for the new key), or cached another relation during a
 one-path load (which then does not assign), `__get__` runs again with the same mode, and its
 pre-checks serve a cached relation, null check included, without a query (Decision 8). The forward
 one-path drops the no-row `DoesNotExist` of its `get()` in those two cases instead of raising it for

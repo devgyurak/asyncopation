@@ -75,9 +75,12 @@ def create_tables() -> None:
 
 
 def drop_tables() -> None:
+    """Drop the tables that exist (a ``create_tables`` that failed part-way leaves some out)."""
+    existing = set(connections[ALIAS].introspection.table_names())
     with connections[ALIAS].schema_editor() as editor:
         for model in reversed(MODELS):
-            editor.delete_model(model)
+            if model._meta.db_table in existing:
+                editor.delete_model(model)
 
 
 def table_rows() -> dict[str, list[tuple[Any, ...]]]:

@@ -110,6 +110,13 @@ core is compared with Django's `Collector.delete` over the same collect
 (`tests/support/deletion/delete_oracle.py`): transaction requests, statements and signals in one
 event list, under several receiver scenarios.
 
+The update core is compared the same way with Django's own `QuerySet.update`:
+`tests/support/engine/update_oracle.py` runs Django's real `update` and `execute_sql` through a
+recording cursor on the PostgreSQL and MySQL compile-only wrappers and compares statements and
+params with the requests the core yields. An ORM shape the harness lacks (an MTI ancestor off the
+pk chain) uses throwaway models in a private `Apps()` registry whose tables a fixture creates and
+drops (`tests/support/engine/mti_models.py`, `mti_tables`; see the testing rule).
+
 ## Adding coverage for a new QuerySet feature
 1. Extend `QuerySetSpec` + `queryset_specs()` with the new dimension (keep generation
    deterministic and bounded: small lists, fields from the catalog models only).

@@ -790,25 +790,42 @@ async def receiver_leaves_its_pin_open_after_the_send(env: CompileEnv) -> LeftOp
         await in_gather_child(kept[0].aclose())
 
 
-async def sibling_receiver_queries_a_revived_closed_pin(env: CompileEnv, writer_kind: str) -> Any:
+@dataclass(frozen=True)
+class RevivedForSibling:
+    send_error: BaseException | None
+    writer_error: BaseException | None
+    saw_closed_entry: bool
+    """Receiver C's mapping held a closed pin of ``other`` when it queried (the scenario is what
+    it claims: the write-back revived B's closed pin in the shared Context)."""
+    query_error: BaseException | None
+    """What C's query on ``other`` raised."""
+
+
+async def sibling_receiver_queries_a_revived_closed_pin(
+    env: CompileEnv, writer_kind: str
+) -> RevivedForSibling:
     """Inside one send: receiver A's write-back puts receiver B's closed pin of ``other`` back into
-    the shared Context; receiver C (same Context) then queries ``other``. What C's query raised."""
+    the shared Context; receiver C (same Context) then queries ``other``."""
     writer = make_writer(writer_kind)
     errors: dict[str, BaseException | None] = {}
     written_back = asyncio.Event()
-    seen: dict[str, BaseException | None] = {}
+    seen: dict[str, Any] = {}
 
     async def mark() -> None:
         written_back.set()
 
     async def querying(**kwargs: Any) -> None:
         await written_back.wait()
+        entry = executors._pinned.get().get(OTHER)
+        seen["closed"] = entry is not None and entry.closed
         seen["query"] = await raised_by(_fetch_other_into([]))
 
     signal = _closed_block_written_back(writer, errors, mark)
     signal.connect(querying, weak=False)
     send_error = await asyncio.create_task(raised_by(run_core(_sending(signal), ALIAS)))
-    return send_error, errors.get("writer"), seen.get("query")
+    return RevivedForSibling(
+        send_error, errors.get("writer"), seen.get("closed", False), seen.get("query")
+    )
 
 
 @dataclass(frozen=True)
@@ -897,6 +914,8 @@ class LeakedOverOwner:
     current_is_mine: bool
     query_error: BaseException | None
     """What the owner's query inside its own block raised."""
+    entry_repaired: bool
+    """After that, the owner's mapping entry is its own pin again (tasks it creates inherit it)."""
 
 
 async def leaked_receiver_block_over_the_owner_s_entry(env: CompileEnv) -> LeakedOverOwner:
@@ -932,6 +951,7 @@ async def leaked_receiver_block_over_the_owner_s_entry(env: CompileEnv) -> Leake
             seen["foreign"] = entry is not mine and entry is not None and not entry.closed
             seen["mine"] = current_executor(OTHER) is mine
             seen["query"] = await raised_by(_fetch_other_into([]))
+            seen["repaired"] = executors._pinned.get().get(OTHER) is mine
 
     inner.connect(leaker, weak=False)
     outer.connect(sender, weak=False)
@@ -940,4 +960,9 @@ async def leaked_receiver_block_over_the_owner_s_entry(env: CompileEnv) -> Leake
         await asyncio.create_task(raised_by(outer.asend(sender=None)))
     finally:
         await in_gather_child(kept[0].aclose())
-    return LeakedOverOwner(seen.get("foreign", False), seen.get("mine", False), seen.get("query"))
+    return LeakedOverOwner(
+        seen.get("foreign", False),
+        seen.get("mine", False),
+        seen.get("query"),
+        seen.get("repaired", False),
+    )

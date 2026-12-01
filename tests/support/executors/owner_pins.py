@@ -15,7 +15,9 @@ import asyncio
 import contextvars
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from asyncopation import ConcurrentQueryError
@@ -435,15 +437,11 @@ async def _pin_seen(alias: str, seen: dict[str, Any]) -> None:
         seen["pinned"] = executor
 
 
-async def entry_under_the_context_id(env: ExecEnv, owner_kind: str) -> ForeignEntry:
-    """``owner_kind``: ``"other_context"`` - a live task in a Context of its own holds
-    ``pin("other")`` open; ``"dead"`` - a task opened ``pin("other")`` and ended with the block
-    open, and was collected (its pin stays open). ``_live_pins`` then gets an entry under the
-    current task's Context id pointing at that pin (what a reused id would look like); the current
-    task asks for its own pin, its executor, and opens ``pin("other")``."""
-    task = asyncio.current_task()
-    assert task is not None
-    key = id(task.get_context())
+@asynccontextmanager
+async def _foreign_open_pin(owner_kind: str) -> AsyncGenerator[PinnedExecutor]:
+    """An open ``pin("other")`` whose owner is not the current task: ``"other_context"`` - a live
+    task in a Context of its own holds it; ``"dead"`` - a task opened it, ended with the block
+    open and was collected. The block is left afterwards."""
     may_leave = asyncio.Event()
     holder: asyncio.Task[Any] | None = None
     manager: Any = None
@@ -462,28 +460,134 @@ async def entry_under_the_context_id(env: ExecEnv, owner_kind: str) -> ForeignEn
             await settle(lambda: foreign._owner() is None)
         case _:
             raise ValueError(owner_kind)
-    seen: dict[str, Any] = {}
     try:
-        executors._live_pins[key] = {OTHER: weakref.ref(foreign)}
-        own = executors._own_pin(OTHER)
-        current = current_executor(OTHER)
-        pin_error = await raised_by(_pin_seen(OTHER, seen))
-        outcome = ForeignEntry(
-            foreign._owner() is None,
-            own,
-            current is foreign,
-            current.pinned,
-            pin_error,
-            seen.get("pinned") is foreign,
-        )
+        yield foreign
     finally:
-        executors._live_pins.pop(key, None)
         may_leave.set()
         if holder is not None:
             await holder
         if manager is not None:
             await manager.__aexit__(None, None, None)
-    return outcome
+
+
+def _context_key() -> int:
+    task = asyncio.current_task()
+    assert task is not None
+    return id(task.get_context())
+
+
+async def entry_under_the_context_id(env: ExecEnv, owner_kind: str) -> ForeignEntry:
+    """``_live_pins`` gets an entry under the current task's Context id pointing at the open pin
+    of ``_foreign_open_pin(owner_kind)`` (what a reused id would look like); the current task asks
+    for its own pin, its executor, and opens ``pin("other")``."""
+    key = _context_key()
+    seen: dict[str, Any] = {}
+    async with _foreign_open_pin(owner_kind) as foreign:
+        try:
+            executors._live_pins[key] = {OTHER: weakref.ref(foreign)}
+            own = executors._own_pin(OTHER)
+            current = current_executor(OTHER)
+            pin_error = await raised_by(_pin_seen(OTHER, seen))
+            return ForeignEntry(
+                foreign._owner() is None,
+                own,
+                current is foreign,
+                current.pinned,
+                pin_error,
+                seen.get("pinned") is foreign,
+            )
+        finally:
+            executors._live_pins.pop(key, None)
+
+
+@dataclass(frozen=True)
+class SnapshotUnderReusedId:
+    owner_gone: bool
+    snapshot_has_other: bool
+    """``pinned_snapshot()`` returned an entry of ``other``."""
+    repaired: bool
+    """The foreign pin was put into the current task's mapping."""
+
+
+def _drop_entry(alias: str, executor: PinnedExecutor) -> None:
+    current = executors._pinned.get()
+    if current.get(alias) is executor:
+        executors._pinned.set(MappingProxyType({k: v for k, v in current.items() if k != alias}))
+
+
+async def pinned_snapshot_with_an_entry_under_the_context_id(
+    env: ExecEnv, owner_kind: str
+) -> SnapshotUnderReusedId:
+    """The same foreign entry under the current task's Context id; the current task (whose
+    mapping has no entry of ``other``) takes a ``pinned_snapshot()``, as a ``SendSignal`` does."""
+    key = _context_key()
+    async with _foreign_open_pin(owner_kind) as foreign:
+        try:
+            executors._live_pins[key] = {OTHER: weakref.ref(foreign)}
+            snapshot = executors.pinned_snapshot()
+            return SnapshotUnderReusedId(
+                foreign._owner() is None,
+                OTHER in snapshot,
+                executors._pinned.get().get(OTHER) is foreign,
+            )
+        finally:
+            executors._live_pins.pop(key, None)
+            _drop_entry(OTHER, foreign)  # whatever a wrong repair put there
+
+
+class PoppingDict(dict[Any, Any]):
+    """``setdefault`` returns the per-Context dict, then the key is gone: what another row's weakref
+    callback does when a collection runs between ``setdefault`` and the store (it deletes an
+    emptied per-Context dict)."""
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        value = super().setdefault(key, default)
+        self.pop(key, None)
+        return value
+
+
+@dataclass(frozen=True)
+class RowAfterRace:
+    rows_inside: int
+    own_pin_found: bool
+    """``_own_pin("default")`` inside the block is its executor (found through the row)."""
+
+
+async def pin_whose_context_dict_was_popped_before_the_store() -> RowAfterRace:
+    """``_live_pins`` is replaced (for the block only, restored afterwards) by a ``PoppingDict``;
+    the block's row must be in it anyway."""
+    previous = executors._live_pins
+    executors._live_pins = PoppingDict()
+    try:
+        async with pin(DEFAULT) as executor:
+            return RowAfterRace(len(executors._live_pins), executors._own_pin(DEFAULT) is executor)
+    finally:
+        executors._live_pins = previous
+
+
+async def current_executor_from_a_thread(alias: str, how: str) -> tuple[bool, Any]:
+    """Inside ``pin(alias)``: ``current_executor(alias)`` called in a worker thread with a copy of
+    the Context (``"to_thread"``: ``asyncio.to_thread``; ``"run_in_executor"``:
+    ``loop.run_in_executor(None, copy_context().run, ...)``). Whether it returned the block's
+    executor, and what it raised."""
+    seen: dict[str, Any] = {}
+
+    def look() -> None:
+        try:
+            seen["executor"] = current_executor(alias)
+        except Exception as exc:
+            seen["error"] = exc
+
+    async with pin(alias) as mine:
+        match how:
+            case "to_thread":
+                await asyncio.to_thread(look)
+            case "run_in_executor":
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, contextvars.copy_context().run, look)
+            case _:
+                raise ValueError(how)
+        return seen.get("executor") is mine, seen.get("error")
 
 
 async def _pin_and_query(alias: str) -> None:

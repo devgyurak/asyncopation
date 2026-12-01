@@ -18,8 +18,12 @@
   refused, an inherited pin kept across a send, the pre-send repair of the caller's Context pins
   (c1), the owner's own pin preferred (c2)) and PR #94 (the `_raw_delete` refusal,
   `test_another_wrapper_over_the_same_queryset_reads_*`): APPROVE (no required change to this ADR; the
-  changes of the same review are recorded on ADR-0001's #22 Amended line); amendment verdicts on
-  their own Amended lines
+  changes of the same review are recorded on ADR-0001's #22 Amended line); final text after the
+  fourth independent review of the stack 2026-12-01 (a1-a3, e2), Decision 10 checked against
+  Django 6.1's `ASGIHandler.handle` / `Signal._run_parallel` and PR #93's `pin()` /
+  `_forget_pin`: APPROVE WITH CHANGES (1 wording fix applied: the revived pin fails the
+  request's queries on the alias until the request's task opens a block on it); final: APPROVE;
+  amendment verdicts on their own Amended lines
 - Supersedes in part: [ADR-0009](0009-async-manager-level-aobjects.md) Decision 3 step 4, question 5
   and the Validation item "sync evaluators raise `SyncEvaluationError` and unimplemented `a*` names
   `NotImplementedError` as on `aq()`", for the names Django marks `queryset_only` (`delete`,

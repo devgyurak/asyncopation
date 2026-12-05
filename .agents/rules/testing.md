@@ -131,3 +131,6 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 Every integration test must pass on postgresql, mysql and mariadb. Backend-specific behaviour
 is expressed with parametrize ids or separate tests marked
 `@pytest.mark.skipif(VENDOR != ..., reason=...)` - never with `if` in the test body.
+Backend-specific expectations are literals in those tests (split by markers such as
+`DRAINS_STREAMS_ONLY` / `CLOSES_CURSORS_ONLY` in `tests/support/backends.py`), never constants in
+`tests/support/` that pick a value per backend: a reader sees what each backend does in the test.

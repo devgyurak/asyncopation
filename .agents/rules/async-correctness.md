@@ -21,7 +21,13 @@ paths:
    exit (use afterwards raises), a pin counts as one in-flight unit, an executor starts its unit
    right after `ensure_driver` returns (no `await` between) and finishes it exactly once, and
    closing a stream is exempt from the owner check. A cancelled statement inside a transaction
-   marks it broken (`TransactionManagementError`). No counter lives in a contextvar; the pinned
+   marks it broken (`TransactionManagementError`), which is reported before the busy refusal. Two
+   calls may run beside an open stream: on a driver that reports
+   `rollback_discards_open_streams`, the ROLLBACK passthrough (outermost ROLLBACK, or the end of a
+   guarded wait for another task's stream close), which the driver serves without reading or
+   writing while that close drains (ADR-0001 Decisions 7 and 10b); and the connection's return to
+   the pool while a close whose wait the pin exit gave up is still under way, which aborts a
+   connection another task still drains instead of reading it too (ADR-0003 Decision 5 (e)). No counter lives in a contextvar; the pinned
    executor sits in a contextvar mapping that is replaced, never mutated. Follow ADR-0001
    (`docs/adr/0001-connection-ownership.md`); do not invent a new strategy.
 4. **Cancellation safety.** Every acquire has a matching release on `CancelledError`, including
@@ -32,7 +38,10 @@ paths:
    included, is attached as a note; a BaseException from it, and an error entering or leaving the
    runner's own compile_scope, propagate. Elsewhere a cleanup call either does not raise in
    practice (psycopg close(), pool putconn() / close()) or its error is suppressed or logged,
-   never raised over the original. The one exception: a shared `AsyncAtomic` (entered more than
+   never raised over the original. A stream close that fails after the stream's body failed is a
+   note on the body's exception (or its `CancelledError`), and a ROLLBACK passthrough that fails
+   while a cancellation propagates is a note on the cancellation (ADR-0001 Decision 7 (2), (5)).
+   The one exception: a shared `AsyncAtomic` (entered more than
    once) refuses an exit from a task that holds none of its records, or whose frame entered another
    task's record (that task's generator closed here), with `RuntimeError`, which
    replaces the exit's exception (usually a finalizer's `GeneratorExit`; ADR-0011 Decisions 5

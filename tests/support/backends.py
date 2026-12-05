@@ -35,3 +35,13 @@ MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific 
 SELF_SELECT_UPDATE_ONLY = pytest.mark.skipif(
     VENDOR == "mysql", reason="MySQL runs a pre-select query while compiling a joined UPDATE"
 )
+# How a transaction with a stream still open ends (ADR-0003 Decision 5, ADR-0001 Decision 7): the
+# asyncmy driver drains an unbuffered stream and drops the connection at a ROLLBACK
+# (`rollback_discards_open_streams`), psycopg closes a server-side cursor at once.
+DRAINS_STREAMS_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql",
+    reason="the asyncmy driver drains unbuffered streams and drops them at a ROLLBACK",
+)
+CLOSES_CURSORS_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="psycopg closes a server-side cursor at once (CLOSE)"
+)

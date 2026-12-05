@@ -57,6 +57,7 @@
   not marked for rollback))
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
+- Amended: 2026-12-01, revised 2026-12-05 (#7, PR #TBD) - Decision 3 (MySQL/MariaDB: the outermost `_Rollback` with a stream open discards the connection instead of draining; the outermost ROLLBACK does not wait for a stream close under way in another task; before a savepoint request or the COMMIT that close is awaited with a guard - at most 5 s while the task is being cancelled - and past that bound, or when a cancellation lands during the wait, the transaction is ended by the discarding ROLLBACK), Decision 11 (ii) (that ROLLBACK closes the connection without sending; while the task is being cancelled a cancelled nested exit drains for at most 5 s, past it the transaction is broken; a stream close under way in another task is awaited with that guard before a nested request or the COMMIT, never at the outermost ROLLBACK), Decision 7 (a broken block's marked-exit error names the failure that broke the transaction in a note; no error the exit raises keeps the block's frame alive through a reference cycle), Decision 8 (the broken check now precedes the busy check), Decision 12 (what the ROLLBACK event means then, and which stream closes break the transaction), Validation (new items, one of them on the frame-alive unit test); depends on the amendments of the same PR to ADR-0001 (Decisions 7 and 10b), ADR-0003 (Decisions 2, 5 and 7) and ADR-0005 (Decisions 1 and 7); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect re-review 2026-12-06: Decision 7's frame and rollback_exc revision checked against drive(), AsyncAtomic.__aexit__ and the frame-alive unit test, with the kept-marked-state exception; the wording pass of Decision 12; 1 change applied)
 
 ## Context
 Django 6.1.3 has no async transaction API: `django/db/transaction.py` and
@@ -201,6 +202,17 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    inside the exiting block, possibly in a nested block without a savepoint). A failure of
    `close_streams()` counts as the failure of the request it precedes. An outermost `_Rollback`
    closes the streams itself (`PinnedExecutor.rollback()`).
+   *Amended 2026-12-01 (#7, PR #TBD): on MySQL/MariaDB (`Capabilities.rollback_discards_open_streams`)
+   an outermost `_Rollback` with a stream open (or a stream close under way in another task)
+   passes the ROLLBACK to the connection first, which discards itself without draining; the
+   streams are closed after it (ADR-0001 Decision 7 (1)). The other requests keep closing the
+   streams first; their drain has no total bound unless the task is being cancelled (ADR-0003
+   Decision 5). The outermost `_Rollback` does not wait for a stream close under way in another
+   task either. Before RELEASE SAVEPOINT, ROLLBACK TO SAVEPOINT or COMMIT such a close is awaited
+   with a guard - at most 5 s while the task is being cancelled - and past that bound, or when a
+   cancellation lands during the wait, the executor ends the transaction with the discarding
+   ROLLBACK and is broken; past the bound the request fails with `TransactionManagementError`
+   (ADR-0001 Decision 7 (2)).*
 
 4. **State on the pin, not in a contextvar.** The outermost block creates one `AtomicState` per
    transaction: the stack of open blocks, `savepoint_ids`, `needs_rollback`, `rollback_exc` (the
@@ -351,7 +363,14 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    back the transaction, or nothing when broken) and then raises Django's
    `TransactionManagementError("The atomic block ended without an exception, but an earlier error
    marked its transaction for rollback; its changes were not committed.")` from `rollback_exc` (or
-   from nothing when broken). This holds at **every** level (*amended 2026-11-30, PR #88:* a block
+   from nothing when broken; *amended 2026-12-01 (#7, PR #TBD): when broken, the failure that
+   broke the transaction (`PinnedExecutor.broken_by`, ADR-0001 Decision 7 (5)) is named in a note
+   of that error, "the transaction was broken by ...", and the cause stays empty; the error is
+   built outside the exit's frame, so no frame of the block keeps it - and with it the block's
+   locals - alive through a reference cycle; revised 2026-12-05: neither does any other error the
+   exit raises (an exit out of nesting order, a failed COMMIT or RELEASE SAVEPOINT, a cancelled
+   exit), and a finished transaction's state forgets `rollback_exc`, except a state kept marked
+   on the connection for the owner's next statement*). This holds at **every** level (*amended 2026-11-30, PR #88:* a block
    exited out of nesting order raises the `RuntimeError` of Decision 6 instead): a nested block that silently loses its
    writes is the same bug as an outermost one, and an outer block can catch the error. At the
    outermost level the error is raised after the pin has exited. A realistic broken case is an
@@ -370,7 +389,10 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    `execute`, `execute_many`), every stream (`stream()` and entering it) and every savepoint call
    raises `TransactionManagementError` with Django's message, raised `from rollback_exc`, before
    `_run` (so no ADR-0005 event is emitted). The check sits after the owner, closed and busy checks
-   and next to the broken check, so a child task still gets `ConcurrentQueryError`. BEGIN /
+   and next to the broken check, so a child task still gets `ConcurrentQueryError`. *Amended
+   2026-12-01 (#7, PR #TBD): the broken check now runs before the busy check (closed, owner,
+   suspended holder, broken, busy, then this gate; ADR-0001 Decision 10b amendment of the same date), so the gate is
+   no longer next to it; a child task still gets `ConcurrentQueryError` first.* BEGIN /
    COMMIT / ROLLBACK are not gated (Django's PEP 249 methods are not either). Reads through
    `aq()` / `aobjects`, `aiterator` and raw SQL on the executor all hit it. Django 6.1 sets
    `rollback_exc` only in `mark_for_rollback_on_error` and never clears it. The port sets it with
@@ -433,6 +455,23 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
     nothing (Decision 6), the pin exits and the pool drops the closed connection. (ii) A
     cancellation between statements reaches `__aexit__` as the block's exception: the exit core
     sends ROLLBACK (or ROLLBACK TO + RELEASE for a nested block) and `CancelledError` propagates.
+    *Amended 2026-12-01 (#7, PR #TBD): with an unbuffered MySQL/MariaDB stream open, the
+    outermost ROLLBACK closes the connection instead of sending it (the server rolls back), so the
+    exit does not wait for a drain; a nested exit drains before its ROLLBACK TO for at most 5 s
+    while the task is being cancelled, and past that the connection is discarded, the executor is
+    broken, the error is the failure of the ROLLBACK TO request, which the ported clause of Decision 6
+    (`except Error`: mark for rollback) catches, so `rollback_exc` is that error and `CancelledError`
+    keeps propagating; the enclosing blocks send nothing (Decision 6, broken branch). When the stream is being closed
+    by another task (a finalizer) and that close does not finish within 5 s (or a cancellation lands
+    during the wait), the executor ends the transaction with the discarding ROLLBACK passthrough
+    instead (ADR-0001 Decision 7 (2); the outermost ROLLBACK passes it at once, without waiting);
+    past the bound, before a nested request it raises `TransactionManagementError`, which the
+    ported clause catches in the same way; a cancellation landing during the wait keeps
+    propagating as `CancelledError`; the executor is broken either way. In a task that is cancelling with no
+    `CancelledError` in flight (a swallowed cancellation, cleanup code), a nested block that exits
+    normally raises that error: RELEASE SAVEPOINT fails with it, the ported clause tries ROLLBACK
+    TO SAVEPOINT, which the broken executor refuses (that refusal becomes `rollback_exc`), and the
+    RELEASE error propagates; before COMMIT the block raises it and no COMMIT is sent.*
     (iii) A second cancellation during that ROLLBACK is handled by the driver (it discards the
     connection, ADR-0003), marks the executor broken, ends the drive loop with `close()` and
     propagates; the pin exits. A cancellation during BEGIN or SAVEPOINT on entry leaves the pin
@@ -444,6 +483,19 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
     emitted by the executor passthroughs. The semantics are backend-neutral; MySQL and MariaDB
     are validated once the asyncmy driver (#7) is on `develop` (until then the integration
     tests follow the `XFAIL_UNTIL_ASYNCMY` pattern).
+    *Amended 2026-12-01, revised 2026-12-05 (#7, PR #TBD): an outermost ROLLBACK that the MySQL/MariaDB driver ends by
+    discarding a connection with an unbuffered stream open (ADR-0003 Decision 5 (d)) is still one
+    `transaction` event, finished without error: it means "the transaction was ended by closing the
+    connection without sending ROLLBACK" (the server rolls back), and so does the ROLLBACK the executor passes when its guarded wait
+    for another task's stream close, before a savepoint request or the COMMIT, runs out or is
+    cancelled (afterwards the transaction is broken), so query counts stay those of
+    Django and PostgreSQL. A stream close the driver abandons past its bound while the task is being
+    cancelled, and a quiet close inside a `begin()` transaction whose drain loses the connection or fails with
+    an error the server did not report, or that the server ends with an error other than the
+    statement time limit or `KILL QUERY` (ADR-0003 Decision 5 (d)), is a stream call that
+    lost the connection: the transaction is broken and nothing
+    follows, so the counts are those of a broken transaction (ADR-0005 Decisions 1 and 7, amended in
+    the same PR).*
     *Amended 2026-11-30 (#7, PR #70): PR #70 brings the asyncmy driver and removes
     `XFAIL_UNTIL_ASYNCMY` from `tests/support/backends.py` (the MySQL/MariaDB read differential is
     enforced in PR #70), so the #19 integration tests, when they land, run on MySQL and MariaDB
@@ -595,3 +647,23 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
 - bench-micro: `transaction.empty_block`, `transaction.nested_savepoint`,
   `transaction.on_commit_x10`; pinned `asyncopation.list20` inside a block within noise of
   `develop` (the gate's cost).
+- *Added 2026-12-01 (#7, PR #TBD):* integration (PostgreSQL, MySQL, MariaDB): an outermost block left
+  by an exception or a cancellation while a slow stream is open ends within a bound and captures
+  `["BEGIN", "ROLLBACK"]` on every backend; a nested block cancelled once with a drain longer
+  than the bound ends within it, `CancelledError` leaves both blocks, the outer block sends no
+  ROLLBACK (broken) and its writes are rolled back (MySQL/MariaDB; PostgreSQL closes the stream at
+  once and sends ROLLBACK TO and the outer ROLLBACK, so past the bound the counts differ from
+  PostgreSQL's as for a broken transaction); the outer block that catches the `TimeoutError` and
+  exits with no statement raises the marked-exit `TransactionManagementError` with no cause and a note naming the failure that broke the transaction (`broken_by`); an outer block that catches the `TimeoutError` and goes
+  on gets `TransactionManagementError` from its next statement on MySQL/MariaDB.
+- *Added 2026-12-01 (#7, PR #TBD):* integration (PostgreSQL, MySQL, MariaDB; the backend
+  differences are separate tests marked `DRAINS_STREAMS_ONLY` / `CLOSES_CURSORS_ONLY`): a
+  cancelled block whose stream another task is closing with a slow drain ends without waiting at
+  the outermost exit (every backend), and at a nested exit and before COMMIT as soon as the
+  cancellation lands (MySQL/MariaDB; PostgreSQL closes its cursor at once and has no such wait);
+  a normal nested exit of a cancelling task raises the `TransactionManagementError` with `BEGIN,
+  SAVEPOINT, ROLLBACK` captured (MySQL/MariaDB only); a cancelled `savepoint=False` nested block
+  drains nothing at its exit (every backend); an outermost block marked for rollback that exits
+  normally with a stream open raises the marked-exit error (every backend) and drops the stream's
+  connection (MySQL/MariaDB; PostgreSQL closes the cursor and keeps it).
+- *Added 2026-12-05 (#7, PR #TBD):* unit: with the cyclic GC off, no error an exit raises keeps the block's frame alive - the marked-exit error (marked with and without a cause, broken, a COMMIT that gave up waiting for another task's stream close), an exit out of nesting order, a COMMIT that lost the connection, a failed RELEASE SAVEPOINT and a nested exit cancelled during its RELEASE (`test_the_exit_error_does_not_keep_the_block_s_frame_alive`, `tests/unit/transaction/test_atomic_marked_exit.py`).

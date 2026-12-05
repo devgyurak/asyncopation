@@ -8,14 +8,16 @@ unimplemented interface fails the test instead of becoming an observed outcome.
 from __future__ import annotations
 
 import asyncio
+import gc
 import types
+import weakref
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from asyncopation.connection import registry
-from asyncopation.connection.executor import current_executor, pin
+from asyncopation.connection.executor import PinnedExecutor, current_executor, pin
 from asyncopation.transaction import async_atomic, on_commit
 from tests.support.engine.runs import Interrupt
 from tests.support.executors.fakes import ExecEnv
@@ -439,3 +441,154 @@ async def child_on_commit_after_the_block(env: ExecEnv) -> BaseException | None:
         task = asyncio.create_task(child())
     exited.set()
     return await task
+
+
+class _Marker:
+    """A local of the block's frame, watched through a weak reference."""
+
+
+def _fail_the_next_control_call(
+    env: ExecEnv, error: BaseException | None, entered: asyncio.Event
+) -> None:
+    """The next transaction-control call sets `entered` and raises `error`, or waits until
+    cancelled (`None`)."""
+    pending = [error]  # popped when raised: no cell of this closure keeps the error
+
+    async def during() -> None:
+        env.default.control_during = None
+        entered.set()
+        if pending[0] is None:
+            await asyncio.Event().wait()
+        raise cast(BaseException, pending.pop())
+
+    env.default.control_during = during
+
+
+async def _exit_with_a_held_stream_close(
+    env: ExecEnv, monkeypatch: Any, seen: dict[str, Any]
+) -> None:
+    """A block whose task is being cancelled at its exit, with its stream's close held in another
+    task past the lowered bound: its COMMIT gives up waiting."""
+    from tests.support.aio import swallow_a_cancellation
+    from tests.support.executors.rollback_streams import (
+        WELL_PAST_THE_BOUND,
+        drops_streams,
+        shorten_the_wait,
+    )
+
+    shorten_the_wait(monkeypatch)
+    drops_streams(env.default)
+    env.default.queue([(1,), (2,)])
+    hold = seen["hold"] = env.default.hold_stream_closes()
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    async with async_atomic():
+        executor = current_executor(ALIAS)
+        assert isinstance(executor, PinnedExecutor)
+        stream = executor.stream(SELECT, None, 1)
+        await stream.__aenter__()
+        await anext(stream)
+        seen["closer"] = asyncio.create_task(stream.close())
+        await hold.wait_entered()
+        asyncio.get_running_loop().call_later(WELL_PAST_THE_BOUND, hold.release)
+        await swallow_a_cancellation()  # the exit runs while the task is cancelling
+
+
+async def _exit_marked(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
+    from tests.support.executors.fakes import LostConnection
+
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    async with async_atomic():
+        executor = current_executor(ALIAS)
+        assert isinstance(executor, PinnedExecutor)
+        if how == "broken":
+            executor.broken = True
+            executor.broken_by = LostConnection("gone")
+        else:
+            cast(Any, executor.transaction).mark_for_rollback(  # the core's state, read-only typed
+                None if how == "marked-no-cause" else ValueError("earlier")
+            )
+
+
+async def _exit_out_of_order(seen: dict[str, Any]) -> None:
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    outer, inner = async_atomic(), async_atomic()
+    await outer.__aenter__()
+    await inner.__aenter__()
+    try:
+        await outer.__aexit__(None, None, None)  # raises: a block it encloses is still open
+    finally:
+        await raised_by(inner.__aexit__(None, None, None))
+
+
+async def _exit_with_a_failing_control_call(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
+    from django.db import InterfaceError
+
+    from tests.support.executors.fakes import LostConnection
+
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    if how == "commit-lost":
+        env.default.disconnect_errors = (LostConnection,)
+        async with async_atomic():
+            _fail_the_next_control_call(env, LostConnection("gone"), seen["entered"])
+        return
+    async with async_atomic(), async_atomic():  # a nested block: its exit RELEASEs a savepoint
+        failure = InterfaceError("release failed") if how == "release-failed" else None
+        _fail_the_next_control_call(env, failure, seen["entered"])
+        del failure  # no local of this frame may keep the error
+
+
+async def exit_error_leaves_the_block_frame_alive(
+    env: ExecEnv, monkeypatch: Any, *, how: str
+) -> bool:
+    """With the cyclic GC off, does a local of the block's frame outlive the error its exit raised
+    once that error is dropped (a reference cycle through the error's traceback would keep it)?
+    The block exits normally while `how` is `"broken"` (a lost connection broke it), `"marked"`
+    (marked with a cause), `"marked-no-cause"`, or `"gave-up"` (its task is being cancelled and
+    its COMMIT gave up waiting for another task's close of its stream, past the lowered bound);
+    `"misordered"` leaves the outermost block while a block it encloses is open; `"commit-lost"`
+    loses the connection at COMMIT; `"release-failed"` fails a nested block's RELEASE SAVEPOINT;
+    `"nested-cancelled"` cancels the task while that RELEASE waits."""
+    seen: dict[str, Any] = {"entered": asyncio.Event()}
+    if how == "gave-up":
+        run = _exit_with_a_held_stream_close(env, monkeypatch, seen)
+    elif how == "misordered":
+        run = _exit_out_of_order(seen)
+    elif how in ("commit-lost", "release-failed", "nested-cancelled"):
+        run = _exit_with_a_failing_control_call(env, how, seen)
+    else:
+        run = _exit_marked(env, how, seen)
+
+    gc.collect()
+    gc.disable()
+    try:
+        if how == "nested-cancelled":
+            task = asyncio.create_task(run)
+            await asyncio.wait_for(seen["entered"].wait(), 5.0)
+            task.cancel()
+            error = await raised_by(task)
+            del task
+        else:
+            error = await raised_by(run)
+        assert error is not None
+        assert how != "gave-up" or "did not finish within" in str(error)  # the wait-bound error
+        del error
+        await asyncio.sleep(0)
+        return seen["ref"]() is not None
+    finally:
+        env.default.control_during = None
+        task = asyncio.current_task()
+        assert task is not None
+        while task.cancelling():
+            task.uncancel()  # what `swallow_a_cancellation` left on the test's own task
+        hold = seen.pop("hold", None)
+        if hold is not None:
+            hold.release()
+        closer = seen.pop("closer", None)
+        if closer is not None:
+            await raised_by(closer)
+        gc.enable()
+        gc.collect()

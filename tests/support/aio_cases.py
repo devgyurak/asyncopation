@@ -1,4 +1,5 @@
-"""Plain-coroutine cases for `tests.support.aio.gather_or_stop_all` (no database)."""
+"""Plain-coroutine cases for `tests.support.aio.gather_or_stop_all` and `wait_while_running` (no
+database)."""
 
 from __future__ import annotations
 
@@ -61,23 +62,31 @@ async def gather_three_results() -> list[Any]:
 
 async def wait_for_a_worker(worker: str) -> str | None:
     """`wait_while_running` for an event the worker sets: `"sets"` sets it and keeps running,
-    `"sets-then-returns"` sets it and returns at once, `"fails"` raises `RuntimeError` first,
-    `"returns"` returns without setting it. The name of what
-    `wait_while_running` raised, or None."""
+    `"sets-then-returns"` sets it and returns at once, `"sets-while-asked"` sets it and returns
+    while a slow predicate is answering (it reads the state, then replies later, like a server
+    poll), `"fails"` raises `RuntimeError` first, `"returns"` returns without setting it. The name
+    of what `wait_while_running` raised, or None."""
     from tests.support.aio import wait_while_running
 
     reached = asyncio.Event()
+    asked = asyncio.Event()
 
     async def run() -> None:
         if worker == "fails":
             raise RuntimeError("the worker failed")
-        if worker in ("sets", "sets-then-returns"):
+        if worker == "sets-while-asked":
+            await asked.wait()
+        if worker in ("sets", "sets-then-returns", "sets-while-asked"):
             reached.set()
         if worker == "sets":
             await asyncio.Event().wait()
 
     async def is_reached() -> bool:
-        return reached.is_set()
+        answer = reached.is_set()  # the state now ...
+        if worker == "sets-while-asked":
+            asked.set()
+            await asyncio.sleep(0.03)  # ... and the reply later, after the worker ended
+        return answer
 
     task = asyncio.ensure_future(run())
     try:
@@ -88,3 +97,31 @@ async def wait_for_a_worker(worker: str) -> str | None:
         task.cancel()
         await asyncio.wait([task])
     return None
+
+
+async def wait_with_a_recording_poller() -> list[float]:
+    """`wait_while_running` with `poll=` a poller that records the `within` it was given and asks
+    the predicate until it holds: the `within` of each call, once the worker set the state."""
+    from tests.support.aio import wait_until, wait_while_running
+
+    reached = asyncio.Event()
+    calls: list[float] = []
+
+    async def poller(predicate: Any, *, within: float) -> None:
+        calls.append(within)
+        await wait_until(predicate, within=within, interval=0.001)
+
+    async def run() -> None:
+        reached.set()
+        await asyncio.Event().wait()
+
+    async def is_reached() -> bool:
+        return reached.is_set()
+
+    task = asyncio.ensure_future(run())
+    try:
+        await wait_while_running(task, is_reached, within=1.5, poll=poller)
+    finally:
+        task.cancel()
+        await asyncio.wait([task])
+    return calls

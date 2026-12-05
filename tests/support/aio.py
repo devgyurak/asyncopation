@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterable, Awaitable, Callable, Sequence
 from typing import Any
 
@@ -30,14 +31,16 @@ async def wait_while_running(
 ) -> None:
     """`wait_until` the predicate holds while `task` runs. If the task ends before the predicate
     held, its error is raised here (a worker that failed before reaching the awaited state must
-    not turn into a bare timeout). A worker that ends right after reaching the state is fine: the
-    predicate is asked before the task. `poll` replaces `wait_until`, e.g. with a poller that
-    keeps one admin connection."""
+    not turn into a bare timeout). A worker that ends right after reaching the state is fine, also
+    when the predicate takes time to answer (a server poll): whether the task ended is read before
+    the predicate is asked, so its answer is never older than the end it is weighed against.
+    `poll` replaces `wait_until`, e.g. with a poller that keeps one admin connection."""
     reached: list[bool] = [False]
 
     async def reached_or_ended() -> bool:
+        ended = task.done()  # before the predicate: its answer may describe a later moment
         reached[0] = await predicate()
-        return reached[0] or task.done()
+        return reached[0] or ended
 
     await (poll or wait_until)(reached_or_ended, within=within)
     if not reached[0]:
@@ -64,3 +67,22 @@ async def gather_or_stop_all(
     except BaseException:
         await stop_all(children)
         raise
+
+
+async def yield_to_the_loop(steps: int = 3) -> None:
+    """Let the other ready tasks run for `steps` loop iterations. A task woken by `cancel()` runs
+    to its next suspension point in the first one, so a scenario can then rely on where it waits
+    without a timer race."""
+    for _ in range(steps):
+        await asyncio.sleep(0)
+
+
+async def swallow_a_cancellation() -> None:
+    """Cancel the current task and swallow the `CancelledError` without `uncancel()`: the task
+    stays `cancelling()` for the rest of its life (what a careless `except CancelledError: pass`
+    leaves behind)."""
+    task = asyncio.current_task()
+    assert task is not None
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.sleep(1)

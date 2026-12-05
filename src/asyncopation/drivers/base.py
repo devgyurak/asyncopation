@@ -29,6 +29,14 @@ class Capabilities:
     server_version: tuple[int, ...]
     server_side_cursors: bool  # false under poolers / DISABLE_SERVER_SIDE_CURSORS
     atomic_execute_many: bool  # one failing parameter set leaves no rows behind
+    # The connection's `rollback()` accepts streams that are still open, also while another task
+    # is inside a stream's close, and ends the transaction without reading them (sent, or by
+    # closing the connection) - while another task drains, without reading or writing anything,
+    # so that close ends at once (with the driver's lost-connection error unless the stream's
+    # body failed) - leaving every other open stream closable with no I/O and no error;
+    # the pinned executor then passes the outermost ROLLBACK before it closes its streams
+    # (ADR-0003 Decisions 2 and 5, ADR-0001 Decision 7).
+    rollback_discards_open_streams: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,7 +72,11 @@ class PoolStats:
 
 
 class AsyncDbConnection(Protocol):
-    """One borrowed connection: at most one statement or stream in flight (ADR-0001)."""
+    """One borrowed connection: at most one statement or stream in flight (ADR-0001). Two
+    exceptions: on a driver that reports ``Capabilities.rollback_discards_open_streams``,
+    ``rollback()`` may run while another task is inside a stream's close (ADR-0003 Decision 2),
+    and the pool's return of the connection may run while a close whose wait the pin exit gave up
+    is still under way (ADR-0003 Decision 5 (e))."""
 
     async def fetch_all(self, sql: str, params: Params) -> list[tuple[Any, ...]]: ...
 

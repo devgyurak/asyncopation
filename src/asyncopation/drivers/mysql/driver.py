@@ -81,6 +81,9 @@ class MySQLDriver:
             # 64 KiB and runs every other statement once per parameter set; a server error leaves
             # the earlier statements applied, so a batch is not atomic.
             atomic_execute_many=False,
+            # rollback() discards a connection with an unread unbuffered stream instead of
+            # draining it; a buffered stream holds nothing on the wire (ADR-0003 Decision 5 (d)).
+            rollback_discards_open_streams=config.server_side_cursors,
         )
 
     async def close(self) -> None:

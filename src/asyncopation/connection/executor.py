@@ -56,6 +56,7 @@ __all__ = [
     "PinnedExecutor",
     "TransactionState",
     "current_executor",
+    "describe_error",
     "pin",
 ]
 
@@ -86,10 +87,27 @@ _SUSPENDED_HOLDER_MESSAGE = (
     "`async with contextlib.aclosing(gen()) as rows:`"
 )
 
+# How long a cancelled block waits for a stream close under way in another task (an async-generator
+# finalizer) on a driver whose ROLLBACK can discard a connection with open streams, before it ends
+# the transaction that way (ADR-0001 Decision 7 (2)). Tests patch it.
+STREAM_CLOSE_WAIT = 5.0
+_STREAM_CLOSE_WAIT_MESSAGE = (
+    "a stream close in another task did not finish within {seconds:g} s while the task was being "
+    "cancelled; the transaction was rolled back"
+)
+
 _BROKEN_MESSAGE = (
     "An error occurred in the current transaction. You can't execute queries until the end of "
     "the 'atomic' block."
 )
+
+
+def describe_error(error: BaseException) -> str:
+    """``repr(error)`` for a note; a failing ``__repr__`` must not replace the original."""
+    try:
+        return repr(error)
+    except Exception:
+        return f"{type(error).__name__} (its repr failed)"
 
 
 class TransactionState(Protocol):
@@ -302,8 +320,9 @@ class _PinnedStream:
         tb: TracebackType | None = None,
     ) -> bool | None:
         """Idempotent; never raises on a closed executor and skips the owner check. A second call
-        waits for the first one to finish, so the pin never returns its connection while a
-        stream is still being closed."""
+        waits for the first one to finish, so the pin exit waits for a close under way; when that
+        wait is cancelled the driver drops a connection a close still reads (ADR-0003 Decision 5
+        (e)), so it never goes back to the pool in use."""
         if self._finished is not None:
             await asyncio.shield(self._finished)
             return None
@@ -321,6 +340,26 @@ class _PinnedStream:
             return await self._manager.__aexit__(exc_type, exc, tb)
         except BaseException as failure:
             executor._driver_failed(failure, self._outcome)
+            if failure is not exc and isinstance(failure, Exception):
+                if isinstance(exc, (Exception, asyncio.CancelledError)):
+                    # The body's exception wins over a failing close (async-correctness rule 4;
+                    # ADR-0001 Decision 7 (5)): the close error becomes a note on it.
+                    exc.add_note(f"closing the stream also raised {describe_error(failure)}")
+                    return None
+                if isinstance(exc, GeneratorExit) and (
+                    _cancelling() or (executor.broken and not executor._is_owner())
+                ):
+                    # `aclose()` of a generator holding the stream, run while a cancellation is
+                    # in flight (`contextlib.aclosing`), or by another task (the loop's finalizer,
+                    # which nobody awaits) once the transaction is broken: the failure is
+                    # recorded above (the broken-state error is raised from it) and logged, and
+                    # the generator closes (Decision 7 (5)). A failure that broke nothing still
+                    # propagates out of another task's `aclose()`.
+                    logger.debug(
+                        "asyncopation: closing a stream from aclose() failed: %s",
+                        describe_error(failure),
+                    )
+                    return None
             raise
         finally:
             # The body's cancellation, not its errors: it was thrown into the driver's stream,
@@ -328,7 +367,8 @@ class _PinnedStream:
             if isinstance(exc, asyncio.CancelledError):
                 executor._statement_failed(exc)
             executor._closing.discard(self)
-            executor._busy = False
+            # Defensive: while the busy check refuses a second stream this equals False.
+            executor._busy = bool(executor._streams or executor._closing)
             finished.set_result(None)
 
     async def wait_closed(self) -> None:
@@ -353,10 +393,15 @@ class PinnedExecutor:
         driver: AsyncDriver,
         connection: AsyncDbConnection,
         owner: asyncio.Task[Any],
+        *,
+        drops_streams: bool = False,
     ) -> None:
         self._alias = alias
         self._driver = driver
         self._connection: AsyncDbConnection | None = connection
+        # The driver's ROLLBACK discards a connection with open streams (ADR-0001 Decision 7);
+        # read by pin() before the acquire, while the driver is certainly open.
+        self._drops_streams = drops_streams
         self._owner = weakref.ref(owner)
         self._busy = False
         self._in_transaction = False
@@ -364,6 +409,7 @@ class PinnedExecutor:
         self._closing: set[_PinnedStream] = set()  # streams whose close is under way
         self.closed = False
         self.broken = False
+        self.broken_by: BaseException | None = None  # the failure that broke the transaction
         self.depth = 1
         self._closed_message = _CLOSED_MESSAGE
         self.drivers_closed = False  # close() gave up on this pin (its block is still open)
@@ -416,16 +462,18 @@ class PinnedExecutor:
     # Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.validate_no_broken_transaction @ 6.1.3
     # Changes: the gate reads `transaction.needs_rollback` (ADR-0011 Decision 8) and raises `from`
     # `rollback_exc`; it is skipped for BEGIN / COMMIT / ROLLBACK (`gated=False`).
-    def _check(self, *, gated: bool = True) -> AsyncDbConnection:
-        """Owner, closed and busy checks, then the broken state and - for ``gated`` calls
+    def _check(self, *, gated: bool = True, allow_busy: bool = False) -> AsyncDbConnection:
+        """The closed, owner and suspended-holder checks, the broken state (raised from what broke
+        it), the busy check, then - for ``gated`` calls
         (statements, streams, savepoints; not BEGIN / COMMIT / ROLLBACK) - the ``async_atomic``
         rollback gate, Django's ``validate_no_broken_transaction`` (ADR-0001 Decision 10b
-        amendment)."""
+        amendments). A broken executor's connection is gone, so a stream close still running in
+        another task (busy) must not hide the broken-transaction error (Decision 7 (2))."""
         self.check_owner()
-        if self._busy:
-            raise ConcurrentQueryError(_BUSY_MESSAGE)
         if self.broken:
-            raise TransactionManagementError(_BROKEN_MESSAGE)
+            raise TransactionManagementError(_BROKEN_MESSAGE) from self.broken_by
+        if self._busy and not allow_busy:
+            raise ConcurrentQueryError(_BUSY_MESSAGE)
         transaction = self.transaction
         if gated and transaction is not None and transaction.needs_rollback:
             raise TransactionManagementError(_BROKEN_MESSAGE) from transaction.rollback_exc
@@ -446,7 +494,14 @@ class PinnedExecutor:
             isinstance(exc, asyncio.CancelledError)
             or (isinstance(exc, Exception) and self._driver.is_disconnect(exc))
         ):
-            self.broken = True
+            self._break(exc)
+
+    def _break(self, cause: BaseException | None) -> None:
+        """Mark the transaction broken, keeping the first failure that broke it (the broken-state
+        error is raised from it, ADR-0001 Decision 7 (5))."""
+        if not self.broken:
+            self.broken_by = cause
+        self.broken = True
 
     # -- statements ----------------------------------------------------------------------
     async def _statement(self, kind: str, sql: str, params: Any) -> Any:
@@ -493,8 +548,9 @@ class PinnedExecutor:
         begins_transaction: bool = False,
         ends_transaction: bool = False,
         gated: bool = False,
+        allow_busy: bool = False,
     ) -> None:
-        connection = self._check(gated=gated)
+        connection = self._check(gated=gated, allow_busy=allow_busy)
         self._busy = True
         previous = self._in_transaction
         if begins_transaction:  # a cancelled BEGIN may have left the connection discarded
@@ -523,16 +579,87 @@ class PinnedExecutor:
 
     async def rollback(self) -> None:
         """No-op on a broken transaction (the connection is already discarded): cleanup code must
-        not replace the error that broke it."""
+        not replace the error that broke it. On a driver whose ROLLBACK discards a connection with
+        open streams, the ROLLBACK is passed at once and the streams are closed after it
+        (ADR-0001 Decision 7 (1))."""
         self.check_owner()
+        if not self.broken and self._drops_streams and (self._streams or self._closing):
+            await self._rollback_dropping_streams()
+            return
+        propagating: BaseException | None = None
         try:
             if not self.broken:
                 await self.close_streams()  # a stream still open must not skip the ROLLBACK
+        except asyncio.CancelledError as cancelled:
+            propagating = cancelled
+            raise
         finally:
             if self.broken:  # already broken, or breaking while its streams were closed
                 self._in_transaction = False
             else:
-                await self._control("rollback", ends_transaction=True)
+                try:
+                    await self._control("rollback", ends_transaction=True)
+                except Exception as error:
+                    if propagating is None:
+                        raise
+                    _note(propagating, "the ROLLBACK", error)  # the cancellation keeps going
+
+    async def _rollback_dropping_streams(self) -> None:
+        """ADR-0001 Decision 7 (1): the ROLLBACK is passed at once, without waiting for a stream
+        close under way in another task (the driver ends the transaction without reading or
+        writing, and that close then ends at once), and the streams of this task are closed after
+        it."""
+        propagating: BaseException | None = None
+        try:
+            await self._pass_rollback()
+        except BaseException as error:
+            propagating = error
+            raise
+        finally:
+            try:
+                await self._close_streams_of(list(self._streams))
+            except Exception as failure:
+                if propagating is None:
+                    raise
+                _note(propagating, "closing the streams", failure)  # rule 4: the first error wins
+
+    async def _pass_rollback(self) -> None:
+        """The ROLLBACK passthrough that may run while streams are open (Decision 10b)."""
+        try:
+            await self._control("rollback", ends_transaction=True, allow_busy=True)
+        finally:
+            self._busy = bool(self._streams or self._closing)
+
+    def _guarded_wait(self) -> bool:
+        """A wait for another task's stream close that may end the transaction (Decision 7 (2)):
+        on a driver whose ROLLBACK discards, while the executor is open, not broken and in a
+        transaction."""
+        return self._drops_streams and not self.closed and not self.broken and self._in_transaction
+
+    async def _wait_closing(self, limit: float | None) -> bool:
+        """Wait for the stream closes under way in other tasks; ``False`` when ``limit`` ran out
+        first."""
+        pending = list(self._closing)
+        try:
+            async with asyncio.timeout(limit):
+                for stream in pending:
+                    await stream.wait_closed()
+        except TimeoutError:
+            return False
+        return True
+
+    async def _end_by_passthrough(self, propagating: BaseException) -> None:
+        """End the transaction with the discarding ROLLBACK passthrough and break the executor,
+        ``propagating`` (the cancellation, or the error about to be raised) becoming its cause
+        unless something broke it first; a failing passthrough is a note on ``propagating``."""
+        try:
+            if not (self.broken or self.closed):  # else nothing can be passed
+                await self._pass_rollback()
+        except Exception as error:
+            _note(propagating, "the ROLLBACK", error)
+        finally:
+            self._break(propagating)
+            self._in_transaction = False
 
     async def savepoint(self, sid: str) -> None:
         await self._control("savepoint", sid, gated=True)
@@ -546,9 +673,34 @@ class PinnedExecutor:
     # -- teardown ------------------------------------------------------------------------
     async def close_streams(self) -> None:
         """Close every open stream and wait for closes under way; the first error is raised after
-        all of them were tried."""
+        all of them were tried. On a driver whose ROLLBACK discards a connection with open streams,
+        a close under way in another task is awaited inside a transaction with a guard (ADR-0001
+        Decision 7 (2)): for at most ``STREAM_CLOSE_WAIT`` while the owner is being cancelled,
+        past which the transaction is ended that way, the executor is broken and
+        ``TransactionManagementError`` is raised; a cancellation during the wait ends it the same
+        way at once and keeps propagating."""
+        if self._closing and self._guarded_wait():
+            limit = STREAM_CLOSE_WAIT if _cancelling() else None
+            try:
+                waited = await self._wait_closing(limit)
+            except asyncio.CancelledError as cancelled:
+                await self._end_by_passthrough(cancelled)
+                raise
+            if not waited:
+                gave_up = TransactionManagementError(
+                    _STREAM_CLOSE_WAIT_MESSAGE.format(seconds=STREAM_CLOSE_WAIT)
+                )
+                try:
+                    await self._end_by_passthrough(gave_up)  # the documented error wins
+                    raise gave_up
+                finally:
+                    del gave_up  # raised from this frame: no local may tie the two together
+        await self._close_streams_of([*self._streams, *self._closing])
+
+    @staticmethod
+    async def _close_streams_of(streams: list[_PinnedStream]) -> None:
         failures: list[BaseException] = []
-        for stream in [*self._streams, *self._closing]:
+        for stream in streams:
             try:
                 await stream.close()
                 await stream.wait_closed()
@@ -566,6 +718,17 @@ class PinnedExecutor:
             await self.close_streams()
         finally:
             self._connection = None
+            self.broken_by = None  # its traceback must not keep the block's frames alive
+
+
+def _note(error: BaseException, what: str, failure: BaseException) -> None:
+    error.add_note(f"{what} also raised {describe_error(failure)}")
+
+
+def _cancelling() -> bool:
+    """The current task is being cancelled (a cancellation is in flight or was swallowed)."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 # -- pin and selection -----------------------------------------------------------------------
@@ -598,12 +761,17 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
     if asyncio.current_task() is None:  # pragma: no cover - a coroutine always runs in a task
         raise RuntimeError("pin() needs a running asyncio task")
     driver = await ensure_driver(alias)
+    # Read while the driver is open (close() may close it while this pin waits in the pool) and
+    # before the unit starts, so a failing read cannot leave the unit open.
+    drops_streams = driver.capabilities.rollback_discards_open_streams
     unit = _Unit(alias)  # no await since ensure_driver returned
     try:
         async with driver.connection() as connection:
             # The owner is looked up here, not kept in a local: this suspended frame must not hold
             # the task strongly (async_atomic keeps its blocks per task, weakly - ADR-0011 Decision 5).
-            executor = PinnedExecutor(alias, driver, connection, _current_task())
+            executor = PinnedExecutor(
+                alias, driver, connection, _current_task(), drops_streams=drops_streams
+            )
             executor._holder = _holding_generator()
             registry.register_pin(alias, executor)
             if registry.pins_closed(asyncio.get_running_loop()):  # close() passed while we waited

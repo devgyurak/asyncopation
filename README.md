@@ -272,7 +272,34 @@ such statements, set a server-side limit in `OPTIONS["init_command"]`: MariaDB's
 statement; MySQL's `max_execution_time` (milliseconds) applies only to `SELECT`, so on MySQL bound
 writes through their lock waits
 (`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). A slow
-consumer of an `async for` loop can lose its connection to the server's `net_write_timeout`. A
+consumer of an `async for` loop can lose its connection to the server's `net_write_timeout`.
+
+A stream left early by a `break` reads the rest of its result before the connection can run
+anything else; one left by an error in the loop body does so only inside a transaction (outside one,
+and whenever the loop was cancelled, the connection is dropped at once and replaced). Inside a
+transaction that read has no time limit, so its length does not lose the transaction unless the task
+is being cancelled (below), but after an error in the loop body a drain that the server ends with an
+error other than the statement time limit (`max_execution_time` / `max_statement_time`) or
+`KILL QUERY`, such as a deadlock or a lock wait timeout, loses it (the server may have rolled it
+back; a lock wait timeout too, although the server may have kept it): the loop's error gets a
+note, and the block's next statement raises the broken-transaction `TransactionManagementError`. A long drain logs
+one WARNING on the `asyncopation.drivers.mysql` logger once it passes 5 s, and a large remainder takes as long as reading it, so bound the query (slicing,
+`LIMIT`) when a loop may stop early. Outside a transaction a `break` drains for at most 5 s, then
+the connection is replaced. When an `async_atomic` block is cancelled or fails with a stream still
+open, its ROLLBACK closes the connection instead of reading the rest (the server rolls back as soon
+as it notices; the next borrow opens a new connection): the outermost block's ROLLBACK does not
+wait. While a task is
+being cancelled - including cleanup code in `except asyncio.CancelledError:` or a `finally`, and a
+task that swallowed a cancellation without `Task.uncancel()` - a drain inside a transaction stops
+after 5 s too, and the transaction is then lost (`OperationalError`). So when a nested block is cut
+by `asyncio.timeout` and the outer block catches the `TimeoutError` and goes on, a remainder that
+takes longer than 5 s to read loses the outer transaction on MySQL / MariaDB (its next statement
+raises `TransactionManagementError`), while PostgreSQL closes its cursor at once and the outer
+block commits. A stream held by an async generator that you leave without closing it is closed
+later by the event loop in another task. The outermost block's ROLLBACK does not wait for that
+close; a COMMIT or savepoint request does (up to 5 s once the task is being cancelled, and a cancellation during the wait
+rolls back at once: `TransactionManagementError` past 5 s). So close such a
+generator in the task that iterates it: `async with contextlib.aclosing(gen()) as rows:`. A
 `LOCK TABLES` that is not ended with `UNLOCK TABLES` stays on the pooled connection when it is
 returned (the driver does not track it), and so does any other session state you set yourself.
 
@@ -457,6 +484,8 @@ Differences from Django:
   a statement or stream finds the loss, 5 (6) and 3 when the block caught its error, 5 (7) and 4
   when a nested block's RELEASE SAVEPOINT finds it, 4 (5) and 3 when the COMMIT does, 3 (4) and 3
   when the ROLLBACK does.
+- On MySQL / MariaDB a ROLLBACK that ends the transaction by closing the connection (a stream was
+  still open, see [MySQL / MariaDB](#mysql--mariadb)) is still counted once, like Django's.
 - Inside Django's `TestCase`, the sync `atomic()` is a savepoint of the test's transaction, while
   `async_atomic` runs its own transaction on its own connection, outside the test's transaction: a
   block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT,
@@ -471,7 +500,9 @@ Differences from Django:
 
 `asyncopation.testing.RecordingDriver` implements the `AsyncDriver` protocol in memory: queue the
 results a test needs, run the code under test, then inspect the statement log. `Capabilities` and
-`ExecResult` are re-exported from `asyncopation.testing`.
+`ExecResult` are re-exported from `asyncopation.testing`. `Capabilities.rollback_discards_open_streams`
+(default `False`) tells the pinned executor that the driver's `rollback()` ends a transaction with
+streams still open without reading them.
 
 ```python
 import asyncio

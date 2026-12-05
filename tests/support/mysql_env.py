@@ -119,6 +119,12 @@ async def _admin_connect() -> Any:
     return conn
 
 
+async def second_session() -> Any:
+    """A connection of its own (autocommit) for a second session that holds locks across
+    statements; the caller closes it (`ensure_closed()`)."""
+    return await _admin_connect()
+
+
 @asynccontextmanager
 async def admin_session() -> AsyncGenerator[None]:
     """Every admin statement of this task runs on ONE connection while active.

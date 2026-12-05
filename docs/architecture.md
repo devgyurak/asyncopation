@@ -243,8 +243,23 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   differences from Django's sync path are listed in ADR-0003 Decision 5. asyncmy's pool has no
   acquire timeout or waiter count, so `driver.py` wraps `acquire()` in `asyncio.timeout`
   (`OperationalError`), counts acquires in progress as `waiting` and bounds `close()`
-  (`wait_closed()`, then `terminate()`). Streams use an unbuffered `SSCursor` (early exit drains
-  the rest, bounded; a slow consumer can hit the server's `net_write_timeout`). A cancelled
+  (`wait_closed()`, then `terminate()`). Streams use an unbuffered `SSCursor`. An early exit drains
+  the rest: inside a transaction with no total bound (the transaction needs the connection; one
+  WARNING on the `asyncopation.drivers.mysql` logger past 5 s), outside one and while the task is
+  being cancelled for at most 5 s, after which the connection is discarded (inside a transaction
+  with a disconnect-class `OperationalError`, the transaction lost); a drain that fails with no
+  body error raises the error, keeping the connection when the server reported it; after a body
+  error only the statement time limit or `KILL QUERY` (3024 / 1969 / 1317) keeps the connection and any
+  transaction, and any other error (a deadlock may have ended the transaction; a lock wait
+  timeout is lost too) discards the connection and, inside a `begin()` transaction, raises the
+  same disconnect-class error (in a transaction opened with SQL the connection is discarded without raising) - an
+  error-code list, not a status refresh: asyncmy's status flags go stale once the session runs
+  with `autocommit = 0`.
+  `rollback()` with a stream whose rows may be unread discards the connection instead of
+  draining it, so the driver reports
+  `Capabilities.rollback_discards_open_streams` and the pinned executor passes an `async_atomic`
+  block's outermost ROLLBACK before it closes the streams (ADR-0003 Decision 5, ADR-0001 Decision
+  7). A slow consumer can hit the server's `net_write_timeout`. A cancelled
   statement makes asyncmy close the connection (a reconnect; the driver does not stop the
   statement on the server, ADR-0003 Decision 7). `atomic_execute_many` is `False`.
   The pool is configured in `DATABASES[alias]["ASYNCOPATION"]["pool"]` (`min_size`, `max_size`,
@@ -283,7 +298,9 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   `begin()` there breaks the executor) (ADR-0001 6c). (PostgreSQL) A stream still open when the
   borrow ends is `CLOSE`d on release (the connection is discarded if `CLOSE` fails); on MySQL /
   MariaDB release closes it by draining its rows, and discards the connection if that fails or takes
-  longer than 5 s. (PostgreSQL) A `CLOSE` that fails when a stream ends inside a transaction (e.g.
+  longer than 5 s; while another task is still draining a stream of the connection (the pin exit's
+  wait for that close was cancelled), release aborts the connection at once instead of reading it
+  too, so it never goes back to the pool in use (ADR-0003 D5 (e)). (PostgreSQL) A `CLOSE` that fails when a stream ends inside a transaction (e.g.
   its cursor vanished with a savepoint rollback) raises (as Django does), mapped to `django.db` per
   ADR-0003 D4 (Django leaves it unmapped), unless an earlier error is already propagating (the
   failed cursor is forgotten only when the error is `InvalidCursorName` or the cursor is not held; a
@@ -326,8 +343,30 @@ and pin exit closes the streams still open. It passes `begin` / `commit` / `roll
 calls through with no policy; the one flag of `async_atomic`'s policy it enforces is the rollback
 gate: while its `transaction` slot (a read-only `TransactionState` protocol, set by the outermost
 block) has `needs_rollback`, statements, streams and savepoint calls raise
-`TransactionManagementError` from `rollback_exc`, after the owner, closed and busy checks and before
-`_run` (no event), while BEGIN / COMMIT / ROLLBACK are not gated (ADR-0001 Decision 10b amendment).
+`TransactionManagementError` from `rollback_exc`, after the closed, owner, suspended-holder,
+broken and busy checks (in that order: a broken executor's connection is gone, so a stream close
+still running in another task must not hide the broken-transaction error behind
+`ConcurrentQueryError`) and before `_run` (no event), while BEGIN / COMMIT / ROLLBACK are not
+gated (ADR-0001 Decision 10b amendment). The broken-state `TransactionManagementError` is raised
+`from` the failure that broke the transaction. On a driver that reports
+`Capabilities.rollback_discards_open_streams` (asyncmy) the outermost ROLLBACK never waits: it is
+passed at once (busy check skipped), before the streams still open are closed, whether or not a
+stream close is under way in another task and whether or not the task is cancelled. Before a
+savepoint request or the COMMIT, a stream close under way in another task is awaited inside the
+transaction with a guard: without a bound, unless the owner is already being cancelled, in which
+case for at most `STREAM_CLOSE_WAIT` (5 s); past that bound the transaction is ended by the
+ROLLBACK passthrough, the executor is broken and `TransactionManagementError` is raised (a failing
+passthrough becomes a note on it), and a cancellation that arrives during the wait ends the
+transaction the same way at once and keeps propagating. The pin exit keeps waiting for such a
+close without a bound (ADR-0001 Decision 7 (1) and (2), amendment of 2026-12-01). A stream close
+that fails after a failed body becomes a note on the body's exception (a `CancelledError` too).
+`aclose()` in a cancelling task, or in a task that does not own the pin (the loop's finalizer)
+once the transaction is broken, logs the failure at DEBUG on `asyncopation.connection`
+and returns; another failure propagates out of that task's `aclose()` (from the loop's finalizer
+task asyncio reports it to the loop's exception handler, "Task exception was never retrieved", as
+for any failing async-generator finalizer: the failure is not lost). A disconnect recorded that way
+breaks the transaction, and the marked-exit error of the broken block keeps no cause but names it
+in a note (ADR-0001 Decision 7 (5), ADR-0011 Decision 7).
 `check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
 `async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its

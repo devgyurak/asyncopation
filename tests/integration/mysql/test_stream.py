@@ -383,12 +383,18 @@ async def test_a_drain_killed_in_a_transaction_raises_a_django_operational_error
     assert outcome.elapsed < 4.0
 
 
-async def test_the_body_error_wins_over_a_drain_killed_in_a_transaction(single_driver):
+async def test_a_drain_killed_after_a_body_error_in_a_transaction_raises_a_disconnect_error(
+    single_driver,
+):
     # when: the body raised, then the server thread is killed while the drain runs
     outcome = await kill_during_the_drain(single_driver, body_error=True)
-    # then: leaving neither raises its own error nor suppresses the body's; the drain did fail
-    # (not run into its 5 s bound) and the connection was discarded
-    assert (outcome.exit_error, outcome.swallowed_body_error) == (None, False)
+    # then: the transaction is lost, so leaving raises the driver's disconnect-class error (the
+    # pinned executor adds it as a note to the body's error, ADR-0001 Decision 7 (5)), with the
+    # body's error in its chain; the drain did fail (not run into its 5 s bound)
+    assert isinstance(outcome.exit_error, OperationalError)
+    assert single_driver.is_disconnect(outcome.exit_error) is True
+    assert outcome.body_error_in_chain is True
+    assert outcome.swallowed_body_error is False
     assert outcome.elapsed < 4.0
     assert outcome.next_id != outcome.held_id
 

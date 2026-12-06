@@ -28,6 +28,7 @@ from tests.support.executors.ops import raised_by
 from tests.support.hooks.events import Recorder
 from tests.support.live_backend import (
     FIVE_SECOND_DRAIN_SQL,
+    IN_TRANSACTION_SQL,
     IS_MYSQL_FAMILY,
     MYSQL_DRIVER_LOGGER,
     ONE_SECOND_DRAIN_SQL,
@@ -200,7 +201,7 @@ async def outermost_exit_with_an_open_stream(
     )
 
 
-# --------------------------------------------------------------------------- the transaction goes on
+# ------------------------------------------------------------------------- the transaction goes on
 @dataclass(frozen=True)
 class ContinuingExit:
     error: BaseException | None
@@ -759,7 +760,7 @@ async def exit_without_a_savepoint_to_drain(table: str, *, how: str) -> NoDrainE
     )
 
 
-# --------------------------------------------------------------------------- a quiet drain cut short
+# ------------------------------------------------------------------------- a quiet drain cut short
 @dataclass(frozen=True)
 class QuietDrainCut:
     error: BaseException | None
@@ -773,16 +774,10 @@ class QuietDrainCut:
     waiter_rows: list[tuple[Any, ...]] | None  # what the other session's request read
     autocommit: int | None  # the block session's `@@autocommit` just before the stream
     # whether the server had a transaction open for the block's session just before the stream
-    # (`information_schema.innodb_trx`; none right after DDL until a statement touches a table)
+    # (`IN_TRANSACTION_SQL`; none right after DDL until a statement touches a table)
     server_transaction: bool | None
     lock_waited: bool  # the block's session waited for a row lock during the drain
     elapsed: float  # of the block, in seconds
-
-
-# 1 while the server has a transaction open for this session (MySQL and MariaDB)
-_SERVER_TRANSACTION_SQL = (
-    "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id = CONNECTION_ID()"
-)
 
 
 async def _ddl(table: str) -> None:
@@ -832,7 +827,10 @@ async def quiet_drain_cut_by_the_server(
         "server_transaction": None,
         "lock_watch": None,
     }
-    rows_sql = f"SELECT name, REPEAT('x', 40000), SLEEP(0.15) FROM {table} WHERE name BETWEEN 'k1' AND 'k6' ORDER BY name"
+    rows_sql = (
+        f"SELECT name, REPEAT('x', 40000), SLEEP(0.15) FROM {table} "
+        "WHERE name BETWEEN 'k1' AND 'k6' ORDER BY name"
+    )
     stream_sql = {
         "deadlock": rows_sql + " FOR UPDATE",
         "time-limit": interrupted_sql(rows_sql, 0.4),
@@ -882,7 +880,7 @@ async def quiet_drain_cut_by_the_server(
                     await insert("c", table)
             seen["autocommit"] = (await current().fetch_all("SELECT @@autocommit", None))[0][0]
             seen["server_transaction"] = bool(
-                (await current().fetch_all(_SERVER_TRANSACTION_SQL, None))[0][0]
+                (await current().fetch_all(IN_TRANSACTION_SQL, None))[0][0]
             )
             try:
                 async with current().stream(stream_sql, None, 1) as chunks:

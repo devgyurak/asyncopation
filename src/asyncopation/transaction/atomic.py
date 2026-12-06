@@ -473,21 +473,16 @@ class AsyncAtomic:
                     executor.transaction = None
                     state.rollback_exc = None  # the state is done: it must not keep the error
                 else:
-                    # The exit did not end the transaction (a request refused in another task):
-                    # the state stays, marked, so that the owner's next statement is refused by
-                    # the gate instead of running in a transaction without its state.
+                    # The exit did not end the transaction (a request refused in another task, a
+                    # cancelled wait for another task's stream close, or an error that is not the
+                    # database's): the state stays, marked, so that the owner's next statement is
+                    # refused by the gate instead of running in a transaction without its state.
                     state.mark_for_rollback(exit_failure)
             # Taken now: the pin exit forgets `broken_by`.
             broken_by = None if executor.broken_by is None else _describe(executor.broken_by)
-            try:
-                await self._leave_pin(record, outgoing)
-            finally:
-                if executor.closed and executor.transaction is state:
-                    # The state kept marked above guards the owner's next statement while the
-                    # pin is open (an enclosing raw `pin()` keeps it); once the pin exit closed
-                    # the executor nothing reaches the gate, so it must not keep the error.
-                    executor.transaction = None
-                    state.rollback_exc = None
+            # The pin exit that closes the executor drops a state kept marked here, and its
+            # error (ADR-0001 Decision 10b): inside an enclosing raw `pin()`, that pin's exit.
+            await self._leave_pin(record, outgoing)
             if outgoing is not None and outgoing is not exc:
                 raise outgoing
             if result is not None and result.misordered is not None:

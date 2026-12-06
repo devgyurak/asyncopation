@@ -39,7 +39,8 @@ paths:
    runner's own compile_scope, propagate. Elsewhere a cleanup call either does not raise in
    practice (psycopg close(), pool putconn() / close()) or its error is suppressed or logged,
    never raised over the original. A stream close that fails after the stream's body failed is a
-   note on the body's exception (or its `CancelledError`), and a ROLLBACK passthrough that fails
+   note on the body's exception (any exception but `GeneratorExit`: a `CancelledError`,
+   `KeyboardInterrupt` or `SystemExit` too), and a ROLLBACK passthrough that fails
    while a cancellation propagates is a note on the cancellation (ADR-0001 Decision 7 (2), (5)).
    The one exception: a shared `AsyncAtomic` (entered more than
    once) refuses an exit from a task that holds none of its records, or whose frame entered another

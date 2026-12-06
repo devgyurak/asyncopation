@@ -7,8 +7,9 @@ description of the aftermath so that the test body stays a single `# when` / `# 
 On MySQL/MariaDB a stream is unbuffered (`SSCursor`) by default and is drained when it is left
 early (for at most 5 s outside a transaction or while cancelling, with no total bound inside a
 transaction; a ROLLBACK with an unread stream discards the connection); a cancelled statement
-closes the socket and asyncmy sends no `KILL` (ADR-0003 Decisions 5 and 7). Whether a session is inside a transaction is read with
-`live_backend.IN_TRANSACTION_SQL`, never from `information_schema.innodb_trx` (a cache).
+closes the socket and asyncmy sends no `KILL` (ADR-0003 Decisions 5 and 7). Whether a session is
+inside a transaction is read with `live_backend.IN_TRANSACTION_SQL`, never from
+`information_schema.innodb_trx` (a cache).
 """
 
 from __future__ import annotations

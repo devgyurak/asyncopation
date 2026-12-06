@@ -30,7 +30,13 @@ from tests.support.live_backend import (
     interrupted_sql,
 )
 from tests.support.logs import captured_logs
-from tests.support.mysql_env import admin_query, connection_id, insert_named, scratch_names
+from tests.support.mysql_env import (
+    RUN_ID,
+    admin_query,
+    connection_id,
+    insert_named,
+    scratch_names,
+)
 from tests.support.mysql_scenarios import SERIES_SQL, error_of, shrink_recovery_timeout
 from tests.support.wire import count_aborts, count_writes
 
@@ -148,7 +154,8 @@ async def leave_a_slow_stream_in_a_transaction(
     linger: float = 0.0,
     raw_sql: bool = False,
 ) -> LeftInTransaction:
-    """BEGIN, a write, an unbuffered stream of `sql` left after its first row - by `break` (`how`
+    """BEGIN, a write, a stream of `sql` (unbuffered, or a call read by a buffered driver) left
+    after its first row - by `break` (`how`
     is `"break"`) or by a body error that is handled (`"error"`) - then, after `linger` seconds,
     COMMIT, with `_RECOVERY_TIMEOUT` lowered. With `cancelling`, all of it runs in a task that
     swallowed a cancellation without `uncancel()` (it stays `cancelling()`). With `raw_sql` the
@@ -248,14 +255,18 @@ class DrainedElsewhere:
     aborts: int
 
 
-async def rollback_while_another_task_drains(driver: Any, table: str) -> DrainedElsewhere:
-    """BEGIN, a write, a slow unbuffered stream whose close (a quiet one: its body failed, as a
-    finalizer's `GeneratorExit`) runs in another task, then `rollback()` on the connection while
-    that task drains: nothing may be written on the connection (no `COM_QUIT`)."""
+async def rollback_while_another_task_drains(
+    driver: Any, table: str, *, sql: str = ONE_SECOND_DRAIN_SQL
+) -> DrainedElsewhere:
+    """BEGIN, a write, a slow stream whose close (a quiet one: its body failed, as a finalizer's
+    `GeneratorExit`) runs in another task, then `rollback()` on the connection while that task
+    drains: nothing may be written on the connection (no `COM_QUIT`). With a buffered driver `sql`
+    is a call of `ONE_SECOND_SECOND_RESULT`, whose close reads the slow second result (that
+    buffered cursor is not one of the connection's open cursors: only the drain flag tells)."""
     async with driver.connection() as conn:
         await conn.begin()
         await insert_named(conn, table, "a")
-        manager = conn.stream(ONE_SECOND_DRAIN_SQL, None, 1)
+        manager = conn.stream(sql, None, 1)
         chunks = await manager.__aenter__()
         await anext(chunks)
         async with _closing_task(
@@ -282,11 +293,13 @@ class ReturnedWhileDraining:
     committed: list[str]
 
 
-# Stored procedures of `create_two_result_calls`: a call that returns two result sets, the second
-# slow (a buffered cursor reads the first when it runs; its close reads the second), and one whose
-# second result is an error (`SIGNAL` with the given code).
-SLOW_SECOND_RESULT = "asyncopation_slow_second_result"
-FAILING_SECOND_RESULT = "asyncopation_failing_second_result"
+# Stored procedures of `create_two_result_calls` (named per run: concurrent checkouts share the
+# database): calls that return two result sets, the second slow - about 5 s or 1 s (a buffered
+# cursor reads the first when it runs; its close reads the second) - and one whose second result
+# is an error (`SIGNAL` with the given code).
+SLOW_SECOND_RESULT = f"asyncopation_slow_second_result_{RUN_ID}"
+ONE_SECOND_SECOND_RESULT = f"asyncopation_one_second_second_result_{RUN_ID}"
+FAILING_SECOND_RESULT = f"asyncopation_failing_second_result_{RUN_ID}"
 
 
 async def create_two_result_calls() -> None:
@@ -296,6 +309,10 @@ async def create_two_result_calls() -> None:
         f"BEGIN SELECT 1 AS first_result; {FIVE_SECOND_DRAIN_SQL}; END"
     )
     await admin_query(
+        f"CREATE PROCEDURE {ONE_SECOND_SECOND_RESULT}() "
+        f"BEGIN SELECT 1 AS first_result; {ONE_SECOND_DRAIN_SQL}; END"
+    )
+    await admin_query(
         f"CREATE PROCEDURE {FAILING_SECOND_RESULT}(IN code INT) BEGIN SELECT 1 AS first_result; "
         "SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = code, MESSAGE_TEXT = 'the call failed'; END"
     )
@@ -303,6 +320,7 @@ async def create_two_result_calls() -> None:
 
 async def drop_two_result_calls() -> None:
     await admin_query(f"DROP PROCEDURE IF EXISTS {SLOW_SECOND_RESULT}")
+    await admin_query(f"DROP PROCEDURE IF EXISTS {ONE_SECOND_SECOND_RESULT}")
     await admin_query(f"DROP PROCEDURE IF EXISTS {FAILING_SECOND_RESULT}")
 
 
@@ -316,22 +334,28 @@ async def return_while_another_task_drains(
     close reads the slow second result."""
     borrow = driver.connection()
     conn = await borrow.__aenter__()
-    held = await connection_id(conn)
-    await conn.begin()
-    await insert_named(conn, table, "a")
-    manager = conn.stream(sql, None, 1)
-    chunks = await manager.__aenter__()
-    await anext(chunks)
-    async with _closing_task(
-        lambda: manager.__aexit__(GeneratorExit, GeneratorExit(), None)  # quiet, drains
-    ) as closer:
-        await _until_draining(conn, closer)
-        aborts = count_aborts(conn._raw)
-        started = time.monotonic()
-        await borrow.__aexit__(None, None, None)
-        returned = time.monotonic() - started
-        closer_error = await error_of(asyncio.wait_for(closer, 5))
-        closer_seconds = time.monotonic() - started
+    returned_at: float | None = None
+    try:
+        held = await connection_id(conn)
+        await conn.begin()
+        await insert_named(conn, table, "a")
+        manager = conn.stream(sql, None, 1)
+        chunks = await manager.__aenter__()
+        await anext(chunks)
+        async with _closing_task(
+            lambda: manager.__aexit__(GeneratorExit, GeneratorExit(), None)  # quiet, drains
+        ) as closer:
+            await _until_draining(conn, closer)
+            aborts = count_aborts(conn._raw)
+            started = time.monotonic()
+            returned_at = started
+            await borrow.__aexit__(None, None, None)
+            returned = time.monotonic() - started
+            closer_error = await error_of(asyncio.wait_for(closer, 5))
+            closer_seconds = time.monotonic() - started
+    finally:
+        if returned_at is None:  # failed before the return: end the borrow (and its BEGIN)
+            await raised_by(borrow.__aexit__(None, None, None))
     async with driver.connection() as other:
         same = held == await connection_id(other)
     return ReturnedWhileDraining(

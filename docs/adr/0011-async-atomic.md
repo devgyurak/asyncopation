@@ -57,7 +57,7 @@
   not marked for rollback))
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
-- Amended: 2026-12-01, revised 2026-12-05 and 2026-12-06 (#7, PR #99) - Decision 3 (MySQL/MariaDB: the outermost `_Rollback` with a stream open discards the connection instead of draining; the outermost ROLLBACK does not wait for a stream close under way in another task; before a savepoint request or the COMMIT that close is awaited with a guard - at most 5 s while the task is being cancelled - and past that bound, or when a cancellation lands during the wait, the transaction is ended by the discarding ROLLBACK), Decision 11 (ii) (that ROLLBACK closes the connection without sending; while the task is being cancelled a cancelled nested exit drains for at most 5 s, past it the transaction is broken; a stream close under way in another task is awaited with that guard before a nested request or the COMMIT, never at the outermost ROLLBACK), Decision 7 (a broken block's marked-exit error names the failure that broke the transaction in a note; no error the exit raises keeps the block's frame alive through a reference cycle, nor one the exit core handled before it returned; a state kept marked for the owner's next statement forgets its error once the pin exit closed the executor), Decision 8 (the broken check now precedes the busy check), Decision 12 (what the ROLLBACK event means then, and which stream closes break the transaction), Validation (new items, one of them on the frame-alive unit test); depends on the amendments of the same PR to ADR-0001 (Decisions 7 and 10b), ADR-0003 (Decisions 2, 5 and 7) and ADR-0005 (Decisions 1 and 7); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect re-review 2026-12-06: Decision 7's frame and rollback_exc revision checked against drive(), AsyncAtomic.__aexit__ and the frame-alive unit test, with the kept-marked-state exception; the wording pass of Decision 12; 1 change applied; round 2: the drive loop's return path, the kept-marked state cleared once the pin exit closed the executor and the widened Validation item, checked against drive(), AsyncAtomic.__aexit__ and the exit-shape and refused-exit unit tests; 1 change applied (the executor's `transaction` slot wording))
+- Amended: 2026-12-01, revised 2026-12-05, 2026-12-06 and 2026-12-07 (#7, PR #99) - Decision 3 (MySQL/MariaDB streaming unbuffered: the outermost `_Rollback` with a stream open discards the connection instead of draining; the outermost ROLLBACK does not wait for a stream close under way in another task; before a savepoint request or the COMMIT that close is awaited with a guard - at most 5 s while the task is being cancelled - and past that bound, or when a cancellation lands during the wait, the transaction is ended by the discarding ROLLBACK), Decision 11 (ii) (that ROLLBACK closes the connection without sending; while the task is being cancelled a cancelled nested exit drains for at most 5 s, past it the transaction is broken; a stream close under way in another task is awaited with that guard before a nested request or the COMMIT, never at the outermost ROLLBACK), Decision 7 (a broken block's marked-exit error names the failure that broke the transaction in a note; no error the exit raises keeps the block's frame alive through a reference cycle, nor one the exit core handled before it returned, nor one a stream close of the exit raised; a state kept marked for the owner's next statement is cleared from the slot, its error dropped, by the pin exit that closes the executor (revised 2026-12-07)), Decision 4 (the `TransactionState` Protocol's `forget_rollback_exc()`, revised 2026-12-07), Decision 8 (the broken check now precedes the busy check), Decision 12 (what the ROLLBACK event means then, and which stream closes break the transaction), Validation (new items, one of them on the frame-alive unit test); depends on the amendments of the same PR to ADR-0001 (Decisions 7 and 10b), ADR-0003 (Decisions 2, 5 and 7) and ADR-0005 (Decisions 1 and 7); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect re-review 2026-12-06: Decision 7's frame and rollback_exc revision checked against drive(), AsyncAtomic.__aexit__ and the frame-alive unit test, with the kept-marked-state exception; the wording pass of Decision 12; 1 change applied; round 2: the drive loop's return path, the kept-marked state cleared once the pin exit closed the executor and the widened Validation item, checked against drive(), AsyncAtomic.__aexit__ and the exit-shape and refused-exit unit tests; 1 change applied (the executor's `transaction` slot wording); round 3, 2026-12-07: Decisions 3, 4 and 7 (the pin exit drops a kept state's error through `forget_rollback_exc()`, stream-close exit shapes, buffered streaming) and Validation, checked against _invalidate, _close_streams_of, AsyncAtomic.__aexit__ and exit_core; 4 changes applied)
 
 ## Context
 Django 6.1.3 has no async transaction API: `django/db/transaction.py` and
@@ -202,7 +202,7 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    inside the exiting block, possibly in a nested block without a savepoint). A failure of
    `close_streams()` counts as the failure of the request it precedes. An outermost `_Rollback`
    closes the streams itself (`PinnedExecutor.rollback()`).
-   *Amended 2026-12-01 (#7, PR #99): on MySQL/MariaDB (`Capabilities.rollback_discards_open_streams`)
+   *Amended 2026-12-01, revised 2026-12-07 (#7, PR #99): on MySQL/MariaDB streaming unbuffered (`Capabilities.rollback_discards_open_streams`; streaming buffered the outermost `_Rollback` closes the streams first, ADR-0001 Decision 7)
    an outermost `_Rollback` with a stream open (or a stream close under way in another task)
    passes the ROLLBACK to the connection first, which discards itself without draining; the
    streams are closed after it (ADR-0001 Decision 7 (1)). The other requests keep closing the
@@ -221,7 +221,9 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    through the `PinnedExecutor.transaction` slot (the ADR-0001 Decision 10b amendment), typed by a
    `TransactionState` Protocol with two read-only properties, `needs_rollback: bool` and
    `rollback_exc: BaseException | None`, defined in `connection/executor.py` so nothing imports
-   upwards, and set back to `None` before the pin exits. The executor reads the state directly;
+   upwards, and set back to `None` before the pin exits (*revised 2026-12-07 (#7, PR #99): one
+   method, `forget_rollback_exc()`, which the pin exit that closes the executor calls on the state
+   still in the slot (one an exit left marked), Decision 7*). The executor reads the state directly;
    nothing is copied. "Outermost" means `executor.transaction is None`, not `executor.depth`, so
    a raw `pin()` around a block still works. Savepoint ids are `f"s_x{n}"` with `n` from the
    state's counter (D5: Django's format without the thread id; unique within the transaction); the
@@ -367,18 +369,24 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    broke the transaction (`PinnedExecutor.broken_by`, ADR-0001 Decision 7 (5)) is named in a note
    of that error, "the transaction was broken by ...", and the cause stays empty; the error is
    built outside the exit's frame, so no frame of the block keeps it - and with it the block's
-   locals - alive through a reference cycle; revised 2026-12-06: neither does any other error the
-   exit raises (an exit out of nesting order, a failed COMMIT, ROLLBACK, RELEASE SAVEPOINT or
-   ROLLBACK TO SAVEPOINT, a cancelled exit, an exit another task ran that the owner check
-   refused), nor an error the exit core handled before it returned or raised another (the drive
-   loop forgets the error it last threw into the core on every way out), and a finished
-   transaction's state forgets `rollback_exc`. A state kept marked in the executor's
-   `transaction` slot for the owner's next statement (an exit whose request failed without ending the transaction or
-   breaking it: refused by the owner check, or an error that is not the database's) keeps
-   `rollback_exc` while the pin is open - inside an enclosing raw `pin()`, whose next statement
-   the gate refuses with it - and once the pin exit has closed the executor, when nothing can
-   reach the gate any more, forgets it and is cleared from that slot (also when the pin exit
-   raises)*). This holds at **every** level (*amended 2026-11-30, PR #88:* a block
+   locals - alive through a reference cycle; revised 2026-12-06 and 2026-12-07: neither does any
+   other error the exit raises (an exit out of nesting order, a failed COMMIT, ROLLBACK, RELEASE
+   SAVEPOINT or ROLLBACK TO SAVEPOINT, a cancelled exit, an exit another task ran that the owner
+   check refused, a stream close before the closing statement that fails, loses the connection
+   or is cancelled, and a cancelled wait for another task's close), nor an error the exit core
+   handled before it returned or raised another (the drive loop forgets the error it last threw
+   into the core on every way out), and a finished transaction's state forgets `rollback_exc`.
+   A state kept marked in the executor's `transaction` slot for the owner's next statement (an
+   exit whose request failed without ending the transaction or breaking it: refused by the owner
+   check, cancelled while it waited for another task's stream close before its ROLLBACK or COMMIT
+   on a driver without `rollback_discards_open_streams` (ADR-0001 Decision 7), or an error that
+   is not the database's) keeps `rollback_exc` while the pin is open -
+   inside an enclosing raw `pin()`, whose next statement the gate refuses with it, until that
+   pin's exit - and the pin exit that closes the executor (`PinnedExecutor._invalidate`, the
+   block's own or the enclosing raw `pin()`'s, also when it raises) clears the slot and drops the
+   error through the Protocol's `forget_rollback_exc()` (revised 2026-12-07: until then only the
+   block's own pin exit did, so a state left inside a raw `pin()` kept its error, and the block's
+   frames, after that pin ended)*). This holds at **every** level (*amended 2026-11-30, PR #88:* a block
    exited out of nesting order raises the `RuntimeError` of Decision 6 instead): a nested block that silently loses its
    writes is the same bug as an outermost one, and an outer block can catch the error. At the
    outermost level the error is raised after the pin has exited. A realistic broken case is an
@@ -674,15 +682,21 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   drains nothing at its exit (every backend); an outermost block marked for rollback that exits
   normally with a stream open raises the marked-exit error (every backend) and drops the stream's
   connection (MySQL/MariaDB; PostgreSQL closes the cursor and keeps it).
-- *Added 2026-12-06 (#7, PR #99):* unit: with the cyclic GC off, no error an exit raises keeps
+- *Added 2026-12-06, revised 2026-12-07 (#7, PR #99):* unit: with the cyclic GC off, no error an exit raises keeps
   the block's frame alive - the marked-exit error (marked with and without a cause, broken, a
   COMMIT that gave up waiting for another task's stream close), an exit out of nesting order
   (also with a failing ROLLBACK), a COMMIT that lost the connection or failed with an error that
   is not the database's, a ROLLBACK or ROLLBACK TO SAVEPOINT failing after a body error, a failed
-  RELEASE SAVEPOINT, a nested exit cancelled during its RELEASE and an exit another task ran
-  that the owner check refused - and each raises its own error
+  RELEASE SAVEPOINT, a nested exit cancelled during its RELEASE, a COMMIT whose wait for another
+  task's stream close is cancelled on a driver without `rollback_discards_open_streams` (the
+  state stays marked until the pin exit), an exit another task ran
+  that the owner check refused, a state left marked inside a raw `pin()` (dropped at that pin's
+  exit), and a stream close before COMMIT, RELEASE SAVEPOINT or ROLLBACK that fails, loses the
+  connection, or is cancelled (the exit's own close, or its wait for another task's) - and each
+  raises its own error
   (`test_the_exit_error_does_not_keep_the_block_s_frame_alive`,
   `test_each_exit_shape_raises_its_own_error`, `tests/unit/transaction/test_atomic_exit_errors.py`);
   inside a raw `pin()` such a refused exit keeps the state marked, so the owner's next statement
-  raises `TransactionManagementError` from the refused exit's error
+  raises `TransactionManagementError` from the refused exit's error, and that pin's exit, also
+  when it raises, leaves the slot empty and the state's error dropped
   (`tests/unit/transaction/test_atomic_foreign_exit.py`).

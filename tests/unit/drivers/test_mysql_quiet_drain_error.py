@@ -190,3 +190,11 @@ async def test_a_server_limit_ending_a_buffered_cursor_s_quiet_close_keeps_the_c
     outcome = await quiet_drain_ended_by(code, transaction=transaction, cursor="buffered")
     # then
     assert outcome.discarded is False
+
+
+@CURSORS
+async def test_a_cancelled_close_aborts_the_transport(cursor):
+    # when: a buffered close may be reading a call's further results
+    outcome = await quiet_drain_ended_by(0, error="cancelled", cursor=cursor)
+    # then
+    assert outcome.transport_aborts == 1

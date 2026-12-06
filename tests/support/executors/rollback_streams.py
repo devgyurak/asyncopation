@@ -585,7 +585,8 @@ async def _leave_an_unretrieved_task_error() -> None:
 
 def frame_locals_holding(error: BaseException) -> list[str]:
     """`function.local` for every local of a frame on `error`'s traceback that still refers to
-    `error` (a cycle that keeps the error, its traceback and those frames until the cyclic GC)."""
+    `error`, itself or as an item of a list or tuple (a cycle that keeps the error, its traceback
+    and those frames until the cyclic GC)."""
     held: list[str] = []
     frames: list[Any] = []  # a frame that raised the error again is on the traceback twice
     tb = error.__traceback__
@@ -597,9 +598,20 @@ def frame_locals_holding(error: BaseException) -> list[str]:
         held.extend(
             f"{frame.f_code.co_name}.{name}"
             for name, value in frame.f_locals.items()
-            if value is error
+            if _refers_to(value, error)
         )
     return held
+
+
+def _refers_to(value: Any, error: BaseException) -> bool:
+    if value is error:
+        return True
+    return isinstance(value, (list, tuple)) and any(item is error for item in value)
+
+
+def _raise_from_a_list() -> None:
+    errors = [ValueError("kept in a list")]  # the frame keeps the error through the list
+    raise errors[0]
 
 
 def _raise_holding(error: BaseException) -> None:
@@ -643,14 +655,15 @@ def _caught_and_kept(raiser: Callable[[], None]) -> BaseException:
 def frame_locals_holding_case(case: str) -> list[str]:
     """`frame_locals_holding` of an error raised by `_raise_holding` (`"holding"`), by it one
     call deeper (`"deeper"`), by a raise that keeps no local (`"clean"`), kept and raised again by
-    an outer frame (`"raised-again"`), or kept by the frame that caught it, the first of its
-    traceback (`"kept-by-the-catcher"`)."""
+    an outer frame (`"raised-again"`), kept by the frame that caught it, the first of its
+    traceback (`"kept-by-the-catcher"`), or kept in a list (`"in-a-list"`)."""
     raisers: dict[str, Callable[[], None]] = {
         "holding": lambda: _raise_holding(ValueError("held")),
         "deeper": _raise_through,
         "clean": _raise_clean,
         "raised-again": _hold_and_raise_again,
         "kept-by-the-catcher": _raise_clean,
+        "in-a-list": _raise_from_a_list,
     }
     catcher = _caught_and_kept if case == "kept-by-the-catcher" else _caught
     return frame_locals_holding(catcher(raisers[case]))

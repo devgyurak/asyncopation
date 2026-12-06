@@ -24,6 +24,7 @@ from tests.support.live_backend import (
 )
 from tests.support.mysql_env import MYSQL_FAMILY
 from tests.support.mysql_stream_rollback import (
+    ONE_SECOND_SECOND_RESULT,
     SLOW_SECOND_RESULT,
     abandon_a_stream,
     buffered_call_failing_after_its_first_result,
@@ -37,6 +38,11 @@ from tests.support.mysql_stream_rollback import (
 )
 
 pytestmark = MYSQL_FAMILY
+
+LONG_CLOSE_WARNING = (
+    "asyncopation: closing a MySQL/MariaDB stream left open inside a transaction has taken more "
+    "than "
+)
 
 
 async def test_a_rollback_with_an_unread_stream_replaces_the_connection_without_a_warning(
@@ -130,6 +136,48 @@ async def test_returning_a_connection_another_task_reads_a_call_s_later_results_
     assert outcome.closer_seconds < 1.0
 
 
+async def test_a_connection_whose_buffered_close_another_task_runs_is_never_handed_out_again(
+    single_no_cursor_driver, scratch, two_result_calls
+):
+    # when
+    outcome = await return_while_another_task_drains(
+        single_no_cursor_driver, scratch, sql=f"CALL {SLOW_SECOND_RESULT}()"
+    )
+    # then
+    assert outcome.same_connection is False
+    assert outcome.committed == []
+
+
+async def test_a_rollback_while_another_task_reads_a_call_s_later_results_writes_nothing(
+    single_no_cursor_driver, scratch, two_result_calls
+):
+    # when: a buffered close reads the slow second result of a call
+    outcome = await rollback_while_another_task_drains(
+        single_no_cursor_driver, scratch, sql=f"CALL {ONE_SECOND_SECOND_RESULT}()"
+    )
+    # then: aborted, nothing written, and the other task's close ended
+    assert (outcome.aborts, outcome.writes_during_rollback) == (1, 0)
+    assert (outcome.rollback_error, outcome.closer_error) == (None, None)
+    assert outcome.committed == []
+
+
+async def test_a_buffered_close_past_the_bound_logs_one_warning(
+    single_no_cursor_driver, scratch, monkeypatch, two_result_calls
+):
+    # when: inside a transaction the close of a call reads its slow second result
+    outcome = await leave_a_slow_stream_in_a_transaction(
+        single_no_cursor_driver,
+        scratch,
+        monkeypatch,
+        how="error",
+        sql=f"CALL {ONE_SECOND_SECOND_RESULT}()",
+    )
+    # then
+    assert len(outcome.warnings) == 1
+    assert outcome.warnings[0].startswith(LONG_CLOSE_WARNING)
+    assert outcome.committed == ["a"]
+
+
 async def test_a_deadlock_in_a_buffered_call_s_later_results_loses_the_begin_transaction(
     single_no_cursor_driver, two_result_calls
 ):
@@ -145,9 +193,17 @@ async def test_a_time_limit_in_a_buffered_call_s_later_results_keeps_the_connect
 ):
     # when: 3024 raised by the call itself (MySQL's limit does not apply to CALL)
     outcome = await buffered_call_failing_after_its_first_result(single_no_cursor_driver, 3024)
-    # then: the body's error wins
-    assert type(outcome.error) is ValueError
+    # then
     assert outcome.connected is True
+
+
+async def test_a_time_limit_in_a_buffered_call_s_later_results_lets_the_body_s_error_win(
+    single_no_cursor_driver, two_result_calls
+):
+    # when
+    outcome = await buffered_call_failing_after_its_first_result(single_no_cursor_driver, 3024)
+    # then
+    assert type(outcome.error) is ValueError
 
 
 @pytest.mark.parametrize(
@@ -188,7 +244,7 @@ async def test_a_drain_past_the_bound_logs_one_warning(single_driver, scratch, m
     )
     # then
     assert len(outcome.warnings) == 1
-    assert "stream left open inside a transaction has taken more than" in outcome.warnings[0]
+    assert outcome.warnings[0].startswith(LONG_CLOSE_WARNING)
     assert outcome.warned_in_a_task == [False]  # a loop timer, not a task
     assert outcome.warned_after[0] >= LOWERED_BOUND * 0.9  # not before the bound
 

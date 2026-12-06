@@ -121,6 +121,12 @@ class TransactionState(Protocol):
     @property
     def rollback_exc(self) -> BaseException | None: ...
 
+    def forget_rollback_exc(self) -> None:
+        """Drop ``rollback_exc`` (the mark stays): the pin exit calls it on a state still in the
+        slot, which nothing can read any more, so that the error's traceback does not keep the
+        block's frames alive (ADR-0011 Decision 7)."""
+        ...
+
 
 class Executor(Protocol):
     """Runs statements on behalf of one alias; both implementations speak driver-level types."""
@@ -709,7 +715,12 @@ class PinnedExecutor:
             except BaseException as exc:
                 failures.append(exc)
         if failures:  # a cancellation must not be hidden behind an ordinary error
-            raise next((f for f in failures if isinstance(f, asyncio.CancelledError)), failures[0])
+            try:
+                raise next(
+                    (f for f in failures if isinstance(f, asyncio.CancelledError)), failures[0]
+                )
+            finally:
+                del failures  # raised from this frame: the list must not keep the error
 
     async def _invalidate(self) -> None:
         """The block exited: refuse further use and close the streams still open."""
@@ -721,6 +732,12 @@ class PinnedExecutor:
         finally:
             self._connection = None
             self.broken_by = None  # its traceback must not keep the block's frames alive
+            # A state left marked in the slot (an `async_atomic` exit that did not end the
+            # transaction, inside this pin) guarded the owner's next statement while the pin was
+            # open; nothing reaches the gate any more, so it must not keep its error either.
+            kept, self.transaction = self.transaction, None
+            if kept is not None:
+                kept.forget_rollback_exc()
 
 
 def _note(error: BaseException, what: str, failure: BaseException) -> None:

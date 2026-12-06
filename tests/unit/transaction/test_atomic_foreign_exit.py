@@ -7,7 +7,10 @@ from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE
-from tests.support.transaction.unit_atomic import statement_after_a_refused_exit_inside_a_pin
+from tests.support.transaction.unit_atomic import (
+    kept_state_after_a_raw_pin_exit,
+    statement_after_a_refused_exit_inside_a_pin,
+)
 from tests.support.transaction.unit_closers import (
     fresh_generator_closed_inside_another_instances_block,
     refused_close_kept_after_the_closing_task_ended,
@@ -383,3 +386,27 @@ async def test_the_owner_s_refused_statement_is_raised_from_the_refused_exit(exe
     # then
     assert refused.statement_error is not None
     assert refused.statement_error.__cause__ is refused.exit_error
+
+
+@pytest.mark.parametrize("pin_exit_fails", [False, True], ids=["normal", "pin-exit-raises"])
+async def test_the_pin_exit_clears_a_state_a_refused_exit_left_in_the_slot(execenv, pin_exit_fails):
+    # when
+    kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=pin_exit_fails)
+    # then
+    assert kept.kept_before is True
+    assert kept.slot_after is None
+
+
+@pytest.mark.parametrize("pin_exit_fails", [False, True], ids=["normal", "pin-exit-raises"])
+async def test_the_pin_exit_drops_the_error_of_a_state_left_in_the_slot(execenv, pin_exit_fails):
+    # when
+    kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=pin_exit_fails)
+    # then
+    assert kept.rollback_exc_after is None
+
+
+async def test_a_raw_pin_exit_whose_stream_close_fails_still_raises_that_failure(execenv):
+    # when
+    kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=True)
+    # then: the scenario's pin exit raised, so the slot was cleared on that path too
+    assert str(kept.pin_error) == "the close failed"

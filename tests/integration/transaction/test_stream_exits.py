@@ -54,7 +54,7 @@ ROLLED_BACK_NESTED_THEN_OUTER = [
     "ROLLBACK",
 ]
 BROKEN = "An error occurred in the current transaction"
-GAVE_UP_DRAINING = "did not drain within the bound"
+GAVE_UP_DRAINING = "was not closed within the bound"
 GAVE_UP_WAITING = "a stream close in another task did not finish within 0.2 s"
 BROKEN_BY_THE_DRAIN = "closing a stream left open inside a transaction failed"
 
@@ -193,7 +193,7 @@ async def test_a_second_cancellation_on_the_rollback_rolls_back_and_settles_the_
     assert outcome.pool_after == outcome.pool_before
 
 
-# --------------------------------------------------------------------------- the transaction goes on
+# ------------------------------------------------------------------------- the transaction goes on
 @CONTINUING_PATHS
 async def test_a_long_drain_never_loses_a_transaction_that_goes_on(table, monkeypatch, path):
     # when
@@ -804,7 +804,7 @@ async def test_postgresql_closes_the_cursor_and_keeps_the_connection(single_pool
     assert outcome.same_connection is True
 
 
-# --------------------------------------------------------------------------- a quiet drain cut short
+# ------------------------------------------------------------------------- a quiet drain cut short
 QUIET_DRAIN_STATES = pytest.mark.parametrize(
     "after_ddl", [False, True], ids=["begin", "autocommit-off"]
 )

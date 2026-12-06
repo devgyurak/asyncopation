@@ -194,7 +194,10 @@ class MySQLConnection:
         """Close a stream cursor; an unbuffered one drains its unread rows first.
 
         A cancelled body, or one that failed outside a transaction (``abandoned``), discards the
-        connection at once (draining for a consumer that is gone only holds the connection). Every
+        connection at once (draining for a consumer that is gone only holds the connection) - an
+        unbuffered one: a buffered cursor read its result set when it ran, so its close is never
+        abandoned and reads only a call's further results, under the same bounds as a drain (a
+        single SELECT leaves none, and discarding would cost the connection for nothing). Every
         other close drains: inside a transaction with no total bound, because discarding would lose
         the transaction the caller goes on with (one WARNING once the drain passes
         ``_RECOVERY_TIMEOUT``, from a loop timer); outside one, and while the task is being
@@ -211,7 +214,7 @@ class MySQLConnection:
         runs, whatever the cursor. A cancelled statement or fetch already closed the connection
         (asyncmy); so did a ``rollback()`` of another task while this one drained, whose
         lost-connection error this close raises unless a body error propagates (ADR-0003
-        Decision 5, amended 2026-12-01, revised 2026-12-05 and 2026-12-06).
+        Decision 5, amended 2026-12-01, revised 2026-12-05, 2026-12-06 and 2026-12-07).
         """
         raw = self._raw
         if raw is _RELEASED or not raw.connected:
@@ -231,13 +234,13 @@ class MySQLConnection:
         bounded = not in_transaction or _cancelling()
         transport = getattr(raw, "_transport", None)  # aborted if the drain is given up
         warning = None
-        # Any close may read (a buffered cursor's close reads the further results of a call that
-        # returned several): while it runs, rollback() and reset() of another task drop the
-        # connection instead of reading it as well (Decision 5 (d) and (e)).
-        self._draining += 1
-        if not bounded:
-            warning = asyncio.get_running_loop().call_later(_RECOVERY_TIMEOUT, _warn_long_drain)
         try:
+            # Any close may read (a buffered cursor's close reads the further results of a call
+            # that returned several): while it runs, rollback() and reset() of another task drop
+            # the connection instead of reading it as well (Decision 5 (d) and (e)).
+            self._draining += 1
+            if not bounded:
+                warning = asyncio.get_running_loop().call_later(_RECOVERY_TIMEOUT, _warn_long_drain)
             async with asyncio.timeout(_RECOVERY_TIMEOUT if bounded else None):
                 await cursor.close()
         except TimeoutError:
@@ -273,8 +276,7 @@ class MySQLConnection:
             return
         except BaseException:
             self._forget(cursor)
-            if unbuffered:
-                _abort_transport(transport)
+            _abort_transport(transport)  # a cancelled read may leave a result on the wire
             await self._discard()
             raise
         finally:
@@ -323,9 +325,10 @@ class MySQLConnection:
         if not raw.connected:  # discarded after a cancel or disconnect: nothing to undo
             return
         if self._draining:
-            # Another task is reading the rest of a stream: aborting the transport ends its read
-            # and the transaction without writing a byte (a COM_QUIT would interleave with it).
-            # Belt and braces: that stream is also open and not exhausted (the check below).
+            # Another task is reading the rest of a stream, or a buffered cursor's close reads the
+            # further results of a call (this check is the only guard then: a buffered cursor is
+            # not in `_open_cursors`): aborting the transport ends that read and the transaction
+            # without writing a byte (a COM_QUIT would interleave with it).
             self._abort()
             return
         if any(cursor not in self._exhausted for cursor in self._open_cursors):
@@ -491,7 +494,7 @@ _DRAIN_FAILED_MESSAGE = (
     "the transaction rolled back"
 )
 _ABANDONED_MESSAGE = (
-    "a stream left open inside a transaction did not drain within the bound while its task was "
+    "a stream left open inside a transaction was not closed within the bound while its task was "
     "being cancelled; the connection was discarded and the transaction rolled back"
 )
 

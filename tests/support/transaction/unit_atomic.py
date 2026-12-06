@@ -16,6 +16,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
+import pytest
+
 from asyncopation.connection import registry
 from asyncopation.connection.executor import PinnedExecutor, current_executor, pin
 from asyncopation.transaction import async_atomic, on_commit
@@ -567,7 +569,8 @@ async def _exit_with_a_failing_control_call(env: ExecEnv, how: str, seen: dict[s
 
 
 async def _exit_refused_in_another_task(seen: dict[str, Any]) -> None:
-    """A block's exit run by another task is refused; the owner then leaves the block."""
+    """A block's exit run by another task is refused (it raises); the owner's own exit then
+    finds no open block (`RuntimeError`, dropped)."""
     marker = _Marker()
     seen["ref"] = weakref.ref(marker)
     block = async_atomic()
@@ -578,9 +581,122 @@ async def _exit_refused_in_another_task(seen: dict[str, Any]) -> None:
         await raised_by(block.__aexit__(None, None, None))
 
 
+async def _exit_kept_inside_a_raw_pin(env: ExecEnv, seen: dict[str, Any]) -> None:
+    """Inside a raw `pin()`, a block's COMMIT fails with an error that is not the database's: the
+    state stays marked in the executor's slot until that pin's exit."""
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    async with pin(ALIAS), async_atomic():
+        failure = ValueError("an observer's error at COMMIT")
+        _fail_the_next_control_call(env, failure, seen["entered"])
+        del failure  # no local of this frame may keep the error
+
+
+async def _exit_with_a_failing_stream_close(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
+    """A block whose exit closes an open stream before its COMMIT, RELEASE SAVEPOINT or ROLLBACK,
+    and that close fails, loses the connection or waits (held) until the task is cancelled."""
+    from tests.support.executors.fakes import LostConnection
+
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    env.default.disconnect_errors = (LostConnection,)
+    async with async_atomic():
+        if how == "release-close-failed":
+            async with async_atomic():
+                await _open_a_stream_whose_close_fails(env, how, seen)
+        await _open_a_stream_whose_close_fails(env, how, seen)
+        if how == "rollback-close-failed":
+            raise ValueError("the body failed")
+
+
+async def _open_a_stream_whose_close_fails(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
+    from django.db import OperationalError
+
+    from tests.support.executors.fakes import LostConnection
+
+    executor = current_executor(ALIAS)
+    assert isinstance(executor, PinnedExecutor)
+    env.default.queue([(1,), (2,)])
+    stream = executor.stream(SELECT, None, 1)
+    await stream.__aenter__()
+    await anext(stream)
+    if how == "commit-close-lost":
+        env.default.fail_next("stream_close", LostConnection("gone"))
+    elif how == "commit-own-close-cancelled":
+        seen["hold"] = env.default.hold_stream_closes()  # the exit's own close waits
+    elif how == "commit-wait-cancelled":
+        hold = seen["hold"] = env.default.hold_stream_closes()
+        seen["closer"] = asyncio.create_task(stream.close())  # the exit waits for this close
+        await hold.wait_entered()
+    else:
+        env.default.fail_next("stream_close", OperationalError("the close failed"))
+    seen["entered"].set()
+
+
+async def _cancel_until_done(task: asyncio.Task[None]) -> BaseException | None:
+    """Cancel `task` each time it is still waiting after a few loop steps (a wait it ends may be
+    followed by another one, as the pin exit's wait for a close under way)."""
+    from tests.support.aio import yield_to_the_loop
+
+    for _ in range(5):
+        await yield_to_the_loop(10)
+        if task.done():
+            break
+        task.cancel()
+    return await raised_by(task)
+
+
+_CANCELLED = frozenset({"nested-cancelled", "commit-own-close-cancelled", "commit-wait-cancelled"})
+_STREAM_CLOSES = frozenset(
+    {
+        "commit-close-failed",
+        "commit-close-lost",
+        "rollback-close-failed",
+        "release-close-failed",
+        "commit-own-close-cancelled",
+        "commit-wait-cancelled",
+    }
+)
 _NO_FAILING_CONTROL_CALL = frozenset(
     {"broken", "marked", "marked-no-cause", "gave-up", "misordered", "foreign-refused"}
 )
+
+
+def _exit_errors() -> dict[str, type[BaseException]]:
+    from django.db import InterfaceError, OperationalError
+    from django.db.transaction import TransactionManagementError
+
+    from asyncopation import ConcurrentQueryError
+    from tests.support.executors.fakes import LostConnection
+
+    # how the exit goes -> the error it raises (a body error wins where the body failed)
+    return {
+        "broken": TransactionManagementError,
+        "marked": TransactionManagementError,
+        "marked-no-cause": TransactionManagementError,
+        "gave-up": TransactionManagementError,
+        "misordered": RuntimeError,
+        "misordered-rollback-failed": RuntimeError,
+        "commit-lost": LostConnection,
+        "commit-observer-error": ValueError,
+        "rollback-failed": ValueError,
+        "release-failed": InterfaceError,
+        "savepoint-rollback-failed": ValueError,
+        "nested-cancelled": asyncio.CancelledError,
+        "foreign-refused": ConcurrentQueryError,
+        "kept-inside-a-raw-pin": ValueError,
+        "commit-close-failed": OperationalError,
+        "commit-close-lost": LostConnection,
+        "rollback-close-failed": ValueError,
+        "release-close-failed": OperationalError,
+        "commit-own-close-cancelled": asyncio.CancelledError,
+        "commit-wait-cancelled": asyncio.CancelledError,
+    }
+
+
+EXIT_ERRORS = _exit_errors()
+EXIT_SHAPES = [pytest.param(how, error, id=how) for how, error in EXIT_ERRORS.items()]
+EXIT_HOWS = list(EXIT_ERRORS)
 
 
 @dataclass(frozen=True)
@@ -605,7 +721,13 @@ async def exit_error_leaves_the_block_frame_alive(
     error; `"release-failed"` fails a nested block's RELEASE SAVEPOINT,
     `"savepoint-rollback-failed"` its ROLLBACK TO SAVEPOINT after a body error, and
     `"nested-cancelled"` cancels the task while that RELEASE waits; `"foreign-refused"` refuses a
-    block's exit run by another task, then the owner leaves it."""
+    block's exit run by another task; `"kept-inside-a-raw-pin"` fails a COMMIT inside a raw `pin()`
+    with an error that is not the database's, so the state stays marked until that pin's exit.
+    The exit closes an open stream first and that close fails (`"commit-close-failed"`,
+    `"rollback-close-failed"` after a body error, `"release-close-failed"` in a nested block),
+    loses the connection (`"commit-close-lost"`), or waits until the task is cancelled: the
+    exit's own close (`"commit-own-close-cancelled"`) or its wait for another task's close
+    (`"commit-wait-cancelled"`)."""
     seen: dict[str, Any] = {"entered": asyncio.Event()}
     if how == "gave-up":
         run = _exit_with_a_held_stream_close(env, monkeypatch, seen)
@@ -613,6 +735,10 @@ async def exit_error_leaves_the_block_frame_alive(
         run = _exit_out_of_order(env, how, seen)
     elif how == "foreign-refused":
         run = _exit_refused_in_another_task(seen)
+    elif how == "kept-inside-a-raw-pin":
+        run = _exit_kept_inside_a_raw_pin(env, seen)
+    elif how in _STREAM_CLOSES:
+        run = _exit_with_a_failing_stream_close(env, how, seen)
     elif how in ("broken", "marked", "marked-no-cause"):
         run = _exit_marked(env, how, seen)
     else:
@@ -622,11 +748,10 @@ async def exit_error_leaves_the_block_frame_alive(
     gc.disable()
     task: asyncio.Task[None] | None = None
     try:
-        if how == "nested-cancelled":
+        if how in _CANCELLED:
             task = asyncio.create_task(run)
             await asyncio.wait_for(seen["entered"].wait(), 5.0)
-            task.cancel()
-            error = await raised_by(task)
+            error = await _cancel_until_done(task)
         else:
             error = await raised_by(run)
         assert error is not None
@@ -673,3 +798,44 @@ async def statement_after_a_refused_exit_inside_a_pin(env: ExecEnv) -> RefusedEx
         exit_error = await raised_by(asyncio.create_task(block.__aexit__(None, None, None)))
         statement_error = await raised_by(executor.fetch_all(SELECT, None))
     return RefusedExitInsideAPin(exit_error, statement_error)
+
+
+@dataclass(frozen=True)
+class KeptStateAfterThePin:
+    kept_before: bool  # the refused exit left the block's state in the slot
+    slot_after: Any  # the executor's `transaction` slot once the pin exited
+    rollback_exc_after: BaseException | None  # the kept state's error once the pin exited
+    pin_error: BaseException | None  # what leaving the pin raised
+
+
+async def kept_state_after_a_raw_pin_exit(env: ExecEnv, *, pin_exit_fails: bool) -> Any:
+    """Inside a raw `pin()`, another task's exit of a block the owner entered is refused, so the
+    block's state stays marked in the executor's slot; then the pin exits, normally or with a
+    stream close that fails (`pin_exit_fails`: a stream the block opened is still open)."""
+    from django.db import OperationalError
+
+    seen: dict[str, Any] = {}
+
+    async def inside_a_pin() -> None:
+        async with pin(ALIAS) as executor:
+            seen["executor"] = executor
+            block = async_atomic()
+            await block.__aenter__()
+            state = seen["state"] = executor.transaction
+            if pin_exit_fails:
+                env.default.queue([(1,), (2,)])
+                stream = executor.stream(SELECT, None, 1)
+                await stream.__aenter__()
+                await anext(stream)
+                env.default.fail_next("stream_close", OperationalError("the close failed"))
+            await raised_by(asyncio.create_task(block.__aexit__(None, None, None)))
+            seen["kept"] = state is not None and executor.transaction is state
+            seen["kept"] = seen["kept"] and cast(Any, state).rollback_exc is not None
+
+    pin_error = await raised_by(inside_a_pin())
+    return KeptStateAfterThePin(
+        seen["kept"],
+        seen["executor"].transaction,
+        seen["state"].rollback_exc,
+        pin_error,
+    )

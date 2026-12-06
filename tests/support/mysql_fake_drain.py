@@ -6,6 +6,7 @@ packet, on a stand-in asyncmy connection (ADR-0003 Decision 5 (d), amended 2026-
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -16,8 +17,11 @@ from tests.support.executors.ops import raised_by
 
 
 class _Transport:
+    def __init__(self) -> None:
+        self.aborts = 0
+
     def abort(self) -> None:
-        pass
+        self.aborts += 1
 
 
 class _Raw:
@@ -43,7 +47,7 @@ class _Raw:
 
 
 class _Cursor:
-    def __init__(self, error: Exception) -> None:
+    def __init__(self, error: BaseException) -> None:
         self._error = error
         self.conn: MySQLConnection | None = None
         self.draining_seen: int | None = None  # the connection's drain count during the close
@@ -74,6 +78,8 @@ _ERRORS = {
     # code; the close must tell a server report from those by class, not by the code
     "internal": lambda code: asyncmy.errors.InternalError(code, "a malformed packet"),
     "bare": lambda code: asyncmy.errors.OperationalError(),  # no errno at all
+    # the close's read is cancelled (the task is cancelled while the close reads)
+    "cancelled": lambda code: asyncio.CancelledError(),
 }
 
 
@@ -84,6 +90,7 @@ class QuietDrainError:
     statements: list[str]  # sent on the connection by the close
     draining: int  # once the close ended
     draining_while_closing: int | None
+    transport_aborts: int
     cause_args: tuple[Any, ...]  # the args of the raised error's `__cause__` (empty without one)
 
 
@@ -92,12 +99,12 @@ async def quiet_drain_ended_by(
 ) -> QuietDrainError:
     """A stream close after a body error (quiet) whose drain fails with the server error `code`
     (`error="server"`), with an asyncmy `InternalError` carrying `code` (`"internal"`, not a
-    server's report) or with an error carrying no errno (`"bare"`); inside a transaction opened by
-    `begin()` (`transaction="begin"`), by `begin()` after the server ended an earlier one
-    (`"autocommit-off"`, see `_TRANSACTIONS`), with SQL, which the driver does not know of
-    (`"sql"`), or outside one (`"none"`). `cursor="buffered"` closes a buffered cursor, which read
-    its own result set when it ran (its close reads the further results of a call that returned
-    several)."""
+    server's report) or with an error carrying no errno (`"bare"`), or the close's read is
+    cancelled (`"cancelled"`); inside a transaction opened by `begin()` (`transaction="begin"`),
+    by `begin()` after the server ended an earlier one (`"autocommit-off"`, see `_TRANSACTIONS`),
+    with SQL, which the driver does not know of (`"sql"`), or outside one (`"none"`).
+    `cursor="buffered"` closes a buffered cursor, which read its own result set when it ran (its
+    close reads the further results of a call that returned several)."""
     driver_flag, server_flag, abandoned = _TRANSACTIONS[transaction]
     raw = _Raw(server_in_transaction=server_flag)
     conn = MySQLConnection(cast(Any, raw), server_side_cursors=True)  # a stand-in
@@ -117,5 +124,6 @@ async def quiet_drain_ended_by(
         list(raw.queries),
         conn._draining,
         stand_in.draining_seen,
+        raw._transport.aborts,
         cause_args,
     )

@@ -1,9 +1,17 @@
 """Errors on the exit path never replace the block's exception; a nested exit that fails with an
-exception Django's clauses do not handle marks the transaction (ADR-0011 Decision 9)."""
+exception Django's clauses do not handle marks the transaction (ADR-0011 Decision 9). No error an
+exit raises keeps the block's frame alive through a reference cycle (ADR-0011 Decision 7)."""
 
+import asyncio
+
+import pytest
+from django.db import InterfaceError
 from django.db.transaction import TransactionManagementError
 
+from asyncopation import ConcurrentQueryError
+from tests.support.executors.fakes import LostConnection
 from tests.support.transaction.unit_atomic import (
+    exit_error_leaves_the_block_frame_alive,
     nested_exit_failing_after_a_block_error,
     nested_release_interrupted,
     notes_of,
@@ -98,3 +106,46 @@ async def test_an_interrupted_nested_rollback_to_after_a_block_error_propagates_
     assert interrupted.error is interrupted.interrupt
     assert notes_of(interrupted.block_error) == ()
     assert type(interrupted.outer_error) is TransactionManagementError
+
+
+# (how the exit goes, the error it raises)
+EXIT_SHAPES = [
+    pytest.param("broken", TransactionManagementError, id="broken"),
+    pytest.param("marked", TransactionManagementError, id="marked"),
+    pytest.param("marked-no-cause", TransactionManagementError, id="marked-no-cause"),
+    pytest.param("gave-up", TransactionManagementError, id="gave-up"),
+    pytest.param("misordered", RuntimeError, id="misordered"),
+    pytest.param("misordered-rollback-failed", RuntimeError, id="misordered-rollback-failed"),
+    pytest.param("commit-lost", LostConnection, id="commit-lost"),
+    pytest.param("commit-observer-error", ValueError, id="commit-observer-error"),
+    pytest.param("rollback-failed", ValueError, id="rollback-failed"),  # the body's
+    pytest.param("release-failed", InterfaceError, id="release-failed"),
+    pytest.param("savepoint-rollback-failed", ValueError, id="savepoint-rollback-failed"),
+    pytest.param("nested-cancelled", asyncio.CancelledError, id="nested-cancelled"),
+    pytest.param("foreign-refused", ConcurrentQueryError, id="foreign-refused"),
+]
+
+
+@pytest.mark.parametrize(("how", "expected"), EXIT_SHAPES)
+async def test_the_exit_error_does_not_keep_the_block_s_frame_alive(
+    execenv, monkeypatch, how, expected
+):
+    # when
+    frame = await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how=how)
+    # then
+    assert frame.alive is False
+
+
+@pytest.mark.parametrize(("how", "expected"), EXIT_SHAPES)
+async def test_each_exit_shape_raises_its_own_error(execenv, monkeypatch, how, expected):
+    # when
+    frame = await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how=how)
+    # then
+    assert frame.error_type is expected
+
+
+async def test_the_exit_that_gave_up_raises_the_wait_bound_error(execenv, monkeypatch):
+    # when
+    frame = await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how="gave-up")
+    # then
+    assert "did not finish within" in frame.error_text

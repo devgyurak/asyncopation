@@ -30,9 +30,11 @@ async def test_the_loop_finalizer_scenario_restores_the_loop_s_exception_handler
 @pytest.mark.parametrize(
     ("case", "held"),
     [
-        ("holding", ["_raise_holding.held", "_raise_holding.error"]),
-        ("deeper", ["_raise_holding.held", "_raise_holding.error"]),
-        ("clean", []),
+        pytest.param("holding", ["_raise_holding.held", "_raise_holding.error"], id="holding"),
+        pytest.param("deeper", ["_raise_holding.held", "_raise_holding.error"], id="deeper"),
+        pytest.param("clean", [], id="clean"),
+        pytest.param("raised-again", ["_hold_and_raise_again.kept"], id="raised-again"),
+        pytest.param("kept-by-the-catcher", ["_caught_and_kept.kept"], id="kept-by-the-catcher"),
     ],
 )
 def test_frame_locals_holding_names_every_local_that_refers_to_the_error(case, held):

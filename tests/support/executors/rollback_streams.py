@@ -410,6 +410,7 @@ async def failed_body_and_failing_close(
 ) -> FailedBodyClose:
     """A pinned stream whose body fails and whose close then fails with `close_error`. `body` is
     `"exception"` (`ValueError("boom")`), `"cancelled"` (the body raises `CancelledError`),
+    `"base"` (the body raises a `BaseException` that is neither, as `KeyboardInterrupt` is),
     `"generator"` (an async generator holding the stream is closed with `aclose()`),
     `"generator-cancelling"` (the same `aclose()` in a task that is being cancelled, as
     `contextlib.aclosing` does while a cancellation propagates) or `"generator-elsewhere"` (the
@@ -448,12 +449,23 @@ async def failed_body_and_failing_close(
     )
 
 
+class BodyStop(BaseException):
+    """A body's `BaseException` that is neither an `Exception` nor a `CancelledError`."""
+
+
+_BODY_ERRORS: dict[str, Callable[[], BaseException]] = {
+    "exception": lambda: ValueError("boom"),
+    "cancelled": asyncio.CancelledError,
+    "base": lambda: BodyStop("stop"),
+}
+
+
 async def _fail_the_body(
     executor: Any, body: str, seen: dict[str, Any], holder: Any, cancelling_aclose: Any
 ) -> None:
     """Run the failing `body` of `failed_body_and_failing_close`; its error goes to `seen`."""
-    if body in ("exception", "cancelled"):
-        raised = ValueError("boom") if body == "exception" else asyncio.CancelledError()
+    if body in _BODY_ERRORS:
+        raised = _BODY_ERRORS[body]()
 
         async def failing_body() -> None:
             async with executor.stream(SELECT, None, 1) as stream:
@@ -575,15 +587,18 @@ def frame_locals_holding(error: BaseException) -> list[str]:
     """`function.local` for every local of a frame on `error`'s traceback that still refers to
     `error` (a cycle that keeps the error, its traceback and those frames until the cyclic GC)."""
     held: list[str] = []
+    frames: list[Any] = []  # a frame that raised the error again is on the traceback twice
     tb = error.__traceback__
     while tb is not None:
-        code = tb.tb_frame.f_code
+        if all(frame is not tb.tb_frame for frame in frames):
+            frames.append(tb.tb_frame)
+        tb = tb.tb_next
+    for frame in frames:
         held.extend(
-            f"{code.co_name}.{name}"
-            for name, value in tb.tb_frame.f_locals.items()
+            f"{frame.f_code.co_name}.{name}"
+            for name, value in frame.f_locals.items()
             if value is error
         )
-        tb = tb.tb_next
     return held
 
 
@@ -600,6 +615,14 @@ def _raise_clean() -> None:
     raise ValueError("no local refers to me")
 
 
+def _hold_and_raise_again() -> None:
+    try:
+        _raise_clean()
+    except ValueError as error:
+        kept = error  # an outer frame keeps the error it raises again; the inner one keeps none
+        raise kept from None
+
+
 def _caught(raiser: Callable[[], None]) -> BaseException:
     try:
         raiser()
@@ -608,15 +631,29 @@ def _caught(raiser: Callable[[], None]) -> BaseException:
     raise AssertionError("the case raised nothing")
 
 
+def _caught_and_kept(raiser: Callable[[], None]) -> BaseException:
+    try:
+        raiser()
+    except ValueError as caught:
+        kept = caught  # the first frame of the traceback keeps the error
+        return kept
+    raise AssertionError("the case raised nothing")
+
+
 def frame_locals_holding_case(case: str) -> list[str]:
     """`frame_locals_holding` of an error raised by `_raise_holding` (`"holding"`), by it one
-    call deeper (`"deeper"`), or by a raise that keeps no local (`"clean"`)."""
+    call deeper (`"deeper"`), by a raise that keeps no local (`"clean"`), kept and raised again by
+    an outer frame (`"raised-again"`), or kept by the frame that caught it, the first of its
+    traceback (`"kept-by-the-catcher"`)."""
     raisers: dict[str, Callable[[], None]] = {
         "holding": lambda: _raise_holding(ValueError("held")),
         "deeper": _raise_through,
         "clean": _raise_clean,
+        "raised-again": _hold_and_raise_again,
+        "kept-by-the-catcher": _raise_clean,
     }
-    return frame_locals_holding(_caught(raisers[case]))
+    catcher = _caught_and_kept if case == "kept-by-the-catcher" else _caught
+    return frame_locals_holding(catcher(raisers[case]))
 
 
 async def frames_holding_the_wait_bound_error(env: ExecEnv, monkeypatch: Any) -> list[str]:

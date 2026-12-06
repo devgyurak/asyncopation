@@ -14,6 +14,7 @@ from asyncopation._django.transaction import TransactionManagementError
 from asyncopation.errors import ConcurrentQueryError
 from tests.support.executors.fakes import LostConnection
 from tests.support.executors.rollback_streams import (
+    BodyStop,
     close_streams_while_another_task_closes,
     close_that_re_raises_the_body_s_exception,
     failed_body_and_failing_close,
@@ -206,6 +207,24 @@ async def test_a_cancelled_body_keeps_its_cancellation_when_the_close_fails(exec
     # then
     assert type(outcome.error) is asyncio.CancelledError
     assert len(outcome.notes) == 1
+
+
+async def test_a_body_s_other_base_exception_wins_over_a_failing_close(execenv):
+    # when
+    outcome = await failed_body_and_failing_close(
+        execenv, body="base", close_error=LostConnection("gone")
+    )
+    # then
+    assert type(outcome.error) is BodyStop
+
+
+async def test_a_failing_close_is_a_note_on_a_body_s_other_base_exception(execenv):
+    # when
+    outcome = await failed_body_and_failing_close(
+        execenv, body="base", close_error=LostConnection("gone")
+    )
+    # then
+    assert outcome.notes == ["closing the stream also raised LostConnection('gone')"]
 
 
 async def test_aclose_in_a_cancelling_task_ends_quietly_when_the_close_fails(execenv):

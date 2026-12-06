@@ -146,9 +146,13 @@ async def drive[T](core: ControlCore[T], executor: PinnedExecutor) -> T:
             core.close()
         except Exception as close_error:
             original.add_note(f"closing the core also raised {_describe(close_error)}")
-        # `advance` may hold the error thrown into the core, which may be the one raised here.
-        del advance
         raise
+    finally:
+        # `advance` may hold the last error thrown into the core, which may be the one raised
+        # here, or one the core handled before it returned or raised another: kept by this
+        # frame, which that error's traceback keeps, it would keep the block's frame alive until
+        # the cyclic GC runs.
+        del advance
 
 
 # -- the block -------------------------------------------------------------------------------
@@ -475,7 +479,15 @@ class AsyncAtomic:
                     state.mark_for_rollback(exit_failure)
             # Taken now: the pin exit forgets `broken_by`.
             broken_by = None if executor.broken_by is None else _describe(executor.broken_by)
-            await self._leave_pin(record, outgoing)
+            try:
+                await self._leave_pin(record, outgoing)
+            finally:
+                if executor.closed and executor.transaction is state:
+                    # The state kept marked above guards the owner's next statement while the
+                    # pin is open (an enclosing raw `pin()` keeps it); once the pin exit closed
+                    # the executor nothing reaches the gate, so it must not keep the error.
+                    executor.transaction = None
+                    state.rollback_exc = None
             if outgoing is not None and outgoing is not exc:
                 raise outgoing
             if result is not None and result.misordered is not None:

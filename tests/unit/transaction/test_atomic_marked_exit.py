@@ -2,13 +2,11 @@
 broken does what Django does at that level, then raises `TransactionManagementError`
 (ADR-0011 Decision 7)."""
 
-import pytest
 from django.db.transaction import TransactionManagementError
 
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE
 from tests.support.transaction.unit_atomic import (
     broken_block_exit,
-    exit_error_leaves_the_block_frame_alive,
     nested_marked_exit,
     nested_marked_exit_without_savepoint,
     outermost_marked_exit,
@@ -118,23 +116,3 @@ async def test_a_marked_block_s_exit_error_has_no_note(execenv):
     marked = await outermost_marked_exit(execenv)
     # then
     assert getattr(marked.error, "__notes__", []) == []
-
-
-@pytest.mark.parametrize(
-    "how",
-    [
-        "broken",
-        "marked",
-        "marked-no-cause",
-        "gave-up",
-        "misordered",
-        "commit-lost",
-        "release-failed",
-        "nested-cancelled",
-    ],
-)
-async def test_the_exit_error_does_not_keep_the_block_s_frame_alive(execenv, monkeypatch, how):
-    # when
-    alive = await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how=how)
-    # then
-    assert alive is False

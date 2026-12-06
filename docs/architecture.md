@@ -252,7 +252,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   error only the statement time limit or `KILL QUERY` (3024 / 1969 / 1317) keeps the connection and any
   transaction, and any other error (a deadlock may have ended the transaction; a lock wait
   timeout is lost too) discards the connection and, inside a `begin()` transaction, raises the
-  same disconnect-class error (in a transaction opened with SQL the connection is discarded without raising) - an
+  same disconnect-class error, whatever the cursor (a buffered cursor's close reads a call's
+  further results; in a transaction opened with SQL the connection is discarded without raising) - an
   error-code list, not a status refresh: asyncmy's status flags go stale once the session runs
   with `autocommit = 0`.
   `rollback()` with a stream whose rows may be unread discards the connection instead of
@@ -298,7 +299,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   `begin()` there breaks the executor) (ADR-0001 6c). (PostgreSQL) A stream still open when the
   borrow ends is `CLOSE`d on release (the connection is discarded if `CLOSE` fails); on MySQL /
   MariaDB release closes it by draining its rows, and discards the connection if that fails or takes
-  longer than 5 s; while another task is still draining a stream of the connection (the pin exit's
+  longer than 5 s; while another task is still closing a stream of the connection, whatever the
+  cursor (the pin exit's
   wait for that close was cancelled), release aborts the connection at once instead of reading it
   too, so it never goes back to the pool in use (ADR-0003 D5 (e)). (PostgreSQL) A `CLOSE` that fails when a stream ends inside a transaction (e.g.
   its cursor vanished with a savepoint rollback) raises (as Django does), mapped to `django.db` per
@@ -359,7 +361,8 @@ ROLLBACK passthrough, the executor is broken and `TransactionManagementError` is
 passthrough becomes a note on it), and a cancellation that arrives during the wait ends the
 transaction the same way at once and keeps propagating. The pin exit keeps waiting for such a
 close without a bound (ADR-0001 Decision 7 (1) and (2), amendment of 2026-12-01). A stream close
-that fails after a failed body becomes a note on the body's exception (a `CancelledError` too).
+that fails after a failed body becomes a note on the body's exception (a `CancelledError`,
+`KeyboardInterrupt` or `SystemExit` too: any exception but `GeneratorExit`).
 `aclose()` in a cancelling task, or in a task that does not own the pin (the loop's finalizer)
 once the transaction is broken, logs the failure at DEBUG on `asyncopation.connection`
 and returns; another failure propagates out of that task's `aclose()` (from the loop's finalizer

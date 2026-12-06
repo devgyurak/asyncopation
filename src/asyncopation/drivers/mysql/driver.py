@@ -82,7 +82,8 @@ class MySQLDriver:
             # the earlier statements applied, so a batch is not atomic.
             atomic_execute_many=False,
             # rollback() discards a connection with an unread unbuffered stream instead of
-            # draining it; a buffered stream holds nothing on the wire (ADR-0003 Decision 5 (d)).
+            # draining it; a buffered stream read its result set when it ran, and the executor
+            # closes it before the ROLLBACK (ADR-0003 Decision 5 (d)).
             rollback_discards_open_streams=config.server_side_cursors,
         )
 

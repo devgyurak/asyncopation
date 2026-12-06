@@ -56,7 +56,7 @@ ROLLED_BACK_NESTED_THEN_OUTER = [
 BROKEN = "An error occurred in the current transaction"
 GAVE_UP_DRAINING = "did not drain within the bound"
 GAVE_UP_WAITING = "a stream close in another task did not finish within 0.2 s"
-BROKEN_BY_THE_DRAIN = "draining a stream left open inside a transaction failed"
+BROKEN_BY_THE_DRAIN = "closing a stream left open inside a transaction failed"
 
 
 # --------------------------------------------------------------------------- outermost ROLLBACK
@@ -899,27 +899,27 @@ async def test_the_deadlock_scenario_raises_a_failing_waiter_s_error_at_once(sin
 
 @DRAINS_STREAMS_ONLY
 @pytest.mark.parametrize(
-    ("ending", "after_ddl", "autocommit"),
+    ("ending", "after_ddl", "c_after_the_stream", "state"),
     [
-        ("deadlock", False, 1),
-        ("deadlock", True, 0),
-        ("time-limit", False, 1),
-        ("time-limit", True, 0),
-    ],
-    ids=[
-        "deadlock-begin",
-        "deadlock-autocommit-off",
-        "time-limit-begin",
-        "time-limit-autocommit-off",
+        pytest.param("deadlock", False, False, (1, True, False), id="deadlock-begin"),
+        pytest.param("deadlock", True, False, (0, True, False), id="deadlock-autocommit-off"),
+        pytest.param("time-limit", False, False, (1, True, False), id="time-limit-begin"),
+        pytest.param("time-limit", True, False, (0, True, False), id="time-limit-autocommit-off"),
+        pytest.param("time-limit", True, True, (0, False, False), id="time-limit-right-after-ddl"),
+        pytest.param("lock-wait-limit", False, False, (1, True, True), id="lock-wait-limit-begin"),
     ],
 )
 async def test_a_quiet_drain_scenario_runs_in_the_session_state_it_names(
-    single_pool, ending, after_ddl, autocommit
+    single_pool, ending, after_ddl, c_after_the_stream, state
 ):
     # when
-    outcome = await quiet_drain_cut_by_the_server(single_pool, ending=ending, after_ddl=after_ddl)
-    # then
-    assert outcome.autocommit == autocommit  # BEGIN keeps autocommit on; after DDL it is off
+    outcome = await quiet_drain_cut_by_the_server(
+        single_pool, ending=ending, after_ddl=after_ddl, c_after_the_stream=c_after_the_stream
+    )
+    # then: BEGIN keeps autocommit on, after DDL it is off; right after DDL no statement has
+    # opened the server's transaction yet when the stream starts; only the lock-wait drain waits
+    # for a row lock
+    assert (outcome.autocommit, outcome.server_transaction, outcome.lock_waited) == state
 
 
 @DRAINS_STREAMS_ONLY
@@ -943,7 +943,8 @@ async def test_a_time_limit_during_a_quiet_drain_keeps_the_transaction(
 
 @DRAINS_STREAMS_ONLY
 async def test_a_time_limit_ending_a_quiet_drain_right_after_ddl_keeps_the_connection(single_pool):
-    # when: the stream is the first statement after the DDL (the server's status flag is stale)
+    # when: the stream is the first statement that touches a table after the DDL (the server's
+    # status flag is stale)
     outcome = await quiet_drain_cut_by_the_server(
         single_pool, ending="time-limit", after_ddl=True, c_after_the_stream=True
     )
@@ -955,13 +956,35 @@ async def test_a_time_limit_ending_a_quiet_drain_right_after_ddl_keeps_the_conne
 async def test_a_time_limit_ending_a_quiet_drain_right_after_ddl_keeps_the_transaction(
     single_pool,
 ):
-    # when: the stream is the first statement after the DDL (the server's status flag is stale)
+    # when: the stream is the first statement that touches a table after the DDL (the server's
+    # status flag is stale)
     outcome = await quiet_drain_cut_by_the_server(
         single_pool, ending="time-limit", after_ddl=True, c_after_the_stream=True
     )
     # then
     assert (outcome.error, outcome.next_error) == (None, None)
     assert outcome.committed == ["a", "b", "c"]
+
+
+@DRAINS_STREAMS_ONLY
+async def test_a_time_limit_ending_a_quiet_drain_s_lock_wait_keeps_the_transaction(single_pool):
+    # when: the drain waits for a row lock the other session holds until the limit cuts it
+    outcome = await quiet_drain_cut_by_the_server(
+        single_pool, ending="lock-wait-limit", after_ddl=False
+    )
+    # then: 3024 / 1969, listed: the block goes on and commits
+    assert (outcome.error, outcome.next_error) == (None, None)
+    assert outcome.committed == ["a", "b"]
+
+
+@DRAINS_STREAMS_ONLY
+async def test_a_time_limit_ending_a_quiet_drain_s_lock_wait_keeps_the_connection(single_pool):
+    # when
+    outcome = await quiet_drain_cut_by_the_server(
+        single_pool, ending="lock-wait-limit", after_ddl=False
+    )
+    # then
+    assert outcome.same_connection is True
 
 
 @DRAINS_STREAMS_ONLY

@@ -772,7 +772,17 @@ class QuietDrainCut:
     waiter_error: BaseException | None  # the other session's (None without one)
     waiter_rows: list[tuple[Any, ...]] | None  # what the other session's request read
     autocommit: int | None  # the block session's `@@autocommit` just before the stream
+    # whether the server had a transaction open for the block's session just before the stream
+    # (`information_schema.innodb_trx`; none right after DDL until a statement touches a table)
+    server_transaction: bool | None
+    lock_waited: bool  # the block's session waited for a row lock during the drain
     elapsed: float  # of the block, in seconds
+
+
+# 1 while the server has a transaction open for this session (MySQL and MariaDB)
+_SERVER_TRANSACTION_SQL = (
+    "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id = CONNECTION_ID()"
+)
 
 
 async def _ddl(table: str) -> None:
@@ -796,11 +806,14 @@ async def quiet_drain_cut_by_the_server(
     exits normally. `ending` is `"deadlock"` (`SELECT ... FOR UPDATE`; another session holds the
     sixth row, and once the block's session waits for it the other session asks for the first:
     the server rolls the block's whole transaction back, 1213 - the other session has more work
-    to lose) or `"time-limit"` (`max_execution_time` / `max_statement_time` cuts the statement).
-    `c_after_the_stream` writes `c` after the stream instead, so that the stream is the first
-    statement after the DDL: the server's status flag still says "not in a transaction" while the
-    driver knows one is on. `waiter_sql` replaces the other session's request for the first row
-    (a failing one checks that the scenario raises its error instead of timing out)."""
+    to lose), `"time-limit"` (`max_execution_time` / `max_statement_time` cuts the statement) or
+    `"lock-wait-limit"` (`SELECT ... FOR UPDATE` under a time limit longer than the first five
+    rows take: the drain waits for the sixth row, which the other session holds, until the limit
+    cuts that wait). `c_after_the_stream` writes `c` after the stream instead, so that the stream
+    is the first statement that touches a table after the DDL: the server's status flag still
+    says "not in a transaction" while the driver knows one is on. `waiter_sql` replaces the other
+    session's request for the first row (a failing one checks that the scenario raises its error
+    instead of timing out)."""
     from asyncopation import async_atomic, observe
     from tests.support.mysql_env import poll_server, second_session, waits_for_a_row_lock
 
@@ -816,11 +829,16 @@ async def quiet_drain_cut_by_the_server(
         "other": None,
         "pid": None,
         "autocommit": None,
+        "server_transaction": None,
+        "lock_watch": None,
     }
     rows_sql = f"SELECT name, REPEAT('x', 40000), SLEEP(0.15) FROM {table} WHERE name BETWEEN 'k1' AND 'k6' ORDER BY name"
-    stream_sql = (
-        rows_sql + " FOR UPDATE" if ending == "deadlock" else interrupted_sql(rows_sql, 0.4)
-    )
+    stream_sql = {
+        "deadlock": rows_sql + " FOR UPDATE",
+        "time-limit": interrupted_sql(rows_sql, 0.4),
+        # five rows take 0.75 s: the limit ends the wait for the sixth row's lock
+        "lock-wait-limit": interrupted_sql(rows_sql + " FOR UPDATE", 2.0),
+    }[ending]
 
     async def on_other(sql: str) -> Any:
         async with seen["other"].cursor() as cursor:
@@ -863,11 +881,18 @@ async def quiet_drain_cut_by_the_server(
                 if not c_after_the_stream:
                     await insert("c", table)
             seen["autocommit"] = (await current().fetch_all("SELECT @@autocommit", None))[0][0]
+            seen["server_transaction"] = bool(
+                (await current().fetch_all(_SERVER_TRANSACTION_SQL, None))[0][0]
+            )
             try:
                 async with current().stream(stream_sql, None, 1) as chunks:
                     await anext(chunks)  # k1 is the block's now
                     if ending == "deadlock":
                         await deadlock(seen["pid"])
+                    if ending == "lock-wait-limit":
+                        seen["lock_watch"] = asyncio.create_task(
+                            poll_server(partial(waits_for_a_row_lock, seen["pid"]), within=10.0)
+                        )
                     raise ScenarioError("handled")
             except ScenarioError as body:
                 seen["body"] = body
@@ -885,6 +910,8 @@ async def quiet_drain_cut_by_the_server(
         with observe(recorder):
             error = await raised_by(asyncio.wait_for(block(), 30))
         elapsed = time.monotonic() - started
+        watch = seen["lock_watch"]
+        lock_waited = watch is not None and await raised_by(watch) is None
         waiter = seen["waiter"]
         waiter_error = None if waiter is None else await raised_by(asyncio.wait_for(waiter, 10))
         waiter_rows = None if waiter_error is not None or waiter is None else list(waiter.result())
@@ -908,5 +935,7 @@ async def quiet_drain_cut_by_the_server(
         waiter_error,
         waiter_rows,
         seen["autocommit"],
+        seen["server_transaction"],
+        lock_waited,
         elapsed,
     )

@@ -3,9 +3,11 @@ amended 2026-11-30): only an instance entered once may be left from another task
 refuses and touches no record; done tasks' records go."""
 
 import pytest
+from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE
+from tests.support.transaction.unit_atomic import statement_after_a_refused_exit_inside_a_pin
 from tests.support.transaction.unit_closers import (
     fresh_generator_closed_inside_another_instances_block,
     refused_close_kept_after_the_closing_task_ended,
@@ -365,3 +367,19 @@ async def test_the_owners_pin_held_by_the_closed_generator_refuses_for_good(
     assert closed.holder_gone is True
     assert type(closed.use_error) is ConcurrentQueryError
     assert closed.settled is True
+
+
+async def test_a_refused_exit_inside_a_pin_refuses_the_owner_s_next_statement(execenv):
+    # when
+    refused = await statement_after_a_refused_exit_inside_a_pin(execenv)
+    # then: the state stays marked while the pin is open, so the gate refuses
+    assert type(refused.exit_error) is ConcurrentQueryError
+    assert type(refused.statement_error) is TransactionManagementError
+
+
+async def test_the_owner_s_refused_statement_is_raised_from_the_refused_exit(execenv):
+    # when
+    refused = await statement_after_a_refused_exit_inside_a_pin(execenv)
+    # then
+    assert refused.statement_error is not None
+    assert refused.statement_error.__cause__ is refused.exit_error

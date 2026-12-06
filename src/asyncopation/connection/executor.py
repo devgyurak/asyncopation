@@ -341,9 +341,11 @@ class _PinnedStream:
         except BaseException as failure:
             executor._driver_failed(failure, self._outcome)
             if failure is not exc and isinstance(failure, Exception):
-                if isinstance(exc, (Exception, asyncio.CancelledError)):
+                if exc is not None and not isinstance(exc, GeneratorExit):
                     # The body's exception wins over a failing close (async-correctness rule 4;
-                    # ADR-0001 Decision 7 (5)): the close error becomes a note on it.
+                    # ADR-0001 Decision 7 (5)), whatever it is (a `CancelledError`,
+                    # `KeyboardInterrupt` or `SystemExit` too): the close error becomes a note on
+                    # it (maintainer decision of 2026-12-06).
                     exc.add_note(f"closing the stream also raised {describe_error(failure)}")
                     return None
                 if isinstance(exc, GeneratorExit) and (

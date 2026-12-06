@@ -7,11 +7,15 @@ drains writes nothing on the connection.
 A quiet close (the body failed) whose drain the server ends with an error keeps the connection,
 and the transaction on it, only for the statement time limit (`max_execution_time` /
 `max_statement_time`) or `KILL QUERY`; any other error discards the connection and, inside a
-`begin()` transaction, loses the transaction (Decision 5 (d), revised 2026-12-05)."""
+`begin()` transaction, loses the transaction, whatever the cursor: a buffered cursor's close
+reads the further results of a call that returned several (Decision 5 (d), revised 2026-12-05 and
+2026-12-06). Every close counts as draining, so the connection's return aborts a connection whose
+buffered close another task still runs (Decision 5 (e))."""
 
 import pytest
 from django.db import OperationalError
 
+from asyncopation.drivers.mysql.errors import _DrainAbandoned
 from tests.support.live_backend import (
     FIVE_SECOND_DRAIN_SQL,
     LOWERED_BOUND,
@@ -20,7 +24,9 @@ from tests.support.live_backend import (
 )
 from tests.support.mysql_env import MYSQL_FAMILY
 from tests.support.mysql_stream_rollback import (
+    SLOW_SECOND_RESULT,
     abandon_a_stream,
+    buffered_call_failing_after_its_first_result,
     cancelled_discard,
     explicit_close_elsewhere_at_rollback_and_return,
     leave_a_slow_stream_in_a_transaction,
@@ -110,6 +116,40 @@ async def test_returning_a_connection_another_task_drains_never_hands_it_out_aga
     assert outcome.committed == []
 
 
+async def test_returning_a_connection_another_task_reads_a_call_s_later_results_from_aborts_it(
+    single_no_cursor_driver, scratch, two_result_calls
+):
+    # when: a buffered close reads the slow second result of a call
+    outcome = await return_while_another_task_drains(
+        single_no_cursor_driver, scratch, sql=f"CALL {SLOW_SECOND_RESULT}()"
+    )
+    # then
+    assert outcome.aborts == 1
+    assert outcome.return_seconds < 0.5  # reading the second result alone takes about 5 s
+    assert (outcome.closer_error, outcome.draining_left) == (None, 0)
+    assert outcome.closer_seconds < 1.0
+
+
+async def test_a_deadlock_in_a_buffered_call_s_later_results_loses_the_begin_transaction(
+    single_no_cursor_driver, two_result_calls
+):
+    # when
+    outcome = await buffered_call_failing_after_its_first_result(single_no_cursor_driver, 1213)
+    # then
+    assert type(outcome.error) is _DrainAbandoned
+    assert outcome.connected is False
+
+
+async def test_a_time_limit_in_a_buffered_call_s_later_results_keeps_the_connection(
+    single_no_cursor_driver, two_result_calls
+):
+    # when: 3024 raised by the call itself (MySQL's limit does not apply to CALL)
+    outcome = await buffered_call_failing_after_its_first_result(single_no_cursor_driver, 3024)
+    # then: the body's error wins
+    assert type(outcome.error) is ValueError
+    assert outcome.connected is True
+
+
 @pytest.mark.parametrize(
     ("read", "kept"), [("to_end", True), ("exact_chunk", False)], ids=["short-read", "full-read"]
 )
@@ -148,7 +188,7 @@ async def test_a_drain_past_the_bound_logs_one_warning(single_driver, scratch, m
     )
     # then
     assert len(outcome.warnings) == 1
-    assert "drain" in outcome.warnings[0]
+    assert "stream left open inside a transaction has taken more than" in outcome.warnings[0]
     assert outcome.warned_in_a_task == [False]  # a loop timer, not a task
     assert outcome.warned_after[0] >= LOWERED_BOUND * 0.9  # not before the bound
 

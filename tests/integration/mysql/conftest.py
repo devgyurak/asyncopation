@@ -65,6 +65,26 @@ async def no_cursor_driver(django_db_setup: None) -> AsyncIterator[Any]:
 
 
 @pytest.fixture
+async def single_no_cursor_driver(django_db_setup: None) -> AsyncIterator[Any]:
+    """DISABLE_SERVER_SIDE_CURSORS = True and one connection."""
+    async with open_my_driver(
+        pool={"min_size": 1, "max_size": 1, "timeout": 5},
+        overrides={"DISABLE_SERVER_SIDE_CURSORS": True},
+    ) as d:
+        yield d
+
+
+@pytest.fixture
+async def two_result_calls(django_db_setup: None) -> AsyncIterator[None]:
+    """The stored procedures of `tests.support.mysql_stream_rollback.create_two_result_calls`."""
+    from tests.support.mysql_stream_rollback import create_two_result_calls, drop_two_result_calls
+
+    await create_two_result_calls()
+    yield
+    await drop_two_result_calls()
+
+
+@pytest.fixture
 async def serializable_driver(django_db_setup: None) -> AsyncIterator[Any]:
     async with open_my_driver(
         options={"isolation_level": "serializable"}, pool={"min_size": 1, "max_size": 1}

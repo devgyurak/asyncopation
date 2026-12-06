@@ -30,7 +30,7 @@ from tests.support.live_backend import (
     interrupted_sql,
 )
 from tests.support.logs import captured_logs
-from tests.support.mysql_env import connection_id, insert_named, scratch_names
+from tests.support.mysql_env import admin_query, connection_id, insert_named, scratch_names
 from tests.support.mysql_scenarios import SERIES_SQL, error_of, shrink_recovery_timeout
 from tests.support.wire import count_aborts, count_writes
 
@@ -282,17 +282,44 @@ class ReturnedWhileDraining:
     committed: list[str]
 
 
-async def return_while_another_task_drains(driver: Any, table: str) -> ReturnedWhileDraining:
-    """BEGIN, a write, a slow unbuffered stream whose quiet close drains in another task, then the
-    borrow ends (what a pin exit whose wait for that close was cancelled does): the return must
-    abort the connection instead of reading it too, so the other task ends at once and the next
-    borrower gets a new connection."""
+# Stored procedures of `create_two_result_calls`: a call that returns two result sets, the second
+# slow (a buffered cursor reads the first when it runs; its close reads the second), and one whose
+# second result is an error (`SIGNAL` with the given code).
+SLOW_SECOND_RESULT = "asyncopation_slow_second_result"
+FAILING_SECOND_RESULT = "asyncopation_failing_second_result"
+
+
+async def create_two_result_calls() -> None:
+    await drop_two_result_calls()
+    await admin_query(
+        f"CREATE PROCEDURE {SLOW_SECOND_RESULT}() "
+        f"BEGIN SELECT 1 AS first_result; {FIVE_SECOND_DRAIN_SQL}; END"
+    )
+    await admin_query(
+        f"CREATE PROCEDURE {FAILING_SECOND_RESULT}(IN code INT) BEGIN SELECT 1 AS first_result; "
+        "SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = code, MESSAGE_TEXT = 'the call failed'; END"
+    )
+
+
+async def drop_two_result_calls() -> None:
+    await admin_query(f"DROP PROCEDURE IF EXISTS {SLOW_SECOND_RESULT}")
+    await admin_query(f"DROP PROCEDURE IF EXISTS {FAILING_SECOND_RESULT}")
+
+
+async def return_while_another_task_drains(
+    driver: Any, table: str, *, sql: str = FIVE_SECOND_DRAIN_SQL
+) -> ReturnedWhileDraining:
+    """BEGIN, a write, a slow stream whose quiet close drains in another task, then the borrow
+    ends (what a pin exit whose wait for that close was cancelled does): the return must abort the
+    connection instead of reading it too, so the other task ends at once and the next borrower
+    gets a new connection. With a buffered driver `sql` is a call of `SLOW_SECOND_RESULT`, whose
+    close reads the slow second result."""
     borrow = driver.connection()
     conn = await borrow.__aenter__()
     held = await connection_id(conn)
     await conn.begin()
     await insert_named(conn, table, "a")
-    manager = conn.stream(FIVE_SECOND_DRAIN_SQL, None, 1)
+    manager = conn.stream(sql, None, 1)
     chunks = await manager.__aenter__()
     await anext(chunks)
     async with _closing_task(
@@ -499,3 +526,27 @@ async def asyncmy_error_packet_ends_an_unbuffered_result(driver: Any) -> ErrorPa
             rows = await conn.fetch_all("SELECT 1", None)
     code = error.args[0] if error is not None else None
     return ErrorPacketFacts(code, active, rows, [str(w.message) for w in caught])
+
+
+@dataclass(frozen=True)
+class FailedCall:
+    error: BaseException | None  # what leaving the stream raised
+    connected: bool  # the connection after the close
+
+
+async def buffered_call_failing_after_its_first_result(driver: Any, code: int) -> FailedCall:
+    """Inside `begin()`, a buffered stream of a call whose second result is the server error
+    `code`; its body fails after the first row, so the close (quiet) reads the second result and
+    meets the error."""
+    async with driver.connection() as conn:
+        await conn.begin()
+        error = await raised_by(_fail_a_call_body(conn, code))
+        connected = bool(conn._raw.connected)
+        await raised_by(conn.rollback())
+    return FailedCall(error, connected)
+
+
+async def _fail_a_call_body(conn: Any, code: int) -> None:
+    async with conn.stream(f"CALL {FAILING_SECOND_RESULT}({code})", None, 1) as chunks:
+        await anext(chunks)
+        raise ValueError("the body failed")

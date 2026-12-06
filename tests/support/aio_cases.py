@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from tests.support.aio import gather_or_stop_all
+from tests.support.aio import gather_or_stop_all, yield_to_the_loop
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,7 @@ async def wait_for_a_worker(worker: str) -> str | None:
         answer = reached.is_set()  # the state now ...
         if worker == "sets-while-asked":
             asked.set()
-            await asyncio.sleep(0.03)  # ... and the reply later, after the worker ended
+            await yield_to_the_loop()  # ... and the reply later, after the worker ended
         return answer
 
     task = asyncio.ensure_future(run())

@@ -614,6 +614,16 @@ def _raise_from_a_list() -> None:
     raise errors[0]
 
 
+def _raise_from_a_tuple() -> None:
+    errors = (ValueError("kept in a tuple"),)
+    raise errors[0]
+
+
+def _raise_beside_a_list_of_other_errors() -> None:
+    others = [ValueError("another error")]  # a list that does not hold the raised error
+    raise ValueError(f"raised beside {len(others)} other error")
+
+
 def _raise_holding(error: BaseException) -> None:
     held = error  # a second local that refers to the error it raises
     raise held
@@ -656,7 +666,8 @@ def frame_locals_holding_case(case: str) -> list[str]:
     """`frame_locals_holding` of an error raised by `_raise_holding` (`"holding"`), by it one
     call deeper (`"deeper"`), by a raise that keeps no local (`"clean"`), kept and raised again by
     an outer frame (`"raised-again"`), kept by the frame that caught it, the first of its
-    traceback (`"kept-by-the-catcher"`), or kept in a list (`"in-a-list"`)."""
+    traceback (`"kept-by-the-catcher"`), kept in a list (`"in-a-list"`) or a tuple
+    (`"in-a-tuple"`), or raised beside a list of other errors (`"other-errors-in-a-list"`)."""
     raisers: dict[str, Callable[[], None]] = {
         "holding": lambda: _raise_holding(ValueError("held")),
         "deeper": _raise_through,
@@ -664,6 +675,8 @@ def frame_locals_holding_case(case: str) -> list[str]:
         "raised-again": _hold_and_raise_again,
         "kept-by-the-catcher": _raise_clean,
         "in-a-list": _raise_from_a_list,
+        "in-a-tuple": _raise_from_a_tuple,
+        "other-errors-in-a-list": _raise_beside_a_list_of_other_errors,
     }
     catcher = _caught_and_kept if case == "kept-by-the-catcher" else _caught
     return frame_locals_holding(catcher(raisers[case]))

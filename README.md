@@ -276,7 +276,9 @@ consumer of an `async for` loop can lose its connection to the server's `net_wri
 
 A stream left early by a `break` reads the rest of its result before the connection can run
 anything else; one left by an error in the loop body does so only inside a transaction (outside one,
-and whenever the loop was cancelled, the connection is dropped at once and replaced). Inside a
+and whenever the loop was cancelled, the connection is dropped at once and replaced; with
+`DISABLE_SERVER_SIDE_CURSORS` the result is read when the query runs, so a single query leaves
+nothing to drain or drop; a `CALL`'s further results are still read at the close). Inside a
 transaction that read has no time limit, so its length does not lose the transaction unless the task
 is being cancelled (below), but after an error in the loop body a drain that the server ends with an
 error other than the statement time limit (`max_execution_time` / `max_statement_time`) or

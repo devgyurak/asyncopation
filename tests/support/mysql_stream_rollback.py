@@ -275,10 +275,10 @@ async def rollback_while_another_task_drains(
             await _until_draining(conn, closer)
             writes, aborts = count_writes(conn._raw), count_aborts(conn._raw)
             rollback_error = await error_of(conn.rollback())
-            count = sum(writes)
+            count, aborted = sum(writes), len(aborts)  # the rollback's own, not the cleanup's
             closer_error = await error_of(asyncio.wait_for(closer, 5))
     return DrainedElsewhere(
-        rollback_error, closer_error, count, await scratch_names(table), len(aborts)
+        rollback_error, closer_error, count, await scratch_names(table), aborted
     )
 
 
@@ -375,15 +375,21 @@ async def explicit_close_elsewhere_at_rollback_and_return(driver: Any, table: st
     to the pool at once (before that task resumes): what the other task's close raises."""
     borrow = driver.connection()
     conn = await borrow.__aenter__()
-    await conn.begin()
-    await insert_named(conn, table, "a")
-    manager = conn.stream(FIVE_SECOND_DRAIN_SQL, None, 1)
-    await manager.__aenter__()
-    async with _closing_task(lambda: manager.__aexit__(None, None, None)) as closer:
-        await _until_draining(conn, closer)
-        await conn.rollback()  # aborts: the other task's read fails once it resumes
-        await borrow.__aexit__(None, None, None)  # released before that task resumes
-        return await error_of(asyncio.wait_for(closer, 5))
+    returned = False
+    try:
+        await conn.begin()
+        await insert_named(conn, table, "a")
+        manager = conn.stream(FIVE_SECOND_DRAIN_SQL, None, 1)
+        await manager.__aenter__()
+        async with _closing_task(lambda: manager.__aexit__(None, None, None)) as closer:
+            await _until_draining(conn, closer)
+            await conn.rollback()  # aborts: the other task's read fails once it resumes
+            returned = True
+            await borrow.__aexit__(None, None, None)  # released before that task resumes
+            return await error_of(asyncio.wait_for(closer, 5))
+    finally:
+        if not returned:  # failed before the return: end the borrow (and its BEGIN)
+            await raised_by(borrow.__aexit__(None, None, None))
 
 
 @dataclass(frozen=True)

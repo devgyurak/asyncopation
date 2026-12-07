@@ -122,9 +122,11 @@ class TransactionState(Protocol):
     def rollback_exc(self) -> BaseException | None: ...
 
     def forget_rollback_exc(self) -> None:
-        """Drop ``rollback_exc`` (the mark stays): the pin exit calls it on a state still in the
-        slot, which nothing can read any more, so that the error's traceback does not keep the
-        block's frames alive (ADR-0011 Decision 7)."""
+        """Drop ``rollback_exc`` and keep the mark (``needs_rollback``). The pin exit calls it on
+        a state still in the slot: nothing reaches the gate any more, so the error's traceback
+        must not keep the block's frames alive (ADR-0011 Decision 7). A nested ``savepoint=False``
+        block still open on that pin then raises its marked-exit error without the cause.
+        Synchronous, no I/O, never raises (ADR-0001 Decision 10b)."""
         ...
 
 
@@ -389,8 +391,9 @@ class PinnedExecutor:
 
     Created by ``pin``. Transaction control passes straight through to the connection after the
     owner check; the policy (nesting, durable, ``on_commit``, ``needs_rollback``) is
-    ``async_atomic``'s (ADR-0011), which this executor only reads through the ``transaction``
-    slot for its rollback gate.
+    ``async_atomic``'s (ADR-0011), which this executor reads through the ``transaction`` slot for
+    its rollback gate; its pin exit only empties the slot and makes the state forget its error
+    (``forget_rollback_exc()``).
     """
 
     pinned = True
@@ -494,6 +497,10 @@ class PinnedExecutor:
         interceptor raised never reached the connection and breaks nothing."""
         for failure in (exc,) if outcome is None else outcome.failures:
             self._statement_failed(failure)
+        if outcome is not None:
+            # Read: the frames that hold `outcome` are in these errors' tracebacks, and kept they
+            # would keep the caller's frames alive until the cyclic GC runs.
+            outcome.failures.clear()
 
     def _statement_failed(self, exc: BaseException) -> None:
         """A cancellation (or a lost connection) inside a transaction ends it: the driver closes
@@ -602,15 +609,20 @@ class PinnedExecutor:
             propagating = cancelled
             raise
         finally:
-            if self.broken:  # already broken, or breaking while its streams were closed
-                self._in_transaction = False
-            else:
-                try:
-                    await self._control("rollback", ends_transaction=True)
-                except Exception as error:
-                    if propagating is None:
-                        raise
-                    _note(propagating, "the ROLLBACK", error)  # the cancellation keeps going
+            try:
+                if self.broken:  # already broken, or breaking while its streams were closed
+                    self._in_transaction = False
+                else:
+                    try:
+                        await self._control("rollback", ends_transaction=True)
+                    except Exception as error:
+                        if propagating is None:
+                            raise
+                        _note(propagating, "the ROLLBACK", error)  # the cancellation keeps going
+            finally:
+                # Its traceback holds this frame: kept, it would keep the caller's frames alive
+                # until the cyclic GC runs.
+                propagating = None
 
     async def _rollback_dropping_streams(self) -> None:
         """ADR-0001 Decision 7 (1): the ROLLBACK is passed at once, without waiting for a stream
@@ -630,6 +642,8 @@ class PinnedExecutor:
                 if propagating is None:
                     raise
                 _note(propagating, "closing the streams", failure)  # rule 4: the first error wins
+            finally:
+                propagating = None  # as in rollback(): its traceback holds this frame
 
     async def _pass_rollback(self) -> None:
         """The ROLLBACK passthrough that may run while streams are open (Decision 10b)."""

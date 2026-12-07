@@ -12,7 +12,7 @@ import gc
 import types
 import weakref
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -539,13 +539,14 @@ async def _exit_out_of_order(env: ExecEnv, how: str, seen: dict[str, Any]) -> No
 
 
 async def _exit_with_a_failing_control_call(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
-    from django.db import InterfaceError, OperationalError
+    from django.db import IntegrityError, InterfaceError, OperationalError
 
     from tests.support.executors.fakes import LostConnection
 
     marker = _Marker()
     seen["ref"] = weakref.ref(marker)
     failure = {
+        "commit-failed": lambda: IntegrityError("a deferred constraint failed at COMMIT"),
         "commit-lost": lambda: LostConnection("gone"),
         "commit-observer-error": lambda: ValueError("an observer's error at COMMIT"),
         "rollback-failed": lambda: OperationalError("rollback failed"),
@@ -554,7 +555,7 @@ async def _exit_with_a_failing_control_call(env: ExecEnv, how: str, seen: dict[s
         "nested-cancelled": lambda: None,  # the RELEASE waits until the task is cancelled
     }[how]()
     env.default.disconnect_errors = (LostConnection,)
-    if how in ("commit-lost", "commit-observer-error", "rollback-failed"):
+    if how in ("commit-failed", "commit-lost", "commit-observer-error", "rollback-failed"):
         async with async_atomic():
             _fail_the_next_control_call(env, failure, seen["entered"])
             del failure  # no local of this frame may keep the error
@@ -593,20 +594,25 @@ async def _exit_kept_inside_a_raw_pin(env: ExecEnv, seen: dict[str, Any]) -> Non
 
 
 async def _exit_with_a_failing_stream_close(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
-    """A block whose exit closes an open stream before its COMMIT, RELEASE SAVEPOINT or ROLLBACK,
-    and that close fails, loses the connection or waits (held) until the task is cancelled."""
+    """A block whose exit closes an open stream before its COMMIT, RELEASE SAVEPOINT, ROLLBACK or
+    ROLLBACK TO SAVEPOINT (a nested block for the `release-` and `savepoint-rollback-` shapes, a
+    body error for the `rollback-` and `savepoint-rollback-` ones), and that close fails, loses
+    the connection or waits (held) until the task is cancelled."""
     from tests.support.executors.fakes import LostConnection
 
     marker = _Marker()
     seen["ref"] = weakref.ref(marker)
     env.default.disconnect_errors = (LostConnection,)
     async with async_atomic():
-        if how == "release-close-failed":
+        if how.startswith(("release-", "savepoint-rollback-")):
             async with async_atomic():
                 await _open_a_stream_whose_close_fails(env, how, seen)
-        await _open_a_stream_whose_close_fails(env, how, seen)
-        if how == "rollback-close-failed":
-            raise ValueError("the body failed")
+                if how.startswith("savepoint-rollback-"):
+                    raise ValueError("the body failed")
+        else:
+            await _open_a_stream_whose_close_fails(env, how, seen)
+            if how.startswith("rollback-"):
+                raise ValueError("the body failed")
 
 
 async def _open_a_stream_whose_close_fails(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
@@ -620,17 +626,107 @@ async def _open_a_stream_whose_close_fails(env: ExecEnv, how: str, seen: dict[st
     stream = executor.stream(SELECT, None, 1)
     await stream.__aenter__()
     await anext(stream)
-    if how == "commit-close-lost":
+    if how.endswith("-close-lost"):
         env.default.fail_next("stream_close", LostConnection("gone"))
-    elif how == "commit-own-close-cancelled":
+    elif how.endswith("-own-close-cancelled"):
         seen["hold"] = env.default.hold_stream_closes()  # the exit's own close waits
-    elif how == "commit-wait-cancelled":
+    elif how.endswith("-wait-cancelled"):
         hold = seen["hold"] = env.default.hold_stream_closes()
         seen["closer"] = asyncio.create_task(stream.close())  # the exit waits for this close
         await hold.wait_entered()
     else:
         env.default.fail_next("stream_close", OperationalError("the close failed"))
     seen["entered"].set()
+
+
+async def _exit_dropping_streams(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
+    """On a driver whose ROLLBACK discards open streams, a body error's ROLLBACK (passed at once,
+    a stream still open) fails (`"dropping-rollback-failed"`) or waits until the task is
+    cancelled (`"dropping-rollback-interrupted"`)."""
+    from django.db import OperationalError
+
+    from tests.support.executors.rollback_streams import drops_streams
+
+    drops_streams(env.default)
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    async with async_atomic():
+        await _open_a_stream(env)
+        failure = None if how.endswith("-interrupted") else OperationalError("rollback failed")
+        _fail_the_next_control_call(env, failure, seen["entered"])
+        del failure  # no local of this frame may keep the error
+        raise ValueError("the body failed")
+
+
+async def _open_a_stream(env: ExecEnv) -> None:
+    executor = current_executor(ALIAS)
+    assert isinstance(executor, PinnedExecutor)
+    env.default.queue([(1,), (2,)])
+    stream = executor.stream(SELECT, None, 1)
+    await stream.__aenter__()
+    await anext(stream)
+
+
+async def _exit_after_the_raw_pin(how: str, seen: dict[str, Any]) -> None:
+    """A block entered inside a raw `pin()` is left after that pin exited: by its own exit
+    (`"exit-after-the-raw-pin"`), or by closing the async generator stopped inside it
+    (`"generator-closed-after-the-raw-pin"`)."""
+    if how == "exit-after-the-raw-pin":
+        marker = _Marker()
+        seen["ref"] = weakref.ref(marker)
+        block = async_atomic()
+        async with pin(ALIAS):
+            await block.__aenter__()
+        await block.__aexit__(None, None, None)
+        return
+    generator = _stopped_inside_a_block(seen)
+    async with pin(ALIAS):
+        await anext(generator)
+    await generator.aclose()  # the exit's error is a note on GeneratorExit: aclose() returns
+    raise KeyError("the generator was closed")
+
+
+async def _stopped_inside_a_block(seen: dict[str, Any]) -> AsyncGenerator[None]:
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    async with async_atomic():
+        yield
+
+
+async def _observed(run: Coroutine[Any, Any, None]) -> None:
+    """`run` with an observer subscribed (calls then go through `hooks.Outcome`)."""
+    from asyncopation import observe
+
+    with observe(_ignore_the_event):
+        await run
+
+
+def _ignore_the_event(event: Any) -> None:
+    del event
+
+
+def _exit_scenario(
+    env: ExecEnv, monkeypatch: Any, how: str, seen: dict[str, Any]
+) -> Coroutine[Any, Any, None]:
+    if how.startswith("observed-"):
+        return _observed(_exit_scenario(env, monkeypatch, how.removeprefix("observed-"), seen))
+    if how == "gave-up":
+        return _exit_with_a_held_stream_close(env, monkeypatch, seen)
+    if how.startswith("misordered"):
+        return _exit_out_of_order(env, how, seen)
+    if how == "foreign-refused":
+        return _exit_refused_in_another_task(seen)
+    if how == "kept-inside-a-raw-pin":
+        return _exit_kept_inside_a_raw_pin(env, seen)
+    if how in _AFTER_THE_RAW_PIN:
+        return _exit_after_the_raw_pin(how, seen)
+    if how.startswith("dropping-"):
+        return _exit_dropping_streams(env, how, seen)
+    if how in _STREAM_CLOSES:
+        return _exit_with_a_failing_stream_close(env, how, seen)
+    if how in ("broken", "marked", "marked-no-cause"):
+        return _exit_marked(env, how, seen)
+    return _exit_with_a_failing_control_call(env, how, seen)
 
 
 async def _cancel_until_done(task: asyncio.Task[None]) -> BaseException | None:
@@ -646,7 +742,18 @@ async def _cancel_until_done(task: asyncio.Task[None]) -> BaseException | None:
     return await raised_by(task)
 
 
-_CANCELLED = frozenset({"nested-cancelled", "commit-own-close-cancelled", "commit-wait-cancelled"})
+_CANCELLED = frozenset(
+    {
+        "nested-cancelled",
+        "commit-own-close-cancelled",
+        "commit-wait-cancelled",
+        "rollback-own-close-cancelled",
+        "rollback-wait-cancelled",
+        "release-wait-cancelled",
+        "savepoint-rollback-wait-cancelled",
+        "dropping-rollback-interrupted",
+    }
+)
 _STREAM_CLOSES = frozenset(
     {
         "commit-close-failed",
@@ -655,15 +762,21 @@ _STREAM_CLOSES = frozenset(
         "release-close-failed",
         "commit-own-close-cancelled",
         "commit-wait-cancelled",
+        "rollback-own-close-cancelled",
+        "rollback-wait-cancelled",
+        "release-wait-cancelled",
+        "savepoint-rollback-wait-cancelled",
     }
 )
+_AFTER_THE_RAW_PIN = frozenset({"exit-after-the-raw-pin", "generator-closed-after-the-raw-pin"})
 _NO_FAILING_CONTROL_CALL = frozenset(
     {"broken", "marked", "marked-no-cause", "gave-up", "misordered", "foreign-refused"}
+    | _AFTER_THE_RAW_PIN
 )
 
 
 def _exit_errors() -> dict[str, type[BaseException]]:
-    from django.db import InterfaceError, OperationalError
+    from django.db import IntegrityError, InterfaceError, OperationalError
     from django.db.transaction import TransactionManagementError
 
     from asyncopation import ConcurrentQueryError
@@ -677,6 +790,7 @@ def _exit_errors() -> dict[str, type[BaseException]]:
         "gave-up": TransactionManagementError,
         "misordered": RuntimeError,
         "misordered-rollback-failed": RuntimeError,
+        "commit-failed": IntegrityError,
         "commit-lost": LostConnection,
         "commit-observer-error": ValueError,
         "rollback-failed": ValueError,
@@ -691,6 +805,18 @@ def _exit_errors() -> dict[str, type[BaseException]]:
         "release-close-failed": OperationalError,
         "commit-own-close-cancelled": asyncio.CancelledError,
         "commit-wait-cancelled": asyncio.CancelledError,
+        "rollback-own-close-cancelled": asyncio.CancelledError,
+        "rollback-wait-cancelled": asyncio.CancelledError,
+        "release-wait-cancelled": asyncio.CancelledError,
+        "savepoint-rollback-wait-cancelled": asyncio.CancelledError,
+        "dropping-rollback-failed": ValueError,
+        "dropping-rollback-interrupted": asyncio.CancelledError,
+        "observed-commit-lost": LostConnection,
+        "observed-rollback-failed": ValueError,
+        "observed-release-failed": InterfaceError,
+        "observed-commit-close-failed": OperationalError,
+        "exit-after-the-raw-pin": ConcurrentQueryError,
+        "generator-closed-after-the-raw-pin": KeyError,  # the scenario's own, after aclose()
     }
 
 
@@ -715,7 +841,8 @@ async def exit_error_leaves_the_block_frame_alive(
     (marked with a cause), `"marked-no-cause"`, or `"gave-up"` (its task is being cancelled and
     its COMMIT gave up waiting for another task's close of its stream, past the lowered bound);
     `"misordered"` leaves the outermost block while a block it encloses is open, and
-    `"misordered-rollback-failed"` also fails its ROLLBACK; `"commit-lost"` loses the connection
+    `"misordered-rollback-failed"` also fails its ROLLBACK; `"commit-failed"` fails the COMMIT
+    with a database error (the exit then rolls back); `"commit-lost"` loses the connection
     at COMMIT, `"commit-observer-error"` fails it with an error that is not the database's (the
     state stays marked until the pin exits); `"rollback-failed"` fails the ROLLBACK after a body
     error; `"release-failed"` fails a nested block's RELEASE SAVEPOINT,
@@ -726,24 +853,18 @@ async def exit_error_leaves_the_block_frame_alive(
     The exit closes an open stream first and that close fails (`"commit-close-failed"`,
     `"rollback-close-failed"` after a body error, `"release-close-failed"` in a nested block),
     loses the connection (`"commit-close-lost"`), or waits until the task is cancelled: the
-    exit's own close (`"commit-own-close-cancelled"`) or its wait for another task's close
-    (`"commit-wait-cancelled"`)."""
+    exit's own close (`"commit-own-close-cancelled"`, `"rollback-own-close-cancelled"`) or its
+    wait for another task's close (`"commit-wait-cancelled"`, `"rollback-wait-cancelled"`, and in
+    a nested block `"release-wait-cancelled"`, `"savepoint-rollback-wait-cancelled"`). On a
+    driver whose ROLLBACK discards open streams, a body error's ROLLBACK fails
+    (`"dropping-rollback-failed"`) or waits until the task is cancelled
+    (`"dropping-rollback-interrupted"`). An `observed-` shape runs the shape it names with an
+    observer subscribed. `"exit-after-the-raw-pin"` leaves a block entered inside a raw `pin()`
+    after that pin exited, and `"generator-closed-after-the-raw-pin"` closes there an async
+    generator stopped inside a block (the scenario then raises `KeyError`). Each shape is one of
+    the exits ADR-0011 Validation names."""
     seen: dict[str, Any] = {"entered": asyncio.Event()}
-    if how == "gave-up":
-        run = _exit_with_a_held_stream_close(env, monkeypatch, seen)
-    elif how.startswith("misordered"):
-        run = _exit_out_of_order(env, how, seen)
-    elif how == "foreign-refused":
-        run = _exit_refused_in_another_task(seen)
-    elif how == "kept-inside-a-raw-pin":
-        run = _exit_kept_inside_a_raw_pin(env, seen)
-    elif how in _STREAM_CLOSES:
-        run = _exit_with_a_failing_stream_close(env, how, seen)
-    elif how in ("broken", "marked", "marked-no-cause"):
-        run = _exit_marked(env, how, seen)
-    else:
-        run = _exit_with_a_failing_control_call(env, how, seen)
-
+    run = _exit_scenario(env, monkeypatch, how, seen)
     gc.collect()
     gc.disable()
     task: asyncio.Task[None] | None = None
@@ -805,10 +926,13 @@ class KeptStateAfterThePin:
     kept_before: bool  # the refused exit left the block's state in the slot
     slot_after: Any  # the executor's `transaction` slot once the pin exited
     rollback_exc_after: BaseException | None  # the kept state's error once the pin exited
+    needs_rollback_after: bool  # the kept state's mark once the pin exited
     pin_error: BaseException | None  # what leaving the pin raised
 
 
-async def kept_state_after_a_raw_pin_exit(env: ExecEnv, *, pin_exit_fails: bool) -> Any:
+async def kept_state_after_a_raw_pin_exit(
+    env: ExecEnv, *, pin_exit_fails: bool
+) -> KeptStateAfterThePin:
     """Inside a raw `pin()`, another task's exit of a block the owner entered is refused, so the
     block's state stays marked in the executor's slot; then the pin exits, normally or with a
     stream close that fails (`pin_exit_fails`: a stream the block opened is still open)."""
@@ -837,5 +961,6 @@ async def kept_state_after_a_raw_pin_exit(env: ExecEnv, *, pin_exit_fails: bool)
         seen["kept"],
         seen["executor"].transaction,
         seen["state"].rollback_exc,
+        seen["state"].needs_rollback,
         pin_error,
     )

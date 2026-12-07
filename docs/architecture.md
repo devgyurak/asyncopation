@@ -245,7 +245,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   (`OperationalError`), counts acquires in progress as `waiting` and bounds `close()`
   (`wait_closed()`, then `terminate()`). Streams use an unbuffered `SSCursor` (a buffered cursor
   with `DISABLE_SERVER_SIDE_CURSORS`, which reads its result set when it runs; its close reads
-  only a call's further results, under the same bounds, and is never abandoned). An early exit drains
+  only a call's further results, under the same bounds, and is never discarded at once: past
+  its bound it is abandoned too). An early exit drains
   the rest: inside a transaction with no total bound (the transaction needs the connection; one
   WARNING on the `asyncopation.drivers.mysql` logger past 5 s), outside one and while the task is
   being cancelled for at most 5 s, after which the connection is discarded (inside a transaction

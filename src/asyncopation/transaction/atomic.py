@@ -472,6 +472,10 @@ class AsyncAtomic:
                 if result is not None or state.ended or executor.broken:
                     executor.transaction = None
                     state.rollback_exc = None  # the state is done: it must not keep the error
+                elif executor.transaction is not state:
+                    # An enclosing raw `pin()` exited first, and its exit already dropped the
+                    # state (ADR-0001 Decision 10b): nothing reaches it, so it keeps no error.
+                    state.rollback_exc = None
                 else:
                     # The exit did not end the transaction (a request refused in another task, a
                     # cancelled wait for another task's stream close, or an error that is not the
@@ -512,10 +516,16 @@ class AsyncAtomic:
     async def _leave_pin(record: _Record, outgoing: BaseException | None) -> None:
         """Exit the block's pin with the exception that will propagate (the pin logs its own
         teardown errors then), or normally."""
-        if outgoing is None:
-            await record.pin.__aexit__(None, None, None)
-        else:
-            await record.pin.__aexit__(type(outgoing), outgoing, outgoing.__traceback__)
+        try:
+            if outgoing is None:
+                await record.pin.__aexit__(None, None, None)
+            else:
+                await record.pin.__aexit__(type(outgoing), outgoing, outgoing.__traceback__)
+        finally:
+            # When the pin exit raises, this frame is in that error's traceback (Python 3.12:
+            # through the pin generator's frame too): kept, `outgoing` would keep the block's
+            # frame alive until the cyclic GC runs.
+            del outgoing
 
     # -- decorator -------------------------------------------------------------------------
     def __call__[**P, R](

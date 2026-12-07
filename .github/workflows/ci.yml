@@ -57,6 +57,11 @@ jobs:
         env:
           ASYNCOPATION_REQUIRE_MYSQLDB: "1"
         run: uv run pytest tests/unit/django_drift tests/unit/compile
+      # The check job runs the unit tests on the default Python only: once per Python of the
+      # matrix here (behaviour around frames and reference cycles differs between versions).
+      - name: unit tests on this Python
+        if: matrix.db == 'postgresql'
+        run: make test-unit
       - name: compose_sql against the pure-Python psycopg (needs the system libpq)
         if: matrix.db == 'postgresql'
         run: |

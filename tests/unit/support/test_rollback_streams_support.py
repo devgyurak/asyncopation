@@ -36,6 +36,8 @@ async def test_the_loop_finalizer_scenario_restores_the_loop_s_exception_handler
         pytest.param("raised-again", ["_hold_and_raise_again.kept"], id="raised-again"),
         pytest.param("kept-by-the-catcher", ["_caught_and_kept.kept"], id="kept-by-the-catcher"),
         pytest.param("in-a-list", ["_raise_from_a_list.errors"], id="in-a-list"),
+        pytest.param("in-a-tuple", ["_raise_from_a_tuple.errors"], id="in-a-tuple"),
+        pytest.param("other-errors-in-a-list", [], id="other-errors-in-a-list"),
     ],
 )
 def test_frame_locals_holding_names_every_local_that_refers_to_the_error(case, held):

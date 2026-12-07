@@ -405,6 +405,14 @@ async def test_the_pin_exit_drops_the_error_of_a_state_left_in_the_slot(execenv,
     assert kept.rollback_exc_after is None
 
 
+@pytest.mark.parametrize("pin_exit_fails", [False, True], ids=["normal", "pin-exit-raises"])
+async def test_the_pin_exit_keeps_the_mark_of_a_state_left_in_the_slot(execenv, pin_exit_fails):
+    # when
+    kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=pin_exit_fails)
+    # then: only the error is forgotten (forget_rollback_exc)
+    assert kept.needs_rollback_after is True
+
+
 async def test_a_raw_pin_exit_whose_stream_close_fails_still_raises_that_failure(execenv):
     # when
     kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=True)

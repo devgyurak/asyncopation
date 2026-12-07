@@ -8,6 +8,7 @@ from django.db.transaction import TransactionManagementError
 from asyncopation import ConcurrentQueryError
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE
 from tests.support.transaction.unit_atomic import (
+    body_error_left_after_the_raw_pin,
     kept_state_after_a_raw_pin_exit,
     nested_block_left_after_the_outer_one_and_the_raw_pin,
     statement_after_a_refused_exit_inside_a_pin,
@@ -431,6 +432,7 @@ async def test_a_nested_block_without_savepoint_left_after_its_outer_block_and_t
     assert type(left.nested_error) is TransactionManagementError
     assert str(left.nested_error) == MARKED_EXIT_MESSAGE
     assert left.nested_error.__cause__ is None
+    assert left.after_outer == (True, None)
 
 
 async def test_a_nested_block_with_a_savepoint_left_after_its_outer_block_and_the_raw_pin_is_refused(
@@ -438,6 +440,28 @@ async def test_a_nested_block_with_a_savepoint_left_after_its_outer_block_and_th
 ):
     # when
     left = await nested_block_left_after_the_outer_one_and_the_raw_pin(savepoint=True)
-    # then: its RELEASE SAVEPOINT is a request on the closed pin
+    # then: its RELEASE SAVEPOINT is a request on the closed pin, and that error is not kept on
+    # the state
     assert type(left.outer_error) is ConcurrentQueryError
     assert type(left.nested_error) is ConcurrentQueryError
+    assert left.after_nested == (True, None)
+
+
+async def test_a_body_error_left_after_the_raw_pin_stays_the_marked_exit_cause(execenv):
+    # when
+    left = await body_error_left_after_the_raw_pin(savepoint=False)
+    # then: the state keeps the body's own exception (ADR-0011 Decision 7)
+    assert type(left.body_error) is ValueError
+    assert type(left.middle_error) is TransactionManagementError
+    assert left.middle_error.__cause__ is left.body_error
+
+
+async def test_a_refused_rollback_to_after_the_raw_pin_leaves_no_marked_exit_cause(execenv):
+    # when
+    left = await body_error_left_after_the_raw_pin(savepoint=True)
+    # then: the refused ROLLBACK TO SAVEPOINT is a note on the body's exception, and the error it
+    # marked the state with is dropped (ADR-0011 Decision 7)
+    assert type(left.body_error) is ValueError
+    assert "ConcurrentQueryError" in left.body_error.__notes__[0]
+    assert type(left.middle_error) is TransactionManagementError
+    assert left.middle_error.__cause__ is None

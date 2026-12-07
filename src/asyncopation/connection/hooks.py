@@ -311,7 +311,13 @@ def _emit(subscribers: Subscribers, full: QueryEvent, bare: QueryEvent) -> None:
         if result is not None and inspect.isawaitable(result):
             _discard_awaitable(subscription.fn, result, full.name)
     if abort is not None:
-        raise abort
+        try:
+            raise abort
+        finally:
+            # Raised from this frame: kept, `abort` would keep, through its traceback, this frame
+            # and the caller's (an `async_atomic` block's, at its COMMIT or ROLLBACK) alive until
+            # the cyclic GC runs.
+            del abort
 
 
 class Outcome:

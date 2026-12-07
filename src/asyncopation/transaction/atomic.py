@@ -485,11 +485,18 @@ class AsyncAtomic:
                     # database's): the state stays, marked, so that the owner's next statement is
                     # refused by the gate instead of running in a transaction without its state.
                     state.mark_for_rollback(exit_failure)
-            elif executor.transaction is not state:
-                # An enclosing raw `pin()` exited and dropped the state: the error this nested
-                # exit's core marked it with (the closed pin's, or that of an exit out of nesting
-                # order) reaches no gate, and the outermost exit, which drops it, may already
-                # have run; kept, it would keep this frame alive until the cyclic GC runs.
+            elif executor.transaction is not state and state.rollback_exc is not exc:
+                # The slot no longer holds the state: an enclosing raw `pin()` exited, or the
+                # outermost block's exit ran first (out of nesting order, or in another task,
+                # refused), and that exit (or its pin exit) dropped it (ADR-0001 Decision 10b).
+                # The error this nested exit's core marked it with (the closed pin's
+                # `ConcurrentQueryError`, or the `RuntimeError` of an exit out of nesting order) is
+                # dropped: the outermost exit, which would drop it, may already have run, and
+                # kept, it would keep this frame alive until the cyclic GC runs; a
+                # `savepoint=False` block enclosing this one, left later, then raises its
+                # marked-exit error without a cause. The body's own exception, which marks the
+                # state of a block without a savepoint, stays: it propagates from here anyway, and
+                # it stays the cause of that error.
                 state.forget_rollback_exc()
             # Taken now: the pin exit forgets `broken_by`.
             broken_by = None if executor.broken_by is None else _describe(executor.broken_by)
@@ -520,6 +527,8 @@ class AsyncAtomic:
             # `misordered`) keeps, through its traceback, this frame and the block's alive until
             # the cyclic GC runs. `exc` too, on Python 3.12, once the pin exit raised another
             # error: its traceback then holds the pin generator's frame, and through it this one.
+            # `tb` goes with it: it holds the block's frame as `exc`'s traceback does (no listed
+            # shape needs it on its own).
             del outgoing, exit_failure, result, exc, tb
 
     @staticmethod

@@ -9,7 +9,6 @@ from django.db.transaction import TransactionManagementError
 from tests.support.transaction.unit_atomic import (
     EXIT_HOWS,
     EXIT_PATH_SHAPES,
-    EXIT_PATHS,
     EXIT_SHAPES,
     exit_error_leaves_the_block_frame_alive,
     nested_exit_failing_after_a_block_error,
@@ -128,15 +127,9 @@ async def test_each_exit_shape_raises_its_own_error(execenv, monkeypatch, how, e
 async def test_each_exit_shape_reaches_its_own_path(execenv, monkeypatch, how, path):
     # when
     frame = await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how=how)
-    # then: its driver calls, its observer events, and the kind of driver it ran on
+    # then: its driver and control calls, its observer events, its other exits, the chain of the
+    # error it raised, and the kind of driver it ran on
     assert frame.path == path
-
-
-def test_every_exit_shape_names_its_path():
-    # when
-    named = list(EXIT_PATHS)
-    # then
-    assert named == EXIT_HOWS
 
 
 async def test_the_exit_that_gave_up_raises_the_wait_bound_error(execenv, monkeypatch):

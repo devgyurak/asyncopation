@@ -300,9 +300,10 @@ takes longer than 5 s to read loses the outer transaction on MySQL / MariaDB (it
 raises `TransactionManagementError`), while PostgreSQL closes its cursor at once and the outer
 block commits. A stream held by an async generator that you leave without closing it is closed
 later by the event loop in another task. With unbuffered streams the outermost block's ROLLBACK
-does not wait for that close (with `DISABLE_SERVER_SIDE_CURSORS` it does, with no time limit); a
-COMMIT or savepoint request does (up to 5 s once the task is being cancelled, and a cancellation during the wait
-rolls back at once: `TransactionManagementError` past 5 s). So close such a
+does not wait for that close, and a COMMIT or savepoint request does (up to 5 s once the task is
+being cancelled, and a cancellation during the wait rolls back at once: `TransactionManagementError`
+past 5 s); with `DISABLE_SERVER_SIDE_CURSORS` the ROLLBACK, a COMMIT and a savepoint request all
+wait for it, with no time limit. So close such a
 generator in the task that iterates it: `async with contextlib.aclosing(gen()) as rows:`. A
 `LOCK TABLES` that is not ended with `UNLOCK TABLES` stays on the pooled connection when it is
 returned (the driver does not track it), and so does any other session state you set yourself.

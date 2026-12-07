@@ -474,14 +474,23 @@ class AsyncAtomic:
                     state.rollback_exc = None  # the state is done: it must not keep the error
                 elif executor.transaction is not state:
                     # An enclosing raw `pin()` exited first, and its exit already dropped the
-                    # state (ADR-0001 Decision 10b): nothing reaches it, so it keeps no error.
-                    state.rollback_exc = None
+                    # state (ADR-0001 Decision 10b): only a nested block still open on it reaches
+                    # it - a nested `savepoint=False` one then raises its marked-exit error,
+                    # without a cause (the error would keep this frame alive until the cyclic GC
+                    # runs).
+                    state.mark_for_rollback(None)
                 else:
                     # The exit did not end the transaction (a request refused in another task, a
                     # cancelled wait for another task's stream close, or an error that is not the
                     # database's): the state stays, marked, so that the owner's next statement is
                     # refused by the gate instead of running in a transaction without its state.
                     state.mark_for_rollback(exit_failure)
+            elif executor.transaction is not state:
+                # An enclosing raw `pin()` exited and dropped the state: the error this nested
+                # exit's core marked it with (the closed pin's, or that of an exit out of nesting
+                # order) reaches no gate, and the outermost exit, which drops it, may already
+                # have run; kept, it would keep this frame alive until the cyclic GC runs.
+                state.forget_rollback_exc()
             # Taken now: the pin exit forgets `broken_by`.
             broken_by = None if executor.broken_by is None else _describe(executor.broken_by)
             # The pin exit that closes the executor drops a state kept marked here, and its
@@ -509,8 +518,9 @@ class AsyncAtomic:
         finally:
             # Raised from this frame: a local that keeps the error (`result` through
             # `misordered`) keeps, through its traceback, this frame and the block's alive until
-            # the cyclic GC runs. `exc` stays: it is the caller's.
-            del outgoing, exit_failure, result
+            # the cyclic GC runs. `exc` too, on Python 3.12, once the pin exit raised another
+            # error: its traceback then holds the pin generator's frame, and through it this one.
+            del outgoing, exit_failure, result, exc, tb
 
     @staticmethod
     async def _leave_pin(record: _Record, outgoing: BaseException | None) -> None:
@@ -522,9 +532,9 @@ class AsyncAtomic:
             else:
                 await record.pin.__aexit__(type(outgoing), outgoing, outgoing.__traceback__)
         finally:
-            # When the pin exit raises, this frame is in that error's traceback (Python 3.12:
-            # through the pin generator's frame too): kept, `outgoing` would keep the block's
-            # frame alive until the cyclic GC runs.
+            # On Python 3.12, when the pin exit raises, this frame is in that error's traceback
+            # through the pin generator's frame: kept, `outgoing` would keep the block's frame
+            # alive until the cyclic GC runs.
             del outgoing
 
     # -- decorator -------------------------------------------------------------------------

@@ -323,7 +323,10 @@ class Outcome:
     driver call; ``failures`` collects every exception a driver call (or a stream's open or close)
     raised - all of them, since an interceptor may retry and a later attempt's error must not
     hide an earlier cancellation. A failed chunk read is not recorded here: the pinned stream
-    reports it itself (no hook runs while a chunk is read)."""
+    reports it itself (no hook runs while a chunk is read). The pinned executor reads
+    ``failures`` and then empties them, whether the call raised or returned (an interceptor
+    swallowed or retried a failure): kept, an error's traceback would keep the frames that hold
+    the outcome alive until the cyclic GC runs."""
 
     __slots__ = ("failures", "reached")
 
@@ -479,7 +482,8 @@ async def _observed_statement(
 
 
 class _CountingChunks:
-    """The chunk iterator of an observed stream: counts rows and remembers a failed read.
+    """The chunk iterator of an observed stream: counts rows and remembers a failed read until the
+    stream's finished event reported it.
 
     A plain class, not an async generator (which would need its own finalizer)."""
 
@@ -568,20 +572,25 @@ class _ObservedStream:
         assert call is not None
         assert chunks is not None
         try:
-            suppress = await self._manager.__aexit__(exc_type, exc, tb)
-        except BaseException as failure:
-            if self._outcome is not None:
-                self._outcome.failures.append(failure)
-            _finish_after(call, failure, _stream_error(chunks, exc, failure))
-            raise
-        try:
-            call.finish(chunks.rows, _stream_error(chunks, exc, None))
-        except BaseException as late:
-            if exc is None or suppress:
+            try:
+                suppress = await self._manager.__aexit__(exc_type, exc, tb)
+            except BaseException as failure:
+                if self._outcome is not None:
+                    self._outcome.failures.append(failure)
+                _finish_after(call, failure, _stream_error(chunks, exc, failure))
                 raise
-            if late is not exc:
-                exc.add_note(f"asyncopation: a query_finished observer also raised {late!r}")
-        return suppress  # the block's own exception, if any, propagates unchanged
+            try:
+                call.finish(chunks.rows, _stream_error(chunks, exc, None))
+            except BaseException as late:
+                if exc is None or suppress:
+                    raise
+                if late is not exc:
+                    exc.add_note(f"asyncopation: a query_finished observer also raised {late!r}")
+            return suppress  # the block's own exception, if any, propagates unchanged
+        finally:
+            # Reported: the frames that hold the stream are in a failed read's traceback, and
+            # kept it would keep them alive until the cyclic GC runs.
+            chunks.error = None
 
 
 def _stream_error(

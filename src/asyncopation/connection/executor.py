@@ -491,16 +491,20 @@ class PinnedExecutor:
         assert self._connection is not None
         return self._connection
 
-    def _driver_failed(self, exc: BaseException, outcome: hooks.Outcome | None) -> None:
-        """``exc`` left a call: unobserved, it is the driver's own; observed (ADR-0005), only what
-        the driver itself raised counts (``outcome.failures``) - an exception an observer or
-        interceptor raised never reached the connection and breaks nothing."""
-        for failure in (exc,) if outcome is None else outcome.failures:
+    def _driver_failed(self, exc: BaseException | None, outcome: hooks.Outcome | None) -> None:
+        """``exc`` left a call (``None``: the call returned): unobserved, it is the driver's own;
+        observed (ADR-0005), only what the driver itself raised counts (``outcome.failures``) - an
+        exception an observer or interceptor raised never reached the connection and breaks
+        nothing, and a failure an interceptor swallowed or retried still does."""
+        if outcome is None:
+            if exc is not None:
+                self._statement_failed(exc)
+            return
+        for failure in outcome.failures:
             self._statement_failed(failure)
-        if outcome is not None:
-            # Read: the frames that hold `outcome` are in these errors' tracebacks, and kept they
-            # would keep the caller's frames alive until the cyclic GC runs.
-            outcome.failures.clear()
+        # Read: the frames that hold `outcome` are in these errors' tracebacks, and kept they
+        # would keep the caller's frames alive until the cyclic GC runs.
+        outcome.failures.clear()
 
     def _statement_failed(self, exc: BaseException) -> None:
         """A cancellation (or a lost connection) inside a transaction ends it: the driver closes
@@ -533,9 +537,8 @@ class PinnedExecutor:
             raise
         else:
             if outcome is not None:
-                # An interceptor swallowed a driver failure: the connection still saw it.
-                for failure in outcome.failures:
-                    self._statement_failed(failure)
+                # An interceptor swallowed or retried a driver failure: the connection still saw it.
+                self._driver_failed(None, outcome)
             return result
         finally:
             self._busy = False

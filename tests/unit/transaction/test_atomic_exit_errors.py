@@ -1,12 +1,15 @@
 """Errors on the exit path never replace the block's exception; a nested exit that fails with an
-exception Django's clauses do not handle marks the transaction (ADR-0011 Decision 9). No error an
-exit raises keeps the block's frame alive through a reference cycle (ADR-0011 Decision 7)."""
+exception Django's clauses do not handle marks the transaction (ADR-0011 Decision 9). The exit
+shapes ADR-0011 Validation lists keep no frame alive through a reference cycle (ADR-0011
+Decision 7)."""
 
 import pytest
 from django.db.transaction import TransactionManagementError
 
 from tests.support.transaction.unit_atomic import (
     EXIT_HOWS,
+    EXIT_PATH_SHAPES,
+    EXIT_PATHS,
     EXIT_SHAPES,
     exit_error_leaves_the_block_frame_alive,
     nested_exit_failing_after_a_block_error,
@@ -119,6 +122,21 @@ async def test_each_exit_shape_raises_its_own_error(execenv, monkeypatch, how, e
     frame = await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how=how)
     # then
     assert frame.error_type is expected
+
+
+@pytest.mark.parametrize(("how", "path"), EXIT_PATH_SHAPES)
+async def test_each_exit_shape_reaches_its_own_path(execenv, monkeypatch, how, path):
+    # when
+    frame = await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how=how)
+    # then: its driver calls, its observer events, and the kind of driver it ran on
+    assert frame.path == path
+
+
+def test_every_exit_shape_names_its_path():
+    # when
+    named = list(EXIT_PATHS)
+    # then
+    assert named == EXIT_HOWS
 
 
 async def test_the_exit_that_gave_up_raises_the_wait_bound_error(execenv, monkeypatch):

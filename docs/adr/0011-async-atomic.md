@@ -57,7 +57,7 @@
   not marked for rollback))
 - Depends on amendments made in the same PR: ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7,
   ADR-0007 Option D and Decisions 1 and 5
-- Amended: 2026-12-01, revised 2026-12-05, 2026-12-06 and 2026-12-07 (#7, PR #99) - Decision 3 (MySQL/MariaDB streaming unbuffered: the outermost `_Rollback` with a stream open discards the connection instead of draining; the outermost ROLLBACK does not wait for a stream close under way in another task; before a savepoint request or the COMMIT that close is awaited with a guard - at most 5 s while the task is being cancelled - and past that bound, or when a cancellation lands during the wait, the transaction is ended by the discarding ROLLBACK), Decision 11 (ii) (that ROLLBACK closes the connection without sending; while the task is being cancelled a cancelled nested exit drains for at most 5 s, past it the transaction is broken; a stream close under way in another task is awaited with that guard before a nested request or the COMMIT, never at the outermost ROLLBACK), Decision 7 (a broken block's marked-exit error names the failure that broke the transaction in a note; the errors of the exit shapes Validation lists do not keep the block's frame alive through a reference cycle, nor does one the exit core handled before it returned, nor one a stream close of the exit raised (narrowed 2026-12-07 from "no error the exit raises"); a state kept marked for the owner's next statement is cleared from the slot, its error dropped, by the pin exit that closes the executor (revised 2026-12-07)), Decision 4 (the `TransactionState` Protocol's `forget_rollback_exc()`, revised 2026-12-07), Decision 8 (the broken check now precedes the busy check), Decision 12 (what the ROLLBACK event means then, and which stream closes break the transaction), Validation (new items, one of them on the frame-alive unit test); depends on the amendments of the same PR to ADR-0001 (Decisions 7 and 10b), ADR-0003 (Decisions 2, 5 and 7) and ADR-0005 (Decisions 1 and 7); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect reviews, oldest first: 2026-12-01 to 2026-12-05, the drafts and the review rounds before the PR opened, their changes applied; 2026-12-06, first: APPROVE WITH CHANGES, 1 change applied: Decision 7's frame and rollback_exc revision checked against drive(), AsyncAtomic.__aexit__ and the frame-alive unit test, with the kept-marked-state exception, and the wording pass of Decision 12; 2026-12-06, second: APPROVE WITH CHANGES, 1 change applied (the executor's `transaction` slot wording): the drive loop's return path, the kept-marked state cleared once the pin exit closed the executor and the widened Validation item, checked against drive(), AsyncAtomic.__aexit__ and the exit-shape and refused-exit unit tests; 2026-12-07, first: APPROVE WITH CHANGES, 4 changes applied: Decisions 3, 4 and 7 (the pin exit drops a kept state's error through `forget_rollback_exc()`, stream-close exit shapes, buffered streaming) and Validation, checked against _invalidate, _close_streams_of, AsyncAtomic.__aexit__ and exit_core; 2026-12-07, second: APPROVE WITH CHANGES, 3 changes applied: Decision 7 narrowed to the exit shapes Validation lists (maintainer decision 2026-12-07), Decision 4's kept state, Validation's shape list and Python versions, checked against PinnedExecutor.rollback, _rollback_dropping_streams, _driver_failed, AsyncAtomic.__aexit__ and _leave_pin)
+- Amended: 2026-12-01, revised 2026-12-05, 2026-12-06 and 2026-12-07 (#7, PR #99) - Decision 3 (MySQL/MariaDB streaming unbuffered: the outermost `_Rollback` with a stream open discards the connection instead of draining; the outermost ROLLBACK does not wait for a stream close under way in another task; before a savepoint request or the COMMIT that close is awaited with a guard - at most 5 s while the task is being cancelled - and past that bound, or when a cancellation lands during the wait, the transaction is ended by the discarding ROLLBACK), Decision 11 (ii) (that ROLLBACK closes the connection without sending; while the task is being cancelled a cancelled nested exit drains for at most 5 s, past it the transaction is broken; a stream close under way in another task is awaited with that guard before a nested request or the COMMIT, never at the outermost ROLLBACK), Decision 7 (a broken block's marked-exit error names the failure that broke the transaction in a note; the errors of the exit shapes Validation lists do not keep the block's frame alive through a reference cycle (narrowed 2026-12-07, maintainer decision 2026-12-07, from "no error the exit raises"; the shapes the review found outside the list were fixed and added to it, maintainer decision 2026-12-07); a state kept marked for the owner's next statement is cleared from the slot, its error dropped, by the pin exit that closes the executor, and a block left after that pin ended keeps no error on its state, an outermost one marking it (revised 2026-12-07)), Decision 4 (the `TransactionState` Protocol's `forget_rollback_exc()`, revised 2026-12-07), Decision 8 (the broken check now precedes the busy check), Decision 12 (what the ROLLBACK event means then, and which stream closes break the transaction), Validation (new items, one of them on the frame-alive unit test); depends on the amendments of the same PR to ADR-0001 (Decisions 7 and 10b), ADR-0003 (Decisions 2, 5 and 7) and ADR-0005 (Decisions 1 and 7); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect reviews, oldest first: 2026-12-01 to 2026-12-05, before the PR opened, the drafts and their re-reviews, their changes applied, the last of them (2026-12-05) APPROVE: Decisions 3, 7, 8, 11 (ii) and 12 checked against close_streams(), exit_core and the narrowed quiet-drain rule, scoped to begin(); 2026-12-06, first: APPROVE WITH CHANGES, 1 change applied: Decision 7's frame and rollback_exc revision checked against drive(), AsyncAtomic.__aexit__ and the frame-alive unit test, with the kept-marked-state exception, and the wording pass of Decision 12; 2026-12-06, second: APPROVE WITH CHANGES, 1 change applied (the executor's `transaction` slot wording): the drive loop's return path, the kept-marked state cleared once the pin exit closed the executor and the widened Validation item, checked against drive(), AsyncAtomic.__aexit__ and the exit-shape and refused-exit unit tests; 2026-12-07, first: APPROVE WITH CHANGES, 4 changes applied: Decisions 3, 4 and 7 (the pin exit drops a kept state's error through `forget_rollback_exc()`, stream-close exit shapes, buffered streaming) and Validation, checked against _invalidate, _close_streams_of, AsyncAtomic.__aexit__ and exit_core; 2026-12-07, second: APPROVE WITH CHANGES, 3 changes applied: Decision 7 narrowed to the exit shapes Validation lists (maintainer decision 2026-12-07), Decision 4's kept state, Validation's shape list and Python versions, checked against PinnedExecutor.rollback, _rollback_dropping_streams, _driver_failed, AsyncAtomic.__aexit__ and _leave_pin; 2026-12-07, third: APPROVE WITH CHANGES, 5 changes applied: Decision 7's handled-error clause limited to the listed shapes (header and body), a nested block left after its outermost block and the raw `pin()` drops its own exit's error (two shapes added, maintainer decision 2026-12-07), and Validation's driver conditions, groups and 44 shapes, checked against AsyncAtomic.__aexit__, exit_core, _exit_out_of_order, PinnedExecutor.close_streams, _driver_failed and _ObservedStream.__aexit__)
 
 ## Context
 Django 6.1.3 has no async transaction API: `django/db/transaction.py` and
@@ -370,11 +370,11 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    of that error, "the transaction was broken by ...", and the cause stays empty; the error is
    built outside the exit's frame, so no frame of the block keeps it - and with it the block's
    locals - alive through a reference cycle; revised 2026-12-06 and 2026-12-07: neither do the
-   errors of the other exit shapes the Validation item lists (narrowed 2026-12-07 from "no error
-   the exit raises": the guarantee is that of the listed shapes, which the unit test runs, not of
-   every possible exit), nor an error the exit core handled before it returned or raised another
-   (the drive loop forgets the error it last threw into the core on every way out), and a
-   finished transaction's state forgets `rollback_exc`.
+   errors of the other exit shapes the Validation item lists (narrowed 2026-12-07, maintainer
+   decision 2026-12-07, from "no error the exit raises": the guarantee is that of the listed
+   shapes, which the unit test runs, not of every possible exit); in them the drive loop forgets
+   the error it last threw into the core on every way out, and a finished transaction's state
+   forgets `rollback_exc`.
    A state kept marked in the executor's `transaction` slot for the owner's next statement (an
    exit whose request failed without ending the transaction or breaking it: refused by the owner
    check, cancelled while it waited for another task's stream close before its ROLLBACK or COMMIT
@@ -385,8 +385,16 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
    block's own or the enclosing raw `pin()`'s, also when it raises) clears the slot and drops the
    error through the Protocol's `forget_rollback_exc()` (revised 2026-12-07: until then only the
    block's own pin exit did, so a state left inside a raw `pin()` kept its error, and the block's
-   frames, after that pin ended); a block left after its enclosing raw `pin()` ended finds its
-   state already out of the slot and does not mark it again*). This holds at **every** level (*amended 2026-11-30, PR #88:* a block
+   frames, after that pin ended); a block left after its enclosing raw `pin()` ended finds its state already out of the slot
+   and keeps no error on it: an outermost one marks it without an error, so that a nested
+   `savepoint=False` block left after it raises the marked-exit error without a cause, and a
+   nested one drops the error its own exit marked it with, if any (the closed pin's
+   `ConcurrentQueryError` of its RELEASE or ROLLBACK TO SAVEPOINT, Decision 9, the
+   `RuntimeError` of an exit out of nesting order, Decision 6, or, without a savepoint, the
+   block's own exception), which still propagates (revised 2026-12-07: the outermost one had
+   dropped the error and left the state unmarked, so that nested block's exit raised nothing,
+   and a nested one kept its error, and with it its frames, until the cyclic GC ran; fixed
+   under the maintainer decision of 2026-12-07)*). This holds at **every** level (*amended 2026-11-30, PR #88:* a block
    exited out of nesting order raises the `RuntimeError` of Decision 6 instead): a nested block that silently loses its
    writes is the same bug as an outermost one, and an outer block can catch the error. At the
    outermost level the error is raised after the pin has exited. A realistic broken case is an
@@ -684,28 +692,39 @@ by a layer above it; the transaction-control requests need none of `run_core`'s 
   connection (MySQL/MariaDB; PostgreSQL closes the cursor and keeps it).
 - *Added 2026-12-06, revised 2026-12-07 (#7, PR #99):* unit: with the cyclic GC off, the error
   of none of these exit shapes (`EXIT_SHAPES` in `tests/support/transaction/unit_atomic.py`; the
-  guarantee of Decision 7 is theirs) keeps the block's frame alive - the marked-exit error (marked with and without a cause, broken, a
-  COMMIT that gave up waiting for another task's stream close), an exit out of nesting order
-  (also with a failing ROLLBACK), a COMMIT that lost the connection or failed with an error that
-  is not the database's or with a database error (then rolled back), a ROLLBACK or ROLLBACK TO
-  SAVEPOINT failing after a body error, a failed
-  RELEASE SAVEPOINT, a nested exit cancelled during its RELEASE, a COMMIT whose wait for another
-  task's stream close is cancelled on a driver without `rollback_discards_open_streams` (the
-  state stays marked until the pin exit), an exit another task ran
-  that the owner check refused, a state left marked inside a raw `pin()` (dropped at that pin's
-  exit), a stream close that fails before COMMIT, RELEASE SAVEPOINT or ROLLBACK, that loses the
-  connection before COMMIT, or that is cancelled before COMMIT or ROLLBACK, a wait for another
-  task's stream close cancelled before COMMIT, ROLLBACK, RELEASE SAVEPOINT or ROLLBACK TO
-  SAVEPOINT, a discarding ROLLBACK (a driver with `rollback_discards_open_streams`) that fails
-  or is interrupted, with an observer subscribed: a lost connection at COMMIT, a failed ROLLBACK
-  after a body error, a failed RELEASE SAVEPOINT and a failed stream close before COMMIT, and a
-  block left after its enclosing raw `pin()` exited (by its own exit, or by closing an async
-  generator stopped inside it) - on Python 3.12, 3.13 and 3.14 (the `check` job runs the unit
-  tests on 3.13, the integration job's PostgreSQL legs on 3.12 and 3.14) - and each raises its
-  own error
+  guarantee of Decision 7 is theirs) keeps the block's frame alive: the marked-exit error (marked with and without a cause, broken,
+  and a COMMIT that gave up waiting for another task's stream close while its task was being
+  cancelled, on a driver with `rollback_discards_open_streams`); an exit out of nesting order
+  (also with a failing ROLLBACK); a COMMIT that lost the connection, or failed with an error
+  that is not the database's, or with a database error (then rolled back); a ROLLBACK or
+  ROLLBACK TO SAVEPOINT failing after a body error; a failed RELEASE SAVEPOINT; a nested exit
+  cancelled during its RELEASE; an exit another task ran that the owner check refused; a state
+  left marked inside a raw `pin()` (dropped at that pin's exit); on a driver without
+  `rollback_discards_open_streams`, a stream close that fails before COMMIT, RELEASE SAVEPOINT
+  or ROLLBACK, that loses the connection before COMMIT, or that is cancelled before COMMIT or
+  ROLLBACK; a wait for another task's stream close cancelled before COMMIT, ROLLBACK, RELEASE
+  SAVEPOINT or ROLLBACK TO SAVEPOINT, on a driver with and on one without
+  `rollback_discards_open_streams` (without it, a cancelled COMMIT wait leaves the state marked
+  until the pin exit; with it, a cancelled wait before COMMIT or a savepoint request ends the
+  transaction with the discarding ROLLBACK, and the outermost ROLLBACK does not wait, so the pin
+  exit's wait is the one cancelled); a discarding ROLLBACK (a driver with
+  `rollback_discards_open_streams`) that fails or is interrupted; with an observer subscribed, a
+  lost connection at COMMIT, a failed ROLLBACK after a body error, a failed RELEASE SAVEPOINT, a
+  failed stream close before COMMIT and a failed chunk read of a stream (leaving the block, or
+  caught in it); a statement whose driver failure an interceptor swallowed or retried; a block
+  left after its enclosing raw `pin()` exited (by its own exit, after a nested block with a
+  savepoint left there first, or by closing an async generator stopped inside it); and a nested
+  block left after both that pin and its outermost block, with a savepoint or out of nesting
+  order - on Python 3.12, 3.13 and 3.14 (the `check` job runs the unit tests on 3.13, the integration job's
+  PostgreSQL legs on 3.12 and 3.14) - and each raises its own error and reaches its own path (the
+  driver calls, the observer events and the kind of driver it names)
   (`test_the_exit_error_does_not_keep_the_block_s_frame_alive`,
-  `test_each_exit_shape_raises_its_own_error`, `tests/unit/transaction/test_atomic_exit_errors.py`);
+  `test_each_exit_shape_raises_its_own_error`, `test_each_exit_shape_reaches_its_own_path`,
+  `tests/unit/transaction/test_atomic_exit_errors.py`);
   inside a raw `pin()` such a refused exit keeps the state marked, so the owner's next statement
   raises `TransactionManagementError` from the refused exit's error, and that pin's exit, also
-  when it raises, leaves the slot empty and the state's error dropped
+  when it raises, leaves the slot empty and the state's error dropped, its mark kept; an
+  outermost block left after that pin exited leaves its state marked without an error, so a
+  nested `savepoint=False` block left then raises the marked-exit error without a cause, and a
+  nested block with a savepoint the closed pin's `ConcurrentQueryError`, which it does not keep on the state
   (`tests/unit/transaction/test_atomic_foreign_exit.py`).

@@ -287,10 +287,11 @@ back; a lock wait timeout too, although the server may have kept it): the loop's
 note, and the block's next statement raises the broken-transaction `TransactionManagementError`. A long drain logs
 one WARNING on the `asyncopation.drivers.mysql` logger once it passes 5 s, and a large remainder takes as long as reading it, so bound the query (slicing,
 `LIMIT`) when a loop may stop early. Outside a transaction a `break` drains for at most 5 s, then
-the connection is replaced. When an `async_atomic` block is cancelled or fails with a stream still
-open, its ROLLBACK closes the connection instead of reading the rest (the server rolls back as soon
-as it notices; the next borrow opens a new connection): the outermost block's ROLLBACK does not
-wait. While a task is
+the connection is replaced. When an `async_atomic` block is cancelled or fails with an unbuffered
+stream (the default) still open, its ROLLBACK closes the connection instead of reading the rest (the
+server rolls back as soon as it notices; the next borrow opens a new connection): the outermost
+block's ROLLBACK does not wait. With `DISABLE_SERVER_SIDE_CURSORS` it closes the stream first, as
+any close (below), then sends the ROLLBACK. While a task is
 being cancelled - including cleanup code in `except asyncio.CancelledError:` or a `finally`, and a
 task that swallowed a cancellation without `Task.uncancel()` - a drain inside a transaction stops
 after 5 s too, and the transaction is then lost (`OperationalError`). So when a nested block is cut
@@ -298,8 +299,9 @@ by `asyncio.timeout` and the outer block catches the `TimeoutError` and goes on,
 takes longer than 5 s to read loses the outer transaction on MySQL / MariaDB (its next statement
 raises `TransactionManagementError`), while PostgreSQL closes its cursor at once and the outer
 block commits. A stream held by an async generator that you leave without closing it is closed
-later by the event loop in another task. The outermost block's ROLLBACK does not wait for that
-close; a COMMIT or savepoint request does (up to 5 s once the task is being cancelled, and a cancellation during the wait
+later by the event loop in another task. With unbuffered streams the outermost block's ROLLBACK
+does not wait for that close (with `DISABLE_SERVER_SIDE_CURSORS` it does, with no time limit); a
+COMMIT or savepoint request does (up to 5 s once the task is being cancelled, and a cancellation during the wait
 rolls back at once: `TransactionManagementError` past 5 s). So close such a
 generator in the task that iterates it: `async with contextlib.aclosing(gen()) as rows:`. A
 `LOCK TABLES` that is not ended with `UNLOCK TABLES` stays on the pooled connection when it is

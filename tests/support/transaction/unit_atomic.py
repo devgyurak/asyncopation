@@ -667,23 +667,53 @@ async def _open_a_stream(env: ExecEnv) -> None:
     await anext(stream)
 
 
+class ScenarioEnded(Exception):
+    """Raised by a scenario whose own exits raise nothing (or nothing that reaches it) once they
+    are done."""
+
+
 async def _exit_after_the_raw_pin(how: str, seen: dict[str, Any]) -> None:
     """A block entered inside a raw `pin()` is left after that pin exited: by its own exit
-    (`"exit-after-the-raw-pin"`), or by closing the async generator stopped inside it
-    (`"generator-closed-after-the-raw-pin"`)."""
-    if how == "exit-after-the-raw-pin":
-        marker = _Marker()
-        seen["ref"] = weakref.ref(marker)
-        block = async_atomic()
+    (`"exit-after-the-raw-pin"`), after a nested block (with a savepoint) left there first
+    (`"nested-exit-after-the-raw-pin"`: the nested exit's error is dropped), or by closing the
+    async generator stopped inside it (`"generator-closed-after-the-raw-pin"`)."""
+    if how == "generator-closed-after-the-raw-pin":
+        generator = _stopped_inside_a_block(seen)
         async with pin(ALIAS):
-            await block.__aenter__()
-        await block.__aexit__(None, None, None)
-        return
-    generator = _stopped_inside_a_block(seen)
+            await anext(generator)
+        await generator.aclose()  # the exit's error is a note on GeneratorExit: aclose() returns
+        raise ScenarioEnded("the generator was closed")
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    block, nested = async_atomic(), async_atomic()
     async with pin(ALIAS):
-        await anext(generator)
-    await generator.aclose()  # the exit's error is a note on GeneratorExit: aclose() returns
-    raise KeyError("the generator was closed")
+        await block.__aenter__()
+        if how == "nested-exit-after-the-raw-pin":
+            await nested.__aenter__()
+    if how == "nested-exit-after-the-raw-pin":
+        await raised_by(nested.__aexit__(None, None, None))  # it marks the state
+    await block.__aexit__(None, None, None)
+
+
+async def _nested_exit_after_the_outer_and_the_raw_pin(how: str, seen: dict[str, Any]) -> None:
+    """Blocks entered inside a raw `pin()`; the pin exits, the outermost block is left (its error
+    dropped), then a nested block: one with a savepoint
+    (`"nested-exit-after-the-outer-and-the-raw-pin"`), or the middle one of three, out of nesting
+    order (`"misordered-exit-after-the-outer-and-the-raw-pin"`, the innermost one left last)."""
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    outer, nested, inner = async_atomic(), async_atomic(), async_atomic()
+    async with pin(ALIAS):
+        await outer.__aenter__()
+        await nested.__aenter__()
+        if how.startswith("misordered-"):
+            await inner.__aenter__()
+    await raised_by(outer.__aexit__(None, None, None))
+    try:
+        await nested.__aexit__(None, None, None)
+    finally:
+        if how.startswith("misordered-"):
+            await raised_by(inner.__aexit__(None, None, None))
 
 
 async def _stopped_inside_a_block(seen: dict[str, Any]) -> AsyncGenerator[None]:
@@ -693,23 +723,114 @@ async def _stopped_inside_a_block(seen: dict[str, Any]) -> AsyncGenerator[None]:
         yield
 
 
-async def _observed(run: Coroutine[Any, Any, None]) -> None:
-    """`run` with an observer subscribed (calls then go through `hooks.Outcome`)."""
+async def _observed(run: Coroutine[Any, Any, None], events: list[str]) -> None:
+    """`run` with an observer subscribed (calls then go through `hooks.Outcome`) that notes the
+    name and kind of each event in `events` (never the event: its error would be kept)."""
     from asyncopation import observe
 
-    with observe(_ignore_the_event):
+    def note(event: Any) -> None:
+        events.append(f"{event.name} {event.kind}")
+
+    with observe(note):
         await run
 
 
-def _ignore_the_event(event: Any) -> None:
-    del event
+def _fail_the_first_statement(env: ExecEnv) -> None:
+    """The next statement fails with a database error inside the driver call, once."""
+    from django.db import ProgrammingError
+
+    calls: list[int] = []
+
+    async def during() -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise ProgrammingError("the statement failed")
+
+    env.default.during = during
+
+
+async def _swallow_a_failed_statement(
+    execute: Any, sql: str, params: Any, many: bool, context: Any
+) -> Any:
+    from django.db import ProgrammingError
+
+    try:
+        return await execute(sql, params, many, context)
+    except ProgrammingError:
+        return []
+
+
+async def _retry_a_failed_statement(
+    execute: Any, sql: str, params: Any, many: bool, context: Any
+) -> Any:
+    from django.db import ProgrammingError
+
+    try:
+        return await execute(sql, params, many, context)
+    except ProgrammingError:
+        pass
+    return await execute(sql, params, many, context)
+
+
+async def _statement_recovered_by_an_interceptor(
+    env: ExecEnv, how: str, seen: dict[str, Any]
+) -> None:
+    """In a block, an interceptor swallows (`"interceptor-swallows-a-failed-statement"`) or
+    retries (`"interceptor-retries-a-failed-statement"`) a statement whose driver call failed;
+    the block commits, and the scenario then raises `ScenarioEnded`."""
+    from asyncopation import intercept
+
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    interceptor = (
+        _swallow_a_failed_statement
+        if how.endswith("-swallows-a-failed-statement")
+        else _retry_a_failed_statement
+    )
+    with intercept(interceptor):
+        async with async_atomic():
+            _fail_the_first_statement(env)
+            await current_executor(ALIAS).fetch_all(SELECT, None)
+    raise ScenarioEnded("the block committed")
+
+
+async def _chunk_read_failed(env: ExecEnv, how: str, seen: dict[str, Any]) -> None:
+    """In a block, a stream's chunk read fails with a database error: the error leaves the block
+    (`"chunk-read-failed"`, the block rolls back), or the body catches it
+    (`"chunk-read-failed-caught"`: the block commits, and the scenario then raises
+    `ScenarioEnded`)."""
+    from django.db import ProgrammingError
+
+    marker = _Marker()
+    seen["ref"] = weakref.ref(marker)
+    async with async_atomic():
+        env.default.queue([(1,), (2,), (3,)])
+        async with current_executor(ALIAS).stream(SELECT, None, 1) as chunks:
+            await anext(chunks)
+            env.default.fail_next("chunk", ProgrammingError("the chunk read failed"))
+            if how == "chunk-read-failed":
+                await anext(chunks)
+            await raised_by(anext(chunks))
+    raise ScenarioEnded("the block committed")
 
 
 def _exit_scenario(
     env: ExecEnv, monkeypatch: Any, how: str, seen: dict[str, Any]
 ) -> Coroutine[Any, Any, None]:
+    from tests.support.executors.rollback_streams import drops_streams
+
     if how.startswith("observed-"):
-        return _observed(_exit_scenario(env, monkeypatch, how.removeprefix("observed-"), seen))
+        run = _exit_scenario(env, monkeypatch, how.removeprefix("observed-"), seen)
+        return _observed(run, seen["events"])
+    if how.startswith("interceptor-"):
+        return _statement_recovered_by_an_interceptor(env, how, seen)
+    if how.startswith("chunk-read-failed"):
+        return _chunk_read_failed(env, how, seen)
+    if how.startswith("dropping-") and how.endswith("-wait-cancelled"):
+        drops_streams(env.default)
+        return _exit_with_a_failing_stream_close(env, how.removeprefix("dropping-"), seen)
+    if how.endswith("-exit-after-the-outer-and-the-raw-pin"):
+        return _nested_exit_after_the_outer_and_the_raw_pin(how, seen)
     if how == "gave-up":
         return _exit_with_a_held_stream_close(env, monkeypatch, seen)
     if how.startswith("misordered"):
@@ -752,6 +873,10 @@ _CANCELLED = frozenset(
         "release-wait-cancelled",
         "savepoint-rollback-wait-cancelled",
         "dropping-rollback-interrupted",
+        "dropping-commit-wait-cancelled",
+        "dropping-rollback-wait-cancelled",
+        "dropping-release-wait-cancelled",
+        "dropping-savepoint-rollback-wait-cancelled",
     }
 )
 _STREAM_CLOSES = frozenset(
@@ -768,15 +893,25 @@ _STREAM_CLOSES = frozenset(
         "savepoint-rollback-wait-cancelled",
     }
 )
-_AFTER_THE_RAW_PIN = frozenset({"exit-after-the-raw-pin", "generator-closed-after-the-raw-pin"})
+_AFTER_THE_RAW_PIN = frozenset(
+    {
+        "exit-after-the-raw-pin",
+        "nested-exit-after-the-raw-pin",
+        "generator-closed-after-the-raw-pin",
+        "nested-exit-after-the-outer-and-the-raw-pin",
+        "misordered-exit-after-the-outer-and-the-raw-pin",
+    }
+)
 _NO_FAILING_CONTROL_CALL = frozenset(
     {"broken", "marked", "marked-no-cause", "gave-up", "misordered", "foreign-refused"}
+    | {"chunk-read-failed", "chunk-read-failed-caught"}
+    | {"interceptor-swallows-a-failed-statement", "interceptor-retries-a-failed-statement"}
     | _AFTER_THE_RAW_PIN
 )
 
 
 def _exit_errors() -> dict[str, type[BaseException]]:
-    from django.db import IntegrityError, InterfaceError, OperationalError
+    from django.db import IntegrityError, InterfaceError, OperationalError, ProgrammingError
     from django.db.transaction import TransactionManagementError
 
     from asyncopation import ConcurrentQueryError
@@ -816,7 +951,18 @@ def _exit_errors() -> dict[str, type[BaseException]]:
         "observed-release-failed": InterfaceError,
         "observed-commit-close-failed": OperationalError,
         "exit-after-the-raw-pin": ConcurrentQueryError,
-        "generator-closed-after-the-raw-pin": KeyError,  # the scenario's own, after aclose()
+        "nested-exit-after-the-raw-pin": ConcurrentQueryError,
+        "generator-closed-after-the-raw-pin": ScenarioEnded,
+        "nested-exit-after-the-outer-and-the-raw-pin": ConcurrentQueryError,
+        "misordered-exit-after-the-outer-and-the-raw-pin": RuntimeError,
+        "dropping-commit-wait-cancelled": asyncio.CancelledError,
+        "dropping-rollback-wait-cancelled": asyncio.CancelledError,
+        "dropping-release-wait-cancelled": asyncio.CancelledError,
+        "dropping-savepoint-rollback-wait-cancelled": asyncio.CancelledError,
+        "interceptor-swallows-a-failed-statement": ScenarioEnded,
+        "interceptor-retries-a-failed-statement": ScenarioEnded,
+        "observed-chunk-read-failed": ProgrammingError,
+        "observed-chunk-read-failed-caught": ScenarioEnded,
     }
 
 
@@ -826,10 +972,122 @@ EXIT_HOWS = list(EXIT_ERRORS)
 
 
 @dataclass(frozen=True)
+class ExitPath:
+    calls: tuple[str, ...]
+    events: tuple[str, ...]
+    drops: bool
+
+
+_TX = ("query_started transaction", "query_finished transaction")
+_QUERY = ("query_started query", "query_finished query")
+
+
+def _exit_paths() -> dict[str, ExitPath]:
+    # how the exit goes -> what its scenario reached: the driver calls recorded (a call failed
+    # before the driver is not), the observer events of an `observed-` shape, and whether the
+    # driver's ROLLBACK discards open streams (a twin shape whose helper lost its stream, its
+    # observer or its driver would show the twin's path instead)
+    return {
+        "broken": ExitPath(("begin", "rollback"), (), drops=False),
+        "marked": ExitPath(("begin", "rollback"), (), drops=False),
+        "marked-no-cause": ExitPath(("begin", "rollback"), (), drops=False),
+        "gave-up": ExitPath(("begin", "stream", "rollback"), (), drops=True),
+        "misordered": ExitPath(("begin", "savepoint", "rollback"), (), drops=False),
+        "misordered-rollback-failed": ExitPath(("begin", "savepoint", "rollback"), (), drops=False),
+        "commit-failed": ExitPath(("begin", "rollback"), (), drops=False),
+        "commit-lost": ExitPath(("begin", "rollback"), (), drops=False),
+        "commit-observer-error": ExitPath(("begin", "rollback"), (), drops=False),
+        "rollback-failed": ExitPath(("begin", "rollback"), (), drops=False),
+        "release-failed": ExitPath(("begin", "savepoint", "rollback"), (), drops=False),
+        "savepoint-rollback-failed": ExitPath(("begin", "savepoint", "rollback"), (), drops=False),
+        "nested-cancelled": ExitPath(("begin", "savepoint", "rollback"), (), drops=False),
+        "foreign-refused": ExitPath(("begin", "rollback"), (), drops=False),
+        "kept-inside-a-raw-pin": ExitPath(("begin", "rollback"), (), drops=False),
+        "commit-close-failed": ExitPath(("begin", "stream", "rollback"), (), drops=False),
+        "commit-close-lost": ExitPath(("begin", "stream", "rollback"), (), drops=False),
+        "rollback-close-failed": ExitPath(("begin", "stream", "rollback"), (), drops=False),
+        "release-close-failed": ExitPath(
+            (
+                "begin",
+                "savepoint",
+                "stream",
+                "rollback_to_savepoint",
+                "release_savepoint",
+                "rollback",
+            ),
+            (),
+            drops=False,
+        ),
+        "commit-own-close-cancelled": ExitPath(("begin", "stream", "rollback"), (), drops=False),
+        "commit-wait-cancelled": ExitPath(("begin", "stream", "rollback"), (), drops=False),
+        "rollback-own-close-cancelled": ExitPath(("begin", "stream", "rollback"), (), drops=False),
+        "rollback-wait-cancelled": ExitPath(("begin", "stream", "rollback"), (), drops=False),
+        "release-wait-cancelled": ExitPath(
+            ("begin", "savepoint", "stream", "rollback"), (), drops=False
+        ),
+        "savepoint-rollback-wait-cancelled": ExitPath(
+            ("begin", "savepoint", "stream", "rollback"), (), drops=False
+        ),
+        "dropping-rollback-failed": ExitPath(("begin", "stream", "rollback"), (), drops=True),
+        "dropping-rollback-interrupted": ExitPath(("begin", "stream", "rollback"), (), drops=True),
+        "observed-commit-lost": ExitPath(("begin", "rollback"), _TX + _TX, drops=False),
+        "observed-rollback-failed": ExitPath(("begin", "rollback"), _TX + _TX, drops=False),
+        "observed-release-failed": ExitPath(
+            ("begin", "savepoint", "rollback"), _TX + _QUERY + _QUERY + _TX, drops=False
+        ),
+        "observed-commit-close-failed": ExitPath(
+            ("begin", "stream", "rollback"), _TX + _QUERY + _TX, drops=False
+        ),
+        "exit-after-the-raw-pin": ExitPath(("begin", "rollback"), (), drops=False),
+        "nested-exit-after-the-raw-pin": ExitPath(
+            ("begin", "savepoint", "rollback"), (), drops=False
+        ),
+        "generator-closed-after-the-raw-pin": ExitPath(("begin", "rollback"), (), drops=False),
+        "nested-exit-after-the-outer-and-the-raw-pin": ExitPath(
+            ("begin", "savepoint", "rollback"), (), drops=False
+        ),
+        "misordered-exit-after-the-outer-and-the-raw-pin": ExitPath(
+            ("begin", "savepoint", "savepoint", "rollback"), (), drops=False
+        ),
+        "dropping-commit-wait-cancelled": ExitPath(("begin", "stream", "rollback"), (), drops=True),
+        "dropping-rollback-wait-cancelled": ExitPath(
+            ("begin", "stream", "rollback"), (), drops=True
+        ),
+        "dropping-release-wait-cancelled": ExitPath(
+            ("begin", "savepoint", "stream", "rollback"), (), drops=True
+        ),
+        "dropping-savepoint-rollback-wait-cancelled": ExitPath(
+            ("begin", "savepoint", "stream", "rollback"), (), drops=True
+        ),
+        "interceptor-swallows-a-failed-statement": ExitPath(("begin", "commit"), (), drops=False),
+        "interceptor-retries-a-failed-statement": ExitPath(
+            ("begin", "fetch_all", "commit"), (), drops=False
+        ),
+        "observed-chunk-read-failed": ExitPath(
+            ("begin", "stream", "rollback"), _TX + _QUERY + _TX, drops=False
+        ),
+        "observed-chunk-read-failed-caught": ExitPath(
+            ("begin", "stream", "commit"), _TX + _QUERY + _TX, drops=False
+        ),
+    }
+
+
+EXIT_PATHS = _exit_paths()
+EXIT_PATH_SHAPES = [pytest.param(how, path, id=how) for how, path in EXIT_PATHS.items()]
+
+
+@dataclass(frozen=True)
 class ExitFrame:
     alive: bool  # a local of the block's frame outlived the dropped error
     error_type: type[BaseException]
     error_text: str
+    calls: tuple[str, ...]  # the driver calls the scenario reached (a failed one is not recorded)
+    events: tuple[str, ...]  # the observer events of an `observed-` shape: "<name> <kind>"
+    drops: bool  # the driver's ROLLBACK discards open streams
+
+    @property
+    def path(self) -> ExitPath:
+        return ExitPath(self.calls, self.events, self.drops)
 
 
 async def exit_error_leaves_the_block_frame_alive(
@@ -858,31 +1116,49 @@ async def exit_error_leaves_the_block_frame_alive(
     a nested block `"release-wait-cancelled"`, `"savepoint-rollback-wait-cancelled"`). On a
     driver whose ROLLBACK discards open streams, a body error's ROLLBACK fails
     (`"dropping-rollback-failed"`) or waits until the task is cancelled
-    (`"dropping-rollback-interrupted"`). An `observed-` shape runs the shape it names with an
-    observer subscribed. `"exit-after-the-raw-pin"` leaves a block entered inside a raw `pin()`
-    after that pin exited, and `"generator-closed-after-the-raw-pin"` closes there an async
-    generator stopped inside a block (the scenario then raises `KeyError`). Each shape is one of
-    the exits ADR-0011 Validation names."""
-    seen: dict[str, Any] = {"entered": asyncio.Event()}
+    (`"dropping-rollback-interrupted"`), and the `dropping-*-wait-cancelled` shapes run the
+    wait shapes above on it (its outermost ROLLBACK does not wait: the pin exit's wait is the one
+    cancelled). An `observed-` shape runs the shape it names with an observer subscribed;
+    `"observed-chunk-read-failed"` fails a stream's chunk read in the block, and
+    `"observed-chunk-read-failed-caught"` catches that error in the body. An interceptor swallows
+    (`"interceptor-swallows-a-failed-statement"`) or retries
+    (`"interceptor-retries-a-failed-statement"`) a statement whose driver call failed.
+    `"exit-after-the-raw-pin"` leaves a block entered inside a raw `pin()` after that pin exited,
+    `"nested-exit-after-the-raw-pin"` leaves a nested block with a savepoint there first,
+    `"nested-exit-after-the-outer-and-the-raw-pin"` and
+    `"misordered-exit-after-the-outer-and-the-raw-pin"` leave a nested block after the outermost
+    one (the second out of nesting order), and `"generator-closed-after-the-raw-pin"` closes there
+    an async generator stopped inside a block. A scenario whose own exits raise nothing that
+    reaches it raises `ScenarioEnded` once they are done. Each shape is one of the exits ADR-0011
+    Validation names."""
+    seen: dict[str, Any] = {"entered": asyncio.Event(), "events": []}
     run = _exit_scenario(env, monkeypatch, how, seen)
+    base = how.removeprefix("observed-")
     gc.collect()
     gc.disable()
     task: asyncio.Task[None] | None = None
     try:
-        if how in _CANCELLED:
+        if base in _CANCELLED:
             task = asyncio.create_task(run)
             await asyncio.wait_for(seen["entered"].wait(), 5.0)
             error = await _cancel_until_done(task)
         else:
             error = await raised_by(run)
         assert error is not None
-        # the scenario reached the control call it fails (all but the marked, gave-up, misordered
-        # and foreign shapes)
-        assert seen["entered"].is_set() or how in _NO_FAILING_CONTROL_CALL
+        # the scenario reached the control call it fails (all but the shapes without one:
+        # `_NO_FAILING_CONTROL_CALL`)
+        assert seen["entered"].is_set() or base in _NO_FAILING_CONTROL_CALL
         error_type, error_text = type(error), str(error)
         del error
         await asyncio.sleep(0)
-        return ExitFrame(seen["ref"]() is not None, error_type, error_text)
+        return ExitFrame(
+            seen["ref"]() is not None,
+            error_type,
+            error_text,
+            tuple(env.default.kinds()),
+            tuple(seen["events"]),
+            env.default.capabilities.rollback_discards_open_streams,
+        )
     finally:
         env.default.control_during = None
         if task is not None and not task.done():
@@ -964,3 +1240,23 @@ async def kept_state_after_a_raw_pin_exit(
         seen["state"].needs_rollback,
         pin_error,
     )
+
+
+@dataclass(frozen=True)
+class LeftAfterThePin:
+    outer_error: BaseException | None  # what leaving the outer block raised
+    nested_error: BaseException | None  # what leaving the nested block raised then
+
+
+async def nested_block_left_after_the_outer_one_and_the_raw_pin(
+    *, savepoint: bool
+) -> LeftAfterThePin:
+    """Inside a raw `pin()`, a block and a nested one (`savepoint`) are entered; the pin exits,
+    then the outer block is left, then the nested one."""
+    outer, nested = async_atomic(), async_atomic(savepoint=savepoint)
+    async with pin(ALIAS):
+        await outer.__aenter__()
+        await nested.__aenter__()
+    outer_error = await raised_by(outer.__aexit__(None, None, None))
+    nested_error = await raised_by(nested.__aexit__(None, None, None))
+    return LeftAfterThePin(outer_error, nested_error)

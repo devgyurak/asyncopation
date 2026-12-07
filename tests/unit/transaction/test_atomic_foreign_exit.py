@@ -9,6 +9,7 @@ from asyncopation import ConcurrentQueryError
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE
 from tests.support.transaction.unit_atomic import (
     kept_state_after_a_raw_pin_exit,
+    nested_block_left_after_the_outer_one_and_the_raw_pin,
     statement_after_a_refused_exit_inside_a_pin,
 )
 from tests.support.transaction.unit_closers import (
@@ -418,3 +419,25 @@ async def test_a_raw_pin_exit_whose_stream_close_fails_still_raises_that_failure
     kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=True)
     # then: the scenario's pin exit raised, so the slot was cleared on that path too
     assert str(kept.pin_error) == "the close failed"
+
+
+async def test_a_nested_block_without_savepoint_left_after_its_outer_block_and_the_raw_pin_raises_the_marked_exit_error(
+    execenv,
+):
+    # when
+    left = await nested_block_left_after_the_outer_one_and_the_raw_pin(savepoint=False)
+    # then: the outer exit left the dropped state marked, without its error (ADR-0001 10b)
+    assert type(left.outer_error) is ConcurrentQueryError
+    assert type(left.nested_error) is TransactionManagementError
+    assert str(left.nested_error) == MARKED_EXIT_MESSAGE
+    assert left.nested_error.__cause__ is None
+
+
+async def test_a_nested_block_with_a_savepoint_left_after_its_outer_block_and_the_raw_pin_is_refused(
+    execenv,
+):
+    # when
+    left = await nested_block_left_after_the_outer_one_and_the_raw_pin(savepoint=True)
+    # then: its RELEASE SAVEPOINT is a request on the closed pin
+    assert type(left.outer_error) is ConcurrentQueryError
+    assert type(left.nested_error) is ConcurrentQueryError

@@ -78,7 +78,8 @@ Async connections cannot see the sync test transaction, so pytest-django's defau
   database cannot collide; they are not isolated from other connections to the same database.
   Use it for driver-level tests that execute raw SQL; ORM-level tests keep `readonly_db` /
   `writable_db`. MySQL/MariaDB driver tests live in `tests/integration/mysql/`: the same fixtures
-  (`scratch`, `typed`, `binary_table`, `signal_procedure`) are in its `conftest.py`, the helpers
+  (`scratch`, `typed`, `binary_table`, `signal_procedure`, `two_result_calls`; drivers such as
+  `single_driver` and `single_no_cursor_driver`, the buffered one) are in its `conftest.py`, the helpers
   in `tests/support/mysql_env.py` (`create_scratch_table`, `admin_query`, `open_my_driver`,
   `tracked_pool_threads` for per-run leak counts) and `mysql_scenarios.py`; mark them
   `MYSQL_FAMILY` (and `MARIADB_ONLY` / `MYSQL_ONLY` with a reason).
@@ -131,3 +132,6 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 Every integration test must pass on postgresql, mysql and mariadb. Backend-specific behaviour
 is expressed with parametrize ids or separate tests marked
 `@pytest.mark.skipif(VENDOR != ..., reason=...)` - never with `if` in the test body.
+Backend-specific expectations are literals in those tests (split by markers such as
+`DRAINS_STREAMS_ONLY` / `CLOSES_CURSORS_ONLY` in `tests/support/backends.py`), never constants in
+`tests/support/` that pick a value per backend: a reader sees what each backend does in the test.

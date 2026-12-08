@@ -13,6 +13,7 @@
 - Amended: 2026-11-30 (#19, PR #88) - Decision 3 (a pin opened inside an async generator is usable only while that generator runs, ADR-0011 Decision 5 amendment; only the pin's creator is recorded, so a nested block held by a generator goes through ADR-0011 Decision 6; the frame walks stop at the current task's coroutine frame (a task whose coroutine has no `cr_frame` walks the whole stack)), Decision 10b (`check_owner()` includes that check) and Validation; approved by: maintainer (@devgyurak), 2026-11-30 in the PR #88 review (direction chosen by the maintainer 2026-11-30 on the #19 implementation review); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the generator-held pin guard, 6 changes applied; the bounded frame walk and the `cr_frame` limit: APPROVE WITH CHANGES, changes applied)
 - Amended: 2026-11-30 (#7, PR #70) - Decision 6c (a cancelled autocommit statement is cancelled and rolled back by the driver on PostgreSQL; on MySQL / MariaDB asyncmy discards the connection and the server keeps running the statement, ADR-0003 Decision 7; the cancel itself does not break the executor, but a later statement in the same `pin()` outside a transaction raises `InterfaceError` on MySQL / MariaDB, and a later `begin()` there breaks the executor; maintainer decision 2026-11-30: a documented limit of 7a, revisited before anything pins outside a transaction where users reach it, including #19's raw `pin()` block), Validation (new item); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
 - Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the executor integration items, and the live tests of Decision 6c's lost connection and Decision 10a, run on PostgreSQL, MySQL and MariaDB; the one backend difference is Decision 6c); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
+- Amended: 2026-12-01, revised 2026-12-05, 2026-12-06, 2026-12-07 and 2026-12-08 (#7, PR #99) - Decision 7 (MySQL/MariaDB, `Capabilities.rollback_discards_open_streams`: (1) the outermost ROLLBACK with a stream open is passed to the connection at once, which discards it instead of draining, without waiting for another task's stream close (maintainer decision 2026-12-01), then the streams are closed; (2) before RELEASE / ROLLBACK TO / COMMIT a close under way in another task is awaited with a guard inside a transaction - unbounded, or at most `STREAM_CLOSE_WAIT` (5 s) when the owner is already being cancelled - and past the bound or on a cancellation during the wait the transaction is ended by that passthrough, the executor broken (`TransactionManagementError` past the bound; a failing passthrough is a note on a cancellation in flight, or past the bound on that error); not at pin exit, where a cancelled wait leaves the driver to drop the connection; (3) after a passthrough or a close the busy flag is `bool(open streams or closes under way)`; (4) the owner's own drain is capped at 5 s only while cancelling, past it broken; (5) a failing close after a failed body is noted on the body's exception, whatever it is but a `GeneratorExit` (`KeyboardInterrupt` and `SystemExit` included; maintainer decision 2026-12-06), which keeps the traceback it had at the stream's exit (revised 2026-12-08), and ends `aclose()` quietly (logged) in a cancelling task (or, once the transaction is broken, in a task that does not own the pin, such as the loop's finalizer), a quiet drain inside a `begin()` transaction that ends with any error other than the statement time limit or `KILL QUERY` breaks it, whatever the cursor (maintainer decisions 2026-12-05; a buffered cursor's close: maintainer decision 2026-12-06), and the broken-state error is raised from the failure that broke the transaction (`broken_by`; the marked-exit error names it in a note); on every backend: the check order, (5), the note on a failed ROLLBACK after a cancelled close, and `broken_by`; the asyncmy driver streaming buffered does not report the capability: there (1) and (2) do not apply - its outermost ROLLBACK waits for another task's close with no bound, also while cancelling, and a cancellation during that wait leaves the ROLLBACK refused by the busy check, a note on it - while (4) and (5) do (revised 2026-12-07)), Decision 10b (those passthroughs skip the busy check; the broken check runs before the busy check, on every backend; the `TransactionState` Protocol gains `forget_rollback_exc()`, and the pin exit clears the slot and drops the error of a state still in it, and a block left after that pin exited keeps no error on its state but the exception of its own body, an outermost one none, marking it unless the executor is broken (which marked-exit errors then have a cause: ADR-0011 Decision 7) (revised 2026-12-07 and 2026-12-08)), Validation (new item); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect reviews, oldest first: 2026-12-01 to 2026-12-05, before the PR opened, the drafts and their re-reviews, their changes applied, the last of them (2026-12-05) APPROVE WITH CHANGES, 1 change applied: Decisions 7 (1)-(5) and 10b, with (5) scoped to a begin() transaction, and the Validation item's loop-finalizer half, checked against PinnedExecutor.close_streams(), _end_by_passthrough, _PinnedStream.close, broken_by and MySQLConnection._close_cursor; 2026-12-06, first: APPROVE, no change, after the maintainer decision of 2026-12-06 on the buffered cursor: the statement-time-limit wording and (5) for a buffered cursor's close; 2026-12-06, second: APPROVE, no change: (5)'s body-exception rule (any exception but `GeneratorExit`, checked against `_PinnedStream.close`); 2026-12-07, first: APPROVE WITH CHANGES, 3 changes applied: Decision 7's buffered-driver sentence and Decision 10b's `forget_rollback_exc()`, the Protocol method accepted with its contract stated, checked against PinnedExecutor.rollback, close_streams, _invalidate and MySQLConnection.reset; 2026-12-07, second: APPROVE WITH CHANGES, 1 change applied: Decision 10b's three kinds of exit that leave a state marked and what a block still open, or left after its raw `pin()` exited, raises then, checked against _invalidate, AsyncAtomic.__aexit__ and exit_core; 2026-12-07, third: APPROVE WITH CHANGES, 3 changes applied: Decision 10b's block left after its raw `pin()` exited (an outermost one marks the state without an error, a nested one drops its own exit's error), its header summary and the pre-PR wording, checked against AsyncAtomic.__aexit__, exit_core, _exit_out_of_order and _invalidate; 2026-12-08, first: APPROVE WITH CHANGES, 3 changes applied: Decision 10b's block left after the pin exit that closed the executor (a raw `pin()`'s, or the outermost block's after an exit out of nesting order or refused in another task), a nested block without a savepoint keeping its own body exception as the cause of an enclosing `savepoint=False` block's marked-exit error and the corrected "without the cause that pin exit dropped", the header summary, and Decision 7 (5)'s restored traceback, checked against AsyncAtomic.__aexit__, exit_core, _exit_out_of_order, pin(), _invalidate and _PinnedStream.close; 2026-12-08, second: APPROVE WITH CHANGES, 3 changes applied: Decision 10b's nested block (it drops any error on the state but its own body's exception; a `savepoint=False` block left without an exception while that exception is on the state raises from it and drops it), its header summary, and Decision 7's revision mark, checked against AsyncAtomic.__aexit__, exit_core, AtomicState.mark_for_rollback / forget_rollback_exc and test_atomic_foreign_exit (including the body error that also left the enclosing block and the refused ROLLBACK TO SAVEPOINT between); re-read after the changes: APPROVE; 2026-12-08, third: APPROVE WITH CHANGES, 2 changes applied: Decision 10b reduced to what each exit keeps and drops with a reference to ADR-0011 Decision 7 (the outermost block's "so that" claim removed, the exit that sends no request limited to a `savepoint=False` block left in nesting order without an exception), and its header summary, checked against AsyncAtomic.__aexit__, exit_core, _exit_out_of_order, PinnedExecutor.check_owner / _invalidate and test_atomic_foreign_exit; re-read after the changes: APPROVE)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -166,6 +167,113 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    SAVEPOINT while a stream is open, so every stream open at such an exit was opened inside the
    exiting block, possibly in a nested block without a savepoint); an outermost ROLLBACK closes them itself, and pin exit still closes any
    stream left (ADR-0011 Decision 3).*
+   *Amended 2026-12-01, revised 2026-12-05, 2026-12-06, 2026-12-07 and 2026-12-08 (#7, PR #99):
+   on a driver that reports
+   `Capabilities.rollback_discards_open_streams` (the asyncmy driver when it streams unbuffered;
+   ADR-0003 Decisions 2 and 5) the pinned executor ends a transaction with streams open as follows;
+   it reads the capability once, when the pin is created. On PostgreSQL (`CLOSE` is constant-time
+   and psycopg serializes the calls) (1), (2) and (4) do not apply. The asyncmy
+   driver streaming buffered (`DISABLE_SERVER_SIDE_CURSORS`) does not report the capability
+   either, but its stream close reads the further results of a call (ADR-0003 Decision 5 (d)):
+   (4) and (5) apply to it, (1) and (2) do not - its outermost ROLLBACK closes the streams first,
+   so it waits for another task's close with no bound, also while the owner is being cancelled,
+   and a cancellation during that wait leaves the ROLLBACK refused by the busy check, a note on the
+   cancellation; the transaction then ends when the pin returns the connection (`reset()` rolls
+   back, or aborts the connection while that close still reads, ADR-0003 Decision 5 (e))
+   (revised 2026-12-07). What changes
+   on every backend is: the broken check runs before the busy check (Decision 10b); a failing
+   stream close after a failed body is a note on the body's error, and a `GeneratorExit` close of
+   a cancelling task, or of a non-owner task once the transaction is broken, ends quietly (5); a ROLLBACK that fails after a cancelled stream
+   close is a note on the cancellation (2); and the broken-state `TransactionManagementError` is
+   raised `from` the failure that broke the transaction (5).
+   (1) `rollback()` (only the outermost `async_atomic` ROLLBACK calls it) with a stream open, or a
+   stream close under way in another task (an async-generator finalizer), passes the ROLLBACK to
+   the connection at once - through `_run`, skipping the busy check (Decision 10b), so the ADR-0005
+   `transaction` event and the query-capture count are those of every other backend - and closes
+   its own streams after it, in a `finally`. It never waits for another task's close, cancelled or
+   not (maintainer decision 2026-12-01): the connection discards itself instead of sending
+   ROLLBACK while a stream's rows may be unread, without reading or writing while another task
+   drains (ADR-0003 Decision 5 (d)), so that close ends at once; the server rolls back when it
+   reads the closed socket, and each stream close then only forgets its cursor. The transaction
+   ended, so the executor is not broken; when the driver discarded it, the pin returns a closed
+   connection, which the pool drops; when every open stream had reached the end of its result and
+   no close was under way, the ROLLBACK is sent and the connection kept (ADR-0003 Decision 5 (d)).
+   A cancelled or failed block therefore does not wait for a drain at its outermost
+   ROLLBACK (before: up to 5 s).
+   (2) `close_streams()` - called before RELEASE SAVEPOINT, ROLLBACK TO SAVEPOINT and COMMIT - waits
+   for a close under way in another task with a guard whenever the executor is open, not broken
+   and in a transaction: with no bound, or bounded by the executor's own `STREAM_CLOSE_WAIT` (5 s;
+   a constant of `connection/executor.py` that tests patch - the executor never imports a driver)
+   when the owner task is already being cancelled (`asyncio.current_task().cancelling() > 0`). Past
+   the bound, or as soon as a cancellation lands during the wait (the first or a second one), the
+   executor ends the whole transaction with the discarding ROLLBACK passthrough (never a ROLLBACK
+   written through a connection another task reads), marks itself broken, and - past the bound -
+   raises `TransactionManagementError` ("a stream close in another task did not finish within 5 s
+   while the task was being cancelled; the transaction was rolled back"), the failure of the
+   request it precedes (ADR-0011 Decision 3), while a cancellation keeps propagating (a failing
+   passthrough is then a note on it, never a replacement; the same holds for the ROLLBACK that
+   `rollback()` sends after a cancelled stream close on other drivers). Past the bound with no
+   cancellation in flight, a passthrough that fails is a note on the `TransactionManagementError`,
+   which stays the error raised (the executor is broken either way). The broken state's cause
+   (`broken_by`, below) is then the `TransactionManagementError`, or the `CancelledError` that
+   landed during the wait, unless something broke the transaction first (e.g. the passthrough
+   itself lost the connection). When the executor is
+   already broken or closed at that point (a close of another task lost the connection, or
+   `close()` gave up on the pin), nothing is passed through. A later call of the same exit finds
+   the executor broken and passes nothing through again. On an executor that is already broken
+   when `close_streams()` starts, the guarded wait is skipped and a close under way in another
+   task is waited for without a bound (as the pin exit does); with a real driver that close ends,
+   because the connection that broke the transaction is gone. In a task that is cancelling with no
+   `CancelledError` in flight (a cancellation swallowed without `uncancel()`, cleanup code in
+   `except CancelledError:` or a `finally`) the block raises that error, its writes rolled back.
+   So a cancelled block never waits more than 5 s for another task's drain. At pin exit
+   (`_invalidate()`, the executor already closed) the wait stays unbounded and passes nothing;
+   when that wait is itself cancelled, the driver's return to the pool drops a connection whose
+   stream another task still reads (ADR-0003 Decision 5 (e)), so it never goes back in use.
+   (3) After the passthrough the busy flag is `bool(open streams or closes under way)`.
+   (4) The closes before RELEASE SAVEPOINT, ROLLBACK TO SAVEPOINT and COMMIT run by the owner itself
+   still drain on MySQL/MariaDB (the transaction needs the connection), with no total bound unless
+   the task is being cancelled; a drain past the driver's 5 s bound in a cancelling task discards
+   the connection with a disconnect-class error, which marks the executor broken (6c), and the
+   enclosing blocks send nothing (ADR-0003 Decision 5 (c)). An exception crossing a stream's own
+   `async with` drains the same way.
+   (5) A pinned stream's close that fails while the stream's body failed (until now both drivers
+   kept such a close quiet; the MySQL/MariaDB driver's drain now raises when it is capped in a
+   cancelling task inside a transaction, or - after the body failed, inside a `begin()`
+   transaction - when its close (a drain, or a buffered cursor's read of further results) loses the
+   connection or is ended by any other error than the statement time limit or `KILL QUERY` (maintainer decisions 2026-12-05; a buffered cursor's close: maintainer decision 2026-12-06), ADR-0003 Decision 5 (c) and (d)) is recorded as the driver's failure (a disconnect-class error breaks the transaction, 6c).
+   When the body's exception is an `Exception`, the close error is added to it as a note and the
+   body's exception propagates (async-correctness rule 4); a `CancelledError` body wins the same
+   way, and so does any other `BaseException` but `GeneratorExit` (a `KeyboardInterrupt` or
+   `SystemExit` raised in the body; revised 2026-12-06, maintainer decision 2026-12-06: until then
+   such a body's exception was replaced by the close error). The body's exception keeps the
+   traceback it had when it reached the stream's exit, as `contextlib` restores a thrown
+   exception's traceback, not the driver generator's frames it picked up while thrown into the
+   driver's stream (revised 2026-12-08: on Python 3.12 those frames kept the caller's frame alive
+   until the cyclic GC ran; ADR-0011 Decision 7's listed exit shapes cover only a stream used
+   inside an `async_atomic` block). When it is the `GeneratorExit` of `aclose()` run in a task that is being cancelled (as
+   `contextlib.aclosing` does while a cancellation propagates), the close error is recorded
+   (logged at DEBUG on `asyncopation.connection`) and the generator closes, so the cancellation keeps propagating and is never replaced by the
+   driver's error (the executor is broken when that error is a disconnect). The same holds when
+   `aclose()` runs in a task that does not own the pin (the loop's async-generator finalizer, which
+   nobody awaits, so an error raised there would only reach the loop's exception handler as "Task
+   exception was never retrieved") once the transaction is broken: the failure is recorded,
+   logged at DEBUG, and the generator closes. A failure while the transaction is not broken still
+   propagates out of that task's `aclose()`; from the loop's finalizer task asyncio reports it to
+   the loop's exception handler ("Task exception was never retrieved"), as for any failing
+   async-generator finalizer - deliberately, so the failure is not lost
+   (`test_the_loop_finalizer_s_close_that_breaks_nothing_reaches_the_loop_handler`,
+   `test_the_loop_finalizer_s_close_that_breaks_the_transaction_reaches_no_handler`). A disconnect recorded this way breaks the transaction, and the broken-state
+   `TransactionManagementError` the owner gets next is raised `from` it (`PinnedExecutor.broken_by`,
+   the first failure that broke the transaction, forgotten once the pin exit has closed the
+   streams); the marked-exit error of an `async_atomic` block
+   that ends normally on a broken transaction keeps no cause (Django's `closed_in_transaction`,
+   ADR-0011 Decision 7) and names that failure in a note ("the transaction was broken by ...").
+   In the owner task outside a cancellation the close error propagates out of `aclose()`, as any
+   failing cleanup of an async generator does.
+   The executor's busy flag is `bool(open streams or closes under way)` whenever a close ends.
+   A raw `pin()` that outlives such an outermost ROLLBACK holds a closed connection: its next
+   statement raises `InterfaceError`, as after a cancelled statement (6c; `pin()` is internal).*
 8. **Pools.** Driver pool defaults, configurable per alias in `DATABASES[alias]["OPTIONS"]`; acquire
    timeout raises `django.db.OperationalError`. Sizing defaults are fixed and benchmarked in #8
    (*Amended 2026-11-25 (#5, PR #52): moved from the ADR-0004 implementation issue to #8, which needs the
@@ -250,7 +358,32 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
        `connection/executor.py` (read-only `needs_rollback: bool` and `rollback_exc: BaseException | None`, so nothing
        imports upwards); the
        outermost `async_atomic` block sets it to its state and sets it back to `None` before the
-       pin exits. While `transaction.needs_rollback` is true, every statement, every stream
+       pin exits. (Revised 2026-12-07 (#7, PR #99): an exit that does not end the transaction
+       (refused by the owner check, cancelled while it waited for another task's stream close
+       before its ROLLBACK or COMMIT on a driver without `rollback_discards_open_streams`, or
+       failed with an error that is not the
+       database's) leaves the state, marked, in the slot so the gate refuses the owner's next
+       statement; the pin exit that closes the executor (`_invalidate`, also when it raises)
+       clears the slot and calls `forget_rollback_exc()`, the one method the Protocol (read-only
+       until then) gains - synchronous, no I/O, must not raise; it drops `rollback_exc` and keeps
+       `needs_rollback` - because clearing the slot alone would leave the error's traceback and
+       the state in a reference cycle through the block's frames (ADR-0011 Decision 7); the
+       properties stay read-only. Nothing reaches the gate once the pin has exited: a block still open on it raises the closed pin's
+       `ConcurrentQueryError` at an exit that sends a request, and a nested `savepoint=False` block
+       left in nesting order without an exception, whose exit sends none, raises the marked-exit
+       error without the cause that pin exit dropped. A block left after its enclosing raw `pin()`
+       exited, or a nested block left after the outermost block's exit (out of nesting order, or
+       refused in another task) closed the pin, finds its state already out of the slot: an
+       outermost one leaves no error on it (and marks it, unless the executor is broken); a nested
+       one keeps no error on it but the exception of its own body (also one an inner block raised)
+       and drops any other (the error its own exit's request or nesting check marked it with, if
+       any, or the exception an inner block's body left there); which marked-exit errors then have
+       a cause, and what an exit out of nesting order or a broken executor changes, ADR-0011
+       Decision 7 states (revised 2026-12-07: the outermost one had kept no error and left the
+       state unmarked, so a nested `savepoint=False` block left after it raised nothing, and a
+       nested one kept its exit's error, the cause of that marked-exit error, and its frames until
+       the cyclic GC ran; revised 2026-12-08: the nested one dropped its body's exception too).)
+       While `transaction.needs_rollback` is true, every statement, every stream
        (`stream()` and entering it) and the `savepoint` / `release_savepoint` /
        `rollback_to_savepoint` passthroughs raise `TransactionManagementError` with the
        broken-transaction message, chained from `rollback_exc`, after the owner, closed and busy checks
@@ -259,6 +392,18 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
        owner checks - *amended 2026-11-30 (#19, PR #88): and the suspended-generator check of
        Decision 3* - not the busy check; used by `on_commit`), and so is the stream teardown (`close_streams()`, used before a block's
        closing statement, Decision 7).*
+       *Amended 2026-12-01 (#7, PR #99): two passthroughs skip the busy check: the outermost
+       `rollback()` while a stream is open on a driver with
+       `Capabilities.rollback_discards_open_streams` (Decision 7 (1)), and the passthrough that ends
+       the transaction when the guarded wait for another task's stream close runs past its bound
+       or is cancelled (Decision 7 (2)). The owner, closed and broken checks still apply; afterwards the busy flag is `bool(open
+       streams or closes under way)`.*
+       *Amended 2026-12-01 (#7, PR #99): the broken check now runs before the busy check (closed,
+       owner, suspended holder, broken, busy, then the rollback gate): a broken executor's connection is gone, so a
+       stream close still running in another task (busy) must not turn the broken-transaction
+       error into `ConcurrentQueryError` (Decision 7 (2)). The gate still comes after the busy
+       check. The broken-state error is raised `from` the failure that broke the transaction
+       (`broken_by`, Decision 7 (5)).*
     c. Every call to a connection from either executor - statements, streams and transaction
        control (`begin` / `commit` / `rollback` / savepoint calls) - goes through one internal
        function (`_run`), the place where the ADR-0005 hooks run (#4); `EVENT_KINDS` maps each call
@@ -329,3 +474,40 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
   MariaDB the next statement raises `InterfaceError` (asyncmy closed the connection, ADR-0003
   Decision 7) and the executor is not broken
   (`test_a_statement_cancelled_without_a_transaction_closes_the_pinned_connection`).
+- *Added 2026-12-01, revised 2026-12-05 and 2026-12-06 (#7, PR #99):* unit (fake driver, `tests/unit/connection/test_executor_rollback_streams.py`):
+  `PinnedExecutor.rollback()` with a stream open passes the ROLLBACK first when the driver reports
+  `rollback_discards_open_streams` and closes the streams after it, and closes them first
+  otherwise; the passthrough keeps the owner check, the streams are closed even when it raises,
+  the busy flag stays set until they are; beside a close under way in another task `rollback()`
+  passes at once, cancelled or not (and on a driver without the capability waits, a refused
+  ROLLBACK after a cancelled wait being a note on the cancellation); `close_streams()` waits for
+  such a close, for a close that ends within the bound too, ends the transaction past the bound
+  or at once on a first or second cancellation during the wait (a failing passthrough is a note on
+  the cancellation; past the bound with no cancellation it is a note on the
+  `TransactionManagementError`), passes nothing once broken or once `close()` gave up on the pin,
+  does not bound a wait outside a transaction, and the pin exit waits without a bound; past the
+  bound the next statement raises `TransactionManagementError`, raised from the failure that broke
+  the transaction; a close error after a failed body is a note
+  on the body's exception (a `CancelledError` body too, and any other `BaseException` but
+  `GeneratorExit`), breaks the transaction when it is a
+  disconnect, and ends `aclose()` quietly in a cancelling task or, once broken, in a task that does
+  not own the pin (a finalizer's drain that failed inside a transaction leaves no unretrieved task
+  exception, and the owner's error names it), while a close failure that broke nothing propagates
+  out of `aclose()` - from the owner task's own `aclose()` to its caller, and from the loop's
+  finalizer task to the loop's exception handler ("Task exception was never retrieved")
+  (`test_aclose_in_the_owner_task_raises_a_close_that_lost_the_connection`,
+  `test_the_loop_finalizer_s_close_that_breaks_nothing_reaches_the_loop_handler`); the first failure that broke the transaction stays
+  the cause and the pin exit forgets it
+  (`test_the_first_failure_that_broke_the_transaction_stays_its_cause`,
+  `test_the_pin_exit_forgets_what_broke_the_transaction`). Integration (PostgreSQL, MySQL,
+  MariaDB, `tests/integration/transaction/test_stream_exits.py`; the backend differences are
+  separate tests marked `DRAINS_STREAMS_ONLY` / `CLOSES_CURSORS_ONLY`): the outermost exit without
+  a drain, counted once, without waiting for another task's close; after a passthrough ROLLBACK a
+  raw `pin()` is not broken and its next statement raises `InterfaceError` on MySQL/MariaDB and
+  runs on PostgreSQL; a cancelled block whose stream another task (a finalizer) closes with a slow
+  drain ends within the bound at a nested exit, at the COMMIT when the first cancellation lands
+  during the wait, and with `contextlib.aclosing` (`CancelledError` propagates, the other task's
+  close ends without an error, the session is gone on MySQL/MariaDB) and writes nothing on the
+  connection, also after a second cancellation (MySQL/MariaDB); a normal exit of a cancelling task
+  past the bound raises `TransactionManagementError`; a drain that loses the connection breaks the
+  transaction before COMMIT; the ADR-0003 Decision 5 item of the same date.

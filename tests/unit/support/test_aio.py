@@ -1,5 +1,5 @@
 """`gather_or_stop_all` cancels and awaits the other children when one fails or time runs out;
-`wait_while_running` surfaces how a worker ended."""
+`wait_while_running` surfaces how a worker ended and uses the poller it is given."""
 
 import pytest
 
@@ -9,6 +9,7 @@ from tests.support.aio_cases import (
     gather_three_results,
     gather_with_one_failing,
     wait_for_a_worker,
+    wait_with_a_recording_poller,
 )
 
 
@@ -44,6 +45,7 @@ async def test_children_that_all_finish_return_their_results_in_order():
     [
         pytest.param("sets", None, id="state-reached"),
         pytest.param("sets-then-returns", None, id="state-reached-then-worker-ended"),
+        pytest.param("sets-while-asked", None, id="worker-ended-while-a-slow-predicate-answered"),
         pytest.param("fails", "RuntimeError", id="worker-failed-first"),
         pytest.param("returns", "AssertionError", id="worker-ended-first"),
     ],
@@ -53,3 +55,11 @@ async def test_waiting_while_a_worker_runs_surfaces_how_the_worker_ended(worker,
     outcome = await wait_for_a_worker(worker)
     # then: never a bare timeout when the worker ended before the state was reached
     assert outcome == raised
+
+
+@pytest.mark.timeout(5)
+async def test_waiting_while_a_worker_runs_uses_the_given_poller():
+    # when
+    calls = await wait_with_a_recording_poller()
+    # then
+    assert calls == [1.5]

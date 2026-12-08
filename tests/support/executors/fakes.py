@@ -88,8 +88,9 @@ class GatedConnection:
             sql_hold.enter()
             await sql_hold.event.wait()
 
-    async def _control_gate(self) -> None:
+    async def _control_gate(self, kind: str) -> None:
         driver = self._driver
+        driver.control_calls.append(kind)
         if driver.control_during is not None:
             await driver.control_during()
         if driver.control_hold is not None:
@@ -124,28 +125,28 @@ class GatedConnection:
                     self._driver.streams_open -= 1
 
     async def begin(self) -> None:
-        await self._control_gate()
+        await self._control_gate("begin")
         self._driver.raise_fault("begin")
         await self._inner.begin()
 
     async def commit(self) -> None:
-        await self._control_gate()
+        await self._control_gate("commit")
         await self._inner.commit()
 
     async def rollback(self) -> None:
-        await self._control_gate()
+        await self._control_gate("rollback")
         await self._inner.rollback()
 
     async def savepoint(self, sid: str) -> None:
-        await self._control_gate()
+        await self._control_gate("savepoint")
         await self._inner.savepoint(sid)
 
     async def release_savepoint(self, sid: str) -> None:
-        await self._control_gate()
+        await self._control_gate("release_savepoint")
         await self._inner.release_savepoint(sid)
 
     async def rollback_to_savepoint(self, sid: str) -> None:
-        await self._control_gate()
+        await self._control_gate("rollback_to_savepoint")
         await self._inner.rollback_to_savepoint(sid)
 
 
@@ -171,6 +172,9 @@ class GatedDriver(RecordingDriver):
         """Every transaction-control call stops here until `release()`."""
         self.control_during: Callable[[], Awaitable[None]] | None = None
         """Awaited inside every transaction-control call (like `during` for statements)."""
+        self.control_calls: list[str] = []
+        """Every transaction-control call that reached the gate, in order (a failed one included,
+        which `kinds()` does not record)."""
         self.sql_holds: dict[str, Hold] = {}
         """A statement whose SQL is a key stops at that hold until it is released."""
         self.results_by_sql: dict[str, Any] = {}
@@ -181,6 +185,8 @@ class GatedDriver(RecordingDriver):
         self.borrow_error: BaseException | None = None
         """Raised by `connection()` before a connection is handed out."""
         self._faults: dict[str, list[BaseException]] = {}
+        self.faults_raised: list[str] = []
+        """The kind of every queued fault raised, in order (`fail_next`)."""
 
     def fail_next(self, kind: str, error: BaseException) -> None:
         """Make the next `kind` (`begin`, `chunk` or `stream_close`) raise `error`."""
@@ -189,6 +195,7 @@ class GatedDriver(RecordingDriver):
     def raise_fault(self, kind: str) -> None:
         queued = self._faults.get(kind)
         if queued:
+            self.faults_raised.append(kind)
             raise queued.pop(0)
 
     def hold_stream_closes(self) -> Hold:

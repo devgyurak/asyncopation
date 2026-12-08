@@ -1,8 +1,9 @@
 """MySQL/MariaDB twins of PostgreSQL driver-contract scenarios: cancellation at COMMIT, of a write
-inside ``begin()``, during a stream's bounded drain, after the connection's own thread was killed and inside a raw ``BEGIN``;
-errors after a ``KILL`` (also inside ``begin()`` and in streams); a savepoint after an integrity
-error; a server error midway through a stream; a release racing a cancelled waiter; ``open()`` and
-a first borrow with a temporary login that stops working.
+inside ``begin()``, during a stream's drain (bounded by 5 s in autocommit), after the connection's
+own thread was killed and inside a raw ``BEGIN``; errors after a ``KILL`` (also inside ``begin()``
+and in streams); a savepoint after an integrity error; a server error midway through a stream; a
+release racing a cancelled waiter; ``open()`` and a first borrow with a temporary login that stops
+working.
 
 asyncmy closes the socket of a cancelled statement and sends no ``KILL`` (ADR-0003 Decision 7), so
 the server may still finish a cancelled ``COMMIT``: no scenario here reports whether such a row
@@ -146,7 +147,8 @@ async def cancel_during_commit(driver: Any, table: str) -> GatedCancel:
 
 async def cancel_during_stream_drain(driver: Any) -> GatedCancel:
     """Leave a stream of slow rows after its first chunk (autocommit); the cancellation arrives
-    at the first suspension of the cursor close, which drains the unread rows (bounded)."""
+    at the first suspension of the cursor close, which drains the unread rows (bounded by 5 s in
+    autocommit)."""
 
     async def worker(held: dict[str, int]) -> None:
         async with driver.connection() as conn:

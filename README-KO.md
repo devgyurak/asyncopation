@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=42df53108217 -->
+<!-- i18n: source=README.md source-sha256=ecdfc18a494c -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -235,7 +235,9 @@ DATABASES = {
 
 `timeout`은 획득 타임아웃(`OperationalError`)이고, `max_waiting`은 진행 중인 획득 수를 제한하며(0: 제한 없음),
 `max_idle`은 그 시간(초) 이상 유휴 상태인 연결을 재생성한다(PostgreSQL의 `max_lifetime`처럼 총 수명이 아니다). PostgreSQL 별칭에 `ASYNCOPATION` 키를 쓰면 `ImproperlyConfigured`이다(`OPTIONS["pool"]`를 쓴다). 풀 크기 기본값은 #8 벤치마크 전까지 잠정값이다. 실행 중에 취소된 문장은
-재연결 비용이 들고, 서버는 그 문장을 계속 실행한다(asyncmy는 소켓만 닫고 `KILL QUERY`를 보내지 않는다. 서버는 대기 자체가 연결을 확인하는 경우가 아니면 다음에 소켓에 쓸 때에야 끊긴 것을 알아채므로, 쓰기와 행 lock 대기는 끝까지 실행된다). 행 lock 대기는 lock을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어지고, MySQL에서는 메타데이터 lock 대기가 `lock_wait_timeout`까지 이어진다(MariaDB는 약 1초 안에 알아챈다). 그 트랜잭션이 이미 잡은 lock도 그때까지 남는다. `SLEEP()`은 약 5초, `GET_LOCK()`은 약 1초 안에 연결 끊김을 확인해 일찍 반환하지만 문장은 계속된다(행마다 도는 `SLEEP()`은 남은 행마다 최대 약 5초씩 실행된다. MySQL 8.4와 MariaDB 11.8에서 측정). 트랜잭션 밖에서 취소된 쓰기는 그대로 커밋될 수 있고, 서버 세션은 취소된 문장이 끝날 때까지 남으므로 서버에서는 연결이 `max_size`보다 많아 보일 수 있다. Django의 ASGI 핸들러는 클라이언트 연결이 끊기면 뷰를 취소하므로, 끊긴 요청도 마찬가지다. 이런 문장을 제한하려면 `OPTIONS["init_command"]`로 서버 쪽 제한을 두라: MariaDB의 `max_statement_time`(초 단위, 예: `SET SESSION max_statement_time = 30`)은 모든 문장에 적용되고, MySQL의 `max_execution_time`(밀리초 단위)은 `SELECT`에만 적용되므로 MySQL에서는 쓰기를 lock 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). `async for`를 느리게 소비하면 서버의 `net_write_timeout` 때문에 연결을 잃을 수 있다. `UNLOCK TABLES`로 끝내지 않은
+재연결 비용이 들고, 서버는 그 문장을 계속 실행한다(asyncmy는 소켓만 닫고 `KILL QUERY`를 보내지 않는다. 서버는 대기 자체가 연결을 확인하는 경우가 아니면 다음에 소켓에 쓸 때에야 끊긴 것을 알아채므로, 쓰기와 행 lock 대기는 끝까지 실행된다). 행 lock 대기는 lock을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어지고, MySQL에서는 메타데이터 lock 대기가 `lock_wait_timeout`까지 이어진다(MariaDB는 약 1초 안에 알아챈다). 그 트랜잭션이 이미 잡은 lock도 그때까지 남는다. `SLEEP()`은 약 5초, `GET_LOCK()`은 약 1초 안에 연결 끊김을 확인해 일찍 반환하지만 문장은 계속된다(행마다 도는 `SLEEP()`은 남은 행마다 최대 약 5초씩 실행된다. MySQL 8.4와 MariaDB 11.8에서 측정). 트랜잭션 밖에서 취소된 쓰기는 그대로 커밋될 수 있고, 서버 세션은 취소된 문장이 끝날 때까지 남으므로 서버에서는 연결이 `max_size`보다 많아 보일 수 있다. Django의 ASGI 핸들러는 클라이언트 연결이 끊기면 뷰를 취소하므로, 끊긴 요청도 마찬가지다. 이런 문장을 제한하려면 `OPTIONS["init_command"]`로 서버 쪽 제한을 두라: MariaDB의 `max_statement_time`(초 단위, 예: `SET SESSION max_statement_time = 30`)은 모든 문장에 적용되고, MySQL의 `max_execution_time`(밀리초 단위)은 `SELECT`에만 적용되므로 MySQL에서는 쓰기를 lock 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). `async for`를 느리게 소비하면 서버의 `net_write_timeout` 때문에 연결을 잃을 수 있다.
+
+`break`로 일찍 빠져나온 stream은 연결이 다른 일을 하기 전에 남은 결과를 읽는다. 루프 본문의 오류로 빠져나온 stream은 트랜잭션 안에서만 그렇게 한다(트랜잭션 밖이거나 루프가 취소되면 연결을 바로 버리고 새로 연다. `DISABLE_SERVER_SIDE_CURSORS`면 쿼리를 실행할 때 결과를 읽으므로 쿼리 하나는 drain하거나 버릴 것을 남기지 않는다. `CALL`의 뒤쪽 결과는 close 때 여전히 읽는다). 트랜잭션 안에서는 이 읽기에 시간 제한이 없어서, task가 취소되는 중이 아니면(아래) drain이 길다고 트랜잭션을 잃지는 않는다. 다만 루프 본문의 오류 뒤 서버가 문장 시간 제한(`max_execution_time` / `max_statement_time`)이나 `KILL QUERY` 말고 다른 오류(예: deadlock, lock 대기 시간 초과)로 drain을 끝내면 트랜잭션을 잃는다(서버가 이미 롤백했을 수 있다. lock 대기 시간 초과는 서버가 트랜잭션을 유지했을 수 있어도 잃는다). 이때 루프의 오류에 note가 붙고, 블록의 다음 문장은 트랜잭션이 깨졌다는 `TransactionManagementError`를 낸다. 긴 drain은 5초를 넘으면 `asyncopation.drivers.mysql` logger에 WARNING을 한 번 남기고, 남은 결과가 크면 그만큼 오래 걸리므로 루프가 일찍 멈출 수 있으면 쿼리를 제한하라(slicing, `LIMIT`). 트랜잭션 밖에서 `break`한 stream은 최대 5초 drain한 뒤 연결을 바꾼다. unbuffered stream(기본값)을 연 채 `async_atomic` 블록이 취소되거나 실패하면 ROLLBACK이 남은 결과를 읽지 않고 연결을 닫는다(서버는 알아채는 대로 롤백하고, 다음 대여는 새 연결을 연다). 가장 바깥 블록의 ROLLBACK은 기다리지 않는다. `DISABLE_SERVER_SIDE_CURSORS`면 다른 close와 같은 방식으로(아래) stream을 먼저 닫은 뒤 ROLLBACK을 보낸다. task가 취소되는 중에는(`except asyncio.CancelledError:`나 `finally` 안의 정리 코드, `Task.uncancel()` 없이 취소를 삼킨 task 포함) 트랜잭션 안의 drain도 5초 뒤 멈추고, 그 트랜잭션은 잃는다(`OperationalError`). 그래서 중첩 블록이 `asyncio.timeout`으로 끊기고 바깥 블록이 `TimeoutError`를 잡아 계속하면, 남은 결과를 읽는 데 5초가 넘을 때 MySQL / MariaDB에서는 바깥 트랜잭션을 잃는다(다음 문장이 `TransactionManagementError`). PostgreSQL은 cursor를 바로 닫으므로 바깥 블록이 커밋된다. 닫지 않고 떠난 async generator가 쥔 stream은 나중에 event loop가 다른 task에서 닫는다. unbuffered stream이면 가장 바깥 블록의 ROLLBACK은 그 close를 기다리지 않고, COMMIT이나 savepoint 요청은 기다린다(task가 취소되는 중이면 최대 5초, 기다리는 중에 취소되면 바로 롤백한다. 5초를 넘으면 `TransactionManagementError`). `DISABLE_SERVER_SIDE_CURSORS`면 ROLLBACK, COMMIT, savepoint 요청이 모두 시간 제한 없이 그 close를 기다린다. 그래서 그런 generator는 순회하는 task에서 닫아라: `async with contextlib.aclosing(gen()) as rows:`. `UNLOCK TABLES`로 끝내지 않은
 `LOCK TABLES`는 연결이 풀로 돌아간 뒤에도 남는다(드라이버는 추적하지 않는다). 직접 설정한 다른 세션 상태도 마찬가지다.
 
 ## 동시성과 트랜잭션
@@ -402,6 +404,8 @@ Django와 다른 점:
   구문이나 스트림이 끊김을 발견할 때 Django는 PostgreSQL에서 4개(MySQL / MariaDB에서 5개), 여기서는 3개로 세고,
   블록이 그 오류를 잡았으면 5(6)개와 3개, 중첩 블록의 RELEASE SAVEPOINT가 발견하면 5(7)개와 4개, COMMIT이
   발견하면 4(5)개와 3개, ROLLBACK이 발견하면 3(4)개와 3개로 센다.
+- MySQL / MariaDB에서 연결을 닫아 트랜잭션을 끝낸 ROLLBACK(stream이 아직 열려 있던 경우,
+  [MySQL / MariaDB](#mysql--mariadb) 참고)도 Django처럼 한 번 센다.
 - Django의 `TestCase` 안에서 동기 `atomic()`은 테스트 트랜잭션의 savepoint가 되지만, `async_atomic`은 자기
   연결에서 테스트 트랜잭션 밖의 트랜잭션을 따로 연다. 그래서 롤백되는 블록은 Django에서 4개(SAVEPOINT, 쿼리,
   ROLLBACK TO SAVEPOINT, RELEASE SAVEPOINT), 여기서는 3개(BEGIN, 쿼리, ROLLBACK)로 센다. 커밋되는 블록은
@@ -417,6 +421,8 @@ Django와 다른 점:
 `asyncopation.testing.RecordingDriver`는 `AsyncDriver` 프로토콜을 메모리에서 구현한다. 테스트에
 필요한 결과를 큐에 넣고, 테스트 대상 코드를 실행한 뒤, 실행된 구문 로그를 확인하면 된다.
 `Capabilities`와 `ExecResult`도 `asyncopation.testing`에서 다시 내보낸다.
+`Capabilities.rollback_discards_open_streams`(기본값 `False`)는 드라이버의 `rollback()`이 stream이
+열린 채로 그것을 읽지 않고 트랜잭션을 끝낸다는 것을 pinned executor에 알린다.
 
 ```python
 import asyncio

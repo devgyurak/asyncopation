@@ -110,8 +110,9 @@ class Block:
 class AtomicState:
     """Django's per-connection transaction state, one per transaction (ADR-0011 Decision 4).
 
-    It satisfies ``connection.executor.TransactionState`` (``needs_rollback``, ``rollback_exc``):
-    the pinned executor reads it to refuse statements while the transaction is marked.
+    It satisfies ``connection.executor.TransactionState`` (``needs_rollback``, ``rollback_exc``,
+    ``forget_rollback_exc()``): the pinned executor reads it to refuse statements while the
+    transaction is marked, and its pin exit drops the error of a state left in its slot.
     """
 
     atomic_blocks: list[Block] = field(default_factory=list)
@@ -135,6 +136,11 @@ class AtomicState:
         """``needs_rollback = True`` and ``rollback_exc = exc`` (ADR-0011 Decision 8)."""
         self.needs_rollback = True
         self.rollback_exc = exc
+
+    def forget_rollback_exc(self) -> None:
+        """Drop ``rollback_exc`` and keep the mark: the pin exit calls it on a state left in the
+        executor's slot (``connection.executor.TransactionState``)."""
+        self.rollback_exc = None
 
     def clear_rollback(self) -> None:
         """The transaction is healthy again: ``needs_rollback = False``, ``rollback_exc = None``."""

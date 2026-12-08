@@ -475,9 +475,9 @@ class AsyncAtomic:
                 elif executor.transaction is not state:
                     # An enclosing raw `pin()` exited first, and its exit already dropped the
                     # state (ADR-0001 Decision 10b): only a nested block still open on it reaches
-                    # it - a nested `savepoint=False` one then raises its marked-exit error,
-                    # without a cause (the error would keep this frame alive until the cyclic GC
-                    # runs).
+                    # it - a nested `savepoint=False` one then raises its marked-exit error, not
+                    # from this exit's error (which would keep this frame alive until the cyclic
+                    # GC runs).
                     state.mark_for_rollback(None)
                 else:
                     # The exit did not end the transaction (a request refused in another task, a
@@ -494,11 +494,8 @@ class AsyncAtomic:
                 # `ConcurrentQueryError`, or the `RuntimeError` of an exit out of nesting order),
                 # or one an inner block left there. The outermost exit, which would drop it, may
                 # already have run, and kept, it would keep this frame alive until the cyclic GC
-                # runs. The body's own exception, which marks the state of a block without a
-                # savepoint, stays: it propagates from here anyway, and a `savepoint=False` block
-                # left without an exception while it is on the state raises its marked-exit error
-                # from it and drops it, so a `savepoint=False` block further out raises that error
-                # without a cause.
+                # runs. The body's own exception stays: it propagates from here anyway, and
+                # ADR-0011 Decision 7 says which marked-exit error it can then be the cause of.
                 state.forget_rollback_exc()
             # Taken now: the pin exit forgets `broken_by`.
             broken_by = None if executor.broken_by is None else _describe(executor.broken_by)

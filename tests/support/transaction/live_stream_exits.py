@@ -1,6 +1,6 @@
 """`async_atomic` blocks that end with a stream still open (ADR-0001 Decisions 7 and 10b, ADR-0003
 Decision 5, ADR-0005 Decisions 1 and 7, ADR-0011 Decisions 3, 8, 11 and 12, amended 2026-12-01,
-#7 PR 2a), on PostgreSQL, MySQL and MariaDB.
+#7b PR 2a), on PostgreSQL, MySQL and MariaDB.
 
 A slow stream produces wide rows one at a time, so on MySQL / MariaDB draining it takes seconds,
 while PostgreSQL closes its cursor at once. The scenarios time the block's exit and record the

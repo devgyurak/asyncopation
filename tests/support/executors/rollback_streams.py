@@ -1,4 +1,4 @@
-"""Pinned-executor scenarios of ADR-0001 Decision 7 (amended 2026-12-01, #7 PR 2a): how a
+"""Pinned-executor scenarios of ADR-0001 Decision 7 (amended 2026-12-01, #7b PR 2a): how a
 transaction with streams open ends on a driver that reports
 `Capabilities.rollback_discards_open_streams` (the asyncmy driver) and on one that does not.
 

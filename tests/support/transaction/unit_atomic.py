@@ -1156,6 +1156,7 @@ class ExitPath:
     faults: tuple[str, ...] = ()  # the queued faults the driver raised (a stream close, a chunk)
     events: tuple[str, ...] = ()  # the observer events: "<name> <kind>[ <error type>]"
     notes: tuple[str, ...] = ()  # what the scenario's other exits raised, and what it counted
+    raised_notes: tuple[str, ...] = ()  # the notes on the raised error
     cause: str | None = None  # the type of the raised error's `__cause__`
     context: tuple[str, ...] = ()  # the types along its `__context__` chain
     entered: bool = False  # the scenario reached the control call it fails or holds
@@ -1165,12 +1166,17 @@ class ExitPath:
 
 _TX = ("query_started transaction", "query_finished transaction")
 _QUERY = ("query_started query", "query_finished query")
+_CLOSE_FAILED = "closing the stream also raised OperationalError('the close failed')"
 
 
 def _exit_paths() -> dict[str, ExitPath]:
     # how the exit goes -> what its scenario reached (`ExitPath`)
     return {
-        "broken": ExitPath(("begin", "rollback"), ("begin",)),
+        "broken": ExitPath(
+            ("begin", "rollback"),
+            ("begin",),
+            raised_notes=("the transaction was broken by LostConnection('gone')",),
+        ),
         "marked": ExitPath(("begin", "rollback"), ("begin", "rollback"), cause="ValueError"),
         "marked-no-cause": ExitPath(("begin", "rollback"), ("begin", "rollback")),
         "gave-up": ExitPath(
@@ -1404,6 +1410,10 @@ def _exit_paths() -> dict[str, ExitPath]:
                 "query_finished transaction IntegrityError",
                 *_TX,
             ),
+            raised_notes=(
+                "asyncopation: a query_finished observer also raised"
+                " ObserverAbort('an observer stopped the COMMIT')",
+            ),
             entered=True,
         ),
         "observer-aborts-at-rollback": ExitPath(
@@ -1413,7 +1423,10 @@ def _exit_paths() -> dict[str, ExitPath]:
             context=("ValueError",),
         ),
         "stream-body-error-close-failed": ExitPath(
-            ("begin", "stream", "rollback"), ("begin", "rollback"), faults=("stream_close",)
+            ("begin", "stream", "rollback"),
+            ("begin", "rollback"),
+            faults=("stream_close",),
+            raised_notes=(_CLOSE_FAILED,),
         ),
         "stream-body-error-close-failed-caught": ExitPath(
             ("begin", "stream", "commit"),
@@ -1422,10 +1435,16 @@ def _exit_paths() -> dict[str, ExitPath]:
             notes=("the stream: ValueError",),
         ),
         "stream-body-error-close-lost": ExitPath(
-            ("begin", "stream", "rollback"), ("begin",), faults=("stream_close",)
+            ("begin", "stream", "rollback"),
+            ("begin",),
+            faults=("stream_close",),
+            raised_notes=("closing the stream also raised LostConnection('gone')",),
         ),
         "chunk-read-and-stream-close-failed": ExitPath(
-            ("begin", "stream", "rollback"), ("begin", "rollback"), faults=("chunk", "stream_close")
+            ("begin", "stream", "rollback"),
+            ("begin", "rollback"),
+            faults=("chunk", "stream_close"),
+            raised_notes=(_CLOSE_FAILED,),
         ),
         "nested-exit-with-a-body-error-after-the-raw-pin": ExitPath(
             ("begin", "savepoint", "rollback"),
@@ -1454,7 +1473,7 @@ class ExitFrame:
     error_type: type[BaseException]
     error_text: str
     path: ExitPath
-    gc_off: bool  # the cyclic GC stayed off until the check
+    gc_off: bool  # the cyclic GC was off at the check
 
 
 async def exit_error_leaves_the_block_frame_alive(
@@ -1514,7 +1533,8 @@ async def exit_error_leaves_the_block_frame_alive(
     gc.collect()
     # Off until the check: a collection that allocations happen to trigger would free a frame a
     # reference cycle keeps, and hide the leak (the default thresholds are seldom reached in so
-    # short a run, so that the shapes pass without it too; `ExitFrame.gc_off` pins it).
+    # short a run, so that the shapes pass without it too; `ExitFrame.gc_off` pins that it is off
+    # at the check).
     gc.disable()
     task: asyncio.Task[None] | None = None
     try:
@@ -1524,8 +1544,10 @@ async def exit_error_leaves_the_block_frame_alive(
             error = await _cancel_until_done(task)
         else:
             bound = _Bound()
-            error = await raised_by(run)
-            bound.stop()
+            try:
+                error = await raised_by(run)
+            finally:
+                bound.stop()
             assert not bound.fired, f"{how!r} still waited after {_SCENARIO_BOUND} s"
         assert error is not None
         error_type, error_text = type(error), str(error)
@@ -1535,6 +1557,7 @@ async def exit_error_leaves_the_block_frame_alive(
             faults=tuple(env.default.faults_raised),
             events=tuple(seen["events"]),
             notes=tuple(seen["notes"]),
+            raised_notes=tuple(getattr(error, "__notes__", ())),
             cause=_named(error.__cause__),
             context=_contexts(error),
             entered=seen["entered"].is_set(),
@@ -1546,24 +1569,26 @@ async def exit_error_leaves_the_block_frame_alive(
         gc_off = not gc.isenabled()
         return ExitFrame(seen["ref"]() is not None, error_type, error_text, path, gc_off)
     finally:
-        env.default.control_during = None
-        if task is not None and not task.done():
-            task.cancel()  # the wait for its control call timed out
-            await raised_by(task)
-        del task
-        current = asyncio.current_task()
-        assert current is not None
-        while current.cancelling():
-            current.uncancel()  # what `swallow_a_cancellation` left on the test's own task
-        hold = seen.pop("hold", None)
-        if hold is not None:
-            hold.release()
-        for name in ("releaser", "closer"):
-            pending = seen.pop(name, None)
-            if pending is not None:
-                await raised_by(pending)
-        gc.enable()
-        gc.collect()
+        try:
+            env.default.control_during = None
+            if task is not None and not task.done():
+                task.cancel()  # the wait for its control call timed out
+                await raised_by(task)
+            del task
+            current = asyncio.current_task()
+            assert current is not None
+            while current.cancelling():
+                current.uncancel()  # what `swallow_a_cancellation` left on the test's own task
+            hold = seen.pop("hold", None)
+            if hold is not None:
+                hold.release()
+            for name in ("releaser", "closer"):
+                pending = seen.pop(name, None)
+                if pending is not None:
+                    await raised_by(pending)
+        finally:
+            gc.enable()  # also when the cleanup raised
+            gc.collect()
 
 
 @dataclass(frozen=True)

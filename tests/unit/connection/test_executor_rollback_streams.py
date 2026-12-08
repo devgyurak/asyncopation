@@ -189,6 +189,7 @@ async def test_a_failing_close_leaves_the_body_s_exception_the_traceback_of_a_cl
     # when
     failed = await body_error_traceback(execenv, close_fails=True)
     # then: the close error is a note, and the traceback is the one it had at the stream's exit
+    assert closed.notes == []
     assert len(failed.notes) == 1
     assert failed.frames == closed.frames
     assert closed.frames[-2:] == ["body", "_raise_the_body_error"]

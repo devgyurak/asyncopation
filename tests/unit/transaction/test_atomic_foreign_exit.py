@@ -507,26 +507,36 @@ async def test_a_refused_rollback_to_savepoint_between_drops_the_kept_body_error
     assert errors["B"].__cause__ is None
 
 
-# (savepoints, order, body, the block whose marked-exit error is checked)
-UNCAUSED = [
-    pytest.param("-s", "CBA", "C", "B", id="refused-rollback-to-savepoint"),
-    pytest.param("--", "BCA", "", "C", id="middle-block-left-out-of-nesting-order"),
-    pytest.param("ss", "ABC", "", "C", id="outermost-left-out-of-nesting-order"),
+async def test_a_refused_rollback_to_savepoint_after_the_raw_pin_leaves_no_cause(execenv):
+    # when: C, with a savepoint, is left with a body error, then B, without one
+    errors = await blocks_left_after_the_pin_closed(
+        empties="raw-pin", savepoints="-s", order="CBA", body="C"
+    )
+    # then: the closed pin's error C's exit marked the state with is dropped (ADR-0011 Decision 7)
+    assert type(errors["B"]) is TransactionManagementError
+    assert errors["B"].__cause__ is None
+
+
+# (savepoints, order, body) with B left while C is open, before C
+MISORDERED = [
+    pytest.param("--", "BCA", "", id="middle-block-left-out-of-nesting-order"),
+    pytest.param("--", "BCA", "B", id="middle-block-left-out-of-nesting-order-with-a-body-error"),
+    pytest.param("ss", "ABC", "", id="outermost-then-middle-left-out-of-nesting-order"),
 ]
 
 
-@pytest.mark.parametrize(("savepoints", "order", "body", "marked"), UNCAUSED)
-async def test_a_refused_request_or_misordered_exit_after_the_raw_pin_leaves_no_cause(
-    execenv, savepoints, order, body, marked
+@pytest.mark.parametrize(("savepoints", "order", "body"), MISORDERED)
+async def test_a_block_left_out_of_nesting_order_after_the_raw_pin_leaves_the_next_no_cause(
+    execenv, savepoints, order, body
 ):
     # when
     errors = await blocks_left_after_the_pin_closed(
         empties="raw-pin", savepoints=savepoints, order=order, body=body
     )
-    # then: the error that exit marked the state with is dropped (ADR-0011 Decision 7)
-    error = errors[marked]
-    assert type(error) is TransactionManagementError
-    assert error.__cause__ is None
+    # then: B's exit drops its `RuntimeError` (Decision 6) and keeps no body exception on the
+    # state, so C's marked-exit error has no cause (ADR-0011 Decision 7)
+    assert type(errors["C"]) is TransactionManagementError
+    assert errors["C"].__cause__ is None
 
 
 async def test_a_refused_rollback_to_savepoint_after_the_raw_pin_is_a_note_on_the_body_error(
@@ -541,7 +551,13 @@ async def test_a_refused_rollback_to_savepoint_after_the_raw_pin_is_a_note_on_th
     assert "ConcurrentQueryError" in errors["C"].__notes__[0]
 
 
-@pytest.mark.parametrize(("savepoints", "order"), [("--", "BCA"), ("ss", "ABC")])
+@pytest.mark.parametrize(
+    ("savepoints", "order"),
+    [
+        pytest.param("--", "BCA", id="middle-block-left-out-of-nesting-order"),
+        pytest.param("ss", "ABC", id="outermost-then-middle-left-out-of-nesting-order"),
+    ],
+)
 async def test_a_block_left_out_of_nesting_order_after_the_raw_pin_raises_runtime_error(
     execenv, savepoints, order
 ):

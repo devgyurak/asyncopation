@@ -1,4 +1,4 @@
-"""MySQL/MariaDB driver scenarios of ADR-0003 Decision 5 (amended 2026-12-01, #7 PR 2a): a
+"""MySQL/MariaDB driver scenarios of ADR-0003 Decision 5 (amended 2026-12-01, #7b PR 2a): a
 `rollback()` with an unbuffered stream still open discards the connection instead of draining it;
 inside a transaction a drain has no total bound unless the task is being cancelled, and logs one
 WARNING when it passes `_RECOVERY_TIMEOUT`; a capped or failed drain raises a disconnect-class

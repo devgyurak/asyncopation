@@ -356,9 +356,9 @@ class _PinnedStream:
                     # it (maintainer decision of 2026-12-06).
                     exc.add_note(f"closing the stream also raised {describe_error(failure)}")
                     # As `contextlib` does when the thrown exception itself comes back: thrown
-                    # into the driver's stream, it picked up that generator's frames, and through
-                    # them (on Python 3.12) the caller's - an `async_atomic` block's - until the
-                    # cyclic GC runs.
+                    # into the driver's stream, it picked up that generator's frames, and those
+                    # frames kept the caller's - an `async_atomic` block's - alive (on Python
+                    # 3.12) until the cyclic GC runs.
                     exc.__traceback__ = tb
                     return None
                 if isinstance(exc, GeneratorExit) and (

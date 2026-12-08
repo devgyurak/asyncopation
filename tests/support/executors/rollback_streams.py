@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import traceback
 from collections.abc import AsyncGenerator, Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -447,6 +448,39 @@ async def failed_body_and_failing_close(
         [r.getMessage() for r in records if r.levelname == "DEBUG"],
         broken_by_after_exit,
     )
+
+
+@dataclass(frozen=True)
+class BodyTraceback:
+    frames: list[str]  # the names of the frames on the body's exception's traceback
+    notes: list[str]
+
+
+async def body_error_traceback(env: ExecEnv, *, close_fails: bool) -> BodyTraceback:
+    """Inside a `begin()` transaction, the body of `async with` on a pinned stream calls a
+    function that raises; the stream's close then succeeds or fails (`close_fails`, noted on the
+    body's exception, ADR-0001 Decision 7 (5)). The body's exception as it leaves `async with`."""
+    driver = env.default
+    driver.queue([(1,), (2,)])
+
+    async def body(executor: Any) -> None:
+        async with executor.stream(SELECT, None, 1) as stream:
+            await anext(stream)
+            if close_fails:
+                driver.fail_next("stream_close", ProgrammingError("close failed"))
+            _raise_the_body_error()
+
+    async with executor_module().pin(ALIAS) as executor:
+        await executor.begin()
+        error = await raised_by(body(executor))
+        await raised_by(executor.rollback())
+    assert error is not None
+    frames = [frame.name for frame in traceback.extract_tb(error.__traceback__)]
+    return BodyTraceback(frames, list(getattr(error, "__notes__", [])))
+
+
+def _raise_the_body_error() -> None:
+    raise ValueError("boom")
 
 
 class BodyStop(BaseException):

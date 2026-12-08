@@ -489,14 +489,16 @@ class AsyncAtomic:
                 # The slot no longer holds the state: an enclosing raw `pin()` exited, or the
                 # outermost block's exit ran first (out of nesting order, or in another task,
                 # refused), and that exit (or its pin exit) dropped it (ADR-0001 Decision 10b).
-                # The error this nested exit's core marked it with (the closed pin's
-                # `ConcurrentQueryError`, or the `RuntimeError` of an exit out of nesting order) is
-                # dropped: the outermost exit, which would drop it, may already have run, and
-                # kept, it would keep this frame alive until the cyclic GC runs; a
-                # `savepoint=False` block enclosing this one, left later, then raises its
-                # marked-exit error without a cause. The body's own exception, which marks the
-                # state of a block without a savepoint, stays: it propagates from here anyway, and
-                # it stays the cause of that error.
+                # Whatever error is on the state is dropped, unless it is this block's own body
+                # exception: the error this exit's core marked it with (the closed pin's
+                # `ConcurrentQueryError`, or the `RuntimeError` of an exit out of nesting order),
+                # or one an inner block left there. The outermost exit, which would drop it, may
+                # already have run, and kept, it would keep this frame alive until the cyclic GC
+                # runs. The body's own exception, which marks the state of a block without a
+                # savepoint, stays: it propagates from here anyway, and a `savepoint=False` block
+                # left without an exception while it is on the state raises its marked-exit error
+                # from it and drops it, so a `savepoint=False` block further out raises that error
+                # without a cause.
                 state.forget_rollback_exc()
             # Taken now: the pin exit forgets `broken_by`.
             broken_by = None if executor.broken_by is None else _describe(executor.broken_by)

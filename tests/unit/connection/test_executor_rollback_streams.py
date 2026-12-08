@@ -3,7 +3,7 @@ on a driver that reports `rollback_discards_open_streams` the outermost ROLLBACK
 without waiting for a stream close under way in another task, and the streams are closed after
 it; a savepoint request or the COMMIT waits for such a close (for at most `STREAM_CLOSE_WAIT`
 while the owner is being cancelled); a close error after a failed body does not replace the body's
-exception; the broken-state error is raised from what broke the transaction."""
+exception, nor its traceback; the broken-state error is raised from what broke the transaction."""
 
 import asyncio
 
@@ -15,6 +15,7 @@ from asyncopation.errors import ConcurrentQueryError
 from tests.support.executors.fakes import LostConnection
 from tests.support.executors.rollback_streams import (
     BodyStop,
+    body_error_traceback,
     close_streams_while_another_task_closes,
     close_that_re_raises_the_body_s_exception,
     failed_body_and_failing_close,
@@ -178,6 +179,19 @@ async def test_a_close_error_after_a_failed_body_is_a_note_on_the_body_s_excepti
     assert len(outcome.notes) == 1
     assert "close failed" in outcome.notes[0]
     assert outcome.broken is False
+
+
+async def test_a_failing_close_leaves_the_body_s_exception_the_traceback_of_a_closed_stream(
+    execenv,
+):
+    # given
+    closed = await body_error_traceback(execenv, close_fails=False)
+    # when
+    failed = await body_error_traceback(execenv, close_fails=True)
+    # then: the close error is a note, and the traceback is the one it had at the stream's exit
+    assert len(failed.notes) == 1
+    assert failed.frames == closed.frames
+    assert closed.frames[-2:] == ["body", "_raise_the_body_error"]
 
 
 async def test_a_disconnect_while_closing_after_a_failed_body_breaks_the_transaction(execenv):

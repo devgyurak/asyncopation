@@ -185,6 +185,8 @@ class GatedDriver(RecordingDriver):
         self.borrow_error: BaseException | None = None
         """Raised by `connection()` before a connection is handed out."""
         self._faults: dict[str, list[BaseException]] = {}
+        self.faults_raised: list[str] = []
+        """The kind of every queued fault raised, in order (`fail_next`)."""
 
     def fail_next(self, kind: str, error: BaseException) -> None:
         """Make the next `kind` (`begin`, `chunk` or `stream_close`) raise `error`."""
@@ -193,6 +195,7 @@ class GatedDriver(RecordingDriver):
     def raise_fault(self, kind: str) -> None:
         queued = self._faults.get(kind)
         if queued:
+            self.faults_raised.append(kind)
             raise queued.pop(0)
 
     def hold_stream_closes(self) -> Hold:

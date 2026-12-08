@@ -1006,6 +1006,32 @@ async def _cancel_until_done(task: asyncio.Task[None]) -> BaseException | None:
     return await raised_by(task)
 
 
+_SCENARIO_BOUND = 5.0
+"""Seconds a shape that is not cancelled may take: one that waits for a cancellation fails."""
+
+
+class _Bound:
+    """Cancel the current task once `_SCENARIO_BOUND` has passed, then again every 0.1 s, up to
+    five times (as `_cancel_until_done`: a wait one cancellation ends, such as an exit's wait for
+    another task's close, may be followed by another, the pin exit's), until `stop()`."""
+
+    def __init__(self) -> None:
+        self.fired = 0
+        self._task = asyncio.current_task()
+        self._loop = asyncio.get_running_loop()
+        self._handle = self._loop.call_later(_SCENARIO_BOUND, self._fire)
+
+    def _fire(self) -> None:
+        assert self._task is not None
+        self.fired += 1
+        self._task.cancel()
+        if self.fired < 5:
+            self._handle = self._loop.call_later(0.1, self._fire)
+
+    def stop(self) -> None:
+        self._handle.cancel()
+
+
 _CANCELLED = frozenset(
     {
         "nested-cancelled",
@@ -1127,6 +1153,7 @@ class ExitPath:
 
     calls: tuple[str, ...]  # the driver calls recorded (one that failed is not)
     controls: tuple[str, ...]  # the transaction-control calls that reached the driver, failed too
+    faults: tuple[str, ...] = ()  # the queued faults the driver raised (a stream close, a chunk)
     events: tuple[str, ...] = ()  # the observer events: "<name> <kind>[ <error type>]"
     notes: tuple[str, ...] = ()  # what the scenario's other exits raised, and what it counted
     cause: str | None = None  # the type of the raised error's `__cause__`
@@ -1191,11 +1218,19 @@ def _exit_paths() -> dict[str, ExitPath]:
             entered=True,
         ),
         "commit-close-failed": ExitPath(
-            ("begin", "stream", "rollback"), ("begin", "rollback"), entered=True
+            ("begin", "stream", "rollback"),
+            ("begin", "rollback"),
+            faults=("stream_close",),
+            entered=True,
         ),
-        "commit-close-lost": ExitPath(("begin", "stream", "rollback"), ("begin",), entered=True),
+        "commit-close-lost": ExitPath(
+            ("begin", "stream", "rollback"), ("begin",), faults=("stream_close",), entered=True
+        ),
         "rollback-close-failed": ExitPath(
-            ("begin", "stream", "rollback"), ("begin", "rollback"), entered=True
+            ("begin", "stream", "rollback"),
+            ("begin", "rollback"),
+            faults=("stream_close",),
+            entered=True,
         ),
         "release-close-failed": ExitPath(
             (
@@ -1207,6 +1242,7 @@ def _exit_paths() -> dict[str, ExitPath]:
                 "rollback",
             ),
             ("begin", "savepoint", "rollback_to_savepoint", "release_savepoint", "rollback"),
+            faults=("stream_close",),
             entered=True,
         ),
         "commit-own-close-cancelled": ExitPath(
@@ -1281,6 +1317,7 @@ def _exit_paths() -> dict[str, ExitPath]:
         "observed-commit-close-failed": ExitPath(
             ("begin", "stream", "rollback"),
             ("begin", "rollback"),
+            faults=("stream_close",),
             events=(*_TX, "query_started query", "query_finished query OperationalError", *_TX),
             entered=True,
         ),
@@ -1346,11 +1383,13 @@ def _exit_paths() -> dict[str, ExitPath]:
         "observed-chunk-read-failed": ExitPath(
             ("begin", "stream", "rollback"),
             ("begin", "rollback"),
+            faults=("chunk",),
             events=(*_TX, "query_started query", "query_finished query ProgrammingError", *_TX),
         ),
         "observed-chunk-read-failed-caught": ExitPath(
             ("begin", "stream", "commit"),
             ("begin", "commit"),
+            faults=("chunk",),
             events=(*_TX, "query_started query", "query_finished query ProgrammingError", *_TX),
         ),
         "observer-aborts-at-commit": ExitPath(
@@ -1374,14 +1413,19 @@ def _exit_paths() -> dict[str, ExitPath]:
             context=("ValueError",),
         ),
         "stream-body-error-close-failed": ExitPath(
-            ("begin", "stream", "rollback"), ("begin", "rollback")
+            ("begin", "stream", "rollback"), ("begin", "rollback"), faults=("stream_close",)
         ),
         "stream-body-error-close-failed-caught": ExitPath(
-            ("begin", "stream", "commit"), ("begin", "commit"), notes=("the stream: ValueError",)
+            ("begin", "stream", "commit"),
+            ("begin", "commit"),
+            faults=("stream_close",),
+            notes=("the stream: ValueError",),
         ),
-        "stream-body-error-close-lost": ExitPath(("begin", "stream", "rollback"), ("begin",)),
+        "stream-body-error-close-lost": ExitPath(
+            ("begin", "stream", "rollback"), ("begin",), faults=("stream_close",)
+        ),
         "chunk-read-and-stream-close-failed": ExitPath(
-            ("begin", "stream", "rollback"), ("begin", "rollback")
+            ("begin", "stream", "rollback"), ("begin", "rollback"), faults=("chunk", "stream_close")
         ),
         "nested-exit-with-a-body-error-after-the-raw-pin": ExitPath(
             ("begin", "savepoint", "rollback"),
@@ -1410,6 +1454,7 @@ class ExitFrame:
     error_type: type[BaseException]
     error_text: str
     path: ExitPath
+    gc_off: bool  # the cyclic GC stayed off until the check
 
 
 async def exit_error_leaves_the_block_frame_alive(
@@ -1444,9 +1489,19 @@ async def exit_error_leaves_the_block_frame_alive(
     `"observed-chunk-read-failed"` fails a stream's chunk read in the block, and
     `"observed-chunk-read-failed-caught"` catches that error in the body. An interceptor swallows
     (`"interceptor-swallows-a-failed-statement"`) or retries
-    (`"interceptor-retries-a-failed-statement"`) a statement whose driver call failed.
+    (`"interceptor-retries-a-failed-statement"`) a statement whose driver call failed. An
+    observer raises a `BaseException` at a COMMIT's finished event (`"observer-aborts-at-commit"`),
+    at a failed COMMIT's (`"observer-aborts-at-a-failed-commit"`) or at the started event of the
+    ROLLBACK after a body error (`"observer-aborts-at-rollback"`). In the block, the body of
+    `async with` on a stream raises and the stream's close then fails
+    (`"stream-body-error-close-failed"`; `"stream-body-error-close-failed-caught"` catches the
+    body's exception in the block) or loses the connection (`"stream-body-error-close-lost"`), or
+    a chunk read fails and so does the close (`"chunk-read-and-stream-close-failed"`).
     `"exit-after-the-raw-pin"` leaves a block entered inside a raw `pin()` after that pin exited,
     `"nested-exit-after-the-raw-pin"` leaves a nested block with a savepoint there first,
+    `"nested-exit-with-a-body-error-after-the-raw-pin"` and
+    `"nested-no-savepoint-exit-with-a-body-error-after-the-raw-pin"` leave there first a nested
+    block with or without a savepoint whose body raised,
     `"nested-exit-after-the-outer-and-the-raw-pin"` and
     `"misordered-exit-after-the-outer-and-the-raw-pin"` leave a nested block after the outermost
     one (the second out of nesting order), and `"generator-closed-after-the-raw-pin"` closes there
@@ -1457,6 +1512,9 @@ async def exit_error_leaves_the_block_frame_alive(
     run = _exit_scenario(env, monkeypatch, how, seen)
     base = how.removeprefix("observed-")
     gc.collect()
+    # Off until the check: a collection that allocations happen to trigger would free a frame a
+    # reference cycle keeps, and hide the leak (the default thresholds are seldom reached in so
+    # short a run, so that the shapes pass without it too; `ExitFrame.gc_off` pins it).
     gc.disable()
     task: asyncio.Task[None] | None = None
     try:
@@ -1465,23 +1523,28 @@ async def exit_error_leaves_the_block_frame_alive(
             await asyncio.wait_for(seen["entered"].wait(), 5.0)
             error = await _cancel_until_done(task)
         else:
+            bound = _Bound()
             error = await raised_by(run)
+            bound.stop()
+            assert not bound.fired, f"{how!r} still waited after {_SCENARIO_BOUND} s"
         assert error is not None
         error_type, error_text = type(error), str(error)
         path = ExitPath(
             tuple(env.default.kinds()),
             tuple(env.default.control_calls),
-            tuple(seen["events"]),
-            tuple(seen["notes"]),
-            _named(error.__cause__),
-            _contexts(error),
-            seen["entered"].is_set(),
-            "closer" in seen,
-            env.default.capabilities.rollback_discards_open_streams,
+            faults=tuple(env.default.faults_raised),
+            events=tuple(seen["events"]),
+            notes=tuple(seen["notes"]),
+            cause=_named(error.__cause__),
+            context=_contexts(error),
+            entered=seen["entered"].is_set(),
+            closer="closer" in seen,
+            drops=env.default.capabilities.rollback_discards_open_streams,
         )
         del error
         await asyncio.sleep(0)
-        return ExitFrame(seen["ref"]() is not None, error_type, error_text, path)
+        gc_off = not gc.isenabled()
+        return ExitFrame(seen["ref"]() is not None, error_type, error_text, path, gc_off)
     finally:
         env.default.control_during = None
         if task is not None and not task.done():
@@ -1591,23 +1654,47 @@ async def nested_block_left_after_the_outer_one_and_the_raw_pin(
     )
 
 
-@dataclass(frozen=True)
-class BodyErrorLeftAfterThePin:
-    body_error: BaseException | None  # what leaving the innermost block, whose body failed, raised
-    middle_error: BaseException | None  # what leaving the middle block (no savepoint) raised then
+_BLOCK_NAMES = "ABCD"
 
 
-async def body_error_left_after_the_raw_pin(*, savepoint: bool) -> BodyErrorLeftAfterThePin:
-    """Inside a raw `pin()`, an outermost block, a nested one without a savepoint, and in it one
-    with or without (`savepoint`) are entered; the pin exits; then the innermost block is left with
-    a body error, the middle one normally, and the outermost one."""
-    outer, middle = async_atomic(), async_atomic(savepoint=False)
-    inner = async_atomic(savepoint=savepoint)
-    async with pin(ALIAS):
-        await outer.__aenter__()
-        await middle.__aenter__()
-        await inner.__aenter__()
-    body_error = await raised_by(_leave_with_a_body_error(inner))
-    middle_error = await raised_by(middle.__aexit__(None, None, None))
-    await raised_by(outer.__aexit__(None, None, None))
-    return BodyErrorLeftAfterThePin(body_error, middle_error)
+async def blocks_left_after_the_pin_closed(
+    *, empties: str, savepoints: str, order: str, body: str = ""
+) -> dict[str, BaseException | None]:
+    """Blocks A (outermost) to D are entered, each in the one before; `savepoints` gives each
+    nested one, from B on, as `"s"` (with a savepoint) or `"-"` (without), so its length sets how
+    many there are. The pin then closes: `empties` is `"raw-pin"` (they were entered inside a raw
+    `pin()`, which exits) or `"refused-outer-exit"` (another task runs A's exit, which the owner
+    check refuses; A is not left again). The blocks are then left in `order`: the first one named
+    in `body` with a body error (`ValueError`), the others named there with that exception as it
+    propagates out of their body. What each exit raised, by block name."""
+    names = _BLOCK_NAMES[: len(savepoints) + 1]
+    blocks = {"A": async_atomic()} | {
+        name: async_atomic(savepoint=mark == "s")
+        for name, mark in zip(names[1:], savepoints, strict=True)
+    }
+    errors: dict[str, BaseException | None] = {}
+    if empties == "raw-pin":
+        async with pin(ALIAS):
+            for name in names:
+                await blocks[name].__aenter__()
+    else:
+        for name in names:
+            await blocks[name].__aenter__()
+        refused = asyncio.create_task(blocks["A"].__aexit__(None, None, None))
+        errors["A"] = await raised_by(refused)
+        order = order.replace("A", "")
+    propagating: BaseException | None = None
+    for name in order:
+        if name not in body:
+            errors[name] = await raised_by(blocks[name].__aexit__(None, None, None))
+        elif propagating is None:
+            propagating = errors[name] = await raised_by(_leave_with_a_body_error(blocks[name]))
+        else:
+            errors[name] = await raised_by(_leave_raising(blocks[name], propagating))
+    return errors
+
+
+async def _leave_raising(block: Any, error: BaseException) -> None:
+    """Leave `block` as `async with` does when `error` propagates out of its body."""
+    if not await block.__aexit__(type(error), error, error.__traceback__):
+        raise error

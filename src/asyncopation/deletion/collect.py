@@ -19,8 +19,9 @@ raised before the delete core writes anything.
 # `bulk_related_objects` (GenericRelation) raise NotImplementedError where Django would read them;
 # CASCADE reads `can_defer_constraint_checks` from the argument the entry function read from the
 # compile-only wrapper; the related objects of a PROTECT / RESTRICT relation are not deferred (they
-# end up in the error); a fast-delete QuerySet whose class overrides `_raw_delete` raises
-# NotImplementedError (Django would call the override); `force_collection` is not ported.
+# end up in the error); a fast-delete QuerySet whose class overrides `_raw_delete`, and a SET_NULL /
+# SET(value) relation whose QuerySet class overrides `update`, raise NotImplementedError (Django
+# would call the override); `force_collection` is not ported.
 
 from __future__ import annotations
 
@@ -221,11 +222,11 @@ class _Collect:
             state.add_restricted_objects(field, sub_objs)
             state.add_dependency(field.remote_field.model, field.model)
         elif kind is OnDelete.SET_NULL:
-            state.add_field_update(field, None, sub_objs)
+            _add_lazy_update(state, field, None, sub_objs)
         elif kind is OnDelete.SET_DEFAULT:
             state.add_field_update(field, field.get_default(), sub_objs)
         elif kind is OnDelete.SET_VALUE:
-            state.add_field_update(field, value, sub_objs)
+            _add_lazy_update(state, field, value, sub_objs)
         else:
             raise AssertionError(f"collect_core: no handler for {kind}")
 
@@ -241,3 +242,17 @@ def _add_fast_delete(state: Any, queryset: Any) -> None:
             "(#22)"
         )
     state.fast_deletes.append(queryset)
+
+
+def _add_lazy_update(state: Any, field: Any, value: Any, queryset: Any) -> None:
+    """Record the update of an unevaluated QuerySet (SET_NULL, ``SET(value)``); a QuerySet class
+    overriding ``update`` (which Django would call for it) is refused in the collect phase, before
+    any write (ADR-0013 Decision 1)."""
+    if dd.overrides_update(queryset):
+        raise NotImplementedError(
+            f"adelete() reaches a {type(queryset).__qualname__} of "
+            f"{queryset.model._meta.label} to set {field.name}: the class overrides update(), "
+            "which asyncopation's port of Collector.delete would bypass; call delete() instead "
+            "(#22)"
+        )
+    state.add_field_update(field, value, queryset)

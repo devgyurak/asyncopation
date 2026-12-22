@@ -335,7 +335,10 @@ manager level has no `adelete()`, and neither has the wrapper of a manager (`aq(
 filter first, or call `.all()`. A QuerySet whose class overrides `delete()`, `adelete()` or
 `_raw_delete()` (a soft delete) is refused with `NotImplementedError` before anything runs, and so
 is a delete that reaches such a QuerySet of a related model as a fast delete: `adelete()` would
-bypass the override and delete the rows; call your own method instead.
+bypass the override and delete the rows; call your own method instead. A related model whose base
+manager's QuerySet overrides `update()` is refused too, while the related rows are collected and
+before any write, when the delete sets its foreign key (`SET_NULL`, `SET(value)`): Django calls that
+`update()`.
 
 ```python
 from asyncopation import aq
@@ -350,8 +353,9 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
 - First the related rows are collected (reads only), then the deletion runs in one transaction
   (`async_atomic(savepoint=False)`; inside your own `async_atomic` block it joins it). Anything
   that refuses the deletion - `ProtectedError`, `RestrictedError` or an unsupported handler - is
-  raised before anything is written. A failure you catch inside your own block still leaves it
-  marked, so the block raises `TransactionManagementError` at its exit (ADR-0011).
+  raised before anything is written, and catching it leaves your own block usable. A failure of the
+  deletion itself (a database error, a signal receiver's exception) that you catch inside your own
+  block leaves it marked, so the block raises `TransactionManagementError` at its exit (ADR-0011).
 - Supported `on_delete`: `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`,
   `DO_NOTHING` and Django 6.1's `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT` (left to the
   database). `SET(callable)` - Django's `on_delete=SET(get_sentinel_user)` idiom - and custom

@@ -50,6 +50,16 @@ def test_delete_core_returns_django_s_counts(alias, case, variant, scenario):
     assert (ours.result, ours.error) == (django.result, None)
 
 
+def test_delete_core_leaves_out_a_collected_model_whose_rows_are_gone_like_django(alias):
+    # given: the spokes were deleted by someone else between the collect and their DELETE
+    rows = [3, 1, 1, 1, 1, 0]
+    django = django_delete("hub-2", alias, "no-receivers", answers=rows)
+    # when
+    ours = our_delete("hub-2", alias, "no-receivers", answers=rows)
+    # then
+    assert ours.result == django.result == (4, [("catalog.Rim", 3), ("catalog.Hub", 1)])
+
+
 @pytest.mark.parametrize(
     ("variant", "quote"),
     [pytest.param("postgresql", '"', id="postgresql"), pytest.param("mysql", "`", id="mysql")],

@@ -393,6 +393,114 @@ class Bale(_Labelled):
         base_manager_name = "objects"
 
 
+# -- lazy field updates whose base manager overrides update() --------------------------------------
+class UpdatingQuerySet(models.QuerySet):
+    """Overrides only ``update()``, which Django's ``Collector.delete`` calls for a SET_NULL or
+    ``SET(value)`` relation (e.g. to stamp or audit the row)."""
+
+    def update(self, **kwargs: Any) -> int:
+        return 0
+
+
+class InheritedUpdatingQuerySet(UpdatingQuerySet):
+    """Inherits ``UpdatingQuerySet.update``."""
+
+
+class Pier(_Labelled):
+    """Deleting a pier sets its buoys' ``pier`` to NULL through ``Buoy._base_manager``."""
+
+    name = models.CharField(max_length=10)
+
+
+class Buoy(_Labelled):
+    pier = models.ForeignKey(Pier, null=True, on_delete=models.SET_NULL, related_name="buoys")
+
+    objects = UpdatingQuerySet.as_manager()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        base_manager_name = "objects"
+
+
+class Quay(_Labelled):
+    """As ``Pier``, with ``SET(value)`` and a QuerySet class that only inherits the override."""
+
+    name = models.CharField(max_length=10)
+
+
+class Bollard(_Labelled):
+    quay = models.ForeignKey(
+        Quay, null=True, on_delete=_handler(models.SET(7)), related_name="bollards"
+    )
+
+    objects = InheritedUpdatingQuerySet.as_manager()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        base_manager_name = "objects"
+
+
+class Pontoon(_Labelled):
+    """An anchor protects it and a float's ``pontoon`` is SET_NULL through an ``update`` override."""
+
+    name = models.CharField(max_length=10)
+
+
+class Anchor(_Labelled):
+    pontoon = models.ForeignKey(Pontoon, on_delete=models.PROTECT, related_name="anchors")
+
+
+class Float(_Labelled):
+    pontoon = models.ForeignKey(Pontoon, null=True, on_delete=models.SET_NULL, related_name="+")
+
+    objects = UpdatingQuerySet.as_manager()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        base_manager_name = "objects"
+
+
+class Jetty(_Labelled):
+    """Its rows are updated from evaluated instances (``UpdateQuery.update_batch``): Django never
+    calls the ``update`` override of ``Cleat`` or ``Skiff``."""
+
+    name = models.CharField(max_length=10)
+
+
+class Cleat(_Labelled):
+    jetty = models.ForeignKey(
+        Jetty, null=True, default=None, on_delete=models.SET_DEFAULT, related_name="cleats"
+    )
+
+    objects = UpdatingQuerySet.as_manager()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        base_manager_name = "objects"
+
+
+class Skiff(_Labelled):
+    """Not fast-deleted (``Oar`` references it); where constraint checks cannot be deferred its
+    nullable ``jetty`` is set to NULL first."""
+
+    jetty = models.ForeignKey(Jetty, null=True, on_delete=models.CASCADE, related_name="skiffs")
+
+    objects = UpdatingQuerySet.as_manager()
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+        base_manager_name = "objects"
+
+
+class Oar(_Labelled):
+    skiff = models.ForeignKey(Skiff, on_delete=models.CASCADE, related_name="oars")
+
+
 # -- a manager that hands out an evaluated QuerySet (re-review r2) --------------------------------
 class _EvaluatedManager(models.Manager):
     """``get_queryset()`` returns a QuerySet whose result cache is already filled (without I/O), so

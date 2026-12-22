@@ -75,6 +75,7 @@ from tests.support.afetch_fields import (
     two_parents_without_second_link,
     unnamed_restaurants,
     unsaved,
+    untitled_articles,
     untitled_books,
     values_of,
     with_a_duplicate,
@@ -299,6 +300,16 @@ async def test_the_many_path_reads_the_table_of_the_model_declaring_the_field(co
     assert outcome.value == "place-6"
     assert 'FROM "catalog_place"' in sql_of(outcome)
     assert "catalog_restaurant" not in sql_of(outcome)
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_field_loads_through_the_base_manager_not_the_default_one(compile_env, mode):
+    # given: a default manager that hides unpublished rows
+    peers = untitled_articles(1, 2)
+    # when
+    outcome = await run(compile_env, peers[0], "title", [(1, "draft"), (2, "note")], mode=mode)
+    # then: `_base_manager`, as both of Django's fetchers use
+    assert "published" not in sql_of(outcome)
 
 
 # -- the write-back ---------------------------------------------------------------------------

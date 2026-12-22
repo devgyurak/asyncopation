@@ -111,6 +111,7 @@ def prefetch_core(
             first_obj = next(iter(obj_list))
             last = level == len(through_attrs) - 1
             to_attr = lookup.get_current_to_attr(level)[0]
+            cached_before = prefetch.cached_names(obj_list, through_attr)
             yield from _before_get_prefetcher(
                 obj_list, first_obj, through_attr, to_attr, lookup, last
             )
@@ -136,6 +137,7 @@ def prefetch_core(
                     lookup,
                     level,
                     is_fetched,
+                    cached_before,
                     mode=mode,
                     # A lookup a base manager adds is evaluated as in `afetch()`'s one-path.
                     refuse_select_for_update=refuse_select_for_update
@@ -208,6 +210,7 @@ def _one_level_core(
     lookup: Any,
     level: int,
     is_fetched: Any,
+    cached_before: dict[int, frozenset[str]],
     *,
     mode: Any,
     refuse_select_for_update: bool,
@@ -226,7 +229,6 @@ def _one_level_core(
 
     yield from _relation_types_core(descriptor, instances, on_alias_of=instances[0])
     instance_keys = prefetch.instance_keys(descriptor, instances)
-    cached_before = prefetch.cached_names(instances)
     prepared = prefetch.prepare_relation(prefetcher, descriptor, instances, querysets)
     if isinstance(prepared, prefetch.ManyPrepared):
         prepared = yield from _filter_many_core(prepared)

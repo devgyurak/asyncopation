@@ -29,6 +29,7 @@ from tests.support.engine.prefetch_edges import (
     tags_of_two_books,
     to_attr_of_authors_with_one_filled,
     unnamed_reverse_many_to_many,
+    unnamed_reverse_many_to_many_filled_during_the_key_load,
     unnamed_reverse_many_to_many_filled_while_its_alias_opens,
 )
 from tests.support.engine.prefetching import call_in_scope
@@ -196,9 +197,21 @@ async def test_the_level_below_an_unnamed_relation_descends_to_what_a_sibling_ta
 ):
     # when
     params, codes = await level_below_an_unnamed_reverse_many_to_many(compile_env)
-    # then: the slots of the crates the labels hold, not of the dropped crate 5
+    # then: the slots of the crates the labels hold, not of the dropped crate 5; the crates cached
+    # before the prefetch were fetched again, as in Django
     assert params == [(1, 2), (3, 4)]
     assert codes == ["c", "d"]
+
+
+async def test_an_unnamed_relation_filled_while_a_deferred_key_loads_is_kept(
+    compile_env, related_managers
+):
+    # when
+    still_deferred, bins = await unnamed_reverse_many_to_many_filled_during_the_key_load(
+        compile_env
+    )
+    # then
+    assert (still_deferred, bins) == (True, [9])
 
 
 async def test_an_unnamed_relation_filled_while_its_alias_opens_is_kept(

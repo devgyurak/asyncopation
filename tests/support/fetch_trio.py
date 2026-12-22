@@ -25,7 +25,7 @@ from django.db.models import FETCH_PEERS  # ty: ignore[missing-module-member] - 
 from asyncopation._django import fetch
 from asyncopation._django import query as dq
 from asyncopation.engine.runner import Core, run_scopeless_core
-from asyncopation.fetch import field, forward, reverse
+from asyncopation.fetch import field, forward, generic, reverse
 from harness.catalog.models import (
     Author,
     AuthorProfile,
@@ -41,10 +41,12 @@ from tests.support.afetch_differential import (
     Statements,
     async_statements,
     error_of,
+    six_comments,
     state_of,
     sync_statements,
 )
 from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
+from tests.support.related_managers import isolated_content_type_cache
 from tests.support.seeded import in_sync
 from tests.support.sync_runner import run_core_sync
 
@@ -114,13 +116,18 @@ CASES: dict[str, FetchCase] = {
     "edition-released-one": FetchCase(
         lambda: BookEdition.objects.only("isbn").order_by("pk")[:6], "released", "one", index=2
     ),
+    # generic foreign keys (#15, PR 5), on a cold ContentType cache
+    "comment-target-one": FetchCase(six_comments(), "target", "one"),
+    "comment-target-many": FetchCase(six_comments(), "target", "many"),
 }
-# Statements Django runs for each case: none for the MTI parent `fetch_one` builds from the child's
+# Statements Django runs for each case (more for a generic foreign key): none for the MTI parent `fetch_one` builds from the child's
 # columns, one per batch for six ids in batches of two, one query otherwise, so a run where every
 # side queried nothing cannot pass as equal.
-EXPECTED_STATEMENTS = {
-    name: 0 if name == "restaurant-place-ptr-one" else 3 if name == "book-title-many-batched" else 1
-    for name in CASES
+EXPECTED_STATEMENTS = {name: 1 for name in CASES} | {
+    "restaurant-place-ptr-one": 0,
+    "book-title-many-batched": 3,
+    "comment-target-one": 2,  # the ContentType, then the target
+    "comment-target-many": 4,  # the same for each of two content types
 }
 CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
 # (case, runner): every case on the sync runner and on the async one.
@@ -129,7 +136,12 @@ CASE_RUNNERS = [
     for name in CASES
     for runner in ("sync", "async")
 ]
-_CORES = {fetch.Kind.FORWARD: forward, fetch.Kind.REVERSE: reverse, fetch.Kind.FIELD: field}
+_CORES = {
+    fetch.Kind.FORWARD: forward,
+    fetch.Kind.REVERSE: reverse,
+    fetch.Kind.GENERIC: generic,
+    fetch.Kind.FIELD: field,
+}
 
 
 @dataclass(frozen=True)
@@ -235,9 +247,12 @@ def runner_side(trio: FetchTrio, runner: str) -> SideRun:
 
 
 async def fetch_trio(name: str) -> FetchTrio:
-    django, django_log, django_queries = await in_sync(lambda: _django_side(name))
-    sync_runner, sync_log, sync_queries = await in_sync(lambda: _sync_runner_side(name))
-    async_runner, async_log, async_queries = await _async_side(name)
+    with isolated_content_type_cache():
+        django, django_log, django_queries = await in_sync(lambda: _django_side(name))
+    with isolated_content_type_cache():
+        sync_runner, sync_log, sync_queries = await in_sync(lambda: _sync_runner_side(name))
+    with isolated_content_type_cache():
+        async_runner, async_log, async_queries = await _async_side(name)
     return FetchTrio(
         django,
         sync_runner,

@@ -23,6 +23,7 @@ deletion | prefetch   sans-I/O cores (Collector, prefetch_one_level)
 fetch          afetch() and its cores (#15); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
 engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
                the single-level prefetch core (prefetch_level), get_core (QuerySet.get as a scopeless core),
+               the ContentType loads of generic foreign keys (content_types),
                the write requests (ROWCOUNT Execute, Atomic, MarkForRollbackOnError, SendSignal) and
                the write cores (engine.write, #22)
 transaction    async_atomic, savepoints, async on_commit, the internal mark_for_rollback_on_error

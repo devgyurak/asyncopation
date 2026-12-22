@@ -56,6 +56,8 @@ _LEDGER = _ROOT / "docs" / "django-api-ledger.toml"
 _DESCRIPTORS = "db/models/fields/related_descriptors.py"
 _RELATED = "db/models/fields/related.py"
 _QUERY_UTILS = "db/models/query_utils.py"
+_GENERIC = "contrib/contenttypes/fields.py"
+_CONTENT_TYPES = "contrib/contenttypes/models.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
@@ -142,6 +144,17 @@ PORTED: Pins = {
     ("db/models/base.py", "Model.refresh_from_db"): ("0069ebaa6af9ec14",),
     ("db/models/query.py", "QuerySet.in_bulk"): ("92897af0c210b2c5",),
     (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
+    # The generic foreign key fetcher of `afetch()` (#15, PR 5; `_django/generic.py`,
+    # `_django/contenttypes.py`, `fetch/generic.py`, `engine/prefetch_level.py`). The same digests on
+    # 6.1.3, stable/6.1.x and main, checked 2026-12-22.
+    (_GENERIC, "GenericForeignKeyDescriptor.__get__"): ("1e9310cfcde0ea4b",),
+    (_GENERIC, "GenericForeignKeyDescriptor.fetch_one"): ("092b2286b78e1217",),
+    (_GENERIC, "GenericForeignKeyDescriptor.fetch_many"): ("2466857e246ff9f0",),
+    (_GENERIC, "GenericForeignKeyDescriptor.get_prefetch_querysets"): ("a7bcf326cf296613",),
+    (_GENERIC, "GenericForeignKey.get_content_type"): ("bfbfc95341b37455",),
+    (_CONTENT_TYPES, "ContentTypeManager.get_for_id"): ("0f935048c4b9e162",),
+    (_CONTENT_TYPES, "ContentTypeManager.get_for_model"): ("4d313a855e001499",),
+    (_CONTENT_TYPES, "ContentTypeManager.get_for_models"): ("e92a16016c2ce84c",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -210,6 +223,13 @@ REUSED: Pins = {
     ("db/models/fields/mixins.py", "FieldCacheMixin.is_cached"): ("eb1efcca2f1e8cde",),
     ("db/models/fields/mixins.py", "FieldCacheMixin.set_cached_value"): ("d36e536571c2bea4",),
     ("db/models/fields/mixins.py", "FieldCacheMixin.delete_cached_value"): ("35ce8278eb093e53",),
+    # Called by the generic foreign key fetcher (#15, PR 5): the target's QuerySet and the model a
+    # ContentType names, no I/O. `one_queryset` is `get_object_for_this_type` before its `get()`.
+    # The same digests on 6.1.3, stable/6.1.x and main (2026-12-22).
+    (_GENERIC, "GenericForeignKeyDescriptor.is_cached"): ("03d9517ebb1fc2fb",),
+    (_CONTENT_TYPES, "ContentType.get_object_for_this_type"): ("a8f6ee79857d728e",),
+    (_CONTENT_TYPES, "ContentType.get_all_objects_for_this_type"): ("50755cb7a0910145",),
+    (_CONTENT_TYPES, "ContentType.model_class"): ("e6bf62a6e9a0cf2d",),
     # Awaited by the engine's SendSignal request (ADR-0013 Decisions 7 and 10, review m6 of #22).
     # What we rely on: `asend` returns `[]` early, without a thread hop, when no receiver is
     # connected (or the sender's cache says NO_RECEIVERS); the sync receivers run as one group in a
@@ -245,6 +265,9 @@ PORT_FILES = (
     "deletion/api.py",
     "_django/fetch.py",
     "_django/deferred.py",
+    "_django/generic.py",
+    "_django/contenttypes.py",
+    "fetch/generic.py",
     "fetch/field.py",
     "fetch/forward.py",
     "fetch/reverse.py",

@@ -26,7 +26,7 @@ from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelatio
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 
-from asyncopation import AsyncObjects
+from asyncopation import AsyncFetch, AsyncObjects
 
 
 class PublisherManager(models.Manager):
@@ -105,6 +105,7 @@ class Tag(models.Model):
 
 class Book(models.Model):
     aobjects = AsyncObjects()
+    afetch = AsyncFetch()
 
     title = models.CharField(max_length=200)
     author = models.ForeignKey(Author, on_delete=models.CASCADE, related_name="books")
@@ -137,6 +138,7 @@ class BookEdition(models.Model):
 
 class Comment(models.Model):
     aobjects = AsyncObjects()
+    afetch = AsyncFetch()
 
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
     object_id = models.PositiveBigIntegerField()

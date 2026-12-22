@@ -94,7 +94,7 @@ def _noop_hook() -> None:
 def build_cases(
     pk: int, pg_version: int | None = None, settings_dict: dict[str, Any] | None = None
 ) -> dict[str, Case]:
-    from asyncopation import async_atomic, on_commit
+    from asyncopation import AFETCH_ONE, async_atomic, on_commit
     from harness.catalog.models import Author, Book, Tag
 
     async def core_aget() -> Any:
@@ -120,6 +120,21 @@ def build_cases(
 
     async def aopt_list20() -> Any:
         return await Book.aobjects.all()[:20].alist()
+
+    # The N+1 page of the site (#16): 20 books and their authors, as Django core prefetches them, as
+    # one `afetch()` loads them for every peer, and as 20 single loads.
+    async def core_books_with_authors() -> Any:
+        books = [b async for b in Book.objects.prefetch_related("author")[:20]]
+        return [b.author.name for b in books]
+
+    async def aopt_books_with_authors() -> Any:
+        books = await Book.aobjects.all()[:20].alist()
+        await books[0].afetch("author")
+        return [b.author.name for b in books]
+
+    async def aopt_books_with_authors_one() -> Any:
+        books = await Book.aobjects.all()[:20].alist()
+        return [(await b.afetch("author", mode=AFETCH_ONE)).name for b in books]
 
     # ADR-0011: BEGIN / COMMIT on one pinned connection, a savepoint, ten hooks, and list20 on the
     # pinned executor (its rollback gate reads the transaction slot on every statement).
@@ -147,6 +162,9 @@ def build_cases(
         "asyncopation.aget": aopt_aget,
         "asyncopation.gather3": aopt_gather3,
         "asyncopation.list20": aopt_list20,
+        "core.books_with_authors": core_books_with_authors,
+        "asyncopation.books_with_authors": aopt_books_with_authors,
+        "asyncopation.books_with_authors_one": aopt_books_with_authors_one,
         "transaction.empty_block": tx_empty_block,
         "transaction.nested_savepoint": tx_nested_savepoint,
         "transaction.on_commit_x10": tx_on_commit_x10,
@@ -222,7 +240,7 @@ def main() -> None:
         "--only",
         default="",
         help=(
-            "comma separated case suffixes: aget,gather3,list20,compile_scope,as_sql_scoped,"
+            "comma separated case suffixes: aget,gather3,list20,books_with_authors,books_with_authors_one,compile_scope,as_sql_scoped,"
             "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases "
             "such as pinned_fetch.s0, fetch-mode cases such as alist1000 (both modes) or "
             "alist1000.raise_peers, deletion cases such as cascade_120 (both) or cascade_120.core, "
@@ -268,6 +286,8 @@ def main() -> None:
         "aget",
         "gather3",
         "list20",
+        "books_with_authors",
+        "books_with_authors_one",
         "compile_scope",
         "as_sql_scoped",
         "as_sql_unscoped",

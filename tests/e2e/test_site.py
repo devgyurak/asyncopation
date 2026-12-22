@@ -1,4 +1,4 @@
-"""End-to-end scenarios over HTTP. `/aopt` cases that need `afetch` or writes are strict xfails."""
+"""End-to-end scenarios over HTTP. `/aopt` cases that need writes are strict xfails."""
 
 import pytest
 
@@ -12,14 +12,6 @@ PREFIXES = [
 ]
 # `raises=AssertionError`: the status assertion comes first in the test, so only the expected 500
 # of the pending scenario is an xfail; a transport error or a malformed body stays a failure.
-AFETCH_PENDING = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="needs afetch() (#15)"
-)
-PREFIXES_NEEDING_AFETCH = [
-    pytest.param("/sync", id="sync"),
-    pytest.param("/core", id="core"),
-    pytest.param("/aopt", id="asyncopation", marks=AFETCH_PENDING),
-]
 ASYNC_WRITE_PENDING = pytest.mark.xfail(
     strict=True, raises=AssertionError, reason="needs acreate() (#20)"
 )
@@ -56,13 +48,16 @@ async def test_dashboard_aggregates_three_queries(http, readonly_db, prefix):
     assert response.json() == {"author": "author-0", "books": N_BOOKS, "tag": "tag-0"}
 
 
-@pytest.mark.parametrize("prefix", PREFIXES_NEEDING_AFETCH)
+@pytest.mark.parametrize("prefix", PREFIXES)
 async def test_books_with_authors_returns_one_page(http, readonly_db, prefix):
+    # given: the page as the sync ORM builds it
+    expected = await http.get("/sync/books-with-authors/")
     # when
     response = await http.get(f"{prefix}/books-with-authors/")
-    # then
+    # then: every book with its own author
     assert response.status_code == 200
     assert len(response.json()["items"]) == 20
+    assert response.json() == expected.json()
 
 
 @pytest.mark.parametrize("prefix", PREFIXES_NEEDING_WRITES)

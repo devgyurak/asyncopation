@@ -309,8 +309,8 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 ### Phase 3 checklist (async fetch modes)
 
 - [x] Research Django 6.1 fetch-mode internals (four fetchers, single-level prefetch path, two spikes) and decide the `afetch()` shape, the `FETCH_RAISE_PEERS` default, the reuse/port split and the pinning consequences (#14, [ADR-0010](../adr/0010-async-fetch-modes-afetch.md))
-- [ ] `afetch()` / `AsyncFetch` with `AFETCH_ONE` / `AFETCH_PEERS`, `FETCH_RAISE_PEERS` by default, forward FK / O2O, reverse O2O, GenericForeignKey and deferred fields, the single-level prefetch core and `Evaluate` (#15); the MySQL/MariaDB stream item `aiterator` depends on is settled by #7b PR 2a (drop at the outermost ROLLBACK, unbounded drain while the transaction goes on; `aiterator` should close its stream in the task that iterates it, e.g. with `contextlib.aclosing`)
-- [ ] N+1 benchmark: `afetch` peers vs `prefetch_related` (#16)
+- [x] `afetch()` / `AsyncFetch` with `AFETCH_ONE` / `AFETCH_PEERS`, `FETCH_RAISE_PEERS` by default, forward FK / O2O, reverse O2O, GenericForeignKey and deferred fields, the single-level prefetch core and `Evaluate` (#15); the MySQL/MariaDB stream item `aiterator` depends on is settled by #7b PR 2a (drop at the outermost ROLLBACK, unbounded drain while the transaction goes on; `aiterator` should close its stream in the task that iterates it, e.g. with `contextlib.aclosing`)
+- [x] N+1 benchmark: `afetch` peers vs `prefetch_related` (#16): two queries each, against one per book for the loads one by one
 
 ### Phase 4 checklist (async prefetch_related)
 

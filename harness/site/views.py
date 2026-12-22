@@ -135,7 +135,7 @@ async def core_create_order(request: HttpRequest) -> HttpResponse:
 
 # ------------------------------------------------------------------ Asyncopation
 # The Asyncopation variant of each scenario, through the `aobjects` descriptor of the catalog models.
-# books-with-authors needs `afetch` (#15) and orders need `acreate` (#20).
+# orders need `acreate` (#20).
 async def aopt_book(request: HttpRequest, pk: int) -> JsonResponse:
     return JsonResponse(_book(await Book.aobjects.aget(pk=pk)))
 
@@ -151,7 +151,7 @@ async def aopt_dashboard(request: HttpRequest) -> JsonResponse:
 
 async def aopt_books_with_authors(request: HttpRequest) -> JsonResponse:
     books = await Book.aobjects.all()[:PAGE].alist()
-    await books[0].afetch("author")  # FETCH_PEERS: one query loads the author for all peers
+    await books[0].afetch("author")  # AFETCH_PEERS: one query loads every peer's author
     return JsonResponse({"items": [_book(b) | {"author": b.author.name} for b in books]})
 
 

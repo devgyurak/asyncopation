@@ -7,7 +7,7 @@ because the user's code owns it."""
 import pytest
 
 from asyncopation import SyncEvaluationError
-from tests.support.aq_wrapper import call_named, read_attribute, sync_evaluator_names
+from tests.support.aq_wrapper import call_named, manager_sync_evaluator_names, read_attribute
 from tests.support.manager_models import (
     AsyncItem,
     BlockedItem,
@@ -57,13 +57,24 @@ async def handed_out():
 # -- the blocking tables -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", sync_evaluator_names())
+@pytest.mark.parametrize("name", manager_sync_evaluator_names())
 def test_a_sync_evaluator_raises_sync_evaluation_error(no_sql, no_thread_hop, name):
     # given
     bound = Plain.aobjects
     # when / then
     with pytest.raises(SyncEvaluationError):
         call_named(bound, name)
+
+
+@pytest.mark.parametrize("name", ["delete", "adelete"])
+def test_a_queryset_only_method_does_not_exist_on_the_manager_level_object(
+    no_sql, no_thread_hop, name
+):
+    # given: Django's managers have no delete() / adelete() (`queryset_only`, ADR-0013 Decision 1)
+    bound = Plain.aobjects
+    # when / then
+    with pytest.raises(AttributeError, match="queryset-only"):
+        getattr(bound, name)
 
 
 @pytest.mark.parametrize("name", ["acreate", "aiterator", "aaggregate", "alast", "raw"])

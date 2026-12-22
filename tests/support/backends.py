@@ -27,6 +27,15 @@ PGCATALOG_ONLY = pytest.mark.skipif(
     reason="harness.pgcatalog (hstore, citext) is installed on PostgreSQL only",
 )
 
+# Django's collector sets a nullable CASCADE foreign key to NULL before deleting the rows when the
+# backend cannot defer constraint checks (`features.can_defer_constraint_checks`: PostgreSQL only).
+DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="deferred constraint checks are PostgreSQL-only"
+)
+NO_DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql", reason="PostgreSQL defers constraint checks (no NULL update first)"
+)
+
 MYSQL_FAMILY_ONLY = pytest.mark.skipif(VENDOR == "postgresql", reason="MySQL/MariaDB-specific SQL")
 MYSQL_ONLY = pytest.mark.skipif(VENDOR != "mysql", reason="MySQL-specific SQL")
 MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific SQL")

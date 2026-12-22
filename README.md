@@ -369,7 +369,7 @@ await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() do
 ```
 
 One instance is deleted with the function `adelete(obj)`, which is `obj.delete()`, with the same
-arguments (`using`, `keep_parents`), result, signals and pk reset. It has to be a function, because
+keyword arguments (`using`, `keep_parents`), result, signals and pk reset. It has to be a function, because
 Django already defines `obj.adelete()`:
 
 ```python
@@ -400,7 +400,8 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
   `SynchronousOnlyOperation`.
 - The parent rows of a multi-table inheritance child and the rows of a `GenericRelation` are deleted
   with it. Parents whose fields were not loaded are read with one query per batch on the database of
-  the delete (Django: one query per child, on the read router's). A missing `ContentType` row raises
+  the delete (Django: one query per child, on the read router's), also for an instance in Django's
+  `FETCH_RAISE` mode, whose `obj.delete()` raises `FieldFetchBlocked`. A missing `ContentType` row raises
   `ContentType.DoesNotExist` before anything is deleted (Django creates it), and a private field with
   its own `bulk_related_objects()` (a third-party generic relation) raises `NotImplementedError`.
 - Receivers: sync receivers run in a thread on Django's own connection, outside the deletion's

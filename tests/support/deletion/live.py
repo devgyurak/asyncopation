@@ -41,7 +41,12 @@ from typing import Any, cast
 import pytest
 from django.apps import apps
 from django.db import connections, transaction
-from django.db.models import Model, QuerySet, signals
+from django.db.models import (
+    FETCH_RAISE,  # ty: ignore[missing-module-member] - missing from django-types
+    Model,
+    QuerySet,
+    signals,
+)
 from django.test.utils import CaptureQueriesContext
 
 from harness.catalog.models import (
@@ -177,6 +182,13 @@ INSTANCE_CASES: dict[str, Callable[[], Instance]] = {
     "place-of-a-restaurant": lambda: Instance(Place.objects.get(name="place-1")),
 }
 """Instances deleted through both paths."""
+
+
+def child_in_fetch_raise() -> Instance:
+    """A multi-table child whose fetch mode refuses the lazy load of its parent object."""
+    return Instance(Restaurant.objects.fetch_mode(FETCH_RAISE).get(name="place-1"))
+
+
 INSTANCE_CASE_NAMES = sorted(INSTANCE_CASES)
 INSTANCE_ERRORS = ["artist-restricted", "hub-protected"]
 

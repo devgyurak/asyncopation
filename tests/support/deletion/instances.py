@@ -20,13 +20,16 @@ from harness.catalog.models import Book, Comment
 from tests.support.deletion.models import (
     LABEL,
     Barge,
+    Canoe,
     Ferry,
     Harbor,
+    Hovercraft,
     Hull,
     Notice,
     Owner,
     OwnerProxy,
     Raft,
+    Topic,
     Vessel,
     registry,
 )
@@ -39,7 +42,7 @@ from tests.support.deletion.scripted import (
     our_instance_collect,
     plan_view,
 )
-from tests.support.deletion.store import seeded_store
+from tests.support.deletion.store import racer, seeded_store
 from tests.support.related_managers import isolated_content_type_cache
 
 
@@ -92,6 +95,19 @@ INSTANCES: dict[str, tuple[Callable[[str], Any], bool]] = {
     "barge": (lambda alias: _loaded(_barge(), alias), False),
     "barge-deferring-its-link": (lambda alias: _loaded(_barge(), alias, "vessel_id"), False),
     "barge-keep-parents": (lambda alias: _loaded(_barge(), alias), True),
+    "hovercraft": (lambda alias: _loaded(_hovercraft(), alias), False),
+    "hovercraft-deferring-its-parents": (
+        lambda alias: _loaded(_hovercraft(), alias, "name", "power"),
+        False,
+    ),
+    "hovercraft-keep-parents": (lambda alias: _loaded(_hovercraft(), alias), True),
+    "racer": (lambda alias: _loaded(racer(), alias), False),
+    "racer-keep-parents": (lambda alias: _loaded(racer(), alias), True),
+    "canoe-deferring-its-parent": (
+        lambda alias: _loaded(Canoe(id=7, code="hull-7", hull_id="hull-7"), alias, "id"),
+        False,
+    ),
+    "topic": (lambda alias: _loaded(Topic(pk=1), alias), False),
     "owner": (lambda alias: _loaded(Owner(pk=1, code="a"), alias), False),
     # its tickets refer to `code`
     "owner-deferring-a-target": (
@@ -105,6 +121,10 @@ INSTANCE_NAMES = sorted(INSTANCES)
 
 def _ferry() -> Ferry:
     return Ferry(id=1, vessel_ptr_id=1, name="vessel-1", harbor_id=1)
+
+
+def _hovercraft() -> Hovercraft:
+    return Hovercraft(id=5, vessel_ptr_id=5, name="vessel-5", number=50, engine_ptr_id=50, power=50)
 
 
 def _barge() -> Barge:
@@ -125,6 +145,13 @@ def collected_labels(name: str, alias: str) -> list[str]:
     build, keep_parents = INSTANCES[name]
     run = our_instance_collect(build(alias), alias, keep_parents=keep_parents)
     return [deletion.model.__name__ for deletion in run.plan.data]
+
+
+def fast_deleted_labels(name: str, alias: str) -> list[str]:
+    """The models the plan of ``INSTANCES[name]`` deletes with one statement, not loaded."""
+    build, keep_parents = INSTANCES[name]
+    plan = our_instance_collect(build(alias), alias, keep_parents=keep_parents).plan
+    return sorted(queryset.model.__name__ for queryset in plan.fast_deletes)
 
 
 def requests_of_an_instance(name: str, alias: str) -> list[tuple[Any, ...]]:

@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=87f9bb882656 -->
+<!-- i18n: source=README.md source-sha256=d6e7babcf1f5 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -342,7 +342,7 @@ deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
 await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
 ```
 
-인스턴스 하나는 함수 `adelete(obj)`로 삭제한다. `obj.delete()`와 인자(`using`, `keep_parents`),
+인스턴스 하나는 함수 `adelete(obj)`로 삭제한다. `obj.delete()`와 키워드 인자(`using`, `keep_parents`),
 결과, 시그널, pk 초기화가 같다. Django가 이미 `obj.adelete()`를 정의하고 있어서 함수로 제공한다.
 
 ```python
@@ -373,7 +373,8 @@ Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 OR
   낸다.
 - 다중 테이블 상속 자식의 부모 행과 `GenericRelation`의 행은 함께 삭제된다. 필드가 로드되지 않은
   부모는 삭제하는 데이터베이스에서 배치당 쿼리 하나로 읽는다(Django는 read 라우터가 고른
-  데이터베이스에서 자식마다 쿼리 하나). `ContentType` 행이 없으면 아무것도 삭제하기 전에
+  데이터베이스에서 자식마다 쿼리 하나). Django의 `FETCH_RAISE` 모드인 인스턴스도 마찬가지로 삭제되며,
+  이때 `obj.delete()`는 `FieldFetchBlocked`를 낸다. `ContentType` 행이 없으면 아무것도 삭제하기 전에
   `ContentType.DoesNotExist`를 내고(Django는 행을 만든다), 자체 `bulk_related_objects()`를 가진
   private 필드(서드파티 generic relation)는 `NotImplementedError`를 낸다.
 - 리시버: 동기 리시버는 Django 자체 연결로 스레드에서 실행되며, 삭제 트랜잭션 밖에 있다(그 쓰기는

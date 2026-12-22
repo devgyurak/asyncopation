@@ -49,15 +49,19 @@ from tests.support.deletion.models import (
     Barge,
     Bin,
     Branch,
+    Canoe,
     Clamp,
     Cleat,
     Composer,
     Crate,
     CustomTarget,
     Dock,
+    Engine,
     Ferry,
     Gate,
     Harbor,
+    Hovercraft,
+    Hull,
     Jetty,
     Latch,
     LatchNote,
@@ -74,14 +78,18 @@ from tests.support.deletion.models import (
     PinNote,
     Pontoon,
     Quay,
+    Racer,
     Record,
+    Remark,
     Root,
     Shelf,
     Skiff,
     Stake,
+    Stamp,
     Stub,
     Target,
     Ticket,
+    Topic,
     Track,
     Trip,
     Vessel,
@@ -190,6 +198,19 @@ HUB_PK = 10
 HUB5_SPOKES = 5
 BOOK_TYPE = 30
 """The pk of the books' ContentType."""
+TOPIC_TYPE = 40
+
+
+def racer() -> Racer:
+    return Racer(
+        id=6,
+        vessel_ptr_id=6,
+        name="vessel-6",
+        number=60,
+        engine_ptr_id=60,
+        power=60,
+        hovercraft_ptr_id=6,
+    )
 
 
 def _hubs() -> list[Model]:
@@ -352,6 +373,20 @@ def _review_rows() -> list[Model]:
         Barge(number=11, vessel_id=3, id=3, name="vessel-3", harbor_id=1),
         Barge(number=12, vessel_id=4, id=4, name="vessel-4", harbor_id=1),
         Load(pk=1, barge_id=11),
+        # a hovercraft (two parents) and a racer (a hovercraft: three), each with its parents' rows
+        *(Vessel(pk=pk, name=f"vessel-{pk}") for pk in (5, 6)),
+        *(Engine(pk=pk, power=pk) for pk in (50, 60)),
+        Hovercraft(id=5, vessel_ptr_id=5, name="vessel-5", number=50, engine_ptr_id=50, power=50),
+        Hovercraft(id=6, vessel_ptr_id=6, name="vessel-6", number=60, engine_ptr_id=60, power=60),
+        racer(),
+        # topic-1: a remark and a stamp; the others are of something else
+        ContentType(pk=TOPIC_TYPE, app_label="deletion_unit", model="topic"),
+        Topic(pk=1),
+        *(Remark(pk=pk, content_type_id=TOPIC_TYPE + pk - 1, object_id=1) for pk in (1, 2)),
+        Stamp(pk=1, content_type_id=TOPIC_TYPE, object_id=1, remark_id=1),
+        Stamp(pk=2, content_type_id=TOPIC_TYPE + 1, object_id=1, remark_id=2),
+        Hull(pk=7, code="hull-7"),
+        Canoe(id=7, code="hull-7", hull_id="hull-7"),
         Notice(pk=1),
     ]
 
@@ -376,6 +411,7 @@ __all__ = [
     "Store",
     "UnsupportedFilter",
     "deferred_shape",
+    "racer",
     "seeded_store",
     "where_shape",
 ]

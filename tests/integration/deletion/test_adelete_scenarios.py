@@ -6,6 +6,8 @@ QuerySet's result cache is reset."""
 import pytest
 
 from tests.support.deletion.live import (
+    child_in_fetch_raise,
+    compare_build,
     deleted_on_another_alias,
     deleted_then_rolled_back,
     generic_relation_on_a_cold_cache,
@@ -23,6 +25,15 @@ async def test_adelete_looks_the_content_type_of_a_generic_relation_up_on_a_cold
     # then
     assert (pair.ours.result, pair.ours.rows) == (pair.django.result, pair.django.rows)
     assert ("SELECT", "django_content_type") in shapes
+
+
+async def test_adelete_deletes_a_child_whose_parent_django_may_not_load(delete_env):
+    # when
+    pair = await compare_build(child_in_fetch_raise, mode="in-block")
+    # then: Django reads the parent through the instance's fetch mode (ADR-0013 Decision 10)
+    assert (pair.django.error or [None])[0] == "FieldFetchBlocked"
+    assert pair.ours.error is None
+    assert pair.ours.rows != pair.django.rows
 
 
 @pytest.mark.parametrize("name", ["hub-2", "artist-2-diamond", "db-hub-0", "rims"])

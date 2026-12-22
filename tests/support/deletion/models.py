@@ -8,6 +8,8 @@ import functools
 from typing import Any
 
 from django.apps.registry import Apps
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 
 from asyncopation import AsyncObjects
@@ -539,6 +541,49 @@ class Barge(Vessel):
         apps = registry
 
 
+class Engine(_Labelled):
+    number = models.AutoField(primary_key=True)
+    power = models.IntegerField()
+
+
+class Hovercraft(Vessel, Engine):
+    """A child of two parents."""
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Racer(Hovercraft):
+    """A grandchild: its parents are three tables."""
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Remark(_Labelled):
+    content_type = models.ForeignKey(ContentType, on_delete=models.DO_NOTHING, related_name="+")
+    object_id = models.IntegerField()
+    topic = GenericForeignKey()
+
+
+class Stamp(_Labelled):
+    """Restricts the remarks, which are collected before it."""
+
+    remark = models.ForeignKey(Remark, null=True, on_delete=models.RESTRICT, related_name="stamps")
+    content_type = models.ForeignKey(ContentType, on_delete=models.DO_NOTHING, related_name="+")
+    object_id = models.IntegerField()
+    topic = GenericForeignKey()
+
+
+class Topic(_Labelled):
+    """Two generic relations."""
+
+    remarks = GenericRelation(Remark)
+    stamps = GenericRelation(Stamp)
+
+
 class Load(_Labelled):
     barge = models.ForeignKey(Barge, on_delete=models.CASCADE, related_name="loads")
 
@@ -554,6 +599,23 @@ class HullTag(_Labelled):
 
 
 class Raft(Hull):
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Canoe(Hull):
+    """Its link refers to the parent by another field than its key."""
+
+    hull = models.OneToOneField(
+        Hull,
+        to_field="code",
+        on_delete=models.CASCADE,
+        parent_link=True,
+        primary_key=True,
+        related_name="canoe",
+    )
+
     class Meta:
         app_label = LABEL
         apps = registry

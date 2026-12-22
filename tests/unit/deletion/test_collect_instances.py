@@ -12,6 +12,7 @@ from tests.support.deletion.instances import (
     book_without_a_content_type_row,
     collected_labels,
     content_type_key,
+    fast_deleted_labels,
     ferries_without_a_parent_row,
     ferry_with_a_cached_parent,
     fields_read,
@@ -44,14 +45,23 @@ def test_an_instance_is_collected_as_django_s_model_delete_collects_it(alias, na
     [
         pytest.param("ferry", ["Ferry", "Vessel"], id="with-its-parent"),
         pytest.param("ferry-keep-parents", ["Ferry"], id="keep-parents"),
+        pytest.param("hovercraft", ["Engine", "Hovercraft", "Vessel"], id="with-two-parents"),
+        pytest.param("racer", ["Engine", "Hovercraft", "Racer", "Vessel"], id="a-grandchild"),
         pytest.param("barge-keep-parents", ["Barge"], id="keep-parents-behind-an-own-pk"),
     ],
 )
-def test_keep_parents_leaves_the_parent_rows(alias, name, labels):
+def test_the_rows_of_an_instance_are_those_of_its_tables_and_relations(alias, name, labels):
     # when
     collected = collected_labels(name, alias)
     # then
-    assert collected == labels
+    assert sorted(collected) == labels
+
+
+def test_every_generic_relation_of_a_model_is_followed(alias):
+    # when
+    loaded, deleted_at_once = collected_labels("topic", alias), fast_deleted_labels("topic", alias)
+    # then: the stamps restrict the remarks, which is no error because they go too
+    assert (sorted(loaded), deleted_at_once) == (["Remark", "Stamp", "Topic"], ["Stamp"])
 
 
 def test_the_deferred_parents_of_a_batch_are_loaded_with_one_query(alias):

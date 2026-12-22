@@ -533,6 +533,33 @@ class Doodle(models.Model):
         return f"doodle {self.pk}"
 
 
+class PublishedManager(models.Manager):
+    """A default manager that hides rows; it is not the base manager."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().filter(published=True)
+
+
+class Article(models.Model):
+    """The default manager hides unpublished rows, the base manager is Django's plain one."""
+
+    title = models.CharField(max_length=20)
+    published = models.BooleanField(default=False)
+
+    objects = PublishedManager()
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.title
+
+
+def untitled_articles(*pks: int) -> list[Article]:
+    """Peers whose ``title`` is deferred."""
+    peers = peered([saved(Article(pk=pk, title=f"article-{pk}")) for pk in pks])
+    return deferring(peers, "title", *range(len(pks)))
+
+
 class PrefetchingCoverManager(models.Manager):
     """A base manager whose QuerySets have their own prefetch_related lookup."""
 

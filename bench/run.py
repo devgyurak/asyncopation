@@ -30,7 +30,7 @@ from typing import Any
 import httpx
 import psutil
 
-from bench.db import BENCH_DB, BENCH_DB_USER, ROOT, bench_env, ensure_bench_db
+from bench.db import BENCH_DB, BENCH_DB_USER, ROOT, bench_env, ensure_bench_db, refuse_proxy
 
 RESULTS = ROOT / "bench/results"
 CONFIGS = {
@@ -286,6 +286,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8100)
     parser.add_argument("--skip-seed", action="store_true")
     args = parser.parse_args()
+    refuse_proxy()
     args.vendor = os.environ.get("ASYNCOPATION_DB", "postgresql")
     RESULTS.mkdir(exist_ok=True)
     if not args.skip_seed:

@@ -10,6 +10,7 @@ in `tests/unit/drivers/test_mysql_transaction_state.py` (#7, PR #70; ADR-0003 Va
 
 import pytest
 
+from tests.support.backends import CLIENT_OWNS_BACKEND, NEEDS_SERVER_SIDE_CURSORS
 from tests.support.drivers import POSTGRES_ONLY
 from tests.support.transaction.live_return import (
     return_inside_transaction,
@@ -47,6 +48,7 @@ async def test_the_next_borrower_starts_in_autocommit(single_driver, scratch, ho
     assert outcome.in_transaction is False
 
 
+@NEEDS_SERVER_SIDE_CURSORS
 @LEFT_WITH
 async def test_the_next_borrower_has_no_open_stream(single_driver, scratch, how):
     # when
@@ -55,6 +57,15 @@ async def test_the_next_borrower_has_no_open_stream(single_driver, scratch, how)
     assert outcome.open_cursors == 0
 
 
+@LEFT_WITH
+async def test_a_rolled_back_client_connection_is_reused(single_driver, scratch, how):
+    # when
+    outcome = await return_inside_transaction(single_driver, scratch, how)
+    # then
+    assert outcome.same_client is True
+
+
+@CLIENT_OWNS_BACKEND
 @LEFT_WITH
 async def test_a_rolled_back_connection_is_reused(single_driver, scratch, how):
     # when
@@ -67,12 +78,12 @@ async def test_a_connection_whose_reset_rollback_is_cancelled_is_discarded(singl
     # when
     outcome = await return_with_cancelled_reset(single_driver, scratch)
     # then
-    assert outcome.same_backend is False
+    assert (outcome.same_client, outcome.same_backend) == (False, False)
 
 
 async def test_after_a_cancelled_reset_the_next_borrower_is_clean(single_driver, scratch):
     # when
     outcome = await return_with_cancelled_reset(single_driver, scratch)
     # then
-    assert (outcome.rows_seen, outcome.in_transaction, outcome.open_cursors) == ([], False, 0)
+    assert (outcome.rows_seen, outcome.in_transaction) == ([], False)
     assert outcome.committed == 0

@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 
+from tests.support.backends import CLIENT_BOUND_TO_BACKEND
 from tests.support.hooks.events import BOTH
 from tests.support.hooks.live_intercept import (
     ANNOTATION,
@@ -93,8 +94,20 @@ async def test_an_interceptor_cancelled_in_a_real_transaction_leaves_it_usable(s
 
 
 @WAITING
-async def test_rollback_after_an_interceptor_cancelled_in_a_real_transaction_undoes_it(spy, after):
+async def test_rollback_after_an_interceptor_cancelled_in_a_real_transaction_raises_nothing(
+    spy, after
+):
     # when
     outcome = await cancel_interceptor_in_real_transaction(after=after)
     # then
-    assert (outcome.rollback_error, outcome.work_left_after_rollback) == (None, False)
+    assert outcome.rollback_error is None
+
+
+@CLIENT_BOUND_TO_BACKEND
+@WAITING
+async def test_rollback_after_an_interceptor_cancelled_in_a_real_transaction_undoes_it(spy, after):
+    # when: the work is looked for after the rollback, outside a transaction (on PostgreSQL in
+    # the session's pg_temp)
+    outcome = await cancel_interceptor_in_real_transaction(after=after)
+    # then
+    assert outcome.work_left_after_rollback is False

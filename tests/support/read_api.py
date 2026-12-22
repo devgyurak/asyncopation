@@ -30,6 +30,7 @@ from tests.support.alist_cases import ALIAS, pool_in_use, wait_pool_settled
 from tests.support.alist_probe import recorded_statements
 from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.connect_counter import count_sync_connection_attempts
+from tests.support.live_backend import client_is_open, pinned_client
 from tests.support.seeded import in_sync
 from tests.support.slow_sql import (
     SLEEP_SECONDS,
@@ -402,6 +403,7 @@ class ReadAfterACancelInAPin:
     next_read: str  # the second read's count, or the qualified class of what it raised
     same_session: bool | None  # the second read ran in the pin's first session (None: it raised)
     in_use_after: int
+    same_client: bool = False  # the pin still holds the same open client connection afterwards
 
 
 _SESSION_ID_SQL = {
@@ -463,7 +465,8 @@ async def read_after_a_cancelled_read_in_a_pin(build: Build) -> ReadAfterACancel
     2026-11-30), so the rest of the pin cannot use it."""
     token = new_token()
     same_session: bool | None = None
-    async with pin(ALIAS):
+    async with pin(ALIAS) as executor:
+        raw = pinned_client(executor)
         before = await _session_id(build)
         timed_out, first_read_ended = await _cancel_a_read_in_the_pin(build, token)
         try:
@@ -471,10 +474,11 @@ async def read_after_a_cancelled_read_in_a_pin(build: Build) -> ReadAfterACancel
             same_session = await _session_id(build) == before
         except Exception as exc:
             next_read = f"{type(exc).__module__}.{type(exc).__qualname__}"
+        same_client = pinned_client(executor) is raw and client_is_open(raw)
     with contextlib.suppress(TimeoutError):  # a leaked slot then shows in `in_use_after`
         await wait_pool_settled()
     return ReadAfterACancelInAPin(
-        timed_out, first_read_ended, next_read, same_session, pool_in_use()
+        timed_out, first_read_ended, next_read, same_session, pool_in_use(), same_client
     )
 
 

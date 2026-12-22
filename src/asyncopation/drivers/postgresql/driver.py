@@ -185,11 +185,12 @@ def _raise_connect_error(exc: BaseException) -> NoReturn:
     the caller's frames (see ``raise_as``), in two places:
 
     - locals of its own frames (``connect()``: the error of every attempt). They are finished and
-      are cleared here, with the session setup's frames;
+      are cleared here, with the session setup's frames (Python 3.12 also closes a generator
+      suspended in one of them; psycopg's connect path has none);
     - the pool's queue: a waiter that timed out stays there, with the timeout that ``getconn()``
       replaced (``from None``), until a connection returned or added to the pool reaches it, or the
-      pool closes. No report shows that error; it gives up its traceback and its context, the
-      error the caller was handling.
+      pool closes. No report shows that error; it gives up its traceback, and its context in case
+      a version of the pool sets one (3.3 raises it with none).
     """
     try:
         if exc.__traceback__ is not None:

@@ -323,6 +323,13 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] `async_atomic` (nested savepoints, `durable`, rollback marking) and awaitable `on_commit` (sync or async callbacks, run after the pin returned its connection), cancellation rolling back and releasing the connection (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted; MySQL / MariaDB validated in #7, PR #70, where the integration suite runs unmarked; the MySQL/MariaDB behaviour of a statement cancelled inside a raw `pin()` with no transaction is a documented limit, ADR-0001 Decision 6c amended in #7, PR #70: the pinned asyncmy connection is closed, later statements raise `InterfaceError` and a later `begin()` breaks the executor; #19 landed with `pin()` internal, so the revisit condition carries over to any later public API that pins outside a transaction)
 - [x] Async `Collector`: `aq(qs).adelete()` and `adelete(obj)` with every built-in `on_delete` rule, multi-table inheritance, `GenericRelation` and `pre_delete` / `post_delete` (#22, [ADR-0013](../adr/0013-async-collector-and-adelete.md))
 
+### Phase 6 checklist (benchmarks, docs, first release)
+
+- [x] Release pipeline (#26): tag-driven workflow, version from the tag, versioning policy and CHANGELOG process (`docs/workflow.md` section 8), release-note categories
+- [ ] First release `0.1.0` (#26): the PyPI trusted publisher, the GitHub environment and the tag are the maintainer's
+- [ ] First PostgreSQL benchmark baseline (#8), benchmark report and README comparison table (#24)
+- [ ] User documentation (#25), MySQL setup notes (#37)
+
 ---
 
 ## 7. Code to read first

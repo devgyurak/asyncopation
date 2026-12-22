@@ -223,8 +223,11 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    `ConcurrentQueryError`. The prefetch of a chunk would meet the same rule, so with
    `prefetch_related` lookups on a pinned connection `aiterator()` opens no stream: it fetches
    every row first and materializes and prefetches them `chunk_size` at a time. A query in that
-   loop is allowed; the rows stay in memory until the iteration ends; reading on after the block
-   ended raises, as for a stream.*
+   loop is allowed; the rows stay in memory until the iteration ends; reading on after the outermost
+   block ended raises, as for a stream. A nested block differs: a stream opened in it is closed at
+   its exit, so reading on in the outer block raises, while the rows fetched for the lookups stay
+   readable there and their prefetches run in the outer block, also after the nested block was
+   rolled back (they may then be rows the rollback undid, like the list an `alist()` returned).*
    *Amended 2026-11-30 (#19, PR #78): `async_atomic` closes the streams still open on its
    connection (`PinnedExecutor.close_streams()`) before the exiting block's RELEASE SAVEPOINT,
    ROLLBACK TO SAVEPOINT or COMMIT, so an open stream never makes them fail (the busy rule refuses a

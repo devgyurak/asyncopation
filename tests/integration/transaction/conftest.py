@@ -44,6 +44,18 @@ async def single_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterato
 
 
 @pytest.fixture
+async def impatient_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
+    """`single_pool` with an acquire timeout of half a second."""
+    from tests.support.lifecycle.live import patched_alias_settings
+    from tests.support.transaction.live_sql import single_pool_settings
+
+    with patched_alias_settings("default", **single_pool_settings(timeout=0.5)):
+        prepare_registry()
+        yield tx_table
+        await release_drivers()
+
+
+@pytest.fixture
 async def buffered_single_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
     """`single_pool` with `DISABLE_SERVER_SIDE_CURSORS`: streams are chunked client-side."""
     from tests.support.lifecycle.live import patched_alias_settings

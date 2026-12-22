@@ -108,6 +108,22 @@ def shared_queryset_after(kind: str) -> tuple[bool, str, str]:
     return built is not shared, modes[0], modes[1]
 
 
+class _CountsTheRouter(QuerySet):
+    asked = 0
+
+    @property
+    def db(self) -> str:
+        type(self).asked += 1
+        return "default"
+
+
+def router_calls_of_in_bulk(id_list: Any) -> int:
+    """How often preparing ``in_bulk(id_list)`` asks for the QuerySet's alias."""
+    _CountsTheRouter.asked = 0
+    in_bulk.prepare(_CountsTheRouter(model=Book), id_list)
+    return _CountsTheRouter.asked
+
+
 def _prepared(queryset: Any, id_list: Any) -> in_bulk.InBulk:
     bulk = in_bulk.prepare(queryset, id_list)
     assert bulk is not None

@@ -25,7 +25,7 @@ from django.db.models import (
 )
 
 from asyncopation import afetch, aq, async_atomic, observe
-from harness.catalog.models import Author, Book, BookEdition, FieldZoo, Tag
+from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, FieldZoo, Tag
 from tests.support.prefetch_trio import _async_statements, _sync_statements, in_sync
 from tests.support.snapshot import snapshot_row
 
@@ -252,6 +252,29 @@ async def in_bulk_by_a_deferred_key(name: str) -> tuple[Any, Any, int, int]:
     with _async_statements() as log:
         found = await aq(KEY_DEFERRED[name]()).ain_bulk(emails, field_name="email")
     return expected, described(found), count, len(log)
+
+
+async def in_bulk_by_a_relation(*selected: str) -> tuple[list[int], int, Any, int]:
+    """``in_bulk(field_name="author")`` of profiles, whose key is the related object: (the pks of
+    Django's keys, its statements, the pks of our keys or our error, our statements)."""
+
+    def django() -> tuple[list[int], list[int], int]:
+        ids = list(AuthorProfile.objects.order_by("pk").values_list("author", flat=True)[:2])
+        with _sync_statements() as log:
+            found = AuthorProfile.objects.in_bulk(ids, field_name="author")
+            keys = sorted(author.pk for author in found)
+        return ids, keys, len(log)
+
+    ids, keys, count = await in_sync(django)
+    profiles = (
+        AuthorProfile.objects.select_related(*selected) if selected else AuthorProfile.objects
+    )
+    with _async_statements() as log:
+        try:
+            found = await aq(profiles).ain_bulk(ids, field_name="author")
+        except Exception as exc:
+            return keys, count, type(exc).__name__, len(log)
+    return keys, count, sorted(author.pk for author in found), len(log)
 
 
 async def filled_cache_answers() -> tuple[bool, bool, int]:

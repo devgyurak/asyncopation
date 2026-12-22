@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=c0754693d271 -->
+<!-- i18n: source=README.md source-sha256=e7422542d965 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -101,17 +101,19 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
         ...
 ```
 
-- 순회가 끝날 때까지 연결 하나를 잡고 있다. 루프를 일찍 빠져나가면 `aclosing`이 연결을 즉시 돌려준다.
+- 순회가 끝날 때까지 연결 하나를 잡고 있다. 루프를 일찍 빠져나가면 `aclosing`이 연결을 즉시 놓아준다.
   `aclosing`이 없으면 이벤트 루프가 나중에 제너레이터를 닫는다.
 - 루프 안의 쿼리는 풀에서 두 번째 연결을 빌린다. 이런 루프들이 풀의 연결을 모두 잡고 있으면 그 쿼리들은
   풀의 타임아웃까지 기다린다. `max_size`는 동시에 도는 루프 수보다 크게 잡는다.
 - `async_atomic` 안에는 트랜잭션의 연결 하나뿐이므로 루프 안의 쿼리는 `ConcurrentQueryError`를 낸다.
   그 안에서 `prefetch_related()`를 쓰면 `aiterator()`는 대신 첫 청크 전에 모든 행을 가져와 끝날 때까지
   보관하고(인스턴스는 그래도 청크 단위로 만든다), 루프 안에서 다른 쿼리를 실행할 수 있다.
+  중첩 블록이 끝나면 그 안에서 시작한 stream은 닫힌다. `prefetch_related()` 때문에 가져온 행은 바깥
+  블록에서 계속 읽을 수 있다.
 - `prefetch_related()`와 `afetch()`는 청크 하나 단위로 관계를 로드한다.
 
 `ain_bulk(field_name=...)`는 `defer()` / `only()`가 뺀 `field_name`을 행과 함께 가져온다. Django는
-객체마다 쿼리 하나로 로드한다. 키로 쓴 관계(`author`)는 대신 로드해 주지 않으므로
+객체마다 쿼리 하나로 로드한다. 키로 쓴 관계(`author`)는 대신 로드해 주지 않으므로(`FieldFetchBlocked`)
 `select_related("author")`를 붙이거나 컬럼(`author_id`)을 쓴다.
 
 `prefetch_related()`는 Django와 같은 것을 받는다. 이름, 중첩 lookup, QuerySet(슬라이스 포함)과 `to_attr`를

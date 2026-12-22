@@ -7,6 +7,7 @@ from tests.support.engine.iterating import (
     Iteration,
     cancel_while_reading,
     close_early,
+    iterate_a_prefetched_queryset,
     iterate_an_evaluated_queryset,
     iterate_books,
     iterate_locked_books,
@@ -80,6 +81,14 @@ async def test_the_result_cache_is_neither_read_nor_filled(compile_env):
     # then: and the objects raise on access although the QuerySet was in FETCH_ONE
     assert outcome == Iteration([1, 2, 3], [3, 3, 3], {"FetchRaisePeers"}, ["stream"])
     assert cached == 1
+
+
+async def test_a_queryset_whose_prefetch_already_ran_is_prefetched_again(compile_env):
+    # when
+    outcome, names = await iterate_a_prefetched_queryset(compile_env)
+    # then: the objects are new ones
+    assert outcome.kinds == ["stream", "fetch_all"]
+    assert names == ["ann", "bob", "ann"]
 
 
 @pytest.mark.parametrize(

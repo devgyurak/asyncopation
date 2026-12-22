@@ -21,6 +21,7 @@ from tests.support.manager_models import (
     iterated,
     or_combined,
     record_evaluators,
+    record_iterations,
     shares_manager,
     sliced,
 )
@@ -143,6 +144,22 @@ def test_repr_of_aobjects_runs_no_sql(no_sql):
     text = repr(Plain.aobjects)
     # then
     assert isinstance(text, str)
+
+
+@pytest.mark.parametrize(
+    ("args", "chunk_size"), [((), 2000), ((7,), 7)], ids=["default", "chunk-size"]
+)
+def test_aiterator_iterates_a_fetch_raise_peers_queryset_of_the_bound_model(
+    monkeypatch, args, chunk_size
+):
+    # given
+    calls = record_iterations(monkeypatch)
+    # when
+    Widget.aobjects.aiterator(*args)
+    # then
+    ((queryset, passed),) = calls
+    assert (queryset.model, passed) == (Widget, chunk_size)
+    assert queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 # -- evaluators never cache ----------------------------------------------------------------------

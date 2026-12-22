@@ -15,7 +15,7 @@
 - Amended: 2026-11-30 (#7, PR #70) - Validation (the two #81 integration items run on MySQL and MariaDB now that the asyncmy driver exists); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
 - Amended: 2026-12-01 (#15, PR #91) - Validation (the `afetch()` part of the `from_db()` item, which the PR #85 amendment moved to the PR that adds `afetch()`, is done); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #91 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, 2 required changes applied); L418 rewrite re-confirmed by maintainer (@devgyurak), 2026-12-01 in the PR #91 review
 - Amended: 2026-12-22 (#17, PR #102) - Decision 1 (a filled result cache whose `prefetch_related` lookups have not run gets them run) and Decision 2 (a wrapper given as the queryset of a `Prefetch` or in the list of a `GenericPrefetch` is unwrapped); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
-- Amended: 2026-12-22 (#15, PR #103) - Decision 2 (`aiterator`, `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are implemented; the `iterator()` error names `aiterator()`) and Validation (the item "`aq(qs).aiterator()` raises `NotImplementedError` without a thread hop" is lifted: Decision 2 refuses only names not implemented yet, but the item had no declared end, so the approval must name it); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
+- Amended: 2026-12-22 (#15, PR #103) - Decision 2 (`aiterator`, `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are implemented, `ain_bulk()` with two named differences; the `iterator()` error names `aiterator()`) and Validation (the item "`aq(qs).aiterator()` raises `NotImplementedError` without a thread hop" is lifted: Decision 2 refuses only names not implemented yet, but the item had no declared end, so the approval must name it); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -73,7 +73,10 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    too; `raw()` raises `NotImplementedError` (it returns an unwrapped `RawQuerySet`); the
    `iterator()` error says `aiterator()` is not implemented yet and points to `alist()`.* *Amended 2026-12-22 (#15, PR #103): `aiterator`,
    `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are
-   implemented and follow Django 6.1's methods; the `iterator()` error names `aiterator()`; the
+   implemented and follow Django 6.1's methods, except `ain_bulk(field_name=...)`: a field the
+   QuerySet defers is selected with the rows (Django loads it with one query per object), and a
+   relation as the key raises `FieldFetchBlocked` after the SELECT unless `select_related()` loads
+   it (Django loads each lazily); the `iterator()` error names `aiterator()`; the
    unimplemented names are the write methods of #20 and #21.* *Amended
    2026-11-26 (#6, PR #65): the sync evaluators are every name of the `_SYNC_EVALUATORS` table:
    the list above plus `last`, `earliest`, `latest`, `contains`, `update_or_create`,

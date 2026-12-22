@@ -83,6 +83,22 @@ async def iterate_an_evaluated_queryset(env: CompileEnv) -> tuple[Iteration, int
     return _iteration(env, rows), len(queryset._result_cache)
 
 
+async def iterate_a_prefetched_queryset(env: CompileEnv) -> tuple[Iteration, list[str]]:
+    """``aiterator()`` of a wrapper that ``alist()`` evaluated and prefetched, then the names of the
+    authors its books hold."""
+    queryset = aq(slim_books("author"))
+    env.default.queue(list(BOOK_ROWS))
+    env.default.queue(list(AUTHOR_ROWS))
+    await queryset.alist()
+    before = len(env.default.statements)
+    env.default.queue(list(BOOK_ROWS))
+    env.default.queue(list(AUTHOR_ROWS))
+    rows = [book async for book in queryset.aiterator()]
+    outcome = _iteration(env, rows)
+    again = Iteration(outcome.pks, outcome.peers, outcome.modes, outcome.kinds[before:])
+    return again, [book.author.name for book in rows]
+
+
 async def refused_iteration(env: CompileEnv, kind: str) -> tuple[str, str, bool]:
     """(error type, message, whether the driver was opened) of an iteration that cannot start."""
     queryset = slim_books()

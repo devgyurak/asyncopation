@@ -7,7 +7,8 @@ evaluations are in ``asyncopation.engine.read``. No awaits and no I/O.
 # Changes: each stops before its evaluation. `last_queryset` returns the QuerySet `last()` slices,
 # `earliest_queryset` / `latest_queryset` the one `_earliest()` calls `get()` on, `contains_queryset`
 # the one `contains()` calls `exists()` on, or the answer when it needs no query, and
-# `aggregate_query` the query and expressions `aggregate()` passes to `get_aggregation()`.
+# `aggregate_query` the query and expressions `aggregate()` passes to `get_aggregation()`. The
+# `TypeError`s raised in an `except` clause suppress its context (`from None`).
 # Ported from django/db/models/sql/query.py::Query.explain @ 6.1.3
 # Changes: returns the clone with its `explain_info` instead of running the compiler.
 # Ported from django/db/models/sql/compiler.py::SQLCompiler.explain_query @ 6.1.3

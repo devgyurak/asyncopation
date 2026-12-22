@@ -14,6 +14,7 @@ from tests.support.read_methods import (
     fetched_while_iterating,
     filled_cache_answers,
     in_bulk_by_a_deferred_key,
+    in_bulk_by_a_relation,
     iterated,
     left_early,
     read_on_after_the_block,
@@ -47,6 +48,21 @@ async def test_in_bulk_loads_a_deferred_key_with_the_rows(async_env, name, djang
     assert len(expected) == 2
     assert ours == expected
     assert (django_count, our_count) == (django_statements, 1)
+
+
+async def test_in_bulk_by_a_relation_needs_it_selected(async_env):
+    # when
+    keys, django_statements, blocked, statements = await in_bulk_by_a_relation()
+    # then: Django loads the key of every object lazily
+    assert (len(keys), django_statements) == (2, 3)
+    assert (blocked, statements) == ("FieldFetchBlocked", 1)
+
+
+async def test_in_bulk_by_a_selected_relation_is_django_s(async_env):
+    # when
+    keys, _, ours, statements = await in_bulk_by_a_relation("author")
+    # then
+    assert (ours, statements) == (keys, 1)
 
 
 async def test_contains_reads_a_filled_cache_without_a_query(async_env):

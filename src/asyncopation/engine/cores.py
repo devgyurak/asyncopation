@@ -88,6 +88,7 @@ def in_bulk_core(bulk: in_bulk.InBulk) -> Core[dict[Any, Any]]:
     one ``Evaluate`` without an ``id_list``."""
     if bulk.id_list is None:
         return in_bulk.result(bulk, (yield Evaluate(in_bulk.whole(bulk))))
+    assert bulk.alias is not None  # there is an `id_list`
     batch_size = yield BatchSize(bulk.alias, bulk.batch_fields, len(bulk.id_list))
     rows: list[Any] = []
     for queryset in in_bulk.batches(bulk, batch_size):

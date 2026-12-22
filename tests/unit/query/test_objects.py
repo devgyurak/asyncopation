@@ -242,6 +242,14 @@ async def test_the_unbound_evaluator_error_names_the_evaluator(name):
         await await_evaluator(declared, name)
 
 
+def test_aiterator_of_the_unbound_declared_object_raises_attribute_error():
+    # given
+    declared = declared_object(Plain)
+    # when / then: when called, before any iteration
+    with pytest.raises(AttributeError, match=r"not bound to a model; read aiterator\(\)"):
+        declared.aiterator()
+
+
 @pytest.mark.parametrize("name", ["all", "filter", "get_queryset", "db_manager"])
 def test_a_proxied_name_of_the_unbound_declared_object_raises_attribute_error(name):
     # given

@@ -115,7 +115,7 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
         ...
 ```
 
-- It holds one connection until the iteration ends. `aclosing` gives it back at once when you leave
+- It holds one connection until the iteration ends. `aclosing` releases it at once when you leave
   the loop early; without it the event loop closes the generator some time later.
 - A query in the loop takes a second connection from the pool. A pool where every connection is held by
   such a loop makes those queries wait until the pool's timeout: keep `max_size` above the number of
@@ -123,12 +123,13 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
 - Inside `async_atomic` there is only the transaction's connection, so a query in the loop raises
   `ConcurrentQueryError`. With `prefetch_related()` there, `aiterator()` instead fetches all rows
   before the first chunk and keeps them until the end (their instances are still built a chunk at a
-  time), and other queries can run in the loop.
+  time), and other queries can run in the loop. A nested block that ends closes a stream started in
+  it; the rows fetched for `prefetch_related()` can still be read in the outer block.
 - `prefetch_related()` and `afetch()` load relations for one chunk at a time.
 
 `ain_bulk(field_name=...)` selects a `field_name` that `defer()` / `only()` left out together with the
 rows, where Django loads it with one query per object. A relation as the key (`author`)
-is not loaded for you: add `select_related("author")`, or use its column (`author_id`).
+is not loaded for you (`FieldFetchBlocked`): add `select_related("author")`, or use its column (`author_id`).
 
 `prefetch_related()` takes what Django's does: names, nested lookups, `Prefetch` objects with a
 QuerySet (sliced ones too) and `to_attr`, `GenericPrefetch`, and every relation (foreign keys and

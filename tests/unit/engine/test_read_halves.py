@@ -13,6 +13,7 @@ from tests.support.read_halves import (
     last_ordering,
     latest_ordering,
     query_after,
+    router_calls_of_in_bulk,
     shared_queryset_after,
     whole_in_bulk,
 )
@@ -97,6 +98,14 @@ def test_in_bulk_takes_a_field_a_constraint_makes_unique(field_name, outcome):
     # then: an empty list answers before the check
     assert empty == ("none", "")
     assert ours == outcome
+
+
+@pytest.mark.parametrize(("id_list", "calls"), [([1], 1), (None, 0)], ids=["ids", "everything"])
+def test_in_bulk_asks_for_the_alias_only_with_an_id_list(id_list, calls):
+    # when
+    asked = router_calls_of_in_bulk(id_list)
+    # then: as Django
+    assert asked == calls
 
 
 def test_in_bulk_takes_the_field_of_a_distinct_on():

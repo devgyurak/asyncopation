@@ -3,6 +3,7 @@
 import pytest
 
 from harness.seed import N_BOOKS
+from tests.support.e2e_deletes import author_to_delete, rows_left
 from tests.support.transaction.live_orders import post_concurrent_orders, post_one_order
 
 PREFIXES = [
@@ -87,3 +88,46 @@ async def test_concurrent_orders_each_commit_and_run_their_hook(http, writable_d
     assert outcome.statuses == [201] * CONCURRENT_ORDERS
     assert outcome.hooked == [True] * CONCURRENT_ORDERS
     assert (outcome.distinct_ids, outcome.committed) == (CONCURRENT_ORDERS, CONCURRENT_ORDERS)
+
+
+# --------------------------------------------------------------------------- deletes (#22)
+@pytest.mark.parametrize("block", [False, True], ids=["alone", "in-a-block"])
+@pytest.mark.parametrize("prefix", PREFIXES)
+async def test_deleting_an_author_deletes_its_cascade(http, writable_db, prefix, block):
+    # given
+    author = await author_to_delete()
+    # when
+    response = await http.post(f"{prefix}/authors/{author.pk}/delete/", json={"block": block})
+    # then: `author.delete()`'s answer, committed
+    assert response.status_code == 200
+    assert (response.json()["total"], response.json()["per_model"]) == (
+        author.total,
+        author.per_model,
+    )
+    assert await rows_left(author.pk) == (False, False)
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+async def test_a_delete_in_a_block_that_fails_is_rolled_back(http, writable_db, prefix):
+    # given
+    author = await author_to_delete()
+    # when
+    response = await http.post(
+        f"{prefix}/authors/{author.pk}/delete/", json={"block": True, "fail": True}
+    )
+    # then
+    assert response.status_code == 500
+    assert await rows_left(author.pk) == (True, True)
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+async def test_a_delete_calls_the_receivers(http, writable_db, prefix):
+    # given
+    author = await author_to_delete()
+    # when
+    response = await http.post(
+        f"{prefix}/authors/{author.pk}/delete/", json={"receivers": True, "block": True}
+    )
+    # then
+    assert response.json()["signals"] == ["pre_delete", "post_delete"]
+    assert await rows_left(author.pk) == (False, False)

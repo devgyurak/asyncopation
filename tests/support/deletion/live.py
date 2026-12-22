@@ -41,14 +41,23 @@ from typing import Any, cast
 import pytest
 from django.apps import apps
 from django.db import connections, transaction
-from django.db.models import Model, QuerySet, signals
+from django.db.models import (
+    FETCH_RAISE,  # ty: ignore[missing-module-member] - missing from django-types
+    Model,
+    QuerySet,
+    signals,
+)
 from django.test.utils import CaptureQueriesContext
 
 from harness.catalog.models import (
     Album,
     Artist,
+    Author,
+    AuthorProfile,
     Book,
+    BookEdition,
     Category,
+    Comment,
     DbChild,
     DbGrandchild,
     DbHub,
@@ -60,6 +69,11 @@ from harness.catalog.models import (
     Kiosk,
     Loose,
     Market,
+    Order,
+    Passport,
+    Place,
+    Restaurant,
+    Review,
     Rim,
     Song,
     SongNote,
@@ -120,48 +134,90 @@ CASES: dict[str, Callable[[], QuerySet[Any]]] = {
     "rims-through-a-join": lambda: Rim.objects.filter(spoke__hub__name="hub-2"),
     "only-pk": lambda: Hub.objects.only("pk").filter(name="hub-2"),
     "defer-name": lambda: Hub.objects.defer("name").filter(name="hub-4"),
+    # multi-table inheritance: a child collects its parent rows (ADR-0013 Decision 9)
+    "kiosks": lambda: Kiosk.objects.all(),
+    "kiosks-only-pk": lambda: Kiosk.objects.only("pk"),
+    "restaurants": lambda: Restaurant.objects.all(),
+    "places-of-restaurants": lambda: Place.objects.filter(name__in=["place-1", "place-3"]),
+    "market-of-kiosks": lambda: Market.objects.filter(name="market-0"),
+    # generic relations (ADR-0013 Decision 9): the comments go with their target
+    "book-with-comments": lambda: Book.objects.filter(title="book-0"),
+    "authors-with-everything": lambda: Author.objects.filter(name__in=["author-1", "author-2"]),
 }
 """QuerySets deleted through both paths (names, never pks: the seed's pks change on re-seed)."""
+
+
+@dataclass(frozen=True)
+class Instance:
+    """One instance read with the sync ORM, for ``obj.delete(**options)`` beside
+    ``adelete(obj, **options)``."""
+
+    obj: Model
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+INSTANCE_CASES: dict[str, Callable[[], Instance]] = {
+    "hub": lambda: Instance(Hub.objects.get(name="hub-2")),
+    "hub-protected": lambda: Instance(Hub.objects.get(name="hub-0")),
+    "artist-restricted": lambda: Instance(Artist.objects.get(name="artist-0")),
+    "rim-fast": lambda: Instance(cast(Any, Rim.objects.order_by("pk").first())),
+    "using": lambda: Instance(Hub.objects.get(name="hub-4"), {"using": ALIAS}),
+    "book-with-comments": lambda: Instance(Book.objects.get(title="book-0")),
+    "author": lambda: Instance(Author.objects.get(name="author-1")),
+    # its passport refers to `email`, which the instance defers
+    "author-deferring-a-target": lambda: Instance(Author.objects.only("name").get(name="author-1")),
+    "restaurant": lambda: Instance(Restaurant.objects.get(name="place-1")),
+    "restaurant-deferring-its-parent": lambda: Instance(
+        Restaurant.objects.only("seats").get(name="place-1")
+    ),
+    "restaurant-with-its-parent-cached": lambda: Instance(
+        Restaurant.objects.select_related("place_ptr").get(name="place-1")
+    ),
+    "restaurant-keep-parents": lambda: Instance(
+        Restaurant.objects.get(name="place-1"), {"keep_parents": True}
+    ),
+    "kiosk-keep-parents": lambda: Instance(
+        Kiosk.objects.get(name="kiosk-0"), {"keep_parents": True}
+    ),
+    "place-of-a-restaurant": lambda: Instance(Place.objects.get(name="place-1")),
+}
+"""Instances deleted through both paths."""
+
+
+def child_in_fetch_raise() -> Instance:
+    """A multi-table child whose fetch mode refuses the lazy load of its parent object."""
+    return Instance(Restaurant.objects.fetch_mode(FETCH_RAISE).get(name="place-1"))
+
+
+INSTANCE_CASE_NAMES = sorted(INSTANCE_CASES)
+INSTANCE_ERRORS = ["artist-restricted", "hub-protected"]
 
 CASE_NAMES = sorted(CASES)
 ERRORS = ["album-0-restricted", "artist-0-restricted", "hub-0-protected", "hubs-0-to-2-protected"]
 CHANGING = sorted(set(CASES) - set(ERRORS) - {"no-match", "empty"})
 """The cases whose delete changes rows (guards against a vacuous comparison)."""
-COUNTED = sorted(set(CASE_NAMES) - {"prefetch-related"})
-"""Cases whose statement counts match Django's (``prefetch_related`` lookups are dropped from the
-delete query on purpose, ADR-0013 Decision 1)."""
+COUNTED = sorted(set(CASE_NAMES) - {"prefetch-related", "kiosks-only-pk"})
+"""Cases whose statement counts match Django's: ``prefetch_related`` lookups are dropped from the
+delete query on purpose and its deferred fields are loaded (ADR-0013 Decision 1), so the parents of
+``only("pk")`` children need no query each."""
 
-NOT_WITH_RECEIVERS = {"venue-of-a-kiosk"}
-"""With receivers connected Django collects the kiosk instead of fast-deleting it, which reaches
-the MTI refusal of ADR-0013 Decision 9 (``REFUSED_WITH_RECEIVERS``)."""
-RECEIVER_CASE_NAMES = sorted(set(CASE_NAMES) - NOT_WITH_RECEIVERS)
 CASE_PARAMS = [
     *(pytest.param(name, False, id=f"{name}-no-receivers") for name in CASE_NAMES),
-    *(pytest.param(name, True, id=f"{name}-receivers") for name in RECEIVER_CASE_NAMES),
+    *(pytest.param(name, True, id=f"{name}-receivers") for name in CASE_NAMES),
 ]
 """``(name, receivers)`` of every differential case."""
 COUNTED_PARAMS = [param for param in CASE_PARAMS if param.values[0] in COUNTED]
-CHANGING_WITH_RECEIVERS = sorted(set(CHANGING) - NOT_WITH_RECEIVERS)
-
-REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
-    "mti-child-by-cascade": lambda: Market.objects.filter(name="market-0"),
-    "mti-child": lambda: Kiosk.objects.all(),
-    "generic-relation": lambda: Book.objects.filter(title="book-0"),
-}
-"""QuerySets ``adelete()`` refuses until #22's last PR (ADR-0013 Decision 9)."""
-REFUSED_WITH_RECEIVERS: dict[str, Callable[[], QuerySet[Any]]] = {
-    "venue-of-a-kiosk": CASES["venue-of-a-kiosk"],
-}
-"""Refused only when model signals have receivers (the MTI child is collected, not fast-deleted)."""
 
 
 def ondelete_tables() -> tuple[type[Model], ...]:
     """Every on_delete coverage model whose table exists on this backend, plus the tags with their
-    auto-created M2M through table and the self-referential categories."""
+    auto-created M2M through table, the self-referential categories, and everything an author, a
+    book or a place reaches."""
     models: list[type[Model]] = [
         Hub, Spoke, Rim, Guard, GuardNote, Fallback, Loose, Artist, Album, Song, SongNote, Venue,
         Market, Kiosk,
         DbHub, DbChild, DbGrandchild, DbNullable, Tag, Book.tags.through, Category,
+        Author, AuthorProfile, Passport, Book, BookEdition, Order, Review, Comment, Place, Restaurant,
     ]  # fmt: skip
     if apps.is_installed("harness.pgcatalog"):
         from harness.pgcatalog.models import DbDefaultChild
@@ -192,7 +248,7 @@ async def our_table_rows() -> dict[str, list[tuple[Any, ...]]]:
 # -- observations ----------------------------------------------------------------------------------
 def _describe_origin(origin: Any) -> Any:
     if not isinstance(origin, QuerySet):
-        return (type(origin).__name__,)
+        return type(origin).__name__, origin.pk
     return type(origin).__name__, origin.model._meta.label, where_shape(origin.query.where)
 
 
@@ -328,6 +384,8 @@ class Side:
     controls: list[str]
     shapes: list[tuple[str, str | None]] = field(default_factory=list)
     """``statement_shape`` of every statement, in order."""
+    target_after: dict[str, Any] | None = None
+    """The loaded fields of a deleted ``Instance`` once the call returned."""
 
 
 @dataclass(frozen=True)
@@ -343,21 +401,36 @@ class Pair:
 
 # -- Django's side ---------------------------------------------------------------------------------
 Around = Callable[[], contextlib.AbstractContextManager[Any]]
+Build = Callable[[], "QuerySet[Any] | Instance"]
+
+
+def _django_delete(target: Any) -> Any:
+    if isinstance(target, Instance):
+        return target.obj.delete(**target.options)
+    return target.delete()
+
+
+def _fields_of(target: Any) -> dict[str, Any] | None:
+    """The loaded field values of an ``Instance`` (``None`` for a QuerySet)."""
+    if not isinstance(target, Instance):
+        return None
+    return {name: value for name, value in vars(target.obj).items() if not name.startswith("_")}
 
 
 def _django_side(
-    build: Callable[[], QuerySet[Any]],
+    build: Build,
     receivers: bool | Receivers,
     around: Around = contextlib.nullcontext,
 ) -> Side:
     setup = receivers_setup(receivers)
     log = SignalLog() if setup else None
     result = error = None
+    target = build()  # outside the capture: an `Instance` is read here
     with connected(log, setup), transaction.atomic(using=ALIAS):
         with CaptureQueriesContext(connections[ALIAS]) as captured:
             try:
                 with around():
-                    result = build().delete()
+                    result = _django_delete(target)
             except Exception as exc:
                 error = exc
         rows = table_rows()
@@ -371,6 +444,7 @@ def _django_side(
         len(captured.captured_queries),
         django_controls(captured.captured_queries),
         [statement_shape(query["sql"]) for query in captured.captured_queries],
+        _fields_of(target),
     )
 
 
@@ -380,20 +454,23 @@ class _Rollback(Exception):
 
 
 async def _our_delete(
-    build: Callable[[], QuerySet[Any]], recorder: Recorder, around: Around = contextlib.nullcontext
+    build: Build, recorder: Recorder, around: Around = contextlib.nullcontext
 ) -> tuple[Any, Any]:
-    from asyncopation import aq, observe
+    from asyncopation import adelete, aq, observe
 
+    target = build()
     with observe(recorder):
         try:
             with around():
-                return await aq(build()).adelete(), None
+                if isinstance(target, Instance):
+                    return await adelete(target.obj, **target.options), None
+                return await aq(target).adelete(), None
         except Exception as exc:
             return None, exc
 
 
 async def _our_side(
-    build: Callable[[], QuerySet[Any]],
+    build: Build,
     receivers: bool | Receivers,
     mode: str,
     around: Around = contextlib.nullcontext,
@@ -405,15 +482,16 @@ async def _our_side(
     recorder = Recorder()
     result: Any = None
     error: Any = None
+    target = await in_sync(build)  # an `Instance` is read with the sync ORM, as Django's is
     rows: dict[str, list[tuple[Any, ...]]] = {}
     with connected(log, setup):
         if mode == "autocommit":
-            result, error = await _our_delete(build, recorder, around)
+            result, error = await _our_delete(lambda: target, recorder, around)
             rows = await in_sync(table_rows)
         else:
             try:
                 async with async_atomic(ALIAS):
-                    result, error = await _our_delete(build, recorder, around)
+                    result, error = await _our_delete(lambda: target, recorder, around)
                     rows = await our_table_rows()
                     raise _Rollback
             except _Rollback:
@@ -427,6 +505,7 @@ async def _our_side(
         len(recorder.started),
         observed_controls(recorder),
         [statement_shape(sql) for sql in recorder.sqls],
+        _fields_of(target),
     )
 
 
@@ -437,14 +516,30 @@ async def compare(
     return await compare_build(CASES[name], receivers=receivers, mode=mode)
 
 
+async def compare_instance(
+    name: str, *, receivers: bool | Receivers = False, mode: str = "autocommit"
+) -> Pair:
+    """Case ``name`` through Django's ``obj.delete()`` (rolled back) and through ``adelete(obj)``."""
+    return await compare_build(INSTANCE_CASES[name], receivers=receivers, mode=mode)
+
+
+def _warm_content_types() -> None:
+    """Both sides find the ContentTypes cached: Django's run would otherwise fill the cache for ours
+    (the cold cache has a test of its own)."""
+    from django.contrib.contenttypes.models import ContentType
+
+    ContentType.objects.get_for_models(Author, Book)
+
+
 async def compare_build(
-    build: Callable[[], QuerySet[Any]],
+    build: Build,
     *,
     receivers: bool | Receivers = False,
     mode: str = "autocommit",
     around: Around = contextlib.nullcontext,
 ) -> Pair:
     seed = await in_sync(table_rows)
+    await in_sync(_warm_content_types)
     django = await in_sync(lambda: _django_side(build, receivers, around))
     ours = await _our_side(build, receivers, mode, around)
     return Pair(django, ours, seed)
@@ -508,14 +603,18 @@ class Refusal:
     """The statements other than SELECT our side sent (BEGIN, DELETE, UPDATE, ...)."""
 
 
-async def refused(name: str, *, receivers: bool = False) -> Refusal:
-    before = await in_sync(table_rows)
-    recorder = Recorder()
-    build = REFUSED_WITH_RECEIVERS[name] if receivers else REFUSED[name]
-    with connected(SignalLog() if receivers else None):
-        _result, error = await _our_delete(build, recorder)
-    writes = [sql for sql in recorder.sqls if not sql.lstrip().upper().startswith("SELECT")]
-    return Refusal(error, await in_sync(table_rows) == before, writes)
+async def generic_relation_on_a_cold_cache() -> tuple[Pair, list[tuple[str, str | None]]]:
+    """Case ``book-with-comments`` with no ContentType cached on either side, and the tables our
+    statements read before the first write."""
+    from tests.support.related_managers import isolated_content_type_cache
+
+    build = CASES["book-with-comments"]
+    seed = await in_sync(table_rows)
+    with isolated_content_type_cache():
+        django = await in_sync(lambda: _django_side(build, False))
+    with isolated_content_type_cache():
+        ours = await _our_side(build, False, "in-block")
+    return Pair(django, ours, seed), ours.shapes
 
 
 @dataclass(frozen=True)

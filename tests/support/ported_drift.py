@@ -84,7 +84,7 @@ PORTED: Pins = {
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"): ("4514db359f38d2b7",),
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.execute_sql"): ("e7866e42f4c6657b",),
     ("db/transaction.py", "mark_for_rollback_on_error"): ("97fafcb60e9d6bdf",),
-    # The async Collector and `aq(qs).adelete()` of #22 (ADR-0013 Decisions 1 to 6): the pure half
+    # The async Collector and `aq(qs).adelete()` of #22 (ADR-0013 Decisions 1 to 9): the pure half
     # of `Collector` (the class digest covers `add`, `can_fast_delete`, `related_objects`, `sort`
     # and every other method) and the handlers in `_django/deletion.py`, `collect` and the
     # handlers it runs inline in `deletion/collect.py`, `delete` in `deletion/delete.py` and the
@@ -103,6 +103,8 @@ PORTED: Pins = {
     ("db/models/deletion.py", "SET_NULL"): ("b5d9df5e853bc213",),
     ("db/models/deletion.py", "SET_DEFAULT"): ("a470956f858ff819",),
     ("db/models/query.py", "QuerySet.delete"): ("a9112844062ea6c1",),
+    ("db/models/base.py", "Model.delete"): ("bf45308c4ebe3694",),
+    (_GENERIC, "GenericRelation.bulk_related_objects"): ("184b7dc0b3434c32",),
     # The ADR-0011 ports in `transaction/atomic.py` (#19), named by its headers.
     ("db/transaction.py", "atomic"): ("5de3dcc9cb68e09e",),
     ("db/transaction.py", "Atomic"): ("24571586fe91b3b0",),

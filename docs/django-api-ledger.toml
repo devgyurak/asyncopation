@@ -1043,8 +1043,8 @@ signatures = { get_forward_related_filter = "(self, obj)", get_reverse_related_f
 [[attribute]]
 owner = "django.db.models.base.Model"
 names = ["_is_pk_set", "get_deferred_fields", "_base_manager"]
-used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py"]
-reason = "The unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, and of the generic foreign key's `fetch_one` (`ContentType.get_object_for_this_type`), as Django's do"
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/deletion.py"]
+reason = "The unsaved check of the ported `Model.delete`, the unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, and of the generic foreign key's `fetch_one` (`ContentType.get_object_for_this_type`), as Django's do"
 verified_against = "6.1.3"
 signatures = { _is_pk_set = "(self, meta=None)", get_deferred_fields = "(self)" }
 
@@ -1256,6 +1256,29 @@ verified_against = "6.1.3"
 ported = true
 
 [[internal]]
+module = "django.db.models.base"
+names = ["Model.delete"]
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
+reason = "Ported (ADR-0013 Decision 1): `check_deletable` and `write_alias` are its checks and its alias, `deletion.adelete` the rest around the collect and delete cores. `Model.delete` and `Model.adelete` are also compared by identity: a model that overrides either is refused, because the port would bypass it"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.contrib.contenttypes.fields"
+names = ["GenericRelation"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "`is_django_generic_relation` compares a private field's `bulk_related_objects` with the class's own by identity: another one is refused, because the port would bypass it (ADR-0013 Decision 9). Imported inside the function and only when `django.contrib.contenttypes` is installed"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.contenttypes.fields"
+names = ["GenericRelation.bulk_related_objects"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "Ported (ADR-0013 Decision 9): `generic_targets` builds its QuerySet with the ContentType the collect core looked up asynchronously (`content_type_of`)"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
 module = "django.db.models.query"
 names = ["QuerySet.delete"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
@@ -1289,14 +1312,14 @@ signatures = { create = "(children=None, connector=None, negated=False)" }
 owner = "django.db.models.options.Options"
 names = ["parents", "all_parents", "concrete_model", "auto_created"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
-reason = "Read by the ported Collector as Django reads them: the parent links of a multi-table model (refused until #22's last PR), `keep_parents`, the concrete models of the dependency graph, the auto-created models that get no signals"
+reason = "Read by the ported Collector as Django reads them: the parent links of a multi-table model (ADR-0013 Decision 9), `keep_parents`, the concrete models of the dependency graph, the auto-created models that get no signals"
 verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_base_manager"]
 used_by = ["src/asyncopation/_django/deletion.py"]
-reason = "The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013)"
+reason = "The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013); so do the ported `GenericRelation.bulk_related_objects` and the query for the parents of children with deferred parent fields (Decision 9)"
 verified_against = "6.1.3"
 
 [[attribute]]

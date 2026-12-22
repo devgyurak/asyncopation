@@ -5,7 +5,7 @@ re-implemented on top of native async drivers (psycopg3, asyncmy). See docs/arch
 
 ``setup`` / ``close`` / ``configure`` import ``asyncopation.connection`` when called, and ``observe``
 / ``intercept`` (ADR-0005), ``async_atomic`` / ``on_commit`` (ADR-0011), the query facade,
-``aprime_content_types`` (ADR-0012) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
+``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
 ``AFETCH_PEERS``; ADR-0010) load on first access, so that ``import asyncopation`` (which Django does
 before the app registry is ready) imports neither Django nor a database driver.
 """
@@ -19,6 +19,7 @@ from asyncopation.errors import ConcurrentQueryError, SyncEvaluationError
 
 if TYPE_CHECKING:
     from asyncopation.connection.hooks import intercept, observe
+    from asyncopation.deletion import adelete
     from asyncopation.fetch import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
     from asyncopation.query import AsyncObjects, AsyncQuerySet, aq
     from asyncopation.query.contenttypes import aprime_content_types
@@ -33,6 +34,7 @@ __all__ = [
     "AsyncQuerySet",
     "ConcurrentQueryError",
     "SyncEvaluationError",
+    "adelete",
     "afetch",
     "aprime_content_types",
     "aq",
@@ -62,6 +64,10 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
             from asyncopation import fetch
 
             return getattr(fetch, name)
+        if name == "adelete":
+            from asyncopation import deletion
+
+            return deletion.adelete
         if name in ("observe", "intercept"):
             from asyncopation.connection import hooks
 

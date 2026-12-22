@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, including `aq()` of related managers (generic relations after `asyncopation.aprime_content_types()`), `afetch()` loads forward and generic foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, including `aq()` of related managers (generic relations after `asyncopation.aprime_content_types()`), `afetch()` loads forward and generic foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` / `adelete(obj)` delete with Django's cascade rules; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -368,8 +368,23 @@ deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
 await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
 ```
 
+One instance is deleted with the function `adelete(obj)`, which is `obj.delete()`, with the same
+keyword arguments (`using`, `keep_parents`), result, signals and pk reset. It has to be a function, because
+Django already defines `obj.adelete()`:
+
+```python
+from asyncopation import adelete
+
+deleted, per_model = await adelete(book)
+await adelete(restaurant, keep_parents=True)  # keeps the row of its parent model, Place
+```
+
+A model that overrides `delete()` or `adelete()` is refused with `NotImplementedError` before
+anything runs, for the same reason as such a QuerySet: call its own method. Inside that method,
+`await aq(Model.objects.filter(pk=self.pk)).adelete()` deletes the row.
+
 Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in a thread
-(`sync_to_async`); use `aq(...)`. How it works and where it differs from Django:
+(`sync_to_async`); use `aq(...)` and `adelete(obj)`. How it works and where it differs from Django:
 
 - First the related rows are collected (reads only), then the deletion runs in one transaction
   (`async_atomic(savepoint=False)`; inside your own `async_atomic` block it joins it). Anything
@@ -383,8 +398,13 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
   handlers raise `NotImplementedError` as soon as the deletion reaches that relation, even if no
   row references the deleted objects. A `SET_DEFAULT` default that queries the database raises
   `SynchronousOnlyOperation`.
-- Not yet (`NotImplementedError`, #22): deleting a multi-table inheritance child (its parent rows)
-  and models with a `GenericRelation`; the instance form `adelete(obj)` comes with them.
+- The parent rows of a multi-table inheritance child and the rows of a `GenericRelation` are deleted
+  with it. Parents whose fields were not loaded are read with one query per batch on the database of
+  the delete (Django: one query per child, on the read router's), also for an instance in Django's
+  `FETCH_RAISE` mode, whose `obj.delete()` raises `FieldFetchBlocked` (as it does for any instance in
+  that mode deferring a key a relation reads, which `adelete(obj)` loads). A missing `ContentType` row raises
+  `ContentType.DoesNotExist` before anything is deleted (Django creates it), and a private field with
+  its own `bulk_related_objects()` (a third-party generic relation) raises `NotImplementedError`.
 - Receivers: sync receivers run in a thread on Django's own connection, outside the deletion's
   transaction (their writes are not rolled back with it, Django's `transaction.on_commit` runs at
   once there, and they can wait on row locks the deletion holds - set `lock_timeout` /
@@ -399,7 +419,8 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
   (another receiver's later query on that database raises `ConcurrentQueryError`). After the
   deletion the caller's context is cleaned up; a `Signal.asend` you await yourself, or Django's own
   (see Concurrency and transactions), is not. The
-  instances they get raise on lazy relation access: use `afetch()`. Signals are only
+  instances they get raise on lazy relation access: use `afetch()` (the instance you pass to
+  `adelete(obj)` keeps its own fetch mode). Signals are only
   sent while a receiver is connected for the model; without receivers the deletion sends none.
 - `prefetch_related()` on the deleted QuerySet, and on the base managers of related models, is
   ignored (Django runs the prefetch queries and discards them). The collected instances' pks are `None` afterwards, as in Django.

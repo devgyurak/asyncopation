@@ -8,6 +8,8 @@ import functools
 from typing import Any
 
 from django.apps.registry import Apps
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 
 from asyncopation import AsyncObjects
@@ -499,6 +501,145 @@ class Skiff(_Labelled):
 
 class Oar(_Labelled):
     skiff = models.ForeignKey(Skiff, on_delete=models.CASCADE, related_name="oars")
+
+
+# -- multi-table inheritance (#22: the parents of collected children) ------------------------------
+class Harbor(_Labelled):
+    name = models.CharField(max_length=10)
+
+
+class Vessel(_Labelled):
+    name = models.CharField(max_length=10)
+
+
+class Ferry(Vessel):
+    """Its trips reference it, so a CASCADE from the harbor loads its ferries with ``only("pk")``:
+    their parents' fields are deferred."""
+
+    harbor = models.ForeignKey(Harbor, on_delete=models.CASCADE, related_name="ferries")
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Trip(_Labelled):
+    ferry = models.ForeignKey(Ferry, on_delete=models.CASCADE, related_name="trips")
+
+
+class Barge(Vessel):
+    """A child with a primary key of its own: ``only()`` defers its link to the parent too."""
+
+    number = models.AutoField(primary_key=True)
+    vessel = models.OneToOneField(
+        Vessel, on_delete=models.CASCADE, parent_link=True, related_name="as_barge"
+    )
+    harbor = models.ForeignKey(Harbor, on_delete=models.CASCADE, related_name="barges")
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Engine(_Labelled):
+    number = models.AutoField(primary_key=True)
+    power = models.IntegerField()
+
+
+class Hovercraft(Vessel, Engine):
+    """A child of two parents."""
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Racer(Hovercraft):
+    """A grandchild: its parents are three tables."""
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Remark(_Labelled):
+    content_type = models.ForeignKey(ContentType, on_delete=models.DO_NOTHING, related_name="+")
+    object_id = models.IntegerField()
+    topic = GenericForeignKey()
+
+
+class Stamp(_Labelled):
+    """Restricts the remarks, which are collected before it."""
+
+    remark = models.ForeignKey(Remark, null=True, on_delete=models.RESTRICT, related_name="stamps")
+    content_type = models.ForeignKey(ContentType, on_delete=models.DO_NOTHING, related_name="+")
+    object_id = models.IntegerField()
+    topic = GenericForeignKey()
+
+
+class Topic(_Labelled):
+    """Two generic relations."""
+
+    remarks = GenericRelation(Remark)
+    stamps = GenericRelation(Stamp)
+
+
+class Load(_Labelled):
+    barge = models.ForeignKey(Barge, on_delete=models.CASCADE, related_name="loads")
+
+
+class Hull(_Labelled):
+    code = models.CharField(max_length=10, unique=True)
+
+
+class HullTag(_Labelled):
+    """References the parent of a multi-table child by another field than its key."""
+
+    hull = models.ForeignKey(Hull, to_field="code", on_delete=models.CASCADE, related_name="tags")
+
+
+class Raft(Hull):
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Canoe(Hull):
+    """Its link refers to the parent by another field than its key."""
+
+    hull = models.OneToOneField(
+        Hull,
+        to_field="code",
+        on_delete=models.CASCADE,
+        parent_link=True,
+        primary_key=True,
+        related_name="canoe",
+    )
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class Notice(_Labelled):
+    """Referenced through a private field with a ``bulk_related_objects`` of the user's own."""
+
+    class Meta:
+        app_label = LABEL
+        apps = registry
+
+
+class OwnRelation(models.Field):
+    """A field with its own ``bulk_related_objects``, as a third-party generic relation has."""
+
+    def contribute_to_class(self, cls: Any, name: Any, private_only: bool = False) -> None:
+        super().contribute_to_class(cls, name, private_only=True)
+
+    def bulk_related_objects(self, objs: Any, using: Any = None) -> Any:
+        raise AssertionError("the user's bulk_related_objects ran")
+
+
+Notice.add_to_class("readers", OwnRelation())
 
 
 # -- a manager that hands out an evaluated QuerySet (re-review r2) --------------------------------

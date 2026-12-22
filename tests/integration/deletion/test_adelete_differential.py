@@ -15,12 +15,10 @@ from tests.support.deletion.live import (
     CASE_NAMES,
     CASE_PARAMS,
     CHANGING,
-    CHANGING_WITH_RECEIVERS,
     COUNTED_PARAMS,
     ERRORS,
     MANAGER_KINDS,
     POST_INIT_READERS,
-    RECEIVER_CASE_NAMES,
     autocommit_counts,
     build_spec,
     compare,
@@ -95,7 +93,7 @@ async def test_a_refused_adelete_writes_nothing(delete_env, name):
 
 
 # --------------------------------------------------------------------------- signals and pks
-@pytest.mark.parametrize("name", RECEIVER_CASE_NAMES)
+@pytest.mark.parametrize("name", CASE_NAMES)
 async def test_adelete_sends_django_s_signals_in_django_s_order(delete_env, name):
     # when
     pair = await compare(name, receivers=True)
@@ -110,14 +108,14 @@ async def test_adelete_sends_signals_for_a_cascade(delete_env):
     assert len(pair.ours.calls) > 2
 
 
-@pytest.mark.parametrize("name", CHANGING_WITH_RECEIVERS)
+@pytest.mark.parametrize("name", CHANGING)
 async def test_adelete_sets_the_deleted_instances_pks_to_none(delete_env, name):
     # when
     pair = await compare(name, receivers=True)
     # then
     assert len(pair.django.pks_after) > 0  # not vacuous
     assert pair.ours.pks_after == pair.django.pks_after
-    assert set(pair.ours.pks_after) == {None}
+    assert set(pair.ours.pks_after) <= {None, (None, None)}  # a composite key: one per field
 
 
 # --------------------------------------------------------------------------- statement counts
@@ -143,9 +141,13 @@ async def test_adelete_in_autocommit_runs_as_many_statements_as_django(delete_en
     assert counts.our_shapes == counts.django_shapes
 
 
-async def test_adelete_with_prefetch_related_runs_fewer_statements_than_django(delete_env):
-    # when: the prefetch lookups are dropped from the delete query (ADR-0013 Decision 1)
-    pair = await compare("prefetch-related", mode="in-block")
+@pytest.mark.parametrize("name", ["prefetch-related", "kiosks-only-pk"])
+async def test_adelete_with_dropped_lookups_or_deferrals_runs_fewer_statements_than_django(
+    delete_env, name
+):
+    # when: the prefetch lookups and the deferrals are dropped from the delete query (ADR-0013
+    # Decision 1)
+    pair = await compare(name, mode="in-block")
     # then
     assert pair.ours.statements < pair.django.statements
 

@@ -15,8 +15,11 @@ raised before the delete core writes anything.
 # request, the RESTRICT check's QuerySet is an `Evaluate`; the built-in handlers are recognised
 # (`classify_on_delete`) and run inline instead of being called; `SET(callable)` and unknown
 # handlers raise NotImplementedError when the relation is reached (before its related rows are read,
-# ADR-0013 Decision 6); until #22's last PR a model with a concrete parent and a private field with
-# `bulk_related_objects` (GenericRelation) raise NotImplementedError where Django would read them;
+# ADR-0013 Decision 6); `getattr(obj, ptr.name)` never runs the parent link's descriptor: a cached
+# parent is used, a parent whose fields are all loaded is built from the child's columns, and the
+# others are loaded with one `Evaluate` per batch (Decision 9); `bulk_related_objects` is split at its
+# ContentType lookup, and one that is not Django's raises NotImplementedError; the deferred fields the
+# relations of a given instance read are loaded before `collect` (one query per field);
 # CASCADE reads `can_defer_constraint_checks` from the argument the entry function read from the
 # compile-only wrapper; the related objects of a PROTECT / RESTRICT relation are not deferred (they
 # end up in the error); a fast-delete QuerySet whose class overrides `_raw_delete`, and a SET_NULL /
@@ -32,11 +35,14 @@ from typing import Any
 from django.db.models import ProtectedError
 
 from asyncopation._django import deletion as dd
+from asyncopation._django import fetch
 from asyncopation._django.deletion import OnDelete
 from asyncopation.deletion.plan import DeletionPlan, FieldUpdate, ModelDeletion
+from asyncopation.engine.content_types import content_type_core
+from asyncopation.engine.deferred import load_keys_core
 from asyncopation.engine.runner import BatchSize, Core, Evaluate
 
-__all__ = ["collect_core"]
+__all__ = ["collect_core", "collect_instance_core"]
 
 _UNSUPPORTED = (
     "adelete(): the on_delete handler of {model}.{field} ({handler!r}) is not supported: "
@@ -60,6 +66,25 @@ def collect_core(
     collector = _Collect(state, can_defer_constraint_checks)
     yield from collector.collect(objs, keep_parents=keep_parents)
     return _plan(state)
+
+
+def collect_instance_core(
+    obj: Any, *, using: str, can_defer_constraint_checks: bool, keep_parents: bool
+) -> Core[DeletionPlan]:
+    """The same for one instance of the caller, ``Collector(using, obj).collect([obj])``. The
+    deferred fields its relations read are loaded first (Django loads each one through the instance's
+    fetch mode when it filters on it)."""
+    fields = dd.read_fields(type(obj), keep_parents)
+    yield from load_keys_core([obj], lambda instance: fetch.deferred_read(fields, instance), "pk")
+    return (
+        yield from collect_core(
+            [obj],
+            using=using,
+            origin=obj,
+            can_defer_constraint_checks=can_defer_constraint_checks,
+            keep_parents=keep_parents,
+        )
+    )
 
 
 def _plan(state: dd.CollectorState) -> DeletionPlan:
@@ -113,9 +138,14 @@ class _Collect:
             concrete_model = model._meta.concrete_model
             for ptr in concrete_model._meta.parents.values():
                 if ptr:
-                    raise NotImplementedError(
-                        f"adelete() of {model.__name__} is not supported yet: deleting a "
-                        "multi-table inheritance child also collects its parent rows (#22)"
+                    parent_objs = yield from self.parents(new_objs, ptr)
+                    yield from self.collect(
+                        parent_objs,
+                        source=model,
+                        source_attr=ptr.remote_field.related_name,
+                        collect_related=False,
+                        reverse_dependency=True,
+                        fail_on_restricted=False,
                     )
         if not collect_related:
             return
@@ -179,9 +209,9 @@ class _Collect:
         for field in model._meta.private_fields:
             if hasattr(field, "bulk_related_objects"):
                 # It's something like generic foreign key.
-                raise NotImplementedError(
-                    f"adelete() of {model.__name__} is not supported yet: its {field.name} "
-                    "relation (a GenericRelation) cascades through ContentType (#22)"
+                sub_objs = yield from self.generic_targets(field, new_objs)
+                yield from self.collect(
+                    sub_objs, source=model, nullable=True, fail_on_restricted=False
                 )
 
         if fail_on_restricted:
@@ -202,6 +232,56 @@ class _Collect:
         """``Collector.get_del_batches``: ``bulk_batch_size`` is a ``BatchSize`` request."""
         size = yield BatchSize(self.state.using, tuple(fields), len(objs))
         return self.state.get_del_batches(objs, size)
+
+    def parents(self, objs: list[Any], ptr: Any) -> Core[list[Any]]:
+        """``[getattr(obj, ptr.name) for obj in objs]``: the multi-table inheritance parents."""
+        links = ptr.local_related_fields
+        # A child whose link is no primary key may have it deferred (`only()` of the referenced fields).
+        yield from load_keys_core(objs, lambda obj: fetch.deferred_read(links, obj), ptr.name)
+        fetcher = fetch.resolve(objs[0], ptr.name)
+        parents: dict[int, Any] = {}
+        unloaded = []
+        for obj in objs:
+            parent = fetch.forward_before_fetch(fetcher, obj)
+            if parent is fetch.FETCH:
+                parent = fetch.parent_from_columns(fetcher, obj)
+                if parent is None:
+                    unloaded.append(obj)
+                    continue
+                fetch.forward_fetch_one_assign(fetcher, obj, fetcher.key(obj), parent)
+            parents[id(obj)] = parent
+        if unloaded:
+            yield from self.load_parents(fetcher, ptr, unloaded, parents)
+        return [parents[id(obj)] for obj in objs]
+
+    def load_parents(
+        self, fetcher: Any, ptr: Any, objs: list[Any], parents: dict[int, Any]
+    ) -> Core[None]:
+        """Load the parents of children with a deferred parent field, where Django runs one query per
+        child."""
+        (target,) = ptr.foreign_related_fields
+        batches = yield from self.get_del_batches(objs, [target])
+        for batch in batches:
+            keys = [fetcher.key(obj) for obj in batch]
+            rows = yield Evaluate(self.state.parents_queryset(ptr, batch))
+            loaded = dd.parents_by_key(rows, target)
+            for obj, key in zip(batch, keys, strict=True):
+                parent = loaded.get(getattr(obj, ptr.attname))
+                if parent is None:
+                    raise dd.missing_parent(ptr)
+                fetch.forward_fetch_one_assign(fetcher, obj, key, parent)
+                parents[id(obj)] = parent
+
+    def generic_targets(self, field: Any, objs: list[Any]) -> Core[Any]:
+        """``field.bulk_related_objects(objs, using)``: the rows of a ``GenericRelation``."""
+        if not dd.is_django_generic_relation(field):
+            raise NotImplementedError(
+                f"adelete(): {field.model.__name__}.{field.name} ({type(field).__name__}) has its "
+                "own bulk_related_objects(), which may query the database synchronously"
+            )
+        using = self.state.using
+        content_type = yield from content_type_core(dd.content_type_of(field, using))
+        return dd.generic_targets(field, objs, using, content_type)
 
     def on_delete(self, kind: OnDelete, value: Any, field: Any, sub_objs: Any) -> Core[None]:
         """The built-in handler ``kind``, as Django's handler function would run it."""

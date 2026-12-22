@@ -16,11 +16,15 @@ from typing import Any
 
 import pytest
 
+from asyncopation import async_atomic
+from asyncopation.connection.executor import pin
 from harness.catalog.models import Book
 from tests.support.aio import collect
 from tests.support.executors.ops import in_gather_child, raised_by
-from tests.support.hooks.events import Recorder
+from tests.support.hooks.events import STARTED, Recorder
+from tests.support.hooks.scenarios import registered
 from tests.support.transaction.live_sql import (
+    ALIAS,
     PoolSnapshot,
     ScenarioError,
     baseline_snapshot,
@@ -100,7 +104,7 @@ class Gated:
 async def read_after_caught_merged_failure(kind: str, table: str) -> Gated:
     """``async with async_atomic(): insert; try: async with async_atomic(savepoint=False): raise
     ...; except: pass; <read kind>; <the same read in a gather child>`` - then the outer exit."""
-    from asyncopation import async_atomic, observe
+    from asyncopation import observe
 
     baseline = await baseline_snapshot()
     whole = Recorder()
@@ -165,8 +169,6 @@ async def read_after_caught_savepoint_failure(table: str) -> AfterSavepointRollb
     so the savepoint block exits marked - it rolls back to its savepoint and raises the D3 error,
     which the outer block catches. The savepoint rollback clears the mark, so the next statement
     runs and the outer block commits."""
-    from asyncopation import async_atomic
-
     seen: dict[str, Any] = {
         "marked": None,
         "savepoint_error": None,
@@ -221,7 +223,7 @@ async def merged_failure_then_normal_exit(table: str, *, nested: bool) -> Marked
     """D3 with ``needs_rollback``: the caught ``savepoint=False`` failure, then the marked block
     exits without an exception - the outermost block (``nested=False``) or a block with a savepoint
     around it, whose error the outermost block lets propagate (``nested=True``)."""
-    from asyncopation import async_atomic, observe
+    from asyncopation import observe
 
     baseline = await baseline_snapshot()
     recorder = Recorder()
@@ -259,7 +261,7 @@ async def merged_failure_then_normal_exit(table: str, *, nested: bool) -> Marked
 async def timeout_caught_inside_block(table: str) -> MarkedExit:
     """D3 with a broken executor: ``asyncio.timeout`` around a sleeping statement inside the block,
     the ``TimeoutError`` caught inside the block, the block exits normally."""
-    from asyncopation import async_atomic, observe
+    from asyncopation import observe
 
     baseline = await baseline_snapshot()
     recorder = Recorder()
@@ -279,6 +281,55 @@ async def timeout_caught_inside_block(table: str) -> MarkedExit:
     return MarkedExit(
         exit_error,
         seen["inner"],
+        observed_controls(recorder),
+        await committed_names(table),
+        baseline,
+        await settled_snapshot(baseline),
+    )
+
+
+# --------------------------------------------------------------------------- a kept state
+@dataclass(frozen=True)
+class SecondBlock:
+    """A block entered inside a raw ``pin()`` after the first one's COMMIT never reached the
+    server."""
+
+    first_error: BaseException | None
+    error: BaseException | None
+    """What entering the second block raised."""
+    controls: list[str]
+    """The control statements the second block started."""
+    committed: list[str]
+    """What another session sees after the pin exit."""
+    baseline: PoolSnapshot
+    pool: PoolSnapshot
+
+
+class _StopCommit(BaseException):
+    """What the observer raises: not an ``Exception``, so it stops the COMMIT."""
+
+
+def _stop_commit(event: Any) -> None:
+    if event.name == STARTED and event.sql == "COMMIT":
+        raise _StopCommit
+
+
+async def _write(name: str, table: str) -> None:
+    async with async_atomic():
+        await insert(name, table)
+
+
+async def second_block_after_a_stopped_commit(table: str) -> SecondBlock:
+    baseline = await baseline_snapshot()
+    recorder = Recorder()
+    async with pin(ALIAS):
+        with registered(_stop_commit):
+            first_error = await raised_by(_write("first", table))
+        with registered(recorder):
+            error = await raised_by(_write("second", table))
+    return SecondBlock(
+        first_error,
+        error,
         observed_controls(recorder),
         await committed_names(table),
         baseline,

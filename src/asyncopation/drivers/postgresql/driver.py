@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+import traceback
+from typing import Any, NoReturn
 
 import psycopg
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from asyncopation.drivers.base import Capabilities, PoolStats
 from asyncopation.drivers.errors import raise_mapped
 from asyncopation.drivers.postgresql import contrib_types
 from asyncopation.drivers.postgresql.connection import PostgresConnection
 from asyncopation.drivers.postgresql.contrib_types import ContribTypes
-from asyncopation.drivers.postgresql.errors import is_disconnect, translate_errors
+from asyncopation.drivers.postgresql.errors import is_disconnect
 from asyncopation.drivers.postgresql.settings import PostgresConfig, build_config
 
 
@@ -88,8 +89,10 @@ class PostgresDriver:
         )
         server_version = await self._probe(contrib)
         try:
-            with translate_errors():
-                await pool.open(wait=True)
+            await pool.open(wait=True)
+        except Exception as exc:
+            await pool.close()
+            raise_mapped(exc, psycopg)
         except BaseException:
             await pool.close()
             raise
@@ -129,7 +132,7 @@ class PostgresDriver:
     async def _probe(self, contrib: list[ContribTypes]) -> tuple[int, ...]:
         """First, direct connection: configured like a pooled one; yields the server version and,
         with ``register_contrib_types``, appends the type OIDs to ``contrib``."""
-        with translate_errors():
+        try:
             connection_class = (
                 self._config.pool_kwargs.get("connection_class") or psycopg.AsyncConnection
             )
@@ -145,6 +148,8 @@ class PostgresDriver:
                 return divmod(raw.info.server_version, 10000)
             finally:
                 await raw.close()
+        except Exception as exc:
+            _raise_connect_error(exc)
 
     async def _configure_pooled(
         self, raw: psycopg.AsyncConnection, contrib: list[ContribTypes]
@@ -174,6 +179,29 @@ class PostgresDriver:
             await raw.execute(sql)  # ty: ignore[no-matching-overload]
 
 
+def _raise_connect_error(exc: BaseException) -> NoReturn:
+    """``raise_mapped`` for an error of psycopg's ``connect()`` or of ``getconn()``, called by the
+    ``except`` clause that caught it. The library keeps these errors, and through their tracebacks
+    the caller's frames (see ``raise_as``), in two places:
+
+    - locals of its own frames (``connect()``: the error of every attempt). They are finished and
+      are cleared here, with the session setup's frames (Python 3.12 also closes a generator
+      suspended in one of them; psycopg's connect path has none);
+    - the pool's queue: a waiter that timed out stays there, with the timeout that ``getconn()``
+      replaced (``from None``), until a connection returned or added to the pool reaches it, or the
+      pool closes. No report shows that error; it gives up its traceback, and its context in case
+      a version of the pool sets one (3.3 raises it with none).
+    """
+    try:
+        if exc.__traceback__ is not None:
+            traceback.clear_frames(exc.__traceback__.tb_next)  # below the caller's
+        if exc.__suppress_context__ and isinstance(exc.__context__, PoolTimeout):
+            exc.__context__.__traceback__ = exc.__context__.__context__ = None
+        raise_mapped(exc, psycopg)
+    finally:
+        del exc
+
+
 class _Borrow:
     """``async with driver.connection()``: a class (not a generator context manager) because this
     is the hot path. Uses ``getconn``/``putconn`` so psycopg's commit-on-exit never runs."""
@@ -188,7 +216,7 @@ class _Borrow:
         try:
             raw = await self._pool.getconn()
         except Exception as exc:  # PoolTimeout -> OperationalError (ADR-0001 Decision 8)
-            raise_mapped(exc, psycopg)
+            _raise_connect_error(exc)
         self._raw = raw
         self._connection = PostgresConnection(
             raw,

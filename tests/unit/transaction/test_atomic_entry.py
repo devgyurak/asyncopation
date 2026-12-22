@@ -8,6 +8,7 @@ from tests.support.transaction.unit_entry import (
     begin_failing_inside_a_raw_pin,
     nested_entry_in_a_broken_transaction,
     savepoint_failing_on_a_nested_entry,
+    second_block_after_an_exit_that_left_its_transaction_open,
 )
 
 
@@ -24,6 +25,23 @@ async def test_a_block_after_a_failed_begin_inside_a_raw_pin_runs_its_hook(exece
     failed = await begin_failing_inside_a_raw_pin(execenv)
     # then
     assert failed.hooks == ["after"]
+
+
+async def test_a_block_after_an_exit_that_left_its_transaction_open_is_refused(execenv):
+    # when: inside a raw pin, the first block's COMMIT fails with an error not the database's
+    second = await second_block_after_an_exit_that_left_its_transaction_open(execenv)
+    # then: the second block neither begins nor commits the first one's transaction
+    assert type(second.error) is TransactionManagementError
+    assert second.error.__cause__ is second.failure
+    assert second.logged == [("begin", None)]
+
+
+async def test_a_refused_second_block_restores_the_pin_depth_and_keeps_the_marked_state(execenv):
+    # when
+    second = await second_block_after_an_exit_that_left_its_transaction_open(execenv)
+    # then: a statement of the owner is refused as before
+    assert (second.depth, second.kept) == (1, True)
+    assert type(second.statement_error) is TransactionManagementError
 
 
 async def test_a_failed_begin_propagates_and_returns_the_pin(execenv):

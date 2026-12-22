@@ -6,7 +6,9 @@ Unknown ``psycopg.Error`` subclasses map to django's ``Error`` (Django parity); 
 
 import asyncio
 
+import asyncmy.errors
 import psycopg
+import psycopg_pool
 import pytest
 from django.db import (
     DatabaseError,
@@ -20,7 +22,8 @@ from django.db import (
     ProgrammingError,
 )
 
-from asyncopation.drivers.errors import map_exception, raise_mapped, wrap_database_errors
+from asyncopation.drivers.errors import map_exception, raise_mapped
+from asyncopation.drivers.postgresql.driver import _raise_connect_error
 from tests.support.drivers import (
     custom_subclass,
     django_wrapper_class,
@@ -28,6 +31,19 @@ from tests.support.drivers import (
     instance_of,
     our_mapped_class,
     psycopg_error_classes,
+)
+from tests.support.error_cycles import (
+    CONNECTIONS,
+    TRANSLATIONS,
+    caused,
+    dropped_error_keeps_its_frames,
+    foreign_error_of_fail_keeps_its_frames,
+    mysql_format_error,
+    mysql_open_with_a_failing_pool,
+    postgres_open_with_a_failing_pool,
+    replacing,
+    traced,
+    translated,
 )
 
 
@@ -110,37 +126,63 @@ def test_raise_mapped_reraises_foreign_exception_unchanged():
     assert caught.value is original
 
 
-def test_wrap_database_errors_translates_driver_errors():
-    # when / then
-    with pytest.raises(DataError) as caught, wrap_database_errors(psycopg):
-        raise psycopg.errors.DivisionByZero("x")
-    assert isinstance(caught.value.__cause__, psycopg.errors.DivisionByZero)
-
-
-def test_wrap_database_errors_passes_foreign_exceptions_through():
+def test_raise_mapped_keeps_the_driver_traceback():
     # given
-    original = ValueError("x")
-    # when / then
-    with pytest.raises(ValueError, match="x") as caught, wrap_database_errors(psycopg):
-        raise original
-    assert caught.value is original
-
-
-def test_wrap_database_errors_does_not_touch_cancellation():
-    # given
-    original = asyncio.CancelledError()
-    # when / then
-    with pytest.raises(asyncio.CancelledError) as caught, wrap_database_errors(psycopg):
-        raise original
-    assert caught.value is original
-
-
-def test_wrap_database_errors_is_transparent_without_errors():
+    original = traced(psycopg.errors.DivisionByZero("x"))
     # when
-    with wrap_database_errors(psycopg):
-        value = 1 + 1
+    with pytest.raises(DataError) as caught:
+        raise_mapped(original, psycopg)
+    # then: the frame the driver failed in is still named
+    assert caught.traceback[-1].name == "traced"
+
+
+@pytest.mark.parametrize("translation", ["psycopg", "psycopg-kept-by-the-library", "asyncmy"])
+def test_the_cause_of_a_translated_error_keeps_its_traceback(translation):
+    # when
+    error = translated(translation)
     # then
-    assert value == 2
+    assert isinstance(error.__cause__, (psycopg.Error, asyncmy.errors.Error))
+    assert error.__cause__.__traceback__ is not None
+
+
+def test_an_explicit_cause_of_a_connect_error_keeps_its_traceback():
+    # given: psycopg's `raise OperationalError("connection socket closed") from ex`
+    cause = OSError("reset")
+    original = caused(psycopg.OperationalError("closed"), cause)
+    # when
+    with pytest.raises(OperationalError):
+        _raise_connect_error(original)
+    # then
+    assert original.__cause__ is cause
+    assert cause.__traceback__ is not None
+
+
+def test_a_connect_error_leaves_the_error_the_caller_handles_alone():
+    # given: raised `from None` while the caller handles an error of its own
+    own = traced(LookupError("the caller's own"))
+    original = replacing(psycopg.OperationalError("down"), own)
+    # when
+    with pytest.raises(OperationalError):
+        _raise_connect_error(original)
+    # then
+    assert original.__context__ is own
+    assert own.__traceback__ is not None
+
+
+@pytest.mark.parametrize("translation", list(TRANSLATIONS))
+def test_a_dropped_translated_error_keeps_no_frame_alive(translation):
+    # when: the cyclic GC is off
+    kept = dropped_error_keeps_its_frames(translation)
+    # then: no reference cycle through the error's traceback
+    assert kept is False
+
+
+@pytest.mark.parametrize("vendor", list(CONNECTIONS))
+async def test_a_dropped_error_a_connection_passes_on_keeps_no_frame_alive(vendor):
+    # when: the cyclic GC is off
+    kept = await foreign_error_of_fail_keeps_its_frames(vendor)
+    # then
+    assert kept is False
 
 
 @pytest.mark.parametrize("exc_class", psycopg_error_classes(), ids=lambda c: c.__name__)
@@ -177,3 +219,50 @@ def test_error_pairs_are_computed_once_per_module():
     # then
     assert isinstance(pairs.first, tuple)
     assert pairs.same_object is True
+
+
+@pytest.mark.parametrize(
+    ("raised", "error_type"),
+    [
+        pytest.param(psycopg_pool.PoolTimeout("t"), OperationalError, id="timeout"),
+        pytest.param(ValueError("v"), ValueError, id="foreign"),
+        pytest.param(asyncio.CancelledError(), asyncio.CancelledError, id="cancelled"),
+    ],
+)
+async def test_a_postgresql_pool_that_does_not_open_is_closed(raised, error_type):
+    # when
+    failed = await postgres_open_with_a_failing_pool(raised)
+    # then: and the error has its Django class
+    assert type(failed.error) is error_type
+    assert (failed.pool_closed, failed.usable) == (1, False)
+
+
+async def test_the_timeout_of_a_postgresql_pool_is_the_cause_with_its_traceback():
+    # given
+    raised = psycopg_pool.PoolTimeout("t")
+    # when
+    failed = await postgres_open_with_a_failing_pool(raised)
+    # then
+    assert failed.error.__cause__ is raised
+    assert raised.__traceback__ is not None
+
+
+async def test_a_mysql_pool_that_cannot_be_created_raises_the_django_error():
+    # given
+    raised = asyncmy.errors.OperationalError(2003, "down")
+    # when
+    failed = await mysql_open_with_a_failing_pool(raised)
+    # then
+    assert type(failed.error) is OperationalError
+    assert failed.error.__cause__ is raised
+    assert failed.usable is False
+
+
+def test_a_mysql_error_of_formatting_a_statement_raises_the_django_error():
+    # given
+    raised = asyncmy.errors.ProgrammingError("nan can not be used with MySQL")
+    # when
+    error = mysql_format_error(raised)
+    # then
+    assert type(error) is ProgrammingError
+    assert error.__cause__ is raised

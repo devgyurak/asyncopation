@@ -171,7 +171,9 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    `asynccontextmanager` count here: only their `async with` body is exempt, and it runs outside
    their frame. The iterating task's own code, outside the generator, is not affected.
    *When the row goes:* when the generator leaves the block - an exit driven by its `async with`, also
-   one that finds no record or is refused - not when the loop finalizes the pin of an owner task that
+   one that finds no record or is refused; such an exit may run on another stack than the entry (the loop
+   closes an abandoned inner generator), so the block's rows are kept with it (`AsyncAtomic._held`) and
+   all of them are dropped, also that of a generator around the inner one - not when the loop finalizes the pin of an owner task that
    is gone (with one task per step the first task usually is, by the second step). Then the
    transaction has been rolled back and its connection returned, and the later steps are still
    refused until the block's `async with` is left. For that the closed executor is kept until then: by
@@ -185,9 +187,13 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    *Limits:* the first step's task owns the block, so a later step's task cannot use that alias inside
    the block at all. The code between setup and teardown of a fixture is not the generator's: when
    setup and test run in tasks with separate Contexts, the test body does not see the block and
-   borrows, as any task that did not inherit the pin. A row is told apart from a reused frame id by
-   the code and the executor, not when a frame of the same function reuses the id while the executor
-   is alive. An eager task created directly over `anext(gen)` inside another async generator has no
+   borrows, as any task that did not inherit the pin. Tasks that
+   the later step starts (`gather` inside the block) inherit no pin and have no generator on their stack:
+   they still borrow, outside the transaction. A row that no exit removed is told apart from a reused
+   frame id by the code and by its executor being alive, not when a new generator of the same function gets
+   the id while the executor lives; CPython reuses the frame of a freed generator for the next one of its
+   function as a rule, so that generator is then refused although it is in no block. Only the two leftovers
+   above (a closed loop, `pop_all()`) with a shared instance get there. An eager task created directly over `anext(gen)` inside another async generator has no
    coroutine frame to stop the walk, so that outer generator is recorded too and is refused on the
    alias until the block is left; wrap the step in a coroutine. *Cost:* one empty-dict check per `current_executor` and `pin()` while no generator is
    inside a block anywhere in the process; while one is (a block in an `asynccontextmanager` helper

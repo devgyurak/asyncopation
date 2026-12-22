@@ -692,7 +692,9 @@ SAVEPOINT / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT and every BEGIN / COMMIT /
 including a failed query and one an interceptor answered. `assert_num_queries` raises
 `AssertionError` with the text Django's `assertNumQueries` raises (`"2 != 1 : 2 queries executed,
 1 expected\nCaptured queries were:\n1. ..."`) unless the block raised, in which case its own
-exception propagates.
+exception propagates. In a coroutine that shares its context with others (an async signal receiver), a task
+started right after one of them wrote its context back is counted only once the block's own coroutine has
+run a query.
 
 ```python
 from asyncopation.testing import assert_num_queries, capture_queries

@@ -140,7 +140,7 @@ class _Subscription:
     is equal, not identical), most recent first; the same function may be registered twice.
     ``exited`` is set when its ``observe()`` / ``intercept()`` block exits: a Context that still
     holds it (the block exited in another Context) stops using it. ``interceptor`` tells the two
-    kinds apart (they share the tuples, so the fast path stays two checks). ``order``,
+    kinds apart (they share the tuples, so the fast path has no check of its own for them). ``order``,
     ``context`` and ``context_key`` are set when a scoped block is entered."""
 
     __slots__ = (

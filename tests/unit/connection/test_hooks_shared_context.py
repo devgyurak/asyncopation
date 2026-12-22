@@ -15,6 +15,7 @@ from tests.support.hooks.shared_context import (
     exited_before_a_write_back,
     in_another_context_of_the_task,
     interceptor_order_after_a_write_back,
+    interceptor_order_with_a_block_entered_after_the_write_back,
     observed_without_a_loop,
     receiver_after_a_write_back,
     receivers_of_one_send,
@@ -58,6 +59,14 @@ async def test_interceptors_keep_their_order_after_a_write_back(execenv, writer)
     order = await interceptor_order_after_a_write_back(writer)
     # then
     assert order == ["inherited", "outer", "inner"]
+
+
+@WRITER
+async def test_a_dropped_interceptor_is_put_back_outside_a_newer_one(execenv, writer):
+    # when
+    order = await interceptor_order_with_a_block_entered_after_the_write_back(writer)
+    # then
+    assert order == ["outer", "inner"]
 
 
 @WRITER

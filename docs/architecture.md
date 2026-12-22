@@ -480,7 +480,7 @@ and pin exit closes the streams still open. It passes `begin` / `commit` / `roll
 calls through with no policy; the one flag of `async_atomic`'s policy it enforces is the rollback
 gate: while its `transaction` slot (a `TransactionState` protocol with read-only properties and
 `forget_rollback_exc()`, set by the outermost block) has `needs_rollback`, statements, streams and savepoint calls raise
-`TransactionManagementError` from `rollback_exc`, after the closed, owner, suspended-holder,
+`TransactionManagementError` from `rollback_exc`, after the generator-step, closed, owner, suspended-holder,
 broken and busy checks (in that order: a broken executor's connection is gone, so a stream close
 still running in another task must not hide the broken-transaction error behind
 `ConcurrentQueryError`) and before `_run` (no event), while BEGIN / COMMIT / ROLLBACK are not
@@ -506,8 +506,15 @@ task asyncio reports it to the loop's exception handler, "Task exception was nev
 for any failing async-generator finalizer: the failure is not lost). A disconnect recorded that way
 breaks the transaction, and the marked-exit error of the broken block keeps no cause but names it
 in a note while its pin is open (ADR-0001 Decision 7 (5), ADR-0011 Decision 7).
-`check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
-`async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
+`check_owner()` (generator-step, closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
+`async_atomic`. `current_executor(alias)` first looks at the async generators on the current stack
+while any generator in the process is inside a block (`_generator_pins`: per alias and frame id the
+frame's code, a weak reference to the pin and the number of its blocks around the generator; `pin()`
+records every generator among its callers): when the innermost recorded one is inside a block that
+another task opened, that pin is returned, also before the task's own, and its owner check refuses with
+`ConcurrentQueryError`; `pin()` refuses a new block there. A generator whose steps run in different tasks thus
+never runs a statement outside the transaction its body is in (ADR-0001 Decision 3, amended for #98; tasks
+such a step starts are not covered). Otherwise it returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its
 own block ended; another task's open pin is replaced by the task's own open pin from `_live_pins`),
 else the open pin `_live_pins` holds for the task's Context (its own, put back, or a sibling's,
@@ -543,7 +550,11 @@ a task without a record (an async generator finalized elsewhere) is served only 
 entered once, a shared instance refuses it, and it also refuses an exit whose frame entered another
 task's record, or that runs inside an async generator in which another task's record was entered
 (closing that task's generator inside a block of this task, directly or through an `AsyncExitStack`
-or a helper, leaves this task's block open). A pin opened inside an async generator (not one driven
+or a helper, leaves this task's block open). For each block entered inside an async generator the instance
+also keeps the pin and the generators around it (`_held`) until the block's exit runs: when the owner
+task, and with it the record, is gone, later steps are still refused, the exit finds that entry, drops
+those generators' rows and raises `RuntimeError` (or lets the body's exception pass), and it never leaves a
+block of the task it runs in instead (`_abandoned_here`). A pin opened inside an async generator (not one driven
 by `asynccontextmanager`) serves only that generator's body: while the generator is suspended, its
 use from the iterating task raises `ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit
 core checks that its block is the innermost open one: a block left out of nesting order (a generator

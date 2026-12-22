@@ -61,7 +61,7 @@ __all__ = [
     "TransactionState",
     "current_executor",
     "describe_error",
-    "leave_foreign_block",
+    "leave_generators",
     "pin",
     "pinned_snapshot",
     "restore_pinned",
@@ -315,11 +315,9 @@ class _PinnedStream:
 
     async def __anext__(self) -> list[Row]:
         executor = self._executor
-        if executor.closed:
-            raise ConcurrentQueryError(executor._closed_message)
-        if self.closed:
+        if self.closed and not executor.closed:
             raise ConcurrentQueryError("the stream was closed and can no longer be read")
-        executor.check_owner()
+        executor.check_owner()  # the closed check too
         if self._chunks is None:
             raise RuntimeError("the stream was not entered; use `async with`")
         try:
@@ -454,6 +452,9 @@ class PinnedExecutor:
         # frame's identity and code, never the frame (that would keep its locals alive).
         self._holder: tuple[int, CodeType] | None = None
         self._holder_gone = False  # the holder frame ended while this pin stays open
+        # The generators around the block entered last: `AsyncAtomic` reads them right after it entered
+        # `pin()`, for an exit that no longer finds the block's record.
+        self.entered_generators: list[tuple[str, int]] = []
 
     def mark_drivers_closed(self) -> None:
         """``close()`` gave up waiting for this pin and closes the drivers: later use raises."""
@@ -960,46 +961,35 @@ def _forget_generators(keys: list[tuple[str, int]], executor: PinnedExecutor) ->
     """The exit of ``pin()`` (the frame that calls this): its generators left the block, unless the
     loop finalizes a pin whose owner task is gone. Their bodies are then still inside the block."""
     caller = sys._getframe(1).f_back
-    if caller is None or caller.f_code not in _ASYNC_WITH_CODES:
-        return
+    if caller is not None and caller.f_code in _ASYNC_WITH_CODES:
+        leave_generators(keys, executor)
+
+
+def leave_generators(keys: Sequence[tuple[str, int]], executor: PinnedExecutor) -> None:
+    """A block of ``executor`` that was opened inside the generators ``keys`` (its
+    ``entered_generators``) is left."""
     for key in keys:
         row = _generator_pins.get(key)
         if row is not None and row.pin() is executor:
             row.leave()
 
 
-def leave_foreign_block(alias: str) -> None:
-    """An ``async with`` is left without its block's record (the owner task is gone, or a shared
-    instance refused the exit): the generators on the stack leave the block all the same."""
-    executor = _foreign_generator_pin(alias) if _generator_pins else None
-    if executor is None:
-        return
-    root = _task_root()
-    frame: FrameType | None = sys._getframe(1)
-    while frame is not None:
-        row = _generator_pins.get((alias, id(frame)))
-        if row is not None and row.pin() is executor:
-            row.leave()
-        if frame is root:
-            return
-        frame = frame.f_back
-
-
 def _foreign_generator_pin(alias: str) -> PinnedExecutor | None:
-    """The pin (closed once its owner task is gone) of ``alias`` around the innermost async generator on the stack that holds one,
-    when another task owns it: that task ran the step that opened the block, the current task runs
-    a later one."""
+    """The pin of ``alias`` around the innermost async generator on the stack that is inside a block, when
+    another task owns it (closed once that task is gone): that task ran the step that opened the block,
+    the current task runs a later one."""
     try:
         root = _task_root()
     except RuntimeError:  # no running loop: no generator of a task runs here
         return None
     frame: FrameType | None = sys._getframe(2)
     while frame is not None:
-        row = _generator_pins.get((alias, id(frame)))
-        if row is not None and row.code is frame.f_code:
-            executor = row.pin()
-            if executor is not None:
-                return None if executor._is_owner() else executor
+        if frame.f_code.co_flags & inspect.CO_ASYNC_GENERATOR:
+            row = _generator_pins.get((alias, id(frame)))
+            if row is not None and row.code is frame.f_code:
+                executor = row.pin()
+                if executor is not None:
+                    return None if executor._is_owner() else executor
         if frame is root:
             return None
         frame = frame.f_back
@@ -1029,7 +1019,7 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             raise ConcurrentQueryError(_SUSPENDED_HOLDER_MESSAGE)
         _repair(alias, existing)
         existing.depth += 1
-        generators = _record_generators(alias, existing)
+        generators = existing.entered_generators = _record_generators(alias, existing)
         try:
             yield existing
         finally:
@@ -1069,7 +1059,7 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             # one Context) would otherwise drop a sibling's entry or revive a closed pin
             # (ADR-0001 Decision 3, amended for #22).
             _pinned.set(MappingProxyType({**_pinned.get(), alias: executor}))
-            generators = _record_generators(alias, executor)
+            generators = executor.entered_generators = _record_generators(alias, executor)
             try:
                 try:
                     yield executor

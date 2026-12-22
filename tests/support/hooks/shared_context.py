@@ -171,6 +171,28 @@ async def interceptor_order_after_a_write_back(writer_kind: str) -> list[str]:
     return order
 
 
+async def interceptor_order_with_a_block_entered_after_the_write_back(
+    writer_kind: str,
+) -> list[str]:
+    """The order of an interceptor whose registration a write-back dropped and of one entered after that,
+    before any call put the first one back."""
+    order: list[str] = []
+
+    def named(name: str) -> Any:
+        async def intercepting(execute: Any, *args: Any) -> Any:
+            order.append(name)
+            return await execute(*args)
+
+        return hooks().intercept(intercepting)
+
+    async def body() -> None:
+        with named("inner"):
+            await unobserved_fetch(AFTER)
+
+    await across_a_write_back(writer_kind, lambda: _entered(named("outer")), body)
+    return order
+
+
 async def exited_before_a_write_back(writer_kind: str) -> tuple[list[str], int]:
     """The writer's copy holds a registration whose block exits before the copy is written back:
     what it saw afterwards, and how many registrations are kept."""

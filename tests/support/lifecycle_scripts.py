@@ -107,3 +107,29 @@ def asyncopation_modules_script(statement: str) -> str:
 def module_loaded_script(statement: str, module: str) -> str:
     """Run `statement`; report whether `module` ended up in `sys.modules`."""
     return _HEAD + statement + "\n" + f"print({module!r} in sys.modules)"
+
+
+# `aprime_content_types()` in a project without `django.contrib.contenttypes`: importing the
+# package and the helper must work; only the call refuses.
+CONTENTTYPES_MISSING_PRIME = (
+    _HEAD
+    + """
+import asyncio
+from django.conf import settings
+settings.configure(
+    DATABASES={"default": {"ENGINE": "django.db.backends.postgresql", "NAME": "x"}},
+    USE_TZ=True, TIME_ZONE="UTC", INSTALLED_APPS=[],
+)
+import django
+django.setup()
+import asyncopation
+helper = asyncopation.aprime_content_types
+from django.core.exceptions import ImproperlyConfigured
+try:
+    asyncio.run(helper())
+except ImproperlyConfigured:
+    print("raised ImproperlyConfigured", "django.contrib.contenttypes.models" in sys.modules)
+else:
+    print("primed")
+"""
+)

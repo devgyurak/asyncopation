@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=27aaa3ac7174 -->
+<!-- i18n: source=README.md source-sha256=4de2efa14629 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -87,7 +87,7 @@ Asyncopation이 설치돼 있어야 한다. Django의 `FETCH_RAISE`인 QuerySet�
 `raw()`(래핑되지 않은 `RawQuerySet`을 돌려주게 된다)는 `NotImplementedError`를 낸다. 일치할 수 없는
 `QuerySet`(`.none()`, `pk__in=[]`)은 SQL을 실행하지 않지만, 읽기 API는 먼저 해당 alias의 풀을 연다(ADR-0004).
 PostgreSQL, MySQL, MariaDB의 읽기 API는 `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()`, `async for`이다
-(`prefetch_related`는 아직 없다).
+(`prefetch_related`는 아직 없다). related manager는 아래를 보라.
 
 `aq()`나 `aobjects`를 거쳐 발생한 일부 Django deprecation 경고는 호출한 줄이 아니라 Asyncopation
 파일을 위치로 가리킨다. 인자 없는 `select_related()`, 컬럼 별칭의 `%`, JSONField `exact=None`,
@@ -162,6 +162,53 @@ password=make_password(password))` 같은 서브클래스 메서드로 만들 �
 
 `aobjects`는 교체되어 쓰이지 않는 모델을 거부하지 않으므로, 실제로 사용하는 모델에 붙여야 한다.
 
+### related manager와 generic relation
+
+`aq()`는 QuerySet을 받듯이 related manager도 받는다. 역방향 외래 키, 양방향 다대다, composite pk의
+역방향 외래 키, generic relation 모두 모든 평가 메서드와 체이닝이 된다. prefetch된 manager는 sync
+manager처럼 prefetch 캐시에서 읽으며 SQL을 실행하지 않는다.
+
+```python
+books = await aq(author.books.filter(published=True)).alist()
+tags = await aq(book.tags).acount()
+has_editions = await aq(book.editions).aexists()  # composite pk의 역방향 외래 키
+```
+
+generic relation(`GenericRelation`, 예: `author.comments`)은 `aq()`가 실행되기 전에 ContentType이
+필요하다. Django의 descriptor가 `author.comments`를 읽을 때 ContentType을 조회하고, ContentType
+캐시가 비어 있으면 그 조회는 동기 쿼리이므로 코루틴에서는 `SynchronousOnlyOperation`을 낸다. 먼저
+`aprime_content_types()`로 Django의 캐시를 채워라. 이 헬퍼는 조회를 Asyncopation의 드라이버에서
+실행한다(ADR-0012).
+
+```python
+import asyncopation
+
+# 시작할 때 한 번(예: lifespan 핸들러에서 `await asyncopation.setup()` 다음에):
+# default 데이터베이스의 모든 ContentType 행, 쿼리 하나
+await asyncopation.aprime_content_types()
+
+# 또는 모델별로. 이미 캐시된 모델은 쿼리가 없다
+await asyncopation.aprime_content_types(Author, Book)
+
+# 데이터베이스별로: 캐시는 alias별이고, descriptor는 인스턴스를 읽어 온 alias를 읽는다
+await asyncopation.aprime_content_types(Author, using="replica")
+comments = await aq(author.comments).alist()  # "replica"에서 읽은 author
+```
+
+- 인자 없이 부르면(빈 리스트를 풀어 넘긴 `aprime_content_types(*[])`도 같다) alias의 행을 읽지만
+  **누락된 행은 알리지 않는다**. ContentType 행이 없는 모델은
+  generic relation을 읽을 때 여전히 쿼리한다(그리고 `SynchronousOnlyOperation`을 낸다). 누락을
+  알리려면 모델을 넘겨라. 행이 없는 모델은 찾은 행을 캐시한 뒤 `ContentType.DoesNotExist`를 낸다.
+  헬퍼는 행을 만들지 않는다(Django 자신의 조회는 만든다). `migrate`를 실행하라.
+- 인스턴스를 넘겨도 그 인스턴스를 읽어 온 alias가 채워지지는 않는다. `using=instance._state.db`를
+  넘겨라.
+- `using=None`은 라우터가 ContentType에 고르는 alias를 채운다. generic relation을 거치는
+  조인(`Book.objects.filter(comments__body=...)`)이 Django가 SQL을 만드는 동안 읽는 alias도 이것이며,
+  캐시가 비어 있으면 그 조인은 `CompileOnlyConnectionError`를 낸다.
+- 캐시는 프로세스 전역이고 Django는 `ContentType.objects.clear_cache()`(`flush`,
+  `TransactionTestCase`, `remove_stale_contenttypes`)에서 비운다. 그 뒤에는 다시 채워라.
+- `INSTALLED_APPS`에 `django.contrib.contenttypes`가 있어야 한다(없으면 `ImproperlyConfigured`).
+  `import asyncopation`은 그것을 import하지 않는다.
 ## 관계 로드하기: `afetch()`
 
 `aq()` / `aobjects`가 로드하지 않은 관계나 지연된 필드를 읽으면 `FieldFetchBlocked`가 발생한다.

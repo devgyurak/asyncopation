@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
@@ -10,6 +10,7 @@ from harness.catalog.models import Author, Tag
 from tests.conftest import Differential
 from tests.support.alist_env import asyncopation_runner, prepare_registry, release_drivers
 from tests.support.lifecycle.checks import assert_registry_clean
+from tests.support.related_managers import isolated_content_type_cache, warm_content_type_cache
 from tests.support.seeded import (
     seeded_author_with_books,
     seeded_book_pk,
@@ -62,3 +63,17 @@ async def tag_with_peer(async_env: None) -> tuple[Tag, str]:
 async def book_pk(async_env: None) -> int:
     """The primary key of the first seeded book, read from the database."""
     return await seeded_book_pk()
+
+
+@pytest.fixture
+def isolated_content_types(readonly_db: None) -> Iterator[None]:
+    """An empty ContentType cache for the test; what it held before is restored afterwards. After
+    `readonly_db`, whose seeding looks ContentTypes up and would fill it again."""
+    with isolated_content_type_cache():
+        yield
+
+
+@pytest.fixture
+async def warm_content_types(async_env: None, isolated_content_types: None) -> None:
+    """The ContentType cache filled (by the sync ORM) for the generic-relation models."""
+    await warm_content_type_cache()

@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, `afetch()` loads forward foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, including `aq()` of related managers (generic relations after `asyncopation.aprime_content_types()`), `afetch()` loads forward foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -101,7 +101,7 @@ Asyncopation installed. A QuerySet you pass in Django's `FETCH_RAISE` is cloned 
 `RawQuerySet`). A `QuerySet` that cannot match (`.none()`, `pk__in=[]`) runs no statement, but the
 read API still opens the alias's pool first (ADR-0004).
 The read API on PostgreSQL, MySQL and MariaDB is `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()` and `async for`
-(no `prefetch_related` yet).
+(no `prefetch_related` yet). Related managers: see below.
 
 Some Django deprecation warnings raised through `aq()` or `aobjects` point at an Asyncopation file
 instead of your line: `select_related()` without arguments, a `%` in a column alias, JSONField
@@ -180,6 +180,54 @@ hashes on the event loop, blocking it for the hash's CPU time.
 
 `aobjects` does not refuse a swapped-out model; attach it to the model in use.
 
+### Related managers and generic relations
+
+`aq()` takes a related manager as it takes a QuerySet: reverse foreign keys, many-to-many in both
+directions, composite-pk reverse foreign keys and generic relations, with every evaluator and any
+chaining. A prefetched manager is read from its prefetch cache, with no statement, as the sync
+manager reads it.
+
+```python
+books = await aq(author.books.filter(published=True)).alist()
+tags = await aq(book.tags).acount()
+has_editions = await aq(book.editions).aexists()  # composite-pk reverse foreign key
+```
+
+A generic relation (`GenericRelation`, such as `author.comments`) needs its ContentType before
+`aq()` runs: Django's descriptor looks it up when `author.comments` is read, and on a cold
+ContentType cache that lookup is a synchronous query, so in a coroutine it raises
+`SynchronousOnlyOperation`. Fill Django's cache first with `aprime_content_types()`, which runs the
+lookup on Asyncopation's own driver (ADR-0012):
+
+```python
+import asyncopation
+
+# once, at startup (for example after `await asyncopation.setup()` in your lifespan handler):
+# every ContentType row of the default database, one query
+await asyncopation.aprime_content_types()
+
+# or per model; a model already cached costs no query
+await asyncopation.aprime_content_types(Author, Book)
+
+# per database: the cache is per alias, and the descriptor reads the alias the instance came from
+await asyncopation.aprime_content_types(Author, using="replica")
+comments = await aq(author.comments).alist()  # author read from "replica"
+```
+
+- With no argument (also an empty unpacked list, `aprime_content_types(*[])`) it loads the alias's
+  rows but **cannot report a missing row**: a model without a
+  ContentType row still queries (and raises `SynchronousOnlyOperation`) when its generic relation
+  is read. Pass the models to have that reported: a model without a row raises
+  `ContentType.DoesNotExist` after the rows found are cached. The helper never creates rows
+  (Django's own lookup would); run `migrate`.
+- Passing an instance does not prime the alias it came from: pass `using=instance._state.db`.
+- `using=None` primes the alias the router picks for ContentType, which is also the alias a join
+  through a generic relation (`Book.objects.filter(comments__body=...)`) reads while Django builds
+  the SQL; on a cold cache that join raises `CompileOnlyConnectionError`.
+- The cache is process-global and Django empties it in `ContentType.objects.clear_cache()`
+  (`flush`, `TransactionTestCase`, `remove_stale_contenttypes`): prime again after that.
+- It needs `django.contrib.contenttypes` in `INSTALLED_APPS` (`ImproperlyConfigured` otherwise);
+  `import asyncopation` never imports it.
 ## Loading relations: `afetch()`
 
 Reading a relation or a deferred field that `aq()` / `aobjects` did not load raises

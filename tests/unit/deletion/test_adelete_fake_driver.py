@@ -17,6 +17,7 @@ from tests.support.deletion.fake_adelete import (
     evaluated_rims,
     fast_delete_of_one_rim,
     fetch_mode_name,
+    routed_adelete,
 )
 from tests.support.deletion.models import Dock, Kept, Pier, Wharf
 from tests.support.deletion.scripted import missing_words
@@ -95,6 +96,14 @@ async def test_adelete_of_an_evaluated_queryset_reads_again_through_a_raising_cl
     assert len(rows) == 1
     assert fetch_mode_name(wrapper.queryset) == "FetchRaisePeers"
     assert cached_rows(queryset) is None
+
+
+async def test_adelete_reads_and_deletes_on_the_write_router_s_alias(compile_env):
+    # when: the router reads from `default` and writes to `other`
+    on_default, on_other = await routed_adelete(compile_env)
+    # then: as in Django, the collect reads the alias it deletes from
+    assert on_default == []
+    assert on_other == ["fetch_all", "begin", "execute", "execute", "commit"]
 
 
 # --------------------------------------------------------------------------- a documented limit

@@ -7,7 +7,7 @@ from typing import Any
 from asyncopation.connection.executor import Executor
 from asyncopation.engine.compiled import CompiledQuery, ResultKind
 
-__all__ = ["execute_multi", "execute_single"]
+__all__ = ["execute_multi", "execute_rowcount", "execute_single"]
 
 
 async def execute_multi(compiled: CompiledQuery, executor: Executor) -> list[tuple[Any, ...]]:
@@ -38,3 +38,16 @@ async def execute_single(compiled: CompiledQuery, executor: Executor) -> tuple[A
     if row:
         return row[: compiled.col_count]
     return row
+
+
+async def execute_rowcount(compiled: CompiledQuery, executor: Executor) -> int | None:
+    """The row count of a ROWCOUNT statement (``None`` for EMPTY, with no statement I/O).
+
+    As Django's ``execute_sql(ROW_COUNT)``: ``cursor.rowcount`` of the executed statement (the
+    driver's ``ExecResult.rowcount``, ADR-0003), or ``None`` when the compiler raised
+    ``EmptyResultSet`` or produced no SQL.
+    """
+    if compiled.kind is ResultKind.EMPTY:
+        return None
+    result = await executor.execute(compiled.sql, compiled.params)
+    return result.rowcount

@@ -1,7 +1,7 @@
 """Drift: what the `afetch()` fetchers rely on in Django's class layout and in the version-gated
 port of `ForwardManyToOneDescriptor.__get__` (ADR-0010 Decisions 2 and 9).
 
-The dispatch of `_django.fetch.resolve` imports neither `ManyToManyDescriptor` nor contenttypes'
+The dispatch of `_django.fetch.resolve` names neither `ManyToManyDescriptor` nor contenttypes'
 `ReverseGenericManyToOneDescriptor` (the latter cannot be imported without the app): it catches them
 as subclasses of `ReverseManyToOneDescriptor`. Fields reach `DeferredAttribute` the same way.
 The `__get__` variant `_django.fetch` selects must be the one whose AST digest is installed (a

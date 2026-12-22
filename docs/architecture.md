@@ -63,14 +63,14 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 9 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
 | 8 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | use executors, drivers or monkeypatching to capture |
 | 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)); `query.contenttypes.aprime_content_types` (re-exported lazily by the package root, never imported by `asyncopation.query` itself) plans with `_django.contenttypes`, evaluates with `engine.evaluate.evaluate_list` and fills Django's ContentType cache ([ADR-0012](adr/0012-content-type-cache-priming.md)) | fall through to Django's `sync_to_async` methods |
-| 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22); async `prefetch_related` as sans-I/O cores | import each other |
-| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`; `fetch.api`), the per-fetcher sans-I/O cores (`fetch.forward`: forward FK / O2O and the MTI parent link, `fetch.reverse`: reverse O2O, `fetch.field`: deferred fields, the `refresh_from_db` subset and the batched `in_bulk`, `fetch.generic`: generic foreign keys); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
-| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` requests and the single-level prefetch core (`engine.prefetch_level`: forward foreign key / one-to-one, reverse one-to-one and generic foreign key), `engine.content_types` (the ContentType rows the generic foreign key loads read on a cold cache) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` uses and #21 reuses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | import the public facade |
+| 6 | `asyncopation.deletion` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
+| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`; `fetch.api`), the per-fetcher sans-I/O cores (`fetch.forward`: forward FK / O2O and the MTI parent link, `fetch.reverse`: reverse O2O, `fetch.field`: deferred fields, the `refresh_from_db` subset and the batched `in_bulk`, `fetch.generic`: generic foreign keys); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | - |
+| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` / `InScope` requests and the `prefetch_related` core (`engine.prefetch`, run by every evaluation and by the many-path of `fetch`, #17), `engine.deferred` (deferred attnames of several instances in one query), `engine.content_types` (the ContentType rows the generic foreign key loads read on a cold cache) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` uses and #21 reuses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | import the public facade |
 | 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)); the internal `mark_for_rollback_on_error` that the engine's `MarkForRollbackOnError` request uses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
 | 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
-| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2, and by `_django.contenttypes` before its one gated import of `django.contrib.contenttypes.models`); `_django.contenttypes` holds the pure halves of the ContentType cache priming (`manager`, `plan_natural_keys` ported from `get_for_models` without the creation, `plan_all`, `fill` through `_add_to_cache`; ADR-0012, and the by-id / by-model lookups of the generic foreign key loads, ported from `get_for_id` / `get_for_model`, ADR-0010 Decision 7); `_django.generic` holds the pure halves of the generic foreign key fetcher (ADR-0010 Decision 7); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.mysql` re-exports the Django MySQL pieces `compile/mysql.py` composes and also holds what the asyncmy driver ported from `mysql/base.py` (integrity codes, isolation levels, the server-data `SELECT` and its row mapping, version parsing, `typecast_time`), imported by `drivers/mysql`; `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6); `_django.prefetch` holds the pure halves of the single-level prefetch, the ported `get_prefetch_querysets` of the three single-valued fetchers included (ADR-0010 Decision 6); `_django.fetch` holds the pure halves of the relation fetchers (the dispatch `resolve`, `live_peers`, each `__get__` split around `fetch()`, the `fetch_one` assignments with ADR-0010 Decision 8's re-checks, `deferred_read` / `LoadAttname`, which turn a deferred attname Django would read into a nested load) and the one version gate of `src` (`ForwardManyToOneDescriptor.__get__` follows Django 6.1.3 or 6.1.4, read from `django.__version__`) (ADR-0010 Decisions 2, 5 and 9); `_django.deferred` holds the pure halves of the deferred-field fetcher (`DeferredAttribute.__get__` split around `fetch()`, `_check_parent_chain`, the `refresh_from_db(fields=[attname])` subset and the flat `in_bulk` branch, with Decision 8's re-checks) (ADR-0010 Decisions 2, 4 and 8); `_django.fetch_modes` holds `FETCH_RAISE_PEERS`, the `FetchRaise` subclass that tracks peers, `is_raising` and `attribute_name` (the attribute the `afetch()` note names) (ADR-0010 Decision 1) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
+| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2, and by `_django.contenttypes` before its one gated import of `django.contrib.contenttypes.models`); `_django.contenttypes` holds the pure halves of the ContentType cache priming (`manager`, `plan_natural_keys` ported from `get_for_models` without the creation, `plan_all`, `fill` through `_add_to_cache`; ADR-0012, and the by-id / by-model lookups of the generic foreign key loads, ported from `get_for_id` / `get_for_model`, ADR-0010 Decision 7); `_django.generic` holds the pure halves of the generic foreign key fetcher (ADR-0010 Decision 7); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.mysql` re-exports the Django MySQL pieces `compile/mysql.py` composes and also holds what the asyncmy driver ported from `mysql/base.py` (integrity codes, isolation levels, the server-data `SELECT` and its row mapping, version parsing, `typecast_time`), imported by `drivers/mysql`; `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6); `_django.prefetch` holds the pure halves of `prefetch_related`, the ported `get_prefetch_querysets` of every relation included (ADR-0010 Decision 6); `_django.fetch` holds the pure halves of the relation fetchers (the dispatch `resolve`, `live_peers`, each `__get__` split around `fetch()`, the `fetch_one` assignments with ADR-0010 Decision 8's re-checks, `deferred_read` / `LoadAttname`, which turn a deferred attname Django would read into a nested load) and the one version gate of `src` (`ForwardManyToOneDescriptor.__get__` follows Django 6.1.3 or 6.1.4, read from `django.__version__`) (ADR-0010 Decisions 2, 5 and 9); `_django.deferred` holds the pure halves of the deferred-field fetcher (`DeferredAttribute.__get__` split around `fetch()`, `_check_parent_chain`, the `refresh_from_db(fields=[attname])` subset and the flat `in_bulk` branch, with Decision 8's re-checks) (ADR-0010 Decisions 2, 4 and 8); `_django.fetch_modes` holds `FETCH_RAISE_PEERS`, the `FetchRaise` subclass that tracks peers, `is_raising` and `attribute_name` (the attribute the `afetch()` note names) (ADR-0010 Decision 1) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
 
 ## Evaluation pipeline
 
@@ -107,30 +107,38 @@ an aggregation row, runs outside it like the materializer);
 only `Evaluate(queryset)` (answered by `evaluate_list` on the QuerySet's own alias: its result list,
 instances or `values()` rows; the routers run per request, so one run may use several aliases) and
 `BatchSize(alias, fields, count)` (answered after `ensure_driver(alias)` with `bulk_batch_size` of
-that alias's compile-only wrapper `ops`, read through `_django.query.bulk_batch_size`); it takes no
+that alias's compile-only wrapper `ops`, read through `_django.query.bulk_batch_size`) and
+`InScope(alias, call)` (`call(wrapper)` inside that alias's `compile_scope`, for Django code that
+reads the connection while it builds a query, #17); it takes no
 alias and runs the core's synchronous stretches and its `close()` outside `compile_scope`, because
 they call user managers, routers and model code, which must see Django's real connection registry;
 it refuses `Compile` / `Execute` / `Convert` with `TypeError`, and `run_core` refuses `Evaluate` /
-`BatchSize` the same way, so the two kinds of core cannot be mixed. Same throw / close / note
-contract as `run_core`. `engine.prefetch_level.prefetch_level_core(instances, name)` is Django's
-`prefetch_related_objects` for one plain lookup and one level with `prefetch_one_level`
-(`single=True`), split at `list(rel_qs)` (one `Evaluate`); the halves before and after it are in
-`_django.prefetch` (the preparation loop with its `_prefetched_objects_cache = {}`, `get_prefetcher`,
-the second `is_fetched` filter, `get_prefetch_querysets`; the assignment, which skips an instance
-whose relation was cached, or whose key changed, during the await, and leaves one whose key attname
-was deferred again uncached without reading it, ADR-0010 Decision 8). It supports
-the forward foreign key and one-to-one (MTI parent link included) and the reverse one-to-one, whose
-`get_prefetch_querysets` are ported split before their evaluation (the loop that sets each loaded
-object's reverse cache runs after the `Evaluate`, before the assignment, in Django's order); an
-optional `mode=` replaces the fetch mode Django copies from the first instance (`afetch()` passes
-`FETCH_RAISE_PEERS`, ADR-0010 Decision 3). A generic foreign key yields one `Evaluate` per content
-type, each after its ContentType's on a cold cache, then caches the loaded targets' own types and
-assigns (`_django.generic`, ADR-0010 Decision 7). Many-valued relations, a nested lookup,
-instances whose key attname is deferred (a backstop: `afetch()` loads such keys before it starts the
-core) and a `_base_manager` whose QuerySet has its own `prefetch_related` lookups raise
-`NotImplementedError` before any I/O, and a concrete field named as the lookup raises Django's
-`ValueError` without being loaded. Its preparation loop is `_django.prefetch.prepare_objects`, which
-`afetch()` also runs before a peer's nested key load.
+`BatchSize` / `InScope` the same way, so the two kinds of core cannot be mixed. Same throw / close / note
+contract as `run_core`.
+
+`engine.prefetch.prefetch_core(instances, *lookups, mode=None, refuse_select_for_update=False)` is Django's
+`prefetch_related_objects` (#17, ADR-0010 Decision 6): string lookups, `Prefetch` /
+`GenericPrefetch`, `to_attr`, nested lookups, forward and reverse foreign keys and one-to-ones,
+many-to-many both ways, generic foreign keys and `GenericRelation`, and the lookups the related
+managers' QuerySets add (a reverse foreign key's and a one-to-one's run inside the level's
+`Evaluate`, before the back pointers are set, as in Django). `evaluate_list` runs it for the lookups of the QuerySet it evaluates, so
+`alist()`, `aget()`, `afirst()` and every `Evaluate` prefetch; it fills the QuerySet's result cache only
+after the lookups are loaded, so a concurrent `alist()` never sees rows half prefetched and a failed
+or cancelled prefetch leaves the QuerySet unevaluated. `afetch()`'s many-path runs the same core for
+one relation. Each level is split at `list(rel_qs)` (one `Evaluate`; a generic foreign key: one per
+content type, each after its ContentType's on a cold cache, `_django.generic`); the halves before and
+after it are in `_django.prefetch` (the preparation loop, `get_prefetch_querysets` of each relation, the
+assignment). Before Django's code would load something instance by instance, the core loads it once
+for the level: deferred key attnames (`engine.deferred.load_keys_core`) and the ContentTypes of a
+generic relation. The ordering of a sliced `Prefetch` QuerySet and the match values of a many-to-many
+need the connection and run as `InScope` requests. The assignment skips an instance whose relation
+was cached, or whose key changed, during the await, and the next level then descends to what the
+instances hold (ADR-0010 Decision 8). `alist()` and `afetch()`
+pass `mode=FETCH_RAISE_PEERS` for every loaded object (Decision 3); without `mode` the core keeps
+Django's propagation, which the three-way differential compares. A prefetcher Django does not
+define and a descriptor subclass that overrides a ported method raise `NotImplementedError` before
+their level's query, and a concrete field named as the last part of a lookup raises Django's
+`ValueError` without being loaded.
 `fetch.api.afetch(instance, name, /, *, mode=AFETCH_PEERS)` resolves the fetcher on the class
 (`_django.fetch.resolve`, `isinstance` against Django's descriptor classes), answers the paths that
 need no query (a cached relation, a null key, a value cached on an MTI ancestor, an unsaved parent,
@@ -151,7 +159,7 @@ did replaces or clears it, as `refresh_from_db` does, so the relation is loaded 
 (`BatchSize`) and evaluates one `values_list("pk", attname)` QuerySet per batch, `fetch_one_core`
 runs the `refresh_from_db` subset's `get()` and its write-back (which replaces or clears the
 relation caches it covers even when another task set them during the await, ADR-0010 Decision 8's
-exception; the value is then read through the class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the single-level prefetch core over the live
+exception; the value is then read through the class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the prefetch core over the live
 peers whose relation is missing) when `AFETCH_PEERS` finds more than one live peer, else
 `fetch_one_core` (one `get_core`). The statements run on `current_executor` of the QuerySet's alias.
 After the many-path, or a one-path load that assigned, the cache is read as Django's `__get__` reads
@@ -164,10 +172,9 @@ a key the instance no longer has. Every object it loads is `FETCH_RAISE_PEERS` o
 model whose base manager selects for update is refused on both paths wherever a query would load it
 (`NotImplementedError`; an MTI parent built from the child's columns runs none and is not refused):
 Django's `get()` reads the alias's features there, which no scopeless request answers (Django
-itself raises `TransactionManagementError` outside `atomic` and runs inside it), and so is one whose
-base manager has its own `prefetch_related` lookups (Decision 6; on the one-path, the `Evaluate` of
-its `get()`); when the relation's key is deferred, both follow its nested key statement, as Django
-loads the key before it evaluates that QuerySet. So is a subclass of
+itself raises `TransactionManagementError` outside `atomic` and runs inside it); when the relation's
+key is deferred, the refusal follows its nested key statement, as Django loads the key before it
+evaluates that QuerySet. A base manager's own `prefetch_related` lookups run as in Django (#17). So is a subclass of
 Django's relation descriptors that overrides a method the port replaces (`get_object`, `fetch_one`,
 `fetch_many`, `get_prefetch_querysets`), which the ported logic would bypass, and a nested load whose
 attname's class attribute is no `DeferredAttribute` (Django would call that descriptor; refused
@@ -175,7 +182,7 @@ before that nested load's I/O, named after the relation or field asked for, ADR-
 one-path and many-path re-check the field and the pk after the await (a value another task wrote is
 kept; a re-keyed peer stays deferred, a re-keyed instance is loaded again; the one-path writes back
 nothing, as one unit, in those cases) and refuse, before any I/O, a base manager that selects for
-update or has its own `prefetch_related` lookups, a `DeferredAttribute` subclass that overrides
+update, a `DeferredAttribute` subclass that overrides
 `fetch_one`, `fetch_many` or `_check_parent_chain`, and an `ImageField` with dimension fields
 (ADR-0010 Decisions 2 and 8). The Django functions it ports or calls
 as they are are pinned by their AST (`tests/support/ported_drift.py`).

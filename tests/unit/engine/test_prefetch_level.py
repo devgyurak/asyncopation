@@ -1,10 +1,9 @@
-"""The single-level prefetch core (ADR-0010 Decisions 6 and 8) over recording drivers: requests,
+"""One level of the prefetch core (ADR-0010 Decisions 6 and 8) over recording drivers: requests,
 assignment, cancellation, concurrent assignment, aliases and refusals (no database)."""
 
 import pytest
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
-from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import Evaluate
 from harness.catalog.models import Author
 from tests.support.engine.scopeless import (
@@ -21,6 +20,7 @@ from tests.support.engine.scopeless import (
     prefetch_authors_queued,
     prefetch_cancelled_before_the_evaluation_ends,
     prefetch_failing,
+    prefetch_level_core,
     prefetch_on_another_alias,
     prefetch_profile_authors,
     prefetch_profiles,
@@ -185,7 +185,7 @@ async def test_two_gathered_prefetches_of_the_same_books_keep_the_first_assignme
     outcome = await two_gathered_prefetches(compile_env, three_books())
     # then
     assert outcome == GatheredPrefetches(
-        all_cached=True, from_first_finished=True, results_differ=True
+        all_cached=True, from_first_finished=True, same_results=True
     )
 
 

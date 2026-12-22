@@ -2,7 +2,7 @@
 
 ``fetch_one_core`` is ``ForwardManyToOneDescriptor.fetch_one`` (with ``get_object``, the
 ``ForwardOneToOneDescriptor`` parent-link branch included) and ``fetch_many_core`` is ``fetch_many``
-(the single-level prefetch core). Both yield only ``Evaluate`` and are driven by
+(the prefetch core). Both yield only ``Evaluate`` and are driven by
 ``engine.runner.run_scopeless_core``; their pure halves live in ``asyncopation._django.fetch``.
 """
 
@@ -28,7 +28,7 @@ from asyncopation._django import fetch
 from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.cores import get_core
-from asyncopation.engine.prefetch_level import prefetch_level_core
+from asyncopation.engine.prefetch import prefetch_core
 from asyncopation.engine.runner import Core
 
 __all__ = ["NoRow", "fetch_many_core", "fetch_one_core"]
@@ -73,6 +73,9 @@ def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[bool]:
 
 def fetch_many_core(fetcher: fetch.Fetcher, missing_instances: Sequence[Any]) -> Core[None]:
     """``fetch_many`` for the peers whose relation is missing: one query for all of them."""
-    yield from prefetch_level_core(
-        missing_instances, fetcher.descriptor.field.name, mode=FETCH_RAISE_PEERS
+    yield from prefetch_core(
+        missing_instances,
+        fetcher.descriptor.field.name,
+        mode=FETCH_RAISE_PEERS,
+        refuse_select_for_update=True,
     )

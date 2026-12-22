@@ -6,7 +6,8 @@ unsaved instance without a query; the part after it (:func:`field_after_fetch`) 
 load wrote. ``fetch_one`` (the ``refresh_from_db(fields=[attname])`` subset) and ``fetch_many`` (the
 flat ``values_list().in_bulk()`` branch) are split at their I/O: the QuerySets they evaluate are
 built here, the assignments after the evaluation are here, with ADR-0010 Decision 8's re-checks; the
-generators that yield the requests live in ``asyncopation.fetch.field``.
+generators that yield the requests live in ``asyncopation.fetch.field`` and
+``asyncopation.engine.deferred``.
 
 No awaits and no I/O. Where ``_check_parent_chain`` would read a deferred link attname, it returns
 :class:`~asyncopation._django.fetch.LoadAttname` (Decision 2's nested load). Every value is read
@@ -21,8 +22,8 @@ back through the class attribute (``getattr(instance, name)``), so ``FileDescrip
 # `LoadAttname` instead of reading a deferred link attname. `fetch_one` is the caller's core over the
 # `refresh_from_db` subset below; `fetch_many` is split around `in_bulk()`'s evaluation: the pks are
 # recorded when the id list is built, and the assignment skips an instance whose attname appeared,
-# or whose pk changed, while the query was awaited (Decision 8). A select-for-update base manager and
-# one with its own `prefetch_related` lookups are refused before any I/O.
+# or whose pk changed, while the query was awaited (Decision 8). A select-for-update base manager
+# is refused before any I/O.
 # Ported from django/db/models/base.py::Model.refresh_from_db @ 6.1.3
 # Changes: only the `fields=[attname]` call `DeferredAttribute.fetch_one` makes (`using` and
 # `from_queryset` None): the `fields is None` branches, `using` and the unused `deferred_fields` are
@@ -118,16 +119,11 @@ def field_after_fetch(fetcher: Fetcher, instance: Any) -> Any:
 
 
 def _refuse_base_manager(queryset: Any, model: Any, attname: str) -> None:
-    """The base manager QuerySets the port cannot evaluate, refused before any I/O."""
+    """The base manager QuerySet the port cannot evaluate, refused before any I/O."""
     if dq.select_for_update(queryset):
         raise NotImplementedError(
-            f"afetch() cannot load {model.__name__}.{attname} through a base manager whose"
+            f"asyncopation cannot load {model.__name__}.{attname} through a base manager whose"
             " QuerySet selects for update (select_for_update()): not supported"
-        )
-    if dq.has_prefetch(queryset):
-        raise NotImplementedError(
-            f"afetch() cannot load {model.__name__}.{attname} through a base manager whose"
-            " QuerySet has its own prefetch_related lookups: not supported"
         )
 
 

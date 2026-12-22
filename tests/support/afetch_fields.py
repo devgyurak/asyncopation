@@ -1174,20 +1174,17 @@ def sketchbooks(count: int) -> list[Sketchbook]:
     return deferring(peers, "title", *range(count))
 
 
-# What refuses a base manager with its own prefetch lookups (Decision 6, until #17): the
-# single-level prefetch core on the many-path, `alist()`'s evaluation on the one-path's `get()`.
-MANY_PATH_PREFETCH_REFUSAL = (
-    "asyncopation cannot prefetch through a manager whose QuerySet has its own prefetch_related"
-    " lookups yet (issue #17)"
-)
-ONE_PATH_PREFETCH_REFUSAL = "prefetch_related evaluation is not implemented yet (Phase 4)"
-
-
 def prefetching_peers(kind: str, count: int) -> tuple[list[Any], str]:
     """``through_a_prefetching_manager``'s instances as a list (kept alive: live peers)."""
     if kind == "forward":
         return doodles(count), "book"
     return peered([saved(Sketchbook(pk=pk, title=f"b{pk}")) for pk in range(1, count + 1)]), "cover"
+
+
+def prefetched_rows(instance: Any, name: str) -> list[int] | None:
+    """The pks ``instance._prefetched_objects_cache`` holds for ``name`` (None: no entry)."""
+    queryset = getattr(instance, "_prefetched_objects_cache", {}).get(name)
+    return None if queryset is None else [row.pk for row in queryset._result_cache]
 
 
 def prefetched_shop() -> PrefetchedShop:

@@ -1,5 +1,5 @@
-"""The single-level prefetch three ways (ADR-0007 and ADR-0010 Validation): Django's own
-``prefetch_related_objects(instances, name)``, ``prefetch_level_core`` on the sync runner and the
+"""One level of the prefetch core three ways (ADR-0007 and ADR-0010 Validation): Django's own
+``prefetch_related_objects(instances, name)``, ``prefetch_core`` on the sync runner and the
 same core on ``run_scopeless_core``. Each side loads its own instances with the sync ORM, prefetches
 them, and is compared by the instances' snapshots (fields and relation caches), the
 ``_prefetched_objects_cache`` they were given, the fetch modes and peers of the loaded objects,
@@ -19,7 +19,7 @@ from django.db import connections
 from django.db.models import FETCH_PEERS, prefetch_related_objects  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
-from asyncopation.engine.prefetch_level import prefetch_level_core
+from asyncopation.engine.prefetch import prefetch_core
 from asyncopation.engine.runner import run_scopeless_core
 from harness.catalog.models import (
     Author,
@@ -249,7 +249,12 @@ def _sync_statements() -> Generator[Statements]:
         log.append((sql, tuple(params or ())))
         return execute(sql, params, many, context)
 
-    with connections[ALIAS].execute_wrapper(record):  # ty: ignore[invalid-context-manager]
+    connection = connections[ALIAS]
+    # A new connection's own statements (MySQL: the server data, the isolation level) are not part
+    # of what is compared.
+    connection.ensure_connection()
+    connection.get_database_version()  # ty: ignore[missing-attribute] - missing from django-types
+    with connection.execute_wrapper(record):  # ty: ignore[invalid-context-manager]
         yield log
 
 
@@ -299,7 +304,7 @@ def _sync_runner_side(name: str) -> SideRun:
     build, lookup = CASES[name]
     instances = build()
     with SyncCounter() as counter, _sync_statements() as log:
-        error = _error_of(lambda: run_core_sync(prefetch_level_core(instances, lookup), ALIAS))
+        error = _error_of(lambda: run_core_sync(prefetch_core(instances, lookup), ALIAS))
     return SideRun(error or state_of(instances), log, counter.counts)
 
 
@@ -309,7 +314,7 @@ async def _async_side(name: str) -> SideRun:
     error = None
     with AsyncCounter() as counter, _async_statements() as log:
         try:
-            await run_scopeless_core(prefetch_level_core(instances, lookup))
+            await run_scopeless_core(prefetch_core(instances, lookup))
         except Exception as exc:
             error = ("error", type(exc).__name__, str(exc))
     return SideRun(error or state_of(instances), log, counter.counts)

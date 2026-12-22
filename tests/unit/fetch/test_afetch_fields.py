@@ -7,8 +7,6 @@ import pytest
 
 from asyncopation import AFETCH_ONE, AFETCH_PEERS
 from tests.support.afetch_fields import (
-    MANY_PATH_PREFETCH_REFUSAL,
-    ONE_PATH_PREFETCH_REFUSAL,
     Coupled,
     Curious,
     Follower,
@@ -55,6 +53,7 @@ from tests.support.afetch_fields import (
     outside_its_own_peers_with_email_deferred,
     pads,
     photos,
+    prefetched_rows,
     prefetched_shop,
     prefetching_peers,
     rboth_without_owner_id,
@@ -1417,48 +1416,73 @@ async def test_a_select_for_update_base_manager_is_refused_after_the_nested_key_
     assert len(outcome.statements) == 1
 
 
-@pytest.mark.parametrize("kind", ["forward", "reverse"])
-@pytest.mark.parametrize(
-    ("mode", "count", "message"),
-    [
-        (AFETCH_PEERS, 2, MANY_PATH_PREFETCH_REFUSAL),
-        (AFETCH_PEERS, 1, ONE_PATH_PREFETCH_REFUSAL),
-        (AFETCH_ONE, 2, ONE_PATH_PREFETCH_REFUSAL),
-    ],
+PREFETCHING_PATHS = pytest.mark.parametrize(
+    ("mode", "count"),
+    [(AFETCH_PEERS, 2), (AFETCH_PEERS, 1), (AFETCH_ONE, 2)],
     ids=["many-path", "peers-alone", "one"],
 )
-async def test_a_relation_through_a_base_manager_with_its_own_prefetch_lookups_is_refused(
-    compile_env, kind, mode, count, message
+
+
+@PREFETCHING_PATHS
+async def test_a_forward_relation_runs_the_prefetch_lookups_of_its_base_manager(
+    compile_env, related_managers, mode, count
 ):
-    # given: keys loaded
-    peers, name = prefetching_peers(kind, count)
-    assert live_peer_count(peers[0]) == count
+    # given: doodles of sketchbook 1, whose base manager prefetches its sketches
+    peers, name = prefetching_peers("forward", count)
     # when
-    outcome = await run(compile_env, peers[0], name, mode=mode)
-    # then: the path's own refusal, before any statement
-    assert (outcome.error_type, outcome.message) == ("NotImplementedError", message)
-    assert outcome.statements == []
+    outcome = await run(compile_env, peers[0], name, [(1, "b1")], [(5, 1), (6, 1)], mode=mode)
+    # then: the sketchbook, then its sketches
+    assert prefetched_rows(outcome.value, "sketches") == [5, 6]
+    assert len(outcome.statements) == 2
+
+
+async def test_a_reverse_one_to_one_runs_the_lookups_of_its_base_manager_before_the_back_pointers(
+    compile_env, related_managers
+):
+    # given: covers whose base manager prefetches their book, whose own prefetches its sketches
+    peers, name = prefetching_peers("reverse", 2)
+    # when: the covers, their books, the sketches, as Django's `get_prefetch_querysets` runs them
+    outcome = await run(
+        compile_env, peers[0], name, [(4, 1), (7, 2)], [(1, "b1"), (2, "b2")], [(5, 1)]
+    )
+    # then: the back pointers replace the books loaded
+    assert outcome.value.pk == 4
+    assert cached(outcome.value, "book") is peers[0]
+    assert len(outcome.statements) == 3
+
+
+async def test_a_lone_reverse_one_to_one_runs_the_lookups_before_its_back_pointer_is_set(
+    compile_env, related_managers
+):
+    # given
+    peers, name = prefetching_peers("reverse", 1)
+    # when: the cover, its book, the book's own lookup (the sketches), as Django's `get()` runs them
+    outcome = await run(compile_env, peers[0], name, [(4, 1)], [(1, "b1")], [(5, 1)])
+    # then: the back pointer replaces the book loaded
+    assert outcome.value.pk == 4
+    assert cached(outcome.value, "book") is peers[0]
+    assert len(outcome.statements) == 3
 
 
 @pytest.mark.parametrize(
-    ("mode", "count", "rows", "message"),
+    ("mode", "count", "keys"),
     [
-        (AFETCH_PEERS, 2, [(1, 1), (2, 1)], MANY_PATH_PREFETCH_REFUSAL),
-        (AFETCH_PEERS, 1, [(1, 1)], ONE_PATH_PREFETCH_REFUSAL),
-        (AFETCH_ONE, 2, [(1, 1)], ONE_PATH_PREFETCH_REFUSAL),
+        (AFETCH_PEERS, 2, [(1, 1), (2, 1)]),
+        (AFETCH_PEERS, 1, [(1, 1)]),
+        (AFETCH_ONE, 2, [(1, 1)]),
     ],
     ids=["many-path", "peers-alone", "one"],
 )
-async def test_a_prefetching_base_manager_is_refused_after_the_nested_key_load(
-    compile_env, mode, count, rows, message
+async def test_the_nested_key_load_comes_before_the_lookups_of_the_base_manager(
+    compile_env, related_managers, mode, count, keys
 ):
     # given
     peers = doodles(count, *range(count))
     # when
-    outcome = await run(compile_env, peers[0], "book", rows, mode=mode)
-    # then: as Django, which loads the key before it evaluates that manager's QuerySet
-    assert (outcome.error_type, outcome.message) == ("NotImplementedError", message)
-    assert len(outcome.statements) == 1
+    outcome = await run(compile_env, peers[0], "book", keys, [(1, "b1")], [(5, 1)], mode=mode)
+    # then: the key, the sketchbook, its sketches
+    assert prefetched_rows(outcome.value, "sketches") == [5]
+    assert len(outcome.statements) == 3
 
 
 async def test_an_mti_parent_built_from_columns_is_not_refused_for_a_prefetching_manager(
@@ -1607,7 +1631,7 @@ async def test_a_nested_load_through_a_key_descriptor_that_is_no_deferred_attrib
     outcome = await run(compile_env, peers[0], "memo_writer", mode=mode)
     # then: named after the relation asked for
     assert outcome.error_type == "NotImplementedError"
-    assert "afetch() cannot load Pad.memo_writer:" in outcome.message
+    assert "asyncopation cannot load Pad.memo_writer:" in outcome.message
     assert "'memo_writer_id'" in outcome.message
     assert outcome.statements == []
 
@@ -1622,7 +1646,7 @@ async def test_a_peer_only_key_through_a_descriptor_that_is_no_deferred_attribut
     outcome = await run(compile_env, peers[0], "memo_writer")
     # then
     assert outcome.error_type == "NotImplementedError"
-    assert "afetch() cannot load Pad.memo_writer:" in outcome.message
+    assert "asyncopation cannot load Pad.memo_writer:" in outcome.message
     assert outcome.statements == []
 
 
@@ -1636,7 +1660,7 @@ async def test_a_to_field_through_a_descriptor_that_is_no_deferred_attribute_is_
     outcome = await run(compile_env, peers[0], "holder", mode=mode)
     # then
     assert outcome.error_type == "NotImplementedError"
-    assert "afetch() cannot load Badge.holder:" in outcome.message
+    assert "asyncopation cannot load Badge.holder:" in outcome.message
     assert outcome.statements == []
 
 
@@ -1671,22 +1695,28 @@ async def test_a_select_for_update_base_manager_is_refused_on_both_field_paths(c
     outcome = await run(compile_env, peers[0], "name", mode=mode)
     # then: the field paths' own refusal, not the get() core's
     assert outcome.error_type == "NotImplementedError"
-    assert "afetch() cannot load LockedWriter.name" in outcome.message
+    assert "asyncopation cannot load LockedWriter.name" in outcome.message
     assert "select_for_update" in outcome.message
     assert outcome.statements == []
 
 
-@pytest.mark.parametrize("mode", MODES)
-async def test_a_base_manager_with_its_own_prefetch_lookups_is_refused_on_both_field_paths(
-    compile_env, mode
-):
-    # given: two live peers (the many-path under AFETCH_PEERS)
+async def test_a_field_loads_through_a_base_manager_with_its_own_prefetch_lookups(compile_env):
+    # given: two live peers
     peers = sketchbooks(2)
-    assert live_peer_count(peers[0]) == 2
+    # when: the flat rows of the many-path have nothing to prefetch for, as in Django
+    outcome = await run(compile_env, peers[0], "title", [(1, "one"), (2, "two")])
+    # then
+    assert (outcome.value, peers[1].title) == ("one", "two")
+    assert len(outcome.statements) == 1
+
+
+async def test_a_field_of_one_instance_runs_the_prefetch_lookups_of_its_base_manager(
+    compile_env, related_managers
+):
+    # given
+    peers = sketchbooks(2)
     # when
-    outcome = await run(compile_env, peers[0], "title", mode=mode)
-    # then: the field paths' own refusal, not the evaluation's
-    assert outcome.error_type == "NotImplementedError"
-    assert "afetch() cannot load Sketchbook.title" in outcome.message
-    assert "prefetch_related" in outcome.message
-    assert outcome.statements == []
+    outcome = await run(compile_env, peers[0], "title", [(1, "one")], [(5, 1)], mode=AFETCH_ONE)
+    # then: `refresh_from_db` evaluates that manager's QuerySet, lookups included, as in Django
+    assert outcome.value == "one"
+    assert len(outcome.statements) == 2

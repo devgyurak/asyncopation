@@ -25,6 +25,8 @@ type Snapshot = tuple[Any, ...]
 # Type-name slot of a field that ``only()``/``defer()`` left unloaded. ``<`` cannot occur in a
 # class name, so it never collides with a real type name.
 DEFERRED_TYPE = "<deferred>"
+# Marks the rows of a multi-valued prefetch among the related objects.
+PREFETCHED = "<prefetched>"
 
 
 def snapshot_value(value: Any, _path: frozenset[int] = frozenset()) -> tuple[str, Any]:
@@ -75,8 +77,9 @@ def snapshot(obj: Model) -> Snapshot:
     single-valued ``prefetch_related`` results (forward FK, one-to-one, GenericForeignKey) and the
     known related objects of related managers. It reflects the state at call time: do not touch
     relations lazily before snapshotting. ``_prefetched_objects_cache`` (multi-valued prefetch:
-    reverse FK, M2M, GenericRelation) is out of scope (#17). Object identity is encoded only through
-    these back-references, not for repeated (acyclic) occurrences.
+    reverse FK, M2M, GenericRelation) follows as ``(cache_name, ("<prefetched>", snapshots))``, the
+    rows of each cached QuerySet in order (``None``: one that is not evaluated). Object identity is
+    encoded only through these back-references, not for repeated (acyclic) occurrences.
     """
     return _snapshot(obj, frozenset())
 
@@ -107,8 +110,17 @@ def _snapshot(obj: Model, path: frozenset[int]) -> Snapshot:
             for name, related in sorted(
                 cast("dict[str, Model | None]", obj._state.fields_cache).items()
             )
+        )
+        + tuple(
+            (name, (PREFETCHED, _prefetched(queryset, path)))
+            for name, queryset in sorted(getattr(obj, "_prefetched_objects_cache", {}).items())
         ),
     )
+
+
+def _prefetched(queryset: Any, path: frozenset[int]) -> tuple[Snapshot, ...] | None:
+    rows = queryset._result_cache  # read, never evaluated
+    return None if rows is None else tuple(_snapshot(row, path) for row in rows)
 
 
 def annotation_names(instance_snapshot: Snapshot) -> tuple[str, ...]:

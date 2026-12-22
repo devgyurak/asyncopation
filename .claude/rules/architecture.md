@@ -19,10 +19,10 @@ and it is natively async. Never make `as_sql()` or any expression/lookup method 
 apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
-deletion | prefetch   sans-I/O cores (Collector, prefetch_one_level)
+deletion       sans-I/O cores of the Collector
 fetch          afetch() and its cores (#15); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
 engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
-               the single-level prefetch core (prefetch_level), get_core (QuerySet.get as a scopeless core),
+               the prefetch_related core (prefetch) and the deferred-attname loads (deferred), get_core (QuerySet.get as a scopeless core),
                the ContentType loads of generic foreign keys (content_types),
                the write requests (ROWCOUNT Execute, Atomic, MarkForRollbackOnError, SendSignal) and
                the write cores (engine.write, #22)

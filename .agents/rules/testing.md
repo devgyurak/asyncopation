@@ -108,8 +108,8 @@ differs from "loaded as None"), value **and type**, and order. Top-level values 
 equal but read differently differ too: a Decimal's exponent, a float's sign, a datetime's or time's
 tzinfo, a `values()` dict's key order. Deferred fields
 (`only()`/`defer()`) are never loaded by the snapshot (in any fetch mode); they are compared as a
-`"<deferred>"` marker. `_prefetched_objects_cache` (multi-valued prefetch: reverse FK, M2M,
-GenericRelation) is out of scope until #17.
+`"<deferred>"` marker. The rows of `_prefetched_objects_cache` (multi-valued prefetch: reverse FK, M2M,
+GenericRelation) are compared in order, recursively, under a `"<prefetched>"` marker.
 Every differential outcome also carries its **query count** per alias, so comparing outcomes
 compares counts by default (#9; Django 6.1 counting, BEGIN / COMMIT / ROLLBACK and savepoints
 included); the afetch, cores (count / exists / aggregation, fetch, prefetch, the `async_atomic`

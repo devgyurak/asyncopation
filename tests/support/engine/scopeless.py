@@ -1,4 +1,4 @@
-"""`run_scopeless_core` and the single-level prefetch core over recording drivers (no database).
+"""`run_scopeless_core` and one level of the prefetch core over recording drivers (no database).
 
 Cores here record what they see at each synchronous stretch: whether a Django connection entry
 exists (`compile_scope` is open) and the exceptions that reach them.
@@ -12,13 +12,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from django.apps.registry import Apps
-from django.db import models
 from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.query import ModelIterable
 
 from asyncopation.connection import registry
 from asyncopation.engine.compiled import ResultKind
-from asyncopation.engine.prefetch_level import prefetch_level_core
+from asyncopation.engine.prefetch import prefetch_core
 from asyncopation.engine.runner import (
     BatchSize,
     Compile,
@@ -26,10 +25,11 @@ from asyncopation.engine.runner import (
     Core,
     Evaluate,
     Execute,
+    InScope,
     run_core,
     run_scopeless_core,
 )
-from harness.catalog.models import Author, AuthorProfile, Book, Comment
+from harness.catalog.models import Author, AuthorProfile, Book
 from tests.support import connection_entry
 from tests.support.engine.evaluate import ALIAS, CompileEnv
 
@@ -51,6 +51,16 @@ def request_types(requests: list[Any]) -> list[type]:
 def attribute_of(objects: list[Any], name: str) -> list[Any]:
     """``name`` of each of ``objects`` (``pk``, ``title``, ...)."""
     return [getattr(obj, name) for obj in objects]
+
+
+class OwnIterable(ModelIterable):
+    """An iterable class ``evaluate_list`` refuses before any I/O."""
+
+
+def unsupported_queryset() -> Any:
+    queryset = Book.objects.all()
+    queryset._iterable_class = OwnIterable
+    return queryset
 
 
 # -- cores ------------------------------------------------------------------------------------
@@ -132,6 +142,7 @@ def scopeless_requests() -> dict[str, Any]:
     return {
         "evaluate": Evaluate(Book.objects.all()),
         "batch-size": BatchSize(ALIAS, (Book._meta.pk,), 3),
+        "in-scope": InScope(ALIAS, lambda wrapper: None),
     }
 
 
@@ -274,6 +285,12 @@ def prefetch_state(books: list[Book]) -> PrefetchState:
     return PrefetchState(pks, present, prepared, shared)
 
 
+def prefetch_level_core(instances: list[Any], name: str, **options: Any) -> Core[list[Any]]:
+    """``prefetch_core`` for one lookup of one level: the objects it loaded."""
+    loaded = yield from prefetch_core(instances, name, **options)
+    return loaded.get(name, [])
+
+
 async def prefetch_authors(env: CompileEnv, books: list[Book]) -> Outcome:
     env.default.queue(list(AUTHOR_ROWS))
     return await scopeless(prefetch_level_core(books, "author"))
@@ -343,9 +360,7 @@ async def prefetch_failing(env: CompileEnv, books: list[Book]) -> Outcome:
 class GatheredPrefetches:
     all_cached: bool
     from_first_finished: bool  # every cached author is an object the run that ended first loaded
-    results_differ: (
-        bool  # the two runs loaded distinct objects (so the check above means something)
-    )
+    same_results: bool  # the other run answers those objects too, not the ones it loaded itself
 
 
 async def two_gathered_prefetches(env: CompileEnv, books: list[Book]) -> GatheredPrefetches:
@@ -368,7 +383,7 @@ async def two_gathered_prefetches(env: CompileEnv, books: list[Book]) -> Gathere
     return GatheredPrefetches(
         all_cached=all("author" in book._state.fields_cache for book in books),  # ty: ignore[unsupported-operator]
         from_first_finished=cached <= runs[finished[0]],
-        results_differ=not (runs[0] & runs[1]),
+        same_results=runs[0] == runs[1],
     )
 
 
@@ -491,37 +506,6 @@ async def prefetched_author_modes(env: CompileEnv, mode: Any) -> LoadedModes:
 
 # -- refusals ---------------------------------------------------------------------------------
 
-_registry = Apps()
-
-
-def _meta(**options: Any) -> type:
-    return type("Meta", (), {"app_label": "prefetch_level_unit", "apps": _registry, **options})
-
-
-class PrefetchingManager(models.Manager):
-    """A base manager whose QuerySet has its own `prefetch_related` lookup (#17's case)."""
-
-    def get_queryset(self) -> Any:
-        return super().get_queryset().prefetch_related("shelves")
-
-
-class Owner(models.Model):
-    objects = PrefetchingManager()
-
-    Meta = _meta(base_manager_name="objects")
-
-    def __str__(self) -> str:
-        return f"owner {self.pk}"
-
-
-class Shelf(models.Model):
-    owner = models.ForeignKey(Owner, on_delete=models.CASCADE, related_name="shelves")
-
-    Meta = _meta()
-
-    def __str__(self) -> str:
-        return f"shelf {self.pk}"
-
 
 def _saved(instance: Any) -> Any:
     instance._state.adding = False
@@ -542,52 +526,13 @@ def _books_deferring(attname: str) -> list[Book]:
     return books
 
 
-def _comment_deferring(attname: str) -> Comment:
-    comment = _saved(Comment(pk=1, content_type_id=1, object_id=10))
-    del comment.__dict__[attname]
-    return comment
-
-
-_SINGLE_VALUED_ONLY = "only a forward foreign key or one-to-one, a reverse one-to-one and a generic"
-
-# name -> (instances, lookup, the error `prepare_level` raises before any I/O, a part of its message)
+# name -> (instances, lookup, the error raised before any I/O, a part of its message)
 REFUSALS: dict[str, tuple[Callable[[], list[Any]], str, str, str]] = {
-    "many-valued": (
-        lambda: [_saved(Author(pk=10))],
-        "books",
-        "NotImplementedError",
-        _SINGLE_VALUED_ONLY,
-    ),
-    "generic-foreign-key-deferred-attname": (
-        lambda: [_comment_deferring("object_id")],
-        "target",
-        "NotImplementedError",
-        "'object_id' is deferred",
-    ),
-    "nested-lookup": (three_books, "author__publisher", "NotImplementedError", "nested lookup"),
     "overriding-descriptor": (
         lambda: _drafts(2),
         "writer",
         "NotImplementedError",
         "overrides get_object",
-    ),
-    "select-for-update-base-manager": (
-        lambda: _drafts(2),
-        "locked",
-        "NotImplementedError",
-        "select_for_update",
-    ),
-    "base-manager-with-prefetch-lookups": (
-        lambda: [_saved(Shelf(pk=1, owner_id=2))],
-        "owner",
-        "NotImplementedError",
-        "own prefetch_related lookups",
-    ),
-    "deferred-fk-attname": (
-        lambda: _books_deferring("author_id"),
-        "author",
-        "NotImplementedError",
-        "'author_id' is deferred",
     ),
     "unknown-name": (three_books, "nothing", "AttributeError", "Cannot find 'nothing'"),
     "not-a-relation": (three_books, "title", "ValueError", "does not resolve"),

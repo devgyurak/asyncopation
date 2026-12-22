@@ -1,5 +1,5 @@
-"""Drift: the Django functions ported or called as they are for `afetch()` and the single-level
-prefetch (ADR-0010 Decision 9) and for the engine write path (ADR-0013 Decisions 7 and 8) have an
+"""Drift: the Django functions ported or called as they are for `afetch()` and
+`prefetch_related` (ADR-0010 Decision 9) and for the engine write path (ADR-0013 Decisions 7 and 8) have an
 AST whose digest has been reviewed.
 
 The digest of the ledger's `verified_against` version is reviewed, and so are the upstream (Django

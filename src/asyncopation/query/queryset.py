@@ -265,7 +265,7 @@ class AsyncQuerySet:
         ``get_or_create()``: ``(object, created)``. An ``IntegrityError`` of the creation (another task
         was faster) is followed by a second read. Refuses what :meth:`acreate` refuses."""
         return writes.get_or_create(
-            self._manager, self._raising(), self._raising_mode(), defaults, kwargs
+            self._manager, self._queryset, self._raising_mode(), defaults, kwargs
         )
 
     def aupdate_or_create(
@@ -279,17 +279,12 @@ class AsyncQuerySet:
         :meth:`acreate` refuses."""
         return writes.update_or_create(
             self._manager,
-            self._raising(),
+            self._queryset,
             self._raising_mode(),
             defaults,
             create_defaults,
             kwargs,
         )
-
-    def _raising(self) -> Any:
-        """The wrapped QuerySet, or a raising clone of one that was wrapped evaluated."""
-        queryset = self._queryset
-        return queryset if is_raising(dq.queryset_fetch_mode(queryset)) else _raise_clone(queryset)
 
     def _raising_mode(self) -> Any:
         """The fetch mode of the objects this wrapper makes: never one that reads on the event loop."""

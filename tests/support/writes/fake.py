@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 from django.db import IntegrityError
@@ -17,6 +18,7 @@ from django.test import override_settings
 
 from asyncopation import aq, asave, async_atomic
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.update import BulkUpdate, bulk_update_limits
 from asyncopation.testing import ExecResult
 from harness.catalog.models import Book, Member, Place, Publisher, Restaurant
 from tests.support.afetch_unit import saved
@@ -321,13 +323,36 @@ async def lookup_of_an_update_or_create(env: CompileEnv) -> str:
     return next(sql for sql in texts if sql.startswith("SELECT"))
 
 
-async def rows_after_an_update(env: CompileEnv) -> tuple[list[str], list[str]]:
-    """The names of an evaluated wrapper's rows before and after ``aupdate()`` on it."""
-    wrapper = aq(Plain.objects.all())
-    env.default.queue([(1, "old")], count(1), [(1, "new")])
-    before = [obj.name for obj in await wrapper.alist()]
+def bulk_update_batch(asked: int | None, allowed: int) -> tuple[int, list[str]]:
+    """The batch size of a ``bulk_update()`` of ``name`` where the backend allows ``allowed`` objects, and
+    the fields the backend was asked about."""
+    asked_about: list[str] = []
+
+    def bulk_batch_size(fields: Any, objs: Any) -> int:
+        asked_about.extend(field.name for field in fields)
+        return allowed
+
+    connection = SimpleNamespace(
+        ops=SimpleNamespace(bulk_batch_size=bulk_batch_size),
+        features=SimpleNamespace(requires_casted_case_in_updates=False),
+    )
+    bulk = BulkUpdate(
+        Plain.objects.all(), "default", tuple(plains("a")), [Plain._meta.get_field("name")], asked
+    )
+    return bulk_update_limits(bulk, connection)[0], asked_about
+
+
+async def rows_after_an_update(env: CompileEnv) -> tuple[list[str], list[str], Any]:
+    """The names an evaluated QuerySet's wrapper gives before and after ``aupdate()`` on it, and the
+    fetch mode of the row read after it."""
+    evaluated = Plain.objects.all()
+    evaluated._result_cache = [saved(Plain(pk=1, name="old"))]
+    wrapper = aq(evaluated)
+    env.default.queue(count(1), [(1, "new")])
+    before = names(await wrapper.alist())
     await wrapper.aupdate(name="new")
-    return before, [obj.name for obj in await wrapper.alist()]
+    after = await wrapper.alist()
+    return before, names(after), after[0]._state.fetch_mode
 
 
 async def marked_put(env: CompileEnv) -> dict[str, Any]:

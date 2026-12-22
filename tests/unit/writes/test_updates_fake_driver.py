@@ -2,9 +2,12 @@
 (no database; #21, ADR-0014 Decision 12): the statements and their transaction, cancellation, the fetch
 mode. The values are compared with Django's in tests/integration/writes."""
 
+import pytest
+
 from asyncopation._django.create import update_or_create_fields
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from tests.support.writes.fake import (
+    bulk_update_batch,
     cancelled,
     count,
     duplicate,
@@ -33,11 +36,11 @@ async def test_aupdate_is_one_statement_and_returns_its_row_count(compile_env):
     assert (updated.error, updated.result, updated.statements) == (None, 3, ["UPDATE"])
 
 
-async def test_aupdate_empties_the_result_cache_of_the_wrapper(compile_env):
+async def test_rows_read_after_aupdate_on_an_evaluated_queryset_are_new_and_raise(compile_env):
     # when
-    before, after = await rows_after_an_update(compile_env)
-    # then
-    assert (before, after) == (["old"], ["new"])
+    before, after, mode = await rows_after_an_update(compile_env)
+    # then: read again, and no longer in the caller's fetch mode
+    assert (before, after, mode) == (["old"], ["new"], FETCH_RAISE_PEERS)
 
 
 # -- abulk_update() -------------------------------------------------------------------------------------
@@ -49,6 +52,21 @@ async def test_abulk_update_runs_its_batches_in_one_transaction(compile_env):
     # then
     assert (updated.error, updated.result) == (None, 2)
     assert updated.statements == ["begin", "UPDATE", "UPDATE", "commit"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "size"),
+    [
+        pytest.param(None, 2, id="no-size"),
+        pytest.param(5, 2, id="more-than-allowed"),
+        pytest.param(1, 1, id="fewer-than-allowed"),
+    ],
+)
+def test_a_batch_of_abulk_update_is_never_larger_than_the_backend_allows(asked, size):
+    # when
+    batch_size, fields = bulk_update_batch(asked, allowed=2)
+    # then: the key counts twice, in the WHERE and in each WHEN
+    assert (batch_size, fields) == (size, ["id", "id", "name"])
 
 
 async def test_abulk_update_of_nothing_sends_nothing(compile_env):

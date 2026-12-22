@@ -595,8 +595,11 @@ reads of `aq()` / `aobjects`, the deletes of `aq(qs).adelete()` and the commit h
   iterating task's queries, blocks and `on_commit` calls on that alias raise `ConcurrentQueryError`;
   to use the alias in the loop body, wrap the loop in an outer `async_atomic()` block - the
   generator's block becomes a savepoint of it - and still close the generator with `aclosing`), and
-  one finalized by the event loop in another task leaves its block without committing. A block in an
-  `@asynccontextmanager` generator is not affected: its `async with` body runs inside the block. A
+  one finalized by the event loop in another task leaves its block without committing. Run all steps of
+  such a generator in one task: a step another task runs inside the block (`create_task(anext(gen))`,
+  a fixture torn down in another task) raises `ConcurrentQueryError` on that alias. A block in an
+  `@asynccontextmanager` generator serves its `async with` body too; only the generator's own code
+  after its `yield` must run in the task that entered it. A
   shared instance (a module-level `async_atomic()` used by several requests) cannot be exited from
   another task at all: its connection is returned only once the task that opened the block has
   ended. Closing another task's generator that holds the same shared instance, even from inside your
@@ -710,8 +713,7 @@ Differences from Django:
 
 - The scope is the task tree of the block, not a connection: queries of `gather` children are
   captured, and a capture inside a child sees only that child. In a context that coroutines share
-  (the async receivers of one signal) another coroutine's nested signal or `sync_to_async` can drop
-  an `observe()` / `capture_queries()` registration (#97).
+  (the async receivers of one signal) a capture also sees the queries of the others.
 - Only queries asyncopation runs are captured. The sync ORM and Django core async (`aget()` on a
   plain QuerySet runs the sync ORM in a thread) are not.
 - `sql` is the statement with its placeholders, and transaction control has a descriptive text

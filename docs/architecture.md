@@ -32,7 +32,8 @@ ADR-0013 ([async `Collector` and `aq(qs).adelete()`](adr/0013-async-collector-an
 is Accepted; it amends ADR-0001 Decision 3, ADR-0002 Decision 2, ADR-0007 Decisions 1 and 3 and
 ADR-0011 Decisions 1, 7 and 8, partially supersedes ADR-0009 (Decision 3 step 4, question 5 and a
 Validation item, for the queryset-only `delete` / `adelete`), clarifies ADR-0006 Decision 1 and
-points ADR-0005 Decisions 6 and 7 to #97 (the scoped hooks in a Context coroutines share).
+points ADR-0005 Decisions 6 and 7 to #97 (the scoped hooks in a Context coroutines share; fixed there:
+the hooks keep their registrations per Context, as `pin()` does).
 ADR-0012 ([ContentType cache priming](adr/0012-content-type-cache-priming.md), #18) is Accepted and
 implemented: `aprime_content_types()` fills Django's ContentType cache on our executor so that
 `aq()` of a generic relation works in a coroutine.
@@ -561,7 +562,7 @@ registration by identity and marks it exited, so a block exited in another Conte
 order stops reporting, and a task started inside the block reports only until it exits);
 `asyncopation.connection.add_observer` / `remove_observer` register process-wide (an immutable
 module-level tuple). When a call starts, the executor snapshots the subscribers (`hooks.active()`:
-global, then scoped; two empty-tuple checks) and, only if there are any, the time it asked for a
+global, then scoped; two empty-tuple checks and an empty-dict check) and, only if there are any, the time it asked for a
 pooled connection. `_run(connection, subscribers, alias, queued_at, kind, *args)` returns the
 driver's own awaitable or stream context manager when the snapshot is empty (no extra coroutine
 frame); otherwise `hooks.observed_call` emits a `QueryEvent` `query_started` right before the driver

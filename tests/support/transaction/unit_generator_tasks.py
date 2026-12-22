@@ -1,0 +1,563 @@
+"""Scenarios of an async generator that holds a block and whose steps run in different tasks (#98,
+ADR-0001 Decision 3), over the gated recording drivers of ``execenv``.
+
+Each function only observes and returns an outcome; the tests assert.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import gc
+import sys
+import warnings
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager, nullcontext
+from dataclasses import dataclass
+from functools import partial
+from typing import Any, cast
+
+from asyncopation.connection import executor as executors
+from asyncopation.connection import registry
+from asyncopation.connection.executor import current_executor, pin
+from asyncopation.transaction import async_atomic, on_commit
+from tests.support.aio import collect
+from tests.support.executors.fakes import ExecEnv
+from tests.support.transaction.unit_atomic import ALIAS, SELECT, kinds
+from tests.support.transaction.unit_records import in_flight_is, settle
+from tests.support.transaction.unit_script import raised_by
+
+INSIDE = "INSERT inside"
+OTHER = "other"
+OPENERS = {"async_atomic": async_atomic, "pin": pin}
+
+type Use = Callable[[], Awaitable[Any]]
+
+
+async def _statement(alias: str = ALIAS) -> None:
+    await current_executor(alias).execute(INSIDE, None)
+
+
+async def _stream() -> None:
+    async with current_executor(ALIAS).stream(SELECT, None, 10) as chunks:
+        await collect(chunks)
+
+
+async def _block() -> None:
+    async with async_atomic():
+        pass
+
+
+async def _hook() -> None:
+    await on_commit(partial(print, "never"))
+
+
+async def _helper() -> None:
+    await _statement()
+
+
+USES: dict[str, Use] = {
+    "statement": _statement,
+    "stream": _stream,
+    "block": _block,
+    "on_commit": _hook,
+    "statement in a helper": _helper,
+}
+
+
+async def _steps(opener: str, use: Use, errors: list[BaseException | None]) -> AsyncGenerator[int]:
+    """Opens the block in its first step and runs ``use`` in the second, inside the block."""
+    async with OPENERS[opener](ALIAS):
+        yield 1
+        errors.append(await raised_by(use()))
+        yield 2
+
+
+async def _left_in_flight() -> int:
+    """Units in flight once the loop finalized what a refused exit left (its owner task is done)."""
+    gc.collect()
+    await settle(in_flight_is(0))
+    return registry.in_flight(ALIAS)
+
+
+async def _in_a_task(step: Awaitable[Any]) -> Any:
+    async def run() -> Any:
+        return await step
+
+    return await asyncio.create_task(run())
+
+
+@dataclass(frozen=True)
+class SecondStep:
+    error: BaseException | None
+    """What the use in the second step raised."""
+    borrows: int
+    """Connections taken from the pool in the second step."""
+    sent: list[str]
+    """The calls the driver got in the second step."""
+    in_flight: int
+    """Units in flight once the generator was closed."""
+
+
+async def second_step_in_another_task(env: ExecEnv, what: str, opener: str) -> SecondStep:
+    errors: list[BaseException | None] = []
+    steps = _steps(opener, USES[what], errors)
+    await _in_a_task(anext(steps))
+    borrows, sent = env.default.borrows, len(kinds(env))
+    await _in_a_task(anext(steps))
+    seen = env.default.borrows - borrows, kinds(env)[sent:]
+    await raised_by(_in_a_task(steps.aclose()))
+    return SecondStep(errors[0], *seen, await _left_in_flight())
+
+
+async def second_step_inside_the_drivers_own_block(env: ExecEnv) -> SecondStep:
+    """The task that runs the second step holds a block of its own on the alias."""
+    errors: list[BaseException | None] = []
+    steps = _steps("async_atomic", _statement, errors)
+    await _in_a_task(anext(steps))
+
+    async def second() -> tuple[int, list[str]]:
+        async with async_atomic():
+            borrows, sent = env.default.borrows, len(kinds(env))
+            await anext(steps)
+            return env.default.borrows - borrows, kinds(env)[sent:]
+
+    seen = await asyncio.create_task(second())
+    await raised_by(_in_a_task(steps.aclose()))
+    return SecondStep(errors[0], *seen, await _left_in_flight())
+
+
+async def exit_part_of_a_context_manager_in_another_task(env: ExecEnv) -> SecondStep:
+    """``asynccontextmanager``: entered in one task and left in another; the statement after its
+    ``yield`` is still inside the block (as in the teardown of a fixture)."""
+    errors: list[BaseException | None] = []
+
+    @asynccontextmanager
+    async def managed() -> AsyncGenerator[None]:
+        async with async_atomic():
+            yield
+            errors.append(await raised_by(_statement()))
+
+    block = managed()
+    await _in_a_task(block.__aenter__())
+    borrows, sent = env.default.borrows, len(kinds(env))
+    await raised_by(_in_a_task(block.__aexit__(None, None, None)))
+    inserted = [kind for kind in kinds(env)[sent:] if kind == "execute"]
+    return SecondStep(errors[0], env.default.borrows - borrows, inserted, await _left_in_flight())
+
+
+async def second_step_of(env: ExecEnv, shape: str) -> SecondStep:
+    """The second step of a generator, run by a task whose Context knows nothing of the block:
+    ``"nested block"`` (the generator's block is a savepoint of the first task's transaction),
+    ``"a block after a nested one"`` (its own block, once a nested one in it ended),
+    ``"block in a context manager"`` (opened by an ``asynccontextmanager`` it uses) or
+    ``"block in an inner generator"`` (opened by a generator it iterates)."""
+    errors: list[BaseException | None] = []
+    stop = asyncio.Event()
+    outside = contextvars.copy_context()
+
+    @asynccontextmanager
+    async def managed() -> AsyncGenerator[None]:
+        async with async_atomic():
+            yield
+
+    async def inner() -> AsyncGenerator[int]:
+        async with async_atomic():
+            yield 1
+
+    async def generator() -> AsyncGenerator[int]:
+        match shape:
+            case "nested block":
+                async with async_atomic():
+                    yield 1
+                    errors.append(await raised_by(_statement()))
+            case "a block after a nested one":
+                async with async_atomic():
+                    async with async_atomic():
+                        pass
+                    yield 1
+                    errors.append(await raised_by(_statement()))
+            case "block in a context manager":
+                async with managed():
+                    yield 1
+                    errors.append(await raised_by(_statement()))
+            case "block in an inner generator":
+                async with aclosing(inner()) as rows:
+                    async for _row in rows:
+                        yield 1
+                        errors.append(await raised_by(_statement()))
+            case _:
+                raise ValueError(shape)
+        yield 2
+
+    steps = generator()
+    ready = asyncio.Event()
+
+    async def first(steps: AsyncGenerator[int]) -> None:
+        async with async_atomic() if shape == "nested block" else nullcontext():
+            await anext(steps)
+            ready.set()
+            await stop.wait()
+
+    async def second(steps: AsyncGenerator[int]) -> None:
+        await raised_by(anext(steps))
+
+    owner = asyncio.create_task(first(steps))
+    await asyncio.wait({owner, asyncio.create_task(ready.wait())}, return_when="FIRST_COMPLETED")
+    borrows, sent = env.default.borrows, kinds(env).count("execute")
+    await asyncio.create_task(second(steps), context=outside)
+    seen = env.default.borrows - borrows, ["execute"] * (kinds(env).count("execute") - sent)
+    stop.set()
+    await raised_by(owner)
+    await raised_by(steps.aclose())
+    del steps
+    return SecondStep(errors[0], *seen, await _left_in_flight())
+
+
+_SHARED = "a shared instance"
+_SHARED_IN_A_STACK = "a shared instance through AsyncExitStack"
+_IN_A_STACK = "async_atomic through AsyncExitStack"
+ABANDONED = ["async_atomic", "pin", _IN_A_STACK, _SHARED, _SHARED_IN_A_STACK]
+
+
+@dataclass(frozen=True)
+class Abandoned:
+    error: BaseException | None
+    """What the statement in the later step raised."""
+    borrows: int
+    """Connections taken from the pool from the later step on."""
+    sent: list[str]
+    """The calls the driver got from the later step on, up to the statement."""
+    after_block: BaseException | None
+    """What the generator's statement after the block raised."""
+    rows: int
+    """Generator rows left at the end."""
+    in_flight: int
+
+
+async def step_after_the_owner_task_is_gone(env: ExecEnv, opener: str, rounds: int) -> Abandoned:
+    """The task of the first step ends and the loop turns ``rounds`` times before another task runs the
+    second step, inside the block, and then the rest of the generator, outside it."""
+    errors: list[BaseException | None] = []
+    after: list[BaseException | None] = []
+    shared = async_atomic()
+    async with shared:  # entered before: from its second entry on, the instance counts as shared
+        pass
+
+    async def direct(manager: Any) -> AsyncGenerator[int]:
+        try:
+            async with manager:
+                yield 1
+                errors.append(await raised_by(_statement()))
+                yield 2
+        except RuntimeError:  # an exit no record is left for, or refused
+            pass
+        after.append(await raised_by(_statement()))
+
+    async def stacked(manager: Any) -> AsyncGenerator[int]:
+        try:
+            async with AsyncExitStack() as stack:
+                await stack.enter_async_context(manager)
+                yield 1
+                errors.append(await raised_by(_statement()))
+                yield 2
+        except RuntimeError:
+            pass
+        after.append(await raised_by(_statement()))
+
+    steps = {
+        "async_atomic": lambda: direct(async_atomic()),
+        "pin": lambda: direct(pin(ALIAS)),
+        _IN_A_STACK: lambda: stacked(async_atomic()),
+        _SHARED: lambda: direct(shared),
+        _SHARED_IN_A_STACK: lambda: stacked(shared),
+    }[opener]()
+    await _in_a_task(anext(steps))
+    for _ in range(rounds):
+        await asyncio.sleep(0)
+    borrows, sent = env.default.borrows, len(kinds(env))
+    await _in_a_task(anext(steps))
+    seen = env.default.borrows - borrows, kinds(env)[sent:]
+    await raised_by(_in_a_task(anext(steps)))
+    left = await _left_in_flight()
+    return Abandoned(errors[0], *seen, after[0], len(executors._generator_pins), left)
+
+
+def _held_by(shared: Any) -> list[str]:
+    """The generator function of each block ``shared`` still keeps the pin of."""
+    return [code.co_name for (_, code), _ in shared._held or ()]
+
+
+async def pins_a_shared_instance_keeps(env: ExecEnv, ends: str) -> tuple[list[str], list[str]]:
+    """Two generators hold blocks of one shared instance, the first one two nested ones; the first is
+    then left, ``ends`` ``"in its task"`` or ``"once its task is gone"``. What the instance keeps before
+    and after."""
+    shared = async_atomic()
+
+    async def two() -> AsyncGenerator[int]:
+        async with shared, shared:
+            yield 1
+
+    async def one() -> AsyncGenerator[int]:
+        async with shared:
+            yield 1
+
+    first, second = two(), one()
+
+    if ends == "in its task":
+        await anext(first)
+        await asyncio.create_task(_step(second), context=contextvars.Context())
+        before = _held_by(shared)
+        await first.aclose()
+    else:
+        await _in_a_task(anext(first))
+        await settle(in_flight_is(0))
+        await asyncio.create_task(_step(second), context=contextvars.Context())
+        before = _held_by(shared)
+        await raised_by(first.aclose())
+    after = _held_by(shared)
+    await raised_by(second.aclose())
+    return before, after
+
+
+async def _step(steps: AsyncGenerator[int]) -> int:
+    return await anext(steps)
+
+
+async def outer_block_after_a_foreign_inner_step(env: ExecEnv) -> SecondStep:
+    """A generator inside its own block finishes an inner generator that a task now gone had started
+    inside another block; the outer generator's next step is then run by another task."""
+    errors: list[BaseException | None] = []
+
+    async def inner() -> AsyncGenerator[int]:
+        async with async_atomic():
+            yield 1
+
+    async def outer(started: AsyncGenerator[int]) -> AsyncGenerator[int]:
+        async with async_atomic():
+            await raised_by(anext(started))
+            yield 1
+            errors.append(await raised_by(_statement()))
+            yield 2
+
+    started = inner()
+    await _in_a_task(anext(started))
+    await settle(in_flight_is(0))
+    steps = outer(started)
+    await _in_a_task(anext(steps))
+    borrows, sent = env.default.borrows, kinds(env).count("execute")
+    await _in_a_task(anext(steps))
+    seen = env.default.borrows - borrows, ["execute"] * (kinds(env).count("execute") - sent)
+    await raised_by(steps.aclose())
+    del steps
+    return SecondStep(errors[0], *seen, await _left_in_flight())
+
+
+@dataclass(frozen=True)
+class EndedInAnotherBlock:
+    refused: BaseException | None
+    """What running the generator to its end raised."""
+    sent: list[str]
+    """The calls the driver got from there to the end of the task's own block."""
+    own_borrows: int
+    """Connections the statement after it, in the task's own block, took from the pool."""
+    rows: int
+    kept: list[str]
+    in_flight: int
+
+
+async def generator_ended_inside_a_block_of_its_shared_instance(
+    env: ExecEnv, owner: str
+) -> EndedInAnotherBlock:
+    """A generator entered a shared instance through ``AsyncExitStack``; a task inside its own block of
+    that instance runs it to its end while the ``owner`` of the first step is ``"alive"`` or ``"gone"``,
+    and then executes one statement."""
+    shared, stop, ready = async_atomic(), asyncio.Event(), asyncio.Event()
+
+    async def generator() -> AsyncGenerator[int]:
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(shared)
+            yield 1
+
+    steps = generator()
+
+    async def first() -> None:
+        await anext(steps)
+        ready.set()
+        if owner == "alive":
+            await stop.wait()
+
+    async def second() -> tuple[BaseException | None, list[str], int]:
+        async with shared:
+            sent = len(kinds(env))
+            refused = await raised_by(anext(steps))
+            borrows = env.default.borrows
+            await _statement()
+            own_borrows = env.default.borrows - borrows
+        return refused, kinds(env)[sent:], own_borrows
+
+    task = asyncio.create_task(first())
+    await ready.wait()
+    await settle(in_flight_is(1 if owner == "alive" else 0))
+    refused, sent, own_borrows = await asyncio.create_task(second(), context=contextvars.Context())
+    stop.set()
+    await raised_by(task)
+    del task
+    left = await _left_in_flight()
+    return EndedInAnotherBlock(
+        refused, sent, own_borrows, len(executors._generator_pins), _held_by(shared), left
+    )
+
+
+async def fixture_teardown_after_its_setup_task_is_gone(env: ExecEnv) -> SecondStep:
+    """``asynccontextmanager`` entered in a task that ends before another task leaves it."""
+    errors: list[BaseException | None] = []
+
+    @asynccontextmanager
+    async def managed() -> AsyncGenerator[None]:
+        async with async_atomic():
+            yield
+            errors.append(await raised_by(_statement()))
+
+    block = managed()
+    await _in_a_task(block.__aenter__())
+    await settle(in_flight_is(0))
+    borrows, sent = env.default.borrows, len(kinds(env))
+    await raised_by(_in_a_task(block.__aexit__(None, None, None)))
+    return SecondStep(
+        errors[0], env.default.borrows - borrows, kinds(env)[sent:], await _left_in_flight()
+    )
+
+
+def rows_of_a_generator_freed_without_its_exit(env: ExecEnv) -> tuple[int, int]:
+    """Generator rows while a generator is suspended inside its block, and after its loop was closed and
+    the generator freed: its exit never runs."""
+    loop = asyncio.new_event_loop()
+
+    async def generator() -> AsyncGenerator[int]:
+        async with async_atomic():
+            yield 1
+
+    async def first(steps: AsyncGenerator[int]) -> int:
+        return await anext(steps)
+
+    steps = generator()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # the generator is never closed
+        loop.run_until_complete(first(steps))
+        inside = len(executors._generator_pins)
+        loop.close()
+        del steps
+        gc.collect()
+    registry.purge_closed_loops()
+    registry.take_leaked()  # left open on purpose
+    return inside, len(executors._generator_pins)
+
+
+class _Collected:
+    """Stands for a pin nobody holds any more."""
+
+
+async def second_step_with_a_stale_row(
+    env: ExecEnv, left_by: str
+) -> tuple[BaseException | None, SecondStep]:
+    """A row a freed generator left under the id of a new generator's frame, ``left_by``
+    ``"another function"`` for a pin another task still holds, or ``"the same function"`` for a pin
+    that was collected: what the new generator's first statement, outside any block, raised; then the
+    second step of the block it opens, run by another task."""
+    errors: list[BaseException | None] = []
+    held, stop = asyncio.Event(), asyncio.Event()
+    pins: list[executors.PinnedExecutor] = []
+
+    async def holder() -> None:
+        async with pin(ALIAS) as executor:
+            pins.append(executor)
+            held.set()
+            await stop.wait()
+
+    async def generator() -> AsyncGenerator[int]:
+        frame = sys._getframe()
+        key = (ALIAS, id(frame))
+        stale = {
+            "another function": (_statement.__code__, pins.pop()),
+            "the same function": (frame.f_code, _Collected()),
+        }
+        code, holder_pin = stale[left_by]
+        row = executors._GeneratorRow(key, code, cast(Any, holder_pin))
+        row.blocks = 1
+        executors._generator_pins[key] = row
+        del stale, holder_pin
+        errors.append(await raised_by(_statement()))
+        async with async_atomic():
+            yield 1
+            errors.append(await raised_by(_statement()))
+            yield 2
+
+    owner = asyncio.create_task(holder())
+    await held.wait()
+    steps = generator()
+    await _in_a_task(anext(steps))
+    borrows, sent = env.default.borrows, len(kinds(env))
+    await _in_a_task(anext(steps))
+    seen = env.default.borrows - borrows, kinds(env)[sent:]
+    stop.set()
+    await owner
+    await raised_by(steps.aclose())
+    del steps
+    return errors[0], SecondStep(errors[1], *seen, await _left_in_flight())
+
+
+@dataclass(frozen=True)
+class Unaffected:
+    errors: list[BaseException | None]
+    borrows: int
+    """Connections of the alias the statement took from the pool."""
+    left: int
+    """Generator-opened pins still recorded at the end."""
+
+
+async def statement_elsewhere(env: ExecEnv, where: str) -> Unaffected:
+    """While a generator suspended in another task holds a block on ``default``, one statement
+    runs ``where``: ``"another task"`` (outside the generator), ``"another alias"`` (in the
+    generator's second step, run by another task), ``"the owner's step"`` (its second step, run
+    by the task that ran the first), or ``"after the block"`` (a later step, run by another task
+    once the block ended)."""
+    errors: list[BaseException | None] = []
+    driver = env.other if where == "another alias" else env.default
+
+    async def generator() -> AsyncGenerator[int]:
+        async with async_atomic():
+            yield 1
+            if where in ("another alias", "the owner's step"):
+                errors.append(await raised_by(_statement(OTHER if driver is env.other else ALIAS)))
+        yield 2
+        if where == "after the block":
+            errors.append(await raised_by(_statement()))
+        yield 3
+
+    steps = generator()
+    match where:
+        case "another task":
+            await _in_a_task(anext(steps))
+            borrows = driver.borrows
+            errors.append(await raised_by(_in_a_task(_statement())))
+        case "another alias":
+            await _in_a_task(anext(steps))
+            borrows = driver.borrows
+            await raised_by(_in_a_task(anext(steps)))
+        case "the owner's step":
+            await anext(steps)
+            borrows = driver.borrows
+            await anext(steps)
+        case "after the block":
+            await anext(steps)
+            await anext(steps)
+            borrows = driver.borrows
+            await _in_a_task(anext(steps))
+        case _:
+            raise ValueError(where)
+    taken = driver.borrows - borrows
+    await raised_by(steps.aclose())
+    del steps
+    await _left_in_flight()
+    return Unaffected(errors, taken, len(executors._generator_pins))

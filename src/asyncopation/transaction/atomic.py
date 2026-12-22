@@ -39,6 +39,7 @@ from asyncopation.connection.executor import (
     PinnedExecutor,
     broken_transaction_error,
     current_executor,
+    leave_foreign_block,
     pin,
 )
 from asyncopation.connection.executor import describe_error as _describe
@@ -272,7 +273,7 @@ class AsyncAtomic:
     (ADR-0011 Decision 5).
     """
 
-    __slots__ = ("_entries", "_records", "_watched", "durable", "savepoint", "using")
+    __slots__ = ("_entries", "_held", "_records", "_watched", "durable", "savepoint", "using")
 
     def __init__(self, using: str | None, savepoint: bool, durable: bool) -> None:
         self.using = DEFAULT_DB_ALIAS if using is None else using
@@ -284,6 +285,10 @@ class AsyncAtomic:
             weakref.WeakKeyDictionary()
         )
         self._entries = 0
+        # Per block entered inside an async generator: that generator and the pin, until the generator
+        # leaves the block. Such a generator may be resumed inside the block when the owner task and
+        # its records are gone, and is then refused through the pin (ADR-0001 Decision 3, #98).
+        self._held: list[tuple[tuple[int, CodeType], PinnedExecutor]] | None = None
         self._watched: weakref.WeakSet[asyncio.Task[Any]] | None = None  # once shared
 
     # -- records (ADR-0011 Decision 5, amended 2026-11-30) -----------------------------------
@@ -300,6 +305,18 @@ class AsyncAtomic:
         if self._watched is not None:
             self._watch(task)
         stack.append(record)
+        if record.holder is not None:
+            if self._held is None:
+                self._held = []
+            self._held.append((record.holder, record.executor))
+
+    def _leave_held(self, generator: tuple[int, CodeType] | None) -> None:
+        """The last block entered inside ``generator`` is left."""
+        held = self._held or []
+        for index in range(len(held) - 1, -1, -1):
+            if held[index][0] == generator:
+                del held[index]
+                return
 
     def _watch(self, task: asyncio.Task[Any]) -> None:
         """Drop ``task``'s records once it is done (a done callback, registered once per task)."""
@@ -336,7 +353,11 @@ class AsyncAtomic:
         generator = bool(caller[1].co_flags & inspect.CO_ASYNC_GENERATOR)
         if stack and (
             index is not None
-            or (not generator and not self._entered_elsewhere(caller, current, running))
+            or (
+                not generator
+                and not self._entered_elsewhere(caller, current, running)
+                and not self._abandoned_here(stack, _innermost_generator(1))
+            )
         ):
             owner = current
             if index is None:
@@ -372,6 +393,15 @@ class AsyncAtomic:
             for task, records in list(self._records.items())
             if task is not current and not task.done()
             for record in records
+        )
+
+    def _abandoned_here(self, stack: list[_Record], exiting: tuple[int, CodeType] | None) -> bool:
+        """The exit runs inside a generator that entered a block of this instance whose record is gone
+        with its owner task: it must not leave a block of the current task instead."""
+        return (
+            exiting is not None
+            and _held_by(stack, exiting) is None
+            and any(holder == exiting for holder, _pin in self._held or ())
         )
 
     def _foreign_record(
@@ -453,7 +483,14 @@ class AsyncAtomic:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        record = self._pop(_caller_key())
+        record: _Record | None = None
+        try:
+            record = self._pop(_caller_key())
+        finally:
+            if record is None:
+                leave_foreign_block(self.using)
+            if self._held:
+                self._leave_held(record.holder if record else _innermost_generator(1))
         if record is None:
             if exc is not None:
                 return  # nothing to leave: the block's exception propagates (Decision 5)

@@ -491,8 +491,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       string key that differs from the parent's only by case or trailing spaces, which a MySQL /
       MariaDB collation accepts, raises `DoesNotExist` (as Django's own `prefetch_related` misses
       it). What the delete has to read of the instance (its parents, a deferred key) is loaded whatever
-      its fetch mode: under `FETCH_RAISE`, where `obj.delete()` of a multi-table child raises
-      `FieldFetchBlocked` and deletes nothing, `adelete(obj)` deletes.*
+      its fetch mode: under `FETCH_RAISE`, where `obj.delete()` of a multi-table child, or of an
+      instance deferring a key a relation reads, raises `FieldFetchBlocked` and deletes nothing, `adelete(obj)` deletes.*
 
 ## Consequences
 + The collect phase is unit-testable over a recording driver and inspectable as a plan; every

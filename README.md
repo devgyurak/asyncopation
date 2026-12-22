@@ -401,7 +401,8 @@ Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in 
 - The parent rows of a multi-table inheritance child and the rows of a `GenericRelation` are deleted
   with it. Parents whose fields were not loaded are read with one query per batch on the database of
   the delete (Django: one query per child, on the read router's), also for an instance in Django's
-  `FETCH_RAISE` mode, whose `obj.delete()` raises `FieldFetchBlocked`. A missing `ContentType` row raises
+  `FETCH_RAISE` mode, whose `obj.delete()` raises `FieldFetchBlocked` (as it does for any instance in
+  that mode deferring a key a relation reads, which `adelete(obj)` loads). A missing `ContentType` row raises
   `ContentType.DoesNotExist` before anything is deleted (Django creates it), and a private field with
   its own `bulk_related_objects()` (a third-party generic relation) raises `NotImplementedError`.
 - Receivers: sync receivers run in a thread on Django's own connection, outside the deletion's

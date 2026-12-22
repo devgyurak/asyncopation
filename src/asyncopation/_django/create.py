@@ -1,16 +1,17 @@
-"""``QuerySet.create`` / ``bulk_create`` and the related managers' ``create`` around their I/O
-(ADR-0014 Decisions 2, 3 and 7).
+"""``QuerySet.create`` / ``bulk_create`` / ``get_or_create`` / ``update_or_create`` and the related
+managers' versions around their I/O (ADR-0014 Decisions 2, 3, 7 and 12).
 
 What a manager or a QuerySet class may not override, what a related manager adds to the arguments, and
 the synchronous stretches of ``bulk_create`` that the cores in ``asyncopation.writes.bulk`` call. No
 awaits and no I/O.
 """
 
-# Ported from django/db/models/query.py::QuerySet.create, QuerySet.bulk_create, QuerySet._handle_order_with_respect_to, QuerySet._batched_insert, QuerySet._insert @ 6.1.3
-# Ported from django/db/models/fields/related_descriptors.py::create_reverse_many_to_one_manager.RelatedManager.create @ 6.1.3
-# Ported from django/contrib/contenttypes/fields.py::create_generic_related_manager.GenericRelatedObjectManager.create @ 6.1.3
-# Changes: `create` stops before `obj.save()`; the related managers' `create` stops before `super()`'s and
-# answers the QuerySet and the arguments; `bulk_create` is cut at the `_order` query and at each INSERT,
+# Ported from django/db/models/query.py::QuerySet.create, QuerySet.bulk_create, QuerySet._handle_order_with_respect_to, QuerySet._batched_insert, QuerySet._insert, QuerySet.update_or_create @ 6.1.3
+# Ported from django/db/models/fields/related_descriptors.py::create_reverse_many_to_one_manager.RelatedManager.create, create_reverse_many_to_one_manager.RelatedManager.get_or_create, create_reverse_many_to_one_manager.RelatedManager.update_or_create @ 6.1.3
+# Ported from django/contrib/contenttypes/fields.py::create_generic_related_manager.GenericRelatedObjectManager.create, create_generic_related_manager.GenericRelatedObjectManager.get_or_create, create_generic_related_manager.GenericRelatedObjectManager.update_or_create @ 6.1.3
+# Changes: `create` stops before `obj.save()`; the related managers' methods stop before `super()`'s and
+# answer the model or QuerySet and the alias; of `update_or_create` only the choice of `update_fields` is
+# here (the rest is in `asyncopation.writes.api`); `bulk_create` is cut at the `_order` query and at each INSERT,
 # its `connections[self.db]` is the compile-only wrapper, and its options are checked against the write
 # alias (Django reads the features before it sets `_for_write`); `_insert` returns the query.
 
@@ -23,9 +24,10 @@ from functools import reduce
 from types import FunctionType
 from typing import Any
 
-from django.db.models import AutoField, Max, Q, QuerySet
+from django.db.models import AutoField, Field, Max, Q, QuerySet
 from django.db.models.constants import OnConflict
 from django.db.models.sql.subqueries import InsertQuery
+from django.db.models.utils import resolve_callables  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation._django.managers import MANAGER_METHOD_CODE
 
@@ -43,16 +45,27 @@ __all__ = [
     "next_orders",
     "prepare_bulk_create",
     "refuse_overrides",
+    "resolve_callables",
+    "update_or_create_fields",
     "write_alias",
 ]
 
 
 # -- what may not be created this way (ADR-0014 Decision 2) ---------------------------------------------
-_DJANGO_CREATE = {name: vars(QuerySet)[name] for name in ("create", "acreate")}
-_DJANGO_BULK = {
-    name: vars(QuerySet)[name]
-    for name in ("bulk_create", "abulk_create", "_insert", "_batched_insert")
+# Per name: its two methods and the QuerySet methods Django's version runs on ``self``.
+_DJANGO_RUNS = {
+    name: {method: vars(QuerySet)[method] for method in (name, f"a{name}", *runs)}
+    for name, runs in {
+        "create": (),
+        "bulk_create": ("_insert", "_batched_insert"),
+        "update": (),
+        "bulk_update": ("update",),
+        "get_or_create": ("get", "create"),
+        "update_or_create": ("get_or_create", "get", "create"),
+    }.items()
 }
+# What a related manager defines itself: it adds its relation to the arguments.
+_RELATED = frozenset({"create", "get_or_create", "update_or_create"})
 # The classes Django generates for a related manager, as (module, qualified name).
 _REVERSE = (
     "django.db.models.fields.related_descriptors",
@@ -88,23 +101,23 @@ def _kind(manager: Any) -> tuple[str, str]:
 
 def refuse_overrides(manager: Any, queryset: Any, name: str) -> None:
     """``NotImplementedError`` for ``a<name>()`` when the QuerySet class, or the class of the
-    ``manager`` that ``aq()`` wrapped (None: a QuerySet), overrides what Django runs for ``name``
-    (``create`` / ``bulk_create``), and for ``create`` of a many-to-many manager."""
+    ``manager`` that ``aq()`` wrapped (None: a QuerySet), overrides what Django runs for ``name``, and
+    for the names a many-to-many manager extends with a row of its through table."""
     queryset_class = type(queryset)
-    for method, django_s in (_DJANGO_CREATE if name == "create" else _DJANGO_BULK).items():
+    for method, django_s in _DJANGO_RUNS[name].items():
         if getattr(queryset_class, method) is not django_s:
             raise _override_error(queryset_class, method, name)
     if manager is None:
         return
     kind = _kind(manager)
-    if name == "create" and kind == _MANY:
+    if name in _RELATED and kind == _MANY:
         raise NotImplementedError(
-            "acreate() of a many-to-many manager is not supported: it also adds the row of the through"
+            f"a{name}() of a many-to-many manager is not supported: it also adds the row of the through"
             " table; create the object, then the row of the relation's through model"
         )
     for method in (name, f"a{name}"):
         definitions = _definitions(manager, method)
-        if name == "create" and kind in (_REVERSE, _GENERIC):
+        if name in _RELATED and kind in (_REVERSE, _GENERIC):
             definitions = definitions[1:]  # the related manager's own, which `create_target` ports
         if definitions and not _is_django_copy(definitions[0], method):
             raise _override_error(type(manager), method, name)
@@ -124,16 +137,21 @@ def write_alias(queryset: Any) -> str:
     return queryset.db
 
 
-def create_target(manager: Any, queryset: Any, kwargs: dict[str, Any]) -> tuple[Any, str]:
-    """The model and the alias of ``create(**kwargs)``; the relation a related ``manager`` stands for is
-    added to ``kwargs``."""
+def create_target(
+    manager: Any, queryset: Any, kwargs: dict[str, Any], *, drop_prefetched: bool
+) -> tuple[Any, str]:
+    """The model and the alias of ``create(**kwargs)``, ``get_or_create`` or ``update_or_create``; the
+    relation a related ``manager`` stands for is added to ``kwargs``. Only ``create`` drops the relation's
+    prefetched cache (``drop_prefetched``)."""
     kind = None if manager is None else _kind(manager)
     if kind == _REVERSE:
         manager._check_fk_val()
-        manager._remove_prefetched_objects()
+        if drop_prefetched:
+            manager._remove_prefetched_objects()
         kwargs[manager.field.name] = manager.instance
     elif kind == _GENERIC:
-        manager._remove_prefetched_objects()
+        if drop_prefetched:
+            manager._remove_prefetched_objects()
         kwargs[manager.content_type_field_name] = manager.content_type
         kwargs[manager.object_id_field_name] = manager.pk_val
     else:
@@ -155,6 +173,25 @@ def new_instance(model: Any, kwargs: dict[str, Any]) -> Any:
             )
         )
     return model(**kwargs)
+
+
+# -- QuerySet.update_or_create ------------------------------------------------------------------------------
+def update_or_create_fields(model: Any, update_defaults: dict[str, Any]) -> set[str] | None:
+    """The ``update_fields`` of the save of a found object; None: every field is saved."""
+    update_fields = set(update_defaults)
+    concrete_field_names = model._meta._non_pk_concrete_field_names
+    # update_fields does not support non-concrete fields.
+    if not concrete_field_names.issuperset(update_fields):
+        return None
+    # Add fields which are set on pre_save(), e.g. auto_now fields. This is to maintain backward
+    # compatibility as these fields are not updated unless explicitly specified in the update_fields list.
+    pk_fields = model._meta.pk_fields
+    for local_field in model._meta.local_concrete_fields:
+        if not (local_field in pk_fields or local_field.__class__.pre_save is Field.pre_save):
+            update_fields.add(local_field.name)
+            if local_field.name != local_field.attname:
+                update_fields.add(local_field.attname)
+    return update_fields
 
 
 # -- QuerySet.bulk_create ---------------------------------------------------------------------------------

@@ -479,4 +479,6 @@ async def test_writes_go_to_the_alias_the_router_writes_to(compile_env):
     # when
     on_default, on_other, alias = await routed_saves(compile_env)
     # then
-    assert (on_default, on_other, alias) == ([], ["execute"] * 3, "other")
+    assert (on_default, alias) == ([], "other")
+    assert on_other.count("execute") == 6
+    assert on_other.count("fetch_all") == 2

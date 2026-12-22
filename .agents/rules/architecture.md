@@ -54,7 +54,7 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 `compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`,
 0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming, 0013 async
 `Collector`, `aq(qs).adelete()` and the engine write requests (`docs/adr/`). Proposed: 0014 async
-writes (`asave(obj)`, `acreate()`, `abulk_create()`), implemented, acceptance to be confirmed. Code must follow them;
+writes (`asave(obj)` and the write methods of `aq(qs)`), implemented, acceptance to be confirmed. Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)

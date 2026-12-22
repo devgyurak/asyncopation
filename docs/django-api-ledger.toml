@@ -1437,6 +1437,38 @@ ported = true
 
 [[internal]]
 module = "django.db.models.query"
+names = ["QuerySet.get_or_create"]
+used_by = ["src/asyncopation/writes/api.py"]
+reason = "Ported as a coroutine (ADR-0014 Decision 12): the read, the savepoint, the creation and the second read after an IntegrityError"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.query"
+names = ["QuerySet.update_or_create"]
+used_by = ["src/asyncopation/writes/api.py", "src/asyncopation/_django/create.py"]
+reason = "Ported as a coroutine (ADR-0014 Decision 12); `update_or_create_fields` is its choice of `update_fields`"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.query"
+names = ["QuerySet.bulk_update"]
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/writes/bulk.py"]
+reason = "Ported (ADR-0014 Decision 12): the checks, the batch size from the compile-only wrapper, the CASE expressions, and one `update_queryset_core` per batch in an `Atomic`"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.utils"
+names = ["resolve_callables"]
+used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/writes/api.py"]
+reason = "Called by the ported `get_or_create` / `update_or_create` where Django calls it: it runs the callables of `defaults` (user code)"
+verified_against = "6.1.3"
+signatures = { resolve_callables = "(mapping)" }
+
+[[internal]]
+module = "django.db.models.query"
 names = ["QuerySet._handle_order_with_respect_to", "QuerySet._batched_insert"]
 used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/writes/bulk.py"]
 reason = "Ported (ADR-0014 Decision 7): `next_orders` / `assign_orders` around the query; `batches` and the loop in `writes/bulk.py`"
@@ -1504,9 +1536,9 @@ verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
-names = ["_prepare_for_bulk_create", "_check_bulk_create_options"]
-used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/writes/bulk.py"]
-reason = "Called as they are by the `bulk_create` cores (the second inside `compile_scope`: it reads the connection's features); no I/O, AST pinned in `REUSED`"
+names = ["_prepare_for_bulk_create", "_check_bulk_create_options", "_extract_model_params"]
+used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/writes/bulk.py", "src/asyncopation/writes/api.py"]
+reason = "Called as they are: the first two by the `bulk_create` cores (the second inside `compile_scope`: it reads the connection's features), the third by the ported `get_or_create`; no I/O, AST pinned in `REUSED`"
 verified_against = "6.1.3"
 
 [[attribute]]

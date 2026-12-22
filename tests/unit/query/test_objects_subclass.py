@@ -270,14 +270,14 @@ def test_a_subclass_reaches_the_manager_method_it_overrides_through_super_getatt
     assert where_conditions(chained) == [("active", "exact")]
 
 
-async def test_super_of_an_evaluator_that_does_not_exist_yet_raises_attribute_error(
+async def test_super_of_an_evaluator_that_does_not_exist_raises_attribute_error(
     no_sql, no_thread_hop
 ):
     # given
     bound = DelegatingItem.aobjects
     # when / then
-    with pytest.raises(AttributeError, match=r"aupdate"):
-        await bound.aupdate(name="x")
+    with pytest.raises(AttributeError, match=r"aupsert"):
+        await bound.aupsert(name="x")
 
 
 def test_a_bound_object_carries_the_state_its_subclass_set_in_init():

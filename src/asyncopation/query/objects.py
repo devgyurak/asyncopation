@@ -22,7 +22,7 @@ No method of a Django manager runs a coroutine here (non-negotiable #1).
 from __future__ import annotations
 
 import inspect
-from collections.abc import AsyncGenerator, Coroutine, Iterable
+from collections.abc import AsyncGenerator, Coroutine, Iterable, Mapping
 from types import MemberDescriptorType
 from typing import Any, NoReturn, Self, overload
 
@@ -63,6 +63,10 @@ EVALUATORS = (
     "aexplain",
     "acreate",
     "abulk_create",
+    "aupdate",
+    "abulk_update",
+    "aget_or_create",
+    "aupdate_or_create",
 )
 
 # Names a subclass may not shadow (ADR-0009 Decision 3, step 1). The machinery the binding and
@@ -242,6 +246,37 @@ class AsyncObjects:
         """``aq(Model.objects).abulk_create(objs, ...)``: insert ``objs`` in batches."""
         return aq(self._asyncopation_aq_manager("abulk_create()")).abulk_create(
             objs, batch_size, ignore_conflicts, update_conflicts, update_fields, unique_fields
+        )
+
+    def aupdate(self, **kwargs: Any) -> Coroutine[Any, Any, int]:
+        """``aq(Model.objects).aupdate(**kwargs)``: update every row of the manager."""
+        return aq(self._asyncopation_aq_manager("aupdate()")).aupdate(**kwargs)
+
+    def abulk_update(
+        self, objs: Iterable[Any], fields: Iterable[str], batch_size: int | None = None
+    ) -> Coroutine[Any, Any, int]:
+        """``aq(Model.objects).abulk_update(objs, fields)``: write ``fields`` of ``objs`` in batches."""
+        return aq(self._asyncopation_aq_manager("abulk_update()")).abulk_update(
+            objs, fields, batch_size
+        )
+
+    def aget_or_create(
+        self, defaults: Mapping[str, Any] | None = None, **kwargs: Any
+    ) -> Coroutine[Any, Any, tuple[Any, bool]]:
+        """``aq(Model.objects).aget_or_create(defaults, **kwargs)``: ``(object, created)``."""
+        return aq(self._asyncopation_aq_manager("aget_or_create()")).aget_or_create(
+            defaults, **kwargs
+        )
+
+    def aupdate_or_create(
+        self,
+        defaults: Mapping[str, Any] | None = None,
+        create_defaults: Mapping[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Coroutine[Any, Any, tuple[Any, bool]]:
+        """``aq(Model.objects).aupdate_or_create(defaults, ...)``: ``(object, created)``."""
+        return aq(self._asyncopation_aq_manager("aupdate_or_create()")).aupdate_or_create(
+            defaults, create_defaults, **kwargs
         )
 
     def __repr__(self) -> str:

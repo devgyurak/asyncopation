@@ -127,7 +127,30 @@ class Bulk:
         return await aq(self.source).abulk_create(self.objs, **self.options)
 
 
-type Call = Save | Create | Bulk
+@dataclass
+class Method:
+    """``source.<name>(*args, **kwargs)`` and ``aq(source).a<name>(...)``."""
+
+    source: Any
+    name: str
+    args: tuple[Any, ...] = ()
+    kwargs: dict[str, Any] = field(default_factory=dict)
+    objs: list[Any] = field(default_factory=list)
+
+    @property
+    def instances(self) -> list[Model]:
+        return self.objs
+
+    def django(self) -> Any:
+        return getattr(self.source, self.name)(*self.args, **self.kwargs)
+
+    async def ours(self) -> Any:
+        from asyncopation import aq
+
+        return await getattr(aq(self.source), f"a{self.name}")(*self.args, **self.kwargs)
+
+
+type Call = Save | Create | Bulk | Method
 type Build = Callable[[], Call]
 
 
@@ -645,8 +668,11 @@ def _side(
     sqls: Iterable[str],
 ) -> Side:
     names = Names({m: [pk for pk in pks if pk not in known[m]] for m, pks in _pks(raw).items()})
-    created = [result] if isinstance(result, Model) else []
-    returned: Any = type(result).__name__
+    # `create()` answers the object, `get_or_create()` it and whether it is new, `update()` a number.
+    obj, returned = result if isinstance(result, tuple) else (result, result)
+    created = [obj] if isinstance(obj, Model) else []
+    if isinstance(returned, Model):
+        returned = type(returned).__name__
     if isinstance(result, list):
         returned = [id(obj) for obj in result] == [id(obj) for obj in call.instances]
     return Side(

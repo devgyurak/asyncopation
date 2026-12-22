@@ -1,4 +1,5 @@
-"""The pure halves of Django's UPDATE path, split at its I/O (ADR-0013 Decision 8).
+"""The pure halves of Django's UPDATE path, split at its I/O (ADR-0013 Decision 8), and
+``QuerySet.bulk_update`` up to its UPDATEs.
 
 ``QuerySet.update`` builds an ``UpdateQuery`` and runs ``execute_sql(ROW_COUNT)``;
 ``SQLUpdateCompiler.as_sql`` starts with ``pre_sql_setup``, which runs a ``SELECT`` of the pks
@@ -10,7 +11,7 @@ this module holds everything around them: the query preparation, the decision wh
 returns early, so compiling it does no I/O). No request, no ``await``.
 """
 
-# Ported from django/db/models/query.py::QuerySet.update @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet.update, QuerySet.bulk_update @ 6.1.3
 # Ported from django/db/models/sql/compiler.py::SQLUpdateCompiler.pre_sql_setup, SQLUpdateCompiler.execute_sql @ 6.1.3
 # Ported from django/db/models/sql/subqueries.py::UpdateQuery.update_batch @ 6.1.3
 # Changes: `QuerySet.update` stops before `mark_for_rollback_on_error` / `execute_sql` (the core
@@ -23,7 +24,9 @@ returns early, so compiling it does no I/O). No request, no ``await``.
 # at compile time); the rest is applied to a copy of the query that is compiled for the UPDATE, with
 # the related updates taken out and only the base alias referenced, so that Django's own
 # `pre_sql_setup` returns early at compile time; `execute_sql`'s related-update loop and count rule
-# live in the core; `update_batch`'s chunk loop lives in the core.
+# live in the core; `update_batch`'s chunk loop lives in the core; `bulk_update` is cut at the read of
+# the features (inside `compile_scope`) and before its transaction, and a deferred field is loaded by the
+# caller before the statements are built.
 
 from __future__ import annotations
 
@@ -33,16 +36,23 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.core import exceptions
+from django.db.models import Case, Value, When
+from django.db.models.functions import Cast
 from django.db.models.sql.compiler import SQLUpdateCompiler
 from django.db.models.sql.query import Query
 from django.db.models.sql.subqueries import UpdateQuery
 
 __all__ = [
+    "BulkUpdate",
     "PreSelect",
     "batch_query",
+    "bulk_deferred_attname",
+    "bulk_update_limits",
+    "bulk_updates",
     "clear_result_cache",
     "filter_chunk",
     "pre_select",
+    "prepare_bulk_update",
     "prepared_update",
     "update_alias",
     "update_query",
@@ -216,3 +226,84 @@ def filter_chunk(query: Any, chunk: Sequence[Any]) -> None:
     """One chunk of ``update_batch``: ``clear_where()`` and ``add_filter("pk__in", chunk)``."""
     query.clear_where()
     query.add_filter("pk__in", chunk)
+
+
+# -- QuerySet.bulk_update ---------------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class BulkUpdate:
+    """One ``bulk_update`` call that has objects."""
+
+    queryset: Any  # on the write alias
+    using: str
+    objs: tuple[Any, ...]
+    fields: list[Any]
+    batch_size: int | None
+
+
+def prepare_bulk_update(
+    queryset: Any, objs: Any, fields: Any, batch_size: int | None
+) -> BulkUpdate | None:
+    """The checks of ``bulk_update`` and its write alias (it asks the router: outside any scope); None
+    when there is no object."""
+    if batch_size is not None and batch_size <= 0:
+        raise ValueError("Batch size must be a positive integer.")
+    if not fields:
+        raise ValueError("Field names must be given to bulk_update().")
+    objs = tuple(objs)
+    if not all(obj._is_pk_set() for obj in objs):
+        raise ValueError("All bulk_update() objects must have a primary key set.")
+    opts = queryset.model._meta
+    fields = [opts.get_field(name) for name in fields]
+    if any(not f.concrete for f in fields):
+        raise ValueError("bulk_update() can only be used with concrete fields.")
+    all_pk_fields = set(opts.pk_fields)
+    for parent in opts.all_parents:
+        all_pk_fields.update(parent._meta.pk_fields)
+    if any(f in all_pk_fields for f in fields):
+        raise ValueError("bulk_update() cannot be used with primary key fields.")
+    if not objs:
+        return None
+    for obj in objs:
+        obj._prepare_related_fields_for_save(operation_name="bulk_update", fields=fields)
+    queryset._for_write = True
+    using = queryset.db
+    return BulkUpdate(queryset.using(using), using, objs, fields, batch_size)
+
+
+def bulk_deferred_attname(bulk: BulkUpdate, obj: Any) -> str | None:
+    """The first attname ``bulk_updates`` reads on ``obj`` that is deferred."""
+    return next((f.attname for f in bulk.fields if f.attname not in obj.__dict__), None)
+
+
+def bulk_update_limits(bulk: BulkUpdate, connection: Any) -> tuple[int, bool]:
+    """The batch size, and whether a ``CASE`` needs a cast. ``connection`` is the compile-only wrapper of
+    the alias."""
+    # PK is used twice in the resulting update query, once in the filter and once in the WHEN. Each field
+    # will also have one CAST.
+    pk = bulk.queryset.model._meta.pk
+    max_batch_size = connection.ops.bulk_batch_size([pk, pk, *bulk.fields], bulk.objs)
+    batch_size = min(bulk.batch_size, max_batch_size) if bulk.batch_size else max_batch_size
+    return batch_size, connection.features.requires_casted_case_in_updates
+
+
+def bulk_updates(
+    bulk: BulkUpdate, batch_size: int, *, requires_casting: bool
+) -> list[tuple[list[Any], dict[str, Any]]]:
+    """The pks and the ``update()`` arguments of each batch."""
+    objs = bulk.objs
+    updates = []
+    for batch_objs in (objs[i : i + batch_size] for i in range(0, len(objs), batch_size)):
+        update_kwargs = {}
+        for field in bulk.fields:
+            when_statements = []
+            for obj in batch_objs:
+                attr = getattr(obj, field.attname)
+                if not hasattr(attr, "resolve_expression"):
+                    attr = Value(attr, output_field=field)
+                when_statements.append(When(pk=obj.pk, then=attr))
+            case_statement: Any = Case(*when_statements, output_field=field)
+            if requires_casting:
+                case_statement = Cast(case_statement, output_field=field)
+            update_kwargs[field.attname] = case_statement
+        updates.append(([obj.pk for obj in batch_objs], update_kwargs))
+    return updates

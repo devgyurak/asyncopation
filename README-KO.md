@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=05402664b68c -->
+<!-- i18n: source=README.md source-sha256=9a65562275b3 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `asave(obj)` / `acreate()` / `abulk_create()`로 Django의 시그널과 함께 저장하고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `asave(obj)` / `acreate()` / `aget_or_create()` / `aupdate_or_create()`로 Django의 시그널과 함께 저장하고, `aupdate()` / `abulk_create()` / `abulk_update()`로 여러 행을 쓰고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 다대다 쓰기(`aadd()`, `aset()`)와 `raw()`는 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -83,8 +83,9 @@ titles = await aq(Book.objects.values_list("title", flat=True)).alist()
 로드한다. 인스턴스를 pickle하면 모드는 `asyncopation._django.fetch_modes`에 대한 참조로 저장되므로, unpickle하려면
 Asyncopation이 설치돼 있어야 한다. Django의 `FETCH_RAISE`인 QuerySet을 넘기면 이 모드로 복제된다. 동기 평가(`list(aq(qs))`, `aq(qs).get()`,
 `len(...)`, `aq(qs).iterator()`, `aq(qs)[::2]` 같은 step 슬라이스)는
-`asyncopation.SyncEvaluationError`를 내고, 아직 구현되지 않은 `a*` 메서드(`aupdate`, `aget_or_create` 등)와
-`raw()`(래핑되지 않은 `RawQuerySet`을 돌려주게 된다)는 `NotImplementedError`를 낸다. 일치할 수 없는
+`asyncopation.SyncEvaluationError`를 낸다.
+`raw()`(래핑되지 않은 `RawQuerySet`을 돌려주게 된다)는 `NotImplementedError`를 내고, 이후의 Django가
+추가하는 `a*` 메서드도 Asyncopation이 구현하기 전까지는 그렇다. 일치할 수 없는
 `QuerySet`(`.none()`, `pk__in=[]`)은 SQL을 실행하지 않지만, 읽기 API는 먼저 해당 alias의 풀을 연다(ADR-0004).
 PostgreSQL, MySQL, MariaDB의 읽기 API는 `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`,
 `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()`, `async for`이며
@@ -196,8 +197,7 @@ class Book(models.Model):
   서브클래스에 이런 이름을 정의하지 않는다.
 - `super()`는 `AsyncObjects`가 정의한 것(evaluator)에만 닿는다. 프록시되는 이름에는 닿지 않는다.
   매니저 자신의 메서드는 `super().__getattr__("published")(...)`로, QuerySet 메서드는
-  `aq(self).filter(...)`로 호출한다. `super().aupdate()`는 그 메서드가
-  생기기 전까지 `AttributeError`를 낸다.
+  `aq(self).filter(...)`로 호출한다.
 - evaluator 오버라이드는 매니저 수준 호출에만 적용된다. `Book.aobjects.filter(...).aget()`과
   `aq(Book.aobjects).aget()`은 `AsyncQuerySet`으로 가므로 오버라이드를 거치지 않는다.
   `Manager.get`을 오버라이드해도 `Book.objects.filter().get()`이 바뀌지 않는 것과 같다. 접근 제어용
@@ -360,16 +360,21 @@ await asave(book)  # book.save()
 await asave(book, update_fields=["title"])
 await Book.aobjects.abulk_create([Book(title="a", author=author), Book(title="b", author=author)])
 await aq(author.books).acreate(title="c")  # adds author=author, as author.books.create()
+
+tag, created = await Tag.aobjects.aget_or_create(name="scifi")
+book, created = await Book.aobjects.aupdate_or_create({"pages": 412}, title="Dune", author=author)
+await Book.aobjects.filter(author=author).aupdate(price=F("price") * 2)  # the number of rows
+await Book.aobjects.abulk_update(books, ["price"])
 ```
 
-Django의 `save()`, `create()`, `bulk_create()`와 인자, SQL 문, 에러, `pre_save` / `post_save` 시그널이
-같다([ADR-0014](docs/adr/0014-async-writes.md)). Django가 이미 `obj.asave()`를 정의하고 있어서 `asave`는
+Django의 `save()`, `create()`, `bulk_create()`, `get_or_create()`, `update_or_create()`, `update()`,
+`bulk_update()`와 인자, 결과, SQL 문, 에러, `pre_save` / `post_save` 시그널이 같다([ADR-0014](docs/adr/0014-async-writes.md)). Django가 이미 `obj.asave()`를 정의하고 있어서 `asave`는
 함수로 제공한다. Django의 `obj.asave()`는 스레드에서 Django 자체 연결로 저장한다. Django의
-`QuerySet.acreate()`와 `abulk_create()`도 그러므로 `aq(...)`나 `aobjects`를 쓰라.
+`QuerySet.acreate()`, `aget_or_create()` 등도 그러므로 `aq(...)`나 `aobjects`를 쓰라.
 
 **`save()`를 오버라이드한 모델**은 `NotImplementedError`로 거부된다. 그 메서드는 동기 코드이고, 건너뛰면
-그 메서드가 하는 일이 사라지기 때문이다. 모델에 async 짝을 만들어 두면 `asave(obj)`와 `acreate()`가 그것을
-호출한다.
+그 메서드가 하는 일이 사라지기 때문이다. 모델에 async 짝을 만들어 두면 `asave(obj)`, `acreate()`, `aget_or_create()`,
+`aupdate_or_create()`가 그것을 호출한다.
 
 ```python
 from asyncopation import asave_base, asave_override
@@ -388,9 +393,10 @@ class Article(models.Model):
 
 데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
 정의한 모델도 거부된다. `AbstractBaseUser.save()`는 그대로 지원한다. 내부 단계(`save_base()`,
-`_do_update()`, base manager의 `_update()` 등)를 오버라이드한 클래스와 `create()` / `bulk_create()`를
-오버라이드한 QuerySet이나 매니저 클래스도 거부된다. Django와 마찬가지로 `abulk_create()`는 `save()`를
-호출하지 않고 시그널도 보내지 않는다.
+`_do_update()`, base manager의 `_update()` 등)를 오버라이드한 클래스와, Django가 실행할 메서드(`create()`,
+`update()`, `get_or_create()` 등)를 오버라이드한 QuerySet이나 매니저 클래스도 거부된다. Django와
+마찬가지로 `aupdate()`, `abulk_create()`, `abulk_update()`는 `save()`를 호출하지 않고 시그널도 보내지
+않는다.
 
 알아 둘 점:
 
@@ -404,10 +410,15 @@ class Article(models.Model):
 - 저장이 읽는 **지연된 필드**는 `pre_save` 전에 필드마다 쿼리 하나로 먼저 로드한다.
 - **취소.** 행 하나를 저장하다 취소되면, 인스턴스는 저장되지 않은 것처럼 보여도 서버가 커밋했을 수 있다.
   이것이 중요하면 `async_atomic`을 쓰라. 다중 테이블 저장은 롤백된다.
-- **다대다** 매니저에는 아직 `acreate()`가 없고 `aadd()` / `aset()`도 없다. 객체를 만든 다음 `through`
-  모델의 행을 만들라.
-- `acreate()`가 돌려준 객체는 `aq()`로 로드한 객체처럼 지연 접근 시 예외를 낸다.
-- `aupdate()`, `aget_or_create()`, `aupdate_or_create()`, `abulk_update()`는 아직 구현되지 않았다(#21).
+- **`aget_or_create()`는** Django에서처럼 조회 조건에 **유니크 제약이 있을 때만 동시 생성에 안전하다.**
+  늦은 태스크의 `IntegrityError` 다음에 한 번 더 읽는다. 연결을 `REPEATABLE READ` 이상으로
+  설정했고(Django의 기본값은 `READ COMMITTED`) 직접 연 `async_atomic` 블록 안이라면, 그 읽기가 다른
+  태스크의 행을 보지 못할 수 있고 그때는 `IntegrityError`가 그대로 난다.
+- **`aupdate_or_create()`는** 찾은 행을 자기 트랜잭션이 끝날 때까지, `async_atomic` 블록 안이라면 그 블록이
+  끝날 때까지 잠근다.
+- **다대다** 매니저에는 아직 `acreate()`, `aget_or_create()`, `aupdate_or_create()`가 없고 `aadd()` /
+  `aset()`도 없다. 객체를 만든 다음 `through` 모델의 행을 만들라.
+- 이 메서드들이 돌려준 객체는 `aq()`로 로드한 객체처럼 지연 접근 시 예외를 낸다.
 
 ## 데이터 삭제하기
 
@@ -543,7 +554,7 @@ async def transfer(request):
 async def create_order(payload): ...
 ```
 
-블록은 `aq()` / `aobjects`의 읽기, 쓰기(`asave(obj)`, `acreate()`, `abulk_create()`), 삭제와 커밋 훅을
+블록은 `aq()` / `aobjects`의 읽기, 쓰기(`asave(obj)`, `acreate()`, `aupdate()` 등), 삭제와 커밋 훅을
 묶는다.
 
 - 연결 하나가 블록을 연 태스크에 고정된다. 다른 태스크(`gather`나 `TaskGroup`의 자식, 블록 안에서

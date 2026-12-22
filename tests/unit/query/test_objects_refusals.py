@@ -77,9 +77,9 @@ def test_a_queryset_only_method_does_not_exist_on_the_manager_level_object(
         getattr(bound, name)
 
 
-@pytest.mark.parametrize("name", ["aupdate", "aget_or_create", "raw"])
+@pytest.mark.parametrize("name", ["anew", "raw"])
 def test_an_unimplemented_django_coroutine_or_raw_raises_not_implemented(
-    no_sql, no_thread_hop, name
+    no_sql, no_thread_hop, django_adds_anew, name
 ):
     # given
     bound = Plain.aobjects

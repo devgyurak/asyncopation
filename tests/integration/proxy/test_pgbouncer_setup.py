@@ -1,6 +1,6 @@
 """The proxy under test is the one docs/proxy-measurements.md records (issue #89)."""
 
-from tests.support.backends import PROXY_ONLY
+from tests.support.backends import PGBOUNCER_ONLY
 from tests.support.proxy import (
     RECORDED_POSTGRESQL,
     RECORDED_PSYCOPG,
@@ -14,7 +14,7 @@ from tests.support.proxy import (
     startup_options_refusal,
 )
 
-pytestmark = PROXY_ONLY
+pytestmark = PGBOUNCER_ONLY
 
 
 async def test_the_running_pgbouncer_is_the_dockerfile_version(readonly_db):

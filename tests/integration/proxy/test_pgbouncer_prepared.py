@@ -10,14 +10,14 @@ server connection, an impostor prepares a different statement under the same psy
 import pytest
 
 from tests.support.backends import (
+    PGBOUNCER_ONLY,
     PGBOUNCER_SESSION_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
-    PROXY_ONLY,
 )
 from tests.support.drivers import TzCase
 from tests.support.proxy import PreparedHop, prepared_after_hop
 
-pytestmark = PROXY_ONLY
+pytestmark = PGBOUNCER_ONLY
 
 CLIENT_DEFAULT = {"prepare_threshold": None}  # Django's default (and the driver's)
 CLIENT_PREPARE = {"prepare_threshold": 0}

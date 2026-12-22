@@ -33,6 +33,7 @@ from tests.support.mysql_env import (
     my_settings,
     scratch_count,
     scratch_names,
+    server_thread,
 )
 from tests.support.mysql_reference import RowsComparison, normalise, real_wrapper
 from tests.support.mysql_scenarios import (
@@ -235,6 +236,7 @@ async def kill_during_the_drain(driver: Any, *, body_error: bool = False) -> Dra
     async with driver.connection() as conn:
         held = await connection_id(conn)
         await conn.begin()
+        thread = await server_thread(conn)
         stream, _ = await _open_stream(conn, SLOW_SERIES_SQL, 1)
         # The leaving reaches the drain's first read without yielding to the loop, so the
         # drain runs by the time the admin connection (several round trips) sends the KILL.
@@ -243,7 +245,7 @@ async def kill_during_the_drain(driver: Any, *, body_error: bool = False) -> Dra
         leaving = asyncio.create_task(stream.__aexit__(*exc_info))
         started = time.monotonic()
         try:
-            await kill_thread(held)
+            await kill_thread(thread)
         finally:  # a failed KILL must not leave the drain running behind the borrow
             await _end_within(leaving, 30.0)
         elapsed = time.monotonic() - started
@@ -266,9 +268,9 @@ async def _killed_with_open_stream(driver: Any) -> int:
     """Borrow, open a stream of slow rows, KILL the server thread, leave the borrow without
     leaving the stream (its objects are dropped)."""
     async with driver.connection() as conn:
-        held = await connection_id(conn)
+        held, thread = await connection_id(conn), await server_thread(conn)
         stream, chunks = await _open_stream(conn, SLOW_SERIES_SQL, 1)
-        await kill_thread(held)
+        await kill_thread(thread)
         del stream, chunks
     return held
 

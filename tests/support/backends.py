@@ -57,11 +57,15 @@ CLOSES_CURSORS_ONLY = pytest.mark.skipif(
 
 
 # --------------------------------------------------------------------------- connection proxies
-# Issue #89: `make test-proxy` runs a subset of the suite with ASYNCOPATION_DB_PROXY set
-# (PgBouncer in session or transaction mode) plus the measurements in tests/integration/proxy/.
+# Issue #89: `make test-proxy` (PgBouncer in session or transaction mode) and `make test-proxysql` run
+# a subset of the suite with ASYNCOPATION_DB_PROXY set plus the measurements in tests/integration/proxy/.
 # The exclusions below name what a proxy changes; docs/proxy-measurements.md lists the tests.
-PROXY_ONLY = pytest.mark.skipif(
-    PROXY is None, reason="measures a connection proxy: set ASYNCOPATION_DB_PROXY (make test-proxy)"
+_PGBOUNCER = PROXY is not None and PROXY.startswith("pgbouncer-")
+PGBOUNCER_ONLY = pytest.mark.skipif(
+    not _PGBOUNCER, reason="measures PgBouncer: set ASYNCOPATION_DB_PROXY (make test-proxy)"
+)
+PROXYSQL_ONLY = pytest.mark.skipif(
+    PROXY != "proxysql", reason="measures ProxySQL: set ASYNCOPATION_DB_PROXY (make test-proxysql)"
 )
 PGBOUNCER_SESSION_ONLY = pytest.mark.skipif(
     PROXY != "pgbouncer-session", reason="measured behaviour of PgBouncer session pooling"
@@ -76,7 +80,8 @@ NEEDS_SERVER_SIDE_CURSORS = pytest.mark.skipif(
 )
 CLIENT_OWNS_BACKEND = pytest.mark.skipif(
     PROXY is not None,
-    reason="behind a pooler a client connection does not own its server backend: discarding one "
+    reason="behind a pooler a client connection does not own its server backend (ProxySQL: neither "
+    "in autocommit nor after a transaction); behind PgBouncer discarding one "
     "ends the backend only when it is left inside a transaction (open or failed); otherwise "
     "session mode resets it (DISCARD ALL) and transaction mode, which runs no reset query, has "
     "released it already, and PgBouncer hands it to the next client (an idle autocommit client; "
@@ -85,11 +90,16 @@ CLIENT_OWNS_BACKEND = pytest.mark.skipif(
     "discarded or kept the client connection (the same_client facets do)",
 )
 CLIENT_BOUND_TO_BACKEND = pytest.mark.skipif(
-    PROXY == "pgbouncer-transaction",
-    reason="transaction pooling: a client's statements outside a transaction may run on any "
-    "server backend - equal pids across them hold only through PgBouncer's LIFO reuse - and "
+    PROXY in ("pgbouncer-transaction", "proxysql"),
+    reason="transaction pooling (ProxySQL's multiplexing too): a client's statements outside a "
+    "transaction may run on any server backend - equal pids across them hold only through PgBouncer's LIFO reuse - and "
     "server sessions keep the last client's application_name after it closed, so backend pids "
     "and sessions counted per application_name do not describe a client",
+)
+CANCELLED_STATEMENT_RUNS_ON = pytest.mark.skipif(
+    PROXY == "proxysql",
+    reason="ProxySQL stops the statement of a client that disconnected; without it MySQL / MariaDB "
+    "finish the statement (tests/integration/proxy/proxysql/test_proxysql_cancel.py)",
 )
 BACKEND_TERMINATION_DIRECT_ONLY = pytest.mark.skipif(
     PROXY is not None,

@@ -4,6 +4,7 @@ server still runs the statement to its end, so a cancelled autocommit write comm
 import pytest
 
 from asyncopation.drivers.base import PoolStats
+from tests.support.backends import CANCELLED_STATEMENT_RUNS_ON
 from tests.support.mysql_contract_failures import (
     cancel_a_write_in_begin,
     cancel_after_own_thread_killed,
@@ -81,6 +82,7 @@ async def test_the_next_borrow_after_a_rollback_following_a_cancel_is_healthy(si
     assert outcome.final == PoolStats(in_use=0, idle=1, waiting=0)
 
 
+@CANCELLED_STATEMENT_RUNS_ON
 async def test_a_cancelled_autocommit_write_still_commits_on_the_mysql_family(driver, scratch):
     # asyncmy closes the socket on cancel and sends no KILL QUERY (ADR-0003 Decision 7)
     # when

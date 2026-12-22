@@ -38,6 +38,7 @@ from tests.support.mysql_env import (
     live_threads_settle_to,
     open_my_driver,
     poll_server,
+    server_thread,
     settled_stats,
     statement_running,
     thread_ends,
@@ -104,7 +105,7 @@ async def _gated_cancel(driver: Any, worker: Any, gate_name: str) -> GatedCancel
         task = asyncio.create_task(worker(held))
         await _finish(task)
     error = None if task.cancelled() else task.exception()
-    ended = await thread_ends(held["id"], within=10.0)
+    ended = await thread_ends(held["thread"], within=10.0)
     next_id, rows, autocommit = await _next_borrow(driver)
     final = await settled_stats(driver, min_idle=1)
     return GatedCancel(
@@ -138,6 +139,7 @@ async def cancel_during_commit(driver: Any, table: str) -> GatedCancel:
     async def worker(held: dict[str, int]) -> None:
         async with driver.connection() as conn:
             held["id"] = await connection_id(conn)
+            held["thread"] = await server_thread(conn)
             await conn.begin()
             await insert_named(conn, table, "a")
             await conn.commit()
@@ -153,6 +155,7 @@ async def cancel_during_stream_drain(driver: Any) -> GatedCancel:
     async def worker(held: dict[str, int]) -> None:
         async with driver.connection() as conn:
             held["id"] = await connection_id(conn)
+            held["thread"] = await server_thread(conn)
             async with conn.stream(SLOW_SERIES_SQL, None, 1) as chunks:
                 await anext(chunks)
 
@@ -179,7 +182,7 @@ async def cancel_after_own_thread_killed(driver: Any) -> KilledThenCancelled:
     async def worker() -> None:
         async with driver.connection() as conn:
             await conn.begin()
-            killed["ok"] = await kill_thread(await connection_id(conn))
+            killed["ok"] = await kill_thread(await server_thread(conn))
             ready.set()
             await asyncio.Event().wait()
 
@@ -242,6 +245,7 @@ async def cancel_in_raw_begin(driver: Any, table: str) -> RawBeginCancel:
     async def worker() -> None:
         async with driver.connection() as conn:
             held["id"] = await connection_id(conn)
+            held["thread"] = await server_thread(conn)
             await conn.execute("BEGIN", None)
             await insert_named(conn, table, "a")
             await conn.fetch_all(f"SELECT SLEEP({SLEEP_SECONDS}) /* {marker} */", None)
@@ -254,7 +258,7 @@ async def cancel_in_raw_begin(driver: Any, table: str) -> RawBeginCancel:
     finally:  # a failed wait must not leave the worker holding its row in SLEEP(30)
         task.cancel()
         await asyncio.wait([task])
-    ended = await thread_ends(held["id"], within=15.0)
+    ended = await thread_ends(held["thread"], within=15.0)
     left = await _dirty_count_settled(table, "a")
     async with driver.connection() as conn:
         next_id = await connection_id(conn)
@@ -288,6 +292,7 @@ async def cancel_a_write_in_begin(driver: Any, table: str) -> CancelledWriteInBe
     async def worker() -> None:
         async with driver.connection() as conn:
             held["id"] = await connection_id(conn)
+            held["thread"] = await server_thread(conn)
             await conn.begin()
             await conn.execute(
                 f"UPDATE {table} SET qty = 1 + SLEEP({WRITE_SLEEP}) * 0 "
@@ -302,7 +307,7 @@ async def cancel_a_write_in_begin(driver: Any, table: str) -> CancelledWriteInBe
     finally:
         task.cancel()
         await asyncio.wait([task])
-    ended = await thread_ends(held["id"], within=15.0)
+    ended = await thread_ends(held["thread"], within=15.0)
     rows = await admin_query(f"SELECT qty FROM {table} WHERE name = 'w'")
     return CancelledWriteInBegin(task.cancelled(), held["id"], ended, int(rows[0][0]))
 
@@ -325,7 +330,7 @@ async def kill_in_transaction_then_query(driver: Any) -> KillOutcome:
         await conn.begin()
         await conn.fetch_all("SELECT 1", None)
         killed_id = await connection_id(conn)
-        killed = await kill_thread(killed_id)
+        killed = await kill_thread(await server_thread(conn))
         error = await error_of(conn.fetch_all("SELECT 1", None))
     await settled_stats(driver)
     next_id, rows, _ = await _next_borrow(driver)
@@ -347,7 +352,7 @@ async def _first_chunk(conn: Any) -> list[Row]:
 async def stream_after_kill(driver: Any) -> StreamAfterKill:
     """The exception a stream raises as the first use of a connection whose thread was killed."""
     async with driver.connection() as conn:
-        killed = await kill_thread(await connection_id(conn))
+        killed = await kill_thread(await server_thread(conn))
         error = await error_of(_first_chunk(conn))
     return StreamAfterKill(killed, error)
 

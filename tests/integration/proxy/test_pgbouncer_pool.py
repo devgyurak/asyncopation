@@ -5,9 +5,9 @@ them hold a transaction (on a database created for the run, so no other client s
 """
 
 from tests.support.backends import (
+    PGBOUNCER_ONLY,
     PGBOUNCER_SESSION_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
-    PROXY_ONLY,
 )
 from tests.support.proxy import (
     clients_left_after_close,
@@ -16,7 +16,7 @@ from tests.support.proxy import (
     second_run_outcome,
 )
 
-pytestmark = PROXY_ONLY
+pytestmark = PGBOUNCER_ONLY
 
 
 @PGBOUNCER_SESSION_ONLY
@@ -56,5 +56,5 @@ def test_a_second_run_through_the_proxy_stops_before_its_first_test(readonly_db)
     returncode, output = second_run_outcome()
     # then
     assert returncode == 1
-    assert "another run is using the PgBouncer services" in output
+    assert "another run is using the proxy services" in output
     assert "no tests ran" in output

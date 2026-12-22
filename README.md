@@ -553,6 +553,26 @@ generator in the task that iterates it: `async with contextlib.aclosing(gen()) a
 `LOCK TABLES` that is not ended with `UNLOCK TABLES` stays on the pooled connection when it is
 returned (the driver does not track it), and so does any other session state you set yourself.
 
+## Connection proxies
+
+Tested with PgBouncer 1.26 and ProxySQL 3.0 in front of the supported servers
+([ADR-0015](docs/adr/0015-connection-proxies.md); every measured detail is in
+[docs/proxy-measurements.md](docs/proxy-measurements.md)):
+
+| Proxy | Works | What to set |
+|---|---|---|
+| PgBouncer, session pooling | yes | `default_pool_size` for `max_size` × processes: every open connection of the pool, idle or not, holds a server connection. No `OPTIONS["options"]`: PgBouncer refuses it by default |
+| PgBouncer, transaction pooling | yes | `"DISABLE_SERVER_SIDE_CURSORS": True`; no `OPTIONS["assume_role"]` and no session-wide `SET` in your code: they leak to other clients (`SET LOCAL` in a transaction is fine); no `OPTIONS["options"]`; with `server_side_binding` and a `prepare_threshold`, keep PgBouncer's `max_prepared_statements` above 0, or a statement can return another client's rows |
+| PgBouncer, statement pooling | no | it refuses transactions |
+| ProxySQL (MySQL, MariaDB) | yes, with one hostgroup and no query rules; a read/write split was not tested | `transaction_persistent=1` for the user (the default), `mysql-server_version` and the default charset and collation as on the server. Leave `kill_on_cancel` off: it turns itself off there. ProxySQL stops a cancelled statement itself by default; a cancelled write outside a transaction may still have been applied. A stream arrives once 4 MiB of it are there or the statement ended |
+| Amazon RDS Proxy and others | not tested | [what to check first](docs/proxy-measurements.md#rds-proxy-a-manual-checklist) |
+
+Other PostgreSQL poolers that pool per transaction need at least the settings of PgBouncer's transaction mode.
+Asyncopation does not detect a proxy. Size the proxy's client limit for `max_size` per process and alias.
+When a PostgreSQL session is lost behind PgBouncer, the next transaction (session mode) or the `COMMIT`
+raises `InternalError` instead of `OperationalError`, as with Django's own backend: code that checks for a
+lost connection has to expect both.
+
 ## Concurrency and transactions
 
 Outside a transaction every statement borrows its own pooled connection, so statements run under
@@ -805,6 +825,7 @@ make db-up                  # PostgreSQL, MySQL, MariaDB via docker compose (tmp
 make check                  # ruff + ty + import-linter + guards + agent config sync + unit tests
 make test-int               # integration tests (ASYNCOPATION_DB=postgresql|mysql|mariadb)
 make proxy-up && make test-proxy  # PgBouncer session/transaction mode: measurements + suite subset
+make proxysql-up && make test-proxysql  # the same for ProxySQL in front of MySQL and MariaDB
 make test-e2e               # boots uvicorn on the harness site (ASYNCOPATION_DB as above)
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation
@@ -830,7 +851,7 @@ The repository is set up for Claude Code, Codex and Pi as first-class citizens. 
 - [docs/design/plan.md](docs/design/plan.md) - background, design, roadmap
 - [docs/architecture.md](docs/architecture.md) - layers and invariants
 - [docs/adr/](docs/adr/) - architecture decision records
-- [docs/proxy-measurements.md](docs/proxy-measurements.md) - measured behaviour behind connection proxies (PgBouncer; issue #89)
+- [docs/proxy-measurements.md](docs/proxy-measurements.md) - measured behaviour behind connection proxies (PgBouncer, ProxySQL; issue #89)
 - [docs/workflow.md](docs/workflow.md) - the agentic development workflow
 - English is the source language; translated documents use a `-<LANG>` suffix (`README-KO.md`),
   see [docs/i18n.toml](docs/i18n.toml).

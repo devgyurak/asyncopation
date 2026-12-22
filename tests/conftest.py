@@ -72,12 +72,12 @@ def django_db_setup(
 
 
 def _release_proxy_servers() -> None:
-    """Behind a proxy (issue #89) PgBouncer keeps idle server connections to the test database,
-    which DROP DATABASE refuses; close them first."""
+    """Behind a proxy (issue #89) idle server connections to the test database stay open, and
+    PostgreSQL's DROP DATABASE refuses while there are any; close them first."""
     from harness.settings import PROXY
 
     if PROXY is not None:
-        from tests.support.proxy import release_proxy_servers
+        from tests.support.proxy_run import release_proxy_servers
 
         release_proxy_servers()
 

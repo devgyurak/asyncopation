@@ -89,6 +89,33 @@ services:
       <<: *healthcheck
       test: ["CMD", "nc", "-z", "127.0.0.1", "6432"]
 
+  # ProxySQL in front of `mysql` and `mariadb`, one service each because the version it reports to
+  # clients is one setting (issue #89, `make proxysql-up`, `make test-proxysql`). The settings are
+  # docker/proxysql/<server>.cnf; the measurements change some at run time on the admin port.
+  proxysql-mysql:
+    image: proxysql/proxysql:3.0.14-debian
+    profiles: [proxy]
+    command: ["proxysql", "-f", "--idle-threads", "-c", "/etc/proxysql/mysql.cnf"]
+    depends_on:
+      mysql: {condition: service_healthy}
+    ports: ["23316:6033", "23318:6032"]
+    volumes: [./docker/proxysql:/etc/proxysql:ro]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6033"]
+
+  proxysql-mariadb:
+    image: proxysql/proxysql:3.0.14-debian
+    profiles: [proxy]
+    command: ["proxysql", "-f", "--idle-threads", "-c", "/etc/proxysql/mariadb.cnf"]
+    depends_on:
+      mariadb: {condition: service_healthy}
+    ports: ["23317:6033", "23319:6032"]
+    volumes: [./docker/proxysql:/etc/proxysql:ro]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6033"]
+
   # Load generator, driven by bench/run.py (`make bench`).
   k6:
     image: grafana/k6:1.8.3

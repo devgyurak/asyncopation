@@ -33,6 +33,8 @@ from django.db.models.functions import Coalesce
 from django.db.models.manager import BaseManager
 from django.db.models.sql.subqueries import InsertQuery, UpdateQuery
 
+from asyncopation._django.managers import is_django_copy, manager_definitions
+
 __all__ = [
     "SavePlan",
     "TableWrite",
@@ -63,7 +65,6 @@ _DJANGO_STEPS = {
     name: vars(Model)[name]
     for name in ("save_base", "_save_parents", "_save_table", "_do_update", "_do_insert")
 }
-_DJANGO_WRITES = {name: vars(QuerySet)[name] for name in ("_insert", "_update")}
 _USER_SAVE = ("django.contrib.auth.base_user", "AbstractBaseUser.save")
 _OVERRIDE = "_asyncopation_asave_override"
 
@@ -112,20 +113,41 @@ def own_asave(model: Any, what: str) -> bool:
 
 def refuse_steps(model: Any, what: str) -> None:
     """``NotImplementedError`` for an override of one of the internal steps of Django's ``save()`` that are
-    ported: on the model, or on the QuerySet class of its or a parent's base manager."""
+    ported: on the model, or on its or a parent's base manager."""
     for name, django_s in _DJANGO_STEPS.items():
         if getattr(model, name) is not django_s:
             raise _step_error(what, model, f"the model overrides {name}()")
     for table in (model._meta.concrete_model, *model._meta.all_parents):
-        queryset_class = _queryset_class(table._base_manager)
-        for name, django_s in _DJANGO_WRITES.items():
-            if getattr(queryset_class, name) is not django_s:
+        manager = table._base_manager
+        queryset_class = _queryset_class(manager)
+        for name in _queryset_steps(table._meta, model._meta.select_on_save):
+            if getattr(queryset_class, name) is not vars(QuerySet)[name]:
                 raise _step_error(
                     what,
                     model,
                     f"{queryset_class.__qualname__}, the QuerySet class of {table.__name__}'s base"
                     f" manager, overrides {name}()",
                 )
+        # Django calls `_insert` on the manager itself.
+        definitions = manager_definitions(manager, "_insert")
+        if definitions and not is_django_copy(definitions[0], "_insert"):
+            raise _step_error(
+                what,
+                model,
+                f"{type(manager).__qualname__}, {table.__name__}'s base manager, overrides _insert()",
+            )
+
+
+def _queryset_steps(meta: Any, select_on_save: bool) -> list[str]:
+    """The QuerySet methods Django's ``save()`` calls for the table of ``meta``; ``select_on_save`` is the
+    saved model's, for every table."""
+    names = ["_insert", "_update"]
+    only_a_key = all(f in meta.pk_fields or f.generated for f in meta.local_concrete_fields)
+    if only_a_key or select_on_save:
+        names.append("exists")
+    if meta.order_with_respect_to:
+        names.append("aggregate")
+    return names
 
 
 def _queryset_class(manager: Any) -> Any:
@@ -235,9 +257,44 @@ def deferred_attname(obj: Any, save: SavePlan) -> str | None:
     for field in obj._meta.concrete_fields:
         if field.generated or field.attname in obj.__dict__ or getattr(field, "auto_now", False):
             continue  # not written, not deferred, or set without being read
+        if getattr(field, "auto_now_add", False) and _inserts_only(obj, field.model, save):
+            continue  # an INSERT sets it, and no UPDATE that reads it comes first
         if chosen is None or field.name in chosen or field.attname in chosen:
             return field.attname
     return None
+
+
+def _inserts_only(obj: Any, model: Any, save: SavePlan) -> bool:
+    """Whether ``_save_table`` inserts the row of ``model`` without trying an UPDATE, as far as it is
+    known before the first statement."""
+    meta = model._meta
+    if any(_inserts_only(obj, parent, save) for parent in meta.parents):
+        return True
+    if model is obj._meta.concrete_model:
+        forced = bool(save.force_insert)
+    else:
+        forced = isinstance(save.force_insert, tuple) and issubclass(model, save.force_insert)
+    if forced:
+        return True
+    has_default = all(f.has_default() or f.has_db_default() for f in meta.pk_fields)
+    if obj._state.adding and has_default and not save.force_update:
+        return True
+    if save.update_fields is not None or meta.parents or meta.pk.has_default():
+        return False  # needs a key, gets its parent's, or is given one before the UPDATE
+    keys = [f.attname for f in meta.pk_fields]
+    keys_unset = all(name in obj.__dict__ for name in keys) and not obj._is_pk_set(meta)
+    return keys_unset and all(obj.__dict__.get(name, "") is None for name in _links_to(obj, model))
+
+
+def _links_to(obj: Any, model: Any) -> list[str]:
+    """The attnames of the links to ``model`` of the classes below it: ``sync_parent_link`` gives
+    ``model``'s missing key the value of one."""
+    concrete = obj._meta.concrete_model
+    return [
+        table._meta.parents[model].attname
+        for table in (concrete, *concrete._meta.all_parents)
+        if table._meta.parents.get(model) is not None
+    ]
 
 
 def parent_plan(save: SavePlan) -> SavePlan:

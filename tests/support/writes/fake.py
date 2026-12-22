@@ -13,11 +13,13 @@ from typing import Any, ClassVar
 from django.db import IntegrityError
 from django.db.backends.postgresql.operations import DatabaseOperations
 from django.db.models import signals
+from django.db.models.sql.subqueries import InsertQuery
 from django.db.transaction import TransactionManagementError
 from django.test import override_settings
 
 from asyncopation import aq, asave, async_atomic
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.returning import returned_rows
 from asyncopation._django.update import BulkUpdate, bulk_update_limits
 from asyncopation.testing import ExecResult
 from harness.catalog.models import Book, Member, Place, Publisher, Restaurant
@@ -386,9 +388,43 @@ async def saved_to(env: CompileEnv, obj: Any, *queued: Any, **options: Any) -> l
     return [env.default.kinds(), env.other.kinds()]
 
 
+def rows_without_returning(model: Any, lastrowid: int) -> tuple[list[Any], list[str]]:
+    """What a save reads back from a backend without ``INSERT ... RETURNING``, and the columns whose
+    converters were asked for."""
+    asked_for: list[str] = []
+
+    def get_converters(columns: Any) -> dict[int, Any]:
+        asked_for.extend(column.target.name for column in columns)
+        return {}
+
+    query = InsertQuery(model)
+    query.objs = [model()]
+    features = SimpleNamespace(
+        can_return_rows_from_bulk_insert=False, can_return_columns_from_insert=False
+    )
+    compiler = SimpleNamespace(
+        query=query,
+        returning_fields=model._meta.db_returning_fields,
+        connection=SimpleNamespace(features=features),
+        get_converters=get_converters,
+    )
+    return returned_rows(compiler, None, lastrowid), asked_for
+
+
 async def saved_in_a_block(obj: Any) -> None:
     async with async_atomic():
         await asave(obj)
+
+
+async def saved_in_a_block_with_a_querying_receiver() -> None:
+    async def receiver(**kwargs: Any) -> None:
+        await aq(Plain.objects.all()).aexists()
+
+    signals.post_save.connect(receiver, sender=Plain)
+    try:
+        await saved_in_a_block(new_plain())
+    finally:
+        signals.post_save.disconnect(receiver, sender=Plain)
 
 
 async def query_after_a_failed_save(env: CompileEnv) -> tuple[str, str]:

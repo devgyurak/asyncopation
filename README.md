@@ -424,14 +424,19 @@ signals.
 
 What to know:
 
-- **Signals.** A synchronous `post_save` receiver runs in a thread on Django's own connection. Inside
-  `async_atomic` that connection does not see the row, which is not committed yet: the usual "create a
-  profile for a new user" receiver fails or waits for a lock. Write it as an `async def` receiver that
-  uses Asyncopation.
+- **Signals.** Inside your own `async_atomic` block no `post_save` receiver can use the block's
+  transaction, so the usual "create a profile for a new user" receiver does not work there. A synchronous
+  one runs in a thread on Django's own connection, which does not see the uncommitted row: it fails or
+  waits for a lock. An `async def` one runs in a task of its own, so its query raises
+  `ConcurrentQueryError`. Do such work after `await asave(...)`, or in the model's `asave()` (above) after
+  `asave_base()`. Outside a block, write the receiver as an `async def` one that uses Asyncopation.
 - **`Field.pre_save()` and `get_db_prep_save()` run on the event loop**, while the statement is built. A
-  query, a transaction or an `on_commit()` there raises `CompileOnlyConnectionError`. A new upload in a
+  query, a transaction or an `on_commit()` on the database being written raises
+  `CompileOnlyConnectionError` there. A new upload in a
   `FileField` is written to its storage by `pre_save()`, which blocks the loop: save the file in a thread
   first (`await asyncio.to_thread(obj.file.save, name, content, save=False)`).
+- **Password validators** hear of a user's new password (`password_changed()`) on the event loop, after the
+  row is saved. One that queries the database raises there.
 - **Deferred fields** that the save reads are loaded first, one query each, before `pre_save`.
 - **Cancellation.** A cancelled save of one row may still be committed by the server, while the instance
   looks unsaved. Use `async_atomic` when that matters. A multi-table save is rolled back.

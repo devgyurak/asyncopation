@@ -136,7 +136,6 @@ async def core_create_order(request: HttpRequest) -> HttpResponse:
 
 # ------------------------------------------------------------------ Asyncopation
 # The Asyncopation variant of each scenario, through the `aobjects` descriptor of the catalog models.
-# orders need `acreate` (#20).
 async def aopt_book(request: HttpRequest, pk: int) -> JsonResponse:
     return JsonResponse(_book(await Book.aobjects.aget(pk=pk)))
 

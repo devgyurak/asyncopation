@@ -41,10 +41,12 @@ from tests.support.writes.fake import (
     restaurant_with_a_pk,
     routed_saves,
     rows,
+    rows_without_returning,
     run,
     save_with_receivers,
     saved_book,
     saved_in_a_block,
+    saved_in_a_block_with_a_querying_receiver,
     saved_to,
     scope_calls,
     sends_without_receivers,
@@ -56,6 +58,7 @@ from tests.support.writes.models import (
     CheckedFirst,
     DatabaseKeyed,
     Diamond,
+    Noted,
     OnlyKey,
     Plain,
     PlainProxy,
@@ -252,6 +255,16 @@ async def test_the_sender_of_a_proxy_s_save_is_the_proxy(compile_env, sender, ev
     assert received == events
 
 
+async def test_a_receiver_cannot_query_the_alias_of_the_block_it_is_sent_from(compile_env):
+    # when: Django runs an async receiver in a task of its own
+    saved = await run(compile_env, saved_in_a_block_with_a_querying_receiver(), rows((7,)))
+    # then: ADR-0014 Decision 4
+    assert (saved.error, saved.statements) == (
+        "ConcurrentQueryError",
+        ["begin", "INSERT", "rollback"],
+    )
+
+
 async def test_an_auto_created_row_sends_no_signal(compile_env):
     # when
     events = await save_with_receivers(compile_env, auto_created_row(), rows((7,)))
@@ -323,6 +336,13 @@ async def test_a_given_value_of_a_column_with_a_default_is_read_back(compile_env
     assert last_sql(compile_env).endswith(
         'RETURNING "write_refusals_noted"."id", "write_refusals_noted"."count"'
     )
+
+
+def test_only_the_key_is_read_back_from_a_backend_without_returning():
+    # when: `count` has a database default too
+    returned, converted = rows_without_returning(Noted, lastrowid=7)
+    # then
+    assert (returned, converted) == ([(7,)], ["id"])
 
 
 async def test_the_password_validators_hear_of_a_changed_password_once(compile_env):

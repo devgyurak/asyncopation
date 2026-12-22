@@ -27,6 +27,7 @@ from typing import Any, NoReturn
 from uuid import UUID
 
 import asyncmy
+import asyncmy.converters
 from asyncmy.constants.SERVER_STATUS import SERVER_STATUS_NO_BACKSLASH_ESCAPES
 from asyncmy.cursors import SSCursor
 from django.db import InterfaceError, ProgrammingError
@@ -666,9 +667,27 @@ def _format(raw: Any, cursor: Any, sql: str, params: Params) -> bytes:
     return _encode(raw, _format_prepared(cursor, sql, _prepare_params(params, raw)))
 
 
+# Every conversion of a statement (`%%` is none), with the `_binary` introducer Django writes before it
+# for a `BinaryField` value (`DatabaseOperations.binary_placeholder_sql`).
+_CONVERSION = re.compile(r"%%|(_binary )?%[^%]")
+
+
+def _without_second_introducer(sql: str, prepared: Params) -> Params:
+    """asyncmy renders ``bytes`` as ``_binary'..'``; after an introducer in the statement that is a syntax
+    error, so there the value is the bare literal, as mysqlclient renders it."""
+    if not isinstance(prepared, tuple | list) or "_binary %" not in sql:
+        return prepared
+    values = list(prepared)
+    conversions = [match for match in _CONVERSION.finditer(sql) if match[0] != "%%"]
+    for position, (match, value) in enumerate(zip(conversions, prepared, strict=False)):
+        if match[1] and type(value) is bytes:
+            values[position] = SqlLiteral(asyncmy.converters.escape_bytes(value))
+    return tuple(values)
+
+
 def _format_prepared(cursor: Any, sql: str, prepared: Params) -> str:
     try:
-        return cursor.mogrify(sql, prepared)
+        return cursor.mogrify(sql, _without_second_introducer(sql, prepared))
     except TypeError as exc:
         raise ProgrammingError(str(exc)) from exc
     except asyncmy.errors.Error as exc:

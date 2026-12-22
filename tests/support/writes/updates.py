@@ -17,6 +17,7 @@ from harness.catalog.models import (
     Book,
     BookEdition,
     Comment,
+    FieldZoo,
     Invoice,
     Market,
     Member,
@@ -28,6 +29,7 @@ from harness.catalog.models import (
 from tests.support.hooks.events import Recorder
 from tests.support.seeded import in_sync
 from tests.support.writes.live import (
+    BYTES,
     UUIDS,
     WHEN,
     Build,
@@ -40,6 +42,7 @@ from tests.support.writes.live import (
     _saved,
     _tag,
     _with_unsaved_author,
+    _zoo,
 )
 
 
@@ -92,6 +95,9 @@ UPDATES: dict[str, Build] = {
         metadata={"a": [1, None]},
         price="9.99",
     ),
+    "bytes": lambda: _update(
+        FieldZoo.objects.filter(pk=_saved(_zoo(binary=b"old")).pk), binary=BYTES
+    ),
     "joined-filter": lambda: _update(Book.objects.filter(author__name="author-0"), pages=7),
     "excluded": lambda: _update(Book.objects.exclude(author__name="author-0"), pages=7),
     "ordered-by-an-annotation": lambda: _update(
@@ -141,6 +147,11 @@ BULK_UPDATES: dict[str, Build] = {
             for n, book in enumerate(_books())
         ],
         ["metadata", "published_at", "published"],
+    ),
+    "bytes": lambda: _bulk(
+        FieldZoo.objects,
+        [_changed(_saved(_zoo(binary=b"old")), binary=BYTES * n) for n in range(3)],
+        ["binary"],
     ),
     "nulls": lambda: _bulk(
         Book.objects, [_changed(b, published_at=None) for b in _books()], ["published_at"]

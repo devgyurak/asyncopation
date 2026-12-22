@@ -12,10 +12,10 @@ from harness.catalog.models import Hub, Spoke
 from tests.support.deletion.deleting import instance_pks
 from tests.support.deletion.models import FromDbOverride, InitOverride
 from tests.support.deletion.scripted import (
-    COLLECT_CASE_NAMES,
     FAST_DELETED,
     PLANNED_CASE_NAMES,
     REFUSED_BY_DJANGO,
+    SAME_REQUESTS,
     VARIANT_NAMES,
     can_defer,
     collected_with_post_init,
@@ -50,7 +50,7 @@ HUB_2_COLLECT_REQUESTS = [
 
 # --------------------------------------------------------------------------- against Django
 @pytest.mark.parametrize("variant", VARIANT_NAMES)
-@pytest.mark.parametrize("case", COLLECT_CASE_NAMES)
+@pytest.mark.parametrize("case", SAME_REQUESTS)
 def test_collect_core_makes_django_s_requests_in_django_s_order(alias, case, variant):
     # given
     django = django_collect(case, alias, variant)
@@ -258,9 +258,11 @@ def test_collect_core_plan_holds_the_instances_it_evaluated(alias):
         pytest.param("set-callable", ("#22", "ByCallable", "target"), id="set-callable"),
         pytest.param("custom-handler", ("#22", "ByCustom", "target"), id="custom-handler"),
         pytest.param("set-look-alike", ("#22", "ByLookalike", "target"), id="set-look-alike"),
-        pytest.param("mti-child", ("#22", "Kiosk"), id="mti-child"),
-        pytest.param("mti-child-by-cascade", ("#22", "Kiosk"), id="mti-child-by-cascade"),
-        pytest.param("generic-relation", ("#22", "Book"), id="generic-relation"),
+        pytest.param(
+            "own-generic-relation",
+            ("Notice.readers", "OwnRelation", "bulk_related_objects()"),
+            id="own-generic-relation",
+        ),
         pytest.param(
             "raw-delete-fast-related",
             ("#22", "RawDeleteQuerySet", "deletion_unit.Crate", "_raw_delete()", "call delete()"),
@@ -323,14 +325,6 @@ def test_collect_core_refuses_a_handler_before_reading_its_rows_even_when_there_
     run = our_collect(case, alias)
     # then: no BatchSize, no Evaluate of the related model
     assert run.brief == [("Evaluate", label)]
-    assert type(run.error) is NotImplementedError
-
-
-def test_collect_core_refuses_an_mti_child_before_reading_its_parent(alias):
-    # when
-    run = our_collect("mti-child", alias)
-    # then
-    assert run.brief == [("Evaluate", "catalog.Kiosk")]
     assert type(run.error) is NotImplementedError
 
 

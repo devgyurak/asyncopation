@@ -1,48 +1,28 @@
-"""`aq(qs).adelete()` beyond the differential (ADR-0013 Decisions 1, 2 and 9): the refusals of
-#22's last PR raise before any write; a delete inside an `async_atomic` block that rolls back
+"""`aq(qs).adelete()` beyond the differential (ADR-0013 Decisions 1, 2 and 9): the
+parents of multi-table children and the ContentType of a generic relation are loaded; a delete inside an `async_atomic` block that rolls back
 leaves the rows as they were; `Model.aobjects.filter(...).adelete()` is the same call; the
 QuerySet's result cache is reset."""
 
 import pytest
 
 from tests.support.deletion.live import (
-    REFUSED,
     deleted_on_another_alias,
     deleted_then_rolled_back,
+    generic_relation_on_a_cold_cache,
     protected_error_caught_in_a_block,
-    refused,
     rows_after_reuse,
     through_aobjects,
     with_a_querying_default,
     write_failure_caught_in_a_block,
 )
-from tests.support.deletion.scripted import missing_words
 
 
-@pytest.mark.parametrize("name", sorted(REFUSED))
-async def test_adelete_refuses_a_model_of_the_last_pr_with_not_implemented(delete_env, name):
+async def test_adelete_looks_the_content_type_of_a_generic_relation_up_on_a_cold_cache(delete_env):
     # when
-    outcome = await refused(name)
+    pair, shapes = await generic_relation_on_a_cold_cache()
     # then
-    assert type(outcome.error) is NotImplementedError
-    assert missing_words(outcome.error, ("#22",)) == []
-
-
-@pytest.mark.parametrize("name", sorted(REFUSED))
-async def test_a_refused_adelete_sends_no_write_and_changes_no_row(delete_env, name):
-    # when
-    outcome = await refused(name)
-    # then
-    assert outcome.writes == []
-    assert outcome.rows_unchanged is True
-
-
-async def test_adelete_refuses_an_mti_child_it_collects_because_of_receivers(delete_env):
-    # when: with receivers the kiosk of venue kiosk-0 is collected instead of fast-deleted
-    outcome = await refused("venue-of-a-kiosk", receivers=True)
-    # then
-    assert type(outcome.error) is NotImplementedError
-    assert (outcome.writes, outcome.rows_unchanged) == ([], True)
+    assert (pair.ours.result, pair.ours.rows) == (pair.django.result, pair.django.rows)
+    assert ("SELECT", "django_content_type") in shapes
 
 
 @pytest.mark.parametrize("name", ["hub-2", "artist-2-diamond", "db-hub-0", "rims"])

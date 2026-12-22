@@ -11,6 +11,8 @@ and ``delete_query_of`` is the preamble of ``QuerySet.delete``. No request, no `
 # Ported from django/db/models/query.py::QuerySet._raw_delete, QuerySet.delete @ 6.1.3
 # Ported from django/db/models/sql/subqueries.py::DeleteQuery.delete_batch, DeleteQuery.do_query @ 6.1.3
 # Ported from django/db/models/deletion.py::Collector, CASCADE, PROTECT, SET @ 6.1.3
+# Ported from django/db/models/base.py::Model.delete @ 6.1.3
+# Ported from django/contrib/contenttypes/fields.py::GenericRelation.bulk_related_objects @ 6.1.3
 # Changes: `execute_sql(ROW_COUNT)` is the core's `Compile` + `Execute`; `delete_batch`'s chunk loop
 # and the sum of the row counts live in the core (`engine/write.py`). `QuerySet.delete` stops at
 # its `Collector` (`delete_query_of`; the delete query also drops its `prefetch_related` lookups,
@@ -25,6 +27,10 @@ and ``delete_query_of`` is the preamble of ``QuerySet.delete``. No request, no `
 # Decision 10: the collected instances never lazy-load); `delete_query_of` also clears the delete
 # query's deferred loading, and `collect` keeps every field of a model whose instances may read one
 # while they are built (`can_defer`): Django would load such a field with one query per instance.
+# `Model.delete` stops at its `Collector` (`check_deletable`, `write_alias`).
+# `bulk_related_objects` takes the ContentType the core looked up (`generic_targets`) and gives its
+# QuerySet what `related_objects` gives. The MTI parents Django reads through their descriptor are
+# built by `asyncopation._django.fetch`'s port, or loaded with `parents_queryset` (ADR-0013 Decision 9).
 
 from __future__ import annotations
 
@@ -53,22 +59,32 @@ from django.db.models.deletion import SKIP_COLLECTION  # ty: ignore[missing-modu
 from django.db.models.deletion import get_candidate_relations_to_delete as _candidates
 from django.db.models.sql.subqueries import DeleteQuery
 
+from asyncopation._django import contenttypes
+from asyncopation._django.apps import is_installed
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
-from asyncopation._django.query import set_fetch_mode
+from asyncopation._django.query import does_not_exist, set_fetch_mode
 
 __all__ = [
     "CollectorState",
     "OnDelete",
     "can_defer_constraint_checks",
     "candidate_relations",
+    "check_deletable",
     "classify_on_delete",
+    "content_type_of",
     "delete_query",
     "delete_query_of",
     "filter_delete_chunk",
+    "generic_targets",
+    "is_django_generic_relation",
     "is_unevaluated",
+    "missing_parent",
+    "parents_by_key",
     "protect_error",
     "raw_delete_query",
+    "read_fields",
     "reset_pks",
+    "write_alias",
 ]
 
 
@@ -134,6 +150,45 @@ def delete_query_of(queryset: Any) -> Any:
     return del_query
 
 
+# -- Model.delete --------------------------------------------------------------------------------
+_DJANGO_MODEL_DELETES = {name: vars(Model)[name] for name in ("delete", "adelete")}
+
+
+def check_deletable(obj: Any) -> None:
+    """What ``obj.delete()`` checks before it collects (``ValueError`` without a pk), after the
+    refusals of ``adelete(obj)`` (ADR-0013 Decision 1): ``TypeError`` for anything but a model
+    instance, ``NotImplementedError`` for a model whose class overrides ``delete()`` or
+    ``adelete()``, which the ported ``Model.delete`` would bypass."""
+    if not isinstance(obj, Model):
+        raise TypeError(
+            f"adelete() deletes one model instance, not a {type(obj).__name__}; delete the rows of"
+            " a QuerySet with aq(qs).adelete()"
+        )
+    model: Any = type(obj)
+    for name, django_s in _DJANGO_MODEL_DELETES.items():
+        if getattr(model, name) is not django_s:
+            raise NotImplementedError(
+                f"adelete() of a {model.__name__}: the model overrides {name}(), which"
+                f" asyncopation's port of Django's Model.delete would bypass; call that {name}()"
+                " instead (inside it, aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row)"
+            )
+    if not obj._is_pk_set():
+        raise ValueError(
+            f"{obj._meta.object_name} object can't be deleted because its"
+            f" {obj._meta.pk.attname} attribute is set to None."
+        )
+
+
+def write_alias(obj: Any, using: str | None) -> str:
+    """The alias ``obj.delete(using=using)`` deletes on: ``using``, or the write router's
+    (``router.db_for_write(obj.__class__, instance=obj)``, asked through a QuerySet's ``db``)."""
+    if using:
+        return using
+    routed: Any = QuerySet(model=obj.__class__, hints={"instance": obj})
+    routed._for_write = True
+    return routed.db
+
+
 def can_defer_constraint_checks(wrapper: Any) -> bool:
     """``connections[using].features.can_defer_constraint_checks`` of the compile-only ``wrapper``
     (a class attribute: True on PostgreSQL, False on MySQL / MariaDB)."""
@@ -157,6 +212,67 @@ def is_unevaluated(objs: Any) -> bool:
 def candidate_relations(opts: Any) -> Iterator[Any]:
     """Django's ``get_candidate_relations_to_delete(opts)`` (reused as it is: it reads ``_meta``)."""
     return iter(_candidates(opts))
+
+
+def read_fields(model: Any, keep_parents: bool) -> tuple[Any, ...]:
+    """The fields ``collect`` reads on the objects of ``model`` to find their related rows: the
+    targets of every relation it follows. An instance the caller loaded with ``only()`` may defer
+    one (a foreign key's ``to_field``)."""
+    fields = {}
+    for related in candidate_relations(model._meta):
+        if keep_parents and related.model._meta.concrete_model in model._meta.all_parents:
+            continue
+        if related.field.remote_field.on_delete in SKIP_COLLECTION:
+            continue
+        fields.update(dict.fromkeys(related.field.foreign_related_fields))
+    return tuple(fields)
+
+
+def parents_by_key(parents: Iterable[Any], target: Any) -> dict[Any, Any]:
+    """The loaded MTI parents by the value of ``target``, the field their children link to."""
+    return {getattr(parent, target.attname): parent for parent in parents}
+
+
+def missing_parent(link: Any) -> Exception:
+    """The ``DoesNotExist`` of a child whose parent row is gone."""
+    return does_not_exist(link.remote_field.model)
+
+
+# -- generic relations -----------------------------------------------------------------------------
+def is_django_generic_relation(field: Any) -> bool:
+    """Whether ``field`` (a private field with ``bulk_related_objects``) runs Django's own one, which
+    :func:`generic_targets` ports."""
+    if not is_installed("django.contrib.contenttypes"):
+        return False
+    from django.contrib.contenttypes.fields import GenericRelation
+
+    django_s: Any = GenericRelation.bulk_related_objects
+    return getattr(type(field), "bulk_related_objects", None) is django_s
+
+
+def content_type_of(field: Any, using: str) -> Any:
+    """The ContentType ``field.bulk_related_objects`` looks up on ``using``: from the cache, or the
+    ``LoadContentType`` to run."""
+    return contenttypes.for_model(using, field.model, field.for_concrete_model)
+
+
+def generic_targets(field: Any, objs: Iterable[Any], using: str, content_type: Any) -> Any:
+    """``field.bulk_related_objects(objs, using)`` with its ContentType looked up."""
+    queryset = field.remote_field.model._base_manager.db_manager(using).filter(
+        **{
+            f"{field.content_type_field_name}__pk": content_type.pk,
+            f"{field.object_id_field_name}__in": [obj.pk for obj in objs],
+        }
+    )
+    return _never_lazy(queryset)
+
+
+def _never_lazy(queryset: Any) -> Any:
+    """``queryset`` (our own fresh clone, changed in place) without ``prefetch_related`` lookups and
+    in ``FETCH_RAISE_PEERS`` (ADR-0013 Decisions 1 and 10)."""
+    queryset._prefetch_related_lookups = ()
+    set_fetch_mode(queryset, FETCH_RAISE_PEERS)
+    return queryset
 
 
 # -- on_delete recognition (ADR-0013 Decision 6) ---------------------------------------------------
@@ -364,11 +480,17 @@ class CollectorState:
             [(f"{related_field.name}__in", objs) for related_field in related_fields],
             connector=Q.OR,
         )
-        queryset = related_model._base_manager.using(self.using).filter(predicate)
         # In place: `filter()` returned our own clone (two chained clones fewer; review n2).
-        queryset._prefetch_related_lookups = ()
-        set_fetch_mode(queryset, FETCH_RAISE_PEERS)
-        return queryset
+        return _never_lazy(related_model._base_manager.using(self.using).filter(predicate))
+
+    def parents_queryset(self, link: Any, objs: Iterable[Any]) -> Any:
+        """The parent rows of ``objs`` through the parent link ``link``, every field loaded: what
+        ``ForwardOneToOneDescriptor.get_object`` queries one by one for children with a deferred
+        parent field (ADR-0013 Decision 9)."""
+        (target,) = link.foreign_related_fields
+        keys = [getattr(obj, link.attname) for obj in objs]
+        parents = link.remote_field.model._base_manager.using(self.using)
+        return _never_lazy(parents.filter(**{f"{target.attname}__in": keys}))
 
     def can_defer(self, related_model: Any) -> bool:
         """Whether ``collect`` may defer the non-referenced fields of ``related_model``: not when

@@ -2,7 +2,8 @@
 
 ``fetch_many_core`` is ``DeferredAttribute.fetch_many`` (the flat ``values_list().in_bulk()``: one
 ``BatchSize``, then one ``Evaluate`` per batch, sequentially), which ``afetch()`` runs for the peers
-of an instance. ``load_keys_core`` runs it for the key attnames a prefetch is about to read, where
+of an instance. ``load_keys_core`` runs it for the key attnames a prefetch or a deletion's collect
+phase is about to read, where
 Django would load each one synchronously through its instance's fetch mode. Both are driven by
 ``engine.runner.run_scopeless_core``; the pure halves live in ``asyncopation._django.deferred``.
 """

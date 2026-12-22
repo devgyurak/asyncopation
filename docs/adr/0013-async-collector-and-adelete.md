@@ -31,13 +31,21 @@
 - Clarifies: [ADR-0006](0006-public-api-attachment.md) Decision 1 (the wrapper of a Manager itself
   has no `adelete()`)
 - Depends on amendments made in the same PR: ADR-0001 Decision 3, ADR-0002 Decision 2, ADR-0007 Decisions 1 and 3,
-  ADR-0011 Decisions 1, 7 and 8. Depends on PR #83 (`_django/contenttypes.py`; ADR-0012 arrives with it) for
-  #22's last PR (open); PR #70 (asyncmy) is merged.
+  ADR-0011 Decisions 1, 7 and 8. Depends on PR #83 (`_django/contenttypes.py`; ADR-0012 arrives with it, merged) for
+  #22's last PR; PR #70 (asyncmy) is merged.
 - Amended: 2026-12-22 (#22, PR #94) - Decision 1 (the collect core also refuses a lazy field update,
   `SET_NULL` or `SET(value)`, whose QuerySet class overrides `update()`), Decision 10 (the same
   refusal in the divergence list; which failures of an `adelete()` caught inside a block leave it
   marked) and the Validation item on refused overrides; approved by: to be confirmed in the PR
   review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 4 changes applied)
+- Amended: 2026-12-22 (#22, PR #104) - Decision 1 (`adelete(obj)`: its checks and alias, and the
+  refusal of a model that overrides `delete()` or `adelete()`, which was left open), Decision 4 (the
+  deferred fields of the caller's instance are read on the instance's own alias), Decision 9 (the
+  temporary refusals are lifted; how the MTI parents and the generic relations are collected; what
+  stays refused), Decision 10 (the divergences of all this; the caller's instance keeps its fetch
+  mode), the list of ported code in Consequences, and one added Validation item; approved by: to be
+  confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22,
+  8 changes applied)
 
 ## Context
 Plan §4.4 lists `Collector.collect` among the Django code that runs queries while it builds its
@@ -167,7 +175,12 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    Django evaluates those rows and updates them with `UpdateQuery.update_batch`, never with
    `update()`.* The instance form has the same hazard when the model class overrides `Model.delete()`
    (Django's `Model.adelete` calls the override); whether `adelete(obj)` refuses it the same way is
-   decided in #22's last PR. Instances reached by cascade are deleted without calling
+   decided in #22's last PR. *Amended 2026-12-22 (#22, PR #104): it does: a model whose `delete` or
+   `adelete` is not Django's own function object (its own override, or one inherited from an
+   abstract base, a mixin or an MTI parent) is refused with `NotImplementedError` when
+   `adelete(obj)` is called, before it returns its coroutine; the caller calls the model's own
+   method. Inside such a method, `aq(Model.objects.filter(pk=self.pk)).adelete()` deletes the row
+   (Django's `QuerySet.delete` does not call `Model.delete` either).* Instances reached by cascade are deleted without calling
    `Model.delete`, as in Django. The delete query also drops its `prefetch_related` lookups, and so does every QuerySet
    the collect core evaluates (related objects, `GenericRelation` targets, deferred MTI parents):
    the collected instances do not need them (a divergence in query count, and the receivers' instances carry no prefetched
@@ -186,7 +199,13 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    so the whole table is never deleted without `.all()` or a filter; this clarifies ADR-0006
    Decision 1; `adelete` checks this when it is called, before it returns its coroutine); `delete` on that wrapper still raises `SyncEvaluationError` (ADR-0006 Decision 2). The instance form is the free function
    `asyncopation.deletion.adelete(obj, *, using=None, keep_parents=False)`, re-exported lazily from
-   the package root like `afetch` (implemented in #22's last PR). Django's own
+   the package root like `afetch` (implemented in #22's last PR). *Amended 2026-12-22 (#22, PR #104):
+   anything but a model instance raises `TypeError` and an instance without a pk Django's
+   `ValueError`, both when it is called; the alias is `using`, or the write router's answer for the instance; the
+   collector's `origin` is the instance. A field the instance defers and the relations read (a
+   foreign key's `to_field` target, the link to an MTI parent) is loaded first with one query, on
+   the alias the instance was loaded from, where Django loads it through the instance's fetch mode
+   (on the same alias).* Django's own
    `QuerySet.adelete` and `Model.adelete` (`sync_to_async`) are not touched and keep running the
    sync ORM in a thread; the README says so.
 
@@ -240,7 +259,10 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    entry function from the compile-only wrapper of the alias after `ensure_driver` (a `_django`
    accessor, as `supports_select_for_update_with_limit` is read) and passed to the core: no new
    scopeless request, and the core never sees a wrapper. No `Batch`: the statements run
-   sequentially in Django's order.
+   sequentially in Django's order. *Amended 2026-12-22 (#22, PR #104): the deferred fields of
+   the caller's own instance (Decision 1) are the exception to the one alias: they are read on
+   `obj._state.db`, as Django reads them, which may differ from `using`. The feature flag is still
+   that of `using`, where every other statement runs.*
 
 5. **The delete core.** `delete_core(plan)` follows `Collector.delete`: the single-object fast path
    is `MarkForRollbackOnError(delete_batch core)`; otherwise one `Atomic(core, savepoint=False)`
@@ -353,6 +375,22 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    branch builds it (ported, no query); deferred parents are loaded with one `pk__in` `Evaluate`
    per batch on `using`, instead of Django's one query per object under `FETCH_ONE` (a divergence
    in query count only). `keep_parents` arrives with the instance `adelete()`.
+   *Amended 2026-12-22 (#22, PR #104): both refusals are lifted, as described above. The children of
+   one batch whose parent field is deferred get their parents from one `Evaluate`; a link that is
+   not the child's primary key and is deferred itself is loaded before, with one query for the
+   children; a parent already cached on the child is used as it is; a missing parent row raises the
+   parent model's `DoesNotExist`, as Django's query does. The parents are read on `using`, where
+   Django asks the read router with the child as its hint. A `GenericRelation`'s rows are
+   collected with the ContentType looked up on `using` (one `Evaluate` on a cold cache). When that
+   row is missing the collect phase raises `ContentType.DoesNotExist`, as the loads of
+   [ADR-0010](0010-async-fetch-modes-afetch.md) Decision 7 and
+   [ADR-0012](0012-content-type-cache-priming.md) Decision 5 do, where Django creates the row. A
+   private field whose `bulk_related_objects` is not Django's own stays refused in the collect phase
+   (`NotImplementedError`): it is user code that may query synchronously. The parent links and the
+   deferred keys go through the ports of ADR-0010 and share their refusals and limits (Decisions 2
+   and 4 there): a parent-link descriptor or a deferred field's descriptor that is not Django's
+   own, and for the deferred keys a base manager that locks its rows, raise `NotImplementedError`,
+   and a `refresh_from_db()` override is not called.*
 
 10. **Divergences and limits** (documented in the README):
     - one more `await` boundary between the collect reads and the delete transaction (with no
@@ -378,7 +416,9 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       between makes it take the atomic path and send signals, where Django, with no `await`
       between `collect` and `delete`, decides on the registry as it was at `collect`;
     - the delete query is `FETCH_RAISE_PEERS` even when the caller set another fetch mode on the
-      QuerySet it passed: deliberate, the collected instances never lazy-load (receivers below);
+      QuerySet it passed: deliberate, the collected instances never lazy-load (receivers below;
+      *amended 2026-12-22 (#22, PR #104): the instance passed to `adelete(obj)`, and a parent
+      already cached on it, are the caller's own objects and keep their fetch mode*);
       a wrapper over a QuerySet whose cache was filled (wrapped as it is, ADR-0006 Decision 1)
       reads through a raising clone after its own `adelete()`, but another wrapper over the same
       QuerySet object, whose cache that delete emptied, evaluates it in the caller's fetch mode
@@ -394,7 +434,10 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       ADR-0001 Decision 3; ADR-0011 Decision 10); a receiver using Django's native `a*` methods
       runs on Django's sync connection with the sync receivers' caveats. Collected instances use
       `FETCH_RAISE_PEERS` ([ADR-0010](0010-async-fetch-modes-afetch.md) Decision 1), so a receiver
-      loads relations with `afetch()` and cannot lazy-load. Without receivers `asend` returns
+      loads relations with `afetch()` and cannot lazy-load (*amended 2026-12-22 (#22, PR #104): on
+      the instance passed to `adelete(obj)`, when the sync ORM or another fetch mode loaded it, a
+      lazy access raises `SynchronousOnlyOperation` in an async receiver and runs a query on Django's
+      connection in a sync one*). Without receivers `asend` returns
       without a thread or a task. All async receivers of one send run in **one shared Context**,
       which Django copies back into the caller's: one receiver's `async_atomic` pin is visible to
       its sibling receivers on any alias, so a sibling's query on that alias raises
@@ -439,7 +482,15 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       (PostgreSQL refuses further statements and rolls back at COMMIT, as under Django), and a lost
       connection breaks the block (ADR-0011 Decision 7);*
     - no parallel `Batch` in the collect phase; no `force_collection`; the deferred MTI parents in
-      one query (Decision 9).
+      one query (Decision 9);
+    - *added 2026-12-22 (#22, PR #104): `adelete(obj)` refuses a model that overrides `delete()` or
+      `adelete()` (Decision 1); a private field with its own `bulk_related_objects` and the
+      overrides ADR-0010's ports refuse are refused, a missing ContentType row raises instead of being
+      created, and the MTI parents are read on the deleting alias, not the read router's
+      (Decision 9). The parents loaded in one query are matched to their children in Python, so a
+      string key that differs from the parent's only by case or trailing spaces, which a MySQL /
+      MariaDB collation accepts, raises `DoesNotExist` (as Django's own `prefetch_related` misses
+      it).*
 
 ## Consequences
 + The collect phase is unit-testable over a recording driver and inspectable as a plan; every
@@ -457,7 +508,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
   attributes `related_updates` / `related_ids` / `alias_refcount` and the methods
   `count_active_tables` / `reset_refcounts`, `GET_ITERATOR_CHUNK_SIZE`,
   `mark_for_rollback_on_error` and the parent-link branch of
-  `ForwardOneToOneDescriptor.get_object`.
+  `ForwardOneToOneDescriptor.get_object`; *added 2026-12-22 (#22, PR #104): `Model.delete` and
+  `GenericRelation.bulk_related_objects`.*
 
 ## Validation
 This makes the collector items of ADR-0007 Validation concrete:
@@ -530,6 +582,12 @@ This makes the collector items of ADR-0007 Validation concrete:
   `None` update and `sort()` order.
 - e2e (#22's last PR, with the instance `adelete()`): an async view deletes a cascade with and
   without `@async_atomic`; a receiver scenario.
+- *Added 2026-12-22 (#22, PR #104):* differential: MTI children deleted by QuerySet, by cascade and
+  as an instance, `keep_parents`, generic relations (on a cold ContentType cache too), and
+  `adelete(obj)` beside `obj.delete()`: counts, rows, errors, signals with the instance as `origin`, the
+  statements and the instance's fields afterwards. Unit, over Django's `Collector` and the same
+  in-memory rows: deferred parents and links in one query per batch, a cached and a missing parent,
+  `keep_parents`, the deferred targets of an instance, a missing ContentType row and the refusals.
 - benchmark: `make bench-micro` shows no regression of the read path after the `run_core`
   branches; a write-path micro-benchmark (e.g. `deletion.cascade_120`) is recorded as the
   baseline.

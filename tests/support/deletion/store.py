@@ -13,9 +13,12 @@ lookup) raises ``UnsupportedFilter``, so a case never passes on a filter the sto
 from __future__ import annotations
 
 from collections.abc import Iterable
+from operator import attrgetter
 from typing import Any
 
+from django.contrib.contenttypes.models import ContentType
 from django.db.models import Model
+from django.db.models.query import ValuesListIterable
 from django.db.models.sql.where import AND, NothingNode, WhereNode
 
 from harness.catalog.models import (
@@ -24,6 +27,7 @@ from harness.catalog.models import (
     Album,
     Artist,
     Book,
+    Comment,
     DbHub,
     Fallback,
     Guard,
@@ -42,6 +46,7 @@ from tests.support.deletion.models import (
     Anchor,
     Badge,
     Bale,
+    Barge,
     Bin,
     Branch,
     Clamp,
@@ -50,14 +55,18 @@ from tests.support.deletion.models import (
     Crate,
     CustomTarget,
     Dock,
+    Ferry,
     Gate,
+    Harbor,
     Jetty,
     Latch,
     LatchNote,
     Leaf,
     Lid,
+    Load,
     LookalikeTarget,
     Node,
+    Notice,
     Oar,
     Owner,
     Pier,
@@ -74,6 +83,8 @@ from tests.support.deletion.models import (
     Target,
     Ticket,
     Track,
+    Trip,
+    Vessel,
     Wharf,
 )
 
@@ -142,6 +153,17 @@ def _copy(obj: Model, alias: str, model: Any) -> Model:
     return copied
 
 
+def _defer(obj: Model, queryset: Any) -> Model:
+    """``obj`` without the fields ``queryset``'s ``only()`` / ``defer()`` leaves out."""
+    names, defer = queryset.query.deferred_loading
+    if not names:
+        return obj
+    for field in obj._meta.concrete_fields:
+        if not field.primary_key and (bool({field.name, field.attname} & names) == defer):
+            vars(obj).pop(field.attname, None)
+    return obj
+
+
 class Store:
     """Rows per model; ``answer(queryset)`` is what evaluating ``queryset`` returns."""
 
@@ -150,18 +172,24 @@ class Store:
         for row in rows:
             self.rows.setdefault(type(row), []).append(row)
 
-    def answer(self, queryset: Any) -> list[Model]:
+    def answer(self, queryset: Any) -> list[Any]:
         query = queryset.query
         model = queryset.model
         rows = self.rows.get(model._meta.concrete_model, [])
         matched = [row for row in rows if _matches(query.where, row, query.base_table)]
-        return [_copy(row, queryset.db, model) for row in sorted(matched, key=lambda row: row.pk)]
+        copies = [_copy(row, queryset.db, model) for row in sorted(matched, key=lambda row: row.pk)]
+        if issubclass(queryset._iterable_class, ValuesListIterable):
+            # the load of a deferred field: `values_list()` rows
+            return [attrgetter(*query.values_select)(copied) for copied in copies]
+        return [_defer(copied, queryset) for copied in copies]
 
 
 # -- the seed ------------------------------------------------------------------------------------
 HUB_PK = 10
 """``hub-k`` has pk ``HUB_PK + k``."""
 HUB5_SPOKES = 5
+BOOK_TYPE = 30
+"""The pk of the books' ContentType."""
 
 
 def _hubs() -> list[Model]:
@@ -229,16 +257,20 @@ def _diamond() -> list[Model]:
 def _inheritance() -> list[Model]:
     markets = [Market(pk=800 + i, name=f"market-{i}") for i in range(3)]  # market-2: no kiosk
     kiosks = [
-        Kiosk(pk=810 + i, venue_ptr_id=810 + i, name=f"kiosk-{i}", market_id=market)
+        Kiosk(id=810 + i, venue_ptr_id=810 + i, name=f"kiosk-{i}", market_id=market)
         for i, market in enumerate([800, 800, 801])
     ]
-    return [*markets, *kiosks, Venue(pk=820, name="venue-plain")]
+    parents = [Venue(pk=kiosk.pk, name=kiosk.name) for kiosk in kiosks]
+    return [*markets, *kiosks, *parents, Venue(pk=820, name="venue-plain")]
 
 
 def _others() -> list[Model]:
     return [
         DbHub(pk=900, name="db-hub-0"),
         Book(pk=1, title="book-1", pages=10),
+        ContentType(pk=BOOK_TYPE, app_label="catalog", model="book"),
+        Comment(pk=1, content_type_id=BOOK_TYPE, object_id=1, body="on the book"),
+        Comment(pk=2, content_type_id=BOOK_TYPE + 1, object_id=1, body="on something else"),
         Target(pk=1, name="target"),
         CustomTarget(pk=1),
         LookalikeTarget(pk=1),
@@ -311,6 +343,16 @@ def _review_rows() -> list[Model]:
         Cleat(pk=1, jetty_id=1),
         Skiff(pk=1, jetty_id=1),
         Oar(pk=1, skiff_id=1),
+        # harbor-1: two ferries (a trip on each) and two barges (a load on one), each with its vessel
+        Harbor(pk=1, name="harbor-1"),
+        *(Vessel(pk=pk, name=f"vessel-{pk}") for pk in (1, 2, 3, 4)),
+        *(Ferry(id=pk, vessel_ptr_id=pk, name=f"vessel-{pk}", harbor_id=1) for pk in (1, 2)),
+        Trip(pk=1, ferry_id=1),
+        Trip(pk=2, ferry_id=2),
+        Barge(number=11, vessel_id=3, id=3, name="vessel-3", harbor_id=1),
+        Barge(number=12, vessel_id=4, id=4, name="vessel-4", harbor_id=1),
+        Load(pk=1, barge_id=11),
+        Notice(pk=1),
     ]
 
 

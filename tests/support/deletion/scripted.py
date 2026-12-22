@@ -52,9 +52,11 @@ from tests.support.deletion.models import (
     CustomTarget,
     Dock,
     Gate,
+    Harbor,
     Jetty,
     LookalikeTarget,
     Node,
+    Notice,
     Owner,
     OwnerProxy,
     Pier,
@@ -72,6 +74,7 @@ from tests.support.deletion.store import (
     seeded_store,
     where_shape,
 )
+from tests.support.related_managers import isolated_content_type_cache
 
 deletion: Any = _deletion
 
@@ -124,6 +127,12 @@ COLLECT_CASES: dict[str, Callable[[str], QuerySet[Any]]] = {
     "shelf-1": lambda alias: Shelf.objects.using(alias).filter(name="shelf-1"),
     # updated from evaluated instances: an update() override Django does not call
     "jetty-1": lambda alias: Jetty.objects.using(alias).filter(name="jetty-1"),
+    # multi-table inheritance: the parents are built from whole children, loaded for deferred ones
+    "kiosks": lambda alias: Kiosk.objects.using(alias).all(),
+    "market-with-kiosks": lambda alias: Market.objects.using(alias).filter(name="market-0"),
+    "harbor": lambda alias: Harbor.objects.using(alias).filter(name="harbor-1"),
+    # a generic relation: the comments of a book
+    "books": lambda alias: Book.objects.using(alias).all(),
 }
 """QuerySets Django's collector and ours must collect alike (the store has their rows)."""
 
@@ -139,6 +148,9 @@ REFUSED_BY_DJANGO = [
     "root-two-protecting-relations",
 ]
 """The cases Django's collector refuses (``ProtectedError`` / ``RestrictedError``)."""
+SAME_REQUESTS = sorted(set(COLLECT_CASES) - {"harbor"})
+"""The cases whose requests are Django's one to one: the deferred parents of MTI children are loaded
+with one query for the batch instead of one per child (ADR-0013 Decision 9)."""
 PLANNED_CASE_NAMES = sorted(set(COLLECT_CASES) - set(REFUSED_BY_DJANGO))
 FAST_DELETED = ["db-hub-0", "fallbacks", "loose", "rims"]
 """Cases whose QuerySet ``can_fast_delete`` (no receivers): collected without any request."""
@@ -168,9 +180,6 @@ REFUSED: dict[str, Callable[[str], QuerySet[Any]]] = {
     "set-callable": lambda alias: Target.objects.using(alias).all(),
     "custom-handler": lambda alias: CustomTarget.objects.using(alias).all(),
     "set-look-alike": lambda alias: LookalikeTarget.objects.using(alias).all(),
-    "mti-child": lambda alias: Kiosk.objects.using(alias).all(),
-    "mti-child-by-cascade": lambda alias: Market.objects.using(alias).filter(name="market-0"),
-    "generic-relation": lambda alias: Book.objects.using(alias).all(),
     # a fast delete whose QuerySet class overrides _raw_delete (re-review r1): reached through a
     # CASCADE (Crate's base manager), or as the root QuerySet itself
     "raw-delete-fast-related": lambda alias: Dock.objects.using(alias).filter(name="dock-1"),
@@ -183,6 +192,7 @@ REFUSED: dict[str, Callable[[str], QuerySet[Any]]] = {
     # a lazy field update whose QuerySet class overrides update(), or only inherits the override
     "update-set-null": lambda alias: Pier.objects.using(alias).filter(name="pier-1"),
     "update-beside-protect": lambda alias: Pontoon.objects.using(alias).filter(name="pontoon-1"),
+    "own-generic-relation": lambda alias: Notice.objects.using(alias).all(),
     "inherited-update-set-value": lambda alias: Quay.objects.using(alias).filter(name="quay-1"),
 }
 """QuerySets the collect core refuses with ``NotImplementedError`` (ADR-0013 Decisions 6, 9)."""
@@ -245,7 +255,7 @@ def _model_of(label: str) -> Any:
 
     from tests.support.deletion.models import registry
 
-    models = {model._meta.label: model for model in apps.get_models()}
+    models = {model._meta.label: model for model in apps.get_models(include_auto_created=True)}
     models.update({model._meta.label: model for model in registry.get_models()})
     return models[label]
 
@@ -446,7 +456,7 @@ def our_collect(
     variant = VARIANTS[variant_name]
     build = COLLECT_CASES.get(case) or REFUSED[case]
     queryset = build(alias)
-    with receivers_connected(variant.receivers):
+    with receivers_connected(variant.receivers), isolated_content_type_cache():
         core = collect_core(
             django_del_query(queryset),
             using=alias,
@@ -504,12 +514,42 @@ def django_collect(case: str, alias: str, variant_name: str = "postgresql") -> C
     collector = deletion.Collector(using=alias, origin=queryset)
     with (
         receivers_connected(variant.receivers),
+        isolated_content_type_cache(),
         _django_patched(seeded_store(), variant, run.trace),
     ):
         try:
             collector.collect(django_del_query(queryset))
         except UnsupportedFilter:
             raise  # a broken case, never an outcome to compare
+        except Exception as exc:
+            run.error = exc
+    run.collector = collector
+    return run
+
+
+# -- one instance -----------------------------------------------------------------------------------
+def our_instance_collect(
+    obj: Any, alias: str, *, keep_parents: bool = False, store: Store | None = None
+) -> CollectRun:
+    """``collect_instance_core`` of ``obj``."""
+    from asyncopation.deletion.collect import collect_instance_core
+
+    core = collect_instance_core(
+        obj, using=alias, can_defer_constraint_checks=True, keep_parents=keep_parents
+    )
+    with isolated_content_type_cache():
+        run = drive_collect(core, store or seeded_store(), Variant())
+    run.origin = obj
+    return run
+
+
+def django_instance_collect(obj: Any, alias: str, *, keep_parents: bool = False) -> CollectRun:
+    """What ``obj.delete(using=alias, keep_parents=keep_parents)`` collects."""
+    run = CollectRun()
+    collector = deletion.Collector(using=alias, origin=obj)
+    with isolated_content_type_cache(), _django_patched(seeded_store(), Variant(), run.trace):
+        try:
+            collector.collect([obj], keep_parents=keep_parents)
         except Exception as exc:
             run.error = exc
     run.collector = collector
@@ -669,6 +709,7 @@ __all__ = [
     "PLANNED_CASE_NAMES",
     "REFUSED",
     "REFUSED_BY_DJANGO",
+    "SAME_REQUESTS",
     "VARIANTS",
     "VARIANT_NAMES",
     "WHOLE",

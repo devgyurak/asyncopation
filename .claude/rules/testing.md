@@ -44,7 +44,7 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 |---|---|---|
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
 | `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB` |
-| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e` |
+| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill) |
 | `tests/support/` | - | the only place for helper logic; has its own unit tests when non-trivial |
 
 ## Markers
@@ -80,7 +80,26 @@ Async connections cannot see the sync test transaction, so pytest-django's defau
   needed. Table names carry a per-run random suffix so that concurrent checkouts sharing one test
   database cannot collide; they are not isolated from other connections to the same database.
   Use it for driver-level tests that execute raw SQL; ORM-level tests keep `readonly_db` /
-  `writable_db`.
+  `writable_db`, except for an ORM shape the harness does not have: throwaway models in a private
+  `Apps()` registry with suffixed table names, created and dropped by a fixture with the schema
+  editor (`tests/support/engine/mti_models.py`, the `mti_tables` fixture in
+  `tests/integration/engine/conftest.py`); add the shape to the harness instead when other tests
+  or the benchmarks would use it. MySQL/MariaDB driver tests live in `tests/integration/mysql/`: the same fixtures
+  (`scratch`, `typed`, `binary_table`, `signal_procedure`, `two_result_calls`; drivers such as
+  `single_driver` and `single_no_cursor_driver`, the buffered one) are in its `conftest.py`, the helpers
+  in `tests/support/mysql_env.py` (`create_scratch_table`, `admin_query`, `open_my_driver`,
+  `tracked_pool_threads` for per-run leak counts) and `mysql_scenarios.py`; mark them
+  `MYSQL_FAMILY` (and `MARIADB_ONLY` / `MYSQL_ONLY` with a reason).
+- A wait whose predicate asks the server (admin queries: sessions, statements running, lock
+  waits) uses `poll_server` (`tests/support/live_backend.py`, `mysql_env.py`), not `wait_until`:
+  it keeps one admin connection for the whole wait, while a new connection per 50 ms poll runs out
+  of local ports under parallel runs. `wait_until` stays for in-process state (pool counters,
+  events). A wait for a worker task to reach a state uses `wait_while_running`
+  (`tests/support/aio.py`) so the worker's own error surfaces instead of a timeout.
+- Run one integration suite per backend at a time: the committed seed of `readonly_db` /
+  `writable_db` is shared, so two concurrent runs against the same database (two checkouts, or
+  agents in parallel) fail while seeding. Scratch-table tests are safe to overlap; schema-wide
+  names (MySQL check constraints) carry the run suffix too.
 
 ## Differential testing is the default for read APIs
 For every read API compare against the sync ORM with the `differential` fixture
@@ -93,15 +112,33 @@ tzinfo, a `values()` dict's key order. Deferred fields
 (`only()`/`defer()`) are never loaded by the snapshot (in any fetch mode); they are compared as a
 `"<deferred>"` marker. `_prefetched_objects_cache` (multi-valued prefetch: reverse FK, M2M,
 GenericRelation) is out of scope until #17.
+Every differential outcome also carries its **query count** per alias, so comparing outcomes
+compares counts by default (#9; Django 6.1 counting, BEGIN / COMMIT / ROLLBACK and savepoints
+included); the afetch, cores (count / exists / aggregation, fetch, prefetch, the `async_atomic`
+cores' control trace), peers, prefetched-manager, combination-cache and filled-result-cache
+comparisons count too. Driver-level comparisons (below the executors) have no such count, and
+compile-only differentials run no query. A count mismatch is investigated, never compared away. The
+documented differences (ADR-0005 Decisions 2 and 7): a statement, stream or savepoint call the
+`async_atomic` rollback gate refuses is counted by Django only; in a broken transaction (a
+statement, stream or savepoint call of the block lost the connection or was cancelled) Django also
+counts the ROLLBACK, or COMMIT and ROLLBACK, it still tries, and on MySQL / MariaDB more (the later
+calls, the reconnection's setup statement; counts per backend in Decision 7); an outermost COMMIT or
+ROLLBACK that is the first to find the loss is counted on both sides, Django adding the ROLLBACK
+after a failed COMMIT and, on MySQL / MariaDB, its reconnection's setup statement; inside a
+`TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3).
 Add Hypothesis strategies when adding QuerySet features. Generated `only()`/`defer()` specs may
 be invalid (`FieldError`, same type on both sides); use `valid_deferred_specs()` when rows are needed.
 
 Driver-level tests (no QuerySet) use the same idea one layer lower: run the same SQL through the
 async driver and through a synchronous Django `DatabaseWrapper` built from the same settings and
 `OPTIONS`, then compare rows **and** Python types (`compare_with_sync` in
-`tests/support/drivers/reference.py`). See the `differential-testing` skill.
+`tests/support/drivers/reference.py`; MySQL/MariaDB: `compare_with_sync` / `compare_outcomes` in
+`tests/support/mysql_reference.py`, against mysqlclient). See the `differential-testing` skill.
 
 ## Backends
 Every integration test must pass on postgresql, mysql and mariadb. Backend-specific behaviour
 is expressed with parametrize ids or separate tests marked
 `@pytest.mark.skipif(VENDOR != ..., reason=...)` - never with `if` in the test body.
+Backend-specific expectations are literals in those tests (split by markers such as
+`DRAINS_STREAMS_ONLY` / `CLOSES_CURSORS_ONLY` in `tests/support/backends.py`), never constants in
+`tests/support/` that pick a value per backend: a reader sees what each backend does in the test.

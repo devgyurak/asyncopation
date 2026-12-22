@@ -21,6 +21,9 @@ class Evaluator:
     name: str
     sync: Callable[[QuerySet[Any]], Any]
     async_: Callable[[QuerySet[Any]], Awaitable[Any]]
+    counted_in_thread: bool = False
+    """The async side runs the sync ORM in a worker thread (Django core async): its queries are
+    counted there, not with `capture_queries` (`tests.support.capture.counts`)."""
 
 
 def _aq(qs: QuerySet[Any]) -> Any:
@@ -30,11 +33,11 @@ def _aq(qs: QuerySet[Any]) -> Any:
 
 
 REFERENCE: dict[str, Evaluator] = {
-    "list": Evaluator("list", list, lambda qs: collect(qs)),
-    "count": Evaluator("count", lambda qs: qs.count(), lambda qs: qs.acount()),
-    "first": Evaluator("first", lambda qs: qs.first(), lambda qs: qs.afirst()),
-    "get": Evaluator("get", lambda qs: qs.get(), lambda qs: qs.aget()),
-    "exists": Evaluator("exists", lambda qs: qs.exists(), lambda qs: qs.aexists()),
+    "list": Evaluator("list", list, lambda qs: collect(qs), True),
+    "count": Evaluator("count", lambda qs: qs.count(), lambda qs: qs.acount(), True),
+    "first": Evaluator("first", lambda qs: qs.first(), lambda qs: qs.afirst(), True),
+    "get": Evaluator("get", lambda qs: qs.get(), lambda qs: qs.aget(), True),
+    "exists": Evaluator("exists", lambda qs: qs.exists(), lambda qs: qs.aexists(), True),
 }
 
 ASYNCOPATION: dict[str, Evaluator] = {

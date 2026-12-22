@@ -11,28 +11,21 @@ import pytest
 from django.db.models import Count, QuerySet
 
 from harness.catalog.models import Author, Book, Order, Tag
-from harness.settings import VENDOR
 from tests.support.aio import wait_until
-from tests.support.alist_probe import recorded_statements
+from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.differential import (
     DifferentialResult,
     Outcome,
     error_name,
+    outcome_of,
     run_differential,
     run_sync,
 )
 from tests.support.evaluators import ASYNCOPATION, Evaluator
 from tests.support.seeded import books_manager_of, in_sync
-from tests.support.snapshot import snapshot_result
+from tests.support.slow_sql import new_token, sleep_sql, statements_running
 
 ALIAS = "default"
-# A WHERE clause that sleeps 30 seconds, per vendor (pg_sleep is PostgreSQL-only SQL).
-_SLEEP_SQL = {
-    "postgresql": "(SELECT pg_sleep(30)) IS NOT NULL",
-    "mysql": "(SELECT SLEEP(30)) IS NOT NULL",
-    "mariadb": "(SELECT SLEEP(30)) IS NOT NULL",
-}
-SLOW_SQL = _SLEEP_SQL[VENDOR]
 
 
 def failing_statement() -> QuerySet[Book]:
@@ -43,8 +36,9 @@ def unknown_alias() -> QuerySet[Book]:
     return Book.objects.using("nope")
 
 
-def slow_statement() -> QuerySet[Book]:
-    return Book.objects.extra(where=[SLOW_SQL])
+def slow_statement(pk: int, token: str) -> QuerySet[Book]:
+    """One book (one pk: MySQL / MariaDB sleep per scanned row) behind a sleep carrying `token`."""
+    return Book.objects.filter(pk=pk).extra(where=[sleep_sql(token)])
 
 
 def _books_ascending() -> QuerySet[Book]:
@@ -96,7 +90,8 @@ async def tag_as_loaded_by_sync(tag: Any) -> Any:
 
 
 async def tag_as_loaded_by_aq(tag: Any) -> Any:
-    """The same tag read through `aq()`: its instance carries FETCH_RAISE, and so does its manager."""
+    """The same tag read through `aq()`: its instance carries FETCH_RAISE_PEERS, and so does its
+    manager."""
     from asyncopation import aq
     from harness.catalog.models import Tag
 
@@ -162,47 +157,57 @@ async def gathered_alists() -> GatherOutcome:
         await run_sync(builds[0], ASYNCOPATION["list"]),
         await run_sync(builds[1], ASYNCOPATION["list"]),
     )
-    first, second = await asyncio.gather(
-        aq(builds[0]()).alist(), aq(builds[1]()).alist(), return_exceptions=True
+    first, second = await asyncio.gather(  # each outcome counted inside its own gather child
+        outcome_of(lambda: aq(builds[0]()).alist()),
+        outcome_of(lambda: aq(builds[1]()).alist()),
     )
     await wait_pool_settled()
-    return GatherOutcome(
-        sync,
-        (_outcome(first), _outcome(second)),
-        pool_in_use(),
-    )
-
-
-def _outcome(value: Any) -> Outcome:
-    if isinstance(value, BaseException):
-        return Outcome(None, type(value).__name__)
-    return Outcome(snapshot_result(value), None)
+    return GatherOutcome(sync, (first, second), pool_in_use())
 
 
 @dataclass(frozen=True)
 class CancelOutcome:
-    cancelled: bool
+    cancelled: bool  # the statement was running on the server and the task ended cancelled
+    in_flight_right_after: int  # when the cancelled task is done, before any wait
+    in_use_right_after: int
     next_rows: int
     in_use_after: int
 
 
 async def cancelled_alist_then_next() -> CancelOutcome:
-    """Cancel an `alist()` while its statement runs, then run another `alist()` on the alias."""
+    """Cancel an `alist()` once its statement runs on the server (not merely in the executor: the
+    pool acquire comes first), then run another `alist()` on the alias."""
     from asyncopation import aq
     from asyncopation.connection import registry
 
-    task = asyncio.ensure_future(aq(slow_statement()).alist())
+    pk = await in_sync(lambda: Book.objects.order_by("pk").values_list("pk", flat=True)[0])
+    token = new_token()
+    task = asyncio.ensure_future(aq(slow_statement(pk, token)).alist())
 
-    async def statement_running() -> bool:
-        return registry.in_flight(ALIAS) > 0 or task.done()  # done: it failed before running
+    seen = False
 
-    await wait_until(statement_running)
+    async def on_the_server() -> bool:
+        nonlocal seen
+        seen = await statements_running(token) >= 1
+        return seen or task.done()  # done: it failed (or ended) before it was seen
+
+    try:
+        await wait_until(on_the_server, within=10.0)
+    except BaseException:
+        task.cancel()  # never leave the statement and its connection behind a failed wait
+        await asyncio.wait([task])
+        raise
+    reached_server = seen and not task.done()  # seen on the server and still running
     task.cancel()
     (outcome,) = await asyncio.gather(task, return_exceptions=True)
+    in_flight_right_after, in_use_right_after = registry.in_flight(ALIAS), pool_in_use()
     await wait_pool_settled()
     rows = await aq(_books_ascending()).alist()
     await wait_pool_settled()
-    return CancelOutcome(isinstance(outcome, asyncio.CancelledError), len(rows), pool_in_use())
+    cancelled = reached_server and isinstance(outcome, asyncio.CancelledError)
+    return CancelOutcome(
+        cancelled, in_flight_right_after, in_use_right_after, len(rows), pool_in_use()
+    )
 
 
 @dataclass(frozen=True)
@@ -245,10 +250,12 @@ async def gathered_union_values_on_one_wrapper() -> GatheredUnionOutcome:
     sync = await run_sync(_union_values, ASYNCOPATION["list"])
     wrapper = aq(_union_values())
     before = dict(wrapper.queryset.query.selected or {})
-    first, second = await asyncio.gather(wrapper.alist(), wrapper.alist(), return_exceptions=True)
+    first, second = await asyncio.gather(  # each one counted inside its own gather child
+        outcome_of(wrapper.alist), outcome_of(wrapper.alist)
+    )
     return GatheredUnionOutcome(
         sync,
-        (_outcome(first), _outcome(second)),
+        (first, second),
         before,
         dict(wrapper.queryset.query.selected or {}),
     )
@@ -284,7 +291,8 @@ async def _cache_outcome(original: QuerySet[Book]) -> CacheOutcome:
 
 @dataclass(frozen=True)
 class PrefetchOutcome:
-    statements: list[str]
+    queries: Counts  # (#9) per alias, asyncopation's
+    sync_queries: Counts  # Django's
     async_pks: list[Any]
     sync_pks: list[Any]
 
@@ -299,15 +307,19 @@ async def alist_of_a_prefetched_manager() -> PrefetchOutcome:
     from asyncopation import aq
 
     author = await in_sync(_author_with_prefetched_books)
-    with recorded_statements() as log:
+    expected: list[Any] = []
+    sync_queries = await in_sync(lambda: _counts_of(lambda: expected.extend(author.books.all())))
+    with AsyncCounter() as counter:
         rows = await aq(author.books).alist()
-    expected = author.books.all()
-    return PrefetchOutcome(list(log), [r.pk for r in rows], [r.pk for r in expected])
+    return PrefetchOutcome(
+        counter.counts, sync_queries, [r.pk for r in rows], [r.pk for r in expected]
+    )
 
 
 @dataclass(frozen=True)
 class PrefetchedAllOutcome:
-    statements: list[str]
+    queries: Counts  # (#9) per alias, asyncopation's
+    sync_queries: Counts  # Django's
     same_objects: list[bool]
     expected_count: int
 
@@ -318,11 +330,13 @@ async def alist_of_all_of_a_prefetched_manager() -> PrefetchedAllOutcome:
     from asyncopation import aq
 
     author = await in_sync(_author_with_prefetched_books)
-    expected = list(author.books.all())
-    with recorded_statements() as log:
+    expected: list[Any] = []
+    sync_queries = await in_sync(lambda: _counts_of(lambda: expected.extend(author.books.all())))
+    with AsyncCounter() as counter:
         rows = await aq(author.books).all().alist()
     return PrefetchedAllOutcome(
-        list(log),
+        counter.counts,
+        sync_queries,
         [row is cached for row, cached in zip(rows, expected, strict=True)],
         len(expected),
     )
@@ -330,8 +344,8 @@ async def alist_of_all_of_a_prefetched_manager() -> PrefetchedAllOutcome:
 
 @dataclass(frozen=True)
 class PrefetchedAllAllOutcome:
-    statements: int
-    sync_statements: int
+    statements: Counts  # (#9) per alias, asyncopation's
+    sync_statements: Counts  # Django's
 
 
 async def alist_of_all_of_all_of_a_prefetched_manager() -> PrefetchedAllAllOutcome:
@@ -340,16 +354,16 @@ async def alist_of_all_of_all_of_a_prefetched_manager() -> PrefetchedAllAllOutco
     from asyncopation import aq
 
     author = await in_sync(_author_with_prefetched_books)
-    sync_log = await in_sync(lambda: _statements_of(lambda: list(author.books.all().all())))
-    with recorded_statements() as log:
+    sync_counts = await in_sync(lambda: _counts_of(lambda: list(author.books.all().all())))
+    with AsyncCounter() as counter:
         await aq(author.books).all().all().alist()
-    return PrefetchedAllAllOutcome(len(log), sync_log)
+    return PrefetchedAllAllOutcome(counter.counts, sync_counts)
 
 
 @dataclass(frozen=True)
 class PrefetchedReadOutcome:
-    statements: int
-    sync_statements: int
+    statements: Counts  # (#9) per alias, asyncopation's
+    sync_statements: Counts  # Django's
     async_result: Any
     sync_result: Any
 
@@ -414,7 +428,7 @@ def _read_runs(manager: Any, wrapper: Any, pk: int) -> dict[str, tuple[Any, Any]
     }
 
 
-def _sync_prefetched_read(subject: str, name: str) -> tuple[int, Any]:
+def _sync_prefetched_read(subject: str, name: str) -> tuple[Counts, Any]:
     manager = prefetched_manager(subject)
     cached = list(manager.all())
     sync_call = _read_runs(manager, None, cached[0].pk if cached else 0)[name][0]
@@ -426,7 +440,7 @@ def _sync_prefetched_read(subject: str, name: str) -> tuple[int, Any]:
         except Exception as error:
             result.append(("error", error_name(error), str(error)))
 
-    return _statements_of(run), result[0]
+    return _counts_of(run), result[0]
 
 
 async def read_of_a_prefetched_manager(subject: str, name: str) -> PrefetchedReadOutcome:
@@ -441,12 +455,12 @@ async def read_of_a_prefetched_manager(subject: str, name: str) -> PrefetchedRea
     cached = await in_sync(lambda: list(manager.all()))
     wrapper = aq(manager)
     run = _read_runs(manager, wrapper, cached[0].pk if cached else 0)[name][1]
-    with recorded_statements() as log:
+    with AsyncCounter() as counter:
         try:
             result = ("ok", await run())
         except Exception as error:
             result = ("error", error_name(error), str(error))
-    return PrefetchedReadOutcome(len(log), sync_statements, result, sync_result)
+    return PrefetchedReadOutcome(counter.counts, sync_statements, result, sync_result)
 
 
 def _filled_orders() -> Any:
@@ -498,7 +512,7 @@ async def _instance_read_over_a_shared_cache(subject: str, read: str) -> tuple[A
 
 async def relation_access_after_a_read_over_a_shared_cache(subject: str, read: str) -> str:
     """`ok` or the exception name of reading a relation of the instance the read returned: the
-    engine's own clones are FETCH_RAISE, whatever mode the shared cache was filled in."""
+    engine's own clones are FETCH_RAISE_PEERS, whatever mode the shared cache was filled in."""
     instance, relation = await _instance_read_over_a_shared_cache(subject, read)
     try:
         getattr(instance, relation)
@@ -507,10 +521,10 @@ async def relation_access_after_a_read_over_a_shared_cache(subject: str, read: s
     return "ok"
 
 
-async def instance_mode_after_a_read_over_a_shared_cache(subject: str, read: str) -> str:
-    """The fetch mode class name of the instance the read returned, without touching a relation."""
+async def instance_mode_after_a_read_over_a_shared_cache(subject: str, read: str) -> Any:
+    """The fetch mode of the instance the read returned, without touching a relation."""
     instance, _ = await _instance_read_over_a_shared_cache(subject, read)
-    return type(instance._state.fetch_mode).__name__
+    return instance._state.fetch_mode
 
 
 async def _first_of(awaitable: Any) -> Any:
@@ -539,13 +553,11 @@ async def _pks_of(wrapper: Any) -> list[int]:
     return [row.pk async for row in wrapper]
 
 
-def _statements_of(run: Callable[[], Any]) -> int:
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
-
-    with CaptureQueriesContext(connection) as captured:
+def _counts_of(run: Callable[[], Any]) -> Counts:
+    """The query counts per alias of ``run()`` on the sync ORM (#9)."""
+    with SyncCounter() as counter:
         run()
-    return len(captured.captured_queries)
+    return counter.counts
 
 
 # (an empty QuerySet, a QuerySet whose cache is filled) -> the combination, and the statements Django
@@ -560,8 +572,8 @@ FILLED_OPERAND_SHAPES = [
 
 @dataclass(frozen=True)
 class FilledOperandOutcome:
-    sync_statements: int
-    statements: int
+    sync_statements: Counts  # (#9) per alias, Django's
+    statements: Counts  # asyncopation's
     same_pks: bool
     row_count: int
 
@@ -570,15 +582,12 @@ def _filled_operand_books() -> QuerySet[Book]:
     return Book.objects.filter(pages__gt=300).order_by("-pk")
 
 
-def _sync_filled_operand(shape: Callable[[Any, Any], Any]) -> tuple[int, list[int]]:
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
-
+def _sync_filled_operand(shape: Callable[[Any, Any], Any]) -> tuple[Counts, list[int]]:
     filled = _filled_operand_books()
     list(filled)
-    with CaptureQueriesContext(connection) as captured:
+    with SyncCounter() as counter:
         rows = list(shape(Book.objects.none(), filled))
-    return len(captured.captured_queries), [row.pk for row in rows]
+    return counter.counts, [row.pk for row in rows]
 
 
 async def alist_of_a_combination_with_a_filled_operand(
@@ -590,17 +599,17 @@ async def alist_of_a_combination_with_a_filled_operand(
     sync_statements, sync_pks = await in_sync(lambda: _sync_filled_operand(shape))
     filled = aq(_filled_operand_books())
     await filled.alist()
-    with recorded_statements() as log:
+    with AsyncCounter() as counter:
         rows = await shape(aq(Book.objects.none()), filled).alist()
     return FilledOperandOutcome(
-        sync_statements, len(log), [row.pk for row in rows] == sync_pks, len(rows)
+        sync_statements, counter.counts, [row.pk for row in rows] == sync_pks, len(rows)
     )
 
 
 @dataclass(frozen=True)
 class FilledOperandReadOutcome:
-    sync_statements: int
-    statements: int
+    sync_statements: Counts  # (#9) per alias, Django's
+    statements: Counts  # asyncopation's
     sync_result: Any
     async_result: Any
 
@@ -633,11 +642,11 @@ FILLED_OPERAND_READS = [
 
 def _sync_filled_operand_read(
     shape: Callable[[Any, Any], Any], operation: str
-) -> tuple[int, Any, Any]:
+) -> tuple[Counts, Any, Any]:
     filled = _filled_operand_books()
     list(filled)
     combined = shape(Book.objects.none(), filled)
-    statements = _statements_of(lambda: _SYNC_OPERATIONS[operation](combined))
+    statements = _counts_of(lambda: _SYNC_OPERATIONS[operation](combined))
     return statements, _SYNC_OPERATIONS[operation](combined), filled
 
 
@@ -652,9 +661,9 @@ async def read_of_a_combination_with_a_filled_operand(
         lambda: _sync_filled_operand_read(shape, operation)
     )
     combined = shape(aq(Book.objects.none()), aq(filled))
-    with recorded_statements() as log:
+    with AsyncCounter() as counter:
         async_result = await _ASYNC_OPERATIONS[operation](combined)
-    return FilledOperandReadOutcome(sync_statements, len(log), sync_result, async_result)
+    return FilledOperandReadOutcome(sync_statements, counter.counts, sync_result, async_result)
 
 
 def _filled_identity_manager() -> Any:
@@ -671,14 +680,11 @@ def _filled_identity_manager() -> Any:
     return _Manager()
 
 
-def _sync_same_all() -> tuple[int, list[int]]:
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
-
+def _sync_same_all() -> tuple[Counts, list[int]]:
     manager = _filled_identity_manager()
-    with CaptureQueriesContext(connection) as captured:
+    with SyncCounter() as counter:
         rows = list(manager.get_queryset().same().all())
-    return len(captured.captured_queries), [row.pk for row in rows]
+    return counter.counts, [row.pk for row in rows]
 
 
 async def alist_of_all_of_a_user_method_result_over_a_prefetched_manager() -> FilledOperandOutcome:
@@ -688,16 +694,17 @@ async def alist_of_all_of_a_user_method_result_over_a_prefetched_manager() -> Fi
 
     sync_statements, sync_pks = await in_sync(_sync_same_all)
     manager = await in_sync(_filled_identity_manager)
-    with recorded_statements() as log:
+    with AsyncCounter() as counter:
         rows = await aq(manager).same().all().alist()
     return FilledOperandOutcome(
-        sync_statements, len(log), [row.pk for row in rows] == sync_pks, len(rows)
+        sync_statements, counter.counts, [row.pk for row in rows] == sync_pks, len(rows)
     )
 
 
 @dataclass(frozen=True)
 class AllAfterAlistOutcome:
-    statements: list[str]
+    queries: Counts  # (#9) per alias, asyncopation's second `alist()`
+    sync_queries: Counts  # Django's second `list(manager.all())`
     rows: int
     expected: int
 
@@ -709,8 +716,16 @@ async def alist_of_all_after_alist() -> AllAfterAlistOutcome:
 
     wrapper = aq(Author.objects)
     await wrapper.alist()
-    with recorded_statements() as log:
+    with AsyncCounter() as counter:
         rows = await wrapper.all().alist()
-    return AllAfterAlistOutcome(
-        list(log), len(rows), len(await in_sync(lambda: list(Author.objects.all())))
-    )
+    sync_queries, expected = await in_sync(_sync_all_after_list)
+    return AllAfterAlistOutcome(counter.counts, sync_queries, len(rows), expected)
+
+
+def _sync_all_after_list() -> tuple[Counts, int]:
+    """Django's `manager = Author.objects; list(manager.all()); list(manager.all())`: the counts
+    of the second read and its number of rows."""
+    manager = Author.objects
+    list(manager.all())
+    rows: list[Any] = []
+    return _counts_of(lambda: rows.extend(manager.all())), len(rows)

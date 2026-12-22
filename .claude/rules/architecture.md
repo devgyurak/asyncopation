@@ -20,9 +20,12 @@ apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
 deletion | prefetch   sans-I/O cores (Collector, prefetch_one_level)
-fetch
-engine         CompiledQuery, materializer (results_iter seam), sans-I/O runner
-transaction    async_atomic, savepoints, async on_commit
+fetch          afetch() and its cores (#15); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
+engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
+               the single-level prefetch core (prefetch_level), get_core (QuerySet.get as a scopeless core),
+               the write requests (ROWCOUNT Execute, Atomic, MarkForRollbackOnError, SendSignal) and
+               the write cores (engine.write, #22)
+transaction    async_atomic, savepoints, async on_commit, the internal mark_for_rollback_on_error
 connection     executors (borrowed/pinned, `executor.py`), registry (alias, loop), lifecycle, hooks
 drivers | compile
 _django        sole importer of non-public Django APIs (and the one reader of the app registry, `_django.apps`)
@@ -51,7 +54,8 @@ errors         (outside the stack) public exceptions such as ConcurrentQueryErro
 ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycle, 0005 hooks,
 0006 public API attachment, 0007 sans-I/O ports and `_django`, 0008 compile-only wrapper and
 `compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`,
-0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming (`docs/adr/`). Code must follow them;
+0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming, 0013 async
+`Collector`, `aq(qs).adelete()` and the engine write requests (`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)
@@ -101,12 +105,14 @@ Every private Django attribute accessed directly is a ledger `[[attribute]]` ent
 the drift test. See the `port-django-internals` skill.
 
 ## Public API
-`aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `async_atomic`, `configure()` / `setup()` /
+`aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `async_atomic` and `on_commit` (ADR-0011), `configure()` / `setup()` /
 `close()`, the ASGI lifespan wrapper, `ConcurrentQueryError` and `SyncEvaluationError` (`asyncopation.errors`,
 re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
 `AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`; ADR-0010, #15; the `FETCH_RAISE_PEERS` mode object in
 `_django.fetch_modes` is not public) and
-`asyncopation.testing` (`__all__`: `RecordingDriver`, `RecordingConnection`, `Statement`,
-`NoQueuedResult`, `Capabilities`, `ExecResult`). `asyncopation.drivers` is internal and
+`asyncopation.testing` (`__all__`: `capture_queries`, `assert_num_queries`, `QueryCapture`,
+`CapturedQuery`, `RecordingDriver`, `RecordingConnection`, `Statement`, `NoQueuedResult`,
+`Capabilities`, `ExecResult`). `asyncopation.drivers` is internal and
 experimental, not public API.
+A public API that pins a connection outside a transaction must first settle ADR-0001 Decision 6c's MySQL/MariaDB limit (maintainer decision 2026-11-30).
 Changing a public signature needs an ADR (`write-adr` skill) and a CHANGELOG entry.

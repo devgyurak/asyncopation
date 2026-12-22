@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
+from django.db import DEFAULT_DB_ALIAS
 
+from tests.support.capture.counts import fresh_capture
 from tests.support.differential import QuerySetFactory
 from tests.support.snapshot import DEFERRED_TYPE, snapshot_result
 
@@ -15,7 +15,7 @@ def evaluate_and_snapshot_query_counts(
     build: QuerySetFactory, fetch_mode: Any
 ) -> tuple[int, int, int]:
     """``(rows, queries to evaluate the queryset, queries run by snapshotting its rows)``."""
-    with CaptureQueriesContext(connection) as context:
+    with fresh_capture(DEFAULT_DB_ALIAS) as context:
         rows = list(build().fetch_mode(fetch_mode))
         evaluated = len(context)
         snapshot_result(rows)

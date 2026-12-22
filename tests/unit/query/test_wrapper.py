@@ -4,10 +4,12 @@ import pytest
 from django.db.models import FETCH_ONE, FETCH_RAISE, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation import aq
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.query import AsyncQuerySet
 from harness.catalog.models import Book
 from tests.support.aq_wrapper import (
     CACHED_ROW,
+    RAISING_MODES,
     NotAQuerySetDuckSource,
     NotAQuerySetManager,
     SharedDuckSource,
@@ -54,11 +56,11 @@ def test_aq_of_an_aq_returns_the_same_wrapper():
     assert again is wrapper
 
 
-def test_aq_applies_the_raise_fetch_mode_to_the_wrapped_queryset():
+def test_aq_applies_the_raise_peers_fetch_mode_to_the_wrapped_queryset():
     # when
     wrapper = aq(fresh_books())
     # then
-    assert wrapper.queryset._fetch_mode is FETCH_RAISE
+    assert wrapper.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_aq_does_not_mutate_the_queryset_it_was_given():
@@ -89,22 +91,33 @@ def test_aq_of_an_unevaluated_queryset_clones_it():
     assert wrapper.queryset is not original
 
 
-def test_aq_of_a_queryset_that_is_already_fetch_raise_still_clones_it():
+@pytest.mark.parametrize("mode", RAISING_MODES)
+def test_aq_of_a_queryset_that_is_already_in_a_raising_mode_still_clones_it(mode):
     # given
-    original = raise_mode_books()
+    original = raise_mode_books(mode)
     # when
     wrapper = aq(original)
     # then
     assert wrapper.queryset is not original
 
 
-def test_aq_of_a_fetch_raise_queryset_leaves_the_mode_and_cache_of_the_original_alone():
+@pytest.mark.parametrize("mode", RAISING_MODES)
+def test_aq_of_a_queryset_in_a_raising_mode_leaves_the_mode_and_cache_of_the_original_alone(mode):
     # given
-    original = raise_mode_books()
+    original = raise_mode_books(mode)
     # when
     aq(original)
     # then
-    assert (original._fetch_mode, original._result_cache) == (FETCH_RAISE, None)
+    assert (original._fetch_mode, original._result_cache) == (mode, None)
+
+
+def test_aq_of_a_django_fetch_raise_queryset_wraps_a_fetch_raise_peers_clone():
+    # given
+    original = raise_mode_books(FETCH_RAISE)
+    # when
+    wrapper = aq(original)
+    # then
+    assert wrapper.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_aq_of_a_duck_typed_source_clones_what_its_get_queryset_returns():
@@ -141,7 +154,7 @@ def test_aq_of_a_real_manager_switches_its_fresh_queryset_in_place():
     wrapper = aq(manager)
     # then
     assert wrapper.queryset is manager.shared
-    assert wrapper.queryset._fetch_mode is FETCH_RAISE
+    assert wrapper.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_aq_of_a_manager_with_a_filled_cache_leaves_the_fetch_mode_of_that_queryset_alone():
@@ -163,18 +176,31 @@ def test_all_of_a_duck_typed_source_wrapper_consumes_the_sticky_filter_as_a_quer
     assert again.queryset.query.filter_is_sticky is False
 
 
-def test_aq_of_a_manager_whose_queryset_is_already_fetch_raise_clones_it():
+@pytest.mark.parametrize("mode", RAISING_MODES)
+def test_aq_of_a_manager_whose_queryset_is_already_in_a_raising_mode_clones_it(mode):
     # given
-    manager = raise_mode_manager()
+    manager = raise_mode_manager(mode)
     # when
     wrapper = aq(manager)
     # then
     assert wrapper.queryset is not manager.shared
+    assert wrapper.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
-def test_aq_of_a_manager_whose_queryset_is_already_fetch_raise_leaves_its_cache_alone():
+@pytest.mark.parametrize("mode", RAISING_MODES)
+def test_aq_of_a_manager_whose_queryset_is_already_in_a_raising_mode_leaves_its_mode_alone(mode):
     # given
-    manager = raise_mode_manager()
+    manager = raise_mode_manager(mode)
+    # when
+    aq(manager)
+    # then
+    assert manager.shared._fetch_mode is mode
+
+
+@pytest.mark.parametrize("mode", RAISING_MODES)
+def test_aq_of_a_manager_whose_queryset_is_already_in_a_raising_mode_leaves_its_cache_alone(mode):
+    # given
+    manager = raise_mode_manager(mode)
     # when
     aq(manager)
     # then
@@ -230,9 +256,10 @@ def test_all_of_a_manager_wrapper_whose_cache_alist_filled_gives_a_new_queryset(
     assert again.queryset._result_cache is None
 
 
-def test_all_of_a_manager_wrapper_over_a_fetch_raise_queryset_gives_a_new_queryset():
+@pytest.mark.parametrize("mode", RAISING_MODES)
+def test_all_of_a_manager_wrapper_over_a_queryset_in_a_raising_mode_gives_a_new_queryset(mode):
     # given
-    manager = raise_mode_manager()
+    manager = raise_mode_manager(mode)
     wrapper = aq(manager)
     # when
     again = wrapper.all()
@@ -350,13 +377,16 @@ def test_all_of_a_queryset_wrapper_does_not_invent_a_sticky_filter():
     assert again.queryset.query.filter_is_sticky is False
 
 
-def test_a_queryset_of_another_fetch_mode_returned_by_a_proxied_method_is_cloned_into_fetch_raise():
+@pytest.mark.parametrize("stored", ["shared_other_mode", "shared_django_raise_mode"])
+def test_a_queryset_of_another_fetch_mode_returned_by_a_proxied_method_is_cloned_into_fetch_raise_peers(
+    stored,
+):
     # given
     wrapper = aq(foreign_mode_queryset())
     # when
-    returned = wrapper.shared_other_mode()
+    returned = getattr(wrapper, stored)()
     # then
-    assert returned.queryset._fetch_mode is FETCH_RAISE
+    assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_a_queryset_returned_by_a_proxied_method_is_not_mutated_when_it_is_wrapped():
@@ -374,7 +404,7 @@ def test_aq_of_a_many_to_many_manager_keeps_the_pending_sticky_filter():
     wrapper = aq(tag_books_manager())
     # then
     assert wrapper.queryset.query.filter_is_sticky is True
-    assert wrapper.queryset._fetch_mode is FETCH_RAISE
+    assert wrapper.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_a_class_valued_attribute_is_returned_as_it_is():

@@ -49,3 +49,19 @@ async def test_a_cancel_breaks_the_pin_only_while_a_transaction_is_open(execenv,
     outcome = await broken_after(execenv, steps)
     # then
     assert outcome is broken
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        P(["begin_disconnects"], id="fresh-pin"),
+        P(["cancel", "begin_disconnects"], id="after-a-cancelled-statement"),
+    ],
+)
+async def test_a_lost_connection_at_begin_breaks_the_pin(execenv, steps):
+    # a lost connection at `begin()`, as asyncmy leaves it after a cancelled statement (ADR-0001
+    # 6c), breaks the pin although no transaction is open
+    # when
+    outcome = await broken_after(execenv, steps)
+    # then
+    assert outcome is True

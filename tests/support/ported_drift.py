@@ -1,0 +1,374 @@
+"""AST pins of the Django functions the `afetch()` work (ADR-0010 Decision 9), `async_atomic`
+(ADR-0011) and the engine write path (ADR-0013 Decisions 7 and 8) port or rely on.
+
+A ported function is split at its I/O seam, so its AST cannot be compared with ours (the MySQL
+wrapper's ports can, ``mysql_source_drift``). Instead each Django function's AST (no line numbers,
+no comments; docstrings included) is pinned by digest. ``PORTED`` holds the functions we ported,
+``REUSED`` the ones we call as they are because they run no I/O on the paths we accept (a change
+could add some). Django's source is parsed, never executed, so the pins run in the ``django-main``
+canary too. The dump is the same on every supported Python (3.13 stopped dumping empty fields by
+default).
+
+Each pin is the set of digests that have been reviewed: the first is the version the ledger's
+``verified_against`` names, the next ones are upstream (Django main) versions someone read the diff
+of and found harmless for the port or the no-I/O claim. The drift test passes when the installed
+function's digest is in its set and otherwise fails naming the function and its digest, so a red
+canary means only an upstream change nobody has reviewed yet. When the installed Django is the
+``verified_against`` version, the first digest must be the installed one, and that version must be
+the Django ``uv.lock`` pins (so a lock bump fails until the ledger and the pins are moved too).
+
+- The canary reports an unreviewed digest (Django main changed a pinned function; leave
+  ``verified_against`` alone): read the upstream diff. If the port and the no-I/O claim still hold,
+  add the digest (``function_digest(path, qualname, root=<scratch copy of that Django's package>)``,
+  the same on Python 3.12 and 3.13+; never change the locked environment) with a comment: review
+  date, upstream commit, what changed, why it is harmless. If they do not hold, do not add it: the
+  canary stays red until the port is adapted so that it holds on both versions, or (a ``REUSED``
+  function that now does I/O) ported and moved to ``PORTED``, possibly with the next Django minor;
+  tell the maintainer.
+- The ledger's ``verified_against`` moves to a new Django version (an upgrade): re-read the ports
+  against the diff, then keep only the new version's digest in each set (reviewed main digests go
+  too; the canary reports main again and it is reviewed against the new base).
+- Port or rely on another function: add its pin here, list the module that carries its
+  ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger. A private helper that a
+  ``REUSED`` function calls (``_run_parallel`` behind ``Signal.asend``) has no ledger entry of its
+  own: ``CALLED_BY`` names the function whose entry covers it.
+
+Known gap: a digest covers the function's own AST, not the module-level names it uses (an upstream
+change that only rebinds an imported name, as 816ea69cb8d2 rebound ``cached_property``, would not
+move it); read the module's import changes when reviewing a diff.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+import django
+
+_DJANGO = Path(django.__file__).resolve().parent
+_ROOT = Path(__file__).resolve().parents[2]
+_SRC = _ROOT / "src" / "asyncopation"
+_LEDGER = _ROOT / "docs" / "django-api-ledger.toml"
+_DESCRIPTORS = "db/models/fields/related_descriptors.py"
+_RELATED = "db/models/fields/related.py"
+_QUERY_UTILS = "db/models/query_utils.py"
+# Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
+_DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
+
+type Pins = dict[tuple[str, str], tuple[str, ...]]
+
+# (path below the django package, qualified name) -> the reviewed digests of its AST, the ledger's
+# `verified_against` version first.
+PORTED: Pins = {
+    ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
+    ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
+    # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
+    # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
+    # the peers list (#15, PR #85, ADR-0006 Decision 4).
+    ("db/models/query.py", "QuerySet.get"): ("be0e06fdd7ff7cd4",),
+    ("db/models/query.py", "QuerySet.first"): ("f7060eb84d25d0cb",),
+    ("db/models/query.py", "RelatedPopulator.populate"): ("2564666f090a9f1d",),
+    # The engine write path of #22 (ADR-0013 Decisions 7 and 8): `_django/update.py`,
+    # `_django/deletion.py`, `engine/write.py` and `transaction/atomic.py`.
+    ("db/models/query.py", "QuerySet._raw_delete"): ("4ddce080db3f95d8",),
+    ("db/models/query.py", "QuerySet.update"): ("71509f490573c17a",),
+    ("db/models/sql/subqueries.py", "DeleteQuery.delete_batch"): ("2af8db7dba3d6d75",),
+    ("db/models/sql/subqueries.py", "DeleteQuery.do_query"): ("d5eb9a0150dee377",),
+    ("db/models/sql/subqueries.py", "UpdateQuery.update_batch"): ("a4b159e19d2e2cbf",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"): ("4514db359f38d2b7",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.execute_sql"): ("e7866e42f4c6657b",),
+    ("db/transaction.py", "mark_for_rollback_on_error"): ("97fafcb60e9d6bdf",),
+    # The async Collector and `aq(qs).adelete()` of #22 (ADR-0013 Decisions 1 to 6): the pure half
+    # of `Collector` (the class digest covers `add`, `can_fast_delete`, `related_objects`, `sort`
+    # and every other method) and the handlers in `_django/deletion.py`, `collect` and the
+    # handlers it runs inline in `deletion/collect.py`, `delete` in `deletion/delete.py` and the
+    # `QuerySet.delete` preamble in `_django/deletion.py` and `deletion/api.py`.
+    ("db/models/deletion.py", "Collector"): ("4cb617842235cfe0",),
+    ("db/models/deletion.py", "Collector.collect"): ("b8a105fc95b69269",),
+    ("db/models/deletion.py", "Collector.delete"): ("0f9645fad2546588",),
+    ("db/models/deletion.py", "Collector.get_del_batches"): ("21f47d9022e3159f",),
+    ("db/models/deletion.py", "Collector.clear_restricted_objects_from_queryset"): (
+        "628a33b92026cddb",
+    ),
+    ("db/models/deletion.py", "CASCADE"): ("1518ee1fd8217909",),
+    ("db/models/deletion.py", "PROTECT"): ("311d1d8ccf1ac7c6",),
+    ("db/models/deletion.py", "RESTRICT"): ("f6f3023454e5068b",),
+    ("db/models/deletion.py", "SET"): ("318aedd500447be5",),
+    ("db/models/deletion.py", "SET_NULL"): ("b5d9df5e853bc213",),
+    ("db/models/deletion.py", "SET_DEFAULT"): ("a470956f858ff819",),
+    ("db/models/query.py", "QuerySet.delete"): ("a9112844062ea6c1",),
+    # The ADR-0011 ports in `transaction/atomic.py` (#19), named by its headers.
+    ("db/transaction.py", "atomic"): ("5de3dcc9cb68e09e",),
+    ("db/transaction.py", "Atomic"): ("24571586fe91b3b0",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.on_commit"): ("2817346f60fbe424",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.run_and_clear_commit_hooks"): (
+        "4fd8ba344ddd4034",
+    ),
+    # The relation fetchers of `afetch()` (#15, PR 3; `_django/fetch.py`, `fetch/`).
+    ("db/models/fetch_modes.py", "FetchPeers.fetch"): ("d85aed872e9725d2",),
+    (_DESCRIPTORS, "_traverse_ancestors"): ("e81342348d84da9e",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.__get__"): (
+        "e13b6e92a927a3fb",
+        # Django main and stable/6.1.x (6.1.4), reviewed 2026-11-30 (main at 7028aa69a231):
+        # c67d872765e0 "Fixed #37513 -- Raised DoesNotExist for missing non-nullable FKs with
+        # FETCH_PEERS" (backport 0ad3aec64111). After `fetch()`, `__get__` no longer returns the
+        # cached value as it is: it goes through the null check, so a non-null relation that
+        # `fetch_many` cached as None (a dangling key) raises `RelatedObjectDoesNotExist` on the
+        # first access too. Not harmless as such: the port holds on both because it is adapted
+        # (`_django.fetch._FIXED_37513` selects `forward_after_fetch_614` on 6.1.4+); the digest
+        # of the selected variant is tied to the installed one (GET_VARIANT_DIGESTS).
+        "7b00a12b8649a03f",
+    ),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.fetch_one"): ("10d1730ae548c295",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.fetch_many"): ("0b17df4a0ce276cb",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_object"): ("fd1b31549cdb8ecd",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_prefetch_querysets"): ("fedfffcb541eb995",),
+    (_DESCRIPTORS, "ForwardOneToOneDescriptor.get_object"): ("fbd534f17637b31f",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.__get__"): ("b8cee7a6a919862e",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.fetch_one"): ("9e0299b1f959855b",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.fetch_many"): ("171501f5d8fdccbd",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.get_prefetch_querysets"): ("0be7db77372ee4a1",),
+    # The deferred-field fetcher and the nested attname loads of `afetch()` (#15, PR 4;
+    # `_django/deferred.py`, `fetch/field.py`, `_django/fetch.py`'s `deferred_read`). The same digests
+    # on 6.1.3, stable/6.1.x (6.1.4 alpha) and main, checked 2026-12-01.
+    (_QUERY_UTILS, "DeferredAttribute.__get__"): ("1654febd11992b7c",),
+    (_QUERY_UTILS, "DeferredAttribute._check_parent_chain"): ("5280494f4eb4fa72",),
+    (_QUERY_UTILS, "DeferredAttribute.fetch_one"): ("74c2007e5ebdfc3e",),
+    (_QUERY_UTILS, "DeferredAttribute.fetch_many"): ("637931d7efc09554",),
+    ("db/models/base.py", "Model.refresh_from_db"): ("0069ebaa6af9ec14",),
+    ("db/models/query.py", "QuerySet.in_bulk"): ("92897af0c210b2c5",),
+    (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
+}
+
+# The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
+# (`_django.fetch.uses_6_1_4_get()`): the installed digest must be the selected variant's, so a
+# release that reverted or changed the fix fails even though both digests are reviewed.
+GET_VARIANT_DIGESTS = {False: "e13b6e92a927a3fb", True: "7b00a12b8649a03f"}
+
+# Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
+REUSED: Pins = {
+    ("db/models/query.py", "get_prefetcher"): (
+        "7ecec15d124d64cc",
+        # Django main, reviewed 2026-11-30 (main at 7028aa69a231): 816ea69cb8d2 "Refs #30949 --
+        # Replaced django.utils.functional.cached_property with functools.cached_property".
+        # `is_to_attr_fetched` now tests `isinstance(getattr(model, to_attr, None),
+        # (functools.cached_property, functional.cached_property))` instead of Django's own class
+        # alone; nothing else in the function changed (512b92a493f8 only adds a comment). Harmless:
+        # it still reads a class attribute only (no I/O), and for the plain forward FK the class
+        # attribute is the descriptor, which has `get_prefetch_querysets` with `through_attr ==
+        # to_attr`, so `is_fetched` is still `descriptor.is_cached`; `prepare_level` answers a
+        # concrete field before `get_prefetcher` is called.
+        "cdd939f90f9a3b0a",
+    ),
+    ("db/models/query.py", "normalize_prefetch_lookups"): ("5af2f9557f18d99e",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_queryset"): ("5d79a247e186d98b",),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.is_cached"): ("03d9517ebb1fc2fb",),
+    # Called as it is by the ported Collector (`_django/deletion.py`, ADR-0013): reads `_meta`.
+    ("db/models/deletion.py", "get_candidate_relations_to_delete"): ("6cebc2180138c461",),
+    # Called by the `afetch()` fetchers (#15, PR 3). The relation-value readers run no I/O once the
+    # attnames they read are loaded, which `afetch()` makes sure of first (ADR-0010 Decision 2's
+    # nested loads: `_django.fetch.deferred_read`, the port of `get_instance_value_for_fields`'
+    # attname choice, finds a deferred one).
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.RelatedObjectDoesNotExist"): ("940012d5e2131e76",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.RelatedObjectDoesNotExist"): ("064c75b6acaed9d9",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.get_queryset"): ("5c2e4c991c6c2687",),
+    (_DESCRIPTORS, "ReverseOneToOneDescriptor.is_cached"): ("b305faebd8f75797",),
+    (_RELATED, "ForeignObject.get_local_related_value"): ("01f658cbfffd0231",),
+    (_RELATED, "ForeignObject.get_foreign_related_value"): ("7a411ee6a573bf60",),
+    (_RELATED, "RelatedField.get_reverse_related_filter"): ("8b801bedd6055065",),
+    (_RELATED, "RelatedField.get_forward_related_filter"): ("5f71fd138f2cce85",),
+    ("db/models/base.py", "Model._is_pk_set"): ("3b6c5663032cede6",),
+    ("db/models/options.py", "Options.get_ancestor_link"): ("0a8da3b911ff418f",),
+    # Called by the deferred-field fetcher (#15, PR 4): `get_deferred_fields` reads `__dict__` only;
+    # `ImageField.contribute_to_class` connects the `post_init` handler that
+    # `_django.fetch.refuse_image_field` refuses only with dimension fields (a behaviour pin).
+    ("db/models/base.py", "Model.get_deferred_fields"): ("e675e19189791431",),
+    ("db/models/fields/files.py", "ImageField.contribute_to_class"): ("a59a1577f27de1aa",),
+    # Run through `getattr` / `setattr` on a loaded `FileField` / `ImageField` value, no I/O:
+    # `FileDescriptor.__get__` builds the `FieldFile`, never opens it; `ImageFileDescriptor.__set__`
+    # updates the dimensions only when a previous value was in `__dict__` (never for a deferred
+    # load); `update_dimension_fields` returns at once without dimension fields (the condition
+    # `refuse_image_field` mirrors). The same digests on 6.1.3, stable/6.1.x and main (2026-12-01).
+    ("db/models/fields/files.py", "ImageField.update_dimension_fields"): ("9695b06b8fa3b366",),
+    ("db/models/fields/files.py", "ImageFileDescriptor.__set__"): ("dc3a12cc840f6a6e",),
+    ("db/models/fields/files.py", "FileDescriptor.__get__"): ("d2c9a84028dfc594",),
+    # `FileDescriptor.__set__` (a `FileField`'s value written back): a plain `__dict__` write.
+    ("db/models/fields/files.py", "FileDescriptor.__set__"): ("94868c699214908f",),
+    # Run by the deferred-field loads' `setattr` of a foreign key attname: it drops the cached
+    # relation when the value changes (no I/O). The same digest on 6.1.3, stable/6.1.x and main
+    # (2026-12-01).
+    (_DESCRIPTORS, "ForeignKeyDeferredAttribute.__set__"): ("a7ada39ac8228ad2",),
+    # The relation cache the ported fetchers read and fill, and that `afetch` takes the key
+    # write-back's copy off and puts back (`detach_copy` / `restore_copy`, which rely on
+    # `get_cached_value(default=)`): `fields_cache` dict operations, no I/O. The same digests on
+    # 6.1.3, stable/6.1.x and main (2026-12-01).
+    ("db/models/fields/mixins.py", "FieldCacheMixin.get_cached_value"): ("ccd719be93575196",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.is_cached"): ("eb1efcca2f1e8cde",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.set_cached_value"): ("d36e536571c2bea4",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.delete_cached_value"): ("35ce8278eb093e53",),
+    # Awaited by the engine's SendSignal request (ADR-0013 Decisions 7 and 10, review m6 of #22).
+    # What we rely on: `asend` returns `[]` early, without a thread hop, when no receiver is
+    # connected (or the sender's cache says NO_RECEIVERS); the sync receivers run as one group in a
+    # single `sync_to_async` call before the async ones, and with no sync receiver no thread hop at
+    # all; `_run_parallel` runs the async receivers as `TaskGroup` children sharing ONE copy of the
+    # caller's Context, copied back into the caller's context afterwards (`_restore_context`), so
+    # `pin()` must never set a mapping read before an await (review M1).
+    ("dispatch/dispatcher.py", "Signal.asend"): ("4058b8143e42e5fd",),
+    ("dispatch/dispatcher.py", "_run_parallel"): ("a6479c1ea7bcf23b",),
+    # The delete core yields SendSignal only while `has_listeners(model)` (ADR-0013 Decision 5).
+    ("dispatch/dispatcher.py", "Signal.has_listeners"): ("174d2a13803c037b",),
+    ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
+}
+
+# Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
+# neither imported nor accessed as attributes, so they have none of their own).
+CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("dispatch/dispatcher.py", "_run_parallel"): ("dispatch/dispatcher.py", "Signal.asend"),
+    ("dispatch/dispatcher.py", "_restore_context"): ("dispatch/dispatcher.py", "Signal.asend"),
+}
+
+# The modules that carry the `# Ported from` headers of the pinned functions.
+PORT_FILES = (
+    "_django/prefetch.py",
+    "engine/prefetch_level.py",
+    "_django/query.py",
+    "_django/update.py",
+    "_django/deletion.py",
+    "engine/write.py",
+    "transaction/atomic.py",
+    "deletion/collect.py",
+    "deletion/delete.py",
+    "deletion/api.py",
+    "_django/fetch.py",
+    "_django/deferred.py",
+    "fetch/field.py",
+    "fetch/forward.py",
+    "fetch/reverse.py",
+    "fetch/api.py",
+)
+
+_HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
+
+
+def _find(module: ast.Module, qualname: str) -> ast.AST:
+    node: ast.AST = module
+    for part in qualname.split("."):
+        node = next(
+            child
+            for child in ast.iter_child_nodes(node)
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and child.name == part
+        )
+    return node
+
+
+def function_digest(path: str, qualname: str, root: Path | None = None) -> str:
+    """The digest of ``qualname``'s AST in ``<root>/<path>``; ``root`` is a ``django`` package
+    directory, the installed one by default (another one: a scratch copy of Django main)."""
+    module = ast.parse(((root or _DJANGO) / path).read_text(encoding="utf-8"))
+    dump = ast.dump(_find(module, qualname), include_attributes=False, **_DUMP_OPTIONS)
+    return hashlib.sha256(dump.encode()).hexdigest()[:16]
+
+
+def installed_digests(pins: Pins) -> dict[tuple[str, str], str]:
+    """The digest of each function of ``pins`` in the installed Django."""
+    return {key: function_digest(*key) for key in pins}
+
+
+def unreviewed(pins: Pins) -> dict[tuple[str, str], str]:
+    """The functions of ``pins`` whose installed AST has a digest outside their reviewed set, with
+    that digest (empty when every one is reviewed)."""
+    current = installed_digests(pins)
+    return {key: digest for key, digest in current.items() if digest not in pins[key]}
+
+
+def without_the_installed_digest(pins: Pins) -> Pins:
+    """``pins`` with the installed digest of each function removed from its reviewed set: what the
+    table looks like when an upstream change has not been reviewed yet."""
+    current = installed_digests(pins)
+    return {
+        key: tuple(digest for digest in reviewed if digest != current[key])
+        for key, reviewed in pins.items()
+    }
+
+
+def ledger_version(key: tuple[str, str]) -> str:
+    """The ``verified_against`` of the ledger entry that covers the function ``key`` names: an
+    ``[[internal]]`` entry naming it or its class, else an ``[[attribute]]`` entry of its class (a
+    reused method called through registered attributes of its class, such as
+    ``ForeignKeyDeferredAttribute.__set__`` behind ``ForeignKeyDeferredAttribute.field``); a private
+    helper of ``CALLED_BY`` is covered by the entry of the function that calls it."""
+    key = CALLED_BY.get(key, key)
+    module = "django." + key[0].removesuffix(".py").replace("/", ".")
+    names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
+    ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))
+    found = next(
+        (
+            entry
+            for entry in ledger["internal"]
+            if entry["module"] == module and names & set(entry["names"])
+        ),
+        None,
+    )
+    if found is None and "." in key[1]:
+        owner = f"{module}.{key[1].split('.')[0]}"
+        found = next((entry for entry in ledger["attribute"] if entry["owner"] == owner), None)
+    if found is None:
+        raise LookupError(f"no ledger entry covers {key[1]} in {module}")
+    return found["verified_against"]
+
+
+def locked_django_version() -> str:
+    """The Django version ``uv.lock`` pins (the canary installs Django main without re-syncing,
+    so this stays the locked release there too)."""
+    packages = tomllib.loads((_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    return next(package["version"] for package in packages if package["name"] == "django")
+
+
+def copy_with_one_change(key: tuple[str, str], root: Path, old: str, new: str) -> Path:
+    """A ``django`` package directory under ``root`` holding the installed module of ``key`` with
+    ``old`` replaced by ``new`` (for checking that ``function_digest`` reads ``root``)."""
+    target = root / key[0]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source = (_DJANGO / key[0]).read_text(encoding="utf-8")
+    if old not in source:
+        raise LookupError(f"{old!r} is not in django/{key[0]}")
+    target.write_text(source.replace(old, new, 1), encoding="utf-8")
+    return root
+
+
+def ledger_version_of(pins: Pins) -> str:
+    """The one ``verified_against`` of the ledger entries that cover ``pins``."""
+    (version,) = {ledger_version(key) for key in pins}
+    return version
+
+
+def stale_first_digests(pins: Pins, installed: str) -> dict[tuple[str, str], str]:
+    """When the ``installed`` Django is the ``verified_against`` version of a function, its first
+    reviewed digest must be the installed one: the functions where it is not, with the installed
+    digest. Nothing is checked against another version (the canary on Django main)."""
+    return {
+        key: digest
+        for key, digest in installed_digests(pins).items()
+        if ledger_version(key) == installed and pins[key][0] != digest
+    }
+
+
+def with_another_reviewed_digest_first(pins: Pins) -> Pins:
+    """``pins`` with another reviewed digest in front of each set, so the installed one is not the
+    first: what the table looks like on Django main after an upstream change was reviewed."""
+    return {key: ("0" * 16, *reviewed) for key, reviewed in pins.items()}
+
+
+def header_names() -> set[tuple[str, str]]:
+    """``(path, name)`` of every function the ``# Ported from`` headers of ``PORT_FILES`` name."""
+    names: set[tuple[str, str]] = set()
+    for relative in PORT_FILES:
+        text = (_SRC / relative).read_text(encoding="utf-8")
+        for match in _HEADER.finditer(text):
+            names.update((match["path"], name.strip()) for name in match["names"].split(","))
+    return names

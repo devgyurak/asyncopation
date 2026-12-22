@@ -1,8 +1,4 @@
-"""Related-manager errors Django raises before `aq()` or any driver (issue #18).
-
-No module-wide `XFAIL_UNTIL_ASYNCMY` here: these pass on every backend (including MySQL and
-MariaDB before #7); a strict xfail would turn them red there.
-"""
+"""Related-manager errors Django raises before `aq()` or any driver (issue #18)."""
 
 import pytest
 

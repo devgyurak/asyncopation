@@ -167,3 +167,13 @@ def no_global_observer_left() -> Iterator[None]:
     yield
     left = global_observers_left()
     assert left == (), f"global observers or interceptors left registered by the test: {left}"
+
+
+@pytest.fixture
+def my_alias() -> Iterator[str]:
+    """A throwaway alias for the MySQL compile-only wrapper registry (wrapper forgotten after)."""
+    from tests.support.mysql_driver_wrappers import forget_my_wrapper, unique_my_alias
+
+    name = unique_my_alias()
+    yield name
+    forget_my_wrapper(name)

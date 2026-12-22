@@ -1,21 +1,31 @@
-"""Accessors for the QuerySet and compiler internals the evaluation engine reads (ADR-0002, 0007).
+"""Accessors for the QuerySet and compiler internals the evaluation engine reads (ADR-0002, 0007),
+and the ``from_db`` bindings it materializes with.
 
 Every private attribute and non-public symbol the engine needs goes through here, so a Django
 upgrade breaks in one place. Nothing in this module runs I/O: the compiler is only asked about
 state that ``as_sql()`` has already computed.
 """
 
-# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate @ 6.1.3
 # Changes: the part of get() / first() before the evaluation, without `connections[...]` (get_clone,
-# first_queryset); see engine/read.py for the rest.
+# first_queryset), and get()'s part after it (get_result); see engine/read.py and engine/cores.py
+# (get_core) for the evaluation. RelatedPopulator.populate (`_populate`) is
+# installed only on the populators of a model that overrides from_db() (deprecated or not), and a
+# None that from_db() returns is not added to the peers list: Django's raises TypeError
+# (`weak_ref(None)`) under a mode that tracks peers, while the None passes through, cached on the
+# parent, under one that does not (#15, ADR-0006 Decision 4). Otherwise identical (an AST test pins
+# it against Django's).
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator, Sequence
 from enum import Enum
+from functools import partial
 from typing import Any
+from weakref import ref as weak_ref
 
 from django.db import NotSupportedError
-from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import Model
 from django.db.models.query import (
     MAX_GET_RESULTS,  # ty: ignore[missing-module-member] - missing from django-types
     FlatValuesListIterable,
@@ -27,22 +37,30 @@ from django.db.models.query import (
     get_related_populators,  # ty: ignore[missing-module-member] - missing from django-types
 )
 from django.db.models.sql.compiler import SQLAggregateCompiler
+from django.db.models.sql.constants import GET_ITERATOR_CHUNK_SIZE
 from django.db.models.utils import create_namedtuple_class  # ty: ignore[missing-module-member] - missing from django-types
 from django.utils.connection import ConnectionDoesNotExist
+
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 
 __all__ = [
     "MAX_GET_RESULTS",
     "ConnectionDoesNotExist",
     "IterableKind",
     "annotation_col_map",
+    "bulk_batch_size",
     "cached_result",
+    "chunks",
     "clone_query",
     "col_count",
     "compile_copy",
     "copy_filter_sticky",
+    "does_not_exist",
     "first_queryset",
     "from_db_callable",
     "get_clone",
+    "get_limit",
+    "get_result",
     "has_extra_select",
     "has_prefetch",
     "iterable_kind",
@@ -116,13 +134,14 @@ def set_fetch_mode(queryset: Any, mode: Any) -> None:
 
 
 def raise_on_fetch(queryset: Any) -> Any:
-    """Make an engine-built clone ``FETCH_RAISE`` in place (it saves one clone: the clone is ours,
-    never shared) and return it.
+    """Make an engine-built clone ``FETCH_RAISE_PEERS`` in place (it saves one clone: the clone is
+    ours, never shared) and return it.
 
     The wrapper may share a filled-cache QuerySet in a user fetch mode (ADR-0006), and a clone of it
-    inherits that mode; the instances the engine itself loads must never lazy-load synchronously.
+    inherits that mode; the instances the engine itself loads must never lazy-load synchronously
+    (ADR-0010 Decision 1: they are peers of each other, as ``alist()`` instances are).
     """
-    set_fetch_mode(queryset, FETCH_RAISE)
+    set_fetch_mode(queryset, FETCH_RAISE_PEERS)
     return queryset
 
 
@@ -198,11 +217,87 @@ def has_extra_select(compiler: Any) -> bool:
 
 
 def from_db_callable(model_cls: Any, fetch_mode: Any) -> Any:
-    return _get_from_db(model_cls, fetch_mode)
+    """``model_cls.from_db`` with the fetch mode bound, as ``ModelIterable`` binds it.
+
+    Django binds a ``from_db()`` override that does not accept ``fetch_mode`` (deprecated in 6.1)
+    without it, so its instances keep ``ModelState``'s default ``FETCH_ONE``: under ``aq()`` a
+    lazy access would then raise ``SynchronousOnlyOperation`` instead of ``FieldFetchBlocked``.
+    Such a binding is wrapped to set the QuerySet's mode on each instance, replacing a mode the
+    override set itself (a deliberate divergence from Django, ADR-0006 Decision 4); Django's own
+    binding (a ``partial``) is returned as it is, including for an override that accepts the mode
+    but does not pass it on. Remove with ``RemovedInDjango2028Warning``.
+    """
+    return _with_fetch_mode(_get_from_db(model_cls, fetch_mode), fetch_mode)
 
 
 def related_populators(klass_info_: Any, select_: Any, db: str, fetch_mode: Any) -> list[Any]:
-    return get_related_populators(klass_info_, select_, db, fetch_mode)
+    """The ``select_related`` populators, with each ``from_db`` bound as in
+    :func:`from_db_callable` and the ported ``populate`` on those of a ``from_db()`` override,
+    nested populators included."""
+    populators = get_related_populators(klass_info_, select_, db, fetch_mode)
+    _adapt_populators(populators, fetch_mode)
+    return populators
+
+
+def _adapt_populators(populators: list[Any], fetch_mode: Any) -> None:
+    """Give each populator, nested ones included, a ``from_db`` that sets ``fetch_mode`` on a
+    deprecated binding's instances and, for a model that overrides ``from_db()``, the ported
+    ``populate`` that keeps a None out of the peers list."""
+    for populator in populators:
+        populator.from_db = _with_fetch_mode(populator.from_db, fetch_mode)
+        if _overrides_from_db(populator.model_cls):
+            # An override (deprecated or not) may return None, which must not become a peer.
+            populator.populate = partial(_populate, populator)
+        _adapt_populators(populator.related_populators, fetch_mode)
+
+
+def _overrides_from_db(model_cls: Any) -> bool:
+    """Whether ``model_cls`` overrides ``Model.from_db`` (only an override can return None)."""
+    return getattr(model_cls.from_db, "__func__", None) is not Model.from_db.__func__
+
+
+def _populate(self: Any, row: Any, from_obj: Any) -> None:
+    """``RelatedPopulator.populate`` of a model that overrides ``from_db()``: a None it returns is
+    cached on the parent without becoming a peer (see the port header)."""
+    if self.reorder_for_init:
+        obj_data = self.reorder_for_init(row)
+    else:
+        obj_data = row[self.cols_start : self.cols_end]
+    if obj_data[self.pk_idx] is None:
+        obj = None
+    else:
+        obj = self.from_db(
+            self.db,
+            self.init_list,
+            obj_data,
+        )
+        if self.fetch_mode.track_peers and obj is not None:
+            self.peers.append(weak_ref(obj))
+            obj._state.peers = self.peers
+        for rel_iter in self.related_populators:
+            rel_iter.populate(row, obj)
+    self.local_setter(from_obj, obj)
+    if obj is not None:
+        self.remote_setter(obj, from_obj)
+
+
+def _with_fetch_mode(from_db: Any, fetch_mode: Any) -> Any:
+    # `_get_from_db` returns `partial(from_db, fetch_mode=...)` unless the override does not
+    # accept the mode (tests/unit/django_drift pins both shapes).
+    if isinstance(from_db, partial):
+        return from_db
+    return _legacy_from_db(from_db, fetch_mode)
+
+
+def _legacy_from_db(from_db: Callable[..., Any], fetch_mode: Any) -> Callable[..., Any]:
+    def bound(db: str, field_names: Any, values: Any) -> Any:
+        instance = from_db(db, field_names, values)
+        state = getattr(instance, "_state", None)  # an override may return None, as Django allows
+        if state is not None:
+            state.fetch_mode = fetch_mode
+        return instance
+
+    return bound
 
 
 def set_peers(instance: Any, peers: list[Any]) -> None:
@@ -227,6 +322,37 @@ def get_clone(queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> A
     return raise_on_fetch(clone)
 
 
+def get_limit(clone: Any, *, supports_limit: bool | None) -> int | None:
+    """Set ``get()``'s ``MAX_GET_RESULTS`` limit on ``clone`` unless it selects for update on a
+    backend without ``supports_select_for_update_with_limit`` (``supports_limit`` is that feature,
+    read by the caller from the compile-only wrapper only for a select-for-update clone); the limit."""
+    limit = None
+    if not select_for_update(clone) or supports_limit:
+        limit = MAX_GET_RESULTS
+    if limit is not None:
+        limit_results(clone, limit)
+    return limit
+
+
+def does_not_exist(model: Any) -> Exception:
+    """The ``DoesNotExist`` Django's ``get()`` raises for no row of ``model``, with its message."""
+    return model.DoesNotExist(f"{model._meta.object_name} matching query does not exist.")
+
+
+def get_result(model: Any, rows: list[Any], limit: int | None) -> Any:
+    """``get()`` after ``num = len(clone)``: the one object, or Django's ``DoesNotExist`` /
+    ``MultipleObjectsReturned`` with its messages."""
+    num = len(rows)
+    if num == 1:
+        return rows[0]
+    if not num:
+        raise does_not_exist(model)
+    returned = num if not limit or num < limit else f"more than {limit - 1}"
+    raise model.MultipleObjectsReturned(
+        f"get() returned more than one {model._meta.object_name} -- it returned {returned}!"
+    )
+
+
 def _own_clone(clone: Any, shared: Any) -> Any:
     """``clone``, or a ``_chain()`` of ``shared`` if a QuerySet subclass returned ``shared`` itself:
     the engine mutates its clones and must never touch the wrapper's own QuerySet."""
@@ -237,6 +363,13 @@ def supports_select_for_update_with_limit(wrapper: Any) -> bool:
     """``connections[alias].features.supports_select_for_update_with_limit`` of the compile-only
     ``wrapper`` (it carries the real server's features once the alias is open)."""
     return bool(wrapper.features.supports_select_for_update_with_limit)
+
+
+def bulk_batch_size(wrapper: Any, fields: Any, count: int) -> int:
+    """``connections[alias].ops.bulk_batch_size(fields, objs)`` of the compile-only ``wrapper`` for
+    ``count`` objects (Django reads only ``len(objs)``, the fields and settings or class attributes:
+    no I/O)."""
+    return int(wrapper.ops.bulk_batch_size(list(fields), range(count)))
 
 
 def select_for_update(queryset: Any) -> bool:
@@ -254,3 +387,10 @@ def first_queryset(queryset: Any) -> Any:
         return queryset
     queryset._check_ordering_first_last_queryset_aggregation(method="first")
     return raise_on_fetch(_own_clone(queryset.order_by("pk"), queryset))
+
+
+def chunks(pk_list: Sequence[Any]) -> Iterator[Sequence[Any]]:
+    """``pk_list`` in slices of ``GET_ITERATOR_CHUNK_SIZE`` (100), as ``DeleteQuery.delete_batch``
+    and ``UpdateQuery.update_batch`` iterate it (none for an empty list)."""
+    for offset in range(0, len(pk_list), GET_ITERATOR_CHUNK_SIZE):
+        yield pk_list[offset : offset + GET_ITERATOR_CHUNK_SIZE]

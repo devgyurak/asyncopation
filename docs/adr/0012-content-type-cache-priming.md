@@ -235,8 +235,8 @@ async def aprime_content_types(
   - `GenericRelation.get_content_type` uses the router default;
   - `clear_cache()` empties every alias;
   - the ledger drift test covers the new entries.
-- **differential** (`tests/integration`, on PostgreSQL, MySQL and MariaDB with
-  `XFAIL_UNTIL_ASYNCMY`; a `tests/support` helper puts the process-global cache into a known state
+- **differential** (`tests/integration`, on PostgreSQL, MySQL and MariaDB; a
+  `tests/support` helper puts the process-global cache into a known state
   for each test):
   - the primed cache equals what the sync `get_for_models` caches (pk, natural key, `_state.db`,
     fetch mode);

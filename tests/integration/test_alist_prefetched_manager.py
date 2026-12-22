@@ -1,13 +1,14 @@
 """`aq(related_manager)` after `prefetch_related` reads the prefetched rows (ADR-0006 Validation).
 
 Kept apart from the differential module: reads that use the prefetched cache run no statement, so
-they need no async driver and are not expected to fail on MySQL/MariaDB. Every case that queries
-(`all().all()`, `aget`, `aget` of a missing pk, an unordered or empty manager's `afirst`) needs the
-driver and xfails there until the asyncmy driver (#7).
+they need no async driver. Every case that queries (`all().all()`, `aget`, `aget` of a missing pk,
+an unordered or empty manager's `afirst`) runs on the asyncmy driver on MySQL/MariaDB as well.
 """
 
 import pytest
+from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
 
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from tests.support.alist_cases import (
     alist_of_a_prefetched_manager,
     alist_of_all_of_a_prefetched_manager,
@@ -16,7 +17,6 @@ from tests.support.alist_cases import (
     read_of_a_prefetched_manager,
     relation_access_after_a_read_over_a_shared_cache,
 )
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.related_managers import prefetched_identity
 
 
@@ -24,7 +24,8 @@ async def test_alist_of_a_prefetched_related_manager_issues_no_statement(async_e
     # when
     outcome = await alist_of_a_prefetched_manager()
     # then
-    assert outcome.statements == []
+    assert outcome.sync_queries == (("default", 0),)
+    assert outcome.queries == outcome.sync_queries
     assert len(outcome.async_pks) > 0
     assert outcome.async_pks == outcome.sync_pks
 
@@ -33,7 +34,8 @@ async def test_alist_of_all_of_a_prefetched_related_manager_issues_no_statement(
     # when
     outcome = await alist_of_all_of_a_prefetched_manager()
     # then
-    assert outcome.statements == []
+    assert outcome.sync_queries == (("default", 0),)
+    assert outcome.queries == outcome.sync_queries
 
 
 async def test_alist_of_all_of_a_prefetched_related_manager_returns_the_prefetched_instances(
@@ -46,14 +48,13 @@ async def test_alist_of_all_of_a_prefetched_related_manager_returns_the_prefetch
     assert outcome.same_objects == [True] * outcome.expected_count
 
 
-@XFAIL_UNTIL_ASYNCMY
 async def test_alist_of_all_of_all_of_a_prefetched_related_manager_queries_as_django_does(
     async_env,
 ):
     # when
     outcome = await alist_of_all_of_all_of_a_prefetched_manager()
     # then
-    assert outcome.sync_statements == 1
+    assert outcome.sync_statements == (("default", 1),)
     assert outcome.statements == outcome.sync_statements
 
 
@@ -140,7 +141,7 @@ async def test_read_of_a_prefetched_related_manager_matches_django_from_the_cach
     # when
     outcome = await read_of_a_prefetched_manager(subject, name)
     # then
-    assert outcome.sync_statements == statements
+    assert outcome.sync_statements == (("default", statements),)
     assert outcome.statements == outcome.sync_statements
     assert outcome.async_result == outcome.sync_result
 
@@ -152,12 +153,11 @@ async def test_read_of_a_prefetched_orders_manager_matches_django_from_the_cache
     # when
     outcome = await read_of_a_prefetched_manager(subject, name)
     # then
-    assert outcome.sync_statements == statements
+    assert outcome.sync_statements == (("default", statements),)
     assert outcome.statements == outcome.sync_statements
     assert outcome.async_result == outcome.sync_result
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "name", "statements"), _QUERIED_READ)
 async def test_read_of_a_prefetched_related_manager_matches_django_when_it_queries(
     async_env, readonly_db, subject, name, statements
@@ -165,12 +165,11 @@ async def test_read_of_a_prefetched_related_manager_matches_django_when_it_queri
     # when
     outcome = await read_of_a_prefetched_manager(subject, name)
     # then
-    assert outcome.sync_statements == statements
+    assert outcome.sync_statements == (("default", statements),)
     assert outcome.statements == outcome.sync_statements
     assert outcome.async_result == outcome.sync_result
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "name", "statements"), _QUERIED_WRITE)
 async def test_read_of_a_prefetched_orders_manager_matches_django_when_it_queries(
     async_env, writable_db, subject, name, statements
@@ -178,12 +177,12 @@ async def test_read_of_a_prefetched_orders_manager_matches_django_when_it_querie
     # when
     outcome = await read_of_a_prefetched_manager(subject, name)
     # then
-    assert outcome.sync_statements == statements
+    assert outcome.sync_statements == (("default", statements),)
     assert outcome.statements == outcome.sync_statements
     assert outcome.async_result == outcome.sync_result
 
 
-# (subject, read): the engine builds a clone and queries, so its instances are FETCH_RAISE
+# (subject, read): the engine builds a clone and queries, so its instances are FETCH_RAISE_PEERS
 # although the wrapper shares a cache filled in a user fetch mode.
 _ENGINE_CLONES = [
     ("prefetched-books", "aget"),
@@ -203,7 +202,6 @@ _CACHE_READS = [
 ]
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "read"), _ENGINE_CLONES)
 async def test_a_relation_of_an_instance_an_engine_built_clone_loads_is_blocked(
     async_env, writable_db, subject, read
@@ -214,15 +212,14 @@ async def test_a_relation_of_an_instance_an_engine_built_clone_loads_is_blocked(
     assert access == "FieldFetchBlocked"
 
 
-@XFAIL_UNTIL_ASYNCMY
 @pytest.mark.parametrize(("subject", "read"), _ENGINE_CLONES)
-async def test_an_instance_an_engine_built_clone_loads_is_fetch_raise(
+async def test_an_instance_an_engine_built_clone_loads_raises_on_fetch(
     async_env, writable_db, subject, read
 ):
     # when
     mode = await instance_mode_after_a_read_over_a_shared_cache(subject, read)
     # then
-    assert mode == "FetchRaise"
+    assert mode is FETCH_RAISE_PEERS
 
 
 @pytest.mark.parametrize(("subject", "read"), _CACHE_READS)
@@ -232,4 +229,4 @@ async def test_an_instance_read_from_the_shared_cache_keeps_its_fetch_mode(
     # when
     mode = await instance_mode_after_a_read_over_a_shared_cache(subject, read)
     # then
-    assert mode == "FetchOne"
+    assert mode is FETCH_ONE

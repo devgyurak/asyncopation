@@ -78,6 +78,10 @@ async def _step(env: ExecEnv, executor: Any, step: str) -> None:
         case "begin_cancelled":
             driver.fail_next("begin", asyncio.CancelledError())
             await raised_by(executor.begin())
+        case "begin_disconnects":  # e.g. asyncmy after a cancel closed the pinned connection
+            driver.disconnect_errors = (LostConnection,)
+            driver.fail_next("begin", LostConnection())
+            await raised_by(executor.begin())
         case "commit_fails":
             driver.queue(ValueError("commit failed"))
             await raised_by(executor.commit())
@@ -87,7 +91,8 @@ async def _step(env: ExecEnv, executor: Any, step: str) -> None:
 
 async def broken_after(env: ExecEnv, steps: Sequence[str]) -> bool:
     """Run `steps` (`begin`, `commit`, `rollback`, `cancel` = a cancelled statement, `begin_fails`,
-    `begin_cancelled`, `commit_fails`) on one pin and say whether it ended up broken."""
+    `begin_cancelled`, `begin_disconnects`, `commit_fails`) on one pin and say whether it ended up
+    broken."""
     async with _executors().pin(ALIAS) as executor:
         for step in steps:
             await _step(env, executor, step)

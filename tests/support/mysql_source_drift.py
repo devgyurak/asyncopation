@@ -338,6 +338,36 @@ def our_injected_attributes(tree: ast.Module | None = None) -> dict[str, str]:
     return injected_attributes(_injected_dict(function))
 
 
+def _driver_function() -> ast.FunctionDef:
+    return next(
+        n
+        for n in _bridge_tree().body
+        if isinstance(n, ast.FunctionDef) and n.name == "mysql_server_data_from_row"
+    )
+
+
+def driver_row_indexes() -> dict[str, int]:
+    """Which ``row[n]`` of the ``SELECT`` row feeds each key in ``mysql_server_data_from_row``."""
+    function = _driver_function()
+    return row_indexes(_returned_dict(function))
+
+
+def driver_server_data_shape() -> dict[str, bool]:
+    """The keys of ``mysql_server_data_from_row`` and which values it coerces with ``bool(...)``."""
+    function = _driver_function()
+    return dict_shape(_returned_dict(function))
+
+
+def driver_row_pair() -> tuple[dict[str, int], dict[str, int]]:
+    """Django's ``{key: row[n]}`` and the driver's: the probe's row-to-key mapping is Django's."""
+    return django_row_indexes(), driver_row_indexes()
+
+
+def driver_shape_pair() -> tuple[dict[str, bool], dict[str, bool]]:
+    """Django's ``{key: coerced with bool}`` and the driver's, in key order."""
+    return django_server_data_shape(), driver_server_data_shape()
+
+
 def row_order_pair(tree: ast.Module | None = None) -> tuple[list[str], list[str]]:
     """The keys in Django's ``row[n]`` order and the field order of ``MySQLServerInfo``.
 
@@ -566,3 +596,14 @@ SERVER_DATA_SOURCE = (
     "            'has_zoneinfo_database': bool(row[5]),\n"
     "        }}\n"
 )
+
+
+def driver_ported_misplaced() -> dict[str, set[str]]:
+    """``DRIVER_PORTED`` names that are not deliberately left out of the compile wrapper, or that
+    are also expected to be ported into it (the ledger exclusion would then hide a real port)."""
+    from tests.support.mysql_drift import DRIVER_PORTED
+
+    return {
+        "not_left_out": set(DRIVER_PORTED - NOT_PORTED),
+        "also_composed_in_wrapper": set(DRIVER_PORTED & EXPECTED_PORTED),
+    }

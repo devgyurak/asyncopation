@@ -18,7 +18,10 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv sync --locked
+      # The unit tests import Django's real MySQL backend (the driver settings tests and the drift
+      # suite compare the ported code with it), which imports mysqlclient (MySQLdb).
+      - run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev pkg-config
+      - run: uv sync --locked --group mysql-sync
       - run: make check
 
   integration:
@@ -54,6 +57,12 @@ jobs:
         env:
           ASYNCOPATION_REQUIRE_MYSQLDB: "1"
         run: uv run pytest tests/unit/django_drift tests/unit/compile
+      # The check job runs the unit tests on the default Python only: once per Python of the
+      # matrix here (behaviour around frames and reference cycles differs between versions), also
+      # when an earlier step of the leg failed.
+      - name: unit tests on this Python
+        if: ${{ !cancelled() && matrix.db == 'postgresql' }}
+        run: make test-unit
       - name: compose_sql against the pure-Python psycopg (needs the system libpq)
         if: matrix.db == 'postgresql'
         run: |
@@ -61,16 +70,33 @@ jobs:
           make test-compose-python
 
   e2e:
-    name: e2e
+    name: e2e (${{ matrix.db }})
     runs-on: ubuntu-latest
     needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgresql, mysql, mariadb]
+    env:
+      ASYNCOPATION_DB: ${{ matrix.db }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv sync --locked
-      - run: make db-up SERVICES=postgres
+      # MySQL/MariaDB: the e2e fixture creates the server's own user through MySQLdb (mysqlclient).
+      - if: matrix.db != 'postgresql'
+        run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev pkg-config
+      - if: matrix.db != 'postgresql'
+        run: uv sync --locked --group mysql-sync
+      - if: matrix.db == 'postgresql'
+        run: uv sync --locked
+      - name: start database
+        run: |
+          case "${{ matrix.db }}" in
+            postgresql) make db-up SERVICES=postgres ;;
+            *) make db-up SERVICES=${{ matrix.db }} ;;
+          esac
       - run: make test-e2e
 
   django-main:

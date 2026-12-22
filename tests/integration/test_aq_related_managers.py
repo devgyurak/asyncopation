@@ -14,7 +14,6 @@ from django.db.models import Count
 from hypothesis import given
 
 from harness.catalog.models import Author, Book
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.related_managers import (
     RelatedChainSpec,
     async_alist_error,
@@ -32,8 +31,6 @@ from tests.support.related_managers import (
     subject_owner,
     unsaved_owner,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 SUBJECTS_WITH_ROWS = [
     "reverse-fk",

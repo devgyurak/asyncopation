@@ -23,7 +23,6 @@ from tests.support.alist_probe import (
     alist_statements,
     alist_sync_connection_attempts,
 )
-from tests.support.backends import XFAIL_UNTIL_ASYNCMY
 from tests.support.seeded import books_of, edition_with_key, editions_with_keys
 from tests.support.strategies import (
     QuerySetSpec,
@@ -34,8 +33,6 @@ from tests.support.strategies import (
     projected_specs,
     queryset_specs,
 )
-
-pytestmark = XFAIL_UNTIL_ASYNCMY
 
 
 def _union():
@@ -212,6 +209,14 @@ async def test_alist_of_model_instances_matches_sync(differential, build):
     # then
     assert result.sync_outcome.error is None
     assert result.async_outcome == result.sync_outcome
+
+
+async def test_alist_and_the_sync_list_each_count_one_query(differential):
+    # when
+    result = await differential(Book.objects.all)
+    # then: a broken counter must not pass as 0 == 0 (#9)
+    assert result.sync_outcome.queries == (("default", 1),)
+    assert result.async_outcome.queries == (("default", 1),)
 
 
 @pytest.mark.parametrize("build", VALUE_BUILDS)

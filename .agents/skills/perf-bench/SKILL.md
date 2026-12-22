@@ -13,10 +13,21 @@ Measures per-call latency of core async vs Asyncopation for single lookups, gath
 and list evaluation against the seeded DB. Writes `bench/results/micro-<ts>.json`.
 Asyncopation cases are reported as `skipped` until the API exists. Compile cases
 (`compile_scope`, `as_sql_scoped`, `as_sql_unscoped`; PostgreSQL only) measure the cost of the
-synchronous `compile_scope` swap and need no database round trip.
+synchronous `compile_scope` swap and need no database round trip. `transaction.*` cases
+(`empty_block`, `nested_savepoint`, `on_commit_x10`, `list20_in_block`) time `async_atomic`
+(ADR-0011) on the live database; `list20_in_block` against `asyncopation.list20` shows the pinned
+executor and its rollback gate (expected within noise of `develop`).
+`deletion.cascade_120.core` / `deletion.cascade_120.asyncopation` (ADR-0013, `bench/deletion_micro.py`)
+delete the seeded hub with 120 spokes and 3 rims through Django's `delete()` in a thread /
+`aq(qs).adelete()`, each in a block that is rolled back (the write-path baseline: collect, BEGIN,
+the DELETEs, ROLLBACK). The two run in paired, interleaved rounds (`--deletion-calls`,
+`--deletion-rounds`); the `asyncopation` row carries the paired ratio to `core` for wall and CPU
+time (`ratio_core`, `ratio_cpu`: median and IQR of the per-round ratios) and both rows the statement
+count of one call without the block's BEGIN / ROLLBACK (10). Compare the ratios, not the p50s, when
+the machine is loaded.
 
 ### Driver cases
-`bench/micro.py` also runs PostgreSQL driver cases (implementation in `bench/driver_micro.py`)
+`bench/micro.py` also runs PostgreSQL driver cases (implementation in `bench/driver_micro.py`; the MySQL/MariaDB set is described below)
 named `driver.<group>.<impl>.t<N>` with `N` = 1, 8 or 64 concurrent tasks:
 - groups: `select1` (`SELECT 1`), `wide` (one row with 15 columns), `execute` (`execute()` with
   rowcount), `tx` (`begin` / statement / `commit`), `stream` (200 rows in chunks of 50);
@@ -56,10 +67,42 @@ ADR-0005 Validation bound is a total, not a per-change allowance: against the ho
 names (`0b8c93a`), each `s0` case adds at most 0.1 µs per call at p50; `s1` cases are
 skipped where `asyncopation.observe` does not exist.
 
+### Fetch-mode cases (ADR-0010)
+`bench/fetch_mode_micro.py` adds `fetch_mode.<what>1000.<mode>` (`--only alist1000` selects both
+modes): `alist1000` is `engine.evaluate.evaluate_list` of a fresh 1000-row QuerySet (ten
+`UNION ALL` copies of the 100 seeded books), `materialize1000` is `engine.materialize` alone over
+rows fetched once (no I/O), each in Django's `FETCH_RAISE` (`raise`) and in `FETCH_RAISE_PEERS`
+(`raise_peers`). Both modes go through the engine directly, because `aq()` clones a `FETCH_RAISE`
+QuerySet into `FETCH_RAISE_PEERS`. Rounds are interleaved (`--fetch-mode-calls`, default 10 calls
+per batch; `--fetch-mode-rounds`, default 21); the `raise_peers` rows carry the paired ratio
+(per-round peers / raise, median and IQR) and the ADR-0010 gate verdict; both cases are gated
+(`alist1000` alone would dilute a materialization slowdown with compile and database time): a
+median above 1.10x in either reopens the decision (peers only on request). Under load, raise the
+rounds and calls (`--fetch-mode-calls 30 --fetch-mode-rounds 61`).
+
 Compare ratios, not absolute times, and rerun when the load is high. Real-DB ratios within about
 +-5% are noise. Driver overhead (driver minus `getconn`), as ranges: `noio` (plain fake) about
 0.5-0.7 us/op, `noio-yield` about 0.6-1.4 us/op (the IQR reaches about 2.4 us under load, so
 rerun on a quiet machine).
+
+### MySQL / MariaDB driver cases
+With `ASYNCOPATION_DB=mysql|mariadb` (`ASYNCOPATION_DB=mysql make bench-micro`) the `driver.*`
+cases are replaced by `mysqldriver.<group>.<impl>.t<N>` (implementation in
+`bench/driver_micro_mysql.py`; `driver.*` runs on PostgreSQL only). Same method, flags, metrics
+and `--only` suffixes (`select1.driver.t8`) as above, comparing `MySQLDriver` with raw asyncmy
+pool calls:
+- groups: `select1` (`SELECT 1`), `wide` (one row, 12 mixed-type columns: ints, text, DATETIME,
+  DECIMAL, JSON, BLOB, DATE, TIME, float, NULL), `execute` (`INSERT` with rowcount and lastrowid
+  into a scratch table that the run creates and drops), `tx` (`begin` / statement / `commit`),
+  `stream` (200 rows of a recursive CTE in chunks of 50, unbuffered cursor), `noio` (1 task; fake
+  pool, connection and cursor: LOWER BOUND of the driver's own cost);
+- impls: `raw` (`pool.acquire()` + cursor + `release()`, rolling back an open transaction before
+  release like the driver's reset), `getconn` (acquire, the same statement, release: the cheapest
+  baseline; present in every group) and `driver` (`driver.connection()` + the driver API); the
+  raw pool is built from the driver's own configuration;
+- no `executor` impl and no `noio-yield` group yet in the MySQL micro-benchmarks;
+  on MySQL the `noio` ratio against `getconn` is large because the baseline is a few
+  tenths of a microsecond: read `driver-getconn µs` instead.
 
 ## Load (k6, minutes)
 ```bash
@@ -67,10 +110,15 @@ make bench BENCH_ARGS="--configs wsgi,asgi-core,asyncopation --scenarios single,
 ```
 `bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed), starts the server
 (gunicorn for `wsgi`, uvicorn for ASGI configs, same worker count), waits for `/health/`,
-uses `--lifespan on` for the `asyncopation` config on PostgreSQL (its pools are opened at startup by `LifespanApp`, ADR-0004, so the first requests do not pay for the open and the probe) and `--lifespan off` for `asgi-core` (it does not use the registry). On MySQL/MariaDB the `asyncopation` config is reported `unavailable` (no async driver until #7), and a server that fails to start is reported as an `error` row instead of aborting the run. The runner
-samples DB connections (`pg_stat_activity` / `information_schema.processlist`) and server RSS
+pins the default database account (`ASYNCOPATION_DB_USER=asyncopation`, `bench.db.bench_env`), uses `--lifespan on` for the `asyncopation` config on every backend (its pools are opened at startup by `LifespanApp`, ADR-0004, so the first requests do not pay for the open and the probe) and `--lifespan off` for `asgi-core` (it does not use the registry). A server that fails to start is reported as an `error` row instead of aborting the run. The runner
+samples DB connections (`pg_stat_activity`; the processlist from `performance_schema` on MySQL and `information_schema` on MariaDB) and server RSS
 every 250 ms, runs k6 in docker (`docker compose --profile bench run k6`), and writes
 `bench/results/load-<ts>.json` plus a markdown table to stdout.
+
+The `write` scenario (`POST <prefix>/orders/`) runs, in every variant, a view decorated with
+`@atomic` / `@async_atomic` whose write sits in a savepoint of a shared module-level instance, plus
+one commit hook (BEGIN, SAVEPOINT, INSERT, RELEASE SAVEPOINT, COMMIT; ADR-0011). Results from
+before that shape (one plain `atomic()` block, no savepoint) are not comparable.
 
 Metrics: p50/p95/p99 latency, req/s, error rate, peak/avg DB connections, peak RSS.
 

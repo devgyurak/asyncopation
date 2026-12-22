@@ -9,7 +9,10 @@ Scenarios
     book/<pk>/          single-row lookup
     dashboard/          three independent queries (async variants use asyncio.gather)
     books-with-authors/ N+1 candidate (sync/core: prefetch_related, aopt: afetch peers)
-    orders/ (POST)      write inside a transaction
+    orders/ (POST)      a view decorated with @atomic / @async_atomic writes in a savepoint of
+                        one module-level atomic() / async_atomic() instance shared by concurrent
+                        requests (aopt: `harness.site.aopt_orders`); its commit hook sets the
+                        `X-Order-Hooked: true` response header once the transaction committed
 """
 
 from __future__ import annotations
@@ -17,13 +20,18 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from functools import partial
 from typing import Any
 
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
+from asyncopation import async_atomic
 from harness.catalog.models import Author, Book, Order, Tag
+
+HOOKED_HEADER = "X-Order-Hooked"
+"""Set to ``true`` by the commit hook of the ``orders`` scenario (every variant)."""
 
 PAGE = 20
 
@@ -72,12 +80,29 @@ def sync_books_with_authors(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"items": [_book(b) | {"author": b.author.name} for b in books]})
 
 
-@csrf_exempt
-def sync_create_order(request: HttpRequest) -> HttpResponse:
-    payload = json.loads(request.body)
-    with transaction.atomic():
+SYNC_ORDER_BLOCK = transaction.atomic()
+"""One module-level instance shared by every request (Django's documented reuse of ``atomic()``),
+the sync twin of ``aopt_orders.ORDER_BLOCK``."""
+
+
+def mark_hooked(response: HttpResponse) -> None:
+    """The commit hook of every ``orders`` variant: it runs after the COMMIT, before the response
+    leaves the view's decorator."""
+    response[HOOKED_HEADER] = "true"
+
+
+def _create_order(payload: dict[str, Any]) -> HttpResponse:
+    with SYNC_ORDER_BLOCK:
         order = Order.objects.create(book_id=payload["book"], quantity=payload["quantity"])
-    return JsonResponse({"id": order.pk}, status=201)
+    response = JsonResponse({"id": order.pk}, status=201)
+    transaction.on_commit(partial(mark_hooked, response))
+    return response
+
+
+@csrf_exempt
+@transaction.atomic
+def sync_create_order(request: HttpRequest) -> HttpResponse:
+    return _create_order(json.loads(request.body))
 
 
 # ------------------------------------------------------------------ Django core async (sync_to_async)
@@ -105,18 +130,12 @@ async def core_create_order(request: HttpRequest) -> HttpResponse:
     from asgiref.sync import sync_to_async
 
     payload = json.loads(request.body)
-
-    def create() -> Order:
-        with transaction.atomic():
-            return Order.objects.create(book_id=payload["book"], quantity=payload["quantity"])
-
-    order = await sync_to_async(create)()
-    return JsonResponse({"id": order.pk}, status=201)
+    return await sync_to_async(transaction.atomic(_create_order))(payload)
 
 
 # ------------------------------------------------------------------ Asyncopation
 # The Asyncopation variant of each scenario, through the `aobjects` descriptor of the catalog models.
-# books-with-authors needs `afetch` (#15) and orders need `acreate` / `async_atomic` (#19, #20).
+# books-with-authors needs `afetch` (#15) and orders need `acreate` (#20).
 async def aopt_book(request: HttpRequest, pk: int) -> JsonResponse:
     return JsonResponse(_book(await Book.aobjects.aget(pk=pk)))
 
@@ -137,10 +156,8 @@ async def aopt_books_with_authors(request: HttpRequest) -> JsonResponse:
 
 
 @csrf_exempt
+@async_atomic
 async def aopt_create_order(request: HttpRequest) -> HttpResponse:
-    from asyncopation import async_atomic  # ty: ignore[missing-module-member]
+    from harness.site.aopt_orders import create_order
 
-    payload = json.loads(request.body)
-    async with async_atomic():
-        order = await Order.aobjects.acreate(book_id=payload["book"], quantity=payload["quantity"])
-    return JsonResponse({"id": order.pk}, status=201)
+    return await create_order(json.loads(request.body))

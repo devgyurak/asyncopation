@@ -29,6 +29,14 @@ class Capabilities:
     server_version: tuple[int, ...]
     server_side_cursors: bool  # false under poolers / DISABLE_SERVER_SIDE_CURSORS
     atomic_execute_many: bool  # one failing parameter set leaves no rows behind
+    # The connection's `rollback()` accepts streams that are still open, also while another task
+    # is inside a stream's close, and ends the transaction without reading them (sent, or by
+    # closing the connection) - while another task drains, without reading or writing anything,
+    # so that close ends at once (with the driver's lost-connection error unless the stream's
+    # body failed) - leaving every other open stream closable with no I/O and no error;
+    # the pinned executor then passes the outermost ROLLBACK before it closes its streams
+    # (ADR-0003 Decisions 2 and 5, ADR-0001 Decision 7).
+    rollback_discards_open_streams: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,6 +60,10 @@ class PoolStats:
     ``in_use`` is the pool's size minus its idle connections, so it also counts connections that
     are still opening or being replaced (a discarded connection is replaced in the background and
     counts as in use until the replacement is idle). Tests therefore wait for the pool to settle.
+
+    ``waiting`` differs per driver (ADR-0004 Decision 6): psycopg_pool counts requests queued for a
+    connection; the asyncmy driver counts acquires in progress, which includes a task that is
+    itself opening a new connection.
     """
 
     in_use: int
@@ -60,7 +72,11 @@ class PoolStats:
 
 
 class AsyncDbConnection(Protocol):
-    """One borrowed connection: at most one statement or stream in flight (ADR-0001)."""
+    """One borrowed connection: at most one statement or stream in flight (ADR-0001). Two
+    exceptions: on a driver that reports ``Capabilities.rollback_discards_open_streams``,
+    ``rollback()`` may run while another task is inside a stream's close (ADR-0003 Decision 2),
+    and the pool's return of the connection may run while a close whose wait the pin exit gave up
+    is still under way (ADR-0003 Decision 5 (e))."""
 
     async def fetch_all(self, sql: str, params: Params) -> list[tuple[Any, ...]]: ...
 
@@ -113,3 +129,14 @@ class SupportsPoolStats(Protocol):
     """Optional: drivers backed by a pool expose its counters for tests and metrics."""
 
     def pool_stats(self) -> PoolStats: ...
+
+
+class SupportsServerData(Protocol):
+    """Optional (ADR-0003 Decision 2, MySQL/MariaDB): the frozen server facts the driver read once
+    in ``open()``, from which the engine's pure probe builds the compile wrapper's server info."""
+
+    @property
+    def server_data(self) -> object:
+        """Available while the driver is open; raises ``RuntimeError`` before ``open()`` and after
+        ``close()``, like ``capabilities``."""
+        ...

@@ -21,6 +21,9 @@ from tests.support.mysql_source_drift import (
     differing_functions,
     django_server_data_decorators,
     django_server_data_decorators_of,
+    driver_ported_misplaced,
+    driver_row_pair,
+    driver_shape_pair,
     injected_attribute_mismatches,
     injected_attribute_mismatches_of,
     injected_attributes_of,
@@ -277,6 +280,20 @@ def test_a_dict_key_built_by_a_spread_or_computed_fails_loudly(source):
         dict_shape_of(source)
 
 
+def test_the_driver_maps_every_row_index_to_the_key_django_does():
+    # when
+    djangos, ours = driver_row_pair()
+    # then
+    assert ours == djangos
+
+
+def test_the_driver_server_data_has_djangos_keys_and_bool_coercions():
+    # when
+    djangos, ours = driver_shape_pair()
+    # then
+    assert ours == djangos
+
+
 def test_the_server_data_row_order_is_the_field_order_of_the_server_info():
     # when
     by_row, by_field = row_order_pair()
@@ -357,3 +374,10 @@ def test_an_injected_value_that_is_not_an_info_attribute_fails_loudly():
     # when / then
     with pytest.raises(ValueError, match="expected info"):
         injected_attributes_of("{'a': 3}")
+
+
+def test_the_driver_ported_exclusion_names_only_members_the_wrapper_leaves_out():
+    # when
+    misplaced = driver_ported_misplaced()
+    # then
+    assert misplaced == {"not_left_out": set(), "also_composed_in_wrapper": set()}

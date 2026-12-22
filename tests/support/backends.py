@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import pytest
-from django.core.exceptions import ImproperlyConfigured
 
 from harness.settings import VENDOR
 
 POSTGRESQL_ONLY = pytest.mark.skipif(
-    VENDOR != "postgresql", reason="the asyncmy driver arrives with issue #7"
+    VENDOR != "postgresql",
+    reason="PostgreSQL-only SQL or error class (DISTINCT ON, set-returning annotations)",
 )
 
-# Before #7 nothing opens a connection or compiles on MySQL/MariaDB, so these would pass trivially
-# there (and strict xfail cannot be used: they do not fail).
-TRIVIAL_BEFORE_ASYNCMY = pytest.mark.skipif(
-    VENDOR != "postgresql",
-    reason="before asyncmy (#7) nothing opens or compiles on MySQL/MariaDB: the assertion is vacuous",
+# psycopg cancels a statement on the server; asyncmy only closes the socket, so MySQL/MariaDB run a
+# cancelled statement on (ADR-0003 Decision 7, amended 2026-11-30).
+SERVER_SIDE_CANCEL_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="only psycopg cancels a statement on the server"
+)
+NO_SERVER_SIDE_CANCEL_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql", reason="asyncmy closes the socket and sends no KILL QUERY"
 )
 POSTGRESQL_SQL_ONLY = pytest.mark.skipif(
     VENDOR != "postgresql", reason="PostgreSQL-only SQL (django.contrib.postgres full-text search)"
@@ -23,6 +25,15 @@ POSTGRESQL_SQL_ONLY = pytest.mark.skipif(
 PGCATALOG_ONLY = pytest.mark.skipif(
     VENDOR != "postgresql",
     reason="harness.pgcatalog (hstore, citext) is installed on PostgreSQL only",
+)
+
+# Django's collector sets a nullable CASCADE foreign key to NULL before deleting the rows when the
+# backend cannot defer constraint checks (`features.can_defer_constraint_checks`: PostgreSQL only).
+DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="deferred constraint checks are PostgreSQL-only"
+)
+NO_DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql", reason="PostgreSQL defers constraint checks (no NULL update first)"
 )
 
 MYSQL_FAMILY_ONLY = pytest.mark.skipif(VENDOR == "postgresql", reason="MySQL/MariaDB-specific SQL")
@@ -33,20 +44,13 @@ MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific 
 SELF_SELECT_UPDATE_ONLY = pytest.mark.skipif(
     VENDOR == "mysql", reason="MySQL runs a pre-select query while compiling a joined UPDATE"
 )
-
-# MySQL/MariaDB execution lands with #7; strict so the marker is removed when it does.
-# Until then the registry has no engine for those backends, so the first open raises
-# `ImproperlyConfigured` ("not supported yet"); tests that capture errors into a differential
-# outcome see that as a mismatch, an `AssertionError`. Anything else (a driver import error, a
-# TypeError in the wrapper) is a real failure and is not xfailed.
-# Only for tests that open a driver: a test whose error is raised before any driver opens (an
-# unconfigured alias, an argument error of `aget` / `afirst`) passes on MySQL/MariaDB, would XPASS
-# under this strict marker and so lives in a module without it (`test_read_api_before_io.py`).
-# The suites have been run on MySQL and MariaDB (with `mysqlclient` built locally for the sync
-# side), where these tests xfail.
-XFAIL_UNTIL_ASYNCMY = pytest.mark.xfail(
-    VENDOR != "postgresql",
-    raises=(AssertionError, ImproperlyConfigured),
-    strict=True,
-    reason="MySQL/MariaDB async execution arrives with issue #7 (asyncmy driver)",
+# How a transaction with a stream still open ends (ADR-0003 Decision 5, ADR-0001 Decision 7): the
+# asyncmy driver drains an unbuffered stream and drops the connection at a ROLLBACK
+# (`rollback_discards_open_streams`), psycopg closes a server-side cursor at once.
+DRAINS_STREAMS_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql",
+    reason="the asyncmy driver drains unbuffered streams and drops them at a ROLLBACK",
+)
+CLOSES_CURSORS_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="psycopg closes a server-side cursor at once (CLOSE)"
 )

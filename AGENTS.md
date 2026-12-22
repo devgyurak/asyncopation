@@ -15,13 +15,13 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 ## Commands
 | Task | Command |
 |---|---|
-| Install | `uv sync` |
+| Install | `uv sync --group mysql-sync` (`make check` imports Django's real MySQL backend (the driver settings tests and the drift suite compare ported code with it), which needs mysqlclient: `brew install mysql-client pkg-config` / `apt install libmysqlclient-dev`; a plain `uv sync` removes it) |
 | Databases | `make db-up` / `make db-down` (docker compose: postgres 25432, mysql 23306, mariadb 23307) |
 | Fast gate | `make check` (ruff format check, ruff lint, ty, import-linter, guards, agents-check, unit tests) |
 | Format | `make fmt` (ruff format + ruff check --fix) |
 | Integration | `make test-int` (`ASYNCOPATION_DB=postgresql\|mysql\|mariadb`) |
 | Pure-Python psycopg | `make test-compose-python` (PostgreSQL; `compose_sql` live and compile differential tests with `PSYCOPG_IMPL=python`; needs libpq and `make db-up`; checks that the pure-Python implementation is the one loaded) |
-| E2E | `make test-e2e` |
+| E2E | `make test-e2e` (`ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |
 | Everything | `make check-all` |
 | Benchmarks | `make bench-micro`, `make bench` |
 | Agent config | `make agents-sync` after editing `.agents/` |
@@ -94,7 +94,7 @@ issue #26). Agents never push to `main`/`develop`, approve, merge or tag.
 |---|---|---|
 | [`architecture`](.agents/rules/architecture.md) | `src/**` | Layering, the sync-SQL/async-I/O split and what may live where in src/ |
 | [`async-correctness`](.agents/rules/async-correctness.md) | `src/**` | Event-loop safety, connection ownership, cancellation and concurrency rules |
-| [`django-porting`](.agents/rules/django-porting.md) | `src/**`, `docs/django-api-ledger.toml` | How to depend on and port Django internals without silent drift |
+| [`django-porting`](.agents/rules/django-porting.md) | `src/**`, `docs/django-api-ledger.toml`, `THIRD_PARTY_NOTICES.md` | How to depend on and port Django internals and code adapted from other projects without silent drift |
 | [`docs-and-adr`](.agents/rules/docs-and-adr.md) | `docs/**` | Design documents, ADRs and when a decision needs one |
 | [`docs-sync`](.agents/rules/docs-sync.md) | `**/*` | Every change must update the documents that describe it, in the same change |
 | [`harness-and-bench`](.agents/rules/harness-and-bench.md) | `harness/**`, `bench/**`, `tests/e2e/**` | Shared harness (models, seed, site), e2e and benchmark conventions |

@@ -27,12 +27,36 @@ Asyncopation must give identical snapshots on every backend.
   datetime, `memoryview` vs `bytes`, JSON decoding). Values that compare equal but read
   differently are recorded canonically and so differ too: a Decimal keeps its exponent, a float
   its sign (`hex()`), a datetime / time its tzinfo, a `values()` dict its key order.
-- `differential.py` - `Outcome(snapshot, error)` (`.rows` for list results) and `run_differential(build, evaluator)`.
-  `build` is a zero-arg callable returning a **fresh** QuerySet (never share a QuerySet between
-  the two sides: result caches would leak). Exceptions are captured by type, so
-  `DoesNotExist` on one side and a row on the other is a mismatch.
-- `evaluators.py` - `asyncopation_evaluator` (the subject) and `reference_evaluator`
-  (Django core async API; used for the harness self-check).
+- `differential.py` - `Outcome(snapshot, error, queries)` (`.rows` for list results),
+  `run_differential(build, evaluator)` and `outcome_of(run)` (one counted async outcome, e.g.
+  inside a `gather` child). `build` is a zero-arg callable returning a **fresh** QuerySet (never
+  share a QuerySet between the two sides: result caches would leak). Exceptions are captured by
+  type, so `DoesNotExist` on one side and a row on the other is a mismatch.
+- **Query counts are compared by default** (#9): `Outcome.queries` (and `Reading.queries` in
+  `read_api.py`) is `((alias, n), ...)` per configured alias, so `async_outcome == sync_outcome`
+  also compares how many queries each side ran, on error paths too. The sync side is counted
+  with Django's `CaptureQueriesContext` in its worker thread, asyncopation with
+  `asyncopation.testing.capture_queries` in the evaluating task, Django core async (`REFERENCE`,
+  `counted_in_thread`) in the thread-sensitive worker thread (`tests/support/capture/counts.py`).
+  Both sides count BEGIN / COMMIT / ROLLBACK and savepoints (Django 6.1 logs them), so the async
+  side of an `atomic()` comparison runs `async_atomic` (`read_api.compare_in_transaction`). A count
+  mismatch is a finding: investigate it, never drop the count from the comparison. The afetch
+  (`afetch_differential.py`), cores (`core_trio.py`, `fetch_trio.py`, `prefetch_trio.py`, the
+  control trace of `transaction/live_cores.py`), peers (`peers.py`), prefetched-manager /
+  combination-cache (`alist_cases.py`) and filled-result-cache (`read_api.py`) comparisons count
+  each side too (`SyncCounter` / `AsyncCounter`, `counted_sync` / `counted_async`); driver-level
+  comparisons run below the executors and have no such count, and compile-only differentials run no
+  query. Documented differences (ADR-0005 Decisions 2 and 7): a statement, stream or savepoint call
+  the `async_atomic` rollback gate refuses is counted by Django only; in a broken transaction (a
+  statement, stream or savepoint call of the block lost the connection or was cancelled) Django also
+  counts the ROLLBACK, or COMMIT and ROLLBACK, it still tries, and on MySQL / MariaDB more (the
+  later calls, the reconnection's setup statement; counts per backend in Decision 7); an outermost
+  COMMIT or ROLLBACK that is the first to find the loss is counted on both sides, Django adding the
+  ROLLBACK after a failed COMMIT and, on MySQL / MariaDB, its reconnection's setup statement; inside
+  a `TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3). Counts only,
+  never SQL text (placeholders and savepoint text differ).
+- `evaluators.py` - `ASYNCOPATION` (the subject) and `REFERENCE` (Django core async API; used
+  for the harness self-check; `counted_in_thread=True`).
 - `strategies.py` - Hypothesis strategies producing `QuerySetSpec`s (filters, excludes,
   ordering, slicing, select_related, annotations picked by name from `ANNOTATIONS` and usable in
   the ordering, the `Book.editions` reverse FK - `Count("editions")` without `distinct` because
@@ -52,10 +76,17 @@ Asyncopation must give identical snapshots on every backend.
   types, `build_expression_projection` / `build_zoo_queryset`, so `QuerySetSpec` keeps its shape).
   `rooted_select_related_specs()` draws select_related over the other root models (`ROOTS`:
   reverse one-to-ones, the self-referential `Category.parent` chain, the multi-table
-  `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`), with
-  `build_rooted_queryset`.
+  `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`, the constraint-less
+  `Review.book` whose dangling keys drop their rows from the join, and `Passport.author`, a
+  one-to-one to a non-pk `to_field="email"`), with `build_rooted_queryset`.
+  `tests/support/afetch_differential.py` compares `await afetch(obj, name)` with Django's
+  `getattr(obj, name)` (`FETCH_PEERS`, and `FETCH_ONE`'s dispatch in a peers-tracking `FetchOne`):
+  outcome, the state of every parent and peer, statements; `tests/support/fetch_trio.py` runs the
+  fetch cores on both runners against Django's `fetch_one` / `fetch_many`.
   `tests/support/deprecations.py` (`differential_allowing_warnings`) builds each side with its
-  warnings recorded instead of raised, for deprecated QuerySet calls.
+  warnings recorded instead of raised, for deprecated QuerySet calls; `build_locations` /
+  `evaluation_locations` record the file each deprecation warning points at instead (the #81
+  location pins, `test_warning_location.py` in `tests/unit/query/` and `tests/integration/`).
   Invalid deferrals (defer() of a select_related-traversed FK, or only() that never reaches one)
   make Django raise `FieldError` at compile time; the generator builds one in 20 when select_related is
   not empty, `is_valid_deferral()` classifies a spec, and the random differential test expects
@@ -71,6 +102,46 @@ the same settings and `OPTIONS` (in a worker thread - tests only, never `src/`),
 result sets to `(type name, repr)` pairs and returns a `RowsComparison`; the test asserts the two
 sides are equal, so value *and* type drift both fail. Use it for type conversion, `TIME_ZONE` /
 `USE_TZ` matrices and `OPTIONS` such as `server_side_binding`.
+
+MySQL/MariaDB has the same helpers against mysqlclient (Django's real sync backend, `mysql-sync`
+group; run pytest with `uv run --no-sync`): `compare_with_sync(sql, params, options=...)` and
+`compare_outcomes(...)` (rows or the exception class name of each side) in
+`tests/support/mysql_reference.py`, `compare_server_data`, `compare_transaction_isolation`,
+`compare_open_failure` (`mysql_scenarios.py`), a typed-table column comparison
+(`mysql_values.py`) and an errno sweep through a stored procedure (`mysql_errno.py`). Their
+fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`, `two_result_calls`,
+`single_no_cursor_driver`) are in
+`tests/integration/mysql/conftest.py`; a test that uses mysqlclient needs `readonly_db` (it unblocks
+Django's database access).
+
+## Write paths (`adelete()` and the engine write cores)
+A write is compared on the same seed, so neither side may leave its changes for the other:
+Django's side runs first in a worker thread (`in_sync`) inside `transaction.atomic()` that is
+rolled back once its result, the rows of every table the case touches (`values_list()` in pk
+order) and its signals were recorded; our side then runs either committed in autocommit (rows read
+back through the sync ORM, `writable_db` re-seeds after the test) or inside an `async_atomic`
+block that reads the rows through our own connection and is rolled back by raising (nothing is
+committed, so a Hypothesis property can run many examples in one test). Compare the result with
+its type, the rows, the error (type, message, protected / restricted objects), the signals
+(origin by type, model and where clause, never identity; receivers for every sender, for some
+senders only, or connected while the delete runs: `Receivers`) and, with both sides inside a
+block, the statements one by one by verb and table (`statement_shape`;
+`tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). The collect core is
+compared without a database too: Django's `Collector.collect` and ours run over the same in-memory
+rows (`tests/support/deletion/store.py`, `scripted.py`; test-only models such as proxies, a
+`to_field` FK or PROTECT behind a CASCADE live in `tests/support/deletion/models.py`), and the
+requests (with each QuerySet's alias), the plan and the errors must match; the one divergence,
+PROTECT / RESTRICT rows loaded whole, is applied to Django's trace by `expected_trace`. The delete
+core is compared with Django's `Collector.delete` over the same collect
+(`tests/support/deletion/delete_oracle.py`): transaction requests, statements and signals in one
+event list, under several receiver scenarios.
+
+The update core is compared the same way with Django's own `QuerySet.update`:
+`tests/support/engine/update_oracle.py` runs Django's real `update` and `execute_sql` through a
+recording cursor on the PostgreSQL and MySQL compile-only wrappers and compares statements and
+params with the requests the core yields. An ORM shape the harness lacks (an MTI ancestor off the
+pk chain) uses throwaway models in a private `Apps()` registry whose tables a fixture creates and
+drops (`tests/support/engine/mti_models.py`, `mti_tables`; see the testing rule).
 
 ## Adding coverage for a new QuerySet feature
 1. Extend `QuerySetSpec` + `queryset_specs()` with the new dimension (keep generation

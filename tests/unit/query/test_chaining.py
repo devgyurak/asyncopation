@@ -3,9 +3,10 @@
 import operator
 
 import pytest
-from django.db.models import FETCH_RAISE, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import FETCH_ONE, FETCH_RAISE, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation import aq
+from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.query import AsyncQuerySet
 from tests.support.aq_wrapper import (
     CACHED_ROW,
@@ -18,10 +19,12 @@ from tests.support.aq_wrapper import (
     filled_by_alist_wrapper,
     foreign_mode_identity_wrapper,
     fresh_books,
+    hand_built_wrapper,
     identity_queryset,
     overriding_queryset,
     prefetched_identity_manager,
     prefetched_operands,
+    prefilled_manager,
     shared_with,
     stored_raise_mode_wrapper,
 )
@@ -53,14 +56,14 @@ def test_chaining_method_returns_an_async_queryset(chain):
 
 
 @pytest.mark.parametrize("chain", CHAINS)
-def test_chaining_method_wraps_a_queryset_in_raise_fetch_mode(chain):
+def test_chaining_method_wraps_a_queryset_in_raise_peers_fetch_mode(chain):
     # given
     wrapper = aq(fresh_books())
     # when
     chained = chain(wrapper)
     # then
     assert isinstance(chained.queryset, QuerySet)
-    assert chained.queryset._fetch_mode is FETCH_RAISE
+    assert chained.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_chaining_does_not_execute_sql(no_sql):
@@ -103,17 +106,17 @@ def test_a_combination_never_wraps_a_queryset_that_one_of_its_operands_holds(bui
 
 
 @pytest.mark.parametrize("build", COMBINATIONS)
-def test_a_combination_is_wrapped_in_fetch_raise(build):
+def test_a_combination_is_wrapped_in_fetch_raise_peers(build):
     # given
     empty, other, wrapped_empty, wrapped_other = combination_operands()
     # when
     combined = build(wrapped_empty, wrapped_other, empty, other)
     # then
-    assert combined.queryset._fetch_mode is FETCH_RAISE
+    assert combined.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 @pytest.mark.parametrize(("method", "reach"), OVERRIDE_CASES)
-def test_an_overriding_method_that_returns_a_stored_queryset_is_cloned_into_fetch_raise(
+def test_an_overriding_method_that_returns_a_stored_queryset_is_cloned_into_fetch_raise_peers(
     method, reach
 ):
     # given
@@ -122,7 +125,7 @@ def test_an_overriding_method_that_returns_a_stored_queryset_is_cloned_into_fetc
     returned = reach(aq(queryset))
     # then
     assert returned.queryset is not stored
-    assert returned.queryset._fetch_mode is FETCH_RAISE
+    assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 @pytest.mark.parametrize(("method", "reach"), OVERRIDE_CASES)
@@ -136,7 +139,7 @@ def test_an_overriding_method_that_returns_a_cached_stored_queryset_shares_it(me
 
 
 @pytest.mark.parametrize("reach", REACH_CASES)
-def test_django_own_method_on_a_fetch_raise_queryset_is_wrapped_without_another_clone(reach):
+def test_django_own_method_on_a_fetch_raise_peers_queryset_is_wrapped_without_another_clone(reach):
     # given
     queryset, calls = counting_queryset()
     wrapper = aq(queryset)
@@ -144,8 +147,32 @@ def test_django_own_method_on_a_fetch_raise_queryset_is_wrapped_without_another_
     # when
     returned = reach(wrapper)
     # then
-    assert returned.queryset._fetch_mode is FETCH_RAISE
+    assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
     assert calls == []
+
+
+@pytest.mark.parametrize("reach", REACH_CASES)
+def test_django_own_method_on_a_django_fetch_raise_wrapper_is_cloned_into_fetch_raise_peers(reach):
+    # given: re-wrapping keeps only a FETCH_RAISE_PEERS result as it is (ADR-0010 Decision 1)
+    queryset, calls = counting_queryset(FETCH_RAISE)
+    wrapper = hand_built_wrapper(queryset)
+    calls.clear()
+    # when
+    returned = reach(wrapper)
+    # then
+    assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("mode", [FETCH_ONE, FETCH_RAISE], ids=["fetch-one", "django-fetch-raise"])
+def test_a_filter_after_a_prefetched_manager_wrapper_is_cloned_into_fetch_raise_peers(mode):
+    # given: the prefetched cache is shared as it is, in the mode it was filled in
+    wrapper = aq(prefilled_manager(mode))
+    # when
+    filtered = wrapper.filter(published=True)
+    # then
+    assert wrapper.queryset._fetch_mode is mode
+    assert filtered.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_counting_recorder_sees_the_clone_a_user_defined_method_makes():
@@ -193,17 +220,17 @@ def test_a_user_defined_method_that_returns_an_argument_gets_a_clone():
     assert returned.queryset is not argument
 
 
-def test_a_user_method_that_returns_a_foreign_mode_receiver_is_wrapped_in_fetch_raise():
+def test_a_user_method_that_returns_a_foreign_mode_receiver_is_wrapped_in_fetch_raise_peers():
     # given
     wrapper = foreign_mode_identity_wrapper()
     # when
     returned = wrapper.same()
     # then
     assert returned.queryset is not wrapper.queryset
-    assert returned.queryset._fetch_mode is FETCH_RAISE
+    assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
-def test_a_user_method_that_returns_a_foreign_mode_argument_is_wrapped_in_fetch_raise():
+def test_a_user_method_that_returns_a_foreign_mode_argument_is_wrapped_in_fetch_raise_peers():
     # given
     argument = fresh_books()
     wrapper = aq(identity_queryset())
@@ -211,7 +238,7 @@ def test_a_user_method_that_returns_a_foreign_mode_argument_is_wrapped_in_fetch_
     returned = wrapper.echo(argument)
     # then
     assert returned.queryset is not argument
-    assert returned.queryset._fetch_mode is FETCH_RAISE
+    assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_a_user_defined_method_that_returns_a_keyword_argument_gets_a_clone():
@@ -348,8 +375,12 @@ def test_all_of_a_combination_of_a_wrapper_that_alist_filled_is_a_new_queryset()
     assert again.queryset._result_cache is None
 
 
-@pytest.mark.parametrize("stored", ["shared_raise_mode", "shared_other_mode"])
-def test_a_user_method_that_returns_an_unfilled_stored_queryset_is_cloned_into_fetch_raise(stored):
+@pytest.mark.parametrize(
+    "stored", ["shared_raise_mode", "shared_django_raise_mode", "shared_other_mode"]
+)
+def test_a_user_method_that_returns_an_unfilled_stored_queryset_is_cloned_into_fetch_raise_peers(
+    stored,
+):
     # given
     wrapper = stored_raise_mode_wrapper()
     shared = getattr(wrapper.queryset, stored)()
@@ -357,7 +388,7 @@ def test_a_user_method_that_returns_an_unfilled_stored_queryset_is_cloned_into_f
     returned = getattr(wrapper, stored)()
     # then
     assert returned.queryset is not shared
-    assert returned.queryset._fetch_mode is FETCH_RAISE
+    assert returned.queryset._fetch_mode is FETCH_RAISE_PEERS
 
 
 def test_a_user_method_that_returns_a_stored_queryset_with_a_filled_cache_shares_it():
@@ -421,7 +452,7 @@ def test_a_plain_queryset_combined_with_a_wrapper_returns_a_plain_queryset(combi
     combined = combine(plain, wrapper)
     # then
     assert isinstance(combined, QuerySet)
-    assert combined._fetch_mode is not FETCH_RAISE
+    assert combined._fetch_mode not in (FETCH_RAISE, FETCH_RAISE_PEERS)
 
 
 def test_an_empty_plain_queryset_anded_with_a_wrapper_returns_the_empty_queryset_itself():

@@ -1,7 +1,6 @@
 """Errors of the read APIs that Django raises before any database I/O, and Asyncopation too.
 
-No module-wide `XFAIL_UNTIL_ASYNCMY` here: these cases never open a driver, so they pass on every
-backend (including MySQL and MariaDB before #7); a strict xfail would turn them red there.
+These cases never open a driver, so they pass on every backend.
 """
 
 from functools import partial

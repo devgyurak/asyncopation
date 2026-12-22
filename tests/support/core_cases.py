@@ -75,7 +75,7 @@ QUERIES: dict[str, QueryBuilder] = {
         .query
     ),
     "distinct-slice-ordered-by-an-expression": lambda: (
-        Book.objects.distinct().order_by(F("pages") * -1, "pk")[:5].query
+        Book.objects.distinct().order_by((F("pages") * 2).desc(), "pk")[:5].query
     ),
     "slice-ordered-by-an-extra-select": lambda: (
         Book.objects.extra(select={"x": "pages + 1"}).order_by("x")[:5].query

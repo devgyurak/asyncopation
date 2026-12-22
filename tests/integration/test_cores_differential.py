@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.support.backends import POSTGRESQL_ONLY, XFAIL_UNTIL_ASYNCMY
+from tests.support.backends import POSTGRESQL_ONLY
 from tests.support.core_cases import (
     AGGREGATES,
     ANNOTATION_AGGREGATES,
@@ -27,8 +27,6 @@ from tests.support.core_trio import (
     zoo_aggregation_trio,
 )
 
-pytestmark = XFAIL_UNTIL_ASYNCMY
-
 
 @pytest.mark.parametrize("name", sorted(QUERIES))
 async def test_count_core_matches_django_get_count_on_both_runners(async_env, name):
@@ -36,6 +34,24 @@ async def test_count_core_matches_django_get_count_on_both_runners(async_env, na
     trio = await named_count_trio(name)
     # then
     assert trio.matches_django
+
+
+@pytest.mark.parametrize("name", sorted(QUERIES))
+async def test_count_core_runs_as_many_queries_as_django_on_both_runners(async_env, name):
+    # when
+    trio = await named_count_trio(name)
+    # then
+    django_queries, sync_queries, async_queries = trio.queries
+    assert sync_queries == django_queries
+    assert async_queries == django_queries
+
+
+@pytest.mark.parametrize(("name", "queries"), [("all", 1), ("empty-in", 0)])
+async def test_count_core_runs_the_queries_django_runs_on_every_side(async_env, name, queries):
+    # when
+    trio = await named_count_trio(name)
+    # then
+    assert trio.queries == ((("default", queries),),) * 3
 
 
 async def test_count_core_counts_a_seeded_table(async_env):
@@ -177,4 +193,12 @@ async def test_aggregation_core_gives_django_error_for_an_invalid_alias_on_both_
     # when
     trio = await invalid_alias_aggregation_trio(name)
     # then
-    assert trio.runners_match_django
+    assert trio.agrees_with_django
+
+
+@pytest.mark.parametrize("name", sorted(INVALID_ALIAS_AGGREGATES))
+async def test_aggregation_core_runs_no_query_for_an_invalid_alias_on_any_side(async_env, name):
+    # when
+    trio = await invalid_alias_aggregation_trio(name)
+    # then
+    assert trio.queries == ((("default", 0),),) * 3

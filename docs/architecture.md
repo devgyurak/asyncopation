@@ -2,21 +2,36 @@
 
 Status: Phase 1 in progress. The driver layer and the registry/lifecycle (`setup()` / `close()`,
 `LifespanApp`, the server-info probe; #5) are implemented for PostgreSQL (psycopg3) together with
-the recording driver, and so are the executors (borrowed/pinned connection ownership, #5), the first read path
-(`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the manager-level
-`aobjects`: the same evaluators except `async for`, #72) and the
-query observers and interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005); the
-MySQL/asyncmy driver and transactions (`async_atomic`) are still contracts only.
+the recording driver, and so are the executors (borrowed/pinned connection ownership, #5), the first
+read path (`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`; #6; the
+manager-level `aobjects`: the same evaluators except `async for`, #72) and the query observers and
+interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), the async query capture built
+on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005 Decision 7),
+transactions (`async_atomic`, `on_commit`; #19, ADR-0011) and deletes (`aq(qs).adelete()`; #22,
+ADR-0013); the MySQL/MariaDB (asyncmy) driver and its server-info probe (#7a) are
+implemented as well, and the read path, the manager-level `aobjects`, the transactions, the deletes,
+the executors, the observers and interceptors and the ASGI lifespan run on MySQL and MariaDB like
+on PostgreSQL (the same differential, integration and e2e suites; #7b).
 ADR-0001..0007 are Accepted (ADR-0001, 0002, 0003, 0004, 0005, 0006 and 0007 carry implementation
 amendments); ADR-0008 is Accepted (scoped `compile_scope` swap). ADR-0009 (manager-level
 `aobjects`, Accepted, implemented in #72) partially supersedes ADR-0006 Decision 3.
 ADR-0010 (async fetch modes, Accepted; #14) decides `afetch()`, the `FETCH_RAISE_PEERS` default that
 partially supersedes the `FETCH_RAISE` of ADR-0006 Decisions 2 and 4 and of ADR-0009 Decision 4,
 which Django fetcher code is called or ported, and amends ADR-0007 (`Evaluate` / `BatchSize` in
-Phase 3); its implementation is #15, so the code below still applies `FETCH_RAISE`.
-ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted; it comes
-with amendments to ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7 and ADR-0007 Option D and
-Decisions 1 and 5, and is not implemented yet.
+Phase 3). #15 implements it in stacked PRs: `aq()`, `aobjects` and the engine-built clones apply
+`FETCH_RAISE_PEERS` (`_django.fetch_modes`), so the instances of one evaluation are peers (the mode is set once an
+instance is constructed: code in `__init__`, `pre_init` / `post_init` or a `from_db()` override before
+`super().from_db()` returns sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
+mark), and `afetch()` loads forward
+foreign keys / one-to-ones, reverse one-to-ones and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL and MariaDB (GenericForeignKey follows in a later #15 PR).
+ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
+(see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
+and ADR-0007 Option D and Decisions 1 and 5.
+ADR-0013 ([async `Collector` and `aq(qs).adelete()`](adr/0013-async-collector-and-adelete.md), #22)
+is Accepted; it amends ADR-0001 Decision 3, ADR-0002 Decision 2, ADR-0007 Decisions 1 and 3 and
+ADR-0011 Decisions 1, 7 and 8, partially supersedes ADR-0009 (Decision 3 step 4, question 5 and a
+Validation item, for the queryset-only `delete` / `adelete`), clarifies ADR-0006 Decision 1 and
+points ADR-0005 Decisions 6 and 7 to #97 (the scoped hooks in a Context coroutines share).
 ADR-0012 ([ContentType cache priming](adr/0012-content-type-cache-priming.md), #18) is Accepted and
 implemented: `aprime_content_types()` fills Django's ContentType cache on our executor so that
 `aq()` of a generic relation works in a coroutine.
@@ -46,16 +61,16 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 |---|---|---|---|
 | - | `asyncopation.errors` | public exceptions of our own (`ConcurrentQueryError`, `SyncEvaluationError`); imports nothing (an import-linter contract keeps it free of `asyncopation` layers, a subprocess import test of Django and the drivers), so `import asyncopation` stays light; re-exported at the package root | import anything |
 | 9 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
-| 8 | `asyncopation.testing` | `assert_num_queries` on observers, recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | - |
+| 8 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | use executors, drivers or monkeypatching to capture |
 | 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)); `query.contenttypes.aprime_content_types` (re-exported lazily by the package root, never imported by `asyncopation.query` itself) plans with `_django.contenttypes`, evaluates with `engine.evaluate.evaluate_list` and fills Django's ContentType cache ([ADR-0012](adr/0012-content-type-cache-priming.md)) | fall through to Django's `sync_to_async` methods |
-| 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector`, async `prefetch_related` as sans-I/O cores | import each other |
-| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`), the per-fetcher sans-I/O cores (forward FK / O2O, reverse O2O, GenericForeignKey, deferred fields); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md); planned, #15) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
-| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runner ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); planned with #15: the `Evaluate` request and the single-level prefetch core that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | import the public facade |
-| 3 | `asyncopation.transaction` | `async_atomic`, savepoints, async `on_commit` | - |
+| 6 | `asyncopation.deletion`, `asyncopation.prefetch` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22); async `prefetch_related` as sans-I/O cores | import each other |
+| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`; `fetch.api`), the per-fetcher sans-I/O cores (`fetch.forward`: forward FK / O2O and the MTI parent link, `fetch.reverse`: reverse O2O, `fetch.field`: deferred fields, the `refresh_from_db` subset and the batched `in_bulk`; implemented; GenericForeignKey follows, #15); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | import `prefetch` (the single-level prefetch core it needs is in `engine`) |
+| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` requests and the single-level prefetch core (`engine.prefetch_level`: forward foreign key / one-to-one and reverse one-to-one) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses and `prefetch` extends in #17 ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` uses and #21 reuses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | import the public facade |
+| 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)); the internal `mark_for_rollback_on_error` that the engine's `MarkForRollbackOnError` request uses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
 | 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
-| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2, and by `_django.contenttypes` before its one gated import of `django.contrib.contenttypes.models`); `_django.contenttypes` holds the pure halves of the ContentType cache priming (`manager`, `plan_natural_keys` ported from `get_for_models` without the creation, `plan_all`, `fill` through `_add_to_cache`; ADR-0012, and the GFK loads of #15 per ADR-0010 Decision 5); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
+| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2, and by `_django.contenttypes` before its one gated import of `django.contrib.contenttypes.models`); `_django.contenttypes` holds the pure halves of the ContentType cache priming (`manager`, `plan_natural_keys` ported from `get_for_models` without the creation, `plan_all`, `fill` through `_add_to_cache`; ADR-0012, and the GFK loads of #15 per ADR-0010 Decision 5); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.mysql` re-exports the Django MySQL pieces `compile/mysql.py` composes and also holds what the asyncmy driver ported from `mysql/base.py` (integrity codes, isolation levels, the server-data `SELECT` and its row mapping, version parsing, `typecast_time`), imported by `drivers/mysql`; `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6); `_django.prefetch` holds the pure halves of the single-level prefetch, the ported `get_prefetch_querysets` of the three single-valued fetchers included (ADR-0010 Decision 6); `_django.fetch` holds the pure halves of the relation fetchers (the dispatch `resolve`, `live_peers`, each `__get__` split around `fetch()`, the `fetch_one` assignments with ADR-0010 Decision 8's re-checks, `deferred_read` / `LoadAttname`, which turn a deferred attname Django would read into a nested load) and the one version gate of `src` (`ForwardManyToOneDescriptor.__get__` follows Django 6.1.3 or 6.1.4, read from `django.__version__`) (ADR-0010 Decisions 2, 5 and 9); `_django.deferred` holds the pure halves of the deferred-field fetcher (`DeferredAttribute.__get__` split around `fetch()`, `_check_parent_chain`, the `refresh_from_db(fields=[attname])` subset and the flat `in_bulk` branch, with Decision 8's re-checks) (ADR-0010 Decisions 2, 4 and 8); `_django.fetch_modes` holds `FETCH_RAISE_PEERS`, the `FetchRaise` subclass that tracks peers, `is_raising` and `attribute_name` (the attribute the `afetch()` note names) (ADR-0010 Decision 1) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
 
 ## Evaluation pipeline
 
@@ -75,7 +90,12 @@ current executor, trimmed to `col_count` for `extra(select=...)`; EMPTY does no 
 `values()` rows are read before `as_sql()` (`CompiledQuery.values_names`).
 Materialization runs outside `compile_scope`: converters, `from_db_value` and `Model.from_db` must
 not see the compile-only wrapper (ADR-0008 Decision 2), which the integration tests check by
-counting sync connection attempts.
+counting sync connection attempts. A `from_db()` override that does not accept `fetch_mode`
+(deprecated in Django 6.1) is bound without the mode by Django; `_django.query` wraps that binding
+(root and `select_related` populators) so its instances still get the QuerySet's fetch mode
+(ADR-0006 Decision 4, #81). A None a `from_db()` override returns is passed through without
+becoming a peer: the materializer skips it at the root, and the populators of a model that
+overrides `from_db()` get a ported `RelatedPopulator.populate` with the same guard (#15).
 
 Beyond `alist` (#6, PR #67): `engine.runner` is the sans-I/O runner (`Compile`, `Execute` and
 `Convert` requests, `run_core(core, alias)`: it opens the alias, resolves the executor and the
@@ -83,9 +103,130 @@ compile-only wrapper, and runs every synchronous stretch of the core, every `Com
 core's `close()` (failed or cancelled runs only; an error it raises is attached to the original
 exception as a note and never replaces it) inside `compile_scope`; `Convert`, the conversion of
 an aggregation row, runs outside it like the materializer);
+`run_scopeless_core(core)` (#15, ADR-0007 Decision 1 amendment of #14) drives the cores that yield
+only `Evaluate(queryset)` (answered by `evaluate_list` on the QuerySet's own alias: its result list,
+instances or `values()` rows; the routers run per request, so one run may use several aliases) and
+`BatchSize(alias, fields, count)` (answered after `ensure_driver(alias)` with `bulk_batch_size` of
+that alias's compile-only wrapper `ops`, read through `_django.query.bulk_batch_size`); it takes no
+alias and runs the core's synchronous stretches and its `close()` outside `compile_scope`, because
+they call user managers, routers and model code, which must see Django's real connection registry;
+it refuses `Compile` / `Execute` / `Convert` with `TypeError`, and `run_core` refuses `Evaluate` /
+`BatchSize` the same way, so the two kinds of core cannot be mixed. Same throw / close / note
+contract as `run_core`. `engine.prefetch_level.prefetch_level_core(instances, name)` is Django's
+`prefetch_related_objects` for one plain lookup and one level with `prefetch_one_level`
+(`single=True`), split at `list(rel_qs)` (one `Evaluate`); the halves before and after it are in
+`_django.prefetch` (the preparation loop with its `_prefetched_objects_cache = {}`, `get_prefetcher`,
+the second `is_fetched` filter, `get_prefetch_querysets`; the assignment, which skips an instance
+whose relation was cached, or whose key changed, during the await, and leaves one whose key attname
+was deferred again uncached without reading it, ADR-0010 Decision 8). It supports
+the forward foreign key and one-to-one (MTI parent link included) and the reverse one-to-one, whose
+`get_prefetch_querysets` are ported split before their evaluation (the loop that sets each loaded
+object's reverse cache runs after the `Evaluate`, before the assignment, in Django's order); an
+optional `mode=` replaces the fetch mode Django copies from the first instance (`afetch()` passes
+`FETCH_RAISE_PEERS`, ADR-0010 Decision 3). GenericForeignKey, many-valued relations, a nested lookup,
+instances whose key attname is deferred (a backstop: `afetch()` loads such keys before it starts the
+core) and a `_base_manager` whose QuerySet has its own `prefetch_related` lookups raise
+`NotImplementedError` before any I/O, and a concrete field named as the lookup raises Django's
+`ValueError` without being loaded. Its preparation loop is `_django.prefetch.prepare_objects`, which
+`afetch()` also runs before a peer's nested key load.
+`fetch.api.afetch(instance, name, /, *, mode=AFETCH_PEERS)` resolves the fetcher on the class
+(`_django.fetch.resolve`, `isinstance` against Django's descriptor classes), answers the paths that
+need no query (a cached relation, a null key, a value cached on an MTI ancestor, an unsaved parent,
+the MTI parent `AFETCH_ONE` builds from the child's columns; a loaded field, the MTI parent chain)
+without any core, and otherwise drives one core on `run_scopeless_core`. Where Django's `__get__`
+would read a deferred attname (a relation's key, the parent's `to_field` value of a reverse
+one-to-one, the parent chain's link), the pure halves return `LoadAttname` instead: `afetch()` loads
+that field with the call's mode first and runs `__get__` again from its start (ADR-0010 Decision 2's
+nested loads; on the many-path after `prepare_objects`, for the first missing peer whose key is
+deferred); after the requester's own key load whose write-back covered the relation's field (its
+loop processed it: not concrete, or loaded by that refresh; a parent-chain link's write-back
+included), the relation cache entry that write-back left (a `select_related` base manager's or a
+`post_init` handler's copy)
+is taken off the instance, as Django's single pass never sees it, and put back only when the call
+then raises while the relation is uncached and the key unchanged; a write-back that did not cover
+the field leaves the cache alone (a relation another task cached meanwhile is kept), and one that
+did replaces or clears it, as `refresh_from_db` does, so the relation is loaded again. A deferred field is loaded by `fetch.field`: `fetch_many_core` asks for the batch size
+(`BatchSize`) and evaluates one `values_list("pk", attname)` QuerySet per batch, `fetch_one_core`
+runs the `refresh_from_db` subset's `get()` and its write-back (which replaces or clears the
+relation caches it covers even when another task set them during the await, ADR-0010 Decision 8's
+exception; the value is then read through the class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the single-level prefetch core over the live
+peers whose relation is missing) when `AFETCH_PEERS` finds more than one live peer, else
+`fetch_one_core` (one `get_core`). The statements run on `current_executor` of the QuerySet's alias.
+After the many-path, or a one-path load that assigned, the cache is read as Django's `__get__` reads
+it after `fetch()`; when another task changed the instance's key during the await (the load then
+left it uncached, or that task cached a relation for the new key), or cached the relation during a
+one-path load (which then does not assign), `__get__` runs again with the same mode, and its
+pre-checks serve a cached relation, null check included, without a query (Decision 8). The forward
+one-path drops the no-row `DoesNotExist` of its `get()` in those two cases instead of raising it for
+a key the instance no longer has. Every object it loads is `FETCH_RAISE_PEERS` once constructed (Decision 3). A related
+model whose base manager selects for update is refused on both paths wherever a query would load it
+(`NotImplementedError`; an MTI parent built from the child's columns runs none and is not refused):
+Django's `get()` reads the alias's features there, which no scopeless request answers (Django
+itself raises `TransactionManagementError` outside `atomic` and runs inside it), and so is one whose
+base manager has its own `prefetch_related` lookups (Decision 6; on the one-path, the `Evaluate` of
+its `get()`); when the relation's key is deferred, both follow its nested key statement, as Django
+loads the key before it evaluates that QuerySet. So is a subclass of
+Django's relation descriptors that overrides a method the port replaces (`get_object`, `fetch_one`,
+`fetch_many`, `get_prefetch_querysets`), which the ported logic would bypass, and a nested load whose
+attname's class attribute is no `DeferredAttribute` (Django would call that descriptor; refused
+before that nested load's I/O, named after the relation or field asked for, ADR-0010 Decision 2). A deferred field's
+one-path and many-path re-check the field and the pk after the await (a value another task wrote is
+kept; a re-keyed peer stays deferred, a re-keyed instance is loaded again; the one-path writes back
+nothing, as one unit, in those cases) and refuse, before any I/O, a base manager that selects for
+update or has its own `prefetch_related` lookups, a `DeferredAttribute` subclass that overrides
+`fetch_one`, `fetch_many` or `_check_parent_chain`, and an `ImageField` with dimension fields
+(ADR-0010 Decisions 2 and 8). The Django functions it ports or calls
+as they are are pinned by their AST (`tests/support/ported_drift.py`).
+The write requests (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md) Decision 7) are
+served by `run_core` only (`run_scopeless_core` refuses them): `Execute` of a `ROWCOUNT` statement
+(`ResultKind.ROWCOUNT`, a `DeleteQuery` or `UpdateQuery`; the compile stage reads no `col_count` /
+`has_extra_select` for it) is answered by `ExecResult.rowcount`, `None` for an EMPTY statement;
+`Atomic(core, savepoint)` and `MarkForRollbackOnError(core)` carry a nested core, which a nested
+`run_core` on the same alias drives inside `async_atomic` or the transaction layer's
+`mark_for_rollback_on_error` (it marks the pinned `async_atomic` state only for the task that owns
+the pin), so the nested run sees the block's pinned executor and compiles with
+`autocommit=False`, and an exception leaving it leaves the block before it is thrown into the
+outer core; `SendSignal(signal, sender, named)` is answered by `Signal.asend` outside
+`compile_scope`, like `Convert`. `engine.write` holds the write cores: `raw_delete_core`
+(`QuerySet._raw_delete`), `delete_batch_core` (`DeleteQuery.delete_batch`, 100 pks per
+statement), `update_core` (`SQLUpdateCompiler.execute_sql(ROW_COUNT)`: the pk `SELECT` of
+`pre_sql_setup` is a request only when it does I/O - MTI ancestor updates, or several tables on
+MySQL - and the UPDATE is then compiled from a copy on which Django's `pre_sql_setup` returns
+early; the ancestor UPDATEs follow), `update_batch_core` and `update_queryset_core` (the execution
+part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves are in
+`_django.update` and `_django.deletion`.
+
+Deletion (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md)):
+`AsyncQuerySet.adelete()` first refuses, when called, a QuerySet class that overrides `delete`,
+`adelete` or `_raw_delete` (a soft delete the port would bypass: `NotImplementedError`), then calls
+`deletion.api.delete_queryset`, Django's `QuerySet.delete`: the preamble
+(`_django.deletion.delete_query_of`: Django's checks, the write alias, no ordering, no
+`prefetch_related` lookups), then two cores around an immutable `deletion.plan.DeletionPlan`.
+`deletion.collect.collect_core` (driven by `run_scopeless_core`, because it builds QuerySets
+through `_base_manager` and runs routers and model code) is `Collector.collect`: every QuerySet
+truthiness is an `Evaluate`, `get_del_batches` a `BatchSize`, the RESTRICT check an `Evaluate`,
+CASCADE a `yield from`; the related QuerySets drop the base manager's `prefetch_related` lookups,
+the rows of a PROTECT / RESTRICT relation are loaded whole (not `.only()`: they end up in the
+error), a fast-delete QuerySet whose class overrides `_raw_delete` is refused; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
+(identity, `SKIP_COLLECTION`, the `SET(...)` closure's shape) and run inline; `SET(callable)`,
+custom handlers and - until #22's last PR - multi-table parents and `GenericRelation` raise
+`NotImplementedError`, all before any write. `CollectorState` in `_django.deletion` is the
+Collector without I/O. `deletion.delete.delete_core` (driven by `run_core` on the plan's alias) is
+`Collector.delete`: the single-object fast path in `MarkForRollbackOnError`, otherwise one
+`Atomic(savepoint=False)` with `SendSignal` (`pre_delete` / `post_delete`, yielded only while the
+signal has live receivers for the model, checked per instance: ADR-0013 Decision 5) and the write cores of
+`engine.write`. The entry function resets the pks after the run returned. `Model.aobjects` has no
+`delete` / `adelete` (queryset-only, as on Django's managers; `_django.managers.is_queryset_only`,
+checked on the manager's class before the blocking tables, so a manager property of a blocked name
+never runs; partially superseding ADR-0009 Decision 3 step 4), and
+`adelete()` on the wrapper of a manager itself (`aq(Model.objects)`) raises `AttributeError`.
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
-ADR-0007 Decision 5); `engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache
+ADR-0007 Decision 5), and `get_core`, `QuerySet.get` as a scopeless core (one `Evaluate`; with a
+`missing` sentinel, no row returns it instead of raising `DoesNotExist`; the pure halves
+`get_clone` / `get_limit` / `get_result` / `does_not_exist` in `_django.query`, shared with
+`engine.read` and `fetch.forward`);
+`engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache
 shortcuts, the `MAX_GET_RESULTS` bound, the `select_for_update` limit read from the compile-only
 wrapper's `features`). `asyncopation.query.AsyncObjects` is the `aobjects` descriptor (not a Django
 `Manager`); its value is a manager-level object bound to the accessed model's default manager
@@ -155,6 +296,69 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   also enable *its* sync pool for that alias (`CONN_MAX_AGE` must then stay 0, otherwise Django
   raises `ImproperlyConfigured`). With `CONN_HEALTH_CHECKS` true the driver passes
   `psycopg_pool`'s `check_connection` (one extra round trip per borrow, as in Django's pool).
+- **MySQL / MariaDB** (`drivers/mysql`, asyncmy; one ENGINE, `django.db.backends.mysql`, for
+  both): `settings` ports Django's `get_connection_params` (`charset=utf8mb4`,
+  `CLIENT.FOUND_ROWS`, isolation level default `read committed`, `OPTIONS` validated against
+  `asyncmy.connect`) and the decoder shim (`TIME` -> `typecast_time`, zero dates -> `None`; every
+  other value equals mysqlclient's); connections are autocommit, a transaction is `BEGIN` /
+  `COMMIT` with autocommit left on (when the server ends it by itself - a deadlock rollback, a DDL
+  implicit commit - the driver switches the session to `SET autocommit = 0` until `commit()` /
+  `rollback()` / release, like Django's sync backend; after an error reply one `DO 0` refreshes
+  asyncmy's stale status flags), session setup rides on a composed `init_command` (the user's,
+  then `OPTIONS["sql_mode"]` quoted, then `SET SQL_AUTO_IS_NULL = 0` when the server needs it,
+  then the isolation level). Parameters asyncmy cannot escape are converted (`list` -> tuple, a
+  set of strings -> one comma-joined string like mysqlclient, `bytearray` / `memoryview` ->
+  `bytes`, `int` / `float` / `Decimal` subclasses -> their quoted `str()`, like mysqlclient) and,
+  under `NO_BACKSLASH_ESCAPES`, the driver renders `bytes`, nested strings and unknown types
+  itself. Server errors keep mysqlclient's Django classes (`_ERRNO_CLASSES` for the seven errnos
+  where asyncmy differs). A failed `COMMIT` / `ROLLBACK` / autocommit restore and errno 2014
+  discard the connection (PostgreSQL keeps it after a failed `COMMIT`). Outside
+  `NO_BACKSLASH_ESCAPES` a top-level `bytes` parameter stays asyncmy's `_binary'..'` literal
+  (nested in a sequence it is a plain literal as with mysqlclient; `X'..'` under
+  `NO_BACKSLASH_ESCAPES`), so comparing it with a character column is binary (mysqlclient: plain
+  literal); a true `OPTIONS["binary_prefix"]` is rejected. Every string the caller supplies is
+  checked against the connection's charset before any I/O (a lone surrogate, also U+DC80, is a
+  `UnicodeEncodeError`; asyncmy would send it as a byte), non-finite floats (`-inf` too) are a
+  `ProgrammingError`, and only the exact types `tuple`, `list`, `set` and `frozenset` are
+  containers, as in mysqlclient. `execute_many` is owned by the driver: it rewrites `INSERT` /
+  `REPLACE ... VALUES (...) [ON DUPLICATE ...]` into multi-row statements of at most 64 KiB (the
+  rule is adapted from asyncmy, Apache-2.0), runs anything else once per set, and prepares,
+  checks, formats and encodes the whole batch before the first statement, so a client error
+  applies nothing (mysqlclient's per-row loop applies the rows before it). The intended
+  differences from Django's sync path are listed in ADR-0003 Decision 5. asyncmy's pool has no
+  acquire timeout or waiter count, so `driver.py` wraps `acquire()` in `asyncio.timeout`
+  (`OperationalError`), counts acquires in progress as `waiting` and bounds `close()`
+  (`wait_closed()`, then `terminate()`). Streams use an unbuffered `SSCursor` (a buffered cursor
+  with `DISABLE_SERVER_SIDE_CURSORS`, which reads its result set when it runs; its close reads
+  only a call's further results, under the same bounds, and is never discarded at once: past
+  its bound it is abandoned too). An early exit drains
+  the rest: inside a transaction with no total bound (the transaction needs the connection; one
+  WARNING on the `asyncopation.drivers.mysql` logger past 5 s), outside one and while the task is
+  being cancelled for at most 5 s, after which the connection is discarded (inside a transaction
+  with a disconnect-class `OperationalError`, the transaction lost); a drain that fails with no
+  body error raises the error, keeping the connection when the server reported it; after a body
+  error only the statement time limit or `KILL QUERY` (3024 / 1969 / 1317) keeps the connection and any
+  transaction, and any other error (a deadlock may have ended the transaction; a lock wait
+  timeout is lost too) discards the connection and, inside a `begin()` transaction, raises the
+  same disconnect-class error, whatever the cursor (a buffered cursor, `DISABLE_SERVER_SIDE_CURSORS`,
+  reads a call's further results when it closes; in a transaction opened with SQL the connection is
+  discarded without raising) - an
+  error-code list, not a status refresh: asyncmy's status flags go stale once the session runs
+  with `autocommit = 0`.
+  `rollback()` with a stream whose rows may be unread discards the connection instead of
+  draining it, so the driver reports
+  `Capabilities.rollback_discards_open_streams` when it streams unbuffered and the pinned executor
+  passes an `async_atomic` block's outermost ROLLBACK before it closes the streams (ADR-0003
+  Decision 5, ADR-0001 Decision 7); streaming buffered it does not, so that ROLLBACK closes the
+  streams first and waits for another task's close. A slow consumer can hit the server's `net_write_timeout`. A cancelled
+  statement makes asyncmy close the connection (a reconnect; the driver does not stop the
+  statement on the server, ADR-0003 Decision 7). `atomic_execute_many` is `False`.
+  The pool is configured in `DATABASES[alias]["ASYNCOPATION"]["pool"]` (`min_size`, `max_size`,
+  `timeout`, `max_waiting`, `max_idle`: idle seconds before a connection is replaced), not in
+  `OPTIONS`, because Django's MySQL backend forwards every `OPTIONS` key to `MySQLdb.connect`
+  (ADR-0001 Decision 8). `open()` also runs Django's `mysql_server_data` `SELECT` once on its
+  first direct connection and exposes the frozen `MySQLServerData` through the optional
+  `SupportsServerData` protocol (ADR-0003 Decision 2).
 - **Open fails fast.** `open()` first connects once directly, so bad credentials or a failing
   `assume_role` raise the same Django exception as the sync backend and leave no pool behind;
   only then is the pool opened (the pool object is built earlier, without I/O, only to validate
@@ -164,25 +368,38 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   `Capabilities`; `driver.capabilities` is the single owner of runtime facts and is available
   only while the driver is open (`RuntimeError` before `open()` and after `close()`). The
   ADR-0004 probe (once per alias) reads `driver.capabilities` instead of running a second source of
-  truth, and the registry builds the alias-level server info from it. For MySQL/MariaDB the probe
-  keeps running the full `mysql_server_data` query; the future asyncmy driver's `open()` builds
-  `Capabilities` from its own connection and its `server_version` must equal what that probe
-  derives. The once-per-alias probe takes the first successfully opened driver's
+  truth, and the registry builds the alias-level server info from it. For MySQL/MariaDB the
+  asyncmy driver's `open()` runs Django's `mysql_server_data` `SELECT` once on its first direct
+  connection (ADR-0003 Decision 2), builds `Capabilities` from the same `VERSION()` string and
+  exposes the frozen result through the optional `SupportsServerData` protocol; the probe is still a
+  pure synchronous function (no query) that reads `driver.server_data` and builds `MySQLServerInfo`.
+  The once-per-alias probe takes the first successfully opened driver's
   `driver.capabilities` (`server_version` is loop-independent) and is retried if that open fails.
 - Connections are in autocommit outside `begin()`; a connection returned mid-transaction is rolled
-  back, and a failed `COMMIT` restores autocommit. Cancellation: a statement cancelled in
-  autocommit is cancelled and rolled back (the connection is discarded when its state is
-  unknown). Inside a transaction (autocommit off) or while a stream is open the connection is
-  **discarded**: a held cursor survives a rollback, and a silent rollback would continue in a new
-  implicit transaction. A stream still open when the borrow ends is `CLOSE`d on release (the
-  connection is discarded if `CLOSE` fails). A `CLOSE` that fails when a stream ends inside a
-  transaction (e.g. its cursor vanished with a savepoint rollback) raises (as Django does), mapped to
-  `django.db` per ADR-0003 D4 (Django leaves it unmapped), unless an earlier error is already
-  propagating (the failed cursor is forgotten only when the error is `InvalidCursorName` or the
-  cursor is not held; a held cursor stays tracked and `reset()` closes it after the rollback); in
-  autocommit it is swallowed and release retries it. A disconnected connection is closed so the pool
-  replaces it. A released connection wrapper, and any stream iterator it handed out, raise
-  `InterfaceError` when used afterwards.
+  back, and (PostgreSQL) a failed `COMMIT` restores autocommit; on MySQL / MariaDB a failed
+  `COMMIT`, `ROLLBACK` or autocommit restore discards the connection (the session may still be
+  inside a transaction, and a retry would commit implicitly). Cancellation (PostgreSQL): a statement
+  cancelled in autocommit is cancelled on the server and rolled back (the connection is discarded
+  when its state is unknown). Inside a transaction (autocommit off) or while a stream is open the
+  connection is **discarded**: a held cursor survives a rollback, and a silent rollback would
+  continue in a new implicit transaction. On MySQL / MariaDB a cancelled statement discards the
+  connection (asyncmy closes the socket and sends no `KILL QUERY`) and keeps running on the server;
+  a write outside a transaction may commit (ADR-0003 D7), and inside a `pin()` with no open
+  transaction a later statement on the closed pinned connection raises `InterfaceError` (a later
+  `begin()` there breaks the executor) (ADR-0001 6c). (PostgreSQL) A stream still open when the
+  borrow ends is `CLOSE`d on release (the connection is discarded if `CLOSE` fails); on MySQL /
+  MariaDB release closes it by draining its rows, and discards the connection if that fails or takes
+  longer than 5 s; while another task is still closing a stream of the connection, whatever the
+  cursor (the pin exit's
+  wait for that close was cancelled), release aborts the connection at once instead of reading it
+  too, so it never goes back to the pool in use (ADR-0003 D5 (e)). (PostgreSQL) A `CLOSE` that fails when a stream ends inside a transaction (e.g.
+  its cursor vanished with a savepoint rollback) raises (as Django does), mapped to `django.db` per
+  ADR-0003 D4 (Django leaves it unmapped), unless an earlier error is already propagating (the
+  failed cursor is forgotten only when the error is `InvalidCursorName` or the cursor is not held; a
+  held cursor stays tracked and `reset()` closes it after the rollback); in autocommit it is
+  swallowed and release retries it. A disconnected connection is closed so the pool replaces it. A
+  released connection wrapper, and any stream iterator it handed out, raise `InterfaceError` when
+  used afterwards.
 - `connection_created` is **not** sent for driver connections. With `django.contrib.postgres`
   installed (read at `configure()`), `open()` reads the hstore/citext OIDs once on its first
   connection and every connection registers the handlers from them without I/O (ADR-0003
@@ -199,15 +416,26 @@ Per-query borrowing outside transactions, pinning inside `async_atomic`; use of 
 connection from another task raises `ConcurrentQueryError`:
 [ADR-0001](adr/0001-connection-ownership.md).
 
-Implementation (`asyncopation.connection.executor`, internal until `async_atomic` #19 and the engine
-#6 use it): both executors implement the `Executor` protocol (`alias`, `pinned`, `fetch_all`,
+Implementation (`asyncopation.connection.executor`, internal; used by `async_atomic` and the
+engine): both executors implement the `Executor` protocol (`alias`, `pinned`, `fetch_all`,
 `execute`, `execute_many`, `stream`) on driver-level types only. `BorrowedExecutor` runs
 `ensure_driver` -> `statement_started` (no `await` between) -> `driver.connection()` -> statement ->
 release -> `statement_finished` (in `finally`, also on cancellation); a stream holds the connection
 and the in-flight count until it ends. `pin(alias)` (an async context manager) borrows one connection,
 counts as one in-flight unit for its whole lifetime, records the owner task and registers a
 `PinnedExecutor` in a contextvar *mapping* (alias -> executor, replaced never mutated, and a block exit removes only its own entry from the
-current mapping; no counter lives in a contextvar because gathered children copy the context). A `PinnedExecutor` rejects, with
+current mapping; no counter lives in a contextvar because gathered children copy the context). The owner also finds its open
+pins through `_live_pins` (the `id()` of the owner task's Context -> alias -> a weak reference to the executor, checked against
+the executor's weak owner reference, whose task must run in that Context; tasks sharing a Context share an entry), so a coroutine sharing its Context that writes a stale copy back (Django's `Signal.asend` runs every
+async receiver of one send in one Context; a nested `asend` or `sync_to_async` copies and restores it) cannot take its pin away:
+`current_executor` returns, when the mapping has no open pin of the alias, the open pin `_live_pins` holds for the task's
+Context - its own, put back into the mapping, or a sibling's, whose owner check refuses the use - and prefers the task's own
+open pin over another task's open mapping entry; `pin()` looks for the task's own pin first. `pin()` refuses an open pin of the alias that `_live_pins` holds for its Context (another task sharing
+it) before and after the pool checkout, and a live entry of the alias in the mapping current after it, to which it adds its own. `run_core`'s
+`SendSignal` puts the open pins of the caller's Context back into its mapping before `asend` copies it (`pinned_snapshot`) and
+merges the caller's mapping back afterwards (`restore_pinned`: pins of the caller's Context closed during the send are dropped,
+open ones kept, open pins of the caller's Context that the write-back erased put back, a pin closed before the send or inherited
+from another Context - closed before or during the send, ADR-0001 Decision 5 - kept). ADR-0001 Decision 3, amended for #22. A `PinnedExecutor` rejects, with
 `ConcurrentQueryError`, use from another task, re-entrant use while a statement or stream is in
 flight and any use after the block exited (a stale child task still sees the closed executor through
 its copied context; once `close(timeout)` gave up waiting for a pin it marks the pin closed before
@@ -215,13 +443,80 @@ it closes the drivers); it marks itself `broken` when a statement is cancelled i
 (later statements raise Django's `TransactionManagementError`, `rollback()` is a no-op, the driver
 has already discarded the connection - ADR-0003); closing a stream is exempt from the owner check
 and pin exit closes the streams still open. It passes `begin` / `commit` / `rollback` / savepoint
-calls through with no policy (#19). `current_executor(alias)` returns the contextvar's pinned executor
+calls through with no policy; the one flag of `async_atomic`'s policy it enforces is the rollback
+gate: while its `transaction` slot (a `TransactionState` protocol with read-only properties and
+`forget_rollback_exc()`, set by the outermost block) has `needs_rollback`, statements, streams and savepoint calls raise
+`TransactionManagementError` from `rollback_exc`, after the closed, owner, suspended-holder,
+broken and busy checks (in that order: a broken executor's connection is gone, so a stream close
+still running in another task must not hide the broken-transaction error behind
+`ConcurrentQueryError`) and before `_run` (no event), while BEGIN / COMMIT / ROLLBACK are not
+gated (ADR-0001 Decision 10b amendment). The broken-state `TransactionManagementError` is raised
+`from` the failure that broke the transaction. On a driver that reports
+`Capabilities.rollback_discards_open_streams` (asyncmy when it streams unbuffered) the outermost
+ROLLBACK never waits: it is
+passed at once (busy check skipped), before the streams still open are closed, whether or not a
+stream close is under way in another task and whether or not the task is cancelled. Before a
+savepoint request or the COMMIT, a stream close under way in another task is awaited inside the
+transaction with a guard: without a bound, unless the owner is already being cancelled, in which
+case for at most `STREAM_CLOSE_WAIT` (5 s); past that bound the transaction is ended by the
+ROLLBACK passthrough, the executor is broken and `TransactionManagementError` is raised (a failing
+passthrough becomes a note on it), and a cancellation that arrives during the wait ends the
+transaction the same way at once and keeps propagating. The pin exit keeps waiting for such a
+close without a bound (ADR-0001 Decision 7 (1) and (2), amendment of 2026-12-01). A stream close
+that fails after a failed body becomes a note on the body's exception (a `CancelledError`,
+`KeyboardInterrupt` or `SystemExit` too: any exception but `GeneratorExit`).
+`aclose()` in a cancelling task, or in a task that does not own the pin (the loop's finalizer)
+once the transaction is broken, logs the failure at DEBUG on `asyncopation.connection`
+and returns; another failure propagates out of that task's `aclose()` (from the loop's finalizer
+task asyncio reports it to the loop's exception handler, "Task exception was never retrieved", as
+for any failing async-generator finalizer: the failure is not lost). A disconnect recorded that way
+breaks the transaction, and the marked-exit error of the broken block keeps no cause but names it
+in a note while its pin is open (ADR-0001 Decision 7 (5), ADR-0011 Decision 7).
+`check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
+`async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its
-own block ended) or the alias's borrowed executor. Every call to a connection - statements,
+own block ended; another task's open pin is replaced by the task's own open pin from `_live_pins`),
+else the open pin `_live_pins` holds for the task's Context (its own, put back, or a sibling's,
+whose owner check refuses the use), else the alias's borrowed executor. Every call to a connection - statements,
 streams and transaction control - passes one internal function, `_run`, the ADR-0005 hook point.
 `ConcurrentQueryError` lives in
 `asyncopation.errors`, a module that imports nothing (import-linter contract), and is re-exported at
 the package root.
+
+## Transactions
+
+`async_atomic` / `on_commit` ([ADR-0011](adr/0011-async-atomic.md), `asyncopation.transaction`):
+`transaction.core` holds `AtomicState` (Django's per-connection `atomic_blocks`, `savepoint_ids`,
+`needs_rollback`, `rollback_exc`, `run_on_commit` and savepoint counter, one per transaction) and
+the sans-I/O `enter_core` / `exit_core`, ported from `Atomic.__enter__` / `__exit__` with private
+control requests (`_Begin`, `_Commit`, `_Rollback`, `_SavepointCreate`, `_SavepointRelease`,
+`_SavepointRollback`). `transaction.atomic.drive` serves them on the `PinnedExecutor` with
+`run_core`'s throw / close / note contract and no `compile_scope`, closing open streams before
+COMMIT, RELEASE and ROLLBACK TO. Every block level enters `pin(alias)`; the outermost one creates
+the state and attaches it to the executor's `transaction` slot (removed when the exit ends the
+transaction; a state an exit left marked is removed, its error dropped, by the pin exit that
+closes the executor). A
+broken executor takes Django's `closed_in_transaction` branch (no request); a block that exits
+without an exception while marked or broken rolls back and raises `TransactionManagementError`
+(after the pin exited at the outermost level). `AsyncAtomic` keeps its open blocks per task (a weak
+mapping), so one instance serves concurrent tasks, and an exit leaves the record its own frame
+entered (an exit no record matches - `AsyncExitStack`, a helper calling `__aexit__` - leaves the
+last record entered inside the exiting side's innermost async generator, else the last record not
+entered inside a suspended async generator; an exit of another scope's block run inside such a
+generator leaves the generator's record instead and fails loudly, out of nesting order); an exit in
+a task without a record (an async generator finalized elsewhere) is served only by an instance
+entered once, a shared instance refuses it, and it also refuses an exit whose frame entered another
+task's record, or that runs inside an async generator in which another task's record was entered
+(closing that task's generator inside a block of this task, directly or through an `AsyncExitStack`
+or a helper, leaves this task's block open). A pin opened inside an async generator (not one driven
+by `asynccontextmanager`) serves only that generator's body: while the generator is suspended, its
+use from the iterating task raises `ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit
+core checks that its block is the innermost open one: a block left out of nesting order (a generator
+suspended inside it) rolls back or marks the transaction and raises `RuntimeError`. Commit hooks run
+after the outermost pin returned its connection, only when the COMMIT returned, FIFO, awaiting
+awaitable results; logging uses Django's `django.db.backends.base` logger. `on_commit` decides
+through `current_executor`: a pinned executor is owner-checked (`ConcurrentQueryError` for a child
+task or an exited block).
 
 ## Instrumentation hooks
 
@@ -241,7 +536,10 @@ when it returns, fails or is cancelled, to the same snapshot - for a stream when
 rows read as `rowcount` (a plain counting iterator, not an async generator), also when a finalizer
 closes it in another task. `EVENT_KINDS` maps each connection call to `query` (statements, streams,
 savepoints) or `transaction` (BEGIN / COMMIT / ROLLBACK); transaction control carries a descriptive
-`sql`. Observers add no `await` and schedule nothing; one that raises an `Exception` is logged on
+`sql`. Events are per executor call on every backend: statements a driver runs internally (the
+MySQL/MariaDB `DO 0` status refresh, `SET autocommit` switch and restore, the chunked or per-row
+statements of one `execute_many`) are not reported, and `execute_many` reports the summed rowcount.
+Observers add no `await` and schedule nothing; one that raises an `Exception` is logged on
 `asyncopation.connection` and the query goes on, while a `BaseException` propagates once every
 observer got the event. The pinned executor passes a per-call `hooks.Outcome` (whether the call
 reached the driver, what the driver raised), so only a failure of the driver itself breaks a
@@ -271,7 +569,8 @@ Configure in `AppConfig.ready()` (`asyncopation.apps.AsyncopationConfig`, an ent
 every layer; no I/O) -> open drivers per `(alias, loop)` in the ASGI lifespan
 (`asyncopation.connection.asgi.LifespanApp(app)`, which consumes the `lifespan` scope; an app with
 its own lifespan calls `setup()` / `close()` itself) -> probe server info once per alias (open -> probe:
-PostgreSQL reads `driver.capabilities`, MySQL/MariaDB run the full `mysql_server_data` query) ->
+PostgreSQL reads `driver.capabilities`, MySQL/MariaDB read `driver.server_data` instead, which the
+driver's `open()` queried once; no probe runs a query) ->
 close on shutdown, with a lock-guarded lazy fallback:
 [ADR-0004](adr/0004-lifecycle-and-registry.md).
 
@@ -288,17 +587,18 @@ drivers and keeps the server info; an open fails closed when `DATABASES` changed
 (the test runner's rename: call `asyncopation.configure()` again); whether
 `django.contrib.postgres` is installed is also fixed at `configure()` (a later `INSTALLED_APPS`
 change needs `asyncopation.configure()` again, ADR-0003 Decision 2); `setup()` opens only aliases with
-a supported engine unless names are given; the entries of closed loops are dropped with an ERROR log. MySQL/MariaDB raise `ImproperlyConfigured` at the first open
-until #7.
+a supported engine unless names are given; the entries of closed loops are dropped with an ERROR
+log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options for them live in
+`DATABASES[alias]["ASYNCOPATION"]["pool"]` (ADR-0001 Decision 8).
 
 ## Harness
 
 | Path | Purpose |
 |---|---|
 | `harness/settings.py` | Django settings for tests, e2e and benchmarks (`ASYNCOPATION_DB`) |
-| `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, and multi-table inheritance, `Place` -> `Restaurant`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion |
-| `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
+| `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`, and a one-to-one to a non-pk unique field, `Passport.author` with `to_field="email"`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion; the on_delete coverage models of migration `0006_ondelete_coverage` (#22: `Hub` / `Spoke` / `Rim`, `Guard` PROTECT, `Fallback` SET_NULL / SET_DEFAULT / `SET(value)`, `Loose` DO_NOTHING, the `Artist` / `Album` / `Song` RESTRICT diamond, `GuardNote` / `SongNote` (CASCADE notes on a guard and a song, so Django defers the objects of a `ProtectedError` / `RestrictedError`), `Venue` / `Market` / `Kiosk` (an MTI child reached by CASCADE), `DbHub` / `DbChild` / `DbGrandchild` / `DbNullable` for DB_CASCADE / DB_SET_NULL) |
+| `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`; `DbDefaultChild`, DB_SET_DEFAULT, migration `0002`, #22), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
 | `harness/seed.py` | deterministic dataset |
-| `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; on PostgreSQL the ASGI app is wrapped in `LifespanApp`, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them in `pg_stat_activity`) |
+| `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; the ASGI app is wrapped in `LifespanApp` on every backend, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them: an `application_name` in `pg_stat_activity` on PostgreSQL, the processlist sessions of a per-server user, `ASYNCOPATION_DB_USER`, on MySQL/MariaDB) |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |
 | `bench/` | micro-benchmarks, k6 load orchestrator, comparison |

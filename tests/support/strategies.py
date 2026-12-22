@@ -45,8 +45,10 @@ from harness.catalog.models import (
     Category,
     Comment,
     FieldZoo,
+    Passport,
     Place,
     Restaurant,
+    Review,
 )
 from tests.support.differential import error_name
 
@@ -330,10 +332,20 @@ def build_zoo_queryset(spec: ZooProjectionSpec) -> QuerySet[Any]:
 # select_related from other root models (#12): forward FKs, nullable FKs, reverse one-to-ones
 # (`Author.profile`, the multi-table child `Place.restaurant`), the self-referential
 # `Category.parent` chain, the parent link and the inherited FK of `Restaurant`, the
-# composite-pk `BookEdition` and the generic `Comment.content_type`. Orderings use the root's own
-# columns; `pk` always breaks ties.
+# composite-pk `BookEdition`, the generic `Comment.content_type` and the constraint-less
+# `Review.book`, whose dangling keys drop their rows from the INNER JOIN, and `Passport.author`, a
+# one-to-one to the author's email (a non-pk `to_field`). Orderings use the root's
+# own columns; `pk` always breaks ties.
 type RootName = Literal[
-    "Author", "AuthorProfile", "BookEdition", "Category", "Comment", "Place", "Restaurant"
+    "Author",
+    "AuthorProfile",
+    "BookEdition",
+    "Category",
+    "Comment",
+    "Passport",
+    "Place",
+    "Restaurant",
+    "Review",
 ]
 ROOTS: dict[RootName, tuple[type[Any], tuple[str, ...], tuple[str, ...]]] = {
     # model, select_related paths, orderings
@@ -356,6 +368,8 @@ ROOTS: dict[RootName, tuple[type[Any], tuple[str, ...], tuple[str, ...]]] = {
         ("owner", "place_ptr", "owner__profile"),
         ("-seats", "serves_pizza"),
     ),
+    "Review": (Review, ("book", "book__author"), ("-rating", "book__title")),
+    "Passport": (Passport, ("author", "author__publisher"), ("number", "-author__name")),
 }
 
 
@@ -652,7 +666,11 @@ def build_queryset(spec: QuerySetSpec) -> QuerySet[Any]:
         operand = _shaped_queryset(
             replace(spec, filters=(("pk__lte", _COMBINED_PK_LIMIT),), excludes=())
         ).order_by()
-        qs = getattr(qs, spec.combinator)(operand)
+        # Django clears the operands' ordering when it combines them (`_combinator_query`), so the
+        # compound statement would only follow `Meta.ordering`; with a multi-valued column such as
+        # `tags__name` that leaves ties the server breaks differently on every run. Order the
+        # combined QuerySet itself, by the selected terms and the pk.
+        qs = getattr(qs, spec.combinator)(operand).order_by(*spec.order_by, "pk")
     if spec.window:
         qs = qs[spec.window[0] : spec.window[1]]
     if spec.none:
@@ -679,3 +697,29 @@ def combined_spec(spec: QuerySetSpec, combinator: Combinator) -> QuerySetSpec:
     """`spec` combined with a pk range of itself and ordered only by the columns it selects
     (example-based tests of the combinator shape)."""
     return ordered_by_selected_columns(replace(spec, combinator=combinator))
+
+
+# -- aq(qs).adelete() (#22, ADR-0013) --------------------------------------------------------------
+@dataclass(frozen=True)
+class DeletionSpec:
+    """A delete of the rows of ``root`` (a key of ``tests.support.deletion.live.ROOTS``) selected by
+    ``names``."""
+
+    root: str
+    names: tuple[str, ...]
+    receivers: str = "none"
+    """A key of ``tests.support.deletion.live.RECEIVER_CHOICES``: no receivers, receivers for every
+    sender, or for one model only."""
+
+
+@st.composite
+def deletion_specs(draw: st.DrawFn) -> DeletionSpec:
+    """A root among the on_delete coverage models (PROTECT, RESTRICT, CASCADE, SET_*, DO_NOTHING and
+    the DB_* handlers are reached from them), one to three of its rows by name, and the model-signal
+    receivers connected while both sides delete."""
+    from tests.support.deletion.live import RECEIVER_CHOICES, ROOTS
+
+    root = draw(st.sampled_from(sorted(ROOTS)))
+    names = draw(st.lists(st.sampled_from(ROOTS[root][2]), min_size=1, max_size=3, unique=True))
+    receivers = draw(st.sampled_from(sorted(RECEIVER_CHOICES)))
+    return DeletionSpec(root, tuple(sorted(names)), receivers)

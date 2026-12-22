@@ -289,6 +289,9 @@ async def cancel_held_call_swallowed_by_interceptor(
     await installed.wait()
     await seen["hold"].wait_entered()
     task.cancel()
+    # Bounded: a transaction the cancellation left unbroken runs its next statement into the hold
+    await asyncio.wait([task], timeout=5.0)
+    seen["hold"].release()
     await asyncio.wait([task])
     return InTransaction(
         seen["result"],

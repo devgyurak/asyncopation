@@ -49,6 +49,20 @@ def stream_cursor_name() -> str:
     return connection._stream_cursor_name()
 
 
+def opened_stream_cursor_names(count: int) -> list[str]:
+    """The names ``count`` streams of one connection give the server cursors psycopg creates (the
+    raw connection is a stand-in: no database)."""
+    from unittest import mock
+
+    from asyncopation.drivers.postgresql.connection import PostgresConnection
+
+    raw = mock.Mock(autocommit=False)
+    connection = PostgresConnection(raw, server_side_binding=True, server_side_cursors=True)
+    for _ in range(count):
+        connection._stream_cursor()
+    return [call.args[0] for call in raw.cursor.call_args_list]
+
+
 def first_stream_cursor_names() -> list[str]:
     """The first stream cursor name of four processes: two interpreters that seed `random` alike,
     each forked once before naming anything (every counter starts at 1).

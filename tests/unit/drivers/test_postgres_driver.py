@@ -16,6 +16,7 @@ from tests.support.drivers import (
     mapped_from,
     offline_driver,
     open_error,
+    opened_stream_cursor_names,
     stream_cursor_name,
 )
 
@@ -26,6 +27,15 @@ def test_stream_cursor_names_carry_the_process_token_and_the_counter():
     # then: within PostgreSQL's 63-byte identifier limit
     assert re.fullmatch(r"_asyncopation_curs_[0-9a-f]{16}_[1-9][0-9]*", name) is not None
     assert len(name.encode()) <= 63
+
+
+def test_the_streams_of_one_connection_open_cursors_that_share_only_the_process_token():
+    # when: the names that reach psycopg, not only the name function's answer
+    first, second = opened_stream_cursor_names(2)
+    # then: the counter tells them apart (issue #89: a shared name reads another cursor's rows)
+    assert re.fullmatch(r"_asyncopation_curs_[0-9a-f]{16}_[1-9][0-9]*", first) is not None
+    assert first.rpartition("_")[0] == second.rpartition("_")[0]
+    assert first != second
 
 
 def test_stream_cursor_names_differ_between_processes():

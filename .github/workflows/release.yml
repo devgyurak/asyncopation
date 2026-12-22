@@ -1,0 +1,104 @@
+name: Release
+
+# A tag `vX.Y.Z` on main publishes that version (issue #26, docs/workflow.md "Releases").
+# The version comes from the tag; pyproject.toml keeps 0.0.0.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: check the tag, build, try the wheel
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the tag must be on main
+      - uses: astral-sh/setup-uv@v7
+      - id: version
+        run: |
+          version="$(python3 -m tools.release version "$GITHUB_REF_NAME")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: the tag is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD \
+            || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      - name: CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh run list --workflow ci.yml --branch main --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq length)"
+          [ "$passed" = "1" ] || { echo "::error::no successful CI run on main for $GITHUB_SHA"; exit 1; }
+      - name: release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir notes
+          python3 -m tools.release notes "$VERSION" > notes/notes.md
+      - name: build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          uv version --frozen "$VERSION"
+          uv build --no-sources
+          python3 -m tools.release check-dist "$VERSION" dist
+      - name: the wheel installs and knows its version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP"
+          uv run --no-project --isolated --with "$(ls "$GITHUB_WORKSPACE"/dist/*.whl)[postgresql,mysql]" \
+            python -c "import asyncopation, os; assert asyncopation.__version__ == os.environ['VERSION']"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes/
+          if-no-files-found: error
+
+  pypi:
+    name: publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/django-asyncopation/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # trusted publishing: no stored token
+    steps:
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist
+          path: dist/
+      - run: uv publish --trusted-publishing always
+
+  github:
+    name: GitHub release
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          case "$VERSION" in *a*|*b*|*rc*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag "$kind" \
+            --title "$GITHUB_REF_NAME" --notes-file notes/notes.md --generate-notes

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=66e6ca4ef6c7 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=7589383343e3 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -322,6 +322,13 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 - [x] `async_atomic` (중첩 savepoint, `durable`, 롤백 표시)과 await하는 `on_commit` (sync / async 콜백, pin이 연결을 반환한 뒤 실행), 취소 시 롤백하고 연결 반환 (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted; MySQL / MariaDB는 #7, PR #70에서 검증(통합 테스트가 마커 없이 돈다); 트랜잭션 없는 raw `pin()` 안에서 취소된 문장의 MySQL/MariaDB 동작은 문서화된 한계다. ADR-0001 Decision 6c, #7, PR #70에서 개정: 고정된 asyncmy 연결이 닫혀 이후 문장은 `InterfaceError`를 내고 이후 `begin()`은 executor를 broken으로 만든다; #19는 `pin()`을 내부 API로 둔 채 들어왔으므로, 재검토 조건은 트랜잭션 밖에서 pin하는 이후의 공개 API로 넘어간다)
 - [x] async `Collector`: `aq(qs).adelete()`와 `adelete(obj)`. 내장 `on_delete` 규칙 전부, 다중 테이블 상속, `GenericRelation`, `pre_delete` / `post_delete` 포함 (#22, [ADR-0013](../adr/0013-async-collector-and-adelete.md))
+
+### Phase 6 체크리스트 (벤치마크, 문서, 첫 릴리스)
+
+- [x] 릴리스 파이프라인 (#26): 태그로 시작하는 워크플로, 태그에서 정하는 버전, 버전 정책과 CHANGELOG 절차(`docs/workflow.md` 8절), 릴리스 노트 분류
+- [ ] 첫 릴리스 `0.1.0` (#26): PyPI trusted publisher, GitHub 환경, 태그는 메인테이너의 몫
+- [ ] 첫 PostgreSQL 벤치마크 기준선 (#8), 벤치마크 보고서와 README 비교표 (#24)
+- [ ] 사용자 문서 (#25), MySQL 설정 안내 (#37)
 
 ---
 

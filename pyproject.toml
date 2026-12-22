@@ -1,13 +1,13 @@
 [project]
 name = "django-asyncopation"
-version = "0.0.0"
+version = "0.0.0"  # set from the release tag by .github/workflows/release.yml, never by hand
 description = "Truly asynchronous execution layer for the Django ORM (psycopg3 / asyncmy)."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "BSD-3-Clause"
-# Apache-2.0 section 4(a): the licence text of the code adapted from asyncmy (and PyMySQL) ships
-# with every distribution.
-license-files = ["THIRD_PARTY_NOTICES.md"]
+# The licences of the code adapted from Django and asyncmy (and PyMySQL) require their text in every
+# distribution.
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 classifiers = [
     "Framework :: Django",
     "Framework :: Django :: 6.1",

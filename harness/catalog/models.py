@@ -1,9 +1,10 @@
 """Test model set covering every relation kind and the field types that differ between drivers.
 
-Relations: FK (Book.author, Author.publisher), O2O (AuthorProfile.author), M2M (Book.tags),
-reverse FK (Author.books), GenericForeignKey (Comment.target), self-referential FK
-(Category.parent), multi-table inheritance (Restaurant extends Place, whose FK Place.owner the
-child inherits), an FK without a database constraint whose seeded value may dangle (Review.book).
+Relations: FK (Book.author, Author.publisher), O2O (AuthorProfile.author), an O2O to a non-pk
+unique field (Passport.author, `to_field="email"`), M2M (Book.tags), reverse FK (Author.books),
+GenericForeignKey (Comment.target), self-referential FK (Category.parent), multi-table inheritance
+(Restaurant extends Place, whose FK Place.owner the child inherits), an FK without a database
+constraint whose seeded value may dangle (Review.book).
 Composite primary key: BookEdition (book FK + number).
 FieldZoo exists to catch per-driver type conversion differences (datetime/Decimal/JSON/UUID/bytes).
 """
@@ -64,6 +65,22 @@ class AuthorProfile(models.Model):
     author = models.OneToOneField(Author, on_delete=models.CASCADE, related_name="profile")
     bio = models.TextField()
     website = models.URLField(blank=True)
+
+
+class Passport(models.Model):
+    """A one-to-one to a non-pk unique field (`to_field="email"`): the reverse accessor
+    `author.passport` filters on the author's email, a value that `only()` can defer (ADR-0010
+    Decision 2's nested load before the reverse one-to-one query). Some authors have none."""
+
+    aobjects = AsyncObjects()
+
+    author = models.OneToOneField(
+        Author, to_field="email", on_delete=models.CASCADE, related_name="passport"
+    )
+    number = models.CharField(max_length=20, unique=True)
+
+    class Meta:
+        ordering = ["pk"]
 
 
 class Tag(models.Model):

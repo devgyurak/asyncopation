@@ -28,13 +28,13 @@ from tests.support.afetch_unit import (
     cached,
     cached_pks,
     cancelled_run,
-    deferring,
     drafts,
     error_case,
     essays,
     expected_error,
     fetch_one_core_after_a_miss,
     is_proxy_writer_does_not_exist,
+    live_peer_count,
     loaded,
     locked_shops,
     modes_and_peers,
@@ -371,31 +371,6 @@ async def test_an_unknown_name_is_reported_before_a_bad_mode(compile_env):
     assert outcome.statements == []
 
 
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
-async def test_a_deferred_key_of_the_instance_is_refused_before_any_statement(compile_env, mode):
-    # given
-    peers = deferring(books(10, 11), "author_id", 0)
-    # when
-    outcome = await run(compile_env, peers[0], "author", mode=mode)
-    # then
-    assert outcome.error_type == "NotImplementedError"
-    assert "issue #15" in outcome.message
-    assert outcome.statements == []
-
-
-async def test_a_deferred_key_of_a_missing_peer_is_refused_before_the_prefetch_prepares_any(
-    compile_env,
-):
-    # given
-    peers = deferring(books(10, 11, 12), "author_id", 2)
-    # when
-    outcome = await run(compile_env, peers[0], "author")
-    # then
-    assert outcome.error_type == "NotImplementedError"
-    assert prepared(peers) == (False, False, False)
-    assert outcome.statements == []
-
-
 # -- dangling keys: fetch_one and fetch_many differ (ADR-0010 Context) ------------------------
 
 
@@ -645,10 +620,13 @@ async def test_a_descriptor_subclass_overriding_only_get_is_loaded_with_the_port
     assert outcome.value_pk == 7
 
 
-@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE])
+@pytest.mark.parametrize("mode", [AFETCH_PEERS, AFETCH_ONE], ids=["peers", "one"])
 async def test_a_base_manager_selecting_for_update_is_refused_on_both_paths(compile_env, mode):
+    # given: two live peers (the many-path under AFETCH_PEERS)
+    peers = drafts(2)
+    assert live_peer_count(peers[0]) == 2
     # when
-    outcome = await run(compile_env, drafts(2)[0], "locked", mode=mode)
+    outcome = await run(compile_env, peers[0], "locked", mode=mode)
     # then: whatever the number of live peers
     assert outcome.error_type == "NotImplementedError"
     assert "select_for_update" in outcome.message

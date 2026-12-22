@@ -11,8 +11,8 @@ link included) and the reverse one-to-one, whose ``get_prefetch_querysets`` are 
 before they evaluate their QuerySet (``for rel_obj in queryset``): the part before builds the
 QuerySet, the loop after it (the reverse cache of each loaded object) is the level's
 ``after_evaluation``, run first by :func:`assign_level`. They read the instances' key attnames, so
-instances where one is deferred are refused first (``afetch()`` will load them beforehand, ADR-0010
-Decision 2), and a deferred concrete field named as the lookup is refused with Django's own
+instances where one is deferred are refused first (``afetch()`` loads them beforehand, ADR-0010
+Decision 2, so it never reaches the refusal), and a deferred concrete field named as the lookup is refused with Django's own
 ``ValueError`` without being loaded. GenericForeignKey and the many-valued relations (#17), a
 descriptor subclass that overrides a method this port replaces and a ``_base_manager`` whose
 QuerySet selects for update (ADR-0010 Decision 2) are refused before any I/O. Other attributes named as the lookup are read with ``getattr`` as Django's
@@ -29,11 +29,14 @@ Django functions called as they are are pinned by their AST (tests/support/porte
 # `prefetch_related` lookups, a `single=False` prefetcher and a prefetcher other than a forward
 # foreign key / one-to-one or a reverse one-to-one raise NotImplementedError before any I/O, and so
 # do a prefetcher whose class overrides a ported method (`refuse_overrides`), a QuerySet that
-# selects for update and instances whose key attname is deferred; a deferred concrete field named as the lookup raises Django's ValueError without being
-# loaded (Django loads it, then raises). Assignment skips an instance whose relation was cached, or
-# whose key changed, while the evaluation was awaited (ADR-0010 Decision 8): it is never
-# overwritten, and a re-keyed one is left uncached instead of getting `None` for a new key the batch
-# did not fetch. Branches only #17 reaches (`single=False`, `to_attr`, a descriptor cache name) are
+# selects for update and instances whose key attname is deferred (`afetch()` loads it first, so
+# only #17's eager prefetch can reach that refusal); the preparation loop is `prepare_objects`,
+# which `afetch()` also runs before a peer's nested key load; a deferred concrete field named as
+# the lookup raises Django's ValueError without being loaded (Django loads it, then raises).
+# Assignment skips an instance whose relation was cached, or whose key changed, while the evaluation
+# was awaited (ADR-0010 Decision 8): it is never overwritten, and a re-keyed one is left uncached
+# instead of getting `None` for a new key the batch did not fetch; one whose key attname was deferred
+# again is left uncached without reading it. Branches only #17 reaches (`single=False`, `to_attr`, a descriptor cache name) are
 # kept for structure and untested until then.
 # Ported from django/db/models/fields/related_descriptors.py::ForwardManyToOneDescriptor.get_prefetch_querysets, ReverseOneToOneDescriptor.get_prefetch_querysets @ 6.1.3
 # Changes: split before `for rel_obj in queryset` (Django evaluates there, for a one-to-one): the
@@ -61,10 +64,10 @@ from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-n
 from django.db.models.query import get_prefetcher, normalize_prefetch_lookups  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
 
-from asyncopation._django.fetch import read_attnames, refuse_overrides
-from asyncopation._django.query import select_for_update
+from asyncopation._django.fetch import deferred_read, key_fields, refuse_overrides
+from asyncopation._django.query import has_prefetch, select_for_update
 
-__all__ = ["Level", "assign_level", "prepare_level"]
+__all__ = ["Level", "assign_level", "prepare_level", "prepare_objects"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +77,7 @@ class Level:
 
     instances: list[Any]
     keys: list[Any]  # `instance_attr(obj)` of each instance when the QuerySet was built
+    key_fields: tuple[Any, ...]  # the fields `instance_attr` reads (`_django.fetch.key_fields`)
     queryset: Any
     rel_obj_attr: Callable[[Any], Any]
     instance_attr: Callable[[Any], Any]
@@ -91,18 +95,23 @@ def _refuse_unsupported(prefetcher: Any, lookup: Any, instances: list[Any]) -> N
     """Only the single-valued relations whose ``get_prefetch_querysets`` is ported here are
     supported (ADR-0010 Decision 6): a forward foreign key or one-to-one and a reverse one-to-one.
     Their QuerySet is built from the instances' key attnames, which must be loaded (a deferred one
-    would be fetched through the instance's fetch mode)."""
+    would be fetched through the instance's fetch mode). ``afetch()`` loads them before it starts the
+    core (ADR-0010 Decision 2), so this refusal is a backstop it cannot reach; #17 decides it for
+    the eager prefetch."""
     if not isinstance(prefetcher, ForwardManyToOneDescriptor | ReverseOneToOneDescriptor):
         raise NotImplementedError(
             f"asyncopation cannot prefetch {lookup.prefetch_through!r} yet: only a forward foreign"
             " key or one-to-one and a reverse one-to-one are supported (issues #15, #17)"
         )
     refuse_overrides(prefetcher)
-    attnames = read_attnames(prefetcher)
-    if any(attnames & instance.get_deferred_fields() for instance in instances):
+    # The attname `instance_attr` reads (`get_instance_value_for_fields`' rule: an MTI parent's pk is
+    # read as `instance.pk`, the loaded link), the same rule `afetch()`'s nested loads follow.
+    fields = key_fields(prefetcher)
+    deferred = [a for instance in instances if (a := deferred_read(fields, instance)) is not None]
+    if deferred:
         raise NotImplementedError(
             f"asyncopation cannot prefetch {lookup.prefetch_through!r} of instances whose"
-            f" {sorted(attnames)} is deferred: load it first (afetch() will, issue #15)"
+            f" {deferred[0]!r} is deferred: load it first (await afetch(instance, {deferred[0]!r}))"
         )
 
 
@@ -111,6 +120,25 @@ def _does_not_resolve(lookup: Any) -> ValueError:
         f"'{lookup.prefetch_through}' does not resolve to an item that supports prefetching"
         " - this is an invalid parameter to prefetch_related()."
     )
+
+
+def prepare_objects(obj_list: Sequence[Any]) -> bool:
+    """The preparation loop of ``prefetch_related_objects``: an empty ``_prefetched_objects_cache``
+    on every instance that has none; False when ``prefetch_related_objects`` quits (no model
+    instances). ``afetch()`` runs it before a peer's nested key load too (ADR-0010 Decision 2), where
+    Django's prefetch has run it before ``get_prefetch_querysets`` reads the keys."""
+    # Prepare objects:
+    for obj in obj_list:
+        # Since prefetching can re-use instances, it is possible to have the same instance multiple
+        # times in obj_list, so obj might already be prepared.
+        if not hasattr(obj, "_prefetched_objects_cache"):
+            try:
+                obj._prefetched_objects_cache = {}
+            except (AttributeError, TypeError):
+                # Not model instances (values_list(flat=True) items, a foreign QuerySet subclass):
+                # prefetch_related() makes no sense, so quit.
+                return False
+    return True
 
 
 def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | None:
@@ -128,17 +156,8 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
     obj_list = model_instances
     level, through_attr = 0, through_attrs[0]
 
-    # Prepare objects:
-    for obj in obj_list:
-        # Since prefetching can re-use instances, it is possible to have the same instance multiple
-        # times in obj_list, so obj might already be prepared.
-        if not hasattr(obj, "_prefetched_objects_cache"):
-            try:
-                obj._prefetched_objects_cache = {}
-            except (AttributeError, TypeError):
-                # Not model instances (values_list(flat=True) items, a foreign QuerySet subclass):
-                # prefetch_related() makes no sense, so quit.
-                return None
+    if not prepare_objects(obj_list):
+        return None
 
     # We assume that objects retrieved are homogeneous (which is the premise of prefetch_related),
     # so what applies to first object applies to all.
@@ -192,7 +211,7 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
             " selects for update (select_for_update()): not supported"
         )
     # Django merges a manager's own prefetch_related lookups into the next levels (#17).
-    if getattr(rel_qs, "_prefetch_related_lookups", ()):
+    if has_prefetch(rel_qs):
         raise NotImplementedError(
             "asyncopation cannot prefetch through a manager whose QuerySet has its own"
             " prefetch_related lookups yet (issue #17)"
@@ -204,6 +223,7 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
     return Level(
         instances=obj_to_fetch,
         keys=[instance_attr(obj) for obj in obj_to_fetch],
+        key_fields=key_fields(prefetcher),
         queryset=rel_qs,
         rel_obj_attr=rel_obj_attr,
         instance_attr=instance_attr,
@@ -354,9 +374,13 @@ def assign_level(level: Level, all_related_objects: list[Any]) -> list[Any]:
             raise ValueError(msg.format(to_attr, model.__name__))
 
     for obj, key in zip(level.instances, level.keys, strict=True):
+        if level.is_fetched(obj) or deferred_read(level.key_fields, obj) is not None:
+            # Cached during the await, or its key deferred again (`del obj.<attname>`), which
+            # Django's getter would load through the instance's mode: leave it (ADR-0010 Decision 8).
+            continue
         instance_attr_val = level.instance_attr(obj)
-        if level.is_fetched(obj) or instance_attr_val != key:
-            continue  # cached, or re-keyed, during the await: leave it (ADR-0010 Decision 8)
+        if instance_attr_val != key:
+            continue  # re-keyed during the await: leave it (ADR-0010 Decision 8)
         vals = rel_obj_cache.get(instance_attr_val, [])
         val = vals[0] if vals else None
         if as_attr:

@@ -1,4 +1,5 @@
-"""asyncmy exception translation and disconnect detection (ADR-0003 Decision 4)."""
+"""asyncmy exception translation and disconnect detection (ADR-0003 Decision 4), and the server
+errors that keep the connection after a quiet stream close (Decision 5 (d))."""
 
 from __future__ import annotations
 
@@ -19,6 +20,14 @@ from asyncopation.drivers.errors import raise_mapped
 # connection cannot be reused).
 _DISCONNECT_CODES = frozenset({1053, 1927, 2006, 2013, 2014, 2055, 3169})
 
+# Server errors that end the statement and leave the transaction as it was: MySQL's
+# `max_execution_time` (3024), MariaDB's `max_statement_time` (1969) and KILL QUERY (1317). Only
+# these keep the connection after a quiet stream close (ADR-0003 Decision 5 (d)). A lock wait
+# timeout (1205) leaves the transaction on only when `innodb_rollback_on_timeout` is off (the
+# default), so the code cannot tell; not listed (maintainer decision of 2026-12-05): the close
+# loses the transaction.
+_STATEMENT_ONLY_ERRORS = frozenset({3024, 1969, 1317})
+
 
 # mysqlclient classifies server errors by errno in `_mysql.c` (`_mysql_Exception`); asyncmy has its
 # own table and the two disagree for these codes (found by raising each errno from a stored
@@ -33,6 +42,16 @@ _ERRNO_CLASSES: dict[int, type[DjangoError]] = {
     1367: OperationalError,  # ER_ILLEGAL_VALUE_FOR_TYPE (asyncmy: DataError)
     2014: ProgrammingError,  # CR_COMMANDS_OUT_OF_SYNC (asyncmy: OperationalError)
 }
+
+
+class _DrainAbandoned(OperationalError):
+    """A stream close discarded the connection inside a transaction, so the transaction is lost; a
+    disconnect for ``is_disconnect``. Raised inside a transaction, also one opened with SQL, when
+    the driver gave up a drain past the bound while its task was being cancelled (ADR-0003
+    Decision 5 (c)); and inside a ``begin()`` transaction, whatever the cursor, when a close after
+    a body error failed without a server error (the connection was lost or its protocol state is
+    unknown) or the server ended it with an error other than the statement time limit or KILL QUERY
+    (``_STATEMENT_ONLY_ERRORS``; Decision 5 (d))."""
 
 
 @contextmanager
@@ -71,6 +90,8 @@ def is_disconnect(exc: BaseException) -> bool:
 
     The pool-timeout ``OperationalError`` is raised by the driver itself and has no asyncmy cause.
     """
+    if isinstance(exc, _DrainAbandoned):
+        return True
     raw = exc if isinstance(exc, asyncmy.errors.Error) else exc.__cause__
     if not isinstance(raw, asyncmy.errors.Error):
         return False

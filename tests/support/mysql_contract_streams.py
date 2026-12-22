@@ -4,10 +4,12 @@ Each scenario drives one borrowed connection (or two borrows in a row) through a
 `tests/integration/drivers/test_postgresql_*.py` covers on PostgreSQL, and returns a frozen
 description of the aftermath so that the test body stays a single `# when` / `# then` pair.
 
-On MySQL/MariaDB a stream is unbuffered (`SSCursor`) by default and is drained (bounded) when it is
-left early; a cancelled statement closes the socket and asyncmy sends no `KILL` (ADR-0003
-Decisions 5 and 7). Whether a session is inside a transaction is read with
-`live_backend.IN_TRANSACTION_SQL`, never from `information_schema.innodb_trx` (a cache).
+On MySQL/MariaDB a stream is unbuffered (`SSCursor`) by default and is drained when it is left
+early (for at most 5 s outside a transaction or while cancelling, with no total bound inside a
+transaction; a ROLLBACK with an unread stream discards the connection); a cancelled statement
+closes the socket and asyncmy sends no `KILL` (ADR-0003 Decisions 5 and 7). Whether a session is
+inside a transaction is read with `live_backend.IN_TRANSACTION_SQL`, never from
+`information_schema.innodb_trx` (a cache).
 """
 
 from __future__ import annotations
@@ -203,6 +205,17 @@ class DrainKilled:
     held_id: int
     next_id: int
     next_rows: list[Row]
+    body_error_in_chain: bool  # the body's error is reachable from `exit_error`'s cause / context
+
+
+def _in_chain(error: BaseException | None, wanted: BaseException) -> bool:
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        if error is wanted:
+            return True
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return False
 
 
 async def _end_within(task: asyncio.Task[Any], seconds: float) -> None:
@@ -237,7 +250,9 @@ async def kill_during_the_drain(driver: Any, *, body_error: bool = False) -> Dra
         exit_error = leaving.exception()
         swallowed = exit_error is None and bool(leaving.result())
     next_id, rows, _, _ = await _health(driver)
-    return DrainKilled(exit_error, swallowed, elapsed, held, next_id, rows)
+    return DrainKilled(
+        exit_error, swallowed, elapsed, held, next_id, rows, _in_chain(exit_error, raised)
+    )
 
 
 @dataclass(frozen=True)

@@ -40,6 +40,7 @@ async def test_filter_by_title_matches_sync(readonly_db, differential, title, ex
 | `for x in cases:` | `@pytest.mark.parametrize` with literal values (ids for readability) |
 | random/combinatorial inputs | Hypothesis `@given(strategy)` from `tests/support/strategies.py` |
 | `if vendor == "mysql":` | separate test + `@pytest.mark.skipif(VENDOR != "mysql", reason=...)` |
+| a per-backend expected value in `tests/support/` (`EXPECTED = a if VENDOR == ... else b`) | literals in tests split by backend markers (`DRAINS_STREAMS_ONLY` / `CLOSES_CURSORS_ONLY` in `tests/support/backends.py`) |
 | `try/except` to check errors | `# when / then` + `with pytest.raises(Exc):` |
 | `[x async for x in it]` | `await collect(it)` from `tests.support` |
 | list/dict comprehensions | a builder in `tests/support/` or a literal |

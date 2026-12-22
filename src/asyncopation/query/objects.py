@@ -8,8 +8,7 @@ wins (ADR-0009 Decision 3):
 
 1. ``model`` and ``name``, which a subclass cannot shadow;
 2. the subclass's own attributes (async manager methods, evaluator overrides);
-3. the evaluators ``alist`` / ``aget`` / ``afirst`` / ``acount`` / ``aexists``, each on a fresh
-   ``aq()`` of the bound manager;
+3. the evaluators (``EVALUATORS`` below and ``aiterator``), each on a fresh ``aq()`` of the bound manager;
 4. a name Django marks queryset-only (``delete``, ``adelete``) that the manager does not define:
    ``AttributeError``, as on Django's manager (ADR-0013 Decision 1); then the blocking tables of
    ``query/queryset.py`` (sync evaluators, Django's coroutines, ``raw``);
@@ -23,6 +22,7 @@ No method of a Django manager runs a coroutine here (non-negotiable #1).
 from __future__ import annotations
 
 import inspect
+from collections.abc import AsyncGenerator
 from types import MemberDescriptorType
 from typing import Any, NoReturn, Self, overload
 
@@ -46,8 +46,22 @@ _DELETES = frozenset({"delete", "adelete"})
 
 _MISSING = object()
 
-# The manager-level evaluators (step 3): the single source of their names.
-EVALUATORS = ("alist", "aget", "afirst", "acount", "aexists")
+# The manager-level coroutine evaluators (step 3): the single source of their names (`aiterator`, an
+# async generator, is the one evaluator beside them).
+EVALUATORS = (
+    "alist",
+    "aget",
+    "afirst",
+    "alast",
+    "aearliest",
+    "alatest",
+    "acount",
+    "aexists",
+    "acontains",
+    "aaggregate",
+    "ain_bulk",
+    "aexplain",
+)
 
 # Names a subclass may not shadow (ADR-0009 Decision 3, step 1). The machinery the binding and
 # `aq()` rely on uses the reserved prefix `_asyncopation_` instead (documented, not checked): name
@@ -165,6 +179,38 @@ class AsyncObjects:
         """The first object (ordered by ``pk`` when the QuerySet has no ordering), or ``None``."""
         return await aq(self._asyncopation_aq_manager("afirst()")).afirst()
 
+    async def alast(self) -> Any:
+        """The last object (by ``pk`` when the QuerySet has no ordering), or ``None``."""
+        return await aq(self._asyncopation_aq_manager("alast()")).alast()
+
+    async def aearliest(self, *fields: Any) -> Any:
+        """The first object by ``fields``, or by ``Meta.get_latest_by``."""
+        return await aq(self._asyncopation_aq_manager("aearliest()")).aearliest(*fields)
+
+    async def alatest(self, *fields: Any) -> Any:
+        """The last object by ``fields``, or by ``Meta.get_latest_by``."""
+        return await aq(self._asyncopation_aq_manager("alatest()")).alatest(*fields)
+
+    async def acontains(self, obj: Any) -> bool:
+        """Whether the manager's rows have ``obj``."""
+        return await aq(self._asyncopation_aq_manager("acontains()")).acontains(obj)
+
+    async def aaggregate(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """The aggregates over every row, by name."""
+        return await aq(self._asyncopation_aq_manager("aaggregate()")).aaggregate(*args, **kwargs)
+
+    async def ain_bulk(self, id_list: Any = None, *, field_name: str = "pk") -> dict[Any, Any]:
+        """The objects by ``field_name`` (a unique field): those of ``id_list``, or every one."""
+        return await aq(self._asyncopation_aq_manager("ain_bulk()")).ain_bulk(
+            id_list, field_name=field_name
+        )
+
+    async def aexplain(self, *, format: str | None = None, **options: Any) -> str:
+        """The database's EXPLAIN output for a query of every row."""
+        return await aq(self._asyncopation_aq_manager("aexplain()")).aexplain(
+            format=format, **options
+        )
+
     async def acount(self) -> int:
         """The number of rows (``COUNT(*)``)."""
         return await aq(self._asyncopation_aq_manager("acount()")).acount()
@@ -172,6 +218,11 @@ class AsyncObjects:
     async def aexists(self) -> bool:
         """Whether there is any row (a ``LIMIT 1`` query)."""
         return await aq(self._asyncopation_aq_manager("aexists()")).aexists()
+
+    def aiterator(self, chunk_size: int = 2000) -> AsyncGenerator[Any]:
+        """Iterate every row ``chunk_size`` at a time without keeping them, as
+        ``Model.objects.aiterator()`` (see ``AsyncQuerySet.aiterator``)."""
+        return aq(self._asyncopation_aq_manager("aiterator()")).aiterator(chunk_size)
 
     def __repr__(self) -> str:
         # Never touches the database (a Manager's repr does not either).

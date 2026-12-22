@@ -7,12 +7,16 @@
 
 ``get_core`` is ``QuerySet.get`` as a scopeless core (one ``Evaluate``, driven by
 ``run_scopeless_core``), for the ``fetch_one`` of the ``afetch()`` fetchers (ADR-0010 Decision 8);
-its pure halves are ``_django.query.get_clone`` / ``get_limit`` / ``get_result``.
+its pure halves are ``_django.query.get_clone`` / ``get_limit`` / ``get_result``. ``in_bulk_core`` is
+``QuerySet.in_bulk`` the same way, for ``ain_bulk()`` and the deferred-field ``fetch_many``.
 """
 
 # Ported from django/db/models/sql/query.py::Query.get_aggregation, Query.get_count, Query.has_results @ 6.1.3
 # Changes: the I/O of each is a request (`Execute`, and `Convert` for the row conversion, which must
 # run outside `compile_scope`); the query rewrite and the conversion live in `_django/aggregation.py`.
+# Ported from django/db/models/query.py::QuerySet.in_bulk @ 6.1.3
+# Changes: `connections[self.db].ops.bulk_batch_size()` is a `BatchSize` request and each evaluation an
+# `Evaluate`; the rest lives in `_django/in_bulk.py`.
 # Ported from django/db/models/query.py::QuerySet.get @ 6.1.3
 # Changes: `len(clone)` is an `Evaluate` request; a select-for-update QuerySet is refused before it
 # (Django reads `connections[alias].features` for it, which a scopeless core cannot reach). With
@@ -24,19 +28,26 @@ from __future__ import annotations
 
 from typing import Any
 
-from asyncopation._django import aggregation
+from asyncopation._django import aggregation, in_bulk, reads
 from asyncopation._django import query as dq
 from asyncopation.engine.compiled import ResultKind
-from asyncopation.engine.runner import Compile, Convert, Core, Evaluate, Execute
+from asyncopation.engine.runner import BatchSize, Compile, Convert, Core, Evaluate, Execute
 
-__all__ = ["aggregation_core", "count_core", "exists_core", "get_core"]
+__all__ = [
+    "aggregation_core",
+    "count_core",
+    "exists_core",
+    "explain_core",
+    "get_core",
+    "in_bulk_core",
+]
 
 
 def aggregation_core(query: Any, aggregate_exprs: dict[str, Any]) -> Core[dict[str, Any]]:
     """``Query.get_aggregation(using, aggregate_exprs)``.
 
-    ``query`` is mutated exactly as Django mutates ``self``: callers pass a clone (``count_core`` does;
-    a future ``aaggregate`` must clone ``queryset.query``, as ``QuerySet.aggregate`` does).
+    ``query`` is mutated exactly as Django mutates ``self``: callers pass a clone (``count_core`` does,
+    and ``aaggregate`` as ``QuerySet.aggregate`` does).
     """
     if not aggregate_exprs:
         return {}
@@ -62,6 +73,26 @@ def exists_core(query: Any) -> Core[bool]:
     compiled = yield Compile(aggregation.exists_query(query), ResultKind.SINGLE)
     row = yield Execute(compiled)
     return bool(row)
+
+
+def explain_core(query: Any) -> Core[list[str]]:
+    """``SQLCompiler.explain_query`` of a query with ``explain_info`` (``_django.reads.explain_query``):
+    the lines of the plan."""
+    compiled = yield Compile(query, ResultKind.MULTI)
+    rows = yield Execute(compiled)
+    return reads.explain_lines(rows, query.explain_info.format)
+
+
+def in_bulk_core(bulk: in_bulk.InBulk) -> Core[dict[Any, Any]]:
+    """``QuerySet.in_bulk`` as a scopeless core: one ``BatchSize``, then one ``Evaluate`` per batch, or
+    one ``Evaluate`` without an ``id_list``."""
+    if bulk.id_list is None:
+        return in_bulk.result(bulk, (yield Evaluate(in_bulk.whole(bulk))))
+    batch_size = yield BatchSize(bulk.alias, bulk.batch_fields, len(bulk.id_list))
+    rows: list[Any] = []
+    for queryset in in_bulk.batches(bulk, batch_size):
+        rows += yield Evaluate(queryset)
+    return in_bulk.result(bulk, rows)
 
 
 def get_core(

@@ -112,6 +112,7 @@
   which had no declared end and which the approval must name) and of #17; approved by: to be confirmed in the PR
   review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 8 required changes
   applied)
+- Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -544,6 +545,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
    its cores in `fetch/field.py`; `_django/fetch.py` carries `LoadAttname`, `Kind.FIELD` and
    `deferred_read` (the port of `get_instance_value_for_fields`' choice of the attname it reads);
    `_django/prefetch.py` exposes the preparation loop as `prepare_objects`.*
+   *Amended 2026-12-22 (#15, PR #103): the whole of `in_bulk` is ported in `_django/in_bulk.py` for
+   `ain_bulk()`, and `fetch_many` uses it with `engine.cores.in_bulk_core`; its requests and
+   Decision 8's re-checks are unchanged.*
    *Amended 2026-12-22 (#15, PR #100): the GFK fetcher's pure halves live in `_django/generic.py`, the
    by-id and by-model lookups of Decision 7 in `_django/contenttypes.py` (`by_id`, `for_model`,
    `store`; a cache miss is a `LoadContentType`), the ContentType cores in `engine/content_types.py`
@@ -895,6 +899,11 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `_iterable_class`), `Options.get_ancestor_link` / `concrete_fields`, `Model._is_pk_set`,
    `FieldCacheMixin`'s cache methods and the `Query` / `QuerySet` entries `refresh_from_db`'s subset
    reads gain `_django/deferred.py`.*
+   *Amended 2026-12-22 (#15, PR #103): `QuerySet.in_bulk` is ported whole (`_django/in_bulk.py`), and the
+   attributes it reads are listed for that module instead of `_django/deferred.py`. Its AST differs
+   on Django main (the `extra()` columns come from another helper there), so the canary reports it,
+   with `QuerySet.contains` and `QuerySet.aiterator`, until the ports are adapted with the next
+   Django minor.*
    *Amended 2026-12-22 (#15, PR #100): the GFK adds `ported = true` entries and AST pins for
    `GenericForeignKeyDescriptor.__get__`, `fetch_one`, `fetch_many` and `get_prefetch_querysets`,
    `GenericForeignKey.get_content_type`, and `ContentTypeManager.get_for_id` and `get_for_model`.

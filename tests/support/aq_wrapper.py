@@ -9,6 +9,7 @@ import pytest
 from django.db.models import FETCH_RAISE, Manager, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation.query.objects import EVALUATORS
 from harness.catalog.models import Book
 
 # The modes that raise on access: a Manager's fresh QuerySet already in one may be shared, so `aq()`
@@ -18,7 +19,7 @@ RAISING_MODES = [
     pytest.param(FETCH_RAISE_PEERS, id="fetch-raise-peers"),
 ]
 
-IMPLEMENTED_ASYNC_METHODS = frozenset({"alist", "aget", "afirst", "acount", "aexists", "adelete"})
+IMPLEMENTED_ASYNC_METHODS = frozenset({*EVALUATORS, "aiterator", "adelete"})
 
 _EXECUTOR_STATEMENTS = ("fetch_all", "execute", "execute_many", "stream")
 

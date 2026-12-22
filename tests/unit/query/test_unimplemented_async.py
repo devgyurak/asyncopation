@@ -4,6 +4,7 @@ to Django's `sync_to_async` (which would silently hop to a thread)."""
 import pytest
 
 from asyncopation import aq
+from asyncopation.query.queryset import _DJANGO_COROUTINES
 from tests.support.aq_wrapper import call_named, fresh_books, unimplemented_async_names
 
 
@@ -24,27 +25,23 @@ def test_acreate_raises_not_implemented_without_a_thread_hop(no_sql, no_thread_h
         wrapper.acreate(title="x")
 
 
-def test_unimplemented_names_cover_the_planned_methods():
+def test_only_the_write_methods_are_unimplemented():
     # when
     names = unimplemented_async_names()
-    # then
-    assert {"acreate", "aaggregate", "alast"} <= set(names)
-    assert {"alist", "aget", "afirst", "acount", "aexists"}.isdisjoint(names)
+    # then: #20 and #21
+    assert names == [
+        "abulk_create",
+        "abulk_update",
+        "acreate",
+        "aget_or_create",
+        "aupdate",
+        "aupdate_or_create",
+    ]
 
 
-def test_aiterator_raises_not_implemented_without_a_thread_hop(no_sql, no_thread_hop):
-    # given
-    wrapper = aq(fresh_books())
-    # when / then
-    with pytest.raises(NotImplementedError):
-        wrapper.aiterator()
-
-
-def test_unimplemented_names_include_the_async_generator_aiterator():
-    # when
-    names = unimplemented_async_names()
-    # then
-    assert "aiterator" in names
+def test_the_scan_of_django_s_methods_covers_async_generators():
+    # when / then: a new one in Django is refused, not run on `sync_to_async`
+    assert "aiterator" in _DJANGO_COROUTINES
 
 
 def test_raw_raises_not_implemented_instead_of_returning_an_unwrapped_queryset(no_sql):

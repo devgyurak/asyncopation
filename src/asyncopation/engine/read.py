@@ -1,7 +1,8 @@
-"""Read operations over a QuerySet: ``get``, ``first``, ``count``, ``exists`` (ADR-0002, ADR-0007).
+"""Read operations over a QuerySet: ``get``, ``first``, ``last``, ``earliest``, ``latest``, ``count``,
+``exists``, ``contains``, ``aggregate``, ``in_bulk`` and ``explain`` (ADR-0002, ADR-0007).
 
 Each follows Django 6.1's ``QuerySet`` method of the same name; the I/O goes through
-``evaluate_list`` (rows) or a sans-I/O core on ``run_core`` (aggregates).
+``evaluate_list`` (rows) or a sans-I/O core (``engine.cores``).
 """
 
 # Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, QuerySet.count, QuerySet.exists @ 6.1.3
@@ -12,13 +13,32 @@ from __future__ import annotations
 
 from typing import Any
 
+from asyncopation._django import in_bulk, reads
 from asyncopation._django import query as dq
 from asyncopation.connection import lifecycle
-from asyncopation.engine.cores import count_core, exists_core
+from asyncopation.engine.cores import (
+    aggregation_core,
+    count_core,
+    exists_core,
+    explain_core,
+    in_bulk_core,
+)
 from asyncopation.engine.evaluate import evaluate_list, resolve_alias
-from asyncopation.engine.runner import run_core
+from asyncopation.engine.runner import run_core, run_scopeless_core
 
-__all__ = ["evaluate_count", "evaluate_exists", "evaluate_first", "evaluate_get"]
+__all__ = [
+    "evaluate_aggregate",
+    "evaluate_contains",
+    "evaluate_count",
+    "evaluate_earliest",
+    "evaluate_exists",
+    "evaluate_explain",
+    "evaluate_first",
+    "evaluate_get",
+    "evaluate_in_bulk",
+    "evaluate_last",
+    "evaluate_latest",
+]
 
 
 async def evaluate_get(queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
@@ -64,3 +84,45 @@ async def evaluate_exists(queryset: Any) -> bool:
         return bool(cached)
     alias = resolve_alias(queryset)
     return await run_core(exists_core(queryset.query), alias)
+
+
+async def evaluate_last(queryset: Any) -> Any:
+    """``QuerySet.last()``: the last object (by ``pk`` when unordered), or ``None``."""
+    rows = await evaluate_list(reads.last_queryset(queryset)[:1])
+    return rows[0] if rows else None
+
+
+async def evaluate_earliest(queryset: Any, fields: tuple[Any, ...]) -> Any:
+    """``QuerySet.earliest(*fields)``."""
+    return await evaluate_get(reads.earliest_queryset(queryset, *fields), (), {})
+
+
+async def evaluate_latest(queryset: Any, fields: tuple[Any, ...]) -> Any:
+    """``QuerySet.latest(*fields)``."""
+    return await evaluate_get(reads.latest_queryset(queryset, *fields), (), {})
+
+
+async def evaluate_contains(queryset: Any, obj: Any) -> bool:
+    """``QuerySet.contains(obj)``: from the result cache when it is filled, else a ``LIMIT 1`` query."""
+    answer = reads.contains_queryset(queryset, obj)
+    return answer if isinstance(answer, bool) else await evaluate_exists(answer)
+
+
+async def evaluate_aggregate(
+    queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> dict[str, Any]:
+    """``QuerySet.aggregate(*args, **kwargs)``."""
+    query, exprs = reads.aggregate_query(queryset, args, kwargs)
+    return await run_core(aggregation_core(query, exprs), resolve_alias(queryset))
+
+
+async def evaluate_in_bulk(queryset: Any, id_list: Any, field_name: str) -> dict[Any, Any]:
+    """``QuerySet.in_bulk(id_list, field_name=field_name)``."""
+    bulk = in_bulk.prepare(queryset, id_list, field_name=field_name)
+    return {} if bulk is None else await run_scopeless_core(in_bulk_core(bulk))
+
+
+async def evaluate_explain(queryset: Any, format: str | None, options: dict[str, Any]) -> str:
+    """``QuerySet.explain(format=format, **options)``."""
+    query = reads.explain_query(queryset.query, format, options)
+    return "\n".join(await run_core(explain_core(query), resolve_alias(queryset)))

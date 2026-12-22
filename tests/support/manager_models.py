@@ -759,9 +759,25 @@ def declared_object(model: Any, name: str = "aobjects") -> Any:
     return vars(model)[name]
 
 
+# name -> (the arguments of a call, what the manager-level method passes on); the others take none.
+EVALUATOR_CALLS: dict[str, tuple[tuple[Any, ...], tuple[Any, ...], dict[str, Any]]] = {
+    "acontains": (("an object",), ("an object",), {}),
+    "ain_bulk": (([1],), ([1],), {"field_name": "pk"}),
+    "aexplain": ((), (), {"format": None}),
+}
+
+
+def forwarded(name: str) -> tuple[Any, ...]:
+    """What a recorded evaluator (`record_evaluators`) answers when called by `await_evaluator`."""
+    _args, passed, kwargs = EVALUATOR_CALLS.get(name, ((), (), {}))
+    return ("default", name, passed, kwargs)
+
+
 async def await_evaluator(obj: Any, name: str) -> Any:
-    """`await obj.<name>()`; the attribute access, the call or the await may raise."""
-    return await getattr(obj, name)()
+    """`await obj.<name>(...)` with the arguments it needs; the attribute access, the call or the
+    await may raise."""
+    args = EVALUATOR_CALLS.get(name, ((), (), {}))[0]
+    return await getattr(obj, name)(*args)
 
 
 def sliced(obj: Any) -> Any:

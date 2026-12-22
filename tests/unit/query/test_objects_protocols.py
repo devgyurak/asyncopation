@@ -12,9 +12,11 @@ from asyncopation.query.objects import EVALUATORS
 from tests.support.aq_wrapper import has_attribute, read_attribute
 from tests.support.manager_models import (
     alist_twice,
+    await_evaluator,
     call_names,
     collected,
     distinct_querysets,
+    forwarded,
     gather_two,
     iterated,
     or_combined,
@@ -27,7 +29,7 @@ from tests.support.object_models import Plain, Widget, fetch_mode_of, where_cond
 
 @pytest.fixture
 def evaluator_calls(monkeypatch):
-    """The five `AsyncQuerySet` evaluators replaced by recording stubs (no database)."""
+    """The coroutine evaluators of `AsyncQuerySet` replaced by recording stubs (no database)."""
     return record_evaluators(monkeypatch)
 
 
@@ -153,9 +155,9 @@ async def test_an_evaluator_runs_on_a_fetch_raise_peers_queryset_of_the_bound_mo
     # given
     bound = Widget.aobjects
     # when
-    result = await getattr(bound, name)()
+    result = await await_evaluator(bound, name)
     # then
-    assert result == ("default", name, (), {})
+    assert result == forwarded(name)
     assert evaluator_calls[0].queryset.model is Widget
     assert fetch_mode_of(evaluator_calls[0]) is FETCH_RAISE_PEERS
     assert where_conditions(evaluator_calls[0]) == [("active", "exact")]

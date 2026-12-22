@@ -42,6 +42,9 @@ class MarkedState:
     needs_rollback: bool = True
     rollback_exc: BaseException | None = None
 
+    def forget_rollback_exc(self) -> None:
+        self.rollback_exc = None
+
 
 @dataclass(frozen=True)
 class Gated:

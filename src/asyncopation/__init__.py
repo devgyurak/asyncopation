@@ -78,9 +78,12 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
 
             return getattr(transaction, name)
         if name == "__version__":
-            from importlib.metadata import version
+            from importlib.metadata import PackageNotFoundError, version
 
-            return version("django-asyncopation")
+            try:
+                return version("django-asyncopation")
+            except PackageNotFoundError:  # a copy of the source that is not installed
+                raise AttributeError("asyncopation is not installed: no __version__") from None
         raise AttributeError(f"module 'asyncopation' has no attribute {name!r}")
 
 

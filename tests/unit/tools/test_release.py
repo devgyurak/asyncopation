@@ -25,7 +25,10 @@ CHANGELOG = """# Changelog
 
 ## [1.0.0] - 2026-12-31
 
+## [0.9.0] - 2026-12-30
+
 """
+CHANGELOG += "x" * 100_001
 
 
 @pytest.mark.parametrize(
@@ -45,7 +48,18 @@ def test_a_release_tag_names_its_version(tag, version):
 
 
 @pytest.mark.parametrize(
-    "tag", ["1.2.3", "v1.2", "v1.2.3.4", "v01.2.3", "v1.2.3-rc1", "v1.2.3rc", "vnext", "v1.2.3\n"]
+    "tag",
+    [
+        "1.2.3",
+        "v1.2",
+        "v1.2.3.4",
+        "v01.2.3",
+        "v1.2.3-rc1",
+        "v1.2.3rc",
+        "vnext",
+        "v1.2.3\n",
+        "v0.0.0",
+    ],
 )
 def test_any_other_tag_is_refused(tag):
     # when / then
@@ -65,6 +79,7 @@ def test_the_notes_are_the_section_of_the_version():
     [
         pytest.param("9.9.9", "has 0 sections", id="no-section"),
         pytest.param("1.0.0", "is empty", id="empty-section"),
+        pytest.param("0.9.0", "has 100001 characters", id="too-long-for-a-github-release"),
     ],
 )
 def test_a_version_without_notes_is_refused(version, message):
@@ -116,3 +131,19 @@ def test_the_package_reports_the_installed_version():
 
     # when / then
     assert asyncopation.__version__ == version("django-asyncopation")
+
+
+def test_a_copy_that_is_not_installed_has_no_version(monkeypatch):
+    # given
+    from importlib import metadata
+
+    import asyncopation
+
+    def missing(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing)
+    # when
+    known = hasattr(asyncopation, "__version__")
+    # then
+    assert known is False

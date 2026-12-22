@@ -19,6 +19,11 @@ classifiers = [
 # and updating the `Framework :: Django :: X.Y` classifiers (the drift test checks them).
 dependencies = ["django>=6.1,<6.2", "asgiref>=3.13"]
 
+[project.urls]
+Repository = "https://github.com/devgyurak/asyncopation"
+Issues = "https://github.com/devgyurak/asyncopation/issues"
+Changelog = "https://github.com/devgyurak/asyncopation/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 postgresql = ["psycopg[pool]>=3.3"]
 mysql = ["asyncmy>=0.2.18,<0.3", "cryptography>=44"]

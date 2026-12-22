@@ -17,6 +17,10 @@ CHANGELOG = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
 _NUMBER = r"(?:0|[1-9]\d*)"
 _TAG = re.compile(rf"v({_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:(?:a|b|rc){_NUMBER})?)")
 
+# GitHub takes 125,000 characters; the generated list of pull requests is added to the section. Checked
+# before the version is on PyPI, where it cannot be taken back.
+_LONGEST_NOTES = 100_000
+
 
 class ReleaseError(Exception):
     """The release must not go on."""
@@ -24,7 +28,7 @@ class ReleaseError(Exception):
 
 def version_of_tag(tag: str) -> str:
     match = _TAG.fullmatch(tag)
-    if match is None:
+    if match is None or match[1] == "0.0.0":  # the placeholder of pyproject.toml
         raise ReleaseError(f"{tag!r} is not a release tag: vX.Y.Z, vX.Y.ZaN, vX.Y.ZbN or vX.Y.ZrcN")
     return match[1]
 
@@ -40,6 +44,11 @@ def release_notes(version: str, changelog: str) -> str:
     notes = "\n".join(body[:end]).strip()
     if not notes:
         raise ReleaseError(f"the CHANGELOG.md section of {version} is empty")
+    if len(notes) > _LONGEST_NOTES:
+        raise ReleaseError(
+            f"the CHANGELOG.md section of {version} has {len(notes)} characters, at most"
+            f" {_LONGEST_NOTES} fit in a GitHub release with the generated notes"
+        )
     return notes
 
 
@@ -57,7 +66,7 @@ def main(argv: list[str]) -> int:
             case ["version", tag]:
                 print(version_of_tag(tag))
             case ["notes", version]:
-                print(release_notes(version, CHANGELOG.read_text()))
+                print(release_notes(version, CHANGELOG.read_text(encoding="utf-8")))
             case ["check-dist", version, folder]:
                 files = [p.name for p in Path(folder).iterdir() if not p.name.startswith(".")]
                 check_dist(version, files)

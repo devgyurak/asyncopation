@@ -144,7 +144,10 @@ release pull request turns that heading into `## [X.Y.Z] - <date>` and adds a ne
 `## [Unreleased]` above it.
 
 **Steps** (the maintainer; agents never tag):
-1. A pull request into `develop` dates the CHANGELOG section.
+1. A pull request into `develop` dates the CHANGELOG section. It must stay below 100,000 characters (a
+   GitHub release takes 125,000). Merged pull requests without a label end up under "Other changes" of the
+   release: label them first. `gh workflow run release.yml --ref develop -f tag=vX.Y.Z` tries the build and
+   publishes nothing.
 2. A pull request `develop` -> `main`, merged with a merge commit; wait for CI on `main`.
 3. `git tag vX.Y.Z <merge commit> && git push origin vX.Y.Z`.
 
@@ -154,6 +157,14 @@ version from the tag (`pyproject.toml` keeps `0.0.0`), builds, installs the whee
 PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pull requests by label
 (`.github/release.yml`).
 
-**Once, before the first release:** on PyPI, add a trusted publisher for `django-asyncopation` (this
-repository, workflow `release.yml`, environment `pypi`); on GitHub, create the environment `pypi` and
-require the maintainer's review, so a pushed tag still waits for a confirmation.
+**Once, before the first release**, in this order:
+1. On GitHub, create the environment `pypi`, require the maintainer's review and allow only tags `v*`. GitHub
+   creates a missing environment by itself, without any protection.
+2. On GitHub, add a tag ruleset: only the maintainer creates, moves or deletes `v*`. The checks above run
+   from the tagged commit's own copy of the workflow, so whoever can push a tag could tag a commit without
+   them.
+3. On PyPI, add a trusted publisher for `django-asyncopation` (this repository, workflow `release.yml`,
+   environment `pypi`).
+
+A pushed tag then waits for the review; check that the run's commit is the release merge on `main` before
+approving it.

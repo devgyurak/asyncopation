@@ -5,7 +5,7 @@ here is adapted from other projects; their notices are kept as their licences re
 
 ## Django - BSD-3-Clause
 
-- Source: <https://github.com/django/django> (`django/db`, `django/contrib/contenttypes`), version 6.1.
+- Source: <https://github.com/django/django> (`django/db`, `django/contrib/contenttypes`, `django/contrib/postgres`), version 6.1.
 - Used in: the modules under `src/asyncopation` whose header or comments say what they port from
   Django, most of them in `src/asyncopation/_django/`. `docs/django-api-ledger.toml` in the repository
   lists every internal that is used.

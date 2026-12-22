@@ -1436,15 +1436,19 @@ async def test_a_forward_relation_runs_the_prefetch_lookups_of_its_base_manager(
     assert len(outcome.statements) == 2
 
 
-async def test_a_reverse_one_to_one_runs_the_prefetch_lookups_of_its_base_manager(compile_env):
-    # given: covers whose base manager prefetches their book
+async def test_a_reverse_one_to_one_runs_the_lookups_of_its_base_manager_before_the_back_pointers(
+    compile_env, related_managers
+):
+    # given: covers whose base manager prefetches their book, whose own prefetches its sketches
     peers, name = prefetching_peers("reverse", 2)
-    # when: the back pointers answer the books, so the lookup runs no statement
-    outcome = await run(compile_env, peers[0], name, [(4, 1), (7, 2)])
-    # then
+    # when: the covers, their books, the sketches, as Django's `get_prefetch_querysets` runs them
+    outcome = await run(
+        compile_env, peers[0], name, [(4, 1), (7, 2)], [(1, "b1"), (2, "b2")], [(5, 1)]
+    )
+    # then: the back pointers replace the books loaded
     assert outcome.value.pk == 4
     assert cached(outcome.value, "book") is peers[0]
-    assert len(outcome.statements) == 1
+    assert len(outcome.statements) == 3
 
 
 async def test_a_lone_reverse_one_to_one_runs_the_lookups_before_its_back_pointer_is_set(

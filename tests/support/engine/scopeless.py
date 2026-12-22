@@ -360,9 +360,7 @@ async def prefetch_failing(env: CompileEnv, books: list[Book]) -> Outcome:
 class GatheredPrefetches:
     all_cached: bool
     from_first_finished: bool  # every cached author is an object the run that ended first loaded
-    results_differ: (
-        bool  # the two runs loaded distinct objects (so the check above means something)
-    )
+    same_results: bool  # the other run answers those objects too, not the ones it loaded itself
 
 
 async def two_gathered_prefetches(env: CompileEnv, books: list[Book]) -> GatheredPrefetches:
@@ -385,7 +383,7 @@ async def two_gathered_prefetches(env: CompileEnv, books: list[Book]) -> Gathere
     return GatheredPrefetches(
         all_cached=all("author" in book._state.fields_cache for book in books),  # ty: ignore[unsupported-operator]
         from_first_finished=cached <= runs[finished[0]],
-        results_differ=not (runs[0] & runs[1]),
+        same_results=runs[0] == runs[1],
     )
 
 

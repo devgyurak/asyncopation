@@ -63,24 +63,24 @@ def _published(env: CompileEnv, queryset: Any, task: asyncio.Future[Any]) -> Pub
 async def alist_whose_prefetch_fails(env: CompileEnv) -> tuple[Published, list[int]]:
     """An ``alist()`` whose prefetch statement fails, then another one of the same QuerySet that
     succeeds: the first one's state, the author pks of the second one's rows."""
-    queryset = slim_books("author")
+    books = aq(slim_books("author"))  # a clone: its own QuerySet is the evaluated one
     env.default.queue(list(BOOK_ROWS))
     env.default.queue(RuntimeError("the prefetch failed"))
-    task = asyncio.ensure_future(aq(queryset).alist())
+    task = asyncio.ensure_future(books.alist())
     await asyncio.wait([task])
-    state = _published(env, queryset, task)
+    state = _published(env, books.queryset, task)
     env.default.queue(list(BOOK_ROWS))
     env.default.queue(list(AUTHOR_ROWS))
-    return state, [book.author.pk for book in await aq(queryset).alist()]
+    return state, [book.author.pk for book in await books.alist()]
 
 
 async def alist_cancelled_in_its_prefetch(env: CompileEnv) -> Published:
     """An ``alist()`` cancelled while its prefetch statement is in flight."""
-    queryset = slim_books("author")
+    books = aq(slim_books("author"))
     env.default.queue(list(BOOK_ROWS))
     env.default.queue(list(AUTHOR_ROWS))
-    task = await _cancelled_in_its_second_statement(env, aq(queryset).alist())
-    return _published(env, queryset, task)
+    task = await _cancelled_in_its_second_statement(env, books.alist())
+    return _published(env, books.queryset, task)
 
 
 async def _cancelled_in_its_second_statement(
@@ -112,10 +112,11 @@ async def alist_of_a_filled_cache(env: CompileEnv) -> tuple[list[int], bool, int
     statements."""
     books = three_books()
     queryset = Book.objects.prefetch_related("author")
-    queryset._result_cache = books
+    wrapper = aq(queryset)
+    wrapper.queryset._result_cache = books
     env.default.queue(list(AUTHOR_ROWS))
-    first = await aq(queryset).alist()
-    await aq(queryset).alist()
+    first = await wrapper.alist()
+    await wrapper.alist()
     same = [id(book) for book in first] == [id(book) for book in books]
     return [book.author.pk for book in first], same, len(env.default.statements)
 
@@ -124,6 +125,33 @@ def answer_connections_with_wrappers(monkeypatch: Any) -> None:
     """``connections[alias]`` creates a never-connected wrapper: Django's related managers read its
     features while they build a QuerySet, and the fake engine of ``compile_env`` has none."""
     monkeypatch.setattr(connections, "create_connection", make_wrapper)
+
+
+async def second_reader_of_a_filled_cache(env: CompileEnv) -> tuple[bool, bool]:
+    """Two concurrent ``alist()`` of a filled cache whose two-level lookup has not run; the first one's
+    second level stays in flight until the other one returned. Whether the other one's rows have both
+    levels then, and whether the authors it answers are the first one's."""
+    wrapper = aq(Book.objects.prefetch_related("author__publisher"))
+    wrapper.queryset._result_cache = three_books()
+    publishers = [(5, "pub", "US")]
+    for rows in (AUTHOR_ROWS, AUTHOR_ROWS, publishers, publishers):
+        env.default.queue(list(rows))
+    started: list[None] = []
+    other_returned = asyncio.Event()
+
+    async def hold_the_third_statement() -> None:
+        started.append(None)
+        await (other_returned.wait() if len(started) == 3 else asyncio.sleep(0))
+
+    env.default.during = hold_the_third_statement
+    first = asyncio.ensure_future(wrapper.alist())
+    second = asyncio.ensure_future(wrapper.alist())
+    done, _ = await asyncio.wait([first, second], return_when=asyncio.FIRST_COMPLETED)
+    seen = cached_relation(cached_relation(done.pop().result()[0], "author"), "publisher")
+    complete = getattr(seen, "pk", None) == 5
+    other_returned.set()
+    rows, others = await asyncio.gather(first, second)
+    return complete, [id(book.author) for book in rows] == [id(book.author) for book in others]
 
 
 @dataclass(frozen=True)
@@ -196,6 +224,27 @@ async def prefetch_with_deferred_keys(env: CompileEnv, *keys: tuple[int, int]) -
         error = type(exc).__name__
     return KeyLoad(
         error,
+        [getattr(cached_relation(book, "author"), "pk", None) for book in books],
+        [tuple(statement.params or ()) for statement in env.default.statements],
+    )
+
+
+async def prefetch_of_a_book_rekeyed_in_its_key_load(env: CompileEnv, index: int) -> KeyLoad:
+    """``prefetch_with_deferred_keys``, with book ``index`` given the pk 99 while the key query is in
+    flight; a second key query answers the new pk."""
+    books = books_deferring_their_author()
+    env.default.queue([(1, 10), (2, 11), (3, 10)])
+    env.default.queue([(99, 11)])
+    env.default.queue(list(AUTHOR_ROWS))
+    hold = env.default.hold_statements()
+    task = asyncio.ensure_future(run_scopeless_core(prefetch_core(books, "author")))
+    await hold.wait_entered()
+    books[index].pk = 99
+    hold.release()
+    await asyncio.wait([task])
+    error = task.exception()
+    return KeyLoad(
+        type(error).__name__ if error else None,
         [getattr(cached_relation(book, "author"), "pk", None) for book in books],
         [tuple(statement.params or ()) for statement in env.default.statements],
     )

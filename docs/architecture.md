@@ -117,11 +117,12 @@ it refuses `Compile` / `Execute` / `Convert` with `TypeError`, and `run_core` re
 `BatchSize` / `InScope` the same way, so the two kinds of core cannot be mixed. Same throw / close / note
 contract as `run_core`.
 
-`engine.prefetch.prefetch_core(instances, *lookups, mode=None)` is Django's
+`engine.prefetch.prefetch_core(instances, *lookups, mode=None, refuse_select_for_update=False)` is Django's
 `prefetch_related_objects` (#17, ADR-0010 Decision 6): string lookups, `Prefetch` /
 `GenericPrefetch`, `to_attr`, nested lookups, forward and reverse foreign keys and one-to-ones,
 many-to-many both ways, generic foreign keys and `GenericRelation`, and the lookups the related
-managers' QuerySets add. `evaluate_list` runs it for the lookups of the QuerySet it evaluates, so
+managers' QuerySets add (a reverse foreign key's and a one-to-one's run inside the level's
+`Evaluate`, before the back pointers are set, as in Django). `evaluate_list` runs it for the lookups of the QuerySet it evaluates, so
 `alist()`, `aget()`, `afirst()` and every `Evaluate` prefetch; it fills the QuerySet's result cache only
 after the lookups are loaded, so a concurrent `alist()` never sees rows half prefetched and a failed
 or cancelled prefetch leaves the QuerySet unevaluated. `afetch()`'s many-path runs the same core for
@@ -132,7 +133,8 @@ assignment). Before Django's code would load something instance by instance, the
 for the level: deferred key attnames (`engine.deferred.load_keys_core`) and the ContentTypes of a
 generic relation. The ordering of a sliced `Prefetch` QuerySet and the match values of a many-to-many
 need the connection and run as `InScope` requests. The assignment skips an instance whose relation
-was cached, or whose key changed, during the await (ADR-0010 Decision 8). `alist()` and `afetch()`
+was cached, or whose key changed, during the await, and the next level then descends to what the
+instances hold (ADR-0010 Decision 8). `alist()` and `afetch()`
 pass `mode=FETCH_RAISE_PEERS` for every loaded object (Decision 3); without `mode` the core keeps
 Django's propagation, which the three-way differential compares. A prefetcher Django does not
 define and a descriptor subclass that overrides a ported method raise `NotImplementedError` before

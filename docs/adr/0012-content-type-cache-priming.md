@@ -200,8 +200,8 @@ async def aprime_content_types(
    - `SynchronousOnlyOperation` from `exclude(comments__...)`;
    - `CompileOnlyConnectionError` from a join through a generic relation.
 
-   Two concurrent calls (`gather`) may both query; the rows are equal, and the last write wins, as
-   in Django's own race.
+   Two concurrent calls (`gather`) may both query; the rows are equal, and the first to finish keeps
+   its objects: the other call finds them cached and does not replace them (Decision 4).
 
 ## Consequences
 \+ `aq(author.comments)`, `aq(book.comments.filter(...))` and generic-relation joins work in a

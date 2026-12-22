@@ -66,7 +66,7 @@ Branches: work happens on `<prefix>/<kebab-summary>` branches cut from `develop`
 into `develop`; `main` only receives release merges. GitHub rulesets enforce it: merging into
 `develop` needs the code owner's (@devgyurak) approval, which the maintainer may bypass;
 nobody can push to `main`, which only accepts PRs from `develop`. Releases are `vX.Y.Z` tags on
-`main`; pushing a tag runs the release CI (to be built, #26). CI (`ci.yml`) runs on every pull
+`main`; pushing a tag publishes it (section 8). CI (`ci.yml`) runs on every pull
 request and on pushes to `develop` and `main`, so back-merges and bypass merges are checked too. Commit/PR titles use one prefix:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (the `commit` skill).
 
@@ -129,3 +129,42 @@ make agents-sync                  # after editing .agents/
 uv run python -m tools.guards --changed
 make bench-micro                  # hot-path change
 ```
+
+## 8. Releases
+
+**Versions.** [Semantic Versioning](https://semver.org/). While the version is `0.y.z`, a minor release
+may break the public API; its CHANGELOG entry says so under **Breaking**. The public API is what
+`asyncopation` and `asyncopation.testing` export and the documented settings; `asyncopation._django`
+and the other packages are internal. Every version supports exactly the Django minor it pins, so support
+for the next Django minor is a minor release. Alpha, beta and release candidates are `X.Y.ZaN`,
+`X.Y.ZbN` and `X.Y.ZrcN`.
+
+**CHANGELOG.** A pull request that changes what users see adds its entry under `## [Unreleased]`. The
+release pull request turns that heading into `## [X.Y.Z] - <date>` and adds a new empty
+`## [Unreleased]` above it.
+
+**Steps** (the maintainer; agents never tag):
+1. A pull request into `develop` dates the CHANGELOG section. It must stay below 100,000 characters (a
+   GitHub release takes 125,000). Merged pull requests without a label end up under "Other changes" of the
+   release: label them first. `gh workflow run release.yml --ref develop -f tag=vX.Y.Z` tries the build and
+   publishes nothing.
+2. A pull request `develop` -> `main`, merged with a merge commit; wait for CI on `main`.
+3. `git tag vX.Y.Z <merge commit> && git push origin vX.Y.Z`.
+
+The tag starts `.github/workflows/release.yml`. It stops unless the tag is a version, its commit is on
+`main` and passed CI there, and the CHANGELOG has a section for it (`tools/release.py`). It then sets the
+version from the tag (`pyproject.toml` keeps `0.0.0`), builds, installs the wheel once, publishes to
+PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pull requests by label
+(`.github/release.yml`).
+
+**Once, before the first release**, in this order:
+1. On GitHub, create the environment `pypi`, require the maintainer's review and allow only tags `v*`. GitHub
+   creates a missing environment by itself, without any protection.
+2. On GitHub, add a tag ruleset: only the maintainer creates, moves or deletes `v*`. The checks above run
+   from the tagged commit's own copy of the workflow, so whoever can push a tag could tag a commit without
+   them.
+3. On PyPI, add a trusted publisher for `django-asyncopation` (this repository, workflow `release.yml`,
+   environment `pypi`).
+
+A pushed tag then waits for the review; check that the run's commit is the release merge on `main` before
+approving it.

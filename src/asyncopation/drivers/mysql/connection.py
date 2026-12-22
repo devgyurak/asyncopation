@@ -36,7 +36,7 @@ from asyncopation.drivers.mysql.errors import (
     _STATEMENT_ONLY_ERRORS,
     _DrainAbandoned,
     is_disconnect,
-    translate_errors,
+    raise_translated,
 )
 from asyncopation.drivers.mysql.settings import SqlLiteral
 
@@ -404,12 +404,13 @@ class MySQLConnection:
         """Discard a connection that may be unusable (see ``_keeps_connection``), then re-raise
         ``exc`` as its ``django.db`` class. ``raw`` is the raw connection the failed call used,
         when the wrapper may have been released since."""
-        self._status_stale = self._in_transaction  # the server may have ended the transaction
-        if discard or not _keeps_connection(self._raw if raw is None else raw, exc):
-            await self._discard()
-        with translate_errors():
-            raise exc
-        raise exc  # unreachable: translate_errors re-raises  # pragma: no cover
+        try:
+            self._status_stale = self._in_transaction  # the server may have ended the transaction
+            if discard or not _keeps_connection(self._raw if raw is None else raw, exc):
+                await self._discard()
+            raise_translated(exc)
+        finally:
+            del exc  # no reference cycle through its traceback (see `raise_as`)
 
     async def reset(self) -> None:
         """Called when the connection goes back to the pool: end any open transaction and stream.
@@ -670,9 +671,8 @@ def _format_prepared(cursor: Any, sql: str, prepared: Params) -> str:
         return cursor.mogrify(sql, prepared)
     except TypeError as exc:
         raise ProgrammingError(str(exc)) from exc
-    except asyncmy.errors.Error:
-        with translate_errors():
-            raise
+    except asyncmy.errors.Error as exc:
+        raise_translated(exc)
 
 
 def _strict(raw: Any, text: str) -> str:

@@ -3,8 +3,7 @@ errors that keep the connection after a quiet stream close (Decision 5 (d))."""
 
 from __future__ import annotations
 
-from collections.abc import Generator
-from contextlib import contextmanager
+from typing import NoReturn
 
 import asyncmy.errors
 from django.core.exceptions import ImproperlyConfigured
@@ -12,7 +11,7 @@ from django.db import Error as DjangoError
 from django.db import IntegrityError, OperationalError, ProgrammingError
 
 from asyncopation._django.mysql import CODES_FOR_INTEGRITYERROR
-from asyncopation.drivers.errors import raise_mapped
+from asyncopation.drivers.errors import map_exception, raise_as
 
 # 1053 server shutdown, 2006 server has gone away, 2013 lost connection during query, 2055 lost
 # connection (with the address), 1927 connection killed (MariaDB), 3169 session terminated by a
@@ -54,9 +53,8 @@ class _DrainAbandoned(OperationalError):
     (``_STATEMENT_ONLY_ERRORS``; Decision 5 (d))."""
 
 
-@contextmanager
-def translate_errors() -> Generator[None]:
-    """Map asyncmy exceptions raised in the block to the ``django.db`` hierarchy.
+def django_error(exc: BaseException) -> Exception | None:
+    """The exception to raise for one of asyncmy's, or ``None`` if it passes unchanged.
 
     Ported from django/db/backends/mysql/base.py::CursorWrapper.execute @ 6.1.3: an
     ``OperationalError`` carrying one of ``codes_for_integrityerror`` becomes ``IntegrityError``;
@@ -64,25 +62,28 @@ def translate_errors() -> Generator[None]:
     ``cryptography`` package (needed by ``caching_sha2_password``) becomes ``ImproperlyConfigured``.
     """
     # Ported from django/db/backends/mysql/base.py::CursorWrapper.execute @ 6.1.3
-    # Changes: awaited driver, applied around every statement type; the remap is a catch clause.
-    try:
-        yield
-    except asyncmy.errors.Error as exc:
+    # Changes: awaited driver, applied around every statement type; the remap is a pure function.
+    if isinstance(exc, asyncmy.errors.Error):
         code = exc.args[0] if exc.args else None
         if code in _ERRNO_CLASSES:
-            raise _ERRNO_CLASSES[code](*exc.args).with_traceback(exc.__traceback__) from exc
+            return _ERRNO_CLASSES[code](*exc.args)
         if isinstance(exc, asyncmy.errors.OperationalError) and code in CODES_FOR_INTEGRITYERROR:
-            raise IntegrityError(*exc.args).with_traceback(exc.__traceback__) from exc
-        raise_mapped(exc, asyncmy.errors)
-    except RuntimeError as exc:
-        if "cryptography" in str(exc):
-            raise ImproperlyConfigured(
-                f"{exc} Install it with `pip install cryptography` "
-                "(or `pip install django-asyncopation[mysql]`)."
-            ) from exc
-        raise
-    except Exception as exc:
-        raise_mapped(exc, asyncmy.errors)
+            return IntegrityError(*exc.args)
+        return map_exception(exc, asyncmy.errors)
+    if isinstance(exc, RuntimeError) and "cryptography" in str(exc):
+        return ImproperlyConfigured(
+            f"{exc} Install it with `pip install cryptography` "
+            "(or `pip install django-asyncopation[mysql]`)."
+        )
+    return None
+
+
+def raise_translated(exc: BaseException) -> NoReturn:
+    """Re-raise ``exc`` as ``django_error`` says (``__cause__`` = the driver exception)."""
+    try:
+        raise_as(exc, django_error(exc))
+    finally:
+        del exc  # no reference cycle through its traceback (see `raise_as`)
 
 
 def is_disconnect(exc: BaseException) -> bool:

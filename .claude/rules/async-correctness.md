@@ -72,4 +72,6 @@ paths:
    closed via `async with`. Tests should assert pool stats where practical.
 8. **Errors map to Django's.** Drivers translate exceptions into `django.db` exception classes
    (`IntegrityError`, `OperationalError`, ...) with `DatabaseErrorWrapper` semantics so user code
-   behaves the same as with the sync ORM (ADR-0003).
+   behaves the same as with the sync ORM (ADR-0003). A function that raises an error it was given
+   drops its references to it (`finally: del exc`): the frame is in the error's traceback, so a
+   reference left there is a cycle that keeps the caller's frames alive (ADR-0003 Decision 4).

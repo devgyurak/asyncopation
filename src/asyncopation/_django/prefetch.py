@@ -12,7 +12,8 @@ points is here: the generators that yield the requests live in ``asyncopation.en
 - :func:`prepare_relation` is the relation's ``get_prefetch_querysets`` before its evaluation, as a
   :class:`Prepared`; a many-valued one is filtered in two steps (:class:`ManyPrepared`), because
   the filter of a sliced QuerySet compiles its ordering;
-- :func:`prepare_level` adds what ``prefetch_one_level`` does before ``list(rel_qs)``;
+- :func:`instance_keys` and :func:`prepare_level` add what ``prefetch_one_level`` does before
+  ``list(rel_qs)``, :func:`take_lookups` its handling of the QuerySet's own lookups;
   :func:`assign_level` is everything after it.
 
 No awaits, and no I/O on the paths it accepts. The Django functions called as they are are pinned by
@@ -30,14 +31,17 @@ are refused before any I/O: their code may run queries this module cannot see.
 # Assignment skips an instance whose relation was cached, or whose key changed, while the evaluation
 # was awaited (ADR-0010 Decision 8): it is never overwritten, and a re-keyed one is left uncached
 # instead of getting `None` for a new key the batch did not fetch; one whose key attname was deferred
-# again is left uncached without reading it.
+# again is left uncached without reading it. When another task filled some instances meanwhile, the
+# next level descends to what the instances hold, not to the objects loaded here and dropped.
 # Ported from django/db/models/fields/related_descriptors.py::ForwardManyToOneDescriptor.get_prefetch_querysets, ReverseOneToOneDescriptor.get_prefetch_querysets @ 6.1.3
 # Changes: split before `for rel_obj in queryset` (Django evaluates there, for a one-to-one): the
 # QuerySet is returned unevaluated with the loop as `after_evaluation(rel_objs, rel_keys)`, which
 # `assign_level` runs on the evaluated objects before the assignment, as Django runs it before
 # `prefetch_one_level` assigns. The loop sets the reverse cache of every loaded object, also of one
 # whose instance the assignment then skips (Decision 8): that object is dropped, so its
-# back-pointer reaches nothing. The plain foreign key goes through the same port (its loop does not
+# back-pointer reaches nothing. Such an evaluation runs the QuerySet's own `prefetch_related`
+# lookups before the loop, as Django's does (`evaluated_with_lookups`; the reverse foreign key's
+# too): they load objects of their own and are no part of the caller's lookups. The plain foreign key goes through the same port (its loop does not
 # run).
 # Ported from django/db/models/fields/related_descriptors.py::create_reverse_many_to_one_manager.RelatedManager.get_prefetch_querysets, create_forward_many_to_many_manager.ManyRelatedManager.get_prefetch_querysets @ 6.1.3
 # Changes: `super().get_queryset()` is spelled out for a function outside the class; the reverse
@@ -54,7 +58,7 @@ from __future__ import annotations
 import copy
 import itertools
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from django.core import exceptions
@@ -101,8 +105,10 @@ __all__ = [
     "finish_many_to_many",
     "finish_reverse_many",
     "generic_level",
+    "instance_keys",
     "is_concrete_field",
     "is_many_valued",
+    "lacks_value",
     "normalize_prefetch_lookups",
     "prepare_level",
     "prepare_objects",
@@ -112,6 +118,7 @@ __all__ = [
     "related_deferred",
     "related_values",
     "relation_types",
+    "take_lookups",
     "unresolved",
 ]
 
@@ -162,6 +169,10 @@ class Prepared:
     related_fields: tuple[Any, ...] = ()
     # The rest of `get_prefetch_querysets` after its evaluation (the loaded objects' reverse cache).
     after_evaluation: Callable[[list[Any], list[Any]], None] = _nothing_after
+    # Django iterates the QuerySet inside `get_prefetch_querysets` (to set that reverse cache), so its
+    # own `prefetch_related` lookups run first, as any evaluation runs them; the other relations take
+    # them over as additional lookups before the evaluation.
+    evaluated_with_lookups: bool = False
     # Set for a many-to-many, whose match values need the connection: the instances' ones, and how to
     # compute the loaded objects' ones (both callables above are unused).
     match_keys: list[Any] | None = None
@@ -208,7 +219,6 @@ class Level:
     lookup: Any
     level: int
     is_fetched: Callable[[Any], bool]
-    additional_lookups: list[Any] = field(default_factory=list)
 
     @property
     def queryset(self) -> Any:
@@ -318,6 +328,14 @@ def unresolved(lookup: Any) -> ValueError:
         f"'{lookup.prefetch_through}' does not resolve to an item that supports prefetching"
         " - this is an invalid parameter to prefetch_related()."
     )
+
+
+def lacks_value(instance: Any, through_attr: str, to_attr: str) -> bool:
+    """Whether the prefetch of a many-valued ``through_attr`` into ``to_attr`` still has to fill
+    ``instance``: ``get_prefetcher``'s ``is_fetched``, readable before the manager is built."""
+    if to_attr == through_attr:
+        return through_attr not in instance._prefetched_objects_cache
+    return to_attr not in vars(instance)
 
 
 def find_prefetcher(first_obj: Any, through_attr: str, to_attr: str, lookup: Any) -> Any:
@@ -446,16 +464,23 @@ def generic_level(
     )
 
 
-def prepare_level(
-    prepared: Prepared,
-    descriptor: Any,
-    instances: list[Any],
-    lookup: Any,
-    level: int,
-    is_fetched: Callable[[Any], bool],
-) -> Level:
-    """``prefetch_one_level`` between ``get_prefetch_querysets`` and ``list(rel_qs)``."""
-    rel_qs = prepared.queryset
+def instance_keys(descriptor: Any, instances: list[Any]) -> tuple[Callable[[Any], Any], list[Any]]:
+    """How to read the value an instance's related objects are fetched by (``DEFERRED`` when it is
+    deferred, never loading it), and that value of every instance. Read before the level's QuerySet
+    is built, whose filter reads the same values: ``assign_level`` compares them again."""
+    fields = key_fields(descriptor)
+
+    def read_key(obj: Any) -> Any:
+        if deferred_read(fields, obj) is not None:
+            return DEFERRED
+        return ForeignObject.get_instance_value_for_fields(obj, fields)  # ty: ignore[missing-attribute] - missing from django-types
+
+    return read_key, [read_key(obj) for obj in instances]
+
+
+def take_lookups(rel_qs: Any) -> list[Any]:
+    """The ``prefetch_related`` lookups of the level's QuerySet, which ``prefetch_related_objects`` runs
+    with its own; the QuerySet keeps none."""
     # We have to handle the possibility that the QuerySet we just got back contains some
     # prefetch_related lookups. We don't want to trigger the prefetch_related functionality by
     # evaluating the query. Rather, we need to merge in the prefetch_related lookups.
@@ -468,26 +493,32 @@ def prepare_level(
         # Don't need to clone because the manager should have given us a fresh instance, so we access
         # an internal instead of using public interface for performance reasons.
         rel_qs._prefetch_related_lookups = ()
+    return additional_lookups
+
+
+def prepare_level(
+    prepared: Prepared,
+    keys: tuple[Callable[[Any], Any], list[Any]],
+    instances: list[Any],
+    lookup: Any,
+    level: int,
+    is_fetched: Callable[[Any], bool],
+) -> Level:
+    """``prefetch_one_level`` between ``get_prefetch_querysets`` and ``list(rel_qs)``; ``keys`` is
+    :func:`instance_keys`'s answer."""
+    read_key, instance_values = keys
     match_keys = prepared.match_keys
     if match_keys is None:
         match_keys = [prepared.instance_attr(obj) for obj in instances]
-    fields = key_fields(descriptor)
-
-    def read_key(obj: Any) -> Any:
-        if deferred_read(fields, obj) is not None:
-            return DEFERRED
-        return ForeignObject.get_instance_value_for_fields(obj, fields)  # ty: ignore[missing-attribute] - missing from django-types
-
     return Level(
         instances=instances,
-        keys=[read_key(obj) for obj in instances],
+        keys=instance_values,
         read_key=read_key,
         prepared=prepared,
         match_keys=match_keys,
         lookup=lookup,
         level=level,
         is_fetched=is_fetched,
-        additional_lookups=additional_lookups,
     )
 
 
@@ -550,6 +581,7 @@ def _forward_prefetch_querysets(self: Any, instances: list[Any], querysets: Any 
         self.field.cache_name,
         related_fields=tuple(self.field.foreign_related_fields),
         after_evaluation=after_evaluation,
+        evaluated_with_lookups=not remote_field.multiple,
     )
 
 
@@ -595,6 +627,7 @@ def _reverse_prefetch_querysets(self: Any, instances: list[Any], querysets: Any 
         self.related.cache_name,
         related_fields=tuple(self.related.field.local_related_fields),
         after_evaluation=after_evaluation,
+        evaluated_with_lookups=True,
     )
 
 
@@ -672,6 +705,7 @@ def finish_reverse_many(many: ManyPrepared, queryset: Any) -> Prepared:
         self.field.remote_field.cache_name,
         related_fields=tuple(self.field.local_related_fields),
         after_evaluation=after_evaluation,
+        evaluated_with_lookups=True,
     )
 
 
@@ -763,7 +797,7 @@ def _generic_relation_prefetch_querysets(
 # -- prefetch_one_level, after its evaluation ----------------------------------------------------
 
 
-def assign_level(level: Level, all_related_objects: list[Any], rel_keys: list[Any]) -> None:
+def assign_level(level: Level, all_related_objects: list[Any], rel_keys: list[Any]) -> list[Any]:
     """``prefetch_one_level`` after ``list(rel_qs)``: fill each instance's cache (or ``to_attr``)
     from ``all_related_objects``, whose match values are ``rel_keys``.
 
@@ -774,6 +808,10 @@ def assign_level(level: Level, all_related_objects: list[Any], rel_keys: list[An
     does, so a new key the batch did not fetch would get ``None`` cached although its related row
     may exist (and a new key a peer had would get that object); a re-keyed instance is left uncached
     in both cases, so a later load fetches its current key (ADR-0010 Decision 8).
+
+    Returns the objects the next level descends to: the loaded ones or, when a sibling task filled
+    some of the instances meanwhile, what the instances hold now, so that a deeper lookup reaches the
+    objects the caller will see.
     """
     prepared, lookup = level.prepared, level.lookup
     prepared.after_evaluation(all_related_objects, rel_keys)  # the end of `get_prefetch_querysets`
@@ -798,6 +836,8 @@ def assign_level(level: Level, all_related_objects: list[Any], rel_keys: list[An
     # Whether or not we're prefetching the last part of the lookup.
     leaf = len(lookup.prefetch_through.split(LOOKUP_SEP)) - 1 == level.level
 
+    # Before the loop: an instance may be listed twice, and is filled when the loop meets it again.
+    filled_meanwhile = any(level.is_fetched(obj) for obj in level.instances)
     for obj, key, instance_attr_val in zip(
         level.instances, level.keys, level.match_keys, strict=True
     ):
@@ -829,3 +869,6 @@ def assign_level(level: Level, all_related_objects: list[Any], rel_keys: list[An
             # into the current work.
             qs._prefetch_done = True
             obj._prefetched_objects_cache[prepared.cache_name] = qs
+    if not filled_meanwhile:
+        return all_related_objects
+    return related_values([obj for obj in level.instances if level.is_fetched(obj)], to_attr)

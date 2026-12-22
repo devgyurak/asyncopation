@@ -111,7 +111,9 @@ def prefetch_core(
             first_obj = next(iter(obj_list))
             last = level == len(through_attrs) - 1
             to_attr = lookup.get_current_to_attr(level)[0]
-            yield from _before_get_prefetcher(obj_list, first_obj, through_attr, lookup, last)
+            yield from _before_get_prefetcher(
+                obj_list, first_obj, through_attr, to_attr, lookup, last
+            )
             prefetcher, descriptor, is_fetched = prefetch.find_prefetcher(
                 first_obj, through_attr, to_attr, lookup
             )
@@ -163,7 +165,12 @@ def prefetch_core(
 
 
 def _before_get_prefetcher(
-    obj_list: Sequence[Any], first_obj: Any, through_attr: str, lookup: Any, last: bool
+    obj_list: Sequence[Any],
+    first_obj: Any,
+    through_attr: str,
+    to_attr: str,
+    lookup: Any,
+    last: bool,
 ) -> Core[None]:
     """Load what ``get_prefetcher`` and the descent read on the instances: the value of a concrete
     field on the way to a deeper level, and what building a related manager looks up."""
@@ -178,7 +185,7 @@ def _before_get_prefetcher(
     descriptor = getattr(type(first_obj), through_attr, None)
     if not prefetch.is_many_valued(descriptor):
         return
-    unfetched = [obj for obj in obj_list if through_attr not in obj._prefetched_objects_cache]
+    unfetched = [obj for obj in obj_list if prefetch.lacks_value(obj, through_attr, to_attr)]
     wanted = [first_obj, *unfetched]
     yield from load_keys_core(wanted, prefetch.deferred_keys(descriptor), through_attr)
     yield from _relation_types_core(descriptor, [first_obj])
@@ -218,16 +225,22 @@ def _one_level_core(
         return related, []
 
     yield from _relation_types_core(descriptor, instances, on_alias_of=instances[0])
+    instance_keys = prefetch.instance_keys(descriptor, instances)
     prepared = prefetch.prepare_relation(prefetcher, descriptor, instances, querysets)
     if isinstance(prepared, prefetch.ManyPrepared):
         prepared = yield from _filter_many_core(prepared)
     if refuse_select_for_update:
         prefetch.refuse_select_for_update(prepared.queryset, name)
-    ready = prefetch.prepare_level(prepared, descriptor, instances, lookup, level, is_fetched)
+    ready = prefetch.prepare_level(prepared, instance_keys, instances, lookup, level, is_fetched)
     if mode is not None:
         dq.set_fetch_mode(ready.queryset, mode)  # the level's own fresh QuerySet
 
-    all_related_objects = yield Evaluate(ready.queryset)
+    if prepared.evaluated_with_lookups:
+        all_related_objects = yield Evaluate(ready.queryset)
+        additional_lookups = prefetch.take_lookups(ready.queryset)
+    else:
+        additional_lookups = prefetch.take_lookups(ready.queryset)
+        all_related_objects = yield Evaluate(ready.queryset)
 
     keys = prepared.connection_keys
     if keys is not None:
@@ -237,8 +250,7 @@ def _one_level_core(
         rel_keys = [prepared.rel_obj_attr(rel_obj) for rel_obj in all_related_objects]
     # The assignment builds every instance's manager, each looking its ContentType up.
     yield from _relation_types_core(descriptor, instances)
-    prefetch.assign_level(ready, all_related_objects, rel_keys)
-    return all_related_objects, ready.additional_lookups
+    return prefetch.assign_level(ready, all_related_objects, rel_keys), additional_lookups
 
 
 def _filter_many_core(many: prefetch.ManyPrepared) -> Core[prefetch.Prepared]:
@@ -293,5 +305,4 @@ def _generic_level_core(
         match_keys.append(generic.instance_key(key, ct))
     yield from cache_target_types(all_related_objects, for_concrete_model)
     rel_keys = [generic.target_key(rel_obj) for rel_obj in all_related_objects]
-    prefetch.assign_level(level.matched(match_keys), all_related_objects, rel_keys)
-    return all_related_objects
+    return prefetch.assign_level(level.matched(match_keys), all_related_objects, rel_keys)

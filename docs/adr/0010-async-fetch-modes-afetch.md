@@ -621,7 +621,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
      them). A reverse foreign key and a one-to-one (both ways) run them inside the level's evaluation,
      before the back pointers are set, because Django's `get_prefetch_querysets` iterates the QuerySet
      to set those: a lookup back to the parent loads an object of its own, and a caller's lookup on
-     the same path is not "already seen".*
+     the same path is not "already seen". They are then handed to the caller's run too, as in Django,
+     where they find their objects loaded unless a one-to-one's back pointer replaced one.*
    - *The driver stays in `engine` (`engine/prefetch.py`), not in a `prefetch` layer above `fetch`:
      `evaluate_list` runs it for the lookups of the QuerySet it evaluates, so `alist()`, `aget()`,
      `afirst()` and every `Evaluate` request prefetch, and `afetch()`'s many-path runs it for one

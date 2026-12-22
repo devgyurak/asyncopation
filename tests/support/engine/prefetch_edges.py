@@ -444,6 +444,53 @@ async def to_attr_of_authors_with_one_filled(env: CompileEnv) -> list[tuple[Any,
     return _params(env.default)
 
 
+async def labels_of_slots_with_one_filled(env: CompileEnv) -> list[tuple[Any, ...]]:
+    """The parameters of a prefetch on a deferred key when the second of two slots has the relation
+    cached already: its key is not needed."""
+    slots = [_without(saved(Slot(pk=pk, code="")), "code") for pk in (1, 2)]
+    slots[1]._prefetched_objects_cache = {"labels": SENTINEL}
+    env.default.queue([(1, "a")])
+    env.default.queue([("a", 5)])
+    await run_scopeless_core(prefetch_core(slots, "labels"))
+    return _params(env.default)
+
+
+class Crate(models.Model):
+    """Its many-to-many has no ``related_name``: the reverse side is read as ``crate_set`` and cached
+    as ``crate``."""
+
+    labels = models.ManyToManyField(Label)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"crate {self.pk}"
+
+
+async def unnamed_reverse_many_to_many(env: CompileEnv, when: str) -> tuple[list[int], list[int]]:
+    """Prefetch ``crate_set`` of two labels, the first one's relation filled with crate 9 ``before`` the
+    prefetch or ``meanwhile``: the crates each one holds."""
+    labels: list[Any] = [saved(Label(pk=pk)) for pk in (1, 2)]
+    env.default.queue([(1, 5), (2, 6)])
+    hold = env.default.hold_statements()
+
+    def fill() -> None:
+        crates: Any = Crate.objects.all()
+        crates._result_cache = [saved(Crate(pk=9))]
+        labels[0]._prefetched_objects_cache = {"crate": crates}
+
+    if when == "before":
+        fill()
+    task = asyncio.ensure_future(run_scopeless_core(prefetch_core(labels, "crate_set")))
+    await hold.wait_entered()
+    if when == "meanwhile":
+        fill()
+    hold.release()
+    await task
+    first, second = ([crate.pk for crate in label.crate_set.all()] for label in labels)
+    return first, second
+
+
 # -- the QuerySet of a level ----------------------------------------------------------------------
 
 

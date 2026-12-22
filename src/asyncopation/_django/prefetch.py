@@ -41,7 +41,8 @@ are refused before any I/O: their code may run queries this module cannot see.
 # whose instance the assignment then skips (Decision 8): that object is dropped, so its
 # back-pointer reaches nothing. Such an evaluation runs the QuerySet's own `prefetch_related`
 # lookups before the loop, as Django's does (`evaluated_with_lookups`; the reverse foreign key's
-# too): they load objects of their own and are no part of the caller's lookups. The plain foreign key goes through the same port (its loop does not
+# too): they load objects of their own. The lookups are then handed to the caller's run as well, as in
+# Django, where they find those objects done, unless a back pointer replaced one. The plain foreign key goes through the same port (its loop does not
 # run).
 # Ported from django/db/models/fields/related_descriptors.py::create_reverse_many_to_one_manager.RelatedManager.get_prefetch_querysets, create_forward_many_to_many_manager.ManyRelatedManager.get_prefetch_querysets @ 6.1.3
 # Changes: `super().get_queryset()` is spelled out for a function outside the class; the reverse
@@ -510,6 +511,8 @@ def prepare_level(
     match_keys = prepared.match_keys
     if match_keys is None:
         match_keys = [prepared.instance_attr(obj) for obj in instances]
+    if not prepared.single and not lookup.get_current_to_attr(level)[1]:
+        is_fetched = _filled_since(prepared.cache_name, instances, is_fetched)
     return Level(
         instances=instances,
         keys=instance_values,
@@ -519,6 +522,19 @@ def prepare_level(
         lookup=lookup,
         level=level,
         is_fetched=is_fetched,
+    )
+
+
+def _filled_since(
+    cache_name: str, instances: list[Any], is_fetched: Callable[[Any], bool]
+) -> Callable[[Any], bool]:
+    """``is_fetched``, true as well for an instance whose ``cache_name`` was filled after this call.
+    Django's ``is_fetched`` looks for the accessor (``shelf_set``) where a reverse many-to-many without
+    a ``related_name`` caches under its query name (``shelf``): alone it never sees that a sibling task
+    filled the relation. One filled before is prefetched again, as in Django."""
+    before = {id(obj) for obj in instances if cache_name in obj._prefetched_objects_cache}
+    return lambda obj: (
+        is_fetched(obj) or (id(obj) not in before and cache_name in obj._prefetched_objects_cache)
     )
 
 

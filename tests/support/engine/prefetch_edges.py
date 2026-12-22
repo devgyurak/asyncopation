@@ -460,6 +460,7 @@ class Crate(models.Model):
     as ``crate``."""
 
     labels = models.ManyToManyField(Label)
+    slot = models.ForeignKey(Slot, null=True, on_delete=models.CASCADE, related_name="+")
 
     Meta = _meta()
 
@@ -467,17 +468,21 @@ class Crate(models.Model):
         return f"crate {self.pk}"
 
 
+def _hold_crate_9(label: Any) -> None:
+    crates: Any = Crate.objects.all()
+    crates._result_cache = [saved(Crate(pk=9, slot_id=3))]
+    label._prefetched_objects_cache = {"crate": crates}
+
+
 async def unnamed_reverse_many_to_many(env: CompileEnv, when: str) -> tuple[list[int], list[int]]:
     """Prefetch ``crate_set`` of two labels, the first one's relation filled with crate 9 ``before`` the
     prefetch or ``meanwhile``: the crates each one holds."""
     labels: list[Any] = [saved(Label(pk=pk)) for pk in (1, 2)]
-    env.default.queue([(1, 5), (2, 6)])
+    env.default.queue([(1, 5, None), (2, 6, None)])
     hold = env.default.hold_statements()
 
     def fill() -> None:
-        crates: Any = Crate.objects.all()
-        crates._result_cache = [saved(Crate(pk=9))]
-        labels[0]._prefetched_objects_cache = {"crate": crates}
+        _hold_crate_9(labels[0])
 
     if when == "before":
         fill()
@@ -489,6 +494,40 @@ async def unnamed_reverse_many_to_many(env: CompileEnv, when: str) -> tuple[list
     await task
     first, second = ([crate.pk for crate in label.crate_set.all()] for label in labels)
     return first, second
+
+
+async def level_below_an_unnamed_reverse_many_to_many(
+    env: CompileEnv,
+) -> tuple[list[tuple[Any, ...]], list[Any]]:
+    """``crate_set__slot`` of two labels, the first one's crates filled meanwhile: the parameters of each
+    statement, the code of the slot each label's crates hold."""
+    labels: list[Any] = [saved(Label(pk=pk)) for pk in (1, 2)]
+    env.default.queue([(1, 5, 4), (2, 6, 4)])
+    env.default.queue([(3, "c"), (4, "d")])
+    hold = env.default.hold_statements()
+    task = asyncio.ensure_future(run_scopeless_core(prefetch_core(labels, "crate_set__slot")))
+    await hold.wait_entered()
+    _hold_crate_9(labels[0])
+    hold.release()
+    await task
+    held = [crate for label in labels for crate in label.crate_set.all()]
+    return _params(env.default), [cached_relation(crate, "slot").code for crate in held]
+
+
+async def unnamed_reverse_many_to_many_filled_while_its_alias_opens(
+    env: CompileEnv,
+) -> tuple[bool, list[int]]:
+    """Prefetch ``crate_set`` of ``other`` (not open yet), the first label's crates filled before any
+    statement ran: whether that was so, the crates the first one holds."""
+    labels: list[Any] = [saved(Label(pk=pk)) for pk in (1, 2)]
+    env.other.queue([(1, 5, None), (2, 6, None)])
+    lookup = Prefetch("crate_set", Crate.objects.using(OTHER))
+    task = asyncio.ensure_future(run_scopeless_core(prefetch_core(labels, lookup)))
+    await asyncio.sleep(0)
+    before_any_statement = not task.done() and not env.other.statements
+    _hold_crate_9(labels[0])
+    await task
+    return before_any_statement, _pks(labels[0], "crate")
 
 
 # -- the QuerySet of a level ----------------------------------------------------------------------

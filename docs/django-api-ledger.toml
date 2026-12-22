@@ -515,7 +515,7 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.fields.mixins.FieldCacheMixin"
 names = ["is_cached", "get_cached_value", "set_cached_value", "delete_cached_value", "cache_name"]
-used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py"]
 reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do; the ported `refresh_from_db` write-back copies or deletes them as Django's does; `_django.fetch.detach_copy` deletes the entry the requester's own key write-back copied, when that write-back covered the relation's field (`WriteBack.covers`) (ADR-0010 Decision 2's nested load) and `restore_copy` sets it back on an error exit. `get_cached_value`, `is_cached`, `set_cached_value` and `delete_cached_value` are AST pinned in `REUSED`; `get_cached_value` has no `signatures` entry because its default is a sentinel object whose repr differs per process: its AST pin covers the signature"
 verified_against = "6.1.3"
 signatures = { is_cached = "(self, instance)", set_cached_value = "(self, instance, value)", delete_cached_value = "(self, instance)" }
@@ -551,7 +551,7 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.base.ModelState"
 names = ["fetch_mode"]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/fetch.py"]
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py"]
 reason = "Written on each instance of a `from_db()` override that does not accept `fetch_mode` (deprecated in Django 6.1): `_get_from_db` binds it without the mode, so Django leaves the instance in `FETCH_ONE`; the materializer gives it the QuerySet's mode, replacing one the override set itself, so `aq()` instances keep raising (#81, ADR-0006 Decision 4). The ported `ForwardOneToOneDescriptor.get_object` copies it onto the MTI parent it builds, then `afetch()` sets `FETCH_RAISE_PEERS` (ADR-0010 Decision 3)"
 verified_against = "6.1.3"
 
@@ -890,6 +890,20 @@ used_by = ["src/asyncopation/_django/fetch.py"]
 reason = "`_django.fetch.resolve` recognises a GenericForeignKey given to `afetch()`, and `refuse_overrides` compares a subclass's methods with the two classes' (the descriptor's `fetch_one`, `fetch_many`, `get_prefetch_querysets`, the field's `get_content_type`); imported inside the function and only when `django.contrib.contenttypes` is installed (`_django.apps.is_installed`): the module imports the contenttypes models, which raise when the app is absent (ADR-0010 Decision 2)"
 verified_against = "6.1.3"
 
+[[attribute]]
+owner = "django.contrib.contenttypes.fields.GenericForeignKey"
+names = ["ct_field", "fk_field", "for_concrete_model"]
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/generic.py", "src/asyncopation/engine/prefetch_level.py", "src/asyncopation/fetch/generic.py"]
+reason = "The names of the two fields a generic foreign key's query is built from, and whether its match check looks up the concrete model's ContentType, as the ported `GenericForeignKeyDescriptor` methods read them (ADR-0010 Decision 7)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.contrib.contenttypes.fields.GenericForeignKeyDescriptor"
+names = ["field"]
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/fetch/generic.py"]
+reason = "The GenericForeignKey behind the descriptor (its relation cache, key fields and name), read as the ported methods read it"
+verified_against = "6.1.3"
+
 [[internal]]
 module = "django.contrib.contenttypes.fields"
 names = [
@@ -989,7 +1003,7 @@ signatures = { get_forward_related_filter = "(self, obj)", get_reverse_related_f
 [[attribute]]
 owner = "django.db.models.base.Model"
 names = ["_is_pk_set", "get_deferred_fields", "_base_manager"]
-used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py"]
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py"]
 reason = "The unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, as Django's do"
 verified_against = "6.1.3"
 signatures = { _is_pk_set = "(self, meta=None)", get_deferred_fields = "(self)" }
@@ -997,7 +1011,7 @@ signatures = { _is_pk_set = "(self, meta=None)", get_deferred_fields = "(self)" 
 [[attribute]]
 owner = "django.db.models.base.ModelState"
 names = ["db", "adding"]
-used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py"]
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/engine/content_types.py", "src/asyncopation/fetch/generic.py"]
 reason = "Copied from the child onto the MTI parent the ported `ForwardOneToOneDescriptor.get_object` builds from the child's columns; `db` is the alias of the deferred-field `fetch_many` (the first live peer's) and is copied from `refresh_from_db`'s instance by the ported write-back"
 verified_against = "6.1.3"
 

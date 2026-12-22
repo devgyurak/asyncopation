@@ -12,7 +12,8 @@ instance's fetch mode), the pre-checks return :class:`LoadAttname` instead; ``af
 the call's mode (Decision 2's nested load) and runs ``__get__`` again from its start (after taking
 off the relation cache entry left by a requester's own key write-back that covered the relation's
 field: :func:`detach_copy`). The deferred
-field fetcher's own halves live in ``asyncopation._django.deferred``. The GFK descriptor class is
+field fetcher's own halves live in ``asyncopation._django.deferred``, the generic foreign key's in
+``asyncopation._django.generic``. The GFK classes are
 imported only when ``django.contrib.contenttypes`` is installed (its ``fields`` module imports its
 models).
 """

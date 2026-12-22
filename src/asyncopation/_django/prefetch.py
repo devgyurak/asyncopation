@@ -13,8 +13,9 @@ QuerySet, the loop after it (the reverse cache of each loaded object) is the lev
 ``after_evaluation``, run first by :func:`assign_level`. They read the instances' key attnames, so
 instances where one is deferred are refused first (``afetch()`` loads them beforehand, ADR-0010
 Decision 2, so it never reaches the refusal), and a deferred concrete field named as the lookup is refused with Django's own
-``ValueError`` without being loaded. GenericForeignKey and the many-valued relations (#17), a
-descriptor subclass that overrides a method this port replaces and a ``_base_manager`` whose
+``ValueError`` without being loaded. A generic foreign key is prepared up to its grouping by content
+type (:class:`GenericLevel`): its QuerySets need the ContentTypes, which the generator loads. The
+many-valued relations (#17), a descriptor subclass that overrides a method this port replaces and a ``_base_manager`` whose
 QuerySet selects for update (ADR-0010 Decision 2) are refused before any I/O. Other attributes named as the lookup are read with ``getattr`` as Django's
 ``get_prefetcher`` reads them: a related manager is built (no I/O), a property runs user code. The
 Django functions called as they are are pinned by their AST (tests/support/ported_drift.py
@@ -27,7 +28,9 @@ Django functions called as they are are pinned by their AST (tests/support/porte
 # level is not ported: at the last level its list is discarded. `list(rel_qs)` is the caller's
 # (an `Evaluate` request); `prefetch_one_level` is split around it. A QuerySet with its own
 # `prefetch_related` lookups, a `single=False` prefetcher and a prefetcher other than a forward
-# foreign key / one-to-one or a reverse one-to-one raise NotImplementedError before any I/O, and so
+# foreign key / one-to-one, a reverse one-to-one or a generic foreign key (whose
+# `get_prefetch_querysets` is ported in `_django/generic.py`) raise NotImplementedError before any
+# I/O, and so
 # do a prefetcher whose class overrides a ported method (`refuse_overrides`), a QuerySet that
 # selects for update and instances whose key attname is deferred (`afetch()` loads it first, so
 # only #17's eager prefetch can reach that refusal); the preparation loop is `prepare_objects`,

@@ -15,8 +15,10 @@ the field is loaded with the call's mode, and ``__get__`` runs again from its st
 nested loads); after the requester's own key load whose write-back covered the relation's field
 (processed its cache), the relation cache entry that write-back left is taken off the instance, as
 Django's single pass never sees it, and put back when the call ends with an exception while the
-relation is uncached and the key unchanged. Every
-model instance the load creates is ``FETCH_RAISE_PEERS`` (Decision 3).
+relation is uncached and the key unchanged. Where the match check of a cached generic foreign key
+object misses the ContentType cache, that row is loaded and ``__get__`` runs again (Decision 7).
+Every model instance the load creates is ``FETCH_RAISE_PEERS`` (Decision 3), the ContentType rows
+excepted.
 """
 
 # Ported from django/db/models/fetch_modes.py::FetchPeers.fetch @ 6.1.3

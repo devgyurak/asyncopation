@@ -179,6 +179,15 @@ def _clear_peer_content_type(comments: list[Any]) -> None:
     comments[1].content_type_id = None
 
 
+def _leave_one_type_without_a_target(comments: list[Any]) -> None:
+    """The first comment is the only one on a book, without an object id: no target query loads its
+    type, so only ``gfk_key`` looks it up."""
+    comments[0].object_id = None
+    for comment in comments[1:3]:
+        comment.content_type_id = comments[5].content_type_id
+        comment.object_id = comments[5].object_id
+
+
 GENERIC_CASES: dict[str, Case] = {
     "comment-target": Case(six_comments(), "target", content_types="warm"),
     "comment-author-target": Case(six_comments(), "target", index=5, content_types="warm"),
@@ -191,6 +200,9 @@ GENERIC_CASES: dict[str, Case] = {
     ),
     "comment-null-object-id": Case(
         six_comments(), "target", content_types="cold", prepare=_set(object_id=None)
+    ),
+    "comment-only-of-its-type-null-object-id": Case(
+        six_comments(), "target", content_types="cold", prepare=_leave_one_type_without_a_target
     ),
     "comment-missing-content-type": Case(
         six_comments(),
@@ -463,6 +475,7 @@ _GENERIC_STATEMENTS = {
     "comment-missing-target": (2, 1),
     "comment-null-content-type": (4, 0),  # the peers' targets under FETCH_PEERS
     "comment-null-object-id": (4, 2),
+    "comment-only-of-its-type-null-object-id": (3, 2),
     "comment-missing-content-type": (1, 1),
     "comment-cached-target": (0, 0),
     "comment-cached-target-cold": (1, 1),  # the match check's lookup

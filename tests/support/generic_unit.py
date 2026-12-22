@@ -32,7 +32,9 @@ from tests.support.engine.evaluate import ALIAS, CompileEnv
 from tests.support.related_managers import isolated_content_type_cache
 
 AUTHOR_TYPE = (7, "catalog", "author")
+BOOK_TYPE = (9, "catalog", "book")
 NOTE_TYPE = (30, "generic_unit", "lockednote")
+PROXY_TYPE = (31, "generic_unit", "authorproxy")
 
 _registry = Apps()
 
@@ -62,11 +64,11 @@ def cached_type(pk: int = 7, alias: str = ALIAS) -> Any:
     return ContentType.objects._cache[alias][pk]
 
 
-def comments(*author_ids: int | None, type_id: int | None = 7) -> list[Comment]:
-    """Peered comments 1, 2, ... on these authors."""
+def comments(*author_ids: int | None, type_id: int | None = 7, alias: str = ALIAS) -> list[Comment]:
+    """Peered comments 1, 2, ... on these authors, loaded from ``alias``."""
     return peered(
         [
-            saved(Comment(pk=pk, content_type_id=type_id, object_id=author_id))
+            saved(Comment(pk=pk, content_type_id=type_id, object_id=author_id), alias=alias)
             for pk, author_id in enumerate(author_ids, start=1)
         ]
     )
@@ -80,6 +82,15 @@ def author(pk: int, alias: str | None = ALIAS) -> Author:
     built = Author(pk=pk, name="cached")
     built._state.db = alias
     return built
+
+
+def read_error(comment: Comment) -> str:
+    """What the plain read of ``comment.target`` raises."""
+    try:
+        comment.target  # noqa: B018
+    except Exception as exc:
+        return type(exc).__name__
+    return "none"
 
 
 def target_pks(comments_: list[Comment]) -> list[Any]:
@@ -106,8 +117,35 @@ async def run_while(
     return await run(env, comment, "target", *rows, mode=mode)
 
 
-async def cancelled_in_statement(env: CompileEnv, comment: Comment, *rows: Any, at: int) -> bool:
-    """``afetch(comment, "target")`` cancelled while its statement number ``at`` is in flight."""
+def without(comment: Comment, attname: str) -> Comment:
+    """``comment`` with ``attname`` deferred."""
+    del comment.__dict__[attname]
+    return comment
+
+
+def two_aliases() -> list[Comment]:
+    """Two peers with the key ``(7, 10)``: the first from ``default``, the last from ``other``."""
+    first, last = comments(10, 10)
+    last._state.db = "other"
+    return [first, last]
+
+
+async def cancelled_in_the_target_type_statement(env: CompileEnv, comments_: list[Comment]) -> bool:
+    """The many-path with every model read from ``other``, cancelled while the query for the loaded
+    targets' own ContentType is in flight there."""
+    env.other.queue([AUTHOR_ROWS[10], AUTHOR_ROWS[11]])
+    env.other.queue([AUTHOR_TYPE])
+    routers.script(["other"])
+    with override_settings(DATABASE_ROUTERS=[routers.PATH]):
+        return await cancelled_in_statement(env, comments_[0], at=2, driver=env.other)
+
+
+async def cancelled_in_statement(
+    env: CompileEnv, comment: Comment, *rows: Any, at: int, driver: Any = None
+) -> bool:
+    """``afetch(comment, "target")`` cancelled while ``driver``'s (``default``'s) statement number
+    ``at`` is in flight."""
+    held_driver = driver or env.default
     for result in rows:
         env.default.queue(list(result))
     held = asyncio.Event()
@@ -120,7 +158,7 @@ async def cancelled_in_statement(env: CompileEnv, comment: Comment, *rows: Any, 
             held.set()
             await asyncio.Event().wait()
 
-    env.default.during = hold
+    held_driver.during = hold
     task = asyncio.ensure_future(afetch(comment, "target"))
     await entered_or_failed([task], held.wait(), "afetch() ended before its statement")
     task.cancel()
@@ -165,6 +203,12 @@ class LockedNote(models.Model):
         return f"locked note {self.pk}"
 
 
+class AuthorProxy(Author):
+    """A proxy a hand-written key names: ``for_concrete_model`` looks its concrete model up."""
+
+    Meta = _meta(proxy=True)
+
+
 class Remark(models.Model):
     """A model whose generic foreign keys override what the port replaces."""
 
@@ -172,6 +216,7 @@ class Remark(models.Model):
     object_id = models.PositiveBigIntegerField()
     target = GenericForeignKey()
     typed = TypeOverridingForeignKey()
+    exact = GenericForeignKey(for_concrete_model=False)
 
     Meta = _meta()
 
@@ -191,6 +236,11 @@ def remarks(count: int) -> list[Remark]:
     return peered(
         [saved(Remark(pk=pk, content_type_id=30, object_id=pk)) for pk in range(1, count + 1)]
     )
+
+
+def proxy_remark(author_id: int) -> Remark:
+    """A remark whose key names ``AuthorProxy``."""
+    return saved(Remark(pk=1, content_type_id=31, object_id=author_id))
 
 
 def patch_type_model(monkeypatch: Any, model: type) -> None:

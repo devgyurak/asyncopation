@@ -1,5 +1,5 @@
-"""The ContentType cache: pure halves of the async priming (ADR-0012; ADR-0010 Decision 5 names this
-module for the GFK loads of #15 too).
+"""The ContentType cache: pure halves of the async priming (ADR-0012) and of the generic foreign key
+loads of ``afetch()`` (ADR-0010 Decisions 5 and 7).
 
 Django's ``ContentTypeManager`` keeps ``_cache = {alias: {(app_label, model_name): ct, ct.id: ct}}``,
 shared by ``ContentType.objects`` and every ``db_manager()`` copy. A cache miss in
@@ -177,6 +177,10 @@ def store(load: LoadContentType, ct: Any) -> Any:
     if cached is not None:
         return cached
     load.content_types._add_to_cache(load.alias, ct)
+    if isinstance(load.key, tuple):
+        # A case-insensitive collation may answer with a row spelled differently: without the key
+        # looked up, `afetch()`'s next `__get__` pass would miss again, forever.
+        load.content_types._cache[load.alias].setdefault(load.key, ct)
     return ct
 
 

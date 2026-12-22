@@ -7,6 +7,9 @@
   ADR accepted by: maintainer (@devgyurak), 2026-11-30, by instruction in the #18 session
 - Architect review: APPROVE WITH CHANGES (2026-11-30, two rounds: the first on the draft design,
   the second after ADR-0010 was accepted; every change is incorporated below)
+- Amended: 2026-12-22 (#15, PR #100) - Decision 7 (names of the by-id half and of the core's
+  module); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES
+  (2026-12-22)
 
 ## Context
 Issue #18 makes `aq()` work on related managers (plan §4.6). Since #6, `aq()` already wraps a
@@ -175,6 +178,11 @@ async def aprime_content_types(
      `asyncopation/engine/contenttypes.py`, below `fetch`, `prefetch` and `deletion`, all of which
      need it;
    - may move this helper onto `run_scopeless_core(core)` without changing its behaviour.
+
+   *Amended 2026-12-22 (#15, PR #100): the by-id half is `by_id` (with `for_model`, `store` and
+   `LoadContentType`), not `plan_ids`, and the generator core is
+   `asyncopation/engine/content_types.py`. It loads one row per lookup, as Django's `get_for_id` /
+   `get_for_model` do; `aprime_content_types()` keeps its own glue.*
    
    The ledger entries #18 adds (below) are the ones ADR-0010 lists for #15; #15 extends them and
    does not duplicate them.

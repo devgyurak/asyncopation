@@ -5,12 +5,23 @@ on another alias and what is refused. The results against Django: test_afetch_di
 import pytest
 from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
 
-from tests.support.afetch_unit import AUTHOR_ROWS, cached, cached_pks, live_peer_count, run
+from harness.catalog.models import Comment
+from tests.support.afetch_unit import (
+    AUTHOR_ROWS,
+    cached,
+    cached_pks,
+    live_peer_count,
+    run,
+    run_on,
+)
 from tests.support.generic_unit import (
     AUTHOR_TYPE,
+    BOOK_TYPE,
     MODES,
     NOTE_TYPE,
     OVERRIDES,
+    PROXY_TYPE,
+    AuthorProxy,
     LockedNote,
     author,
     cache_target,
@@ -18,14 +29,19 @@ from tests.support.generic_unit import (
     cached_type,
     cached_types,
     cancelled_in_statement,
+    cancelled_in_the_target_type_statement,
     comments,
     isolated_types,
     patch_type_model,
+    proxy_remark,
+    read_error,
     remarks,
     run_routed_targets,
     run_while,
     tables,
     target_pks,
+    two_aliases,
+    without,
 )
 
 types = pytest.fixture(isolated_types, name="types", autouse=True)
@@ -187,6 +203,156 @@ async def test_a_cached_target_whose_content_type_row_is_missing_raises_instead_
     assert outcome.error_type == "DoesNotExist"
     assert "catalog.author; afetch() never creates one" in outcome.message
     assert len(outcome.statements) == 1
+
+
+async def test_a_key_that_names_a_proxy_caches_the_concrete_type_and_never_matches(
+    compile_env, monkeypatch
+):
+    # given: Django itself would have stored the concrete model's type
+    cache_type(PROXY_TYPE)
+    patch_type_model(monkeypatch, AuthorProxy)
+    (comment,) = comments(10, type_id=31)
+    # when
+    outcome = await run(compile_env, comment, "target", [AUTHOR_ROWS[10]], [AUTHOR_TYPE])
+    # then: Django loads such a target again on every read; the raising mode refuses to
+    assert tables(outcome) == ["catalog_author", "django_content_type"]
+    assert outcome.value_pk == 10
+    assert read_error(comment) == "FieldFetchBlocked"
+
+
+async def test_a_proxy_target_matches_when_the_field_wants_the_exact_model(
+    compile_env, monkeypatch
+):
+    # given: `for_concrete_model=False`
+    cache_type(PROXY_TYPE)
+    patch_type_model(monkeypatch, AuthorProxy)
+    remark = proxy_remark(10)
+    # when
+    outcome = await run(compile_env, remark, "exact", [AUTHOR_ROWS[10]])
+    # then: no lookup of the concrete model's type, and the plain read finds the target
+    assert tables(outcome) == ["catalog_author"]
+    assert remark.exact is outcome.value
+
+
+async def test_a_type_row_spelled_in_another_case_is_looked_up_once(compile_env):
+    # given: what a case-insensitive collation answers the match check of a cached target with
+    (comment,) = comments(10)
+    target = author(10)
+    cache_target(comment, target)
+    # when
+    outcome = await run(compile_env, comment, "target", [(7, "Catalog", "author")])
+    # then: the next pass finds the type under the key it looks up
+    assert outcome.value is target
+    assert len(outcome.statements) == 1
+
+
+async def test_the_match_check_looks_the_type_up_on_the_target_s_alias(compile_env):
+    # given: the type is cached for the cached target's alias only
+    cache_type(alias="other")
+    (comment,) = comments(10)
+    target = author(10, alias="other")
+    cache_target(comment, target)
+    # when
+    outcome = await run(compile_env, comment, "target")
+    # then
+    assert outcome.value is target
+    assert outcome.statements == []
+
+
+async def test_a_cached_target_of_another_type_is_stale_whatever_its_pk(compile_env):
+    # given: author 10 is cached, the key names book 10
+    cache_type()
+    cache_type(BOOK_TYPE)
+    (comment,) = comments(10, type_id=BOOK_TYPE[0])
+    cache_target(comment, author(10))
+    # when
+    outcome = await run(compile_env, comment, "target", [])
+    # then
+    assert tables(outcome) == ["catalog_book"]
+
+
+async def test_a_missing_target_re_keyed_during_the_await_is_loaded_for_the_new_key(compile_env):
+    # given
+    cache_type()
+    (comment,) = comments(99)
+    # when: no author 99; another task sets author 12 meanwhile
+    outcome = await run_while(
+        compile_env,
+        [lambda: setattr(comment, "object_id", 12)],
+        comment,
+        [],
+        [AUTHOR_ROWS[12]],
+        mode=MODES["one"],
+    )
+    # then: None is not cached for the new key
+    assert outcome.value_pk == 12
+
+
+async def test_the_type_of_a_target_on_the_instance_s_alias_is_looked_up_once(compile_env):
+    # given: a comment of `other`, no router
+    (comment,) = comments(10, alias="other")
+    # when
+    outcome = await run_on(
+        compile_env.other, compile_env, comment, "target", [AUTHOR_TYPE], [AUTHOR_ROWS[10]]
+    )
+    # then: nothing asks `default`
+    assert outcome.value_pk == 10
+    assert outcome.statements == []
+    assert len(compile_env.other.statements) == 2
+
+
+async def test_a_group_s_type_is_looked_up_on_its_last_instance_s_alias(compile_env):
+    # given: id 7 is the author type on `default` and the book type on `other`
+    cache_type()
+    cache_type((7, "catalog", "book"), alias="other")
+    peers = two_aliases()
+    # when
+    outcome = await run(compile_env, peers[0], "target", [])
+    # then: Django takes the last instance of the group for the alias
+    assert tables(outcome) == ["catalog_book"]
+
+
+async def test_comments_without_an_object_id_ask_for_no_target(compile_env):
+    # given
+    peers = comments(None, None)
+    # when: a cold cache
+    outcome = await run(compile_env, peers[0], "target", [AUTHOR_TYPE])
+    # then: only the match key's lookup, as Django's `gfk_key` runs it
+    assert outcome.value is None
+    assert tables(outcome) == ["django_content_type"]
+
+
+async def test_a_peer_without_a_content_type_keeps_its_object_id_deferred(compile_env):
+    # given
+    cache_type()
+    peers = comments(10, 11)
+    vars(peers[1])["content_type_id"] = None
+    without(peers[1], "object_id")
+    # when
+    outcome = await run(compile_env, peers[0], "target", [AUTHOR_ROWS[10]])
+    # then: Django never reads it
+    assert tables(outcome) == ["catalog_author"]
+    assert "object_id" not in peers[1].__dict__
+
+
+async def test_an_unsaved_comment_without_a_content_type_attname_has_no_target(compile_env):
+    # given: Django reads the attname with a default, which swallows the AttributeError
+    comment = without(Comment(object_id=10), "content_type_id")
+    # when
+    outcome = await run(compile_env, comment, "target")
+    # then
+    assert (outcome.error, outcome.value, outcome.statements) == (None, None, [])
+
+
+async def test_a_cancelled_target_type_query_assigns_no_target(compile_env):
+    # given: the targets are loaded, their own type is being looked up on `other`
+    cache_type()
+    peers = comments(10, 11)
+    # when
+    cancelled = await cancelled_in_the_target_type_statement(compile_env, peers)
+    # then
+    assert cancelled is True
+    assert cached_pks(peers, "target") == ("<missing>", "<missing>")
 
 
 async def test_a_content_type_without_a_model_fails_as_in_django(compile_env):

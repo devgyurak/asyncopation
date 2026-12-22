@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=3486c4195429 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=7e93e61a2603 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -309,8 +309,8 @@ books = await aq(author.book_set.filter(published=True)).alist()
 ### Phase 3 체크리스트 (async fetch modes)
 
 - [x] Django 6.1 fetch-mode 내부 조사(fetcher 네 가지, 단일 레벨 prefetch 경로, 스파이크 두 개)와 `afetch()` 형태, 기본 `FETCH_RAISE_PEERS`, reuse/port 분할, 버전 고정 영향 결정 (#14, [ADR-0010](../adr/0010-async-fetch-modes-afetch.md))
-- [ ] `afetch()` / `AsyncFetch`와 `AFETCH_ONE` / `AFETCH_PEERS`, 기본 `FETCH_RAISE_PEERS`, 정방향 FK / O2O, 역방향 O2O, GenericForeignKey, deferred 필드, 단일 레벨 prefetch 코어와 `Evaluate` (#15); `aiterator`가 의존하는 MySQL/MariaDB stream 항목은 #7b PR 2a에서 정했다(가장 바깥 ROLLBACK에서 폐기, 트랜잭션이 이어지면 무제한 drain; `aiterator`는 순회하는 task에서 stream을 닫아야 한다. 예: `contextlib.aclosing`)
-- [ ] N+1 벤치마크: `afetch` peers 대 `prefetch_related` (#16)
+- [x] `afetch()` / `AsyncFetch`와 `AFETCH_ONE` / `AFETCH_PEERS`, 기본 `FETCH_RAISE_PEERS`, 정방향 FK / O2O, 역방향 O2O, GenericForeignKey, deferred 필드, 단일 레벨 prefetch 코어와 `Evaluate` (#15); `aiterator`가 의존하는 MySQL/MariaDB stream 항목은 #7b PR 2a에서 정했다(가장 바깥 ROLLBACK에서 폐기, 트랜잭션이 이어지면 무제한 drain; `aiterator`는 순회하는 task에서 stream을 닫아야 한다. 예: `contextlib.aclosing`)
+- [x] N+1 벤치마크: `afetch` peers 대 `prefetch_related` (#16): 둘 다 쿼리 두 번, 하나씩 로드하면 책마다 한 번
 
 ### Phase 4 체크리스트 (async prefetch_related)
 

@@ -23,7 +23,7 @@ from asyncopation import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
 from asyncopation._django import fetch
 from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
-from harness.catalog.models import Author, AuthorProfile, Book, Comment, Place, Restaurant
+from harness.catalog.models import Author, AuthorProfile, Book, Place, Restaurant
 from tests.support import connection_entry
 from tests.support.engine.evaluate import ALIAS, CompileEnv
 
@@ -394,12 +394,6 @@ ERRORS: dict[str, tuple[Callable[[], Any], str, str, str]] = {
     "method": (lambda: saved(Book(pk=1, author_id=10)), "save", "TypeError", "is neither"),
     "property": (lambda: saved(Book(pk=1, author_id=10)), "pk", "TypeError", "is neither"),
     "annotation": (_annotated_book, "num_tags", "TypeError", "is neither"),
-    "generic-foreign-key": (
-        lambda: saved(Comment(pk=1, content_type_id=1, object_id=10)),
-        "target",
-        "NotImplementedError",
-        "issue #15",
-    ),
 }
 ERROR_NAMES = list(ERRORS)
 

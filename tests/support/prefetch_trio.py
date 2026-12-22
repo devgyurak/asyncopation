@@ -21,7 +21,16 @@ from django.db.models import FETCH_PEERS, prefetch_related_objects  # ty: ignore
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.prefetch_level import prefetch_level_core
 from asyncopation.engine.runner import run_scopeless_core
-from harness.catalog.models import Author, AuthorProfile, Book, Category, Place, Restaurant, Review
+from harness.catalog.models import (
+    Author,
+    AuthorProfile,
+    Book,
+    Category,
+    Comment,
+    Place,
+    Restaurant,
+    Review,
+)
 from harness.seed import (
     N_AUTHORS,
     N_BOOKS,
@@ -37,6 +46,7 @@ from tests.support.capture.counts import (
     counted_async,
     counted_sync,
 )
+from tests.support.related_managers import isolated_content_type_cache
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_row
 from tests.support.sync_runner import run_core_sync
@@ -57,6 +67,15 @@ def _books_with_a_dangling_author() -> list[Any]:
     books = list(Book.objects.order_by("pk")[:4])
     books[1].author_id = 10**9
     return books
+
+
+def _comments() -> list[Any]:
+    """Every comment (on books, then on authors), the first without a target row and the second
+    without a content type (set on the instances only)."""
+    comments = list(Comment.objects.order_by("pk"))
+    comments[0].object_id = 10**9
+    comments[1].content_type_id = None
+    return comments
 
 
 # name -> (instances, lookup)
@@ -81,6 +100,8 @@ CASES: dict[str, tuple[Build, str]] = {
     "restaurant-place-ptr": (lambda: list(Restaurant.objects.order_by("pk")), "place_ptr"),
     "author-profile": (lambda: list(Author.objects.order_by("pk")), "profile"),
     "place-restaurant": (lambda: list(Place.objects.order_by("pk")), "restaurant"),
+    # a generic foreign key (#15, PR 5), on a cold ContentType cache
+    "comment-target": (_comments, "target"),
     "no-instance": (lambda: [], "author"),
     "unknown-name": (lambda: list(Book.objects.order_by("pk")[:2]), "nothing"),
     "not-a-relation": (lambda: list(Book.objects.order_by("pk")[:2]), "title"),
@@ -90,7 +111,11 @@ CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
 FAILING_CASES = frozenset({"unknown-name", "not-a-relation"})
 # Statements Django runs for each case: none for an empty list or a rejected lookup, one query for
 # the relation otherwise (so a run where every side queried nothing cannot pass as equal).
-EXPECTED_STATEMENTS = {name: 0 if name in FAILING_CASES | {"no-instance"} else 1 for name in CASES}
+EXPECTED_STATEMENTS = {
+    name: 0 if name in FAILING_CASES | {"no-instance"} else 1 for name in CASES
+} | {
+    "comment-target": 4  # a ContentType and a target query for each of two content types
+}
 
 
 # Instances whose relation cache holds the prefetched lookup (an object or None) after Django's
@@ -110,6 +135,7 @@ EXPECTED_CACHED = {
     "restaurant-place-ptr": N_RESTAURANTS,
     "author-profile": N_AUTHORS,  # an author without a profile caches None
     "place-restaurant": N_PLACES,  # a place that is not a restaurant caches None
+    "comment-target": N_BOOKS + N_AUTHORS,
     "no-instance": 0,
 }
 # Of those, the instances whose relation is cached as None, for the cases where some are: a
@@ -118,6 +144,7 @@ EXPECTED_NONE = {
     "review-dangling-book": 2,
     "author-profile": N_AUTHORS - N_AUTHORS // 2,
     "place-restaurant": N_PLACES - N_RESTAURANTS,
+    "comment-target": 2,  # the missing row and the missing content type
 }
 # every case Django does not reject: one without an `EXPECTED_CACHED` entry fails with a KeyError
 SUCCEEDING_CASES = [pytest.param(name, id=name) for name in CASES if name not in FAILING_CASES]
@@ -289,9 +316,12 @@ async def _async_side(name: str) -> SideRun:
 
 
 async def prefetch_trio(name: str) -> PrefetchTrio:
-    django, django_log, django_queries = await in_sync(lambda: _django_side(name))
-    sync_runner, sync_log, sync_queries = await in_sync(lambda: _sync_runner_side(name))
-    async_runner, async_log, async_queries = await _async_side(name)
+    with isolated_content_type_cache():
+        django, django_log, django_queries = await in_sync(lambda: _django_side(name))
+    with isolated_content_type_cache():
+        sync_runner, sync_log, sync_queries = await in_sync(lambda: _sync_runner_side(name))
+    with isolated_content_type_cache():
+        async_runner, async_log, async_queries = await _async_side(name)
     return PrefetchTrio(
         django,
         sync_runner,

@@ -93,6 +93,14 @@
   write-back exception): APPROVE WITH CHANGES, 6 wording changes applied; then APPROVE); the
   Validation scope mark accepted by the maintainer as a clarification of scope (Decision 4's
   `refresh_from_db` port already implied it), 2026-12-01
+- Amended: 2026-12-22 (#15, PR #100) - Decision 2 (what a generic foreign key refuses: a descriptor or field
+  subclass that overrides a ported method, and when its base-manager refusals are raised), Decision 5
+  (its modules), Decision 6 (its level of the single-level prefetch core), Decision 7 (a target type
+  whose row is missing, the types loaded before the assignment, a type another task cached
+  meanwhile, a key that names a proxy model), Decision 8 (its one-path re-check), Decision 9 (the
+  ported functions and pins), Consequences (the divergences) and new Validation items; approved by:
+  to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review
+  2026-12-22, required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -381,6 +389,16 @@ Banned (non-negotiable 1; ADR-0007 option B).
      query of the stage that would go through that manager: when the relation's key is deferred, its
      nested load runs first (one statement), as Django loads the key before it evaluates that
      QuerySet (and then raises `TransactionManagementError` outside `atomic` for the first).*
+     *Amended 2026-12-22 (#15, PR #100): for a GFK the refused overrides are `fetch_one`, `fetch_many` and
+     `get_prefetch_querysets` of its descriptor and `get_content_type` of its field, which the port
+     replaces; `is_cached` is called as it is. The base-manager refusals concern the target model of
+     one content type, which is known only once that ContentType is: they are raised before that
+     type's target query, so ContentType statements, and on the many-path the target queries of
+     earlier content types, may have run. Nothing is assigned then. The GFK pre-checks return
+     `LoadAttname` for the content type attname (not on an unsaved instance, whose `AttributeError`
+     Django swallows), then for the object id, both before they read the relation cache.
+     `refresh_from_db(fields=[attname])` never processes a GFK's cache, so a key write-back never
+     covers it (here and in Decision 8) and nothing is taken off or put back.*
    - **Result:** `await afetch(obj, name)` returns, or raises, what `obj.<name>` does under the
      matching Django mode (`FETCH_PEERS` / `FETCH_ONE`), Django's `fetch_one` / `fetch_many`
      differences included (Context). The relation `__get__`s are ported with `fetch()` replaced by
@@ -503,6 +521,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
    its cores in `fetch/field.py`; `_django/fetch.py` carries `LoadAttname`, `Kind.FIELD` and
    `deferred_read` (the port of `get_instance_value_for_fields`' choice of the attname it reads);
    `_django/prefetch.py` exposes the preparation loop as `prepare_objects`.*
+   *Amended 2026-12-22 (#15, PR #100): the GFK fetcher's pure halves live in `_django/generic.py`, the
+   by-id and by-model lookups of Decision 7 in `_django/contenttypes.py` (`by_id`, `for_model`,
+   `store`; a cache miss is a `LoadContentType`), the ContentType cores in `engine/content_types.py`
+   (the prefetch core and `fetch` both need them) and its two fetcher cores in `fetch/generic.py`.*
    - **Where user code runs.** The `afetch` cores yield only `Evaluate` and `BatchSize` (ADR-0007
      Decision 1 amendment) and are driven by `engine.runner.run_scopeless_core(core)`, which takes
      no alias and runs their synchronous stretches, and the `close()` of a failed or cancelled run
@@ -538,6 +560,13 @@ Banned (non-negotiable 1; ADR-0007 option B).
    loaded parent link, so a child whose inherited `id` is deferred is neither loaded nor refused,
    and the filter reads `id` through the parent chain without a query, as in Django); #17 decides
    the refusal for the eager prefetch.*
+   *Amended 2026-12-22 (#15, PR #100): a GFK's level has one QuerySet per content type, so
+   `prepare_level` answers it as a `GenericLevel` (the instances, their keys, one group per content
+   type in order of first appearance). The core yields the `Evaluate`s of Decision 7 for it, then
+   assigns it as any other level. `get_prefetch_querysets`' `querysets` branch (`GenericPrefetch`) is
+   #17's. For a GFK the refusal of a base manager that selects for update, or has its own
+   `prefetch_related` lookups, comes before that content type's target query, not before any I/O
+   (Decision 2's mark).*
 7. **GFK content types.** Every `get_content_type` call of the ported GFK code is preceded by an
    async load of what it would query on a cache miss, issued at the point and in the order Django
    issues that query, so the statement count and order match Django's on a cold cache too:
@@ -560,6 +589,30 @@ Banned (non-negotiable 1; ADR-0007 option B).
      (`clear_cache()`, `post_migrate`); in an async context that read raises
      `SynchronousOnlyOperation` (Django's `async_unsafe`), it never blocks the loop. This is a
      documented limit of Django's `__get__`, not a thread hop of ours.
+   *Amended 2026-12-22 (#15, PR #100): details of these loads.*
+   - *The types of the loaded targets are cached before the assignment, so a cancellation during
+     that statement leaves every relation unassigned. If no row exists for a target's model on the
+     target's alias, the load succeeds and caches no type: the relation is loaded, and the next plain
+     read meets the miss as Django's would (`get_or_create`; `SynchronousOnlyOperation` in an async
+     context). Of the two by-model lookups, only the match check of an already cached object
+     raises `ContentType.DoesNotExist`; a missing id raises it as above.*
+   - *With one database, caching the targets' types costs no statement of its own unless the cache
+     was cleared meanwhile or the key names a proxy model while `for_concrete_model` is true
+     (Django's `__set__` stores the concrete model's type, so such a key was written by hand or
+     before the model became a proxy): the match check looks the concrete model up, which the by-id
+     load did not cache. Such a key never matches its target, so each Django read calls `fetch()`
+     again: `fetch_one` loads the target again, `fetch_many` skips the cached object and returns it.
+     After `afetch()`, which returns the target, a plain read raises `FieldFetchBlocked` on an
+     instance in a raising mode; on a sync-loaded one it does what its own mode does.*
+   - *A ContentType another task cached during the statement is kept and used, never replaced:
+     Django code may already hold it. A row found by model is cached under the key looked up too: a
+     case-insensitive collation can answer with a row spelled differently, which would otherwise
+     miss again on every pass of `afetch`'s loop.*
+   - *The many-path looks a type up by id twice, as Django does: on the alias of the group's last
+     instance for the query, and on each instance's own alias (`gfk_key`) for the match. The second
+     is a statement only when that alias does not hold the type by then: the peers come from
+     different aliases, an instance has a content type but no object id (it is in no group, so no
+     target query loaded its type), or the cache was cleared meanwhile.*
 8. **Evaluation and connection ownership** (ADR-0007, ADR-0001). The cores yield
    **`Evaluate(queryset)`**, served by `engine.evaluate.evaluate_list` on the queryset's own alias
    (resolved once per request with `queryset.db`), because one `afetch` may touch several aliases
@@ -663,6 +716,12 @@ Banned (non-negotiable 1; ADR-0007 option B).
      outcome of the interrupted access followed by the other one, in that order, as in Django. A peer whose key
      attname another task deferred again during the many-path's query is left uncached without its
      key being read (reading it would load it through the instance's mode).*
+     *Amended 2026-12-22 (#15, PR #100): a GFK's key is the pair of its content type id and its target pk.
+     Its one-path starts from two states, an empty cache or a cached object that no longer matches
+     the key (Django replaces it), so "still uncached" cannot be its re-check: it assigns only when
+     the cache entry is the very one the load started from and the key is unchanged. Otherwise
+     `afetch` runs `__get__` again, as above. The many-path never replaces a stale object: Django's
+     `fetch_many` skips a cached instance and `__get__` returns the stale object.*
    - **Cancellation.** A cancelled `afetch` leaves every relation cache and field value of the
      parents unchanged; the `_prefetched_objects_cache = {}` that Django's prepare loop sets on the
      missing peers before the first statement may remain (it is empty, as after a sync prefetch that
@@ -757,6 +816,15 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `_iterable_class`), `Options.get_ancestor_link` / `concrete_fields`, `Model._is_pk_set`,
    `FieldCacheMixin`'s cache methods and the `Query` / `QuerySet` entries `refresh_from_db`'s subset
    reads gain `_django/deferred.py`.*
+   *Amended 2026-12-22 (#15, PR #100): the GFK adds `ported = true` entries and AST pins for
+   `GenericForeignKeyDescriptor.__get__`, `fetch_one`, `fetch_many` and `get_prefetch_querysets`,
+   `GenericForeignKey.get_content_type`, and `ContentTypeManager.get_for_id` and `get_for_model`.
+   `get_content_type` is ported, not called, so it has no `signatures` entry. `REUSED` pins
+   `ContentType.model_class`, `get_all_objects_for_this_type` and `get_object_for_this_type`, and the
+   descriptor's `is_cached`. The digests are the same on 6.1.3, stable/6.1.x and main (checked
+   2026-12-22): no version gate. `[[attribute]]` additions: `GenericForeignKey.ct_field`,
+   `fk_field`, `for_concrete_model` and `GenericForeignKeyDescriptor.field`; the `FieldCacheMixin`,
+   `Model` and `ModelState` entries gain the new modules.*
 
 ## Consequences
 + Peers batching uses Django's own mechanism, so `select_related` objects, related-manager results
@@ -794,6 +862,13 @@ Banned (non-negotiable 1; ADR-0007 option B).
   `__get__` again or returns the cached relation instead.*
 - A loaded GFK still queries ContentType synchronously when its cache was cleared (Django
   behaviour; in an async context it raises `SynchronousOnlyOperation`).
+- *Added 2026-12-22 (#15, PR #100):* deliberate divergences of the GFK: the ContentType statement of a key
+  that names a proxy model runs during `afetch()` instead of at the next read (Decision 7's mark,
+  next to the multi-database one above); a subclass that overrides a ported method is refused, where
+  Django calls the override; the one-path never overwrites an object another task cached during the
+  await (`__get__` runs again and answers it when it matches the key); and on the many-path a later
+  peer's failing ContentType lookup (`gfk_key`) assigns no peer, where Django has already assigned
+  the earlier ones.
 - *Added 2026-12-01 (#15, PR #95):* deliberate divergences of the deferred fields: the many-path
   re-checks the pk it recorded instead of reading it at assignment, and the one-path skips its whole
   write-back (and drops its no-row `DoesNotExist`) when the attname appeared or the pk changed during
@@ -1028,3 +1103,24 @@ Banned (non-negotiable 1; ADR-0007 option B).
   a field); `tests/integration/test_afetch_construction.py`: a `post_init` handler reading a
   deferred field while `aq()` or `afetch` builds an instance raises `SynchronousOnlyOperation`;
   drift: the AST pins and ledger entries of Decision 9's mark.
+- *Added 2026-12-22 (#15, PR #100):* differential (`tests/integration/test_afetch_differential.py`, PostgreSQL,
+  MySQL, MariaDB, both modes): the GFK cases of the differential item above, over six comments whose
+  targets have two models: warm and cold cache, a missing target, a null content type, a null object
+  id (also on the only comment of its type), a missing ContentType row, a cached target, a stale one and a cached `None`, unpickled and
+  sync-loaded parents, an unsaved instance, and deferred content type and object id attnames (alone,
+  together, and on a peer). Every case pins its statement count, and both sides must leave the same
+  ContentType cache. GFK cases also run in the two three-way differentials.
+- *Added 2026-12-22 (#15, PR #100):* integration (`tests/integration/test_afetch_generic.py`): on a cold
+  ContentType cache `afetch()` and the plain read after it attempt no synchronous connection, in both
+  modes; the ContentType rows are `FETCH_ONE`.
+- *Added 2026-12-22 (#15, PR #100):* unit (recording driver, `tests/unit/fetch/test_afetch_generic.py`): the
+  request order on a cold cache, a type or a target another task caches during the await kept, a
+  re-keyed instance loaded again, a stale target replaced on the one-path only when nobody changed
+  it, a cancellation during the ContentType's, the target's or the target type's statement assigning
+  nothing, a ContentType row spelled in another case, a target on another alias, a missing
+  ContentType row (tolerated for a loaded target, `DoesNotExist` for the match check), a key that
+  names a proxy model, a stale type without a model failing as in Django, and the refusals.
+- *Added 2026-12-22 (#15, PR #100):* the N+1 scenario: `tests/integration/test_nplus1.py` pins `afetch()` over
+  the peers at the two queries of `prefetch_related` and the loads one by one at one query per book;
+  `/aopt/books-with-authors/` returns the page of `/sync` (e2e); `make bench-micro` gains the
+  `books_with_authors` cases.

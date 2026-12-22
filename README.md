@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, including `aq()` of related managers (generic relations after `asyncopation.aprime_content_types()`), `afetch()` loads forward foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, including `aq()` of related managers (generic relations after `asyncopation.aprime_content_types()`), `afetch()` loads forward and generic foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -265,12 +265,19 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   from its child). Like Django, the two paths differ for a key whose row is gone: with peers the
   relation is cached as None (Django 6.1.3 returns None on that read and raises on the next; 6.1.4
   raises on both), alone it raises `DoesNotExist` and caches nothing.
-- Supported names: forward foreign keys and one-to-ones (the MTI parent link too, which
+- Supported names: generic foreign keys (below), forward foreign keys and one-to-ones (the MTI parent link too, which
   `AFETCH_ONE` builds from the child's columns without a query), reverse one-to-ones, and deferred
   fields by field name or attname (`"title"`, `"author_id"`). A relation or field that is already
   loaded (`select_related`, `only()`, an earlier `afetch()`, an assignment) costs no query.
   Reverse foreign keys, many-to-many and `GenericRelation` raise `TypeError`: evaluate
-  `aq(instance.<name>)` instead. `GenericForeignKey` raises `NotImplementedError` for now (#15).
+  `aq(instance.<name>)` instead.
+- A `GenericForeignKey` (`await afetch(comments[0], "target")`) loads one query per content type
+  among the peers, plus one per ContentType row that Django's cache does not hold; it fills that
+  cache as Django does, so reading `comments[1].target` afterwards runs no query. A later
+  `ContentType.objects.clear_cache()` makes such a read query again, which raises
+  `SynchronousOnlyOperation` in a coroutine: call `afetch()` again. A ContentType row that does not
+  exist is never created (`ContentType.DoesNotExist`). A target whose row is gone is None on both
+  paths, as in Django (no `DoesNotExist`).
 - A deferred field loads as Django's `DeferredAttribute` loads it: with peers, one `in_bulk()` query
   over every peer that lacks it (a peer whose row is gone stays deferred; if it is the instance
   itself, `DoesNotExist`); alone, Django's `refresh_from_db(fields=[...])` query, which raises

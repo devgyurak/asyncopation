@@ -542,7 +542,13 @@ def _books_deferring(attname: str) -> list[Book]:
     return books
 
 
-_SINGLE_VALUED_ONLY = "only a forward foreign key or one-to-one and a reverse one-to-one"
+def _comment_deferring(attname: str) -> Comment:
+    comment = _saved(Comment(pk=1, content_type_id=1, object_id=10))
+    del comment.__dict__[attname]
+    return comment
+
+
+_SINGLE_VALUED_ONLY = "only a forward foreign key or one-to-one, a reverse one-to-one and a generic"
 
 # name -> (instances, lookup, the error `prepare_level` raises before any I/O, a part of its message)
 REFUSALS: dict[str, tuple[Callable[[], list[Any]], str, str, str]] = {
@@ -552,11 +558,11 @@ REFUSALS: dict[str, tuple[Callable[[], list[Any]], str, str, str]] = {
         "NotImplementedError",
         _SINGLE_VALUED_ONLY,
     ),
-    "generic-foreign-key": (
-        lambda: [_saved(Comment(pk=1, content_type_id=1, object_id=10))],
+    "generic-foreign-key-deferred-attname": (
+        lambda: [_comment_deferring("object_id")],
         "target",
         "NotImplementedError",
-        _SINGLE_VALUED_ONLY,
+        "'object_id' is deferred",
     ),
     "nested-lookup": (three_books, "author__publisher", "NotImplementedError", "nested lookup"),
     "overriding-descriptor": (

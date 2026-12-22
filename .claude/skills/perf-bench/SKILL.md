@@ -11,7 +11,9 @@ uv run python -m bench.micro --iterations 2000 --only aget
 ```
 Measures per-call latency of core async vs Asyncopation for single lookups, gathered lookups
 and list evaluation against the seeded DB. Writes `bench/results/micro-<ts>.json`.
-Asyncopation cases are reported as `skipped` until the API exists. Compile cases
+`books_with_authors` is the site's N+1 page (20 books and their authors: Django's
+`prefetch_related` against one `afetch()` for every peer), `books_with_authors_one` the same page with
+one load per book. Compile cases
 (`compile_scope`, `as_sql_scoped`, `as_sql_unscoped`; PostgreSQL only) measure the cost of the
 synchronous `compile_scope` swap and need no database round trip. `transaction.*` cases
 (`empty_block`, `nested_savepoint`, `on_commit_x10`, `list20_in_block`) time `async_atomic`

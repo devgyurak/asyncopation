@@ -65,12 +65,18 @@ def exists_core(query: Any) -> Core[bool]:
 
 
 def get_core(
-    queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any], *, missing: object = None
+    queryset: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    *,
+    missing: object = None,
+    mode: Any = None,
 ) -> Core[Any]:
     """``QuerySet.get(*args, **kwargs)``: the one matching object, or Django's ``DoesNotExist`` /
     ``MultipleObjectsReturned``. With ``missing`` (a sentinel), no row returns it instead of
     raising, so a caller can tell the no-row outcome from a ``DoesNotExist`` raised while the rows
-    were materialized. A select-for-update QuerySet raises ``NotImplementedError`` before any
+    were materialized. ``mode`` is the object's fetch mode instead of ``FETCH_RAISE_PEERS`` (the
+    ContentType rows of a process-global cache). A select-for-update QuerySet raises ``NotImplementedError`` before any
     request."""
     clone = dq.get_clone(queryset, args, kwargs)
     if dq.select_for_update(clone):
@@ -79,6 +85,8 @@ def get_core(
             " connection's features for it (a base manager that selects for update cannot be"
             " used by afetch())"
         )
+    if mode is not None:
+        dq.set_fetch_mode(clone, mode)
     limit = dq.get_limit(clone, supports_limit=None)
     rows = yield Evaluate(clone)
     if not rows and missing is not None:

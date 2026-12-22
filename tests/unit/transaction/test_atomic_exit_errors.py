@@ -127,8 +127,8 @@ async def test_each_exit_shape_raises_its_own_error(execenv, monkeypatch, how, e
 async def test_each_exit_shape_reaches_its_own_path(execenv, monkeypatch, how, path):
     # when
     frame = await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how=how)
-    # then: its driver and control calls, its observer events, its other exits, the chain of the
-    # error it raised, and the kind of driver it ran on
+    # then: its driver and control calls, the faults the driver raised, its observer events, its
+    # other exits, the notes on the error it raised and its chain, and the kind of driver it ran on
     assert frame.path == path
 
 

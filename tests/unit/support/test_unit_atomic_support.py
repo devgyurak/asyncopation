@@ -1,11 +1,12 @@
 """The helpers of `tests/support/transaction/unit_atomic.py` themselves: the frame probe sees a
 frame that a local keeps alive (so its `alive is False` on the exit shapes means something), with
-the cyclic GC off at its check; every exit shape names a path of its own (with its error); an
+the cyclic GC off at its check and back on after it; every exit shape names a path of its own (with its error); an
 `observed-` shape runs the shape it names with an observer subscribed; and the blocks left after
 the pin closed close it the way they are told (a raw `pin()` exit, or a refused outermost exit in
 another task)."""
 
 import dataclasses
+import gc
 
 import pytest
 
@@ -29,6 +30,13 @@ async def test_the_frame_probe_sees_a_frame_a_local_of_it_keeps_alive(execenv, m
     assert frame.alive is True
     assert frame.error_type is ValueError
     assert frame.gc_off is True
+
+
+async def test_the_frame_probe_turns_the_cyclic_gc_back_on(execenv, monkeypatch):
+    # when
+    await exit_error_leaves_the_block_frame_alive(execenv, monkeypatch, how="marked")
+    # then
+    assert gc.isenabled() is True
 
 
 def test_every_exit_shape_names_its_path():

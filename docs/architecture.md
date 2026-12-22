@@ -375,7 +375,7 @@ and returns; another failure propagates out of that task's `aclose()` (from the 
 task asyncio reports it to the loop's exception handler, "Task exception was never retrieved", as
 for any failing async-generator finalizer: the failure is not lost). A disconnect recorded that way
 breaks the transaction, and the marked-exit error of the broken block keeps no cause but names it
-in a note (ADR-0001 Decision 7 (5), ADR-0011 Decision 7).
+in a note while its pin is open (ADR-0001 Decision 7 (5), ADR-0011 Decision 7).
 `check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
 `async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its

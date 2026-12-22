@@ -92,7 +92,13 @@ class GatedConnection:
         driver = self._driver
         driver.control_calls.append(kind)
         if driver.control_during is not None:
-            await driver.control_during()
+            try:
+                await driver.control_during()
+            except asyncio.CancelledError:
+                raise
+            except BaseException:
+                driver.faults_raised.append("control")  # also when the exit then suppresses it
+                raise
         if driver.control_hold is not None:
             driver.control_hold.enter()
             await driver.control_hold.event.wait()
@@ -186,7 +192,8 @@ class GatedDriver(RecordingDriver):
         """Raised by `connection()` before a connection is handed out."""
         self._faults: dict[str, list[BaseException]] = {}
         self.faults_raised: list[str] = []
-        """The kind of every queued fault raised, in order (`fail_next`)."""
+        """The kind of every fault raised, in order: a queued one (`fail_next`), or `"control"` for
+        a transaction-control call that `control_during` failed (not cancelled)."""
 
     def fail_next(self, kind: str, error: BaseException) -> None:
         """Make the next `kind` (`begin`, `chunk` or `stream_close`) raise `error`."""

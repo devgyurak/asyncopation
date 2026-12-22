@@ -473,11 +473,10 @@ class AsyncAtomic:
                     executor.transaction = None
                     state.rollback_exc = None  # the state is done: it must not keep the error
                 elif executor.transaction is not state:
-                    # An enclosing raw `pin()` exited first, and its exit already dropped the
-                    # state (ADR-0001 Decision 10b): only a nested block still open on it reaches
-                    # it - a nested `savepoint=False` one then raises its marked-exit error, not
-                    # from this exit's error (which would keep this frame alive until the cyclic
-                    # GC runs).
+                    # An enclosing raw `pin()` exited first and took the state out of the slot
+                    # (ADR-0001 Decision 10b); only the nested blocks still open on it read it
+                    # now. It is marked without this exit's error: kept there, that error would
+                    # keep this frame alive until the cyclic GC runs.
                     state.mark_for_rollback(None)
                 else:
                     # The exit did not end the transaction (a request refused in another task, a

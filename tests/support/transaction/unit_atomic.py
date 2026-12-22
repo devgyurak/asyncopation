@@ -1153,7 +1153,7 @@ class ExitPath:
 
     calls: tuple[str, ...]  # the driver calls recorded (one that failed is not)
     controls: tuple[str, ...]  # the transaction-control calls that reached the driver, failed too
-    faults: tuple[str, ...] = ()  # the queued faults the driver raised (a stream close, a chunk)
+    faults: tuple[str, ...] = ()  # the faults the driver raised: a stream close, a chunk, a control
     events: tuple[str, ...] = ()  # the observer events: "<name> <kind>[ <error type>]"
     notes: tuple[str, ...] = ()  # what the scenario's other exits raised, and what it counted
     raised_notes: tuple[str, ...] = ()  # the notes on the raised error
@@ -1191,22 +1191,34 @@ def _exit_paths() -> dict[str, ExitPath]:
             ("begin", "savepoint", "rollback"),
             ("begin", "savepoint", "rollback"),
             notes=("inner: RuntimeError",),
+            faults=("control",),
             entered=True,
         ),
         "commit-failed": ExitPath(
-            ("begin", "rollback"), ("begin", "commit", "rollback"), entered=True
+            ("begin", "rollback"),
+            ("begin", "commit", "rollback"),
+            faults=("control",),
+            entered=True,
         ),
-        "commit-lost": ExitPath(("begin", "rollback"), ("begin", "commit"), entered=True),
-        "commit-observer-error": ExitPath(("begin", "rollback"), ("begin", "commit"), entered=True),
-        "rollback-failed": ExitPath(("begin", "rollback"), ("begin", "rollback"), entered=True),
+        "commit-lost": ExitPath(
+            ("begin", "rollback"), ("begin", "commit"), faults=("control",), entered=True
+        ),
+        "commit-observer-error": ExitPath(
+            ("begin", "rollback"), ("begin", "commit"), faults=("control",), entered=True
+        ),
+        "rollback-failed": ExitPath(
+            ("begin", "rollback"), ("begin", "rollback"), faults=("control",), entered=True
+        ),
         "release-failed": ExitPath(
             ("begin", "savepoint", "rollback"),
             ("begin", "savepoint", "release_savepoint", "rollback"),
+            faults=("control",),
             entered=True,
         ),
         "savepoint-rollback-failed": ExitPath(
             ("begin", "savepoint", "rollback"),
             ("begin", "savepoint", "rollback_to_savepoint", "rollback"),
+            faults=("control",),
             entered=True,
         ),
         "nested-cancelled": ExitPath(
@@ -1221,6 +1233,7 @@ def _exit_paths() -> dict[str, ExitPath]:
             ("begin", "rollback"),
             ("begin", "commit"),
             notes=("kept in the slot: True",),
+            faults=("control",),
             entered=True,
         ),
         "commit-close-failed": ExitPath(
@@ -1286,7 +1299,11 @@ def _exit_paths() -> dict[str, ExitPath]:
             closer=True,
         ),
         "dropping-rollback-failed": ExitPath(
-            ("begin", "stream", "rollback"), ("begin", "rollback"), entered=True, drops=True
+            ("begin", "stream", "rollback"),
+            ("begin", "rollback"),
+            faults=("control",),
+            entered=True,
+            drops=True,
         ),
         "dropping-rollback-interrupted": ExitPath(
             ("begin", "stream", "rollback"),
@@ -1299,6 +1316,7 @@ def _exit_paths() -> dict[str, ExitPath]:
             ("begin", "rollback"),
             ("begin", "commit"),
             events=(*_TX, "query_started transaction", "query_finished transaction LostConnection"),
+            faults=("control",),
             entered=True,
         ),
         "observed-rollback-failed": ExitPath(
@@ -1309,6 +1327,7 @@ def _exit_paths() -> dict[str, ExitPath]:
                 "query_started transaction",
                 "query_finished transaction OperationalError",
             ),
+            faults=("control",),
             entered=True,
         ),
         "observed-release-failed": ExitPath(
@@ -1318,6 +1337,7 @@ def _exit_paths() -> dict[str, ExitPath]:
             + _QUERY
             + ("query_started query", "query_finished query InterfaceError")
             + _TX,
+            faults=("control",),
             entered=True,
         ),
         "observed-commit-close-failed": ExitPath(
@@ -1414,6 +1434,7 @@ def _exit_paths() -> dict[str, ExitPath]:
                 "asyncopation: a query_finished observer also raised"
                 " ObserverAbort('an observer stopped the COMMIT')",
             ),
+            faults=("control",),
             entered=True,
         ),
         "observer-aborts-at-rollback": ExitPath(

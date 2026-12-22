@@ -364,7 +364,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   `NO_BACKSLASH_ESCAPES` a top-level `bytes` parameter stays asyncmy's `_binary'..'` literal
   (nested in a sequence it is a plain literal as with mysqlclient; `X'..'` under
   `NO_BACKSLASH_ESCAPES`), so comparing it with a character column is binary (mysqlclient: plain
-  literal); a true `OPTIONS["binary_prefix"]` is rejected. Every string the caller supplies is
+  literal); after an introducer the statement already has (`_binary %s`, what Django writes for a
+  `BinaryField` value; positional parameters only) it is the bare literal; a true `OPTIONS["binary_prefix"]` is rejected. Every string the caller supplies is
   checked against the connection's charset before any I/O (a lone surrogate, also U+DC80, is a
   `UnicodeEncodeError`; asyncmy would send it as a byte), non-finite floats (`-inf` too) are a
   `ProgrammingError`, and only the exact types `tuple`, `list`, `set` and `frozenset` are

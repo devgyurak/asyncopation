@@ -11,7 +11,9 @@
   `update_core` without `RETURNING` (Decision 5); what runs inside and outside the scope, and the
   compile-only wrapper's refusal of transactions (Decision 8); the stored manager (Decision 3); deferred
   fields, cancellation, receivers in a block, the alias of the features and the fetch mode (Decisions 4, 6,
-  7 and 11); how #21 composes (Decision 12); the marks below
+  7 and 11); how #21 composes (Decision 12); the marks below.
+  2026-12-23, APPROVE WITH CHANGES, all applied, on the changes that answer the review of PR #106 (more
+  refusals in Decision 2, receivers in Decision 4, `auto_now_add` in Decision 6)
 - Amends: [ADR-0002](0002-pipeline-contracts.md) Decisions 2 and 3 (the `RETURNING` kind),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper keeps its manager; the implemented
   names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `#21`'s glue),
@@ -101,7 +103,9 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    - `save_base`, `_save_parents`, `_save_table`, `_do_update` and `_do_insert` are Django's internal
      steps, which third-party packages override (optimistic locking overrides `_do_update`): a model that
      overrides one is refused, and so is one whose base manager, or a parent's, returns a QuerySet class that
-     overrides `_insert` or `_update` (every statement of a save goes through it).
+     overrides `_insert` or `_update` (every statement of a save goes through it), `exists` where the save
+     asks for the row (`select_on_save` of the saved model, a table with nothing but its key) or `aggregate` where it numbers
+     the row (`order_with_respect_to`), or is a manager that defines `_insert` itself.
      `_prepare_related_fields_for_save`, `_validate_force_insert` and `_assign_returned_values` are called on
      the instance, so an override of those is honoured;
    - a QuerySet class that overrides the sync or async method of a name (`create` / `acreate`,
@@ -123,11 +127,14 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    a request. The checks at the start of `Model.save` (`_django/save.py`) run before it, outside
    `compile_scope`. This covers #23. The receivers' limits are those of ADR-0013 Decision 10, with two
    differences: both signals are sent outside the save's own transaction, and in a caller's `async_atomic`
-   block a sync `post_save` receiver that uses the ORM runs on Django's connection, where the **uncommitted
-   row does not exist**: the usual "create the profile of a new user" receiver fails its foreign key check or
-   waits for a lock. It must be an async receiver that uses asyncopation; the README says so.
+   block **no receiver can use the block's transaction**. A sync one that uses the ORM runs on Django's
+   connection, where the uncommitted row does not exist: the usual "create the profile of a new user"
+   receiver fails its foreign key check or waits for a lock. An async one runs in a task that Django's
+   `Signal.asend` creates, so its query on the alias raises `ConcurrentQueryError` (ADR-0001 Decision 3, the
+   owner rule). That work belongs in the caller's task: after `asave()` returned, or in the model's
+   `@asave_override` twin after `asave_base()`. The README says so.
    A cancelled save of one table has no transaction of its own to roll back: the statement may still be
-   committed (ADR-0001 Decision 5), while the instance keeps `_state.adding = True` and has no pk. A
+   committed (ADR-0001 Decision 6, ADR-0003 Decision 7), while the instance keeps `_state.adding = True` and has no pk. A
    multi-table save is rolled back, and its instance may keep the pks of the parent rows, as Django's does
    after an error.
 5. **One new engine request, `Returning(query, fields)`**, for the statements whose rows a save reads:
@@ -138,13 +145,18 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    executor, and the converters (user `from_db_value`) outside the scope. An UPDATE that returns nothing,
    and every UPDATE on MySQL and MariaDB, is `update_core` instead, answered `[()] * count`: `_save_table`
    reads an empty list as "no row matched" and INSERTs, and `update_core` already splits off the pk SELECT
-   that a base manager filtering through a join needs on MySQL. No driver change: `ExecResult` has `rows`
-   and `lastrowid` (ADR-0003).
+   that a base manager filtering through a join needs on MySQL. No change to the driver protocol: `ExecResult` has `rows`
+   and `lastrowid` (ADR-0003). The MySQL driver had to stop sending a second `_binary` introducer for a
+   `BinaryField` value (ADR-0003 Decision 5, amended 2026-12-23).
 6. **Deferred fields.** A save that will read a field the instance defers loads it first, one query per
    field as Django's `getattr` does, on the instance's alias: when the save is not an `update_fields` save
    (another alias than the instance's, `force_insert`, or only the pk is loaded), or when `update_fields`
    names it. `load_keys_core` is a scopeless core, so this happens before `save_core`: before `pre_save` and
-   outside the transaction, and a load that fails (its row is gone) raises before `pre_save` is sent. An `auto_now` field is set without being read and is not loaded.
+   outside the transaction, and a load that fails (its row is gone) raises before `pre_save` is sent. An `auto_now` field is set without being read and is not loaded, and neither is an `auto_now_add` field of
+   a table that is certain to be inserted without an UPDATE first (no pk, `force_insert`, a new object whose
+   pk has a default, or below such a parent). When only the UPDATE of a parent finds that its row is gone,
+   Django inserts the child without reading its deferred `auto_now_add` field; here it was loaded first:
+   one more query, and `DoesNotExist` if the row is gone from the instance's own alias too.
 7. **`abulk_create`** is two cores: a scopeless one that checks the options against the compile-only
    wrapper's features (`InScope`), prepares the objects and reads the next `_order` values of an
    `order_with_respect_to` model (`Evaluate`); and one on `run_core` that runs the batches (`Returning`),

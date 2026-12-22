@@ -20,14 +20,13 @@ import operator
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import reduce
-from types import FunctionType
 from typing import Any
 
 from django.db.models import AutoField, Max, Q, QuerySet
 from django.db.models.constants import OnConflict
 from django.db.models.sql.subqueries import InsertQuery
 
-from asyncopation._django.managers import MANAGER_METHOD_CODE
+from asyncopation._django.managers import is_django_copy, manager_definitions
 
 __all__ = [
     "BulkCreate",
@@ -68,20 +67,6 @@ _GENERIC = (
 )
 
 
-def _definitions(manager: Any, name: str) -> list[Any]:
-    """What the classes of ``manager``'s MRO define as ``name``, nearest first."""
-    return [vars(klass)[name] for klass in type(manager).__mro__ if name in vars(klass)]
-
-
-def _is_django_copy(value: Any, name: str) -> bool:
-    """Whether ``value`` is the QuerySet method ``name`` as Django copies it onto a manager class."""
-    return (
-        isinstance(value, FunctionType)
-        and value.__code__ is MANAGER_METHOD_CODE
-        and value.__name__ == name
-    )
-
-
 def _kind(manager: Any) -> tuple[str, str]:
     return type(manager).__module__, type(manager).__qualname__
 
@@ -103,10 +88,10 @@ def refuse_overrides(manager: Any, queryset: Any, name: str) -> None:
             " table; create the object, then the row of the relation's through model"
         )
     for method in (name, f"a{name}"):
-        definitions = _definitions(manager, method)
+        definitions = manager_definitions(manager, method)
         if name == "create" and kind in (_REVERSE, _GENERIC):
             definitions = definitions[1:]  # the related manager's own, which `create_target` ports
-        if definitions and not _is_django_copy(definitions[0], method):
+        if definitions and not is_django_copy(definitions[0], method):
             raise _override_error(type(manager), method, name)
 
 

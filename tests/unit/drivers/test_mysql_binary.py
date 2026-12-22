@@ -34,6 +34,7 @@ from tests.support.mysql_binary import (
     prepare,
     rendered,
     rendered_numbers,
+    without_second_introducer,
     wrap_in_dict,
     wrap_in_list,
     wrap_in_set,
@@ -114,6 +115,27 @@ def test_default_mode_leaves_plain_bytes_to_asyncmy():
     result = prepare(params)
     # then
     assert result is params
+
+
+@pytest.mark.parametrize(
+    ("sql", "params", "expected"),
+    [
+        pytest.param("VALUES (_binary %s)", (b"a'\xff",), [r"'a\'" + "\udcff'"], id="introduced"),
+        pytest.param("VALUES (%s)", (b"a",), [b"a"], id="plain"),
+        pytest.param(
+            "SELECT %s, _binary %s, %s", (b"a", b"b", b"c"), [b"a", "'b'", b"c"], id="one"
+        ),
+        pytest.param("LIKE '%%' AND b = _binary %s", (b"b",), ["'b'"], id="after-a-percent-sign"),
+        pytest.param("SELECT '_binary %%', %s", (b"a",), [b"a"], id="escaped-percent"),
+        pytest.param("VALUES (_binary %s)", ("text",), ["text"], id="not-bytes"),
+        pytest.param("VALUES (_binary %s, %s)", (b"a",), ["'a'"], id="too-few-parameters"),
+    ],
+)
+def test_bytes_after_an_introducer_get_no_second_one(sql, params, expected):
+    # when: Django writes `_binary %s` for a BinaryField
+    result = without_second_introducer(sql, params)
+    # then
+    assert result == expected
 
 
 def test_default_mode_prepares_dict_values_by_key():

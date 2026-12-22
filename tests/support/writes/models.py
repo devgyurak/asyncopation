@@ -171,21 +171,62 @@ def _queryset_class(*names: str) -> type[models.QuerySet[Any]]:
     return type("CustomQuerySet", (models.QuerySet,), dict.fromkeys(names, _never))
 
 
-def _with_base_manager(step: str) -> Any:
+def _with_base_manager(step: str, prefix: str = "BaseManager", **options: Any) -> Any:
     return type(
-        f"BaseManager{step.title().replace('_', '')}",
+        f"{prefix}{step.title().replace('_', '')}",
         (Named,),
         {
             "__module__": __name__,
-            "Meta": _meta(base_manager_name="objects"),
+            "Meta": _meta(base_manager_name="objects", **options),
             "objects": _queryset_class(step).as_manager(),
         },
     )
 
 
 BASE_MANAGER_MODELS: dict[str, Any] = {
-    step: _with_base_manager(step) for step in ("_insert", "_update")
+    "_insert": _with_base_manager("_insert"),
+    "_update": _with_base_manager("_update"),
+    "exists": _with_base_manager("exists", select_on_save=True),
+    "aggregate": _with_base_manager("aggregate", order_with_respect_to="name"),
 }
+UNUSED_STEPS: dict[str, Any] = {
+    step: _with_base_manager(step, "Unused") for step in ("exists", "aggregate")
+}
+
+
+class SelectingProxy(UNUSED_STEPS["exists"]):
+    class Meta:
+        app_label = "write_refusals"
+        proxy = True
+        select_on_save = True
+
+
+class SelectingChild(UNUSED_STEPS["exists"]):
+    """Django reads ``select_on_save`` from the saved model, for the parent's table too."""
+
+    own = models.Manager()
+
+    Meta = _meta(base_manager_name="own", select_on_save=True)
+
+
+class ChildOfSelecting(BASE_MANAGER_MODELS["exists"]):
+    """Its parent's option is not its own: nothing asks for a row."""
+
+    own = models.Manager()
+    note = models.TextField()
+
+    Meta = _meta(base_manager_name="own")
+
+
+class InsertingManager(models.Manager):
+    def _insert(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("_insert() ran")
+
+
+class InsertedByItsManager(Named):
+    objects = InsertingManager()
+
+    Meta = _meta(base_manager_name="objects")
 
 
 class ChildOfBaseManager(BASE_MANAGER_MODELS["_update"]):

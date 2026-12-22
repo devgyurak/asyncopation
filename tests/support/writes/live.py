@@ -43,6 +43,7 @@ from harness.catalog.models import (
     Category,
     Comment,
     Ferry,
+    FieldZoo,
     Invoice,
     InvoiceLine,
     Market,
@@ -64,7 +65,7 @@ from tests.support.seeded import in_sync
 
 ALIAS = "default"
 TABLES: tuple[Any, ...] = (
-    Article, Author, AuthorProfile, Book, BookEdition, Category, Comment, Ferry, Invoice, InvoiceLine,
+    Article, Author, AuthorProfile, Book, BookEdition, Category, Comment, FieldZoo, Ferry, Invoice, InvoiceLine,
     Market, Member, Meter, Order, Passport, Place, Publisher, Restaurant, Ship, Stall, Tag, Vessel,
 )  # fmt: skip
 UUIDS = [uuid.UUID(int=n) for n in range(1, 9)]
@@ -174,6 +175,27 @@ def _member() -> Member:
     member.password = make_password("secret", salt="fixed")
     member._password = "secret"  # as `set_password()` leaves it
     return member
+
+
+def _order() -> Order:
+    return _saved(Order(book=_book(), quantity=1))
+
+
+def _third_line() -> InvoiceLine:
+    invoice = _saved(_invoice())
+    InvoiceLine.objects.create(invoice=invoice, label="first")
+    InvoiceLine.objects.create(invoice=invoice, label="second")
+    return InvoiceLine(invoice=invoice, label="third")
+
+
+BYTES = b"\x00\x01'\"\\\xff%s"
+
+
+def _zoo(**values: Any) -> FieldZoo:
+    """A row of every field type, not from the seed."""
+    zoo = FieldZoo.objects.order_by("pk").first()
+    assert zoo is not None
+    return _changed(zoo, **{"pk": None, "binary": BYTES, **values})
 
 
 def _with_unsaved_author() -> Book:
@@ -319,6 +341,20 @@ SAVES: dict[str, Build] = {
         ),
         {"update_fields": ["quantity", "updated_at"]},
     ),
+    "insert-a-copy-with-a-deferred-auto-now-add": lambda: Save(
+        _changed(Order.objects.defer("created_at").get(pk=_order().pk), pk=None)
+    ),
+    "insert-forced-with-a-deferred-auto-now-add": lambda: Save(
+        _gone(Order.objects.defer("created_at").get(pk=_order().pk)), {"force_insert": True}
+    ),
+    "update-a-deferred-auto-now-add": lambda: Save(
+        Order.objects.defer("created_at").get(pk=_order().pk), {"update_fields": ["created_at"]}
+    ),
+    "update-an-old-auto-now-add": lambda: Save(_changed(_order(), created_at=WHEN, quantity=9)),
+    "insert-ordered-third": lambda: Save(_third_line()),
+    "insert-every-type": lambda: Save(_zoo()),
+    "insert-empty-bytes": lambda: Save(_zoo(binary=b"")),
+    "update-bytes": lambda: Save(_saved(_zoo(), binary=BYTES[::-1]), {"update_fields": ["binary"]}),
     "insert-a-deferred-duplicate": lambda: Save(
         Category.objects.defer("parent").get(name="child-0-0"), {"force_insert": True}
     ),
@@ -374,6 +410,7 @@ BULKS: dict[str, Build] = {
     "with-pks": lambda: Bulk(Tag.objects, [Tag(pk=900001, name="a"), Tag(pk=900002, name="b")]),
     "mixed": lambda: Bulk(Tag.objects, [Tag(name="a"), Tag(pk=900002, name="b"), Tag(name="c")]),
     "one": lambda: Bulk(Tag.objects, _tags("a")),
+    "every-type": lambda: Bulk(FieldZoo.objects, [_zoo(), _zoo(binary=b"")]),
     "batches": lambda: Bulk(Tag.objects, _tags(*"abcde"), {"batch_size": 2}),
     "mixed-batches": lambda: Bulk(
         Tag.objects,

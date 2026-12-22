@@ -1,6 +1,7 @@
 """What ``asave()``, ``asave_base()``, ``acreate()`` and ``abulk_create()`` refuse (ADR-0014 Decision 2): code
 of the application they would skip. Refused when called, before a coroutine exists."""
 
+import inspect
 import re
 
 import pytest
@@ -12,11 +13,16 @@ from tests.support.writes.models import (
     BASE_MANAGER_MODELS,
     STEP_MODELS,
     STEPS,
+    UNUSED_STEPS,
     ChildOfBaseManager,
+    ChildOfSelecting,
     InheritsOwnSave,
+    InsertedByItsManager,
     NewerSave,
     OwnSave,
     Plain,
+    SelectingChild,
+    SelectingProxy,
     UnmarkedAsave,
     custom_manager,
     custom_queryset,
@@ -73,13 +79,35 @@ def test_asave_base_refuses_a_model_that_overrides_a_step_of_save(step):
         asave_base(obj)
 
 
-@pytest.mark.parametrize("step", ["_insert", "_update"])
+@pytest.mark.parametrize("step", list(BASE_MANAGER_MODELS))
 def test_asave_refuses_a_base_manager_whose_queryset_overrides_the_statement(step):
     # given
     obj = BASE_MANAGER_MODELS[step](name="n")
     # when / then
     with pytest.raises(NotImplementedError, match=rf"base manager, overrides {step}\(\)"):
         asave(obj)
+
+
+def test_asave_refuses_a_base_manager_that_overrides_insert_itself():
+    # when / then
+    with pytest.raises(NotImplementedError, match=r"InsertingManager, .*overrides _insert\(\)"):
+        asave(InsertedByItsManager(name="n"))
+
+
+@pytest.mark.parametrize("model", [SelectingProxy, SelectingChild])
+def test_asave_reads_select_on_save_from_the_saved_model(model):
+    # when / then
+    with pytest.raises(NotImplementedError, match=r"overrides exists\(\)"):
+        asave(model(name="n"))
+
+
+@pytest.mark.parametrize("model", [*UNUSED_STEPS.values(), ChildOfSelecting])
+def test_asave_accepts_a_base_manager_that_overrides_what_the_save_does_not_call(model):
+    # when
+    call = asave(model(name="n"))
+    # then
+    assert inspect.iscoroutine(call)
+    call.close()
 
 
 def test_asave_refuses_the_base_manager_of_a_parent():

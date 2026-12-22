@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=05402664b68c -->
+<!-- i18n: source=README.md source-sha256=277dd1d01ee9 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `asave(obj)` / `acreate()` / `abulk_create()`로 Django의 시그널과 함께 저장하고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -394,13 +394,18 @@ class Article(models.Model):
 
 알아 둘 점:
 
-- **시그널.** 동기 `post_save` 리시버는 스레드에서 Django 자체 연결로 실행된다. `async_atomic` 안에서는
-  행이 아직 커밋되지 않아 그 연결에서 보이지 않는다. "새 사용자의 프로필 만들기" 같은 흔한 리시버가
-  실패하거나 락을 기다리게 된다. Asyncopation을 쓰는 `async def` 리시버로 작성하라.
+- **시그널.** 직접 연 `async_atomic` 블록 안에서는 어떤 `post_save` 리시버도 그 블록의 트랜잭션을 쓸 수
+  없다. "새 사용자의 프로필 만들기" 같은 흔한 리시버가 거기서는 동작하지 않는다. 동기 리시버는 스레드에서
+  Django 자체 연결로 실행되는데, 그 연결에서는 아직 커밋되지 않은 행이 보이지 않아 실패하거나 락을
+  기다린다. `async def` 리시버는 별도 태스크에서 실행되므로 쿼리하면 `ConcurrentQueryError`가 난다. 이런
+  작업은 `await asave(...)` 다음에 하거나, 모델의 `asave()`(위 참고)에서 `asave_base()` 다음에 하라. 블록
+  밖에서는 Asyncopation을 쓰는 `async def` 리시버로 작성하라.
 - **`Field.pre_save()`와 `get_db_prep_save()`는** SQL 문을 만드는 동안 **이벤트 루프에서 실행된다**.
-  거기서 쿼리, 트랜잭션, `on_commit()`을 쓰면 `CompileOnlyConnectionError`가 난다. `FileField`에 새로
+  거기서 쓰는 중인 데이터베이스에 쿼리, 트랜잭션, `on_commit()`을 쓰면 `CompileOnlyConnectionError`가 난다. `FileField`에 새로
   올린 파일은 `pre_save()`가 스토리지에 쓰므로 루프를 막는다. 먼저 스레드에서 파일을 저장하라
   (`await asyncio.to_thread(obj.file.save, name, content, save=False)`).
+- **비밀번호 검증기**는 행을 저장한 뒤 이벤트 루프에서 새 비밀번호를 전달받는다(`password_changed()`).
+  거기서 데이터베이스에 쿼리하면 예외가 난다.
 - 저장이 읽는 **지연된 필드**는 `pre_save` 전에 필드마다 쿼리 하나로 먼저 로드한다.
 - **취소.** 행 하나를 저장하다 취소되면, 인스턴스는 저장되지 않은 것처럼 보여도 서버가 커밋했을 수 있다.
   이것이 중요하면 `async_atomic`을 쓰라. 다중 테이블 저장은 롤백된다.

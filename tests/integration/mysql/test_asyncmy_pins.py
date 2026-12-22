@@ -2,6 +2,7 @@
 version range (`asyncmy>=0.2.18,<0.3`): when one fails after an upgrade, the driver needs a review
 first (ADR-0003 Decision 5, amendment of 2026-11-26)."""
 
+import asyncmy.converters
 import asyncmy.errors
 
 from tests.support.mysql_env import MARIADB_ONLY, MYSQL_FAMILY, MYSQL_ONLY
@@ -92,6 +93,13 @@ async def test_mogrify_carries_the_bytes_of_a_bytes_parameter_as_surrogates_that
     facts = await asyncmy_connection_facts()
     # then: this is why the driver checks the caller's strings instead of the formatted statement
     assert facts.mogrified_bytes_statement == b"SELECT _binary'\xff'"
+
+
+def test_escape_bytes_gives_the_literal_without_an_introducer():
+    # when: the driver puts it behind the `_binary` Django writes itself
+    literal = asyncmy.converters.escape_bytes(b"a'\\\xff")
+    # then
+    assert literal.encode("utf-8", "surrogateescape") == b"'a\\'\\\\\xff'"
 
 
 async def test_the_pool_reports_size_and_freesize_as_integers(django_db_setup):

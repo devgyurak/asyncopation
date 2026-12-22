@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=546d7ef0947a -->
+<!-- i18n: source=docs/design/plan.md source-sha256=c883d516c121 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -297,7 +297,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 매니저 수준 `aobjects` (ADR-0009): 매니저 전용 메서드를 프록시하고 다시 래핑, async 매니저 메서드는 `AsyncObjects` 서브클래스에, 매니저가 정의한 코루틴은 거부 (#72)
 - [x] asyncmy로 같은 흐름 재현 (#7a); 인수 조건(#7): 서버 정보 프로브는 드라이버의 `MySQLServerData`(Django의 `mysql_server_data`가 실행하는 정확한 `SELECT`의 행을 `_django.mysql.mysql_server_data_from_row`로 매핑한 값)에서 `MySQLServerInfo`를 키워드로 만든다 (ADR-0008 결정 5, 2026-11-26 개정; 소스 drift 테스트가 행 인덱스와 필드 순서를 고정한다)
 - [x] MySQL/MariaDB 테스트와 하네스 동등성 (#7b, PR #96): executor, 옵저버, 인터셉터 통합 테스트가 모든 백엔드에서 돈다(`tests/integration/connection/test_executor_live.py`, `test_hooks_live.py`, `test_hooks_intercept_live.py`, 공통 헬퍼 `tests/support/live_backend.py`; ADR-0001, ADR-0004 Validation 개정); PostgreSQL 전용 드라이버·라이프사이클 테스트를 모두 MySQL/MariaDB 짝 있음, PostgreSQL 전용, 빠짐으로 분류하고 빠진 것을 포팅했다(분류표는 PR에 있다)(`tests/integration/mysql/`, `test_lifecycle_mysql.py`); 하네스 사이트는 모든 백엔드에서 `LifespanApp`으로 감싸고, e2e lifespan 테스트(MySQL/MariaDB 세션은 서버 전용 DB 사용자로 센다)와 CI e2e job이 PostgreSQL, MySQL, MariaDB에서 돈다; k6 `asyncopation` 구성은 MySQL/MariaDB에서 더 이상 unavailable로 보고되지 않는다(`--lifespan on`으로 서비스)
-- [ ] MySQL/MariaDB 후속 작업 (#7b): 조용한 머신에서의 `mysqldriver.*` 성능 재측정; 취소된 문장의 한계(메인테이너 결정 2026-11-30): asyncmy 드라이버는 취소된 문장을 서버에서 멈추지 않으며(`KILL` 없음), 7a에서는 이를 문서화된 한계로 받아들인다(ADR-0003 Decision 7); opt-in `KILL CONNECTION`(새 연결에서 백그라운드 태스크로 보내고, 다른 서버로 보낼 수 있는 프록시·로드 밸런서에 대한 가드를 두고 #89에서 검증하며, ADR-0003 Decision 7을 개정)을 다시 검토하고, 취소 뒤 문장이 끝날 때까지 서버에 남는 세션을 감안해 풀 크기를 정한다; `aiterator`가 stream을 공개하기 전(#15)의 미결 항목: MySQL/MariaDB에서 취소나 바깥쪽 ROLLBACK 때 열린 stream을 PostgreSQL처럼 drain하지 않고 버릴지 정한다(MySQL/MariaDB에서 버린다는 것은 연결을 폐기한다는 뜻이다; drain은 취소된 블록을 최대 5초 늦출 수 있다; ADR-0003 Decision 5 / ADR-0001 Decision 7 개정)
+- [ ] MySQL/MariaDB 후속 작업 (#7b): 조용한 머신에서의 `mysqldriver.*` 성능 재측정; 취소된 문장의 한계(메인테이너 결정 2026-11-30): asyncmy 드라이버는 취소된 문장을 서버에서 멈추지 않으며(`KILL` 없음), 7a에서는 이를 문서화된 한계로 받아들인다(ADR-0003 Decision 7); opt-in `KILL CONNECTION`(새 연결에서 백그라운드 태스크로 보내고, 다른 서버로 보낼 수 있는 프록시·로드 밸런서에 대한 가드를 두고 #89에서 검증하며, ADR-0003 Decision 7을 개정)을 다시 검토하고, 취소 뒤 문장이 끝날 때까지 서버에 남는 세션을 감안해 풀 크기를 정한다; `aiterator`가 stream을 공개하기 전(#15)의 stream 항목은 #7b PR 2a(PR #99, 2026-12-01, 2026-12-05, 2026-12-06 메인테이너 결정)에서 정하고 구현했다: unbuffered stream이 열린 채 가장 바깥 ROLLBACK을 하면 drain하지 않고 연결을 폐기한다(PostgreSQL처럼 ROLLBACK 이벤트 하나), 트랜잭션 안의 drain은 task가 취소되는 중이 아니면 총량 제한이 없다(취소 중이면 5초), 가장 바깥 ROLLBACK은 다른 task의 stream close를 기다리지 않고 COMMIT이나 savepoint는 guard를 두고 기다린다(취소 중이면 최대 5초), 모든 백엔드에서 깨진 pinned 트랜잭션을 busy보다 먼저 알리고, 본문 오류 뒤에는 문장 시간 제한이나 `KILL QUERY`로 끝난 drain만 연결을 유지한다(그 밖의 오류는 cursor 종류와 관계없이 `begin()` 트랜잭션을 잃는다)(ADR-0001 Decision 7, 10b, ADR-0003 Decision 2, 5, 7, ADR-0005 Decision 1, 7, ADR-0011 Decision 3, 4, 7, 8, 11, 12 개정); #7b PR 2b(메인테이너 결정 2026-12-08): 드라이버 오류 변환이 만드는 순환 참조(`drivers/errors.py`의 `raise_mapped`와 그 호출자, MySQL/MariaDB와 PostgreSQL: 실제 드라이버가 낸 오류가 거쳐 간 frame, `async_atomic` block의 frame도 포함해, cyclic GC가 돌 때까지 살려 둔다)를 고치고, 모든 백엔드와 Python 3.12~3.14에서 cyclic GC를 끈 live 테스트를 둔다. #7b PR 2a가 merge된 뒤에 한다
 
 ### Phase 2 체크리스트 (select_related와 values)
 
@@ -308,7 +308,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 ### Phase 3 체크리스트 (async fetch modes)
 
 - [x] Django 6.1 fetch-mode 내부 조사(fetcher 네 가지, 단일 레벨 prefetch 경로, 스파이크 두 개)와 `afetch()` 형태, 기본 `FETCH_RAISE_PEERS`, reuse/port 분할, 버전 고정 영향 결정 (#14, [ADR-0010](../adr/0010-async-fetch-modes-afetch.md))
-- [ ] `afetch()` / `AsyncFetch`와 `AFETCH_ONE` / `AFETCH_PEERS`, 기본 `FETCH_RAISE_PEERS`, 정방향 FK / O2O, 역방향 O2O, GenericForeignKey, deferred 필드, 단일 레벨 prefetch 코어와 `Evaluate` (#15); `aiterator`가 stream을 공개하기 전에 #7b의 MySQL/MariaDB stream 미결 항목(취소나 ROLLBACK 때 버릴지 drain할지)을 정한다
+- [ ] `afetch()` / `AsyncFetch`와 `AFETCH_ONE` / `AFETCH_PEERS`, 기본 `FETCH_RAISE_PEERS`, 정방향 FK / O2O, 역방향 O2O, GenericForeignKey, deferred 필드, 단일 레벨 prefetch 코어와 `Evaluate` (#15); `aiterator`가 의존하는 MySQL/MariaDB stream 항목은 #7b PR 2a에서 정했다(가장 바깥 ROLLBACK에서 폐기, 트랜잭션이 이어지면 무제한 drain; `aiterator`는 순회하는 task에서 stream을 닫아야 한다. 예: `contextlib.aclosing`)
 - [ ] N+1 벤치마크: `afetch` peers 대 `prefetch_related` (#16)
 
 ### Phase 5 체크리스트 (쓰기와 트랜잭션)

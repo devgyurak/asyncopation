@@ -102,3 +102,17 @@ async def test_a_broken_block_sends_no_closing_statement(execenv):
     _error, logged_kinds = await broken_block_exit(execenv)
     # then
     assert logged_kinds == ["begin", "fetch_all"]
+
+
+async def test_a_broken_block_s_marked_exit_error_names_what_broke_it_in_a_note(execenv):
+    # when
+    error, _kinds = await broken_block_exit(execenv)
+    # then
+    assert getattr(error, "__notes__", []) == ["the transaction was broken by CancelledError()"]
+
+
+async def test_a_marked_block_s_exit_error_has_no_note(execenv):
+    # when
+    marked = await outermost_marked_exit(execenv)
+    # then
+    assert getattr(marked.error, "__notes__", []) == []

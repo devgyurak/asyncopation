@@ -6,16 +6,20 @@ from __future__ import annotations
 import gc
 import weakref
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, NoReturn
+from unittest.mock import AsyncMock, Mock, patch
 
 import asyncmy.errors
 import psycopg
+import psycopg_pool
 
 from asyncopation.drivers.errors import raise_mapped
 from asyncopation.drivers.mysql.driver import _raise_acquire_error
 from asyncopation.drivers.mysql.errors import raise_translated
+from asyncopation.drivers.postgresql.driver import _raise_connect_error
 
 
 class _Marker:
@@ -27,39 +31,43 @@ _psycopg: Any = partial(raise_mapped, dbapi=psycopg)
 _asyncmy_acquire: Any = partial(_raise_acquire_error, alias="default")
 
 
-def _kept_by_the_library() -> BaseException:
-    """psycopg's ``connect()``: a local of its own frame keeps the error."""
-
-    def connect() -> None:
-        last_ex = psycopg.OperationalError("down")
-        raise last_ex
-
-    try:
-        connect()
-    except psycopg.Error as exc:
-        return exc
-    raise AssertionError("unreachable")
+def _attempt() -> None:
+    raise psycopg.OperationalError("down")
 
 
-def _replaced_by_the_library() -> BaseException:
-    """psycopg_pool's ``getconn()``: the kept error is the context of the one that is raised."""
-    try:
+def _kept_by_the_library() -> NoReturn:
+    """psycopg's ``connect()``: a local of its own frame keeps the error of every attempt, and it
+    raises another one."""
+    conn_errors: list[psycopg.Error] = []
+    for _ in range(2):
         try:
-            raise _kept_by_the_library()
-        except psycopg.Error:
-            raise psycopg.OperationalError("timed out") from None
-    except psycopg.Error as exc:
-        return exc
+            _attempt()
+        except psycopg.Error as exc:
+            conn_errors.append(exc)
+    last_ex = type(conn_errors[-1])("down twice")
+    raise last_ex
+
+
+def _replaced_by_the_library() -> NoReturn:
+    """psycopg_pool's ``getconn()``: the pool's queue keeps the timeout the raised one replaced."""
+    try:
+        raise psycopg_pool.PoolTimeout("this attempt")
+    except psycopg_pool.PoolTimeout as exc:
+        QUEUE.append(exc)
+        raise psycopg_pool.PoolTimeout("all attempts") from None
+
+
+QUEUE: list[BaseException] = []  # what the pool keeps, emptied after each run
 
 
 TRANSLATIONS: dict[str, tuple[Callable[[BaseException], NoReturn], Callable[[], BaseException]]] = {
     "psycopg": (_psycopg, lambda: psycopg.errors.UniqueViolation("dup")),
     "psycopg-kept-by-the-library": (
-        partial(raise_mapped, dbapi=psycopg, move_traceback=True),
+        _raise_connect_error,
         _kept_by_the_library,
     ),
     "psycopg-replaced-by-the-library": (
-        partial(raise_mapped, dbapi=psycopg, move_traceback=True),
+        _raise_connect_error,
         _replaced_by_the_library,
     ),
     "psycopg-foreign": (_psycopg, lambda: ValueError("x")),
@@ -81,15 +89,49 @@ def traced(exc: BaseException) -> BaseException:
         return raised
 
 
+def caused(exc: BaseException, cause: BaseException) -> BaseException:
+    """``exc`` raised from ``cause``, both with a traceback."""
+    try:
+        raise exc from traced(cause)
+    except BaseException as raised:
+        return raised
+
+
+def replacing(exc: BaseException, handled: BaseException) -> BaseException:
+    """``exc`` raised ``from None`` while ``handled`` is being handled."""
+    try:
+        try:
+            raise handled
+        except type(handled):
+            raise exc from None
+    except BaseException as raised:
+        return raised
+
+
+def translated(name: str) -> BaseException:
+    """What ``TRANSLATIONS[name]`` raises."""
+    translate, build = TRANSLATIONS[name]
+    try:
+        try:
+            raise build()
+        except Exception as exc:
+            translate(exc)
+    except Exception as raised:
+        return raised
+
+
 def _raise_translated_in_a_frame(name: str, refs: list[weakref.ref[_Marker]]) -> None:
     """The shape of every driver call: the library raises, the ``except`` clause translates."""
     translate, build = TRANSLATIONS[name]
     marker = _Marker()
     refs.append(weakref.ref(marker))
     try:
-        raise build()
-    except Exception as exc:
-        translate(exc)
+        raise LookupError("the caller's own")
+    except LookupError:  # what is being handled is the context of every error raised here
+        try:
+            raise build()
+        except Exception as exc:
+            translate(exc)
 
 
 def dropped_error_keeps_its_frames(name: str) -> bool:
@@ -106,6 +148,7 @@ def dropped_error_keeps_its_frames(name: str) -> bool:
             raise AssertionError(f"{name} swallowed the error")
         return refs[0]() is not None
     finally:
+        QUEUE.clear()
         gc.enable()
         gc.collect()
 
@@ -158,3 +201,63 @@ async def foreign_error_of_fail_keeps_its_frames(vendor: str) -> bool:
     finally:
         gc.enable()
         gc.collect()
+
+
+# --------------------------------------------------------------------------- open()
+@dataclass(frozen=True)
+class FailedOpen:
+    error: BaseException
+    pool_closed: int
+    """How often ``open()`` closed the pool it had made."""
+    usable: bool
+    """Whether the driver kept a pool."""
+
+
+async def _error_of(driver: Any) -> BaseException:
+    try:
+        await driver.open()
+    except BaseException as exc:
+        return exc
+    raise AssertionError("open() raised nothing")
+
+
+async def postgres_open_with_a_failing_pool(exc: BaseException) -> FailedOpen:
+    """``PostgresDriver.open()`` whose probe works and whose pool does not open (no database)."""
+    from psycopg_pool import AsyncConnectionPool
+
+    from tests.support.drivers import offline_driver
+
+    driver = offline_driver()
+    close = AsyncMock()
+    with (
+        patch.object(type(driver), "_probe", AsyncMock(return_value=(17, 0))),
+        patch.object(AsyncConnectionPool, "open", AsyncMock(side_effect=exc)),
+        patch.object(AsyncConnectionPool, "close", close),
+    ):
+        error = await _error_of(driver)
+    return FailedOpen(error, close.await_count, driver._pool is not None)
+
+
+async def mysql_open_with_a_failing_pool(exc: BaseException) -> FailedOpen:
+    """``MySQLDriver.open()`` whose probe works and whose pool cannot be created (no database)."""
+    from tests.support.mysql_driver_drift import offline_my_driver
+
+    driver = offline_my_driver()
+    data = SimpleNamespace(server_version=(8, 4, 0), sql_auto_is_null=False)
+    with (
+        patch.object(type(driver), "_probe", AsyncMock(return_value=data)),
+        patch("asyncmy.create_pool", AsyncMock(side_effect=exc)),
+    ):
+        error = await _error_of(driver)
+    return FailedOpen(error, 0, driver._pool is not None)
+
+
+def mysql_format_error(exc: BaseException) -> BaseException:
+    """What formatting a statement raises when asyncmy's ``mogrify`` raises ``exc``."""
+    from asyncopation.drivers.mysql.connection import _format_prepared
+
+    try:
+        _format_prepared(Mock(mogrify=Mock(side_effect=exc)), "SELECT %s", (1,))
+    except Exception as raised:
+        return raised
+    raise AssertionError("unreachable")

@@ -206,6 +206,56 @@ async def _open(table: str, watch: Watch) -> None:
     await _driver(overrides={"NAME": MISSING_DATABASE}).open()
 
 
+async def _open_several_attempts(table: str, watch: Watch) -> None:
+    """Two hosts (a name with two addresses is the same): psycopg tries each, keeps both errors
+    and raises a third one. PostgreSQL only."""
+    marker = Marker()
+    watch(marker)
+    await _driver(overrides={"NAME": MISSING_DATABASE, "HOST": "127.0.0.1,127.0.0.1"}).open()
+
+
+async def _borrow_timeout_while_handling(table: str, watch: Watch) -> None:
+    """The timeout comes while the caller handles an error of its own."""
+    marker = Marker()
+    watch(marker)
+    driver = _driver(pool={"min_size": 1, "max_size": 1, "timeout": 0.1})
+    await driver.open()
+    try:
+        async with driver.connection():
+            try:
+                raise ScenarioError("handled")
+            except ScenarioError:
+                async with driver.connection():
+                    pass
+    finally:
+        await driver.close()
+
+
+async def _hold_then_close(driver: Any, held: asyncio.Event) -> None:
+    """Borrow the only connection, and close the driver once another borrow waits for it."""
+    async with driver.connection():
+        held.set()
+        async with asyncio.timeout(5):
+            while driver.pool_stats().waiting == 0:  # noqa: ASYNC110 - the pool has no event for it
+                await asyncio.sleep(0.01)
+        await driver.close()
+
+
+async def _borrow_while_the_pool_closes(table: str, watch: Watch) -> None:
+    marker = Marker()
+    watch(marker)
+    driver = _driver(pool={"min_size": 1, "max_size": 1, "timeout": 5})
+    await driver.open()
+    held = asyncio.Event()
+    holder = asyncio.ensure_future(_hold_then_close(driver, held))
+    await held.wait()
+    try:
+        async with driver.connection():
+            pass
+    finally:
+        await holder
+
+
 async def _borrow_timeout(table: str, watch: Watch) -> None:
     marker = Marker()
     watch(marker)
@@ -244,5 +294,8 @@ SCENARIOS: dict[str, Scenario] = {
     "killed-statement": _killed_statement,
     "killed-commit": _killed_commit,
     "open": _open,
+    "open-several-attempts": _open_several_attempts,
     "borrow-timeout": _borrow_timeout,
+    "borrow-while-the-pool-closes": _borrow_while_the_pool_closes,
+    "borrow-timeout-while-handling": _borrow_timeout_while_handling,
 }

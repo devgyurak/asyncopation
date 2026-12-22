@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, NoReturn
 
 import asyncmy
@@ -12,10 +13,13 @@ from asyncopation._django.mysql import MYSQL_SERVER_DATA_SQL
 from asyncopation.drivers.base import Capabilities, PoolStats
 from asyncopation.drivers.mysql.connection import MySQLConnection
 from asyncopation.drivers.mysql.errors import is_disconnect, raise_translated
+from asyncopation.drivers.mysql.kill import Killer
 from asyncopation.drivers.mysql.server_data import MySQLServerData
 from asyncopation.drivers.mysql.settings import MySQLConfig, build_config
 
 _CLOSE_TIMEOUT = 5.0  # seconds a close waits for borrowed connections before terminating them
+
+logger = logging.getLogger("asyncopation.drivers.mysql")
 
 
 class MySQLDriver:
@@ -28,6 +32,7 @@ class MySQLDriver:
         self._capabilities: Capabilities | None = None
         self._server_data: MySQLServerData | None = None
         self._waiting = 0
+        self._killer: Killer | None = None  # with ASYNCOPATION["kill_on_cancel"], while open
 
     @classmethod
     def from_settings(
@@ -75,6 +80,9 @@ class MySQLDriver:
         except Exception as exc:
             raise_translated(exc)
         self._pool = pool
+        if config.kill_on_cancel:
+            self._killer = Killer(config, is_mariadb=data.is_mariadb)
+            self._killer.start()
         self._server_data = data
         self._capabilities = Capabilities(
             server_version=server_version,
@@ -97,14 +105,24 @@ class MySQLDriver:
         self._server_data = None
         if pool is None:
             return
-        pool.close()
         try:
-            async with asyncio.timeout(_CLOSE_TIMEOUT):
-                await pool.wait_closed()  # waits for every borrowed connection
-        except TimeoutError:
-            pool.terminate()
-            async with asyncio.timeout(_CLOSE_TIMEOUT):
-                await pool.wait_closed()
+            pool.close()
+            try:
+                async with asyncio.timeout(_CLOSE_TIMEOUT):
+                    await pool.wait_closed()  # waits for every borrowed connection
+            except TimeoutError:
+                borrowed = [] if self._killer is None else self._killer.connected()
+                pool.terminate()
+                for raw in borrowed:  # their borrows end too late for a KILL
+                    if not raw.connected:  # not an idle one the wait left open
+                        self._dropped(raw)
+                async with asyncio.timeout(_CLOSE_TIMEOUT):
+                    await pool.wait_closed()
+        finally:
+            # After the pool, whose last borrows may still ask for a KILL.
+            killer, self._killer = self._killer, None
+            if killer is not None:
+                await killer.close(_CLOSE_TIMEOUT)
 
     def connection(self) -> _Borrow:
         """Borrow a connection (``async with``); it goes back to the pool on exit."""
@@ -122,6 +140,20 @@ class MySQLDriver:
             return PoolStats(0, 0, 0)
         return PoolStats(
             in_use=pool.size - pool.freesize, idle=pool.freesize, waiting=self._waiting
+        )
+
+    def _dropped(self, raw: Any) -> None:
+        """``raw`` was closed on this side while it was borrowed: a cancel, a stream dropped or not
+        drained in time, a lost connection (as its borrow ends), or ``close()`` giving up on it. The one
+        place that asks for a KILL."""
+        killer = self._killer
+        kill = killer is not None and killer.request(raw)
+        logger.debug(
+            "asyncopation: a connection of %r was closed while borrowed; its statement may still run"
+            " in session %s (KILL %s)",
+            self._config.alias,
+            raw.thread_id(),
+            "queued" if kill else "not queued now",
         )
 
     async def _probe(self) -> MySQLServerData:
@@ -164,9 +196,10 @@ class _Borrow:
         try:
             # One `asyncio.timeout` block, no task of its own: asyncmy's `_acquire` has no await
             # between taking a connection and returning it, so a timeout or cancel can never land
-            # after a connection was checked out (ADR-0001 Decision 8).
+            # after a connection was checked out (ADR-0001 Decision 8); the health check and
+            # `kill_on_cancel` await after it and hand the connection back when they are interrupted.
             async with deadline:
-                raw = await self._acquire(pool, config.health_checks)
+                raw = await self._acquire(pool, config.health_checks, driver._killer)
         except TimeoutError as exc:
             if deadline.expired():
                 raise OperationalError(
@@ -184,19 +217,28 @@ class _Borrow:
         return self._connection
 
     @staticmethod
-    async def _acquire(pool: Any, health_checks: bool) -> Any:
+    async def _acquire(pool: Any, health_checks: bool, killer: Killer | None) -> Any:
         while True:
             raw = await pool.acquire()
-            if not health_checks:
+            if health_checks:
+                try:
+                    await raw.ping(reconnect=False)
+                except BaseException as exc:
+                    await _drop(pool, raw)
+                    if isinstance(exc, asyncmy.errors.Error):
+                        continue  # dead idle connection: try another
+                    raise
+            if killer is None or killer.knows(raw):
                 return raw
             try:
-                await raw.ping(reconnect=False)
-            except BaseException as exc:
+                await killer.learn(raw)
+            except BaseException:
                 await _drop(pool, raw)
-                if isinstance(exc, asyncmy.errors.Error):
-                    continue  # dead idle connection: try another
                 raise
-            return raw
+            if raw.connected:
+                return raw
+            await _drop(pool, raw)
+            killer = None  # lost while it was asked: the next one is borrowed as it is
 
     async def __aexit__(self, *exc_info: object) -> None:
         connection = self._connection
@@ -205,6 +247,8 @@ class _Borrow:
             await connection.reset()
         finally:
             connection.release()
+            if not raw.connected:
+                self._driver._dropped(raw)
             await self._pool.release(raw)
 
 

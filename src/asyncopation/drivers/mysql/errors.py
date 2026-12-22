@@ -3,7 +3,7 @@ errors that keep the connection after a quiet stream close (Decision 5 (d))."""
 
 from __future__ import annotations
 
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import asyncmy.errors
 from django.core.exceptions import ImproperlyConfigured
@@ -102,4 +102,17 @@ def is_disconnect(exc: BaseException) -> bool:
         )
     return isinstance(raw, asyncmy.errors.OperationalError) and (
         bool(raw.args) and raw.args[0] in _DISCONNECT_CODES
+    )
+
+
+def keeps_connection(raw: Any, exc: Exception) -> bool:
+    """Only an error the server reported leaves the protocol in a known state: anything else (a
+    decoder's ``ValueError`` while a result set is being read, a malformed packet, a lost
+    connection) may leave unread packets behind, and the next borrower would fail with an
+    unrelated error."""
+    return (
+        raw.connected
+        and isinstance(exc, asyncmy.errors.Error)
+        and not isinstance(exc, asyncmy.errors.InternalError)
+        and not is_disconnect(exc)
     )

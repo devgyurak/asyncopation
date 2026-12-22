@@ -11,9 +11,10 @@ description: Start, stop, reset and troubleshoot the docker-compose test databas
 | MariaDB 11.8 | `mariadb` | 23307 | `mariadb` |
 
 User/password/database: `asyncopation` / `asyncopation` / `asyncopation`. Data lives on tmpfs.
-The MySQL/MariaDB root password is `asyncopation` too: the e2e lifespan tests use it to create a
-user per server process (the test account has no GRANT OPTION), read from
-`ASYNCOPATION_DB_ROOT_PASSWORD` when set.
+The MySQL/MariaDB root password is `asyncopation` too: the e2e lifespan tests (a user
+per server process) and the `kill_on_cancel` integration tests (a user per driver, `aokill_<epoch>_<hex>`,
+so a KILL reaches no other session) use it to create users (the test account has no GRANT OPTION). It is
+read from `ASYNCOPATION_DB_ROOT_PASSWORD` when set.
 
 `harness/settings.py` reads `ASYNCOPATION_DB` (backend), `ASYNCOPATION_DB_HOST`,
 `ASYNCOPATION_DB_NAME` (the e2e/bench servers point at the test database),

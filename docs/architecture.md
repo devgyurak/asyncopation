@@ -385,7 +385,9 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   Decision 5, ADR-0001 Decision 7); streaming buffered it does not, so that ROLLBACK closes the
   streams first and waits for another task's close. A slow consumer can hit the server's `net_write_timeout`. A cancelled
   statement makes asyncmy close the connection (a reconnect; the driver does not stop the
-  statement on the server, ADR-0003 Decision 7). `atomic_execute_many` is `False`.
+  statement on the server, ADR-0003 Decision 7). With `ASYNCOPATION["kill_on_cancel"]` it does:
+  `kill.py` holds a worker task and one connection outside the pool that send `KILL CONNECTION` for
+  every borrow that ended with its connection closed, after comparing the server's identity. `atomic_execute_many` is `False`.
   The pool is configured in `DATABASES[alias]["ASYNCOPATION"]["pool"]` (`min_size`, `max_size`,
   `timeout`, `max_waiting`, `max_idle`: idle seconds before a connection is replaced), not in
   `OPTIONS`, because Django's MySQL backend forwards every `OPTIONS` key to `MySQLdb.connect`
@@ -416,7 +418,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   when its state is unknown). Inside a transaction (autocommit off) or while a stream is open the
   connection is **discarded**: a held cursor survives a rollback, and a silent rollback would
   continue in a new implicit transaction. On MySQL / MariaDB a cancelled statement discards the
-  connection (asyncmy closes the socket and sends no `KILL QUERY`) and keeps running on the server;
+  connection (asyncmy closes the socket and sends no `KILL QUERY`) and, without `kill_on_cancel`,
+  keeps running on the server;
   a write outside a transaction may commit (ADR-0003 D7), and inside a `pin()` with no open
   transaction a later statement on the closed pinned connection raises `InterfaceError` (a later
   `begin()` there breaks the executor) (ADR-0001 6c). (PostgreSQL) A stream still open when the

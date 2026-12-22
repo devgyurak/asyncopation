@@ -25,6 +25,7 @@ from typing import Any
 
 from django.db.models import PROTECT, RESTRICT, QuerySet, signals
 from django.db.models import deletion as _deletion
+from django.test import override_settings
 
 from asyncopation.engine.runner import BatchSize, Evaluate
 from harness.catalog.models import (
@@ -51,10 +52,14 @@ from tests.support.deletion.models import (
     CustomTarget,
     Dock,
     Gate,
+    Jetty,
     LookalikeTarget,
     Node,
     Owner,
     OwnerProxy,
+    Pier,
+    Pontoon,
+    Quay,
     Root,
     Shelf,
     Target,
@@ -117,6 +122,8 @@ COLLECT_CASES: dict[str, Callable[[str], QuerySet[Any]]] = {
     "owners": lambda alias: Owner.objects.using(alias).all(),
     # collected through a base manager with prefetch_related lookups (review m9)
     "shelf-1": lambda alias: Shelf.objects.using(alias).filter(name="shelf-1"),
+    # updated from evaluated instances: an update() override Django does not call
+    "jetty-1": lambda alias: Jetty.objects.using(alias).filter(name="jetty-1"),
 }
 """QuerySets Django's collector and ours must collect alike (the store has their rows)."""
 
@@ -173,6 +180,10 @@ REFUSED: dict[str, Callable[[str], QuerySet[Any]]] = {
         name="wharf-1"
     ),
     "inherited-raw-delete-root": lambda alias: Bale.objects.using(alias).all(),
+    # a lazy field update whose QuerySet class overrides update(), or only inherits the override
+    "update-set-null": lambda alias: Pier.objects.using(alias).filter(name="pier-1"),
+    "update-beside-protect": lambda alias: Pontoon.objects.using(alias).filter(name="pontoon-1"),
+    "inherited-update-set-value": lambda alias: Quay.objects.using(alias).filter(name="quay-1"),
 }
 """QuerySets the collect core refuses with ``NotImplementedError`` (ADR-0013 Decisions 6, 9)."""
 
@@ -755,6 +766,16 @@ def decorated_spokes() -> QuerySet[Any]:
         .order_by("-position")
         .filter(hub__name="hub-2")
     )
+
+
+def delete_query_aliases(queryset: QuerySet[Any]) -> tuple[str, str]:
+    """The alias ``queryset`` reads from and the one its delete query uses, under a router whose
+    read and write answers differ."""
+    from asyncopation._django.deletion import delete_query_of
+    from tests.support.engine import routers
+
+    with override_settings(DATABASE_ROUTERS=[routers.SPLIT_PATH]):
+        return queryset.db, delete_query_of(queryset).db
 
 
 def delete_query_state(queryset: QuerySet[Any]) -> tuple[Any, ...]:

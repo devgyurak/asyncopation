@@ -251,8 +251,16 @@ def _our_events(requests: list[Any]) -> list[tuple[Any, ...]]:
     return events
 
 
-def our_delete(case: str, alias: str, scenario: str, variant: str = "postgresql") -> DeleteEvents:
-    """Our collect, then the delete core, under ``scenario``'s receivers."""
+def our_delete(
+    case: str,
+    alias: str,
+    scenario: str,
+    variant: str = "postgresql",
+    *,
+    answers: list[Any] | None = None,
+) -> DeleteEvents:
+    """Our collect, then the delete core, under ``scenario``'s receivers (``answers`` replaces the
+    case's scripted row counts)."""
     ignored: Sink = []
     with SCENARIOS[scenario](ignored):
         run = our_collect(case, alias, variant)
@@ -261,7 +269,7 @@ def our_delete(case: str, alias: str, scenario: str, variant: str = "postgresql"
         trace = drive_scripted(
             delete_core(run.plan),
             alias,
-            ANSWERS[case, variant],
+            ANSWERS[case, variant] if answers is None else answers,
             wrapper=WRAPPERS[variant](alias),
             send_signals=True,
         )
@@ -306,11 +314,16 @@ def _recorded_django_io(events: Sink, answers: list[Any]) -> Generator[None]:
 
 
 def django_delete(
-    case: str, alias: str, scenario: str, variant: str = "postgresql"
+    case: str,
+    alias: str,
+    scenario: str,
+    variant: str = "postgresql",
+    *,
+    answers: list[Any] | None = None,
 ) -> DeleteEvents:
     """Django's collect, then ``Collector.delete()``, under ``scenario``'s receivers."""
     events: Sink = []
-    answers = list(ANSWERS[case, variant])
+    answers = list(ANSWERS[case, variant] if answers is None else answers)
     with SCENARIOS[scenario](events):
         run = django_collect(case, alias, variant)
         if run.error is not None:

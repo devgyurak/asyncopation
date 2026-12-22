@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=c47f5627f680 -->
+<!-- i18n: source=README.md source-sha256=4de2efa14629 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -305,7 +305,10 @@ author = await afetch(books[0], "author")  # 지연된 `author_id`를 먼저 로
 `.all()`을 호출한다. 클래스가 `delete()`, `adelete()`, `_raw_delete()` 중 하나를 오버라이드한
 QuerySet(소프트 삭제)은 아무것도 실행하기 전에 `NotImplementedError`로 거부되며, 관련 모델의 그런
 QuerySet에 빠른 삭제(fast delete)로 닿는 삭제도 마찬가지다. `adelete()`는 오버라이드를 건너뛰고 행을
-삭제해 버리기 때문이다. 대신 직접 정의한 메서드를 호출하라.
+삭제해 버리기 때문이다. 대신 직접 정의한 메서드를 호출하라. 삭제가 관련 모델의 외래 키를 바꿔야
+하는데(`SET_NULL`, `SET(value)`) 그 모델의 기본 매니저(base manager) QuerySet이 `update()`를
+오버라이드한 경우도, 관련 행을 수집하는 동안 아무것도 쓰기 전에 거부된다. Django는 그 `update()`를
+호출하기 때문이다.
 
 ```python
 from asyncopation import aq
@@ -320,7 +323,8 @@ Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 OR
 - 먼저 관련 행을 수집하고(읽기만 한다), 그다음 삭제를 트랜잭션 하나에서 실행한다
   (`async_atomic(savepoint=False)`. 사용자의 `async_atomic` 블록 안이면 그 블록에 합류한다). 삭제를
   거부하는 것 - `ProtectedError`, `RestrictedError`, 지원하지 않는 핸들러 - 은 아무것도 쓰기 전에
-  발생한다. 사용자 블록 안에서 실패를 잡더라도 블록은 표시된 채로 남으므로, 블록이 끝날 때
+  발생하며, 그것을 잡으면 사용자 블록은 계속 쓸 수 있다. 삭제 자체의 실패(데이터베이스 오류, 시그널
+  리시버의 예외)를 사용자 블록 안에서 잡으면 블록은 표시된 채로 남으므로, 블록이 끝날 때
   `TransactionManagementError`가 발생한다(ADR-0011).
 - 지원하는 `on_delete`: `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`,
   `DO_NOTHING`, 그리고 Django 6.1의 `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT`(데이터베이스에

@@ -13,6 +13,7 @@ Scenarios
                         one module-level atomic() / async_atomic() instance shared by concurrent
                         requests (aopt: `harness.site.aopt_orders`); its commit hook sets the
                         `X-Order-Hooked: true` response header once the transaction committed
+    authors/<pk>/delete/ (POST) a delete with its cascade (`harness.site.deletes`)
 """
 
 from __future__ import annotations

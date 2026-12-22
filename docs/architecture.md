@@ -8,7 +8,7 @@ read path (`aq(qs)`: `alist`, `aget`, `afirst`, `acount`, `aexists`, `async for`
 manager-level `aobjects`: the same evaluators except `async for`, #72) and the query observers and
 interceptors (`observe`, `intercept`, `QueueObserver`; #4, ADR-0005), the async query capture built
 on them (`asyncopation.testing.capture_queries` / `assert_num_queries`; #9, ADR-0005 Decision 7),
-transactions (`async_atomic`, `on_commit`; #19, ADR-0011) and deletes (`aq(qs).adelete()`; #22,
+transactions (`async_atomic`, `on_commit`; #19, ADR-0011) and deletes (`aq(qs).adelete()`, `adelete(obj)`; #22,
 ADR-0013); the MySQL/MariaDB (asyncmy) driver and its server-info probe (#7a) are
 implemented as well, and the read path, the manager-level `aobjects`, the transactions, the deletes,
 the executors, the observers and interceptors and the ASGI lifespan run on MySQL and MariaDB like
@@ -232,8 +232,13 @@ the rows of a PROTECT / RESTRICT relation are loaded whole (not `.only()`: they 
 error), a fast-delete QuerySet whose class overrides `_raw_delete` is refused, and so is a `SET_NULL` /
 `SET(value)` relation whose QuerySet class overrides `update`; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
 (identity, `SKIP_COLLECTION`, the `SET(...)` closure's shape) and run inline; `SET(callable)`,
-custom handlers and - until #22's last PR - multi-table parents and `GenericRelation` raise
-`NotImplementedError`, all before any write. `CollectorState` in `_django.deletion` is the
+custom handlers and a private field with its own `bulk_related_objects` raise `NotImplementedError`,
+all before any write. The parents of multi-table children are taken from the children (cached, or
+built from their columns) or loaded with one `Evaluate` per batch, never read through the
+descriptor; a `GenericRelation`'s ContentType comes from `engine.content_types`.
+`collect_instance_core` is the same for one instance (`deletion.adelete(obj)`, which refuses a model
+overriding `delete` or `adelete` when it is called), whose deferred key
+fields it loads first (`engine.deferred`). `CollectorState` in `_django.deletion` is the
 Collector without I/O. `deletion.delete.delete_core` (driven by `run_core` on the plan's alias) is
 `Collector.delete`: the single-object fast path in `MarkForRollbackOnError`, otherwise one
 `Atomic(savepoint=False)` with `SendSignal` (`pre_delete` / `post_delete`, yielded only while the

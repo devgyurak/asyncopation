@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=e7422542d965 -->
+<!-- i18n: source=README.md source-sha256=825343cc7f91 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -369,8 +369,22 @@ deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
 await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
 ```
 
+인스턴스 하나는 함수 `adelete(obj)`로 삭제한다. `obj.delete()`와 키워드 인자(`using`, `keep_parents`),
+결과, 시그널, pk 초기화가 같다. Django가 이미 `obj.adelete()`를 정의하고 있어서 함수로 제공한다.
+
+```python
+from asyncopation import adelete
+
+deleted, per_model = await adelete(book)
+await adelete(restaurant, keep_parents=True)  # keeps the row of its parent model, Place
+```
+
+`delete()`나 `adelete()`를 오버라이드한 모델은 위의 QuerySet과 같은 이유로 아무것도 실행하기 전에
+`NotImplementedError`로 거부된다. 그 모델의 메서드를 직접 호출하라. 그 메서드 안에서는
+`await aq(Model.objects.filter(pk=self.pk)).adelete()`로 행을 삭제할 수 있다.
+
 Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 ORM을 스레드에서
-실행한다(`sync_to_async`). `aq(...)`를 쓰라. 동작 방식과 Django와 다른 점:
+실행한다(`sync_to_async`). `aq(...)`와 `adelete(obj)`를 쓰라. 동작 방식과 Django와 다른 점:
 
 - 먼저 관련 행을 수집하고(읽기만 한다), 그다음 삭제를 트랜잭션 하나에서 실행한다
   (`async_atomic(savepoint=False)`. 사용자의 `async_atomic` 블록 안이면 그 블록에 합류한다). 삭제를
@@ -384,8 +398,13 @@ Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 OR
   핸들러는 삭제가 그 관계에 닿는 즉시 `NotImplementedError`를 낸다. 삭제되는 객체를 참조하는 행이
   없어도 마찬가지다. 데이터베이스를 조회하는 `SET_DEFAULT` 기본값은 `SynchronousOnlyOperation`을
   낸다.
-- 아직 지원하지 않는 것(`NotImplementedError`, #22): 다중 테이블 상속 자식(그 부모 행) 삭제와
-  `GenericRelation`이 있는 모델. 인스턴스 형태 `adelete(obj)`는 이들과 함께 추가된다.
+- 다중 테이블 상속 자식의 부모 행과 `GenericRelation`의 행은 함께 삭제된다. 필드가 로드되지 않은
+  부모는 삭제하는 데이터베이스에서 배치당 쿼리 하나로 읽는다(Django는 read 라우터가 고른
+  데이터베이스에서 자식마다 쿼리 하나). Django의 `FETCH_RAISE` 모드인 인스턴스도 마찬가지로 삭제되며,
+  이때 `obj.delete()`는 `FieldFetchBlocked`를 낸다(이 모드에서 관계가 읽는 키를 defer한 인스턴스도 같으며,
+  `adelete(obj)`는 그 키를 로드한다). `ContentType` 행이 없으면 아무것도 삭제하기 전에
+  `ContentType.DoesNotExist`를 내고(Django는 행을 만든다), 자체 `bulk_related_objects()`를 가진
+  private 필드(서드파티 generic relation)는 `NotImplementedError`를 낸다.
 - 리시버: 동기 리시버는 Django 자체 연결로 스레드에서 실행되며, 삭제 트랜잭션 밖에 있다(그 쓰기는
   삭제와 함께 롤백되지 않고, 그곳에서 Django의 `transaction.on_commit`은 즉시 실행되며, 삭제가 쥔 행
   잠금을 기다릴 수 있다 - `lock_timeout` / `innodb_lock_wait_timeout`을 설정하라). async 리시버는
@@ -398,7 +417,7 @@ Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 OR
   await와 다음 쿼리 사이에 리시버가 만든 태스크는 블록을 물려받지 않고, 끝난 블록이 공유 컨텍스트로
   되돌아올 수 있다(그 데이터베이스에서 다른 리시버가 나중에 실행하는 쿼리는 `ConcurrentQueryError`를
   낸다). 삭제가 끝나면 호출자의 컨텍스트는 정리되지만, 직접 await한 `Signal.asend`나 Django 자신이 보내는 시그널(동시성과 트랜잭션 참고)은 정리되지 않는다.
-  리시버가 받는 인스턴스는 지연 관계 접근 시 예외를 낸다. `afetch()`를 쓰라. 시그널은 그 모델에 리시버가 연결되어 있을 때만
+  리시버가 받는 인스턴스는 지연 관계 접근 시 예외를 낸다. `afetch()`를 쓰라(`adelete(obj)`에 넘긴 인스턴스는 자기 fetch mode를 유지한다). 시그널은 그 모델에 리시버가 연결되어 있을 때만
   보낸다. 리시버가 없으면 삭제는 시그널을 하나도 보내지 않는다.
 - 삭제되는 QuerySet의 `prefetch_related()`와 관련 모델 base 매니저의 `prefetch_related()`는
   무시된다(Django는 prefetch 쿼리를 실행한 뒤 버린다).

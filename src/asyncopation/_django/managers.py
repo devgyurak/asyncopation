@@ -15,7 +15,7 @@ import weakref
 from types import CodeType, FunctionType
 from typing import Any
 
-from django.db.models import Manager
+from django.db.models import Manager, QuerySet
 from django.db.models.manager import BaseManager
 
 __all__ = [
@@ -24,6 +24,7 @@ __all__ = [
     "BaseManager",
     "default_manager",
     "is_queryset_copy",
+    "is_queryset_only",
 ]
 
 # `co_qualname` of the copies `_get_queryset_methods` makes (a drift test pins it).
@@ -82,3 +83,29 @@ def is_queryset_copy(manager: Any, name: str) -> bool:
 def default_manager(model: Any) -> Any:
     """``model._default_manager``: the per-class manager copy whose ``model`` is ``model``."""
     return model._default_manager
+
+
+def is_queryset_only(manager: Any, name: str) -> bool:
+    """Whether Django keeps the QuerySet method ``name`` off ``manager`` (``queryset_only = True``
+    on the manager's QuerySet class or a base: Django's ``delete``, ``adelete`` and
+    ``resolve_expression``, plus any custom method a user marked)."""
+    manager_class = type(manager)
+    names = _QUERYSET_ONLY.get(manager_class)
+    if names is None:
+        queryset_class = getattr(manager_class, "_queryset_class", None) or QuerySet
+        names = _QUERYSET_ONLY[manager_class] = _queryset_only_names(queryset_class)
+    return name in names
+
+
+_QUERYSET_ONLY: weakref.WeakKeyDictionary[type, frozenset[str]] = weakref.WeakKeyDictionary()
+"""The ``queryset_only`` names of each manager class's QuerySet class (``AsyncObjects.__getattr__``
+asks only for a name the manager lacks)."""
+
+
+def _queryset_only_names(queryset_class: type) -> frozenset[str]:
+    """The names whose nearest definition in ``queryset_class``'s MRO is marked ``queryset_only``."""
+    names: dict[str, bool] = {}
+    for klass in reversed(queryset_class.__mro__):
+        for attribute, value in vars(klass).items():
+            names[attribute] = bool(getattr(value, "queryset_only", False))
+    return frozenset(attribute for attribute, only in names.items() if only)

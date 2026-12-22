@@ -18,7 +18,7 @@ RAISING_MODES = [
     pytest.param(FETCH_RAISE_PEERS, id="fetch-raise-peers"),
 ]
 
-IMPLEMENTED_ASYNC_METHODS = frozenset({"alist", "aget", "afirst", "acount", "aexists"})
+IMPLEMENTED_ASYNC_METHODS = frozenset({"alist", "aget", "afirst", "acount", "aexists", "adelete"})
 
 _EXECUTOR_STATEMENTS = ("fetch_all", "execute", "execute_many", "stream")
 
@@ -90,6 +90,17 @@ def sync_evaluator_names() -> list[str]:
     from asyncopation.query.queryset import _SYNC_EVALUATORS
 
     return sorted(_SYNC_EVALUATORS)
+
+
+def manager_sync_evaluator_names() -> list[str]:
+    """The sync evaluators a manager has (Django keeps the queryset-only ``delete`` off managers)."""
+    from django.db.models import QuerySet
+
+    return [
+        name
+        for name in sync_evaluator_names()
+        if not getattr(vars(QuerySet).get(name), "queryset_only", False)
+    ]
 
 
 def related_books_manager() -> Any:

@@ -1,7 +1,7 @@
-<!-- i18n: source=README.md source-sha256=58925c8a6c9b -->
+<!-- i18n: source=README.md source-sha256=91cefb840d24 -->
 # Asyncopation
 
-> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다. 반환된 인스턴스의 정방향 외래 키, 일대일 관계와 역방향 일대일 관계는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
+> **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은
 `sync_to_async`로 스레드를 오가는 대신 네이티브 async 드라이버(PostgreSQL은 psycopg3,
@@ -74,6 +74,10 @@ titles = await aq(Book.objects.values_list("title", flat=True)).alist()
 
 `aq()`는 넘겨받은 QuerySet의 복제본을 감싼다(예외는 결과 캐시가 이미 채워진 QuerySet이며, `alist()`는 그 캐시를 읽기만 한다. prefetch된 관계 매니저나 사용자 정의 메서드가 돌려주는 보관된 QuerySet이 여기에 해당한다). 따라서 `alist()`는 래퍼 자신의 캐시를 채울 뿐 사용자의 QuerySet은 건드리지 않는다. 클래스 속성에 보관한 QuerySet이 이후 요청에 오래된 행을 돌려주는 일이 없다. 조합에도 같은 규칙이 적용된다(`aq(Book.objects.none()) | qs`, `.union(qs)`는 Django가 `qs` 자체를 돌려주지만 결과는 복제본이다). 사용자 정의 체이닝 메서드는 새 QuerySet을 돌려줘야 한다. 인자 안에 중첩된 래퍼(`Prefetch(queryset=aq(...))`, 리스트, `Q`)는 풀리지 않으며 지원하지 않는다. 대신 `.queryset`을 넘긴다. `|`, `&`, `^`에서는 래퍼를 왼쪽에 두어야 한다. `QuerySet | aq(...)`는 래퍼에 위임하지 않는 Django 연산자를 그대로 실행하므로 `aq()`의 예외 발생 fetch 모드가 적용되지 않은 일반 QuerySet을 돌려준다. 결과 캐시가 이미 채워진 QuerySet(prefetch된 관계 매니저, 동기로 평가된 QuerySet)을 감싸면 그 캐시의 인스턴스는 처음 로드될 때의 fetch 모드를 유지하며, 그 모드는 동기로 지연 로드할 수 있다(`aq()`의 예외 발생 모드가 아니다). Manager가 막 만든 QuerySet은 그대로 사용한다(`Manager.get_queryset()`은 Django의 매니저와 관계 매니저처럼 새 QuerySet을 돌려준다고 가정한다). `aq()`와 `aobjects`는 예외를 내는 fetch 모드를 적용한다. 로드되지 않은 관계나 deferred 필드에 접근하면 동기 쿼리를
 실행하는 대신 `FieldFetchBlocked`(Django의 메시지에 `afetch()`를 안내하는 note가 붙는다)가 발생한다.
+인스턴스는 생성이 끝난 뒤에야 이 모드를 받는다(Django의 `from_db()`는 `__init__` 뒤에 모드를 설정한다).
+`__init__`, `pre_init` / `post_init` 핸들러, `super().from_db()`가 반환되기 전의 `from_db()` 오버라이드에
+있는 코드는 Django의 기본값 `FETCH_ONE`을 보므로, 그곳의 지연 접근은 이벤트 루프에서
+`SynchronousOnlyOperation`을 낸다(sync ORM은 그 자리에서 쿼리한다).
 이 모드는 `FETCH_PEERS`처럼 peers도 추적하는 Django의 `FETCH_RAISE`다(내부 이름 `FETCH_RAISE_PEERS`, ADR-0010).
 한 쿼리가 로드한 인스턴스는 peers 리스트를 공유하므로, `afetch()`(아래)는 그 인스턴스 전체의 관계를 쿼리 한 번으로
 로드한다. 인스턴스를 pickle하면 모드는 `asyncopation._django.fetch_modes`에 대한 참조로 저장되므로, unpickle하려면
@@ -83,7 +87,7 @@ Asyncopation이 설치돼 있어야 한다. Django의 `FETCH_RAISE`인 QuerySet�
 `raw()`(래핑되지 않은 `RawQuerySet`을 돌려주게 된다)는 `NotImplementedError`를 낸다. 일치할 수 없는
 `QuerySet`(`.none()`, `pk__in=[]`)은 SQL을 실행하지 않지만, 읽기 API는 먼저 해당 alias의 풀을 연다(ADR-0004).
 PostgreSQL, MySQL, MariaDB의 읽기 API는 `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()`, `async for`이다
-(`prefetch_related`는 아직 없다).
+(`prefetch_related`는 아직 없다). related manager는 아래를 보라.
 
 `aq()`나 `aobjects`를 거쳐 발생한 일부 Django deprecation 경고는 호출한 줄이 아니라 Asyncopation
 파일을 위치로 가리킨다. 인자 없는 `select_related()`, 컬럼 별칭의 `%`, JSONField `exact=None`,
@@ -158,9 +162,56 @@ password=make_password(password))` 같은 서브클래스 메서드로 만들 �
 
 `aobjects`는 교체되어 쓰이지 않는 모델을 거부하지 않으므로, 실제로 사용하는 모델에 붙여야 한다.
 
+### related manager와 generic relation
+
+`aq()`는 QuerySet을 받듯이 related manager도 받는다. 역방향 외래 키, 양방향 다대다, composite pk의
+역방향 외래 키, generic relation 모두 모든 평가 메서드와 체이닝이 된다. prefetch된 manager는 sync
+manager처럼 prefetch 캐시에서 읽으며 SQL을 실행하지 않는다.
+
+```python
+books = await aq(author.books.filter(published=True)).alist()
+tags = await aq(book.tags).acount()
+has_editions = await aq(book.editions).aexists()  # composite pk의 역방향 외래 키
+```
+
+generic relation(`GenericRelation`, 예: `author.comments`)은 `aq()`가 실행되기 전에 ContentType이
+필요하다. Django의 descriptor가 `author.comments`를 읽을 때 ContentType을 조회하고, ContentType
+캐시가 비어 있으면 그 조회는 동기 쿼리이므로 코루틴에서는 `SynchronousOnlyOperation`을 낸다. 먼저
+`aprime_content_types()`로 Django의 캐시를 채워라. 이 헬퍼는 조회를 Asyncopation의 드라이버에서
+실행한다(ADR-0012).
+
+```python
+import asyncopation
+
+# 시작할 때 한 번(예: lifespan 핸들러에서 `await asyncopation.setup()` 다음에):
+# default 데이터베이스의 모든 ContentType 행, 쿼리 하나
+await asyncopation.aprime_content_types()
+
+# 또는 모델별로. 이미 캐시된 모델은 쿼리가 없다
+await asyncopation.aprime_content_types(Author, Book)
+
+# 데이터베이스별로: 캐시는 alias별이고, descriptor는 인스턴스를 읽어 온 alias를 읽는다
+await asyncopation.aprime_content_types(Author, using="replica")
+comments = await aq(author.comments).alist()  # "replica"에서 읽은 author
+```
+
+- 인자 없이 부르면(빈 리스트를 풀어 넘긴 `aprime_content_types(*[])`도 같다) alias의 행을 읽지만
+  **누락된 행은 알리지 않는다**. ContentType 행이 없는 모델은
+  generic relation을 읽을 때 여전히 쿼리한다(그리고 `SynchronousOnlyOperation`을 낸다). 누락을
+  알리려면 모델을 넘겨라. 행이 없는 모델은 찾은 행을 캐시한 뒤 `ContentType.DoesNotExist`를 낸다.
+  헬퍼는 행을 만들지 않는다(Django 자신의 조회는 만든다). `migrate`를 실행하라.
+- 인스턴스를 넘겨도 그 인스턴스를 읽어 온 alias가 채워지지는 않는다. `using=instance._state.db`를
+  넘겨라.
+- `using=None`은 라우터가 ContentType에 고르는 alias를 채운다. generic relation을 거치는
+  조인(`Book.objects.filter(comments__body=...)`)이 Django가 SQL을 만드는 동안 읽는 alias도 이것이며,
+  캐시가 비어 있으면 그 조인은 `CompileOnlyConnectionError`를 낸다.
+- 캐시는 프로세스 전역이고 Django는 `ContentType.objects.clear_cache()`(`flush`,
+  `TransactionTestCase`, `remove_stale_contenttypes`)에서 비운다. 그 뒤에는 다시 채워라.
+- `INSTALLED_APPS`에 `django.contrib.contenttypes`가 있어야 한다(없으면 `ImproperlyConfigured`).
+  `import asyncopation`은 그것을 import하지 않는다.
 ## 관계 로드하기: `afetch()`
 
-`aq()` / `aobjects`가 로드하지 않은 관계를 읽으면 `FieldFetchBlocked`가 발생한다. 관계는
+`aq()` / `aobjects`가 로드하지 않은 관계나 지연된 필드를 읽으면 `FieldFetchBlocked`가 발생한다.
 `afetch()`로 로드하며(ADR-0010), 그 뒤에는 일반 속성 접근이 동작한다.
 
 ```python
@@ -178,6 +229,10 @@ author = await afetch(books[0], "author")  # `books`의 모든 책의 저자: �
 books[1].author  # 이미 로드됨: 쿼리도 오류도 없다
 profile = await afetch(author, "profile", mode=AFETCH_ONE)  # 이 저자만
 AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(...)`
+
+books = await Book.aobjects.only("id").alist()
+title = await afetch(books[0], "title")  # 모든 책의 제목: 쿼리 한 번
+author = await afetch(books[0], "author")  # 지연된 `author_id`를 먼저 로드한다: 쿼리 두 번
 ```
 
 - `await afetch(instance, name)`은 Django의 `FETCH_PEERS`(기본값, `AFETCH_PEERS`) 또는
@@ -192,21 +247,110 @@ AsyncFetch.attach(User)  # 수정할 수 없는 모델에서 `await user.afetch(
   (Django 6.1.3은 그 읽기에서 None을 돌려주고 다음 읽기에서 예외를 발생시키며, 6.1.4는 두 번 모두
   예외를 발생시킨다), 혼자이면 `DoesNotExist`가 발생하고 아무것도 캐시되지 않는다.
 - 지원하는 이름: 정방향 외래 키와 일대일 관계(MTI 부모 링크 포함. `AFETCH_ONE`은 자식의 컬럼으로
-  쿼리 없이 부모를 만든다), 역방향 일대일 관계. 이미 로드된 관계(`select_related`, 앞선 `afetch()`,
+  쿼리 없이 부모를 만든다), 역방향 일대일 관계, 필드 이름이나 attname으로 지정한 지연된 필드
+  (`"title"`, `"author_id"`). 이미 로드된 관계나 필드(`select_related`, `only()`, 앞선 `afetch()`,
   대입)는 쿼리를 실행하지 않는다. 역방향 외래 키, 다대다, `GenericRelation`은 `TypeError`가
-  발생하므로 `aq(instance.<name>)`을 평가한다. 필드(`afetch(book, "title")`), `GenericForeignKey`,
-  키 컬럼이 지연된 관계는 아직 `NotImplementedError`가 발생한다(#15).
+  발생하므로 `aq(instance.<name>)`을 평가한다. `GenericForeignKey`는 아직 `NotImplementedError`가
+  발생한다(#15).
+- 지연된 필드는 Django의 `DeferredAttribute`가 로드하는 방식대로 로드된다. peer가 있으면 그 필드가
+  없는 모든 peer에 대해 `in_bulk()` 쿼리 한 번으로 로드한다(행이 사라진 peer는 지연된 채로 남고, 그
+  peer가 인스턴스 자신이면 `DoesNotExist`가 발생한다). 혼자이면 Django의 `refresh_from_db(fields=[...])`
+  쿼리로 로드하며, 행이 사라졌으면 `DoesNotExist`가 발생하고, Django처럼 다시 로드한 컬럼에 속한 캐시된
+  관계를 버린다(`author_id`를 다시 로드한 책에 캐시된 저자, MTI 자식의 부모 링크). MTI 부모의 pk는
+  쿼리 없이 자식의 링크에서 가져온다. 값은 클래스 속성을 통해 읽으므로 `FileField`는 `FieldFile`을
+  돌려준다. 저장되지 않은 인스턴스는 Django의 `AttributeError`가 발생한다.
+- 키 컬럼이 지연된 관계(`only("id")` 뒤 `afetch(book, "author")`)는 Django의 순서대로, 호출의 모드로
+  키를 먼저 로드한 뒤 관계를 로드한다: 쿼리 두 번. 모든 peer의 관계를 로드할 때 키가 여전히 없는
+  peer(행이 사라진 peer)는 자신의 키를 따로 로드하며, Django처럼 그 `DoesNotExist`가 호출을 끝낸다.
+  모델의 기본 매니저가 그 관계를 따라가면(`select_related`) Django처럼 키를 다시 로드할 때 관계 객체의
+  복사본도 함께 온다. 그래도 관계 자체의 쿼리는 실행되고, 캐시되는 것은 그 쿼리의 객체다(일대일
+  관계라면 그 객체가 사용자의 인스턴스를 가리킨다). 그 쿼리가 실행되는 동안 복사본은 인스턴스에서
+  떼어 두며(그 사이 같은 관계를 요청한 다른 `afetch()`는 직접 로드한다), 호출이 실패하면 되돌려 놓는다.
 - `afetch()`가 로드하는 모든 객체는 호출한 인스턴스의 모드와 상관없이 접근 시 예외를 발생시키며,
   한 쿼리가 로드한 객체끼리는 peer이므로 그 객체들에 대한 다음 `afetch()`도 한 번에 로드된다.
-- 다른 태스크와 함께: 쿼리가 실행되는 동안 다른 태스크가 캐시한 관계는 유지되고 반환된다. 그 사이
-  다른 태스크가 인스턴스의 키를 바꾸면 `afetch()`는 새 키로 다시 실행된다(그 태스크가 캐시한 관계는
-  쿼리 없이 반환된다). 취소된 `afetch()`는 모든
-  관계 캐시를 그대로 둔다.
+- 다른 태스크와 함께: 쿼리가 실행되는 동안 다른 태스크가 캐시한 관계나 쓴 필드 값은 유지되고
+  반환된다. 예외는 필드를 인스턴스 하나로 다시 로드할 때(`refresh_from_db`의 write-back) 갱신되는
+  관계 캐시다. Django처럼 그 로드가 캐시를 교체하거나 지우며(MTI 자식의 부모 링크, non-concrete 관계), 관계는
+  다음 접근 때 다시 로드된다(그 태스크가 키도 썼다면 호출은 그 키를 유지한다. Django는 부모 링크의 값을 쓴다. ADR-0010
+  Decision 2). 그 사이 다른 태스크가 인스턴스의 키(필드라면 pk)를 바꾸면 `afetch()`는 새 키로 다시
+  실행된다(그 태스크가 캐시한 관계는 쿼리 없이 반환된다). pk가 바뀐 peer는 지연된 채로 남는다.
+  취소된 `afetch()`는 모든 관계 캐시와 필드를 그대로 두며, 관계 쿼리 전에 로드한 키 컬럼은 로드된
+  채로 남는다(키를 다시 로드할 때 `select_related` 기본 매니저에서 복사된 관계 객체는 되돌려 놓는다. 중단된
+  Django 접근도 그렇게 남긴다).
 - 지원하지 않는 것: 기본 매니저가 select for update를 하는 관계 모델을 쿼리로 로드하는 경우
   (`NotImplementedError`. Django는 그 경우 트랜잭션이 필요하다. `AFETCH_ONE`이 자식의 컬럼으로 만드는 MTI
-  부모는 쿼리를 실행하지 않으므로 거부되지 않는다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
+  부모는 쿼리를 실행하지 않으므로 거부되지 않는다)나 기본 매니저가 자체 `prefetch_related()` lookup을
+  가진 관계 모델(관계의 키가 지연되어 있으면 Django처럼 키 쿼리가 먼저 실행된다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
   `get_prefetch_querysets`를 재정의한 Django 관계 디스크립터의 서브클래스(`NotImplementedError`).
   그 밖의 서브클래스는 기반 클래스처럼 처리되며, 그 서브클래스의 `__get__`은 호출되지 않는다.
+  필드의 경우: 기본 매니저가 select for update를 하거나 자체 `prefetch_related()` lookup을 가진 모델,
+  `fetch_one`, `fetch_many`, `_check_parent_chain`을 재정의한 `DeferredAttribute`의 서브클래스
+  (`FileDescriptor`처럼 `__get__`이나 `__set__`을 재정의한 서브클래스는 그대로 사용된다),
+  `width_field` / `height_field`가 있는 `ImageField`의 로드(그 `post_init` 핸들러가 지연된 크기
+  필드를 동기로 읽는다. 이미 로드된 값은 그대로 반환된다)는 `NotImplementedError`가 발생한다. Django가
+  사용자 정의 디스크립터 클래스(`DeferredAttribute`가 아닌 클래스 속성)를 통해 지연된 키를 읽게 되는
+  관계나 필드도 마찬가지다. 모델이 재정의한 `refresh_from_db()`는 호출되지
+  않는다. Django는 인스턴스 하나 경로에서 그것을 호출한다. `fetch_mode`를 `super().from_db()`에
+  넘기고 그 뒤에서 다시 로드한 행의 다른 지연된 필드를 읽는 `from_db()` 오버라이드는 `FieldFetchBlocked`를
+  받는다(Django는 쿼리한다).
+  `__init__`이나 `post_init` 핸들러에서 그렇게 하면 `aq()`(위)와 마찬가지로
+  `SynchronousOnlyOperation`이 발생한다.
+
+## 데이터 삭제하기
+
+`await aq(qs).adelete()`는 `qs.delete()`와 같다. `(total, {"app.Model": count, ...})`를 돌려주고,
+삭제가 닿는 모델의 `on_delete` 규칙을 모두 따르며 `pre_delete` / `post_delete`를 보낸다
+([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). Django 매니저와 마찬가지로 매니저
+수준에는 `adelete()`가 없고, 매니저를 감싼 래퍼(`aq(Book.objects)`)에도 없으므로 먼저 필터링하거나
+`.all()`을 호출한다. 클래스가 `delete()`, `adelete()`, `_raw_delete()` 중 하나를 오버라이드한
+QuerySet(소프트 삭제)은 아무것도 실행하기 전에 `NotImplementedError`로 거부되며, 관련 모델의 그런
+QuerySet에 빠른 삭제(fast delete)로 닿는 삭제도 마찬가지다. `adelete()`는 오버라이드를 건너뛰고 행을
+삭제해 버리기 때문이다. 대신 직접 정의한 메서드를 호출하라.
+
+```python
+from asyncopation import aq
+
+deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
+await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
+```
+
+Django 자체의 `QuerySet.adelete()` / `Model.adelete()`는 여전히 동기 ORM을 스레드에서
+실행한다(`sync_to_async`). `aq(...)`를 쓰라. 동작 방식과 Django와 다른 점:
+
+- 먼저 관련 행을 수집하고(읽기만 한다), 그다음 삭제를 트랜잭션 하나에서 실행한다
+  (`async_atomic(savepoint=False)`. 사용자의 `async_atomic` 블록 안이면 그 블록에 합류한다). 삭제를
+  거부하는 것 - `ProtectedError`, `RestrictedError`, 지원하지 않는 핸들러 - 은 아무것도 쓰기 전에
+  발생한다. 사용자 블록 안에서 실패를 잡더라도 블록은 표시된 채로 남으므로, 블록이 끝날 때
+  `TransactionManagementError`가 발생한다(ADR-0011).
+- 지원하는 `on_delete`: `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`,
+  `DO_NOTHING`, 그리고 Django 6.1의 `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT`(데이터베이스에
+  맡긴다). `SET(callable)` - Django의 `on_delete=SET(get_sentinel_user)` 관용구 - 과 사용자 정의
+  핸들러는 삭제가 그 관계에 닿는 즉시 `NotImplementedError`를 낸다. 삭제되는 객체를 참조하는 행이
+  없어도 마찬가지다. 데이터베이스를 조회하는 `SET_DEFAULT` 기본값은 `SynchronousOnlyOperation`을
+  낸다.
+- 아직 지원하지 않는 것(`NotImplementedError`, #22): 다중 테이블 상속 자식(그 부모 행) 삭제와
+  `GenericRelation`이 있는 모델. 인스턴스 형태 `adelete(obj)`는 이들과 함께 추가된다.
+- 리시버: 동기 리시버는 Django 자체 연결로 스레드에서 실행되며, 삭제 트랜잭션 밖에 있다(그 쓰기는
+  삭제와 함께 롤백되지 않고, 그곳에서 Django의 `transaction.on_commit`은 즉시 실행되며, 삭제가 쥔 행
+  잠금을 기다릴 수 있다 - `lock_timeout` / `innodb_lock_wait_timeout`을 설정하라). async 리시버는
+  Django의 `TaskGroup`에서 실행되므로, 삭제 트랜잭션 안에서는 asyncopation으로 그 데이터베이스를
+  조회하거나 `on_commit`을 호출할 수 없다(`ConcurrentQueryError`). 한 시그널의 async 리시버는 모두
+  컨텍스트 하나를 공유한다. 한 리시버의 `async_atomic` 블록은 다른 리시버에게도 보이며, 그러면 다른
+  리시버는 그 데이터베이스에서 `ConcurrentQueryError`를 받는다(그 데이터베이스에 두 번째 블록을 여는
+  것도 거부된다). 다른 리시버가 Django의 네이티브 async 메서드(`acreate()`, `aget()`, ... 는
+  `sync_to_async`에서 실행된다)나 중첩 시그널을 await해도 리시버는 자기 블록을 유지한다. 하지만 그런
+  await와 다음 쿼리 사이에 리시버가 만든 태스크는 블록을 물려받지 않고, 끝난 블록이 공유 컨텍스트로
+  되돌아올 수 있다(그 데이터베이스에서 다른 리시버가 나중에 실행하는 쿼리는 `ConcurrentQueryError`를
+  낸다). 삭제가 끝나면 호출자의 컨텍스트는 정리되지만, 직접 await한 `Signal.asend`나 Django 자신이 보내는 시그널(동시성과 트랜잭션 참고)은 정리되지 않는다.
+  리시버가 받는 인스턴스는 지연 관계 접근 시 예외를 낸다. `afetch()`를 쓰라. 시그널은 그 모델에 리시버가 연결되어 있을 때만
+  보낸다. 리시버가 없으면 삭제는 시그널을 하나도 보내지 않는다.
+- 삭제되는 QuerySet의 `prefetch_related()`와 관련 모델 base 매니저의 `prefetch_related()`는
+  무시된다(Django는 prefetch 쿼리를 실행한 뒤 버린다).
+  수집된 인스턴스의 pk는 삭제 후 Django와 마찬가지로 `None`이 된다.
+- 삭제되는 QuerySet의 `.defer()` / `.only()`는 무시되며, 인스턴스가 만들어지는 동안 필드를 읽을 수
+  있는 관련 모델(`post_init` 리시버, `__init__` 또는 `from_db` 오버라이드)은 통째로 로드된다. Django라면
+  그런 필드를 인스턴스마다 쿼리 하나씩으로 로드할 것이다. `ProtectedError` / `RestrictedError`의
+  객체도 통째로 로드되므로, 오류 후에 그 객체를 읽어도 쿼리가 실행되지 않는다.
 
 ## MySQL / MariaDB
 
@@ -235,7 +379,9 @@ DATABASES = {
 
 `timeout`은 획득 타임아웃(`OperationalError`)이고, `max_waiting`은 진행 중인 획득 수를 제한하며(0: 제한 없음),
 `max_idle`은 그 시간(초) 이상 유휴 상태인 연결을 재생성한다(PostgreSQL의 `max_lifetime`처럼 총 수명이 아니다). PostgreSQL 별칭에 `ASYNCOPATION` 키를 쓰면 `ImproperlyConfigured`이다(`OPTIONS["pool"]`를 쓴다). 풀 크기 기본값은 #8 벤치마크 전까지 잠정값이다. 실행 중에 취소된 문장은
-재연결 비용이 들고, 서버는 그 문장을 계속 실행한다(asyncmy는 소켓만 닫고 `KILL QUERY`를 보내지 않는다. 서버는 대기 자체가 연결을 확인하는 경우가 아니면 다음에 소켓에 쓸 때에야 끊긴 것을 알아채므로, 쓰기와 행 lock 대기는 끝까지 실행된다). 행 lock 대기는 lock을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어지고, MySQL에서는 메타데이터 lock 대기가 `lock_wait_timeout`까지 이어진다(MariaDB는 약 1초 안에 알아챈다). 그 트랜잭션이 이미 잡은 lock도 그때까지 남는다. `SLEEP()`은 약 5초, `GET_LOCK()`은 약 1초 안에 연결 끊김을 확인해 일찍 반환하지만 문장은 계속된다(행마다 도는 `SLEEP()`은 남은 행마다 최대 약 5초씩 실행된다. MySQL 8.4와 MariaDB 11.8에서 측정). 트랜잭션 밖에서 취소된 쓰기는 그대로 커밋될 수 있고, 서버 세션은 취소된 문장이 끝날 때까지 남으므로 서버에서는 연결이 `max_size`보다 많아 보일 수 있다. Django의 ASGI 핸들러는 클라이언트 연결이 끊기면 뷰를 취소하므로, 끊긴 요청도 마찬가지다. 이런 문장을 제한하려면 `OPTIONS["init_command"]`로 서버 쪽 제한을 두라: MariaDB의 `max_statement_time`(초 단위, 예: `SET SESSION max_statement_time = 30`)은 모든 문장에 적용되고, MySQL의 `max_execution_time`(밀리초 단위)은 `SELECT`에만 적용되므로 MySQL에서는 쓰기를 lock 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). `async for`를 느리게 소비하면 서버의 `net_write_timeout` 때문에 연결을 잃을 수 있다. `UNLOCK TABLES`로 끝내지 않은
+재연결 비용이 들고, 서버는 그 문장을 계속 실행한다(asyncmy는 소켓만 닫고 `KILL QUERY`를 보내지 않는다. 서버는 대기 자체가 연결을 확인하는 경우가 아니면 다음에 소켓에 쓸 때에야 끊긴 것을 알아채므로, 쓰기와 행 lock 대기는 끝까지 실행된다). 행 lock 대기는 lock을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어지고, MySQL에서는 메타데이터 lock 대기가 `lock_wait_timeout`까지 이어진다(MariaDB는 약 1초 안에 알아챈다). 그 트랜잭션이 이미 잡은 lock도 그때까지 남는다. `SLEEP()`은 약 5초, `GET_LOCK()`은 약 1초 안에 연결 끊김을 확인해 일찍 반환하지만 문장은 계속된다(행마다 도는 `SLEEP()`은 남은 행마다 최대 약 5초씩 실행된다. MySQL 8.4와 MariaDB 11.8에서 측정). 트랜잭션 밖에서 취소된 쓰기는 그대로 커밋될 수 있고, 서버 세션은 취소된 문장이 끝날 때까지 남으므로 서버에서는 연결이 `max_size`보다 많아 보일 수 있다. Django의 ASGI 핸들러는 클라이언트 연결이 끊기면 뷰를 취소하므로, 끊긴 요청도 마찬가지다. 이런 문장을 제한하려면 `OPTIONS["init_command"]`로 서버 쪽 제한을 두라: MariaDB의 `max_statement_time`(초 단위, 예: `SET SESSION max_statement_time = 30`)은 모든 문장에 적용되고, MySQL의 `max_execution_time`(밀리초 단위)은 `SELECT`에만 적용되므로 MySQL에서는 쓰기를 lock 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). `async for`를 느리게 소비하면 서버의 `net_write_timeout` 때문에 연결을 잃을 수 있다.
+
+`break`로 일찍 빠져나온 stream은 연결이 다른 일을 하기 전에 남은 결과를 읽는다. 루프 본문의 오류로 빠져나온 stream은 트랜잭션 안에서만 그렇게 한다(트랜잭션 밖이거나 루프가 취소되면 연결을 바로 버리고 새로 연다. `DISABLE_SERVER_SIDE_CURSORS`면 쿼리를 실행할 때 결과를 읽으므로 쿼리 하나는 drain하거나 버릴 것을 남기지 않는다. `CALL`의 뒤쪽 결과는 close 때 여전히 읽는다). 트랜잭션 안에서는 이 읽기에 시간 제한이 없어서, task가 취소되는 중이 아니면(아래) drain이 길다고 트랜잭션을 잃지는 않는다. 다만 루프 본문의 오류 뒤 서버가 문장 시간 제한(`max_execution_time` / `max_statement_time`)이나 `KILL QUERY` 말고 다른 오류(예: deadlock, lock 대기 시간 초과)로 drain을 끝내면 트랜잭션을 잃는다(서버가 이미 롤백했을 수 있다. lock 대기 시간 초과는 서버가 트랜잭션을 유지했을 수 있어도 잃는다). 이때 루프의 오류에 note가 붙고, 블록의 다음 문장은 트랜잭션이 깨졌다는 `TransactionManagementError`를 낸다. 긴 drain은 5초를 넘으면 `asyncopation.drivers.mysql` logger에 WARNING을 한 번 남기고, 남은 결과가 크면 그만큼 오래 걸리므로 루프가 일찍 멈출 수 있으면 쿼리를 제한하라(slicing, `LIMIT`). 트랜잭션 밖에서 `break`한 stream은 최대 5초 drain한 뒤 연결을 바꾼다. unbuffered stream(기본값)을 연 채 `async_atomic` 블록이 취소되거나 실패하면 ROLLBACK이 남은 결과를 읽지 않고 연결을 닫는다(서버는 알아채는 대로 롤백하고, 다음 대여는 새 연결을 연다). 가장 바깥 블록의 ROLLBACK은 기다리지 않는다. `DISABLE_SERVER_SIDE_CURSORS`면 다른 close와 같은 방식으로(아래) stream을 먼저 닫은 뒤 ROLLBACK을 보낸다. task가 취소되는 중에는(`except asyncio.CancelledError:`나 `finally` 안의 정리 코드, `Task.uncancel()` 없이 취소를 삼킨 task 포함) 트랜잭션 안의 drain도 5초 뒤 멈추고, 그 트랜잭션은 잃는다(`OperationalError`). 그래서 중첩 블록이 `asyncio.timeout`으로 끊기고 바깥 블록이 `TimeoutError`를 잡아 계속하면, 남은 결과를 읽는 데 5초가 넘을 때 MySQL / MariaDB에서는 바깥 트랜잭션을 잃는다(다음 문장이 `TransactionManagementError`). PostgreSQL은 cursor를 바로 닫으므로 바깥 블록이 커밋된다. 닫지 않고 떠난 async generator가 쥔 stream은 나중에 event loop가 다른 task에서 닫는다. unbuffered stream이면 가장 바깥 블록의 ROLLBACK은 그 close를 기다리지 않고, COMMIT이나 savepoint 요청은 기다린다(task가 취소되는 중이면 최대 5초, 기다리는 중에 취소되면 바로 롤백한다. 5초를 넘으면 `TransactionManagementError`). `DISABLE_SERVER_SIDE_CURSORS`면 ROLLBACK, COMMIT, savepoint 요청이 모두 시간 제한 없이 그 close를 기다린다. 그래서 그런 generator는 순회하는 task에서 닫아라: `async with contextlib.aclosing(gen()) as rows:`. `UNLOCK TABLES`로 끝내지 않은
 `LOCK TABLES`는 연결이 풀로 돌아간 뒤에도 남는다(드라이버는 추적하지 않는다). 직접 설정한 다른 세션 상태도 마찬가지다.
 
 ## 동시성과 트랜잭션
@@ -262,7 +408,7 @@ async def create_order(payload): ...
 ```
 
 async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때까지 블록은 `aq()` / `aobjects`의
-읽기와 커밋 훅을 묶는다.
+읽기, `aq(qs).adelete()`의 삭제와 커밋 훅을 묶는다.
 
 - 연결 하나가 블록을 연 태스크에 고정된다. 다른 태스크(`gather`나 `TaskGroup`의 자식, 블록 안에서
   만든 태스크)에서 쓰거나, 구문이나 스트림이 진행 중일 때 다시 쓰거나, 블록이 끝난 뒤에 쓰면
@@ -297,6 +443,17 @@ async 쓰기 API(`acreate()`, `asave()`, ...)는 #20에서 추가된다. 그때�
   모듈 수준 `async_atomic()`)는 다른 태스크에서 아예 빠져나올 수 없다. 그 연결은 블록을 연 태스크가
   끝난 뒤에야 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 닫으면, 그 인스턴스로 연
   자기 블록 안에서라도 같은 `RuntimeError`가 난다. 자기 블록은 그대로 열려 있다.
+- 컨텍스트 하나를 공유하는 코루틴(한 `Signal.asend`의 async 리시버, 또는 `context=`로 만든 태스크)은
+  그중 하나가 컨텍스트를 복사했다가 다시 써 넣는 코드(중첩된 시그널, `sync_to_async`, Django의 네이티브
+  `acreate()` / `aget()` ...)를 await하더라도 각자 자기 블록을 유지한다. 그 공유 컨텍스트에서 같은
+  데이터베이스에 두 번째 블록을 열면 `ConcurrentQueryError`가 발생한다. 그중 하나가 그런 await와 다음
+  쿼리 사이에 만드는 태스크는 블록을 물려받지 않는다. 이런 써 넣기는 이미 끝난 블록을
+  공유 컨텍스트에 되살릴 수 있다. 그러면 그 컨텍스트에서 그 데이터베이스에 대한 다음 쿼리가
+  `ConcurrentQueryError`를 낸다(트랜잭션 밖에서 실행되는 일은 없다). `aq(qs).adelete()`는 자기가 보낸
+  시그널을 정리하지만, 그 밖에는 아무것도 정리하지 않는다. 직접 await하는 `Signal.asend`나 Django 자신이
+  보내는 시그널도 마찬가지다. ASGI 핸들러는 요청을 시작하기 전에 `request_started.asend`를 await하므로,
+  `request_started` 리시버가 그렇게 남긴 블록이 있으면 그 요청이 그 데이터베이스에 블록을 열 때까지
+  그 요청이 그 데이터베이스에 실행하는 쿼리가 예외를 낸다. asyncopation이 직접 보내지 않는 시그널의 리시버에서는 `async_atomic` 블록을 쓰지 마라.
 
 ## 쿼리 관찰하기
 
@@ -384,7 +541,8 @@ async def test_book_list_runs_one_query():
 Django와 다른 점:
 
 - 범위는 커넥션이 아니라 블록의 태스크 트리다. `gather` 자식의 쿼리도 캡처되며, 자식 안에서 연 캡처는
-  그 자식의 쿼리만 본다.
+  그 자식의 쿼리만 본다. 코루틴들이 공유하는 컨텍스트(한 시그널의 async 리시버)에서는 다른 코루틴의
+  중첩된 시그널이나 `sync_to_async`가 `observe()` / `capture_queries()` 등록을 떨어뜨릴 수 있다(#97).
 - asyncopation이 실행하는 쿼리만 캡처된다. 동기 ORM과 Django 코어 async(일반 QuerySet의 `aget()`은
   스레드에서 동기 ORM을 실행한다)는 캡처되지 않는다.
 - `sql`은 플레이스홀더가 남아 있는 구문이고, 트랜잭션 제어에는 설명용 텍스트(`SAVEPOINT s1`)가 들어간다.
@@ -402,6 +560,8 @@ Django와 다른 점:
   구문이나 스트림이 끊김을 발견할 때 Django는 PostgreSQL에서 4개(MySQL / MariaDB에서 5개), 여기서는 3개로 세고,
   블록이 그 오류를 잡았으면 5(6)개와 3개, 중첩 블록의 RELEASE SAVEPOINT가 발견하면 5(7)개와 4개, COMMIT이
   발견하면 4(5)개와 3개, ROLLBACK이 발견하면 3(4)개와 3개로 센다.
+- MySQL / MariaDB에서 연결을 닫아 트랜잭션을 끝낸 ROLLBACK(stream이 아직 열려 있던 경우,
+  [MySQL / MariaDB](#mysql--mariadb) 참고)도 Django처럼 한 번 센다.
 - Django의 `TestCase` 안에서 동기 `atomic()`은 테스트 트랜잭션의 savepoint가 되지만, `async_atomic`은 자기
   연결에서 테스트 트랜잭션 밖의 트랜잭션을 따로 연다. 그래서 롤백되는 블록은 Django에서 4개(SAVEPOINT, 쿼리,
   ROLLBACK TO SAVEPOINT, RELEASE SAVEPOINT), 여기서는 3개(BEGIN, 쿼리, ROLLBACK)로 센다. 커밋되는 블록은
@@ -417,6 +577,8 @@ Django와 다른 점:
 `asyncopation.testing.RecordingDriver`는 `AsyncDriver` 프로토콜을 메모리에서 구현한다. 테스트에
 필요한 결과를 큐에 넣고, 테스트 대상 코드를 실행한 뒤, 실행된 구문 로그를 확인하면 된다.
 `Capabilities`와 `ExecResult`도 `asyncopation.testing`에서 다시 내보낸다.
+`Capabilities.rollback_discards_open_streams`(기본값 `False`)는 드라이버의 `rollback()`이 stream이
+열린 채로 그것을 읽지 않고 트랜잭션을 끝낸다는 것을 pinned executor에 알린다.
 
 ```python
 import asyncio

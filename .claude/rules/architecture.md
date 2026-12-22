@@ -22,8 +22,10 @@ query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
 deletion | prefetch   sans-I/O cores (Collector, prefetch_one_level)
 fetch          afetch() and its cores (#15); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
 engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
-               the single-level prefetch core (prefetch_level), get_core (QuerySet.get as a scopeless core)
-transaction    async_atomic, savepoints, async on_commit
+               the single-level prefetch core (prefetch_level), get_core (QuerySet.get as a scopeless core),
+               the write requests (ROWCOUNT Execute, Atomic, MarkForRollbackOnError, SendSignal) and
+               the write cores (engine.write, #22)
+transaction    async_atomic, savepoints, async on_commit, the internal mark_for_rollback_on_error
 connection     executors (borrowed/pinned, `executor.py`), registry (alias, loop), lifecycle, hooks
 drivers | compile
 _django        sole importer of non-public Django APIs (and the one reader of the app registry, `_django.apps`)
@@ -52,7 +54,8 @@ errors         (outside the stack) public exceptions such as ConcurrentQueryErro
 ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycle, 0005 hooks,
 0006 public API attachment, 0007 sans-I/O ports and `_django`, 0008 compile-only wrapper and
 `compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`,
-0011 `async_atomic` and awaitable `on_commit` (`docs/adr/`). Code must follow them;
+0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming, 0013 async
+`Collector`, `aq(qs).adelete()` and the engine write requests (`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)

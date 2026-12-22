@@ -7,14 +7,15 @@ below ``engine``) and runs the commit hooks after the outermost block returned i
 (ADR-0011 Decision 10).
 """
 
-# Ported from django/db/transaction.py::atomic, Atomic @ 6.1.3
-# Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.on_commit, run_and_clear_commit_hooks @ 6.1.3
+# Ported from django/db/transaction.py::atomic, Atomic, mark_for_rollback_on_error @ 6.1.3
+# Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.on_commit, BaseDatabaseWrapper.run_and_clear_commit_hooks @ 6.1.3
 # Changes: async; `atomic()`'s callable `using` form kept, a non-coroutine function raises
 # `TypeError`; each decorated call enters a fresh block; `on_commit` is awaitable and awaits an
 # awaitable result; the hooks run after the pin has exited, only when the COMMIT returned; Django's
 # manual-transaction branch of `on_commit` (`TransactionManagementError` outside autocommit) is
 # dropped: there is no public manual transaction API, a raw `pin()` without a block runs the
-# callback now (ADR-0011).
+# callback now (ADR-0011). `mark_for_rollback_on_error` marks the transaction state of the pinned
+# executor, and only for the task that owns the pin (ADR-0013 Decision 7).
 
 from __future__ import annotations
 
@@ -24,8 +25,8 @@ import inspect
 import logging
 import sys
 import weakref
-from collections.abc import Awaitable, Callable, Coroutine
-from contextlib import AbstractAsyncContextManager
+from collections.abc import Awaitable, Callable, Coroutine, Generator
+from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass
 from types import CodeType, FrameType, TracebackType
 from typing import Any, cast, overload
@@ -35,6 +36,8 @@ from django.db import DEFAULT_DB_ALIAS
 from asyncopation._django.transaction import TransactionManagementError
 from asyncopation.connection import lifecycle
 from asyncopation.connection.executor import PinnedExecutor, current_executor, pin
+from asyncopation.connection.executor import describe_error as _describe
+from asyncopation.errors import ConcurrentQueryError
 from asyncopation.transaction.core import (
     MARKED_EXIT_MESSAGE,
     AtomicState,
@@ -54,7 +57,7 @@ from asyncopation.transaction.core import (
     exit_core,
 )
 
-__all__ = ["AsyncAtomic", "async_atomic", "drive", "on_commit"]
+__all__ = ["AsyncAtomic", "async_atomic", "drive", "mark_for_rollback_on_error", "on_commit"]
 
 logger = logging.getLogger("django.db.backends.base")
 """Django's logger name, so existing logging configuration applies (ADR-0011 Decision 10)."""
@@ -75,13 +78,14 @@ _NO_OPEN_BLOCK = (
 
 
 # -- the drive loop --------------------------------------------------------------------------
-def _describe(error: BaseException) -> str:
-    """``repr(error)``, or the type name when the ``repr`` itself fails: a note must never
-    replace the original exception."""
-    try:
-        return repr(error)
-    except Exception:
-        return f"{type(error).__name__} (its repr failed)"
+def _marked_exit_error(broken_by: str | None) -> TransactionManagementError:
+    """The marked-exit error (ADR-0011 Decision 7). A broken block's has no cause, as Django's
+    `closed_in_transaction` exit; what broke the transaction is named in a note (ADR-0001
+    Decision 7 (5)). Built here so that no frame of the exit keeps it in a local."""
+    error = TransactionManagementError(MARKED_EXIT_MESSAGE)
+    if broken_by is not None:
+        error.add_note(f"the transaction was broken by {broken_by}")
+    return error
 
 
 async def _close_streams(executor: PinnedExecutor) -> None:
@@ -119,8 +123,8 @@ async def drive[T](core: ControlCore[T], executor: PinnedExecutor) -> T:
     ``BaseException`` ends it with ``close()`` (an ``Exception`` from ``close()`` becomes a note on
     the original) and propagates. Open streams are closed before COMMIT, RELEASE SAVEPOINT and
     ROLLBACK TO SAVEPOINT."""
+    advance: Callable[[], ControlRequest] = functools.partial(core.send, None)
     try:
-        advance: Callable[[], ControlRequest] = functools.partial(core.send, None)
         while True:
             try:
                 request = advance()
@@ -141,6 +145,12 @@ async def drive[T](core: ControlCore[T], executor: PinnedExecutor) -> T:
         except Exception as close_error:
             original.add_note(f"closing the core also raised {_describe(close_error)}")
         raise
+    finally:
+        # `advance` may hold the last error thrown into the core, which may be the one raised
+        # here, or one the core handled before it returned or raised another: kept by this
+        # frame, which that error's traceback keeps, it would keep the block's frame alive until
+        # the cyclic GC runs.
+        del advance
 
 
 # -- the block -------------------------------------------------------------------------------
@@ -455,42 +465,82 @@ class AsyncAtomic:
                 exc.add_note(f"leaving the async_atomic block also raised {_describe(failure)}")
             else:
                 outgoing = failure
-        if record.outermost:
-            if result is not None or state.ended or executor.broken:
-                executor.transaction = None
-            else:
-                # The exit did not end the transaction (a request refused in another task): the
-                # state stays, marked, so that the owner's next statement is refused by the gate
-                # instead of running in a transaction without its state.
-                state.mark_for_rollback(exit_failure)
-        await self._leave_pin(record, outgoing)
-        if outgoing is not None and outgoing is not exc:
-            raise outgoing
-        if result is not None and result.misordered is not None:
-            # Left out of nesting order (Decision 6): raised once the pin has exited, or noted.
-            if exc is None:
-                raise result.misordered
-            exc.add_note(
-                f"leaving the async_atomic block also raised {_describe(result.misordered)}"
-            )
-        if exc is not None:
-            return
-        assert result is not None  # the exit core returned
-        if result.marked_exit:
-            # D3: raised once the pin has exited (ADR-0011 Decision 7), from the error that marked
-            # it.
-            raise TransactionManagementError(MARKED_EXIT_MESSAGE) from result.cause
-        if record.outermost and state.committed:
-            await _run_hooks(state.take_hooks())
+        try:
+            if record.outermost:
+                if result is not None or state.ended or executor.broken:
+                    executor.transaction = None
+                    state.rollback_exc = None  # the state is done: it must not keep the error
+                elif executor.transaction is not state:
+                    # An enclosing raw `pin()` exited first and took the state out of the slot
+                    # (ADR-0001 Decision 10b); only the nested blocks still open on it read it
+                    # now. It is marked without this exit's error: kept there, that error would
+                    # keep this frame alive until the cyclic GC runs.
+                    state.mark_for_rollback(None)
+                else:
+                    # The exit did not end the transaction (a request refused in another task, a
+                    # cancelled wait for another task's stream close, or an error that is not the
+                    # database's): the state stays, marked, so that the owner's next statement is
+                    # refused by the gate instead of running in a transaction without its state.
+                    state.mark_for_rollback(exit_failure)
+            elif executor.transaction is not state and state.rollback_exc is not exc:
+                # The slot no longer holds the state: an enclosing raw `pin()` exited, or the
+                # outermost block's exit ran first (out of nesting order, or in another task,
+                # refused), and that exit (or its pin exit) dropped it (ADR-0001 Decision 10b).
+                # Whatever error is on the state is dropped, unless it is this block's own body
+                # exception: the error this exit's core marked it with (the closed pin's
+                # `ConcurrentQueryError`, or the `RuntimeError` of an exit out of nesting order),
+                # or one an inner block left there. The outermost exit, which would drop it, may
+                # already have run, and kept, it would keep this frame alive until the cyclic GC
+                # runs. The body's own exception stays: it propagates from here anyway, and
+                # ADR-0011 Decision 7 says which marked-exit error it can then be the cause of.
+                state.forget_rollback_exc()
+            # Taken now: the pin exit forgets `broken_by`.
+            broken_by = None if executor.broken_by is None else _describe(executor.broken_by)
+            # The pin exit that closes the executor drops a state kept marked here, and its
+            # error (ADR-0001 Decision 10b): inside an enclosing raw `pin()`, that pin's exit.
+            await self._leave_pin(record, outgoing)
+            if outgoing is not None and outgoing is not exc:
+                raise outgoing
+            if result is not None and result.misordered is not None:
+                # Left out of nesting order (Decision 6): raised once the pin has exited, or
+                # noted.
+                if exc is None:
+                    raise result.misordered
+                exc.add_note(
+                    f"leaving the async_atomic block also raised {_describe(result.misordered)}"
+                )
+            if exc is not None:
+                return
+            assert result is not None  # the exit core returned
+            if result.marked_exit:
+                # D3: raised once the pin has exited (ADR-0011 Decision 7), from the error that
+                # marked it.
+                raise _marked_exit_error(broken_by) from result.cause
+            if record.outermost and state.committed:
+                await _run_hooks(state.take_hooks())
+        finally:
+            # Raised from this frame: a local that keeps the error (`result` through
+            # `misordered`) keeps, through its traceback, this frame and the block's alive until
+            # the cyclic GC runs. `exc` too, on Python 3.12, once the pin exit raised another
+            # error: its traceback then holds the pin generator's frame, and through it this one.
+            # `tb` goes with it: it holds the block's frame as `exc`'s traceback does (no listed
+            # shape needs it on its own).
+            del outgoing, exit_failure, result, exc, tb
 
     @staticmethod
     async def _leave_pin(record: _Record, outgoing: BaseException | None) -> None:
         """Exit the block's pin with the exception that will propagate (the pin logs its own
         teardown errors then), or normally."""
-        if outgoing is None:
-            await record.pin.__aexit__(None, None, None)
-        else:
-            await record.pin.__aexit__(type(outgoing), outgoing, outgoing.__traceback__)
+        try:
+            if outgoing is None:
+                await record.pin.__aexit__(None, None, None)
+            else:
+                await record.pin.__aexit__(type(outgoing), outgoing, outgoing.__traceback__)
+        finally:
+            # On Python 3.12, when the pin exit raises, this frame is in that error's traceback
+            # through the pin generator's frame: kept, `outgoing` would keep the block's frame
+            # alive until the cyclic GC runs.
+            del outgoing
 
     # -- decorator -------------------------------------------------------------------------
     def __call__[**P, R](
@@ -587,3 +637,36 @@ async def on_commit(
             cast(AtomicState, state).add_hook(func, robust)
             return
     await _call(func, robust, _RUN_NOW_FAILED)
+
+
+# -- rollback marking (ADR-0013 Decision 7, ADR-0011 Decision 1 amendment) -----------------------
+@contextmanager
+def mark_for_rollback_on_error(using: str) -> Generator[None]:
+    """Django's ``transaction.mark_for_rollback_on_error``: an ``Exception`` leaving the block marks
+    the transaction of ``using`` for rollback and propagates.
+
+    The transaction is the ``async_atomic`` state of the current pinned executor (Django's
+    ``in_atomic_block``); it is marked (``needs_rollback``, ``rollback_exc``: ADR-0011 Decision 8)
+    only when the current task owns the pin, so a ``gather`` child's ``ConcurrentQueryError`` never
+    marks its parent's transaction. Outside a block nothing is marked. A ``BaseException``
+    (cancellation) passes through unmarked, as in Django. Internal: the engine's
+    ``MarkForRollbackOnError`` request uses it; it is not exported from ``asyncopation.transaction``.
+    """
+    try:
+        yield
+    except Exception as exc:
+        executor = current_executor(using)
+        if isinstance(executor, PinnedExecutor) and _owned(executor):
+            state = executor.transaction
+            if isinstance(state, AtomicState):
+                state.mark_for_rollback(exc)
+        raise
+
+
+def _owned(executor: PinnedExecutor) -> bool:
+    """Whether the current task may use ``executor`` (its owner and closed checks pass)."""
+    try:
+        executor.check_owner()
+    except ConcurrentQueryError:
+        return False
+    return True

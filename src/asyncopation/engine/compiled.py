@@ -24,10 +24,12 @@ _NAMED_KINDS = frozenset({dq.IterableKind.VALUES, dq.IterableKind.NAMED})
 
 
 class ResultKind(Enum):
-    """What the execute stage must do. ``ROWCOUNT`` arrives with its consumer (updates)."""
+    """What the execute stage must do. ``ROWCOUNT`` is a write statement (``DeleteQuery`` /
+    ``UpdateQuery``) answered by its row count (ADR-0002 Decision 2, amended for #22)."""
 
     MULTI = "multi"
     SINGLE = "single"
+    ROWCOUNT = "rowcount"
     EMPTY = "empty"
 
 
@@ -71,11 +73,13 @@ def compile_statement(
     elide_empty: bool = True,
     values_names: tuple[str, ...] = (),
 ) -> CompiledQuery:
-    """Compile ``query`` (a Django ``Query``) for ``alias``; ``kind`` is MULTI or SINGLE.
+    """Compile ``query`` (a Django ``Query``) for ``alias``; ``kind`` is MULTI, SINGLE or ROWCOUNT.
 
     ``EmptyResultSet`` or empty SQL gives ``ResultKind.EMPTY``: nothing is executed (Django's
-    ``execute_sql`` returns an empty iterator, or ``None`` for SINGLE). ``autocommit`` is ``not
-    executor.pinned``; ``elide_empty`` is what ``get_compiler`` takes (aggregations).
+    ``execute_sql`` returns an empty iterator, or ``None`` for SINGLE and ROW_COUNT). ``autocommit``
+    is ``not executor.pinned``; ``elide_empty`` is what ``get_compiler`` takes (aggregations). A
+    ROWCOUNT statement (a ``DeleteQuery`` or ``UpdateQuery``) does not read ``col_count`` /
+    ``has_extra_select``: the write compilers do not reliably set them (ADR-0013 Decision 7).
     """
     with compile_scope(alias, wrapper, autocommit=autocommit):
         compiler = query.get_compiler(using=alias, elide_empty=elide_empty)
@@ -87,6 +91,8 @@ def compile_statement(
             return CompiledQuery(
                 alias, compiler, "", (), ResultKind.EMPTY, 0, False, values_names, kind
             )
+        if kind is ResultKind.ROWCOUNT:
+            return CompiledQuery(alias, compiler, sql, tuple(params), kind, 0, False, (), kind)
         return CompiledQuery(
             alias,
             compiler,

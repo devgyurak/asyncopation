@@ -10,11 +10,17 @@ formatted defensively; a ``BaseException`` raised by ``close()`` propagates inst
 A loop is an adapter (``Loop``): a *step* - a sub-generator that yields one request of the kinds the
 loop serves - and a ``run`` coroutine that makes the next served request fail with the scripted
 exception and drives the core. The contract cores (``returning``, ``catching``, ...) are written
-once over any step, so every case runs unchanged against every loop. There are three adapters:
+once over any step, so every case runs unchanged against every loop. The adapters:
 ``engine.runner.run_core`` (a ``Compile`` + ``Execute`` step; the statement fails),
 ``engine.runner.run_scopeless_core`` (an ``Evaluate`` step; the statement of the evaluation fails)
 and ``transaction.atomic.drive`` (a ``_SavepointCreate`` step on a pinned executor; the control
-call fails).
+call fails); and four more over ``run_core`` for the write requests of ADR-0013 Decision 7: a
+ROWCOUNT ``Compile`` + ``Execute`` step (the DELETE fails), an ``Atomic`` step and a
+``MarkForRollbackOnError`` step (the statement of the nested core fails; the failure reaches the
+outer core after the block was left), and a ``SendSignal`` step whose signal is a duck-typed fake
+whose ``asend`` raises the scripted failure (a real ``Signal`` runs async receivers in
+``TaskGroup`` children, where a ``CancelledError`` would not reach the runner as raised). An adapter
+names the loop function it exercises (``Loop.function``); several adapters may share one.
 """
 
 from __future__ import annotations
@@ -266,16 +272,100 @@ async def _run_drive(
         return await drive(core, executor)
 
 
+def _rowcount_step() -> Generator[Any, Any, Any]:
+    from asyncopation.engine.compiled import ResultKind
+    from asyncopation.engine.runner import Compile, Execute
+    from tests.support.engine.writes import books_over, delete_query
+
+    compiled = yield Compile(delete_query(books_over("default")), ResultKind.ROWCOUNT)
+    return (yield Execute(compiled))
+
+
+async def _run_rowcount(
+    env: ExecEnv, build: Callable[[Step], Generator[Any, Any, Any]], failure: BaseException | None
+) -> Any:
+    from asyncopation.engine.runner import run_core
+
+    if failure is not None:
+        env.default.during = _raise_once(failure)  # the DELETE of `Execute` fails
+    core = build(_rowcount_step)  # referenced: garbage collection must not close it
+    return await run_core(core, "default")
+
+
+def _atomic_step() -> Generator[Any, Any, Any]:
+    from asyncopation.engine.runner import Atomic
+
+    return (yield Atomic(_rowcount_step()))
+
+
+def _mark_step() -> Generator[Any, Any, Any]:
+    from asyncopation.engine.runner import MarkForRollbackOnError
+
+    return (yield MarkForRollbackOnError(_rowcount_step()))
+
+
+def _nested_runner(step: Step) -> Runner:
+    async def run(
+        env: ExecEnv,
+        build: Callable[[Step], Generator[Any, Any, Any]],
+        failure: BaseException | None,
+    ) -> Any:
+        from asyncopation.engine.runner import run_core
+
+        if failure is not None:
+            env.default.during = _raise_once(failure)  # the nested core's statement fails
+        core = build(step)  # referenced: garbage collection must not close it
+        return await run_core(core, "default")
+
+    return run
+
+
+class ScriptedSignal:
+    """Duck-typed signal: ``asend`` raises the scripted failure once, then answers ``[]``."""
+
+    def __init__(self, failure: BaseException | None) -> None:
+        self.pending = [] if failure is None else [failure]
+
+    async def asend(self, sender: Any, **named: Any) -> list[Any]:
+        if self.pending:
+            raise self.pending.pop()
+        return []
+
+
+async def _run_signal(
+    env: ExecEnv, build: Callable[[Step], Generator[Any, Any, Any]], failure: BaseException | None
+) -> Any:
+    from asyncopation.engine.runner import SendSignal, run_core
+
+    signal = ScriptedSignal(failure)
+
+    def step() -> Generator[Any, Any, Any]:
+        return (yield SendSignal(signal, None, {}))
+
+    core = build(step)  # referenced: garbage collection must not close it
+    return await run_core(core, "default")
+
+
 @dataclass(frozen=True)
 class Loop:
     name: str
     run: Runner
+    function: str | None = None
+    """The loop function the adapter exercises (``name`` when ``None``)."""
+
+    @property
+    def loop_function(self) -> str:
+        return self.name if self.function is None else self.function
 
 
 LOOPS = [
     Loop("run_core", _run_engine),
     Loop("drive", _run_drive),
     Loop("run_scopeless_core", _run_scopeless),
+    Loop("run_core-rowcount", _run_rowcount, "run_core"),
+    Loop("run_core-atomic", _nested_runner(_atomic_step), "run_core"),
+    Loop("run_core-mark-for-rollback-on-error", _nested_runner(_mark_step), "run_core"),
+    Loop("run_core-send-signal", _run_signal, "run_core"),
 ]
 
 LOOP_FUNCTIONS = [
@@ -296,8 +386,18 @@ def existing_loop_names() -> list[str]:
 
 
 def contract_loop_names() -> list[str]:
-    """The names of the loops the contract table runs against."""
-    return sorted(loop.name for loop in LOOPS)
+    """The names of the loop functions the contract table runs against (each once, however many
+    adapters exercise it)."""
+    return sorted({loop.loop_function for loop in LOOPS})
+
+
+def adapter_functions() -> set[str]:
+    """The loop functions the adapters name: each must be one of ``LOOP_FUNCTIONS``."""
+    return {loop.loop_function for loop in LOOPS}
+
+
+def loop_function_names() -> set[str]:
+    return {name for _module, name in LOOP_FUNCTIONS}
 
 
 LOOP_PARAMS = [pytest.param(loop, id=loop.name) for loop in LOOPS]

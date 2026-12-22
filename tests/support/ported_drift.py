@@ -1,4 +1,5 @@
-"""AST pins of the Django functions the `afetch()` work ports or relies on (ADR-0010 Decision 9).
+"""AST pins of the Django functions the `afetch()` work (ADR-0010 Decision 9), `async_atomic`
+(ADR-0011) and the engine write path (ADR-0013 Decisions 7 and 8) port or rely on.
 
 A ported function is split at its I/O seam, so its AST cannot be compared with ours (the MySQL
 wrapper's ports can, ``mysql_source_drift``). Instead each Django function's AST (no line numbers,
@@ -28,7 +29,9 @@ the Django ``uv.lock`` pins (so a lock bump fails until the ledger and the pins 
   against the diff, then keep only the new version's digest in each set (reviewed main digests go
   too; the canary reports main again and it is reviewed against the new base).
 - Port or rely on another function: add its pin here, list the module that carries its
-  ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger.
+  ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger. A private helper that a
+  ``REUSED`` function calls (``_run_parallel`` behind ``Signal.asend``) has no ledger entry of its
+  own: ``CALLED_BY`` names the function whose entry covers it.
 
 Known gap: a digest covers the function's own AST, not the module-level names it uses (an upstream
 change that only rebinds an imported name, as 816ea69cb8d2 rebound ``cached_property``, would not
@@ -52,6 +55,7 @@ _SRC = _ROOT / "src" / "asyncopation"
 _LEDGER = _ROOT / "docs" / "django-api-ledger.toml"
 _DESCRIPTORS = "db/models/fields/related_descriptors.py"
 _RELATED = "db/models/fields/related.py"
+_QUERY_UTILS = "db/models/query_utils.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
@@ -68,6 +72,42 @@ PORTED: Pins = {
     ("db/models/query.py", "QuerySet.get"): ("be0e06fdd7ff7cd4",),
     ("db/models/query.py", "QuerySet.first"): ("f7060eb84d25d0cb",),
     ("db/models/query.py", "RelatedPopulator.populate"): ("2564666f090a9f1d",),
+    # The engine write path of #22 (ADR-0013 Decisions 7 and 8): `_django/update.py`,
+    # `_django/deletion.py`, `engine/write.py` and `transaction/atomic.py`.
+    ("db/models/query.py", "QuerySet._raw_delete"): ("4ddce080db3f95d8",),
+    ("db/models/query.py", "QuerySet.update"): ("71509f490573c17a",),
+    ("db/models/sql/subqueries.py", "DeleteQuery.delete_batch"): ("2af8db7dba3d6d75",),
+    ("db/models/sql/subqueries.py", "DeleteQuery.do_query"): ("d5eb9a0150dee377",),
+    ("db/models/sql/subqueries.py", "UpdateQuery.update_batch"): ("a4b159e19d2e2cbf",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"): ("4514db359f38d2b7",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.execute_sql"): ("e7866e42f4c6657b",),
+    ("db/transaction.py", "mark_for_rollback_on_error"): ("97fafcb60e9d6bdf",),
+    # The async Collector and `aq(qs).adelete()` of #22 (ADR-0013 Decisions 1 to 6): the pure half
+    # of `Collector` (the class digest covers `add`, `can_fast_delete`, `related_objects`, `sort`
+    # and every other method) and the handlers in `_django/deletion.py`, `collect` and the
+    # handlers it runs inline in `deletion/collect.py`, `delete` in `deletion/delete.py` and the
+    # `QuerySet.delete` preamble in `_django/deletion.py` and `deletion/api.py`.
+    ("db/models/deletion.py", "Collector"): ("4cb617842235cfe0",),
+    ("db/models/deletion.py", "Collector.collect"): ("b8a105fc95b69269",),
+    ("db/models/deletion.py", "Collector.delete"): ("0f9645fad2546588",),
+    ("db/models/deletion.py", "Collector.get_del_batches"): ("21f47d9022e3159f",),
+    ("db/models/deletion.py", "Collector.clear_restricted_objects_from_queryset"): (
+        "628a33b92026cddb",
+    ),
+    ("db/models/deletion.py", "CASCADE"): ("1518ee1fd8217909",),
+    ("db/models/deletion.py", "PROTECT"): ("311d1d8ccf1ac7c6",),
+    ("db/models/deletion.py", "RESTRICT"): ("f6f3023454e5068b",),
+    ("db/models/deletion.py", "SET"): ("318aedd500447be5",),
+    ("db/models/deletion.py", "SET_NULL"): ("b5d9df5e853bc213",),
+    ("db/models/deletion.py", "SET_DEFAULT"): ("a470956f858ff819",),
+    ("db/models/query.py", "QuerySet.delete"): ("a9112844062ea6c1",),
+    # The ADR-0011 ports in `transaction/atomic.py` (#19), named by its headers.
+    ("db/transaction.py", "atomic"): ("5de3dcc9cb68e09e",),
+    ("db/transaction.py", "Atomic"): ("24571586fe91b3b0",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.on_commit"): ("2817346f60fbe424",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.run_and_clear_commit_hooks"): (
+        "4fd8ba344ddd4034",
+    ),
     # The relation fetchers of `afetch()` (#15, PR 3; `_django/fetch.py`, `fetch/`).
     ("db/models/fetch_modes.py", "FetchPeers.fetch"): ("d85aed872e9725d2",),
     (_DESCRIPTORS, "_traverse_ancestors"): ("e81342348d84da9e",),
@@ -92,6 +132,16 @@ PORTED: Pins = {
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.fetch_one"): ("9e0299b1f959855b",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.fetch_many"): ("171501f5d8fdccbd",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.get_prefetch_querysets"): ("0be7db77372ee4a1",),
+    # The deferred-field fetcher and the nested attname loads of `afetch()` (#15, PR 4;
+    # `_django/deferred.py`, `fetch/field.py`, `_django/fetch.py`'s `deferred_read`). The same digests
+    # on 6.1.3, stable/6.1.x (6.1.4 alpha) and main, checked 2026-12-01.
+    (_QUERY_UTILS, "DeferredAttribute.__get__"): ("1654febd11992b7c",),
+    (_QUERY_UTILS, "DeferredAttribute._check_parent_chain"): ("5280494f4eb4fa72",),
+    (_QUERY_UTILS, "DeferredAttribute.fetch_one"): ("74c2007e5ebdfc3e",),
+    (_QUERY_UTILS, "DeferredAttribute.fetch_many"): ("637931d7efc09554",),
+    ("db/models/base.py", "Model.refresh_from_db"): ("0069ebaa6af9ec14",),
+    ("db/models/query.py", "QuerySet.in_bulk"): ("92897af0c210b2c5",),
+    (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -117,19 +167,68 @@ REUSED: Pins = {
     ("db/models/query.py", "normalize_prefetch_lookups"): ("5af2f9557f18d99e",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_queryset"): ("5d79a247e186d98b",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.is_cached"): ("03d9517ebb1fc2fb",),
+    # Called as it is by the ported Collector (`_django/deletion.py`, ADR-0013): reads `_meta`.
+    ("db/models/deletion.py", "get_candidate_relations_to_delete"): ("6cebc2180138c461",),
     # Called by the `afetch()` fetchers (#15, PR 3). The relation-value readers run no I/O once the
-    # attnames they read are loaded, which `_django.fetch.refuse_deferred` makes sure of first.
+    # attnames they read are loaded, which `afetch()` makes sure of first (ADR-0010 Decision 2's
+    # nested loads: `_django.fetch.deferred_read`, the port of `get_instance_value_for_fields`'
+    # attname choice, finds a deferred one).
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.RelatedObjectDoesNotExist"): ("940012d5e2131e76",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.RelatedObjectDoesNotExist"): ("064c75b6acaed9d9",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.get_queryset"): ("5c2e4c991c6c2687",),
     (_DESCRIPTORS, "ReverseOneToOneDescriptor.is_cached"): ("b305faebd8f75797",),
-    (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
     (_RELATED, "ForeignObject.get_local_related_value"): ("01f658cbfffd0231",),
     (_RELATED, "ForeignObject.get_foreign_related_value"): ("7a411ee6a573bf60",),
     (_RELATED, "RelatedField.get_reverse_related_filter"): ("8b801bedd6055065",),
     (_RELATED, "RelatedField.get_forward_related_filter"): ("5f71fd138f2cce85",),
     ("db/models/base.py", "Model._is_pk_set"): ("3b6c5663032cede6",),
     ("db/models/options.py", "Options.get_ancestor_link"): ("0a8da3b911ff418f",),
+    # Called by the deferred-field fetcher (#15, PR 4): `get_deferred_fields` reads `__dict__` only;
+    # `ImageField.contribute_to_class` connects the `post_init` handler that
+    # `_django.fetch.refuse_image_field` refuses only with dimension fields (a behaviour pin).
+    ("db/models/base.py", "Model.get_deferred_fields"): ("e675e19189791431",),
+    ("db/models/fields/files.py", "ImageField.contribute_to_class"): ("a59a1577f27de1aa",),
+    # Run through `getattr` / `setattr` on a loaded `FileField` / `ImageField` value, no I/O:
+    # `FileDescriptor.__get__` builds the `FieldFile`, never opens it; `ImageFileDescriptor.__set__`
+    # updates the dimensions only when a previous value was in `__dict__` (never for a deferred
+    # load); `update_dimension_fields` returns at once without dimension fields (the condition
+    # `refuse_image_field` mirrors). The same digests on 6.1.3, stable/6.1.x and main (2026-12-01).
+    ("db/models/fields/files.py", "ImageField.update_dimension_fields"): ("9695b06b8fa3b366",),
+    ("db/models/fields/files.py", "ImageFileDescriptor.__set__"): ("dc3a12cc840f6a6e",),
+    ("db/models/fields/files.py", "FileDescriptor.__get__"): ("d2c9a84028dfc594",),
+    # `FileDescriptor.__set__` (a `FileField`'s value written back): a plain `__dict__` write.
+    ("db/models/fields/files.py", "FileDescriptor.__set__"): ("94868c699214908f",),
+    # Run by the deferred-field loads' `setattr` of a foreign key attname: it drops the cached
+    # relation when the value changes (no I/O). The same digest on 6.1.3, stable/6.1.x and main
+    # (2026-12-01).
+    (_DESCRIPTORS, "ForeignKeyDeferredAttribute.__set__"): ("a7ada39ac8228ad2",),
+    # The relation cache the ported fetchers read and fill, and that `afetch` takes the key
+    # write-back's copy off and puts back (`detach_copy` / `restore_copy`, which rely on
+    # `get_cached_value(default=)`): `fields_cache` dict operations, no I/O. The same digests on
+    # 6.1.3, stable/6.1.x and main (2026-12-01).
+    ("db/models/fields/mixins.py", "FieldCacheMixin.get_cached_value"): ("ccd719be93575196",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.is_cached"): ("eb1efcca2f1e8cde",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.set_cached_value"): ("d36e536571c2bea4",),
+    ("db/models/fields/mixins.py", "FieldCacheMixin.delete_cached_value"): ("35ce8278eb093e53",),
+    # Awaited by the engine's SendSignal request (ADR-0013 Decisions 7 and 10, review m6 of #22).
+    # What we rely on: `asend` returns `[]` early, without a thread hop, when no receiver is
+    # connected (or the sender's cache says NO_RECEIVERS); the sync receivers run as one group in a
+    # single `sync_to_async` call before the async ones, and with no sync receiver no thread hop at
+    # all; `_run_parallel` runs the async receivers as `TaskGroup` children sharing ONE copy of the
+    # caller's Context, copied back into the caller's context afterwards (`_restore_context`), so
+    # `pin()` must never set a mapping read before an await (review M1).
+    ("dispatch/dispatcher.py", "Signal.asend"): ("4058b8143e42e5fd",),
+    ("dispatch/dispatcher.py", "_run_parallel"): ("a6479c1ea7bcf23b",),
+    # The delete core yields SendSignal only while `has_listeners(model)` (ADR-0013 Decision 5).
+    ("dispatch/dispatcher.py", "Signal.has_listeners"): ("174d2a13803c037b",),
+    ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
+}
+
+# Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
+# neither imported nor accessed as attributes, so they have none of their own).
+CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("dispatch/dispatcher.py", "_run_parallel"): ("dispatch/dispatcher.py", "Signal.asend"),
+    ("dispatch/dispatcher.py", "_restore_context"): ("dispatch/dispatcher.py", "Signal.asend"),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
@@ -137,7 +236,16 @@ PORT_FILES = (
     "_django/prefetch.py",
     "engine/prefetch_level.py",
     "_django/query.py",
+    "_django/update.py",
+    "_django/deletion.py",
+    "engine/write.py",
+    "transaction/atomic.py",
+    "deletion/collect.py",
+    "deletion/delete.py",
+    "deletion/api.py",
     "_django/fetch.py",
+    "_django/deferred.py",
+    "fetch/field.py",
     "fetch/forward.py",
     "fetch/reverse.py",
     "fetch/api.py",
@@ -192,7 +300,9 @@ def ledger_version(key: tuple[str, str]) -> str:
     """The ``verified_against`` of the ledger entry that covers the function ``key`` names: an
     ``[[internal]]`` entry naming it or its class, else an ``[[attribute]]`` entry of its class (a
     reused method called through registered attributes of its class, such as
-    ``ForeignObject.get_instance_value_for_fields`` behind ``get_local_related_value``)."""
+    ``ForeignKeyDeferredAttribute.__set__`` behind ``ForeignKeyDeferredAttribute.field``); a private
+    helper of ``CALLED_BY`` is covered by the entry of the function that calls it."""
+    key = CALLED_BY.get(key, key)
     module = "django." + key[0].removesuffix(".py").replace("/", ".")
     names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
     ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))

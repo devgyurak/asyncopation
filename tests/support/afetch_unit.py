@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import weakref
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -43,6 +43,12 @@ def saved[M: models.Model](instance: M, mode: Any = FETCH_RAISE_PEERS, alias: st
     instance._state.db = alias
     instance._state.fetch_mode = mode  # ty: ignore[missing-attribute] - missing from django-types
     return instance
+
+
+def live_peer_count(instance: Any) -> int:
+    """How many live peers ``FetchPeers.fetch`` would see for ``instance`` (more than one: the
+    many-path under ``AFETCH_PEERS``)."""
+    return len(fetch.live_peers(instance))
 
 
 def peered[M: models.Model](instances: list[M]) -> list[M]:
@@ -172,11 +178,47 @@ async def run_on(
     return await run(env, instance, name, mode=mode)
 
 
+async def entered_or_failed(
+    tasks: Sequence[asyncio.Future[Any]], entered: Awaitable[Any], what: str
+) -> None:
+    """Wait for ``entered``; when one of ``tasks`` ends first, fail at once with ``what`` (never
+    wait for the global timeout)."""
+    waiter = asyncio.ensure_future(entered)
+    await asyncio.wait([*tasks, waiter], return_when=asyncio.FIRST_COMPLETED)
+    if not waiter.done():
+        waiter.cancel()
+        ended = [_ended(task) for task in tasks if task.done()]  # retrieved: no loop noise
+        pending = [task for task in tasks if not task.done()]
+        for task in pending:  # never left blocked on the session's loop
+            task.cancel()
+        await asyncio.wait([waiter, *pending])
+        raise AssertionError(f"{what}: {ended!r}")
+
+
+def afetch_ends_at_once(monkeypatch: Any) -> None:
+    """Make this module's `afetch` end without a statement (a stub), as `two_gathered_afetches`
+    and `cancelled_run` call it."""
+    import tests.support.afetch_unit as module
+
+    async def stub(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(module, "afetch", stub)
+
+
+async def nothing() -> None:
+    """A coroutine that ends at once (a task that finishes first)."""
+
+
+def _ended(task: asyncio.Future[Any]) -> Any:
+    return "cancelled" if task.cancelled() else (task.exception() or task.result())
+
+
 async def cancelled_run(env: CompileEnv, instance: Any, name: str, mode: Any) -> Run:
     """``afetch()`` cancelled while its statement is in flight."""
     hold = env.default.hold_statements()
     task = asyncio.ensure_future(afetch(instance, name, mode=mode))
-    await hold.wait_entered()
+    await entered_or_failed([task], hold.wait_entered(), "afetch() ended before its statement")
     task.cancel()
     await asyncio.wait([task])
     return Run(statements=list(env.default.statements), cancelled=task.cancelled())
@@ -232,7 +274,9 @@ async def two_gathered_afetches(env: CompileEnv) -> Gathered:
     env.default.queue([AUTHOR_ROWS[10], AUTHOR_ROWS[11]])
     env.default.queue([AUTHOR_ROWS[10], AUTHOR_ROWS[11]])
     tasks = [asyncio.ensure_future(afetch(book, "author")) for book in peers]
-    await hold.wait_entered(2)
+    await entered_or_failed(
+        tasks, hold.wait_entered(2), "an afetch() ended before both were in flight"
+    )
     hold.release()
     first, second = await asyncio.gather(*tasks)
     return Gathered(
@@ -350,18 +394,6 @@ ERRORS: dict[str, tuple[Callable[[], Any], str, str, str]] = {
     "method": (lambda: saved(Book(pk=1, author_id=10)), "save", "TypeError", "is neither"),
     "property": (lambda: saved(Book(pk=1, author_id=10)), "pk", "TypeError", "is neither"),
     "annotation": (_annotated_book, "num_tags", "TypeError", "is neither"),
-    "concrete-field": (
-        lambda: saved(Book(pk=1, author_id=10)),
-        "title",
-        "NotImplementedError",
-        "issue #15",
-    ),
-    "fk-attname": (
-        lambda: saved(Book(pk=1, author_id=10)),
-        "author_id",
-        "NotImplementedError",
-        "issue #15",
-    ),
     "generic-foreign-key": (
         lambda: saved(Comment(pk=1, content_type_id=1, object_id=10)),
         "target",

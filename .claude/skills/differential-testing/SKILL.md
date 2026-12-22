@@ -77,7 +77,8 @@ Asyncopation must give identical snapshots on every backend.
   `rooted_select_related_specs()` draws select_related over the other root models (`ROOTS`:
   reverse one-to-ones, the self-referential `Category.parent` chain, the multi-table
   `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`, the constraint-less
-  `Review.book` whose dangling keys drop their rows from the join), with `build_rooted_queryset`.
+  `Review.book` whose dangling keys drop their rows from the join, and `Passport.author`, a
+  one-to-one to a non-pk `to_field="email"`), with `build_rooted_queryset`.
   `tests/support/afetch_differential.py` compares `await afetch(obj, name)` with Django's
   `getattr(obj, name)` (`FETCH_PEERS`, and `FETCH_ONE`'s dispatch in a peers-tracking `FetchOne`):
   outcome, the state of every parent and peer, statements; `tests/support/fetch_trio.py` runs the
@@ -108,9 +109,39 @@ group; run pytest with `uv run --no-sync`): `compare_with_sync(sql, params, opti
 `tests/support/mysql_reference.py`, `compare_server_data`, `compare_transaction_isolation`,
 `compare_open_failure` (`mysql_scenarios.py`), a typed-table column comparison
 (`mysql_values.py`) and an errno sweep through a stored procedure (`mysql_errno.py`). Their
-fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`) are in
+fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`, `two_result_calls`,
+`single_no_cursor_driver`) are in
 `tests/integration/mysql/conftest.py`; a test that uses mysqlclient needs `readonly_db` (it unblocks
 Django's database access).
+
+## Write paths (`adelete()` and the engine write cores)
+A write is compared on the same seed, so neither side may leave its changes for the other:
+Django's side runs first in a worker thread (`in_sync`) inside `transaction.atomic()` that is
+rolled back once its result, the rows of every table the case touches (`values_list()` in pk
+order) and its signals were recorded; our side then runs either committed in autocommit (rows read
+back through the sync ORM, `writable_db` re-seeds after the test) or inside an `async_atomic`
+block that reads the rows through our own connection and is rolled back by raising (nothing is
+committed, so a Hypothesis property can run many examples in one test). Compare the result with
+its type, the rows, the error (type, message, protected / restricted objects), the signals
+(origin by type, model and where clause, never identity; receivers for every sender, for some
+senders only, or connected while the delete runs: `Receivers`) and, with both sides inside a
+block, the statements one by one by verb and table (`statement_shape`;
+`tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). The collect core is
+compared without a database too: Django's `Collector.collect` and ours run over the same in-memory
+rows (`tests/support/deletion/store.py`, `scripted.py`; test-only models such as proxies, a
+`to_field` FK or PROTECT behind a CASCADE live in `tests/support/deletion/models.py`), and the
+requests (with each QuerySet's alias), the plan and the errors must match; the one divergence,
+PROTECT / RESTRICT rows loaded whole, is applied to Django's trace by `expected_trace`. The delete
+core is compared with Django's `Collector.delete` over the same collect
+(`tests/support/deletion/delete_oracle.py`): transaction requests, statements and signals in one
+event list, under several receiver scenarios.
+
+The update core is compared the same way with Django's own `QuerySet.update`:
+`tests/support/engine/update_oracle.py` runs Django's real `update` and `execute_sql` through a
+recording cursor on the PostgreSQL and MySQL compile-only wrappers and compares statements and
+params with the requests the core yields. An ORM shape the harness lacks (an MTI ancestor off the
+pk chain) uses throwaway models in a private `Apps()` registry whose tables a fixture creates and
+drops (`tests/support/engine/mti_models.py`, `mti_tables`; see the testing rule).
 
 ## Adding coverage for a new QuerySet feature
 1. Extend `QuerySetSpec` + `queryset_specs()` with the new dimension (keep generation

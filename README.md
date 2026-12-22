@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, `afetch()` loads forward foreign keys, one-to-ones and reverse one-to-ones of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests and `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, including `aq()` of related managers (generic relations after `asyncopation.aprime_content_types()`), `afetch()` loads forward foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` deletes with Django's cascade rules (multi-table inheritance and `GenericRelation` cascades not yet); the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -87,6 +87,10 @@ Manager's own fresh QuerySet is used directly (`Manager.get_queryset()` is assum
 fresh QuerySet, as Django's and related managers do). `aq()` and `aobjects` apply a raising fetch mode: touching an
 unloaded relation or a deferred field raises
 `FieldFetchBlocked` (Django's message, plus a note naming `afetch()`) instead of querying synchronously.
+An instance gets this mode only once it is constructed (Django's `from_db()` sets it after `__init__`):
+code in `__init__`, in a `pre_init` / `post_init` handler or in a `from_db()` override before
+`super().from_db()` returns sees Django's default `FETCH_ONE`, so a lazy access there raises
+`SynchronousOnlyOperation` on the event loop, where the sync ORM queries.
 The mode is Django's `FETCH_RAISE` that also tracks peers, like `FETCH_PEERS` (internal: `FETCH_RAISE_PEERS`, ADR-0010):
 the instances one query loads share a peers list, so `afetch()` (below) loads a relation for all of them in
 one query. Instances pickle the mode as a reference to `asyncopation._django.fetch_modes`, so unpickling them needs
@@ -97,7 +101,7 @@ Asyncopation installed. A QuerySet you pass in Django's `FETCH_RAISE` is cloned 
 `RawQuerySet`). A `QuerySet` that cannot match (`.none()`, `pk__in=[]`) runs no statement, but the
 read API still opens the alias's pool first (ADR-0004).
 The read API on PostgreSQL, MySQL and MariaDB is `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()` and `async for`
-(no `prefetch_related` yet).
+(no `prefetch_related` yet). Related managers: see below.
 
 Some Django deprecation warnings raised through `aq()` or `aobjects` point at an Asyncopation file
 instead of your line: `select_related()` without arguments, a `%` in a column alias, JSONField
@@ -176,10 +180,58 @@ hashes on the event loop, blocking it for the hash's CPU time.
 
 `aobjects` does not refuse a swapped-out model; attach it to the model in use.
 
+### Related managers and generic relations
+
+`aq()` takes a related manager as it takes a QuerySet: reverse foreign keys, many-to-many in both
+directions, composite-pk reverse foreign keys and generic relations, with every evaluator and any
+chaining. A prefetched manager is read from its prefetch cache, with no statement, as the sync
+manager reads it.
+
+```python
+books = await aq(author.books.filter(published=True)).alist()
+tags = await aq(book.tags).acount()
+has_editions = await aq(book.editions).aexists()  # composite-pk reverse foreign key
+```
+
+A generic relation (`GenericRelation`, such as `author.comments`) needs its ContentType before
+`aq()` runs: Django's descriptor looks it up when `author.comments` is read, and on a cold
+ContentType cache that lookup is a synchronous query, so in a coroutine it raises
+`SynchronousOnlyOperation`. Fill Django's cache first with `aprime_content_types()`, which runs the
+lookup on Asyncopation's own driver (ADR-0012):
+
+```python
+import asyncopation
+
+# once, at startup (for example after `await asyncopation.setup()` in your lifespan handler):
+# every ContentType row of the default database, one query
+await asyncopation.aprime_content_types()
+
+# or per model; a model already cached costs no query
+await asyncopation.aprime_content_types(Author, Book)
+
+# per database: the cache is per alias, and the descriptor reads the alias the instance came from
+await asyncopation.aprime_content_types(Author, using="replica")
+comments = await aq(author.comments).alist()  # author read from "replica"
+```
+
+- With no argument (also an empty unpacked list, `aprime_content_types(*[])`) it loads the alias's
+  rows but **cannot report a missing row**: a model without a
+  ContentType row still queries (and raises `SynchronousOnlyOperation`) when its generic relation
+  is read. Pass the models to have that reported: a model without a row raises
+  `ContentType.DoesNotExist` after the rows found are cached. The helper never creates rows
+  (Django's own lookup would); run `migrate`.
+- Passing an instance does not prime the alias it came from: pass `using=instance._state.db`.
+- `using=None` primes the alias the router picks for ContentType, which is also the alias a join
+  through a generic relation (`Book.objects.filter(comments__body=...)`) reads while Django builds
+  the SQL; on a cold cache that join raises `CompileOnlyConnectionError`.
+- The cache is process-global and Django empties it in `ContentType.objects.clear_cache()`
+  (`flush`, `TransactionTestCase`, `remove_stale_contenttypes`): prime again after that.
+- It needs `django.contrib.contenttypes` in `INSTALLED_APPS` (`ImproperlyConfigured` otherwise);
+  `import asyncopation` never imports it.
 ## Loading relations: `afetch()`
 
-Reading a relation that `aq()` / `aobjects` did not load raises `FieldFetchBlocked`. Load it with
-`afetch()` (ADR-0010); afterwards plain attribute access works:
+Reading a relation or a deferred field that `aq()` / `aobjects` did not load raises
+`FieldFetchBlocked`. Load it with `afetch()` (ADR-0010); afterwards plain attribute access works:
 
 ```python
 from asyncopation import AFETCH_ONE, AsyncFetch, AsyncObjects, afetch
@@ -196,6 +248,10 @@ author = await afetch(books[0], "author")  # the authors of every book in `books
 books[1].author  # already loaded: no query, no error
 profile = await afetch(author, "profile", mode=AFETCH_ONE)  # this author only
 AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
+
+books = await Book.aobjects.only("id").alist()
+title = await afetch(books[0], "title")  # every book's title: one query
+author = await afetch(books[0], "author")  # loads the deferred `author_id` first: two queries
 ```
 
 - `await afetch(instance, name)` returns, or raises, what `instance.<name>` does under Django's
@@ -210,23 +266,115 @@ AsyncFetch.attach(User)  # `await user.afetch(...)` on a model you cannot edit
   relation is cached as None (Django 6.1.3 returns None on that read and raises on the next; 6.1.4
   raises on both), alone it raises `DoesNotExist` and caches nothing.
 - Supported names: forward foreign keys and one-to-ones (the MTI parent link too, which
-  `AFETCH_ONE` builds from the child's columns without a query) and reverse one-to-ones. A relation
-  that is already loaded (`select_related`, an earlier `afetch()`, an assignment) costs no query.
+  `AFETCH_ONE` builds from the child's columns without a query), reverse one-to-ones, and deferred
+  fields by field name or attname (`"title"`, `"author_id"`). A relation or field that is already
+  loaded (`select_related`, `only()`, an earlier `afetch()`, an assignment) costs no query.
   Reverse foreign keys, many-to-many and `GenericRelation` raise `TypeError`: evaluate
-  `aq(instance.<name>)` instead. Fields (`afetch(book, "title")`), `GenericForeignKey` and a relation
-  whose key column is deferred raise `NotImplementedError` for now (#15).
+  `aq(instance.<name>)` instead. `GenericForeignKey` raises `NotImplementedError` for now (#15).
+- A deferred field loads as Django's `DeferredAttribute` loads it: with peers, one `in_bulk()` query
+  over every peer that lacks it (a peer whose row is gone stays deferred; if it is the instance
+  itself, `DoesNotExist`); alone, Django's `refresh_from_db(fields=[...])` query, which raises
+  `DoesNotExist` for a row that is gone and, like Django, drops a cached relation the reloaded
+  columns belong to (the author cached on a book whose `author_id` is reloaded, the parent link of
+  an MTI child). The MTI parent's pk comes from the child's link without a query. The value is read
+  through the class attribute, so a `FileField` returns its `FieldFile`. An unsaved instance raises
+  Django's `AttributeError`.
+- A relation whose key column is deferred (`only("id")`, then `afetch(book, "author")`) loads the
+  key first, then the relation, in Django's order and with the call's mode: two queries. A peer whose
+  key is still missing when the relation is loaded for all peers (its row is gone) gets its own key
+  load, and its `DoesNotExist` ends the call, as in Django. When the model's base manager follows
+  the relation (`select_related`), the key's reload also brings a copy of the related object, as in
+  Django; the relation's own query still runs, and its object is the one cached (a one-to-one points
+  back at your instance). The copy is off the instance while that query runs (another `afetch()` of
+  the relation loads it itself) and is put back if the call then fails.
 - Every object `afetch()` loads raises on access too, whatever the mode of the instance it was
   called on, and the objects one query loads are peers of each other, so the next `afetch()` on
   them batches as well.
-- With other tasks: a relation another task caches while the query runs is kept and returned; if
-  another task changes the instance's key meanwhile, `afetch()` runs again for the new key (a
-  relation that task cached is returned without a query); a
-  cancelled `afetch()` leaves every relation cache as it was.
+- With other tasks: a relation another task caches, or a field value it writes, while the query runs
+  is kept and returned, except a relation cache that a field's one-instance reload
+  (`refresh_from_db`'s write-back) refreshes: as in Django, the reload replaces or clears it (an MTI
+  child's parent link, a non-concrete relation), and the relation loads again on its next access (if that task also
+  wrote the key, the call keeps that key where Django uses the parent link's value; ADR-0010
+  Decision 2); if another task changes the instance's key (for a field, its pk) meanwhile,
+  `afetch()` runs again for the new key (a relation that task cached is returned without a query); a
+  peer whose pk changed is left deferred. A cancelled `afetch()` leaves every relation cache and
+  field as it was; a key column loaded before the relation's query stays loaded (with the related
+  object its reload copied from a `select_related` base manager put back, as an interrupted Django
+  access leaves it).
 - Not supported: a related model whose base manager selects for update, wherever a query would load
   it (`NotImplementedError`; Django needs a transaction there; an MTI parent that `AFETCH_ONE` builds
-  from the child's columns runs no query and is not refused), and a subclass of Django's relation descriptors that overrides
+  from the child's columns runs no query and is not refused), or has its own `prefetch_related()`
+  lookups (when the relation's key is deferred, its key query runs first, as in Django), and a subclass of Django's relation descriptors that overrides
   `get_object`, `fetch_one`, `fetch_many` or `get_prefetch_querysets` (`NotImplementedError`). Any
-  other subclass is dispatched like its base class; its own `__get__` is not called.
+  other subclass is dispatched like its base class; its own `__get__` is not called. For fields: a
+  model whose base manager selects for update or has its own `prefetch_related()` lookups, a
+  subclass of `DeferredAttribute` that overrides `fetch_one`, `fetch_many` or `_check_parent_chain`
+  (one that overrides `__get__` or `__set__`, as `FileDescriptor` does, is used as it is), and
+  loading an `ImageField` with `width_field` / `height_field` (its `post_init` handler reads the
+  deferred dimension fields synchronously; a loaded one is returned) raise `NotImplementedError`, and
+  so does a relation or field whose deferred key Django would read through your own descriptor class
+  (a class attribute that is no `DeferredAttribute`). A model's own `refresh_from_db()`
+  override is not called; Django calls it on the one-instance path. A `from_db()` override that
+  passes `fetch_mode` on to `super().from_db()` and, after it, reads another deferred field of the reloaded row gets `FieldFetchBlocked`
+  (Django queries); code in `__init__` or a `post_init` handler that does it gets
+  `SynchronousOnlyOperation`, as with `aq()` (above).
+
+## Deleting data
+
+`await aq(qs).adelete()` is `qs.delete()`: it returns `(total, {"app.Model": count, ...})`, follows
+every `on_delete` rule of the models it reaches and sends `pre_delete` / `post_delete`
+([ADR-0013](docs/adr/0013-async-collector-and-adelete.md)). As on a Django manager, the
+manager level has no `adelete()`, and neither has the wrapper of a manager (`aq(Book.objects)`):
+filter first, or call `.all()`. A QuerySet whose class overrides `delete()`, `adelete()` or
+`_raw_delete()` (a soft delete) is refused with `NotImplementedError` before anything runs, and so
+is a delete that reaches such a QuerySet of a related model as a fast delete: `adelete()` would
+bypass the override and delete the rows; call your own method instead.
+
+```python
+from asyncopation import aq
+
+deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()
+await Book.aobjects.filter(pages__lt=10).adelete()  # Book.aobjects.adelete() does not exist
+```
+
+Django's own `QuerySet.adelete()` / `Model.adelete()` still run the sync ORM in a thread
+(`sync_to_async`); use `aq(...)`. How it works and where it differs from Django:
+
+- First the related rows are collected (reads only), then the deletion runs in one transaction
+  (`async_atomic(savepoint=False)`; inside your own `async_atomic` block it joins it). Anything
+  that refuses the deletion - `ProtectedError`, `RestrictedError` or an unsupported handler - is
+  raised before anything is written. A failure you catch inside your own block still leaves it
+  marked, so the block raises `TransactionManagementError` at its exit (ADR-0011).
+- Supported `on_delete`: `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`,
+  `DO_NOTHING` and Django 6.1's `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT` (left to the
+  database). `SET(callable)` - Django's `on_delete=SET(get_sentinel_user)` idiom - and custom
+  handlers raise `NotImplementedError` as soon as the deletion reaches that relation, even if no
+  row references the deleted objects. A `SET_DEFAULT` default that queries the database raises
+  `SynchronousOnlyOperation`.
+- Not yet (`NotImplementedError`, #22): deleting a multi-table inheritance child (its parent rows)
+  and models with a `GenericRelation`; the instance form `adelete(obj)` comes with them.
+- Receivers: sync receivers run in a thread on Django's own connection, outside the deletion's
+  transaction (their writes are not rolled back with it, Django's `transaction.on_commit` runs at
+  once there, and they can wait on row locks the deletion holds - set `lock_timeout` /
+  `innodb_lock_wait_timeout`). Async receivers run in Django's `TaskGroup`, so inside the
+  deletion's transaction they cannot query its database through asyncopation or call `on_commit`
+  (`ConcurrentQueryError`). All async receivers of one signal share one context: one receiver's
+  `async_atomic` block is visible to the others, which then get `ConcurrentQueryError` on that
+  database (a second block on it is refused too). A receiver keeps its own block when another
+  receiver awaits Django's native async methods (`acreate()`, `aget()`, ... run on
+  `sync_to_async`) or a nested signal, but a task it creates between such an await and its next
+  query does not inherit the block, and a block that ended may come back into the shared context
+  (another receiver's later query on that database raises `ConcurrentQueryError`). After the
+  deletion the caller's context is cleaned up; a `Signal.asend` you await yourself, or Django's own
+  (see Concurrency and transactions), is not. The
+  instances they get raise on lazy relation access: use `afetch()`. Signals are only
+  sent while a receiver is connected for the model; without receivers the deletion sends none.
+- `prefetch_related()` on the deleted QuerySet, and on the base managers of related models, is
+  ignored (Django runs the prefetch queries and discards them). The collected instances' pks are `None` afterwards, as in Django.
+- `.defer()` / `.only()` on the deleted QuerySet are ignored, and a related model whose instances
+  may read a field while they are built (a `post_init` receiver, an `__init__` or `from_db`
+  override) is loaded whole: Django would load such fields with one query per instance. So are the
+  objects of a `ProtectedError` / `RestrictedError`, so reading them after the error runs no query.
 
 ## MySQL / MariaDB
 
@@ -272,7 +420,39 @@ such statements, set a server-side limit in `OPTIONS["init_command"]`: MariaDB's
 statement; MySQL's `max_execution_time` (milliseconds) applies only to `SELECT`, so on MySQL bound
 writes through their lock waits
 (`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). A slow
-consumer of an `async for` loop can lose its connection to the server's `net_write_timeout`. A
+consumer of an `async for` loop can lose its connection to the server's `net_write_timeout`.
+
+A stream left early by a `break` reads the rest of its result before the connection can run
+anything else; one left by an error in the loop body does so only inside a transaction (outside one,
+and whenever the loop was cancelled, the connection is dropped at once and replaced; with
+`DISABLE_SERVER_SIDE_CURSORS` the result is read when the query runs, so a single query leaves
+nothing to drain or drop; a `CALL`'s further results are still read at the close). Inside a
+transaction that read has no time limit, so its length does not lose the transaction unless the task
+is being cancelled (below), but after an error in the loop body a drain that the server ends with an
+error other than the statement time limit (`max_execution_time` / `max_statement_time`) or
+`KILL QUERY`, such as a deadlock or a lock wait timeout, loses it (the server may have rolled it
+back; a lock wait timeout too, although the server may have kept it): the loop's error gets a
+note, and the block's next statement raises the broken-transaction `TransactionManagementError`. A long drain logs
+one WARNING on the `asyncopation.drivers.mysql` logger once it passes 5 s, and a large remainder takes as long as reading it, so bound the query (slicing,
+`LIMIT`) when a loop may stop early. Outside a transaction a `break` drains for at most 5 s, then
+the connection is replaced. When an `async_atomic` block is cancelled or fails with an unbuffered
+stream (the default) still open, its ROLLBACK closes the connection instead of reading the rest (the
+server rolls back as soon as it notices; the next borrow opens a new connection): the outermost
+block's ROLLBACK does not wait. With `DISABLE_SERVER_SIDE_CURSORS` it closes the stream first, as
+any close (below), then sends the ROLLBACK. While a task is
+being cancelled - including cleanup code in `except asyncio.CancelledError:` or a `finally`, and a
+task that swallowed a cancellation without `Task.uncancel()` - a drain inside a transaction stops
+after 5 s too, and the transaction is then lost (`OperationalError`). So when a nested block is cut
+by `asyncio.timeout` and the outer block catches the `TimeoutError` and goes on, a remainder that
+takes longer than 5 s to read loses the outer transaction on MySQL / MariaDB (its next statement
+raises `TransactionManagementError`), while PostgreSQL closes its cursor at once and the outer
+block commits. A stream held by an async generator that you leave without closing it is closed
+later by the event loop in another task. With unbuffered streams the outermost block's ROLLBACK
+does not wait for that close, and a COMMIT or savepoint request does (up to 5 s once the task is
+being cancelled, and a cancellation during the wait rolls back at once: `TransactionManagementError`
+past 5 s); with `DISABLE_SERVER_SIDE_CURSORS` the ROLLBACK, a COMMIT and a savepoint request all
+wait for it, with no time limit. So close such a
+generator in the task that iterates it: `async with contextlib.aclosing(gen()) as rows:`. A
 `LOCK TABLES` that is not ended with `UNLOCK TABLES` stays on the pooled connection when it is
 returned (the driver does not track it), and so does any other session state you set yourself.
 
@@ -300,7 +480,7 @@ async def create_order(payload): ...
 ```
 
 The async write API (`acreate()`, `asave()`, ...) arrives with #20; until then a block groups the
-reads of `aq()` / `aobjects` and the commit hooks.
+reads of `aq()` / `aobjects`, the deletes of `aq(qs).adelete()` and the commit hooks.
 
 - One connection is pinned to the task that opened the block. Using it from another task (a
   `gather` or `TaskGroup` child, a task created inside the block), re-entrantly while a statement
@@ -340,6 +520,19 @@ reads of `aq()` / `aobjects` and the commit hooks.
   another task at all: its connection is returned only once the task that opened the block has
   ended. Closing another task's generator that holds the same shared instance, even from inside your
   own block on it, raises that `RuntimeError` too; your block stays open.
+- Coroutines that share one context - the async receivers of one `Signal.asend`, or tasks you
+  create with `context=` - each keep their own block even when one of them awaits code that copies
+  the context and writes it back (a nested signal, `sync_to_async`, Django's native `acreate()` /
+  `aget()` ...); a second block on the same database in that shared context raises
+  `ConcurrentQueryError`. A task one of them creates between such an await and its next query does
+  not inherit the block. Such a write-back can bring a block that already ended back into the
+  shared context: the next query on that database there then raises `ConcurrentQueryError` (it
+  never runs outside a transaction). `aq(qs).adelete()` cleans its own signal sends up, but nothing
+  else does - a `Signal.asend` you await, or Django's own: the ASGI handler awaits
+  `request_started.asend` before it starts the request, so a block a `request_started` receiver
+  left behind that way makes that request's queries on that database raise until the request opens
+  a block there. Avoid `async_atomic` blocks in receivers of signals that asyncopation does not
+  send itself.
 
 ## Observing queries
 
@@ -435,7 +628,9 @@ Each entry is a frozen `CapturedQuery` (`sql`, `params`, `many`, `rowcount`, `er
 Differences from Django:
 
 - The scope is the task tree of the block, not a connection: queries of `gather` children are
-  captured, and a capture inside a child sees only that child.
+  captured, and a capture inside a child sees only that child. In a context that coroutines share
+  (the async receivers of one signal) another coroutine's nested signal or `sync_to_async` can drop
+  an `observe()` / `capture_queries()` registration (#97).
 - Only queries asyncopation runs are captured. The sync ORM and Django core async (`aget()` on a
   plain QuerySet runs the sync ORM in a thread) are not.
 - `sql` is the statement with its placeholders, and transaction control has a descriptive text
@@ -457,6 +652,8 @@ Differences from Django:
   a statement or stream finds the loss, 5 (6) and 3 when the block caught its error, 5 (7) and 4
   when a nested block's RELEASE SAVEPOINT finds it, 4 (5) and 3 when the COMMIT does, 3 (4) and 3
   when the ROLLBACK does.
+- On MySQL / MariaDB a ROLLBACK that ends the transaction by closing the connection (a stream was
+  still open, see [MySQL / MariaDB](#mysql--mariadb)) is still counted once, like Django's.
 - Inside Django's `TestCase`, the sync `atomic()` is a savepoint of the test's transaction, while
   `async_atomic` runs its own transaction on its own connection, outside the test's transaction: a
   block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT,
@@ -471,7 +668,9 @@ Differences from Django:
 
 `asyncopation.testing.RecordingDriver` implements the `AsyncDriver` protocol in memory: queue the
 results a test needs, run the code under test, then inspect the statement log. `Capabilities` and
-`ExecResult` are re-exported from `asyncopation.testing`.
+`ExecResult` are re-exported from `asyncopation.testing`. `Capabilities.rollback_discards_open_streams`
+(default `False`) tells the pinned executor that the driver's `rollback()` ends a transaction with
+streams still open without reading them.
 
 ```python
 import asyncio

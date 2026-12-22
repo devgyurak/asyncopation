@@ -581,7 +581,7 @@ REFUSALS: dict[str, tuple[Callable[[], list[Any]], str, str, str]] = {
         lambda: _books_deferring("author_id"),
         "author",
         "NotImplementedError",
-        "['author_id'] is deferred",
+        "'author_id' is deferred",
     ),
     "unknown-name": (three_books, "nothing", "AttributeError", "Cannot find 'nothing'"),
     "not-a-relation": (three_books, "title", "ValueError", "does not resolve"),

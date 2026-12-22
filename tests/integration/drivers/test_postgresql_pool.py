@@ -49,6 +49,13 @@ async def test_capabilities_report_server_version(driver):
     assert capabilities.server_side_cursors is True
 
 
+async def test_psycopg_does_not_report_rollback_discards_open_streams(driver):
+    # when
+    capabilities = driver.capabilities
+    # then
+    assert capabilities.rollback_discards_open_streams is False  # CLOSE then ROLLBACK
+
+
 async def test_second_open_is_a_no_op(counted_driver):
     # given
     capabilities = counted_driver.capabilities

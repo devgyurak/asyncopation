@@ -1,0 +1,243 @@
+"""The collect core: Django's ``Collector.collect`` as a sans-I/O generator (ADR-0013 Decision 4).
+
+Driven by ``engine.runner.run_scopeless_core``: its synchronous stretches build QuerySets through
+the models' ``_base_manager``, run routers, ``field.get_default()`` and model code, so they run
+outside ``compile_scope``. Every QuerySet truthiness or iteration is an ``Evaluate`` request (which
+fills the result cache, so the handlers see the cached rows as in Django), ``get_del_batches``
+asks ``BatchSize``, the RESTRICT check evaluates its filtered QuerySet with ``Evaluate`` and CASCADE
+recurses with ``yield from``. The result is an immutable ``DeletionPlan``; every error of the
+collect phase (``ProtectedError``, ``RestrictedError``, an unsupported handler, a refused model) is
+raised before the delete core writes anything.
+"""
+
+# Ported from django/db/models/deletion.py::Collector.collect, Collector.get_del_batches, Collector.clear_restricted_objects_from_queryset, CASCADE, PROTECT, RESTRICT, SET, SET_NULL, SET_DEFAULT @ 6.1.3
+# Changes: each QuerySet truthiness is preceded by an `Evaluate`, `bulk_batch_size` is a `BatchSize`
+# request, the RESTRICT check's QuerySet is an `Evaluate`; the built-in handlers are recognised
+# (`classify_on_delete`) and run inline instead of being called; `SET(callable)` and unknown
+# handlers raise NotImplementedError when the relation is reached (before its related rows are read,
+# ADR-0013 Decision 6); until #22's last PR a model with a concrete parent and a private field with
+# `bulk_related_objects` (GenericRelation) raise NotImplementedError where Django would read them;
+# CASCADE reads `can_defer_constraint_checks` from the argument the entry function read from the
+# compile-only wrapper; the related objects of a PROTECT / RESTRICT relation are not deferred (they
+# end up in the error); a fast-delete QuerySet whose class overrides `_raw_delete` raises
+# NotImplementedError (Django would call the override); `force_collection` is not ported.
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Sequence
+from typing import Any
+
+from django.db.models import ProtectedError
+
+from asyncopation._django import deletion as dd
+from asyncopation._django.deletion import OnDelete
+from asyncopation.deletion.plan import DeletionPlan, FieldUpdate, ModelDeletion
+from asyncopation.engine.runner import BatchSize, Core, Evaluate
+
+__all__ = ["collect_core"]
+
+_UNSUPPORTED = (
+    "adelete(): the on_delete handler of {model}.{field} ({handler!r}) is not supported: "
+    "asyncopation runs Django's built-in handlers and SET(value); {why} (#22)"
+)
+_WHY_CALLABLE = "SET(callable) would call synchronous user code that may query the database"
+_WHY_UNKNOWN = "a custom handler would call synchronous user code"
+
+
+def collect_core(
+    objs: Any,
+    *,
+    using: str,
+    origin: Any,
+    can_defer_constraint_checks: bool,
+    keep_parents: bool = False,
+) -> Core[DeletionPlan]:
+    """``Collector(using, origin).collect(objs, keep_parents=keep_parents)`` and the plan
+    ``Collector.delete`` would execute."""
+    state = dd.CollectorState(using, origin)
+    collector = _Collect(state, can_defer_constraint_checks)
+    yield from collector.collect(objs, keep_parents=keep_parents)
+    return _plan(state)
+
+
+def _plan(state: dd.CollectorState) -> DeletionPlan:
+    data = tuple(
+        ModelDeletion(model, tuple(instances), tuple(obj.pk for obj in instances))
+        for model, instances in state.sorted_data()
+    )
+    updates = tuple(
+        FieldUpdate(field, value, queryset, model, pks)
+        for field, value, queryset, model, pks in state.split_field_updates()
+    )
+    dependencies = {model: frozenset(deps) for model, deps in state.dependencies.items()}
+    return DeletionPlan(
+        state.using, state.origin, data, tuple(state.fast_deletes), updates, dependencies
+    )
+
+
+class _Collect:
+    """The recursive ``collect`` over one ``CollectorState``."""
+
+    def __init__(self, state: dd.CollectorState, can_defer_constraint_checks: bool) -> None:
+        self.state = state
+        self.can_defer_constraint_checks = can_defer_constraint_checks
+
+    def collect(
+        self,
+        objs: Any,
+        source: Any = None,
+        nullable: bool = False,
+        collect_related: bool = True,
+        source_attr: str | None = None,
+        reverse_dependency: bool = False,
+        keep_parents: bool = False,
+        fail_on_restricted: bool = True,
+    ) -> Core[None]:
+        state = self.state
+        if state.can_fast_delete(objs):
+            _add_fast_delete(state, objs)
+            return
+        if dd.is_unevaluated(objs):
+            yield Evaluate(objs)  # `if not objs` of Collector.add
+        new_objs = state.add(objs, source, nullable, reverse_dependency=reverse_dependency)
+        if not new_objs:
+            return
+
+        model = new_objs[0].__class__
+
+        if not keep_parents:
+            # Recursively collect concrete model's parent models, but not their
+            # related objects. These will be found by meta.get_fields()
+            concrete_model = model._meta.concrete_model
+            for ptr in concrete_model._meta.parents.values():
+                if ptr:
+                    raise NotImplementedError(
+                        f"adelete() of {model.__name__} is not supported yet: deleting a "
+                        "multi-table inheritance child also collects its parent rows (#22)"
+                    )
+        if not collect_related:
+            return
+
+        model_fast_deletes: defaultdict[Any, list[Any]] = defaultdict(list)
+        protected_objects: defaultdict[str, list[Any]] = defaultdict(list)
+        for related in dd.candidate_relations(model._meta):
+            # Preserve parent reverse relationships if keep_parents=True.
+            if keep_parents and related.model._meta.concrete_model in model._meta.all_parents:
+                continue
+            field = related.field
+            on_delete = field.remote_field.on_delete
+            kind, value = dd.classify_on_delete(on_delete)
+            if kind is OnDelete.SKIP:
+                continue
+            if kind is OnDelete.SET_CALLABLE or kind is OnDelete.UNKNOWN:
+                why = _WHY_CALLABLE if kind is OnDelete.SET_CALLABLE else _WHY_UNKNOWN
+                raise NotImplementedError(
+                    _UNSUPPORTED.format(
+                        model=field.model.__name__, field=field.name, handler=on_delete, why=why
+                    )
+                )
+            related_model = related.related_model
+            if state.can_fast_delete(related_model, from_field=field):
+                model_fast_deletes[related_model].append(field)
+                continue
+            batches = yield from self.get_del_batches(new_objs, [field])
+            for batch in batches:
+                sub_objs = state.related_objects(related_model, [field], batch)
+                # Non-referenced fields can be deferred if no signal receivers
+                # are connected for the related model as they'll never be
+                # exposed to the user. Skip field deferring when some
+                # relationships are select_related as interactions between both
+                # features are hard to get right. This should only happen in
+                # the rare cases where .related_objects is overridden anyway.
+                if not (
+                    sub_objs.query.select_related
+                    or state._has_signal_listeners(related_model)
+                    or not state.can_defer(related_model)
+                    # Their objects end up in ProtectedError / RestrictedError, read by the caller.
+                    or kind is OnDelete.PROTECT
+                    or kind is OnDelete.RESTRICT
+                ):
+                    sub_objs = sub_objs.only(*state.referenced_fields(related_model))
+                lazy = kind is OnDelete.SET_NULL or kind is OnDelete.SET_VALUE
+                if not lazy:
+                    yield Evaluate(sub_objs)  # the truthiness below
+                if lazy or sub_objs:
+                    try:
+                        yield from self.on_delete(kind, value, field, sub_objs)
+                    except ProtectedError as error:
+                        key = f"'{field.model.__name__}.{field.name}'"
+                        protected_objects[key] += error.protected_objects
+        if protected_objects:
+            raise state.protected_error(model, protected_objects)
+        for related_model, related_fields in model_fast_deletes.items():
+            batches = yield from self.get_del_batches(new_objs, related_fields)
+            for batch in batches:
+                sub_objs = state.related_objects(related_model, related_fields, batch)
+                _add_fast_delete(state, sub_objs)
+        for field in model._meta.private_fields:
+            if hasattr(field, "bulk_related_objects"):
+                # It's something like generic foreign key.
+                raise NotImplementedError(
+                    f"adelete() of {model.__name__} is not supported yet: its {field.name} "
+                    "relation (a GenericRelation) cascades through ContentType (#22)"
+                )
+
+        if fail_on_restricted:
+            # Raise an error if collected restricted objects (RESTRICT) aren't
+            # candidates for deletion also collected via CASCADE.
+            for related_model, instances in state.data.items():
+                state.clear_restricted_objects_from_set(related_model, instances)
+            for qs in state.fast_deletes:
+                restricted = state.restricted_queryset(qs.model, qs)
+                if restricted is not None:
+                    objs = yield Evaluate(restricted)
+                    state.clear_restricted_objects_from_set(qs.model, set(objs))
+            error = state.restricted_error(model)
+            if error is not None:
+                raise error
+
+    def get_del_batches(self, objs: Sequence[Any], fields: list[Any]) -> Core[list[Sequence[Any]]]:
+        """``Collector.get_del_batches``: ``bulk_batch_size`` is a ``BatchSize`` request."""
+        size = yield BatchSize(self.state.using, tuple(fields), len(objs))
+        return self.state.get_del_batches(objs, size)
+
+    def on_delete(self, kind: OnDelete, value: Any, field: Any, sub_objs: Any) -> Core[None]:
+        """The built-in handler ``kind``, as Django's handler function would run it."""
+        state = self.state
+        if kind is OnDelete.CASCADE:
+            yield from self.collect(
+                sub_objs,
+                source=field.remote_field.model,
+                source_attr=field.name,
+                nullable=field.null,
+                fail_on_restricted=False,
+            )
+            if field.null and not self.can_defer_constraint_checks:
+                state.add_field_update(field, None, sub_objs)
+        elif kind is OnDelete.PROTECT:
+            raise dd.protect_error(field, sub_objs)
+        elif kind is OnDelete.RESTRICT:
+            state.add_restricted_objects(field, sub_objs)
+            state.add_dependency(field.remote_field.model, field.model)
+        elif kind is OnDelete.SET_NULL:
+            state.add_field_update(field, None, sub_objs)
+        elif kind is OnDelete.SET_DEFAULT:
+            state.add_field_update(field, field.get_default(), sub_objs)
+        elif kind is OnDelete.SET_VALUE:
+            state.add_field_update(field, value, sub_objs)
+        else:
+            raise AssertionError(f"collect_core: no handler for {kind}")
+
+
+def _add_fast_delete(state: Any, queryset: Any) -> None:
+    """Record a fast delete; a QuerySet class overriding ``_raw_delete`` (which Django would call
+    for it) is refused in the collect phase, before any write (ADR-0013 Decision 1)."""
+    if dd.overrides_raw_delete(queryset):
+        raise NotImplementedError(
+            f"adelete() reaches a {type(queryset).__qualname__} of "
+            f"{queryset.model._meta.label} to fast-delete: the class overrides _raw_delete(), "
+            "which asyncopation's port of Collector.delete would bypass; call delete() instead "
+            "(#22)"
+        )
+    state.fast_deletes.append(queryset)

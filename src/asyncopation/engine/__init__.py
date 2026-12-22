@@ -8,5 +8,6 @@ Stages: ``compiled`` (QuerySet -> ``CompiledQuery``), ``execute`` (rows from an 
 ``materialize`` (rows -> instances, ported post-execute iterable code), ``evaluate`` (the three in
 order), ``runner`` (``run_core`` for the cores that compile and execute, #6, PR #67;
 ``run_scopeless_core`` for the cores that evaluate QuerySets, #15), ``cores`` (count, exists,
-aggregation) and ``prefetch_level`` (the single-level prefetch core, #15).
+aggregation), ``prefetch_level`` (the single-level prefetch core, #15) and ``write`` (the cores of the
+write statements: raw DELETE, ``delete_batch``, the minimal UPDATE, ``update_batch``; #22, ADR-0013).
 """

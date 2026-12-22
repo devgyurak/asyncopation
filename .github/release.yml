@@ -1,0 +1,24 @@
+# Categories of the notes GitHub generates for a release (issue #26). A pull request is listed under the
+# first category one of its labels matches; the labels follow the commit prefixes (`commit` skill).
+changelog:
+  exclude:
+    labels: [ignore-for-release]
+  categories:
+    - title: Breaking changes
+      labels: [breaking]
+    - title: Security
+      labels: [security]
+    - title: New features          # ADD:
+      labels: [feature, enhancement]
+    - title: Fixes                 # FIX:
+      labels: [bug, upstream-django]
+    - title: Performance
+      labels: [perf]
+    - title: Dependencies          # UPT:
+      labels: [dependencies]
+    - title: Documentation         # DOCS:
+      labels: [documentation]
+    - title: Internal              # REF:, tests, CI
+      labels: [refactor, test, ci]
+    - title: Other changes
+      labels: ["*"]

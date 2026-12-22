@@ -1,0 +1,124 @@
+name: Release
+
+# A tag `vX.Y.Z` on main publishes that version (issue #26, docs/workflow.md "Releases").
+# The version comes from the tag; pyproject.toml keeps 0.0.0.
+# The actions are pinned to commits: this workflow can publish.
+# Run by hand it only tries the build with the version of `tag`; nothing is checked or published.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: the tag to try the build with
+        default: v0.1.0rc1
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: check the tag, build, try the wheel
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          fetch-depth: 0  # the tag must be on main
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          enable-cache: false
+      - id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version="$(python3 -m tools.release version "$TAG")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: the tag is on main
+        if: github.event_name == 'push'
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD \
+            || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      - name: CI passed for this commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq length)"
+          [ "$passed" = "1" ] || { echo "::error::no successful CI run on main for $GITHUB_SHA"; exit 1; }
+      - name: release notes
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir notes
+          python3 -m tools.release notes "$VERSION" > notes/notes.md
+      - name: build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          uv version --frozen "$VERSION"
+          uv build --no-sources
+          python3 -m tools.release check-dist "$VERSION" dist
+      - name: the wheel installs and knows its version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP"
+          uv run --no-project --isolated --with "$(ls "$GITHUB_WORKSPACE"/dist/*.whl)[postgresql,mysql]" \
+            --with "psycopg[binary]" \
+            python -c "import asyncopation, asyncopation.errors, asyncopation.drivers.postgresql, asyncopation.drivers.mysql, os; assert asyncopation.__version__ == os.environ['VERSION']"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: notes
+          path: notes/
+          if-no-files-found: error
+
+  pypi:
+    name: publish to PyPI
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/django-asyncopation/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # trusted publishing: no stored token
+    steps:
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0  # v5
+        with:
+          name: dist
+          path: dist/
+      - run: uv publish --trusted-publishing always
+
+  github:
+    name: GitHub release
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0  # v5
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          case "$VERSION" in *a*|*b*|*rc*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag "$kind" \
+            --title "$GITHUB_REF_NAME" --notes-file notes/notes.md --generate-notes

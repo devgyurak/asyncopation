@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=4aa19fdf591c -->
+<!-- i18n: source=docs/workflow.md source-sha256=ad980e5e5d01 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -65,8 +65,8 @@ AGENTS.md 인덱스 블록                               Codex, Pi (Claude는 CL
 브랜치: 작업은 `develop`에서 딴 `<prefix>/<kebab-summary>` 브랜치에서 하고 `develop`으로 PR을
 보낸다. `main`은 릴리스 머지만 받는다. GitHub ruleset으로 강제된다: `develop` 머지에는 코드 오너
 (@devgyurak)의 승인이 필요하고 메인테이너는 bypass 머지할 수 있다. `main`에는 누구도 직접 푸시할 수
-없고 `develop`에서 온 PR만 받는다. 릴리스는 `main`의 `vX.Y.Z` 태그이고, 태그를 푸시하면 릴리스 CI가
-돈다(아직 없음, #26). CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돌기 때문에 back-merge와
+없고 `develop`에서 온 PR만 받는다. 릴리스는 `main`의 `vX.Y.Z` 태그이고, 태그를 푸시하면
+배포된다(8절). CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돌기 때문에 back-merge와
 bypass 머지도 검사된다. 커밋/PR 제목은 접두사 하나를 쓴다:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (`commit` 스킬).
 
@@ -128,3 +128,38 @@ make agents-sync                  # .agents/ 수정 후
 uv run python -m tools.guards --changed
 make bench-micro                  # 핫 패스 변경 시
 ```
+
+## 8. 릴리스
+
+**버전.** [유의적 버전](https://semver.org/lang/ko/)을 따른다. `0.y.z` 동안에는 마이너 릴리스가 공개
+API를 깰 수 있고, 그때는 CHANGELOG의 **Breaking** 항목에 적는다. 공개 API는 `asyncopation`과
+`asyncopation.testing`이 내보내는 이름과 문서화된 설정이다. `asyncopation._django`와 나머지 패키지는
+내부용이다. 버전마다 고정한 Django 마이너 하나만 지원하므로, 다음 Django 마이너 지원은 마이너 릴리스로
+낸다. 알파, 베타, 릴리스 후보는 `X.Y.ZaN`, `X.Y.ZbN`, `X.Y.ZrcN`이다.
+
+**CHANGELOG.** 사용자에게 보이는 것을 바꾸는 PR은 `## [Unreleased]` 아래에 항목을 추가한다. 릴리스 PR은
+그 제목을 `## [X.Y.Z] - <날짜>`로 바꾸고 위에 빈 `## [Unreleased]`를 새로 만든다.
+
+**절차** (메인테이너만 한다. 에이전트는 태그를 만들지 않는다):
+1. `develop`으로 PR을 보내 CHANGELOG 섹션에 버전과 날짜를 적는다. 섹션은 100,000자를 넘을 수 없다(GitHub
+   릴리스의 한도는 125,000자다). 라벨이 없는 PR은 릴리스의 "Other changes"로 들어가므로 먼저 라벨을 붙인다.
+   `gh workflow run release.yml --ref develop -f tag=vX.Y.Z`로 아무것도 배포하지 않고 빌드만 시험할 수 있다.
+2. `develop` -> `main` PR을 머지 커밋으로 머지하고 `main`의 CI가 끝나기를 기다린다.
+3. `git tag vX.Y.Z <머지 커밋> && git push origin vX.Y.Z`.
+
+태그가 올라가면 `.github/workflows/release.yml`이 돈다. 태그가 버전 형식이고, 그 커밋이 `main`에 있으며
+거기서 CI를 통과했고, CHANGELOG에 해당 섹션이 있어야 진행한다(`tools/release.py`). 그다음 태그에서 버전을
+정하고(`pyproject.toml`은 `0.0.0` 그대로), 빌드하고, wheel을 한 번 설치해 보고, PyPI에 올린 뒤 GitHub
+릴리스를 만든다. 릴리스 본문은 CHANGELOG 섹션과 라벨별 머지된 PR 목록이다(`.github/release.yml`).
+
+**첫 릴리스 전에 한 번**, 다음 순서로:
+1. GitHub에서 `pypi` 환경을 만들어 메인테이너의 검토를 필수로 걸고 `v*` 태그만 허용한다. 환경이 없으면
+   GitHub이 아무 보호 없이 직접 만들어 버린다.
+2. GitHub에 태그 ruleset을 추가해 메인테이너만 `v*` 태그를 만들고 옮기고 지울 수 있게 한다. 위의 검사는
+   태그가 가리키는 커밋에 들어 있는 워크플로로 실행되므로, 태그를 푸시할 수 있는 사람은 검사가 빠진
+   커밋에 태그를 달 수도 있다.
+3. PyPI에서 `django-asyncopation`의 trusted publisher를 추가한다(이 저장소, 워크플로 `release.yml`, 환경
+   `pypi`).
+
+그러면 태그를 푸시해도 검토를 기다린다. 승인하기 전에 실행의 커밋이 `main`의 릴리스 머지 커밋인지
+확인한다.

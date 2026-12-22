@@ -10,6 +10,7 @@
 - Amended: 2026-11-25 (#7, PR #70) - Decision 2 (the probe is the same pure synchronous function for every engine: MySQL/MariaDB read ~~`capabilities` and~~ `driver.server_data` only; no engine's probe runs a query), Decision 5 (asyncmy close sequence), Decision 6 (`PoolStats.waiting` differs per driver), Validation; approved by: maintainer (@devgyurak), 2026-11-25 (issue #7a design session); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied); later rewrites of L82 (Decision 2) re-confirmed by maintainer (@devgyurak), 2026-11-30 in the PR #70 review
 - Amended: 2026-11-26 (#7, PR #70) - Decision 1 (the unsupported-ENGINE example no longer names MySQL/MariaDB: they have a driver); the Decision 2 summary of the 2026-11-25 line is aligned with its inline mark (`capabilities` struck); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the working tree for PR #70; changes applied)
 - Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the second-loop, probe, `configure()` and e2e lifespan items run on MySQL and MariaDB too, with the server info checked against the driver's `server_data` and a positive control for the zero sync connections); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
+- Amended: 2026-12-22 (#7, PR #109) - Decisions 3 and 5 (the asyncmy driver owns one worker task between `open()` and `close()` with `kill_on_cancel`; no other); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -98,6 +99,10 @@ Prior art:
    behind; only then is the pool opened (the pool object is built earlier, without I/O, only to
    validate its sizes). The resulting order is open -> probe (reads
    `driver.capabilities`), no longer probe -> open.*
+   *Amended 2026-12-22 (#7, PR #109): with `kill_on_cancel` (ADR-0003 Decision 7) the asyncmy driver's
+   `open()` starts one worker task, in an empty `contextvars` Context (a lazy open runs in a request's
+   task); its `close()` ends and awaits it, and it uses its own connection only. It is the only task our
+   driver code creates; another one needs an amendment of this Decision.*
 4. **Lazy fallback:** a query before `setup()` runs the same open/probe (*Amended 2026-11-24 (#2,
    PR #46): open first, then probe, as in Decision 3*) under an `asyncio.Lock`
    created inside that loop for that `(alias, loop)` entry, once-unless-exception, and logs a
@@ -113,6 +118,8 @@ Prior art:
    is not bounded). A driver that fails to close is raised in preference to the `TimeoutError`
    (the timeout is logged). Only the current loop is touched.*
    *Amended 2026-11-25 (#7, PR #70): asyncmy's `Pool.wait_closed()` waits for every borrowed connection, so the asyncmy driver closes the pool, waits for it under a bound, then `terminate()`s it, which keeps the shielded driver close finite.*
+   *Amended 2026-12-22 (#7, PR #109): with `kill_on_cancel` it then gives the queued KILLs at most 5 s more
+   and ends the worker task.*
    *Amended 2026-11-25 (#5, PR #61): the in-flight counter also counts every open pin block and
    open stream (ADR-0001 Decision 10), so `close()` waits for them up to its timeout and then closes
    anyway; pins still open then are marked closed first (the registry tracks them), so they raise

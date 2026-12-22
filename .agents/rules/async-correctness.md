@@ -64,6 +64,9 @@ paths:
    and are created inside the running loop; server info is probed once per alias. Never create
    pools at import time, never store them in a contextvar (ADR-0004).
 6. **Structured concurrency.** Prefer `asyncio.TaskGroup`; never fire-and-forget tasks.
+   Sole exception: the `kill_on_cancel` worker of the asyncmy driver (`drivers/mysql/kill.py`), started
+   in `open()` in an empty Context, ended and awaited in `close()`, using only its own connection.
+   Another one needs an ADR-0004 amendment.
    Instrumentation observers are synchronous; nothing in the hot path schedules tasks (ADR-0005).
 7. **Resource leaks are bugs.** Cursors, server-side cursors and pooled connections are always
    closed via `async with`. Tests should assert pool stats where practical.

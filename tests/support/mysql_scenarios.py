@@ -13,6 +13,7 @@ import inspect
 import time
 import uuid
 import warnings
+import weakref
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -1056,6 +1057,35 @@ async def asyncmy_connection_facts() -> AsyncmyConnectionFacts:
         )
     finally:
         await conn.ensure_closed()
+
+
+@dataclass(frozen=True)
+class AsyncmySessionFacts:
+    thread_id: int
+    connection_id: int
+    thread_id_after_close: int
+    connected_after_close: bool
+    weakly_referenced: bool
+
+
+async def asyncmy_session_facts() -> AsyncmySessionFacts:
+    """What `kill_on_cancel` relies on: the id of the handshake, and a weak reference."""
+    import asyncmy
+
+    from asyncopation.drivers.mysql.settings import build_config
+    from tests.support.mysql_env import my_settings
+
+    config = build_config("default", my_settings(), use_tz=True, time_zone="UTC")
+    conn: Any = await asyncmy.connect(**config.conn_kwargs)
+    try:
+        async with conn.cursor() as cursor:
+            await cursor.execute("SELECT CONNECTION_ID()")
+            connection_id = (await cursor.fetchone())[0]
+        thread_id = conn.thread_id()
+    finally:
+        conn.close()
+    weakly = weakref.ref(conn)() is conn
+    return AsyncmySessionFacts(thread_id, connection_id, conn.thread_id(), conn.connected, weakly)
 
 
 async def _pool_size_attribute_types(config: Any) -> tuple[type, type]:

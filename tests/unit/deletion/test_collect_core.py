@@ -282,6 +282,22 @@ def test_collect_core_plan_holds_the_instances_it_evaluated(alias):
             ("#22", "InheritedRawDeleteQuerySet", "deletion_unit.Bale", "_raw_delete()"),
             id="inherited-raw-delete-root",
         ),
+        pytest.param(
+            "update-set-null",
+            ("#22", " UpdatingQuerySet", "deletion_unit.Buoy", "pier", "update()", "call delete()"),
+            id="update-set-null",
+        ),
+        # Django would raise the anchor's ProtectedError and never call update()
+        pytest.param(
+            "update-beside-protect",
+            (" UpdatingQuerySet", "deletion_unit.Float", "pontoon", "update()"),
+            id="update-beside-protect",
+        ),
+        pytest.param(
+            "inherited-update-set-value",
+            ("#22", "InheritedUpdatingQuerySet", "deletion_unit.Bollard", "quay", "update()"),
+            id="inherited-update-set-value",
+        ),
     ],
 )
 def test_collect_core_refuses_an_unsupported_relation_or_model(alias, case, words):
@@ -345,6 +361,43 @@ def test_collect_core_refuses_a_fast_delete_whose_queryset_overrides_raw_delete_
     assert type(run.error) is NotImplementedError
     assert run.brief == requests
     assert run.plan is None
+
+
+@pytest.mark.parametrize(
+    ("case", "requests"),
+    [
+        pytest.param(
+            "update-set-null",
+            [("Evaluate", "deletion_unit.Pier"), ("BatchSize", ("pier",), 1)],
+            id="update-set-null",
+        ),
+        pytest.param(
+            "inherited-update-set-value",
+            [("Evaluate", "deletion_unit.Quay"), ("BatchSize", ("quay",), 1)],
+            id="inherited-update-set-value",
+        ),
+    ],
+)
+def test_collect_core_refuses_a_lazy_update_whose_queryset_overrides_update_without_a_plan(
+    alias, case, requests
+):
+    # when: Django's Collector.delete would call the class's update() for this relation
+    run = our_collect(case, alias)
+    # then: refused while collecting, so the delete core never runs
+    assert type(run.error) is NotImplementedError
+    assert run.brief == requests
+    assert run.plan is None
+
+
+def test_collect_core_keeps_an_update_override_django_does_not_call(alias):
+    # when: MySQL, where a nullable CASCADE is set to NULL before the delete
+    run = our_collect("jetty-1", alias, "mysql")
+    # then: both updates come from evaluated instances (`update_batch`)
+    assert run.error is None
+    assert set(plan_view(run.plan).field_updates) == {
+        ("deletion_unit.Cleat.jetty", None, None, "deletion_unit.Cleat", (1,)),
+        ("deletion_unit.Skiff.jetty", None, None, "deletion_unit.Skiff", (1,)),
+    }
 
 
 def test_collect_core_collects_a_market_without_kiosks(alias):

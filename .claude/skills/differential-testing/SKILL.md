@@ -108,7 +108,8 @@ group; run pytest with `uv run --no-sync`): `compare_with_sync(sql, params, opti
 `tests/support/mysql_reference.py`, `compare_server_data`, `compare_transaction_isolation`,
 `compare_open_failure` (`mysql_scenarios.py`), a typed-table column comparison
 (`mysql_values.py`) and an errno sweep through a stored procedure (`mysql_errno.py`). Their
-fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`) are in
+fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`, `two_result_calls`,
+`single_no_cursor_driver`) are in
 `tests/integration/mysql/conftest.py`; a test that uses mysqlclient needs `readonly_db` (it unblocks
 Django's database access).
 

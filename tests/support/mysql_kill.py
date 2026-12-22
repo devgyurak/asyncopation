@@ -88,9 +88,12 @@ class FakeSession:
         await self._answer(self._kills.pop(0) if self._kills else None)
 
     async def _answer(self, outcome: Any) -> None:
-        """``"hang"`` never answers; ``CLOSED_WITH`` is an error that closed the connection. asyncmy
+        """``"hang"`` never answers; an event loses the connection once it is set; ``CLOSED_WITH`` is an error that closed the connection. asyncmy
         leaves one the server closed (2013) as it is."""
         await asyncio.sleep(0)
+        if isinstance(outcome, asyncio.Event):
+            await outcome.wait()
+            outcome = lost_connection()
         if outcome == "hang":
             try:
                 await asyncio.Event().wait()
@@ -229,9 +232,19 @@ async def behind_a_proxy() -> tuple[list[bool], int, list[str]]:
 
 
 async def connections_opened_once_the_option_is_off() -> tuple[int, list[str]]:
-    """The option turns itself off, on a borrow, while two KILLs wait and the worker has a connection."""
-    async with kill_env(FakeSession(98, kills=["hang"]), FakeSession(99)) as env:
+    """The worker's connection is lost during the KILL of session 6. Before that, a borrow turned the
+    option off while the KILL of session 7 waited."""
+    lost = asyncio.Event()
+    async with kill_env(FakeSession(98, kills=[None, lost]), FakeSession(99)) as env:
+        await env.drop(FakeSession(5))
+        await env.settle()
         await env.drop(FakeSession(6), FakeSession(7), FakeSession(8, handshake=80))
+
+        async def killing_6() -> bool:
+            return len(env.sent) == 2
+
+        await wait_until(killing_6)
+        lost.set()
         await env.settle()
         return len(env.opened), env.sent
 

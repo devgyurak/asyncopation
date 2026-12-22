@@ -117,12 +117,15 @@ async def test_nothing_queued_is_sent_once_the_option_is_off(caplog):
     assert "session 7 of 'default' was not killed" in messages(caplog, WARNING)[1]
 
 
-async def test_the_worker_connects_no_more_once_the_option_is_off():
+async def test_the_worker_connects_no_more_once_the_option_is_off(caplog):
     # when
-    with short_kill_timeout():
-        opened, sent = await connections_opened_once_the_option_is_off()
-    # then
-    assert (opened, sent) == (1, ["KILL CONNECTION 6"])
+    opened, sent = await connections_opened_once_the_option_is_off()
+    # then: the KILL of session 6 was sent and may have arrived, the one of session 7 was not
+    assert (opened, sent) == (1, ["KILL CONNECTION 5", "KILL CONNECTION 6"])
+    _, lost, off = messages(caplog, WARNING)
+    assert "session 6" in lost
+    assert "turned off" not in lost
+    assert "session 7 of 'default' was not killed: the option was turned off" in off
 
 
 async def test_a_killer_whose_own_handshake_id_differs_turns_the_option_off(caplog):

@@ -164,7 +164,7 @@ class Killer:
         earlier KILL, which the server or the network may have dropped since."""
         reused = self._raw is not None
         problem = await self._try_kill(session)
-        if problem is not None and reused and self._raw is None:
+        if problem is not None and reused and self._raw is None and self._enabled:
             problem = await self._try_kill(session)
         if problem is not None:
             logger.warning(

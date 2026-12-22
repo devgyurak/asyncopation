@@ -14,6 +14,7 @@ from tests.support.engine.prefetch_edges import (
     generic_targets_in_the_asked_mode,
     hinted_instance,
     labels_of_slots_with_one_filled,
+    level_below_an_unnamed_reverse_many_to_many,
     lookup_of_a_property,
     lookups_run_before_the_back_pointers,
     many_to_many_on_a_deferred_key,
@@ -28,6 +29,7 @@ from tests.support.engine.prefetch_edges import (
     tags_of_two_books,
     to_attr_of_authors_with_one_filled,
     unnamed_reverse_many_to_many,
+    unnamed_reverse_many_to_many_filled_while_its_alias_opens,
 )
 from tests.support.engine.prefetching import call_in_scope
 
@@ -187,6 +189,27 @@ async def test_a_reverse_many_to_many_without_a_related_name_filled_in_flight_is
     crates = await unnamed_reverse_many_to_many(compile_env, when)
     # then: a sibling task's rows stay; a relation filled before is prefetched again, as in Django
     assert crates == (first, [6])
+
+
+async def test_the_level_below_an_unnamed_relation_descends_to_what_a_sibling_task_filled(
+    compile_env, related_managers
+):
+    # when
+    params, codes = await level_below_an_unnamed_reverse_many_to_many(compile_env)
+    # then: the slots of the crates the labels hold, not of the dropped crate 5
+    assert params == [(1, 2), (3, 4)]
+    assert codes == ["c", "d"]
+
+
+async def test_an_unnamed_relation_filled_while_its_alias_opens_is_kept(
+    compile_env, related_managers
+):
+    # when
+    before_any_statement, crates = await unnamed_reverse_many_to_many_filled_while_its_alias_opens(
+        compile_env
+    )
+    # then
+    assert (before_any_statement, crates) == (True, [9])
 
 
 async def test_a_deferred_parent_pk_is_answered_by_the_child_s_link(compile_env, related_managers):

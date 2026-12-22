@@ -226,12 +226,15 @@ def _one_level_core(
 
     yield from _relation_types_core(descriptor, instances, on_alias_of=instances[0])
     instance_keys = prefetch.instance_keys(descriptor, instances)
+    cached_before = prefetch.cached_names(instances)
     prepared = prefetch.prepare_relation(prefetcher, descriptor, instances, querysets)
     if isinstance(prepared, prefetch.ManyPrepared):
         prepared = yield from _filter_many_core(prepared)
     if refuse_select_for_update:
         prefetch.refuse_select_for_update(prepared.queryset, name)
-    ready = prefetch.prepare_level(prepared, instance_keys, instances, lookup, level, is_fetched)
+    ready = prefetch.prepare_level(
+        prepared, instance_keys, instances, lookup, level, is_fetched, cached_before
+    )
     if mode is not None:
         dq.set_fetch_mode(ready.queryset, mode)  # the level's own fresh QuerySet
 

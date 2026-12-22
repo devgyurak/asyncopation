@@ -99,6 +99,7 @@ __all__ = [
     "ManyPrepared",
     "Prepared",
     "assign_level",
+    "cached_names",
     "current_querysets",
     "deferred_keys",
     "filter_many",
@@ -504,15 +505,17 @@ def prepare_level(
     lookup: Any,
     level: int,
     is_fetched: Callable[[Any], bool],
+    cached_before: dict[int, frozenset[str]],
 ) -> Level:
-    """``prefetch_one_level`` between ``get_prefetch_querysets`` and ``list(rel_qs)``; ``keys`` is
-    :func:`instance_keys`'s answer."""
+    """``prefetch_one_level`` between ``get_prefetch_querysets`` and ``list(rel_qs)``; ``keys`` and
+    ``cached_before`` are what :func:`instance_keys` and :func:`cached_names` answered before the
+    first request of the level."""
     read_key, instance_values = keys
     match_keys = prepared.match_keys
     if match_keys is None:
         match_keys = [prepared.instance_attr(obj) for obj in instances]
     if not prepared.single and not lookup.get_current_to_attr(level)[1]:
-        is_fetched = _filled_since(prepared.cache_name, instances, is_fetched)
+        is_fetched = _filled_since(prepared.cache_name, cached_before, is_fetched)
     return Level(
         instances=instances,
         keys=instance_values,
@@ -525,16 +528,21 @@ def prepare_level(
     )
 
 
+def cached_names(instances: list[Any]) -> dict[int, frozenset[str]]:
+    """The many-valued relations each instance (by ``id``) has cached now."""
+    return {id(obj): frozenset(obj._prefetched_objects_cache) for obj in instances}
+
+
 def _filled_since(
-    cache_name: str, instances: list[Any], is_fetched: Callable[[Any], bool]
+    cache_name: str, before: dict[int, frozenset[str]], is_fetched: Callable[[Any], bool]
 ) -> Callable[[Any], bool]:
-    """``is_fetched``, true as well for an instance whose ``cache_name`` was filled after this call.
+    """``is_fetched``, true as well for an instance whose ``cache_name`` was filled since ``before``.
     Django's ``is_fetched`` looks for the accessor (``shelf_set``) where a reverse many-to-many without
     a ``related_name`` caches under its query name (``shelf``): alone it never sees that a sibling task
     filled the relation. One filled before is prefetched again, as in Django."""
-    before = {id(obj) for obj in instances if cache_name in obj._prefetched_objects_cache}
     return lambda obj: (
-        is_fetched(obj) or (id(obj) not in before and cache_name in obj._prefetched_objects_cache)
+        is_fetched(obj)
+        or (cache_name in obj._prefetched_objects_cache and cache_name not in before[id(obj)])
     )
 
 
@@ -887,4 +895,6 @@ def assign_level(level: Level, all_related_objects: list[Any], rel_keys: list[An
             obj._prefetched_objects_cache[prepared.cache_name] = qs
     if not filled_meanwhile:
         return all_related_objects
-    return related_values([obj for obj in level.instances if level.is_fetched(obj)], to_attr)
+    # A many-valued relation is held under its cache name, which may not be its accessor.
+    held = to_attr if prepared.single or as_attr else prepared.cache_name
+    return related_values([obj for obj in level.instances if level.is_fetched(obj)], held)

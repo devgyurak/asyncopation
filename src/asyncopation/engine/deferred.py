@@ -60,8 +60,10 @@ def load_keys_core(
             continue  # answered by the parent chain
         model, alias = fetcher.descriptor.field.model, first._state.db
         same = [obj for obj, _ in pending if isinstance(obj, model) and obj._state.db == alias]
+        key = fetcher.key(first)
         yield from fetch_many_core(fetcher, same)
-        deferred.field_after_fetch(fetcher, first)  # DoesNotExist when its row is gone
+        if fetcher.key(first) == key:  # else its new row is loaded in the next round
+            deferred.field_after_fetch(fetcher, first)  # DoesNotExist when its row is gone
 
 
 def _fetcher(instance: Any, attname: str, name: str) -> fetch.Fetcher:

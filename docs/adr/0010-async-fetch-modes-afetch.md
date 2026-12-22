@@ -106,12 +106,14 @@
   objects `prefetch_related` loads), Decision 5 (its modules), Decision 6 (the prefetch core is the whole of
   `prefetch_related_objects`, its driver stays in `engine`, deferred keys are loaded, what stays
   refused), Decision 7 (two more by-model ContentType lookups), Decision 8 (when an evaluation
-  publishes its result cache, a cancellation in a base manager's own lookups), Decision 9 (the ported
+  publishes its result cache, where the next level descends when another task filled an instance, a
+  cancellation in a base manager's own lookups), Decision 9 (the ported
   functions, two imported descriptor classes and the pins), Consequences (the divergences) and the
   Validation items on the lifted refusals (the relation ones, declared "until #17", and the field one,
   which had no declared end and which the approval must name) and of #17; approved by: to be confirmed in the PR
   review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 8 required changes
-  applied)
+  applied); after the merge review of 2026-12-22 the text on a level's own lookups (Decisions 2, 6 and
+  8) was corrected and the descent of Decision 8 added
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -402,8 +404,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
      QuerySet (and then raises `TransactionManagementError` outside `atomic` for the first).*
      *Amended 2026-12-22 (#17, PR #102): a base manager with its own `prefetch_related` lookups is no
      longer refused, for relations and for fields: its lookups run where Django runs them. A
-     relation's many-path adds them to its own run (the lookups `prefetch_one_level` returns; a generic
-     foreign key's many-path runs them in the `Evaluate` of each content type, as Django does), its
+     foreign key's many-path adds them to its own run (the lookups `prefetch_one_level` returns);
+     those of a one-to-one (both ways; in `prefetch_related` also a reverse foreign key) and of a
+     generic foreign key run inside the level's `Evaluate`, before the back pointers are set, because
+     Django evaluates those QuerySets in `get_prefetch_querysets`. A relation's
      one-path and a field's one-path run them in the `Evaluate` of their `get()`, and a field's
      many-path ignores them (value rows). The other refusals stand.*
      *Amended 2026-12-22 (#15, PR #100): for a GFK the refused overrides are `fetch_one`, `fetch_many` and
@@ -608,6 +612,12 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `GenericRelation`, and the lookups the related QuerySets add. A `_base_manager` with its own
    `prefetch_related` lookups is no longer refused: the "until #17" above has ended (Decision 2's
    mark).*
+   - *The lookups a level's QuerySet has of its own run where Django runs them. A foreign key, a
+     many-to-many and a `GenericRelation` hand them to the caller's run (`prefetch_one_level` returns
+     them). A reverse foreign key and a one-to-one (both ways) run them inside the level's evaluation,
+     before the back pointers are set, because Django's `get_prefetch_querysets` iterates the QuerySet
+     to set those: a lookup back to the parent loads an object of its own, and a caller's lookup on
+     the same path is not "already seen".*
    - *The driver stays in `engine` (`engine/prefetch.py`), not in a `prefetch` layer above `fetch`:
      `evaluate_list` runs it for the lookups of the QuerySet it evaluates, so `alist()`, `aget()`,
      `afirst()` and every `Evaluate` request prefetch, and `afetch()`'s many-path runs it for one
@@ -691,7 +701,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
    (`_fetch_all`): another task must not see rows half prefetched. After a failed or cancelled
    prefetch the QuerySet is unevaluated and the next `alist()` starts again; after a failed one in
    Django the cache is filled and only the prefetch is run again. A QuerySet whose cache is filled
-   but whose lookups have not run gets them run by `alist()`, as by `_fetch_all`.*
+   but whose lookups have not run gets them run by `alist()`, as by `_fetch_all`. When another task
+   filled the relation of some instances during a level's await, the next level descends to what the
+   instances hold, not to the objects this run loaded for them and drops: `alist()` returns only
+   once every level of the rows it answers is loaded.*
    - Every statement runs on `current_executor(alias)`: borrowed per statement outside
      `async_atomic` (an `afetch` does not pin across its statements, as Django's autocommit does
      not), the pinned connection inside, so an `afetch` from a non-owner task inside a transaction
@@ -801,10 +814,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
      found nothing). Between the attname and the relation stage of Decision 2 the attname stays
      loaded.
      *Amended 2026-12-22 (#17, PR #102): per level: when the related base manager has its own
-     `prefetch_related` lookups, the many-path has already assigned the relation when it runs them; a
-     cancellation or an error there leaves the relation loaded and those lookups' level unassigned,
-     as an error does in Django. The one-path assigns nothing then: the lookups run inside its
-     `get()`.*
+     `prefetch_related` lookups, a foreign key's many-path has already assigned the relation when it
+     runs them; a cancellation or an error there leaves the relation loaded and those lookups' level
+     unassigned, as an error does in Django. A one-to-one's and a generic foreign key's many-path and
+     every one-path assign nothing then: the lookups run inside the evaluation.*
      *Amended 2026-12-01 (#15, PR #95): per stage: a cancelled field load assigns nothing (a batched
      `in_bulk` assigns after its last batch, so a cancellation during a later batch leaves every
      instance deferred); the `{}` the preparation loop sets may be set before a nested key statement;
@@ -1234,7 +1247,7 @@ Banned (non-negotiable 1; ADR-0007 option B).
   PostgreSQL, MySQL, MariaDB): `prefetch_related` through `aq(qs).alist()` against the sync ORM, each
   case from a cold ContentType cache: the rows with their relation caches, prefetched lists (in
   order) and `to_attr` values, the errors with their messages, and the statements (SQL and parameters,
-  in order; their number pinned). The cases cover every relation both ways, nested and shared
+  in order; their number pinned), lookups back to the parent included. The cases cover every relation both ways, nested and shared
   lookups, `Prefetch` with a filtered, sliced, annotated, `only()` or `none()` QuerySet, `to_attr`,
   `GenericPrefetch`, `values()` rows and the invalid lookups; random lists of lookups (Hypothesis);
   every loaded object in `FETCH_RAISE_PEERS`; `aget()`, `afirst()`, `aobjects`, a related manager and
@@ -1242,5 +1255,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   `alist()` and `afetch()` through a base manager with its own lookups.
 - *Added 2026-12-22 (#17, PR #102):* unit (recording driver, `tests/unit/engine/test_prefetch_related.py`): a
   failed and a cancelled prefetch leave the QuerySet unevaluated, two gathered `alist()` share their
-  rows, a filled cache gets its pending lookups once, a vanished key row, a many-valued prefetch
-  cancelled in flight assigns nothing, `InScope`, and the refused descriptor subclass.
+  rows, a filled cache gets its pending lookups once and is never answered before every level is
+  loaded, a vanished key row and an instance re-keyed during its key load, a many-valued prefetch
+  cancelled in flight assigns nothing, `InScope`, and the refused descriptor subclass;
+  `tests/unit/engine/test_prefetch_edges.py`: Decision 8's re-checks for a many-valued relation, a
+  `to_attr` and a many-to-many whose alias opens in between, two models and two aliases in one level,
+  and keys that are deferred where Django reads them early.

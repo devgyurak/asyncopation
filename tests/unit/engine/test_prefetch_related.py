@@ -18,10 +18,12 @@ from tests.support.engine.prefetching import (
     call_in_scope,
     failing_call_in_scope,
     generic_relation_without_its_content_type,
+    prefetch_of_a_book_rekeyed_in_its_key_load,
     prefetch_that_selects_for_update,
     prefetch_through,
     prefetch_with_deferred_keys,
     prefetched_book_modes,
+    second_reader_of_a_filled_cache,
     two_gathered_alists,
 )
 
@@ -48,6 +50,14 @@ async def test_a_filled_cache_gets_the_lookups_that_have_not_run_once(compile_en
     assert (author_pks, same_rows, statements) == ([10, 11, 10], True, 1)
 
 
+async def test_a_reader_of_a_filled_cache_never_returns_before_every_level_is_loaded(compile_env):
+    # when: the first reader's second level is still in flight
+    complete, same_authors = await second_reader_of_a_filled_cache(compile_env)
+    # then
+    assert complete is True
+    assert same_authors is True
+
+
 async def test_two_gathered_alists_share_their_prefetched_rows(compile_env):
     # when
     outcome = await two_gathered_alists(compile_env)
@@ -70,6 +80,23 @@ async def test_deferred_keys_are_loaded_with_one_query_for_every_instance(compil
     outcome = await prefetch_with_deferred_keys(compile_env, (1, 10), (2, 11), (3, 10))
     # then
     assert outcome == KeyLoad(None, [10, 11, 10], [(1, 2, 3), (10, 11)])
+
+
+@pytest.mark.parametrize(
+    ("index", "author_pks", "second_load"),
+    [
+        pytest.param(0, [11, 11, 10], (99,), id="first"),
+        pytest.param(1, [10, 11, 10], (99,), id="second"),
+    ],
+)
+async def test_a_book_rekeyed_while_its_deferred_key_loads_is_loaded_again(
+    compile_env, index, author_pks, second_load
+):
+    # when
+    outcome = await prefetch_of_a_book_rekeyed_in_its_key_load(compile_env, index)
+    # then: its new row, never a `DoesNotExist` for the old one
+    assert (outcome.error, outcome.author_pks) == (None, author_pks)
+    assert outcome.params[:2] == [(1, 2, 3), second_load]
 
 
 async def test_a_deferred_key_whose_row_is_gone_raises_does_not_exist(compile_env):

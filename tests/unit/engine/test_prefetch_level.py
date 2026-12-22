@@ -185,7 +185,7 @@ async def test_two_gathered_prefetches_of_the_same_books_keep_the_first_assignme
     outcome = await two_gathered_prefetches(compile_env, three_books())
     # then
     assert outcome == GatheredPrefetches(
-        all_cached=True, from_first_finished=True, results_differ=True
+        all_cached=True, from_first_finished=True, same_results=True
     )
 
 

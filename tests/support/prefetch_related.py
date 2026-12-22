@@ -31,7 +31,12 @@ from harness.catalog.models import (
     Tag,
 )
 from tests.support.prefetch_trio import _async_statements, _sync_statements
-from tests.support.prefetching_models import ShelvedAuthor, ShelvedBook, ShelvedProfile
+from tests.support.prefetching_models import (
+    ShelvedAuthor,
+    ShelvedBook,
+    ShelvedProfile,
+    SigningAuthor,
+)
 from tests.support.related_managers import isolated_content_type_cache
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot_row
@@ -226,6 +231,60 @@ CASES: dict[str, tuple[Build, int]] = {
     ),
     "lookups-of-the-base-manager-below": (
         lambda: ShelvedProfile.objects.order_by("pk").prefetch_related("author__books__author")[:4],
+        3,
+    ),
+    # Django evaluates the QuerySet of a reverse foreign key and of a one-to-one before it sets the
+    # back pointers, so the QuerySet's own lookups run first and load objects of their own
+    "back-through-a-reverse-fk": (
+        lambda: authors(Prefetch("books", Book.objects.prefetch_related("author"))),
+        3,
+    ),
+    "back-to-a-parent-with-deferred-fields": (
+        lambda: authors(Prefetch("books", Book.objects.prefetch_related("author"))).only("name"),
+        3,
+    ),
+    "back-to-an-annotated-parent": (
+        lambda: (
+            Author.objects.annotate(n=Count("books"))
+            .order_by("pk")
+            .prefetch_related(Prefetch("books", Book.objects.prefetch_related("author")))[:6]
+        ),
+        3,
+    ),
+    "back-and-on": (
+        lambda: authors(Prefetch("books", Book.objects.prefetch_related("author__publisher"))),
+        4,
+    ),
+    "back-by-the-default-manager": (
+        lambda: SigningAuthor.objects.only("name").order_by("pk").prefetch_related("books")[:4],
+        3,
+    ),
+    "back-through-a-reverse-o2o": (
+        lambda: authors(Prefetch("profile", AuthorProfile.objects.prefetch_related("author"))),
+        3,
+    ),
+    "back-through-a-reverse-o2o-and-on": (
+        lambda: authors(
+            Prefetch("profile", AuthorProfile.objects.prefetch_related("author__books"))
+        ),
+        5,
+    ),
+    "back-through-a-forward-o2o": (
+        lambda: AuthorProfile.objects.order_by("pk").prefetch_related(
+            Prefetch("author", Author.objects.prefetch_related("profile"))
+        ),
+        3,
+    ),
+    "an-inner-and-an-outer-queryset-of-one-path": (
+        lambda: authors(
+            Prefetch(
+                "books",
+                Book.objects.prefetch_related(
+                    Prefetch("tags", Tag.objects.filter(name__contains="1"))
+                ),
+            ),
+            Prefetch("books__tags", Tag.objects.filter(name__contains="2")),
+        ),
         3,
     ),
     # nothing to do: every author has a `name`, so Django takes `to_attr` for loaded

@@ -508,8 +508,8 @@ def prepare_level(
     cached_before: dict[int, frozenset[str]],
 ) -> Level:
     """``prefetch_one_level`` between ``get_prefetch_querysets`` and ``list(rel_qs)``; ``keys`` and
-    ``cached_before`` are what :func:`instance_keys` and :func:`cached_names` answered before the
-    first request of the level."""
+    ``cached_before`` are the answers of :func:`instance_keys` before the relation is prepared and of
+    :func:`cached_names` before the first request of the level."""
     read_key, instance_values = keys
     match_keys = prepared.match_keys
     if match_keys is None:
@@ -528,8 +528,11 @@ def prepare_level(
     )
 
 
-def cached_names(instances: list[Any]) -> dict[int, frozenset[str]]:
-    """The many-valued relations each instance (by ``id``) has cached now."""
+def cached_names(instances: Sequence[Any], through_attr: str) -> dict[int, frozenset[str]]:
+    """The many-valued relations each instance (by ``id``) has cached now; empty when ``through_attr``
+    is not one."""
+    if not is_many_valued(getattr(type(instances[0]), through_attr, None)):
+        return {}
     return {id(obj): frozenset(obj._prefetched_objects_cache) for obj in instances}
 
 
@@ -862,13 +865,18 @@ def assign_level(level: Level, all_related_objects: list[Any], rel_keys: list[An
 
     # Before the loop: an instance may be listed twice, and is filled when the loop meets it again.
     filled_meanwhile = any(level.is_fetched(obj) for obj in level.instances)
+    holders: list[Any] = []  # the instances that hold the relation after the loop
     for obj, key, instance_attr_val in zip(
         level.instances, level.keys, level.match_keys, strict=True
     ):
         # Cached, re-keyed or its key deferred again (`del obj.<attname>`, which Django's getter would
         # load through the instance's mode) during the await: leave it (ADR-0010 Decision 8).
-        if level.is_fetched(obj) or level.read_key(obj) != key:
+        if level.is_fetched(obj):
+            holders.append(obj)
             continue
+        if level.read_key(obj) != key:
+            continue
+        holders.append(obj)
         vals = rel_obj_cache.get(instance_attr_val, [])
 
         if prepared.single:
@@ -897,4 +905,4 @@ def assign_level(level: Level, all_related_objects: list[Any], rel_keys: list[An
         return all_related_objects
     # A many-valued relation is held under its cache name, which may not be its accessor.
     held = to_attr if prepared.single or as_attr else prepared.cache_name
-    return related_values([obj for obj in level.instances if level.is_fetched(obj)], held)
+    return related_values(holders, held)

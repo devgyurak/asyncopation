@@ -468,10 +468,36 @@ class Crate(models.Model):
         return f"crate {self.pk}"
 
 
+class Bin(models.Model):
+    """The same on ``Slot``, matched on its ``code``."""
+
+    slots = models.ManyToManyField(Slot, through="Filing")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"bin {self.pk}"
+
+
+class Filing(models.Model):
+    bin = models.ForeignKey(Bin, on_delete=models.CASCADE, related_name="+")
+    slot = models.ForeignKey(Slot, on_delete=models.CASCADE, to_field="code", related_name="+")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"filing {self.pk}"
+
+
+def _hold(instance: Any, row: Any) -> None:
+    """Fill the unnamed reverse many-to-many of ``instance`` with ``row``."""
+    rows: Any = type(row).objects.all()
+    rows._result_cache = [saved(row)]
+    instance._prefetched_objects_cache = {row._meta.model_name: rows}
+
+
 def _hold_crate_9(label: Any) -> None:
-    crates: Any = Crate.objects.all()
-    crates._result_cache = [saved(Crate(pk=9, slot_id=3))]
-    label._prefetched_objects_cache = {"crate": crates}
+    _hold(label, Crate(pk=9, slot_id=3))
 
 
 async def unnamed_reverse_many_to_many(env: CompileEnv, when: str) -> tuple[list[int], list[int]]:
@@ -499,9 +525,10 @@ async def unnamed_reverse_many_to_many(env: CompileEnv, when: str) -> tuple[list
 async def level_below_an_unnamed_reverse_many_to_many(
     env: CompileEnv,
 ) -> tuple[list[tuple[Any, ...]], list[Any]]:
-    """``crate_set__slot`` of two labels, the first one's crates filled meanwhile: the parameters of each
-    statement, the code of the slot each label's crates hold."""
+    """``crate_set__slot`` of two labels, the first one's crates filled meanwhile and the second one's
+    before: the parameters of each statement, the code of the slot each label's crates hold."""
     labels: list[Any] = [saved(Label(pk=pk)) for pk in (1, 2)]
+    _hold(labels[1], Crate(pk=8))
     env.default.queue([(1, 5, 4), (2, 6, 4)])
     env.default.queue([(3, "c"), (4, "d")])
     hold = env.default.hold_statements()
@@ -512,6 +539,24 @@ async def level_below_an_unnamed_reverse_many_to_many(
     await task
     held = [crate for label in labels for crate in label.crate_set.all()]
     return _params(env.default), [cached_relation(crate, "slot").code for crate in held]
+
+
+async def unnamed_reverse_many_to_many_filled_during_the_key_load(
+    env: CompileEnv,
+) -> tuple[bool, list[int]]:
+    """Prefetch ``bin_set`` of a slot whose ``code`` is deferred, the bins filled while ``code`` loads:
+    whether it was still deferred then, the bins the slot holds."""
+    slot: Any = _without(saved(Slot(pk=1, code="c")), "code")
+    env.default.queue([(1, "c")])
+    env.default.queue([("c", 5)])
+    hold = env.default.hold_statements()
+    task = asyncio.ensure_future(run_scopeless_core(prefetch_core([slot], "bin_set")))
+    await hold.wait_entered()
+    still_deferred = "code" not in vars(slot)
+    _hold(slot, Bin(pk=9))
+    hold.release()
+    await task
+    return still_deferred, _pks(slot, "bin")
 
 
 async def unnamed_reverse_many_to_many_filled_while_its_alias_opens(

@@ -114,7 +114,7 @@ fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`, `two_result_ca
 `tests/integration/mysql/conftest.py`; a test that uses mysqlclient needs `readonly_db` (it unblocks
 Django's database access).
 
-## Write paths (`adelete()` and the engine write cores)
+## Write paths (`adelete()`, `asave()` and the other writes, the engine write cores)
 A write is compared on the same seed, so neither side may leave its changes for the other:
 Django's side runs first in a worker thread (`in_sync`) inside `transaction.atomic()` that is
 rolled back once its result, the rows of every table the case touches (`values_list()` in pk
@@ -126,7 +126,9 @@ its type, the rows, the error (type, message, protected / restricted objects), t
 (origin by type, model and where clause, never identity; receivers for every sender, for some
 senders only, or connected while the delete runs: `Receivers`) and, with both sides inside a
 block, the statements one by one by verb and table (`statement_shape`;
-`tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). The collect core is
+`tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). A save, a create or a bulk
+write is one line in the case tables of `tests/support/writes/live.py`, which every comparison of
+`tests/integration/writes` then runs; new pks differ between the sides and are compared by rank. The collect core is
 compared without a database too: Django's `Collector.collect` and ours run over the same in-memory
 rows (`tests/support/deletion/store.py`, `scripted.py`; test-only models such as proxies, a
 `to_field` FK or PROTECT behind a CASCADE live in `tests/support/deletion/models.py`), and the

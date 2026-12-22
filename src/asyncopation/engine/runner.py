@@ -28,7 +28,9 @@ The write requests of #22 (ADR-0013 Decision 7) are served by ``run_core`` only:
 ``async_atomic`` or ``mark_for_rollback_on_error`` on the run's alias (so the nested run resolves
 the pinned executor and the compile ``autocommit`` flag inside the block; any ``Exception``
 leaving it leaves the block first and is then thrown into the outer core); ``SendSignal`` is
-answered by ``Signal.asend`` outside any ``compile_scope`` (receivers are user code). ``Batch``
+answered by ``Signal.asend`` outside any ``compile_scope`` (receivers are user code). ``Returning``
+(ADR-0014 Decision 5) is a whole INSERT, or an UPDATE that returns rows: compiled in the scope,
+executed, and its rows converted outside it. ``Batch``
 and ``Savepoint`` arrive with the cores that need them.
 """
 
@@ -43,9 +45,19 @@ from asyncopation._django import query as dq
 from asyncopation.compile.scope import compile_scope
 from asyncopation.connection import lifecycle
 from asyncopation.connection.executor import current_executor, pinned_snapshot, restore_pinned
-from asyncopation.engine.compiled import CompiledQuery, ResultKind, compile_statement
+from asyncopation.engine.compiled import (
+    CompiledQuery,
+    ResultKind,
+    compile_returning,
+    compile_statement,
+)
 from asyncopation.engine.evaluate import evaluate_list, require_alias
-from asyncopation.engine.execute import execute_multi, execute_rowcount, execute_single
+from asyncopation.engine.execute import (
+    execute_multi,
+    execute_returning,
+    execute_rowcount,
+    execute_single,
+)
 from asyncopation.transaction.atomic import async_atomic, mark_for_rollback_on_error
 
 __all__ = [
@@ -59,6 +71,7 @@ __all__ = [
     "InScope",
     "MarkForRollbackOnError",
     "Request",
+    "Returning",
     "SendSignal",
     "run_core",
     "run_scopeless_core",
@@ -150,6 +163,15 @@ class SendSignal:
 
 
 @dataclass(frozen=True, slots=True)
+class Returning:
+    """Run the INSERT or UPDATE ``query``; the answer is the list of the converted rows of its
+    returning ``fields``, as ``execute_sql(fields)`` / ``execute_returning_sql(fields)`` return them."""
+
+    query: Any
+    fields: tuple[Any, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _Done:
     """The core returned ``value``: a ``StopIteration`` never crosses the ``compile_scope`` exit."""
 
@@ -163,12 +185,13 @@ type Request = (
     | Atomic
     | MarkForRollbackOnError
     | SendSignal
+    | Returning
     | Evaluate
     | BatchSize
     | InScope
 )
 # Served by run_core (`Convert`, `Atomic`, `MarkForRollbackOnError` and `SendSignal` outside any scope).
-_RUN_CORE = (Compile, Execute, Convert, Atomic, MarkForRollbackOnError, SendSignal)
+_RUN_CORE = (Compile, Execute, Convert, Atomic, MarkForRollbackOnError, SendSignal, Returning)
 _SCOPELESS = (Evaluate, BatchSize, InScope)
 type Core[T] = Generator[Request, Any, T]
 
@@ -236,6 +259,17 @@ async def run_core[T](core: Core[T], alias: str) -> T:
                         request.outer_query,
                         request.row,
                         request.empty_set_result,
+                    )
+                elif isinstance(request, Returning):
+                    answer = await execute_returning(
+                        compile_returning(
+                            request.query,
+                            alias,
+                            wrapper,
+                            autocommit=autocommit,
+                            fields=request.fields,
+                        ),
+                        executor,
                     )
                 else:
                     answer = await _serve_write(request, alias)

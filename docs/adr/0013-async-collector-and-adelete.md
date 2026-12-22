@@ -46,6 +46,7 @@
   mode), the list of ported code in Consequences, and one added Validation item; approved by: to be
   confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22,
   8 changes applied)
+- Amended: 2026-12-22 (#20, PR #106) - Decision 7 (`get_or_create` does not use `Atomic`; `mark_for_rollback_on_error` stays internal); decided by [ADR-0014](0014-async-writes.md) Decisions 9 and 12; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 
 ## Context
 Plan §4.4 lists `Collector.collect` among the Django code that runs queries while it builds its
@@ -320,6 +321,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
      yield an exit request from a `finally` during `GeneratorExit`, so the runner would have to
      track open blocks and exit them itself, duplicating ADR-0011's exit handling (Decisions 5
      and 6).
+     *Amended 2026-12-22 (#20, PR #106): `get_or_create` is an `async def` function over `async_atomic`, not a core
+     ([ADR-0014](0014-async-writes.md) Decision 12).*
    - `MarkForRollbackOnError(core)`: answered by the result of `core`, run by a nested `run_core`
      inside the transaction layer's port of `mark_for_rollback_on_error(using)`: when an
      `Exception` leaves it, the current executor of `using` is pinned with a transaction state and
@@ -333,6 +336,7 @@ in the engine, and one more `await` boundary between collecting and deleting tha
      `asyncopation.transaction.atomic` (that module's `__all__` lists it for the engine's import);
      it is not exported from `asyncopation.transaction` (whose `__all__` is unchanged) and becomes
      public API only if #20 / #21 decide so. Engine imports transaction downward.
+     *Amended 2026-12-22 (#20, PR #106): it stays internal (ADR-0014 Decision 9).*
    - `SendSignal(signal, sender, named)`: answered by `await signal.asend(sender=sender, **named)`,
      served outside `compile_scope`, like `Convert`, because receivers are user code that must see
      Django's real connection registry. An exception from a receiver is thrown into the core; the

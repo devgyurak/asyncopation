@@ -18,15 +18,26 @@ the notes make Django defer the guards and songs it loads (the objects of a `Pro
 `Market` cascades. Database group: `DbHub` with `DbChild` (DB_CASCADE) -> `DbGrandchild`
 (DB_CASCADE) and `DbNullable` (DB_SET_NULL); `harness.pgcatalog.DbDefaultChild` adds DB_SET_DEFAULT
 (PostgreSQL only: MySQL and MariaDB do not support ON DELETE SET DEFAULT).
+Write coverage (#20, ADR-0014), empty in the seed: `Invoice` (a pk with a Python default, database
+defaults, a generated field, `auto_now`) and its ordered lines `InvoiceLine`
+(`order_with_respect_to`); `Meter` (`select_on_save`); `Vessel` <- `Ship` <- `Ferry` (two levels of
+multi-table inheritance); `Stall`, whose base manager joins; `Article` (its own `save()` and the
+async twin); `Member` (`AbstractBaseUser`).
 """
 
 from __future__ import annotations
 
+import uuid
+from typing import Any
+
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
+from django.db.models import F
+from django.db.models.functions import Now
 
-from asyncopation import AsyncFetch, AsyncObjects
+from asyncopation import AsyncFetch, AsyncObjects, asave_base, asave_override
 
 
 class PublisherManager(models.Manager):
@@ -471,3 +482,109 @@ class Review(models.Model):
 
     class Meta:
         ordering = ["pk"]
+
+
+# -- write coverage (#20, ADR-0014) ------------------------------------------------------------------
+class Invoice(models.Model):
+    aobjects = AsyncObjects()
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4)
+    quantity = models.IntegerField()
+    unit_price = models.IntegerField()
+    total = models.GeneratedField(
+        expression=F("quantity") * F("unit_price"),
+        output_field=models.IntegerField(),
+        db_persist=True,
+    )
+    number = models.IntegerField(db_default=7)
+    issued_at = models.DateTimeField(db_default=Now())
+    updated_at = models.DateTimeField(auto_now=True)
+    note = models.CharField(max_length=50, default="")
+
+
+class InvoiceLine(models.Model):
+    aobjects = AsyncObjects()
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="lines")
+    label = models.CharField(max_length=50)
+
+    class Meta:
+        order_with_respect_to = "invoice"
+
+
+class Meter(models.Model):
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50, unique=True)
+    value = models.IntegerField(db_default=5)
+
+    class Meta:
+        ordering = ["pk"]
+        select_on_save = True
+
+
+class Vessel(models.Model):
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+    tonnage = models.IntegerField(db_default=1)
+
+
+class Ship(Vessel):
+    aobjects = AsyncObjects()
+
+    masts = models.IntegerField()
+
+
+class Ferry(Ship):
+    aobjects = AsyncObjects()
+
+    route = models.CharField(max_length=50)
+
+
+class StallManager(models.Manager):
+    def get_queryset(self) -> models.QuerySet[Any]:
+        return super().get_queryset().filter(market__name__gt="")
+
+
+class Stall(models.Model):
+    """The UPDATE of a save goes through the base manager, which joins here: on MySQL that needs a
+    SELECT of the pks first."""
+
+    aobjects = AsyncObjects()
+
+    market = models.ForeignKey(Market, on_delete=models.CASCADE, related_name="stalls")
+    label = models.CharField(max_length=50)
+
+    objects = StallManager()
+
+    class Meta:
+        base_manager_name = "objects"
+
+
+class Article(models.Model):
+    """Its own `save()` and the async twin of it."""
+
+    aobjects = AsyncObjects()
+
+    title = models.CharField(max_length=50)
+    slug = models.CharField(max_length=50)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        self.slug = self.title.lower().replace(" ", "-")
+        super().save(*args, **kwargs)
+
+    @asave_override
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        self.slug = self.title.lower().replace(" ", "-")
+        await asave_base(self, *args, **kwargs)
+
+
+class Member(AbstractBaseUser):
+    """A user model: `AbstractBaseUser` overrides `save()` too."""
+
+    aobjects = AsyncObjects()
+
+    email = models.EmailField(unique=True)
+
+    USERNAME_FIELD = "email"

@@ -1,0 +1,407 @@
+"""``Model.save`` split at its I/O (ADR-0014).
+
+:func:`plan` is the part of ``Model.save`` before ``save_base``; the other functions are the synchronous
+stretches of ``save_base``, ``_save_parents`` and ``_save_table`` between two statements, which the
+generator in ``asyncopation.writes.save`` calls. The checks of what may not be saved this way (ADR-0014
+Decision 2) are here too. No awaits and no I/O.
+"""
+
+# Ported from django/db/models/base.py::Model.save, Model.save_base, Model._save_parents, Model._save_table, Model._do_update, Model._do_insert @ 6.1.3
+# Ported from django/contrib/auth/base_user.py::AbstractBaseUser.save @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet._update, QuerySet._insert @ 6.1.3
+# Changes: `save` stops at `save_base` (`plan`), and the alias is asked through a QuerySet's `db`;
+# `save_base`, `_save_parents` and `_save_table` are cut at every statement, signal and block, which the
+# core yields (`raw` is not ported: only fixtures use it); the order of a new row
+# (`order_with_respect_to`) is an aggregation query the core runs; `_update` and `_insert` return the
+# query instead of executing it; features are read from the compile-only wrapper.
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Any
+
+from django.db.models import (
+    ExpressionWrapper,
+    IntegerField,
+    Max,
+    Model,
+    QuerySet,
+    Value,
+)
+from django.db.models.expressions import DatabaseDefault  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.functions import Coalesce
+from django.db.models.manager import BaseManager
+from django.db.models.sql.subqueries import InsertQuery, UpdateQuery
+
+__all__ = [
+    "SavePlan",
+    "TableWrite",
+    "Update",
+    "after_save",
+    "deferred_attname",
+    "insert_query",
+    "link_parent",
+    "mark_override",
+    "missing_row",
+    "next_order_query",
+    "own_asave",
+    "parent_plan",
+    "plan",
+    "refuse_not_a_model",
+    "refuse_steps",
+    "sync_parent_link",
+    "table_write",
+    "update_query",
+    "updates_row",
+]
+
+
+# -- what may not be saved this way (ADR-0014 Decision 2) --------------------------------------------
+_DJANGO_SAVE = vars(Model)["save"]
+_DJANGO_ASAVE = vars(Model)["asave"]
+_DJANGO_STEPS = {
+    name: vars(Model)[name]
+    for name in ("save_base", "_save_parents", "_save_table", "_do_update", "_do_insert")
+}
+_DJANGO_WRITES = {name: vars(QuerySet)[name] for name in ("_insert", "_update")}
+_USER_SAVE = ("django.contrib.auth.base_user", "AbstractBaseUser.save")
+_OVERRIDE = "_asyncopation_asave_override"
+
+
+def mark_override(method: Any) -> None:
+    """Mark ``method`` as an ``asave()`` that ends in ``asave_base()``, never in Django's thread hop."""
+    setattr(method, _OVERRIDE, True)
+
+
+def _is_user_save(value: Any) -> bool:
+    """Whether ``value`` is ``AbstractBaseUser.save`` (told by name: the auth app may not be used)."""
+    return (getattr(value, "__module__", None), getattr(value, "__qualname__", None)) == _USER_SAVE
+
+
+def _nearest(model: Any, name: str) -> tuple[int, Any] | None:
+    """The first class of ``model``'s MRO that defines ``save`` / ``asave`` itself (Django's own ones do
+    not count): its position and what it defines."""
+    for position, klass in enumerate(model.__mro__):
+        value = vars(klass).get(name)
+        if value is None or value is _DJANGO_SAVE or value is _DJANGO_ASAVE or _is_user_save(value):
+            continue
+        return position, value
+    return None
+
+
+def own_asave(model: Any, what: str) -> bool:
+    """Whether saving a ``model`` instance is its own ``asave()``'s work. ``NotImplementedError`` when the
+    model has code of its own that neither it nor the base implementation would run."""
+    save, asave = _nearest(model, "save"), _nearest(model, "asave")
+    if asave is None:
+        if save is None:
+            return False
+        problem = "overrides save(), which asyncopation cannot run on the event loop"
+    elif not getattr(asave[1], _OVERRIDE, False):
+        problem = "defines an asave() that is not marked as an override for asyncopation"
+    elif save is not None and save[0] < asave[0]:
+        problem = "overrides save() below the class whose asave() it inherits"
+    else:
+        return True
+    raise NotImplementedError(
+        f"{what} of a {model.__name__}: the model {problem}, and asyncopation does not skip it; define"
+        " `async def asave(self, **kwargs)` on the model, decorated with `@asyncopation.asave_override`,"
+        " that calls `await asyncopation.asave_base(self, **kwargs)` for the base implementation"
+    )
+
+
+def refuse_steps(model: Any, what: str) -> None:
+    """``NotImplementedError`` for an override of one of the internal steps of Django's ``save()`` that are
+    ported: on the model, or on the QuerySet class of its or a parent's base manager."""
+    for name, django_s in _DJANGO_STEPS.items():
+        if getattr(model, name) is not django_s:
+            raise _step_error(what, model, f"the model overrides {name}()")
+    for table in (model._meta.concrete_model, *model._meta.all_parents):
+        queryset_class = _queryset_class(table._base_manager)
+        for name, django_s in _DJANGO_WRITES.items():
+            if getattr(queryset_class, name) is not django_s:
+                raise _step_error(
+                    what,
+                    model,
+                    f"{queryset_class.__qualname__}, the QuerySet class of {table.__name__}'s base"
+                    f" manager, overrides {name}()",
+                )
+
+
+def _queryset_class(manager: Any) -> Any:
+    if type(manager).get_queryset is BaseManager.get_queryset:
+        return manager._queryset_class
+    return type(manager.get_queryset())
+
+
+def _step_error(what: str, model: Any, problem: str) -> NotImplementedError:
+    return NotImplementedError(
+        f"{what} of a {model.__name__}: {problem}, a step of Django's save() that asyncopation's port"
+        " would bypass"
+    )
+
+
+def refuse_not_a_model(obj: Any, what: str) -> None:
+    if not isinstance(obj, Model):
+        raise TypeError(f"{what} saves one model instance, not a {type(obj).__name__}")
+
+
+def after_save(obj: Any) -> None:
+    """What ``AbstractBaseUser.save`` does after ``super().save()``."""
+    if not any(_is_user_save(vars(klass).get("save")) for klass in type(obj).__mro__):
+        return
+    if obj._password is not None:
+        from django.contrib.auth.password_validation import password_changed
+
+        password_changed(obj._password, obj)
+        obj._password = None
+
+
+# -- Model.save --------------------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class SavePlan:
+    """The arguments of ``save_base``."""
+
+    using: str
+    force_insert: Any
+    force_update: bool
+    update_fields: frozenset[str] | None
+
+
+def plan(
+    obj: Any, *, force_insert: Any, force_update: bool, using: str | None, update_fields: Any
+) -> SavePlan | None:
+    """``obj.save(...)`` up to ``save_base``; None when there is nothing to save (``update_fields`` is
+    empty)."""
+    self = obj
+    self._prepare_related_fields_for_save(operation_name="save")
+
+    using = using or _write_alias(self)
+    if force_insert and (force_update or update_fields):
+        raise ValueError("Cannot force both insert and updating in model saving.")
+
+    deferred_non_generated_fields = {
+        f.attname
+        for f in self._meta.concrete_fields
+        if f.attname not in self.__dict__ and f.generated is False
+    }
+    if update_fields is not None:
+        # If update_fields is empty, skip the save. We do also check for no-op saves later on for
+        # inheritance cases. This bailout is still needed for skipping signal sending.
+        if not update_fields:
+            return None
+
+        update_fields = frozenset(update_fields)
+        field_names = self._meta._non_pk_concrete_field_names
+        not_updatable_fields = update_fields.difference(field_names)
+
+        if not_updatable_fields:
+            raise ValueError(
+                "The following fields do not exist in this model, are m2m "
+                "fields, primary keys, or are non-concrete fields: {}".format(
+                    ", ".join(not_updatable_fields)
+                )
+            )
+
+    # If saving to the same database, and this model is deferred, then automatically do an
+    # "update_fields" save on the loaded fields.
+    elif (
+        not force_insert
+        and deferred_non_generated_fields
+        and using == self._state.db
+        and self._is_pk_set()
+    ):
+        field_names = set()
+        pk_fields = self._meta.pk_fields
+        for field in self._meta.concrete_fields:
+            if field not in pk_fields and not hasattr(field, "through"):
+                field_names.add(field.attname)
+        loaded_fields = field_names.difference(deferred_non_generated_fields)
+        if loaded_fields:
+            update_fields = frozenset(loaded_fields)
+    return SavePlan(using, force_insert, force_update, update_fields)
+
+
+def _write_alias(obj: Any) -> str:
+    """``router.db_for_write(obj.__class__, instance=obj)``, asked through a QuerySet's ``db``."""
+    routed: Any = QuerySet(model=obj.__class__, hints={"instance": obj})
+    routed._for_write = True
+    return routed.db
+
+
+def deferred_attname(obj: Any, save: SavePlan) -> str | None:
+    """The first attname ``save_base`` reads on ``obj`` that is deferred (ADR-0014 Decision 6)."""
+    chosen = save.update_fields
+    for field in obj._meta.concrete_fields:
+        if field.generated or field.attname in obj.__dict__ or getattr(field, "auto_now", False):
+            continue  # not written, not deferred, or set without being read
+        if chosen is None or field.name in chosen or field.attname in chosen:
+            return field.attname
+    return None
+
+
+def parent_plan(save: SavePlan) -> SavePlan:
+    """The arguments ``_save_parents`` passes to ``_save_table``: ``force_update`` is not one of them."""
+    return replace(save, force_update=False)
+
+
+# -- _save_parents ------------------------------------------------------------------------------------
+def sync_parent_link(obj: Any, parent: Any, field: Any) -> None:
+    """Make sure the link fields are synced between parent and self."""
+    if (
+        field
+        and getattr(obj, parent._meta.pk.attname) is None
+        and getattr(obj, field.attname) is not None
+    ):
+        setattr(obj, parent._meta.pk.attname, getattr(obj, field.attname))
+
+
+def link_parent(obj: Any, parent: Any, field: Any) -> None:
+    """Set the parent's PK value to self."""
+    if field:
+        setattr(obj, field.attname, obj._get_pk_val(parent._meta))
+        # Since we didn't have an instance of the parent handy set attname directly, bypassing the
+        # descriptor. Invalidate the related object cache, in case it's been accidentally populated. A
+        # fresh instance will be re-built from the database if necessary.
+        if field.is_cached(obj):
+            field.delete_cached_value(obj)
+
+
+# -- _save_table --------------------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class TableWrite:
+    """What ``_save_table`` decides before its first statement."""
+
+    model: Any
+    fields: tuple[Any, ...]  # non_pks_non_generated
+    pk_set: bool
+    try_update: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Update:
+    """One ``_do_update``: ``values`` may be empty (then only the row's existence is asked)."""
+
+    filtered: Any
+    values: list[tuple[Any, None, Any]]
+    returning_fields: list[Any]
+    forced: bool
+
+
+def table_write(obj: Any, model: Any, save: SavePlan, *, force_insert: bool) -> TableWrite:
+    """The start of ``_save_table``: the fields, the pk default, and UPDATE or INSERT."""
+    self, update_fields, force_update = obj, save.update_fields, save.force_update
+    meta = model._meta
+    pk_fields = meta.pk_fields
+    non_pks_non_generated = [
+        f for f in meta.local_concrete_fields if f not in pk_fields and not f.generated
+    ]
+    if update_fields:
+        non_pks_non_generated = [
+            f
+            for f in non_pks_non_generated
+            if f.name in update_fields or f.attname in update_fields
+        ]
+
+    if not self._is_pk_set(meta) and not isinstance(
+        getattr(self, meta.pk.attname), DatabaseDefault
+    ):
+        pk_val = meta.pk.get_pk_value_on_save(self)
+        setattr(self, meta.pk.attname, pk_val)
+    pk_set = self._is_pk_set(meta)
+    if not pk_set and (force_update or update_fields):
+        raise ValueError("Cannot force an update in save() with no primary key.")
+    # Skip an UPDATE when adding an instance and primary key has a default.
+    if (
+        not force_insert
+        and not force_update
+        and self._state.adding
+        and all(f.has_default() or f.has_db_default() for f in meta.pk_fields)
+    ):
+        force_insert = True
+    return TableWrite(model, tuple(non_pks_non_generated), pk_set, pk_set and not force_insert)
+
+
+def updates_row(obj: Any, table: TableWrite, save: SavePlan) -> Update:
+    """The UPDATE that ``_save_table`` tries first."""
+    meta = table.model._meta
+    base_qs = table.model._base_manager.using(save.using)
+    values = [(f, None, f.pre_save(obj, False)) for f in table.fields]
+    forced_update = bool(save.update_fields or save.force_update)
+    pk_val = obj._get_pk_val(meta)
+    returning_fields = [
+        f
+        for f in meta.local_concrete_fields
+        if f.generated and f.referenced_fields.intersection(table.fields)
+    ]
+    for field, _model, value in values:
+        if (save.update_fields is None or field.name in save.update_fields) and hasattr(
+            value, "resolve_expression"
+        ):
+            returning_fields.append(field)
+    return Update(base_qs.filter(pk=pk_val), values, returning_fields, forced_update)
+
+
+def update_query(update: Update) -> Any:
+    """``filtered._update(values, returning_fields)`` up to its compiler."""
+    self = update.filtered
+    if self.query.is_sliced:
+        raise TypeError("Cannot update a query once a slice has been taken.")
+    query = self.query.chain(UpdateQuery)
+    query.add_update_fields(update.values)
+    # Clear any annotations so that they won't be present in subqueries.
+    query.annotations = {}
+    return query
+
+
+def missing_row(obj: Any, save: SavePlan) -> Exception | None:
+    """The error of an UPDATE that matched no row; None when an INSERT follows."""
+    if save.force_update:
+        return obj.NotUpdated("Forced update did not affect any rows.")
+    if save.update_fields:
+        return obj.NotUpdated("Save with update_fields did not affect any rows.")
+    return None
+
+
+def next_order_query(obj: Any, model: Any, using: str) -> tuple[Any, dict[str, Any]] | None:
+    """``(QuerySet, the aggregate)`` of the next ``_order`` of an ``order_with_respect_to`` model."""
+    if not model._meta.order_with_respect_to:
+        return None
+    # If this is a model with an order_with_respect_to autopopulate the _order field
+    field = model._meta.order_with_respect_to
+    filter_args = field.get_filter_kwargs_for_object(obj)
+    queryset = model._base_manager.using(using).filter(**filter_args)
+    return queryset, {
+        "_order__max": Coalesce(
+            ExpressionWrapper(Max("_order") + Value(1), output_field=IntegerField()),
+            Value(0),
+        )
+    }
+
+
+def insert_query(obj: Any, table: TableWrite, using: str) -> tuple[Any, list[Any]]:
+    """The ``InsertQuery`` of ``_do_insert`` and its returning fields. Runs inside ``compile_scope`` of
+    ``using`` (it reads a feature)."""
+    self, meta = obj, table.model._meta
+    query = InsertQuery(table.model)
+    insert_fields = [
+        f
+        for f in meta.local_concrete_fields
+        if not f.generated and (table.pk_set or f is not meta.auto_field)
+    ]
+    returning_fields = list(meta.db_returning_fields)
+    features = query.get_compiler(using).connection.features
+    can_return_columns_from_insert = features.can_return_columns_from_insert
+    for field in insert_fields:
+        value = field.pre_save(self, add=True)
+        if hasattr(value, "resolve_expression"):
+            if field not in returning_fields:
+                returning_fields.append(field)
+        elif (
+            field.db_returning
+            and not can_return_columns_from_insert
+            and not (table.pk_set and field is meta.auto_field)
+        ):
+            returning_fields.remove(field)
+    query.insert_values(insert_fields, [self], raw=False)
+    return query, returning_fields

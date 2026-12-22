@@ -1,0 +1,207 @@
+# ADR-0014: Async writes - `asave(obj)`, `acreate()`, `abulk_create()`
+
+- Status: Proposed
+- Date: 2026-12-22
+- Deciders: maintainer (@devgyurak) - written and implemented under the maintainer's standing
+  instruction of 2026-12-22 to finish the roadmap with the recommended options; acceptance of this ADR
+  is to be confirmed by the maintainer
+- Architect review: 2026-12-22, APPROVE WITH CHANGES, 20 changes, all applied: the opt-in marker for a
+  model's own `asave()` and the split into `asave` / `asave_base` (Decision 2), the MRO rule, the
+  `AbstractBaseUser.save` port, the base managers' `_insert` / `_update`; the UPDATE answer and
+  `update_core` without `RETURNING` (Decision 5); what runs inside and outside the scope, and the
+  compile-only wrapper's refusal of transactions (Decision 8); the stored manager (Decision 3); deferred
+  fields, cancellation, receivers in a block, the alias of the features and the fetch mode (Decisions 4, 6,
+  7 and 11); how #21 composes (Decision 12); the marks below
+- Amends: [ADR-0002](0002-pipeline-contracts.md) Decisions 2 and 3 (the `RETURNING` kind),
+  [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper keeps its manager; the implemented
+  names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `#21`'s glue),
+  [ADR-0008](0008-compile-only-wrapper-reachability.md) Decisions 2 and 3 (user code of a save in the scope; no transaction on
+  the wrapper), [ADR-0009](0009-async-manager-level-aobjects.md) Decision 3 (`acreate` / `abulk_create` on `aobjects`),
+  [ADR-0011](0011-async-atomic.md) Decision 1 (`mark_for_rollback_on_error` stays internal),
+  [ADR-0013](0013-async-collector-and-adelete.md) Decision 7 (the same; `get_or_create` is not a core)
+
+## Context
+Issues #20 (create, save, bulk create), #21 (update, get or create, update or create) and #23 (save
+signals) are the rest of Phase 5. ADR-0013 left the engine write requests (`ROWCOUNT`, `Atomic`,
+`MarkForRollbackOnError`, `SendSignal`) and the UPDATE cores ready. Missing is the INSERT, and everything
+`Model.save` does around it.
+
+Facts from Django 6.1.3 (`D/` is `django/db/models/`):
+
+- **`Model.save`** (`D/base.py:841-909`) checks the related objects, picks the alias
+  (`using or router.db_for_write(cls, instance=self)`), turns a save of an instance with deferred
+  fields into an `update_fields` save, and calls **`save_base`** (`:950-1018`): `pre_save`, then
+  `transaction.atomic(savepoint=False)` for a multi-table model or `mark_for_rollback_on_error`, in it
+  `_save_parents` and `_save_table`, then `_state`, then `post_save`.
+- **`_save_table`** (`:1069-1193`) tries an UPDATE when the pk is set and the instance is not being added
+  with a pk default, and INSERTs when no row matched. The UPDATE goes through `QuerySet._update`, which
+  answers a row count or, for generated fields and expressions on a backend with
+  `can_return_rows_from_update` (PostgreSQL), the rows of `UPDATE ... RETURNING`. With
+  `select_on_save` or no field to write it runs `exists()`. `order_with_respect_to` runs an aggregate.
+- **The INSERT** is `SQLInsertCompiler.execute_sql(returning_fields)` (`D/sql/compiler.py:1943-1988`):
+  `RETURNING` on PostgreSQL and MariaDB; on MySQL `cursor.lastrowid` when the first returning field is an
+  `AutoField` (the fields after it become deferred), else nothing (an expression then stays on the
+  instance).
+  `as_sql` itself calls `field.pre_save(obj, add=True)` for every field, so user code runs while the
+  statement is compiled.
+- **`QuerySet.bulk_create`** (`D/query.py:833-936`) reads `connections[db].features` and
+  `ops.bulk_batch_size` and splits the objects into those with and without a pk. It opens
+  `atomic(savepoint=False)` at two places: around everything when there are both kinds, and around the
+  INSERTs of one kind when they take more than one batch. It calls neither `save()` nor the signals.
+- **`QuerySet.create`** (`:736-754`) builds the instance and calls `obj.save(force_insert=True,
+  using=self.db)`: a model's own `save()` runs. Related managers override `create()`: the reverse foreign
+  key and generic managers add the relation to the arguments, the many-to-many manager also adds the row
+  of the through table.
+- **Overriding `save()` is common** in Django projects (slugs, `full_clean()`, audit fields), much more
+  than overriding `delete()`. It is synchronous code that may query, so asyncopation can neither call
+  it on the event loop nor leave it out silently.
+- **`AbstractBaseUser.save`** (`django/contrib/auth/base_user.py:61`) is such an override: it calls
+  `password_changed()` after the save. Every user model has it, `auth.User` included.
+- **`Model.asave` exists in Django** (`sync_to_async(self.save)`), so the instance form cannot be a method of
+  that name without monkeypatching (the same situation as `adelete`, ADR-0013 Decision 1), and an existing
+  model's own `asave()` usually ends in `super().asave()`: the row would be written in a thread, on Django's
+  own connection, outside the caller's `async_atomic`.
+
+## Options
+### Option A - only a function, every model that overrides `save()` refused
++ Simple and never wrong.
+- `acreate()` is unusable for a large share of real models, with no way out: the free function refuses
+  them as well.
+
+### Option B - ignore the overrides, documented
++ Works for every model.
+- Silent data errors: a row without the slug or the validation its `save()` guarantees.
+
+### Option C - refuse an own `save()` unless the model defines its async twin, an explicitly marked `asave()`
++ An override is never skipped silently, and there is a natural way to port one: the twin calls
+  `asave_base(self, **kwargs)` where `save()` calls `super().save()`. `asave(obj)` and `acreate()` call the
+  twin, as Django calls `save()`.
+- Three public names, and a marker an existing `asave()` needs before asyncopation calls it.
+
+## Decision
+**C.**
+
+1. **Public API.** Free functions, re-exported lazily from the root as `adelete` is:
+   `asyncopation.asave(obj, *, force_insert=False, force_update=False, using=None, update_fields=None)`,
+   `asyncopation.asave_base(obj, ...)` with the same arguments, and the decorator
+   `asyncopation.asave_override`. Methods of `aq(qs)` and of `Model.aobjects`: `acreate(**kwargs)` and
+   `abulk_create(objs, batch_size=None, ignore_conflicts=False, update_conflicts=False,
+   update_fields=None, unique_fields=None)`. Arguments, results, errors and statements are Django's.
+   Django's own `Model.asave`, `QuerySet.acreate` and `QuerySet.abulk_create` are not touched (they run
+   the sync ORM in a thread); the README says so.
+2. **Overrides.** Checked when the function or method is called, before its coroutine exists; a refusal is
+   a `NotImplementedError` that names the way out:
+   - the model's twin is the `asave()` nearest in its MRO. It must be marked with `@asave_override` (an
+     unmarked one probably ends in `super().asave()`), and no class below the one that defines it may define
+     `save()` (that newer `save()` would be skipped). `asave(obj)` and `acreate()` then await it, and it
+     calls `asave_base(self, ...)`. Calling `asave()` there instead recurses, which is loud;
+   - a model with its own `save()` and no such twin is refused by all three;
+   - `AbstractBaseUser.save` does not count as an override: `asave_base` does what it does after
+     `super().save()` (`password_changed()`, `_password = None`), so user models work;
+   - `save_base`, `_save_parents`, `_save_table`, `_do_update` and `_do_insert` are Django's internal
+     steps, which third-party packages override (optimistic locking overrides `_do_update`): a model that
+     overrides one is refused, and so is one whose base manager, or a parent's, returns a QuerySet class that
+     overrides `_insert` or `_update` (every statement of a save goes through it).
+     `_prepare_related_fields_for_save`, `_validate_force_insert` and `_assign_returned_values` are called on
+     the instance, so an override of those is honoured;
+   - a QuerySet class that overrides the sync or async method of a name (`create` / `acreate`,
+     `bulk_create` / `abulk_create`) or `_insert` / `_batched_insert`, and a manager class that defines
+     either method itself, are refused, as ADR-0013 Decision 1 does for `delete()`.
+3. **Related managers.** The wrapper keeps the manager `aq()` was given, so `aq(author.books).acreate(...)`
+   does what that manager's `create()` does for a reverse foreign key and a generic relation: the relation is
+   added to the arguments, the prefetched cache of the relation is dropped, and the alias is the write
+   router's for the instance. `aq(author.books.all()).acreate()` adds no relation, as Django's
+   `author.books.all().create()`; of an unsaved `author` Django refuses to build that QuerySet, so `aq()`
+   itself raises its `ValueError`. Django generates these manager classes in a function; they are told by
+   module and qualified name (a drift test pins them). A generic relation's manager looks up its ContentType
+   when it is created, before `aq()` is called: on a cold cache that needs `aprime_content_types()`
+   (ADR-0012). A many-to-many manager is refused: its `create()` also writes the through table with `add()`,
+   which is not ported; the message says to create the object and then the through row.
+4. **`save_core`** (`asyncopation.writes.save`) ports `save_base`, `_save_parents` and `_save_table` as one
+   generator driven by `run_core` on the alias: `SendSignal(pre_save)`, `Atomic(savepoint=False)` or
+   `MarkForRollbackOnError` around the statements, `SendSignal(post_save)`; a signal without receivers is not
+   a request. The checks at the start of `Model.save` (`_django/save.py`) run before it, outside
+   `compile_scope`. This covers #23. The receivers' limits are those of ADR-0013 Decision 10, with two
+   differences: both signals are sent outside the save's own transaction, and in a caller's `async_atomic`
+   block a sync `post_save` receiver that uses the ORM runs on Django's connection, where the **uncommitted
+   row does not exist**: the usual "create the profile of a new user" receiver fails its foreign key check or
+   waits for a lock. It must be an async receiver that uses asyncopation; the README says so.
+   A cancelled save of one table has no transaction of its own to roll back: the statement may still be
+   committed (ADR-0001 Decision 5), while the instance keeps `_state.adding = True` and has no pk. A
+   multi-table save is rolled back, and its instance may keep the pks of the parent rows, as Django's does
+   after an error.
+5. **One new engine request, `Returning(query, fields)`**, for the statements whose rows a save reads:
+   `SQLInsertCompiler.execute_sql(returning_fields)` (every INSERT) and the `UPDATE ... RETURNING` of
+   `SQLUpdateCompiler.execute_returning_sql(returning_fields)`. It runs the three stages of ADR-0002 in one
+   request, because its conversion needs `lastrowid` besides the rows: `compile_returning` in the scope (a
+   `CompiledQuery` of the kind `RETURNING`, the fields on its compiler), `execute_returning` on the current
+   executor, and the converters (user `from_db_value`) outside the scope. An UPDATE that returns nothing,
+   and every UPDATE on MySQL and MariaDB, is `update_core` instead, answered `[()] * count`: `_save_table`
+   reads an empty list as "no row matched" and INSERTs, and `update_core` already splits off the pk SELECT
+   that a base manager filtering through a join needs on MySQL. No driver change: `ExecResult` has `rows`
+   and `lastrowid` (ADR-0003).
+6. **Deferred fields.** A save that will read a field the instance defers loads it first, one query per
+   field as Django's `getattr` does, on the instance's alias: when the save is not an `update_fields` save
+   (another alias than the instance's, `force_insert`, or only the pk is loaded), or when `update_fields`
+   names it. `load_keys_core` is a scopeless core, so this happens before `save_core`: before `pre_save` and
+   outside the transaction, and a load that fails (its row is gone) raises before `pre_save` is sent. An `auto_now` field is set without being read and is not loaded.
+7. **`abulk_create`** is two cores: a scopeless one that checks the options against the compile-only
+   wrapper's features (`InScope`), prepares the objects and reads the next `_order` values of an
+   `order_with_respect_to` model (`Evaluate`); and one on `run_core` that runs the batches (`Returning`),
+   inside `Atomic(savepoint=False)` at the two places where Django opens one. Two differences: the features
+   are read for the write alias, where Django reads them before it sets `_for_write` (the read alias of a
+   replica setup); and the `_order` query runs before the block, so an error of it does not mark a caller's
+   block for rollback. `_state` is updated per group as in Django: on MySQL an object without a pk keeps
+   `adding = True`.
+8. **User code on the event loop, and where it runs.** Outside `compile_scope`: routers, `Model.__init__`,
+   the checks of the related objects, a model's `asave()`, deferred loads, signals, converters. Inside it:
+   `Field.pre_save()`, pk defaults, `get_db_prep_save()`, base managers and their QuerySets. That departs from
+   the rule that user managers and model code see Django's real connection registry (ADR-0008 Decision 2), for
+   three reasons: the INSERT compiler calls `pre_save()` while it compiles whatever we do; `_save_table`
+   reads `connections[using].features` between those calls; and the two `pre_save()` calls of one field in
+   one save should see the same registry. A query there raises `CompileOnlyConnectionError`. The compile-only
+   wrapper is shared by every task, so it now also refuses to enter a transaction and to register an
+   `on_commit` hook: `transaction.atomic()` in a `pre_save()` would otherwise leave it "in a block" for
+   everyone. `FileField.pre_save()` writes the uploaded file to its storage synchronously, so it blocks the
+   loop for the duration of that I/O; the README says to save the file in a thread first. asyncopation adds no
+   thread hop for it (non-negotiable 1).
+9. **`mark_for_rollback_on_error` stays internal**: no public API needs it.
+10. **Layer.** `asyncopation.writes` sits beside `asyncopation.deletion` (neither imports the other), above
+    `fetch` and `engine`, below `query`. #21 adds its cores there.
+11. **Fetch mode.** `create()` gives the new object its QuerySet's fetch mode after the save; for `acreate()`
+    that is the wrapper's raising mode (`FETCH_RAISE_PEERS`), so a relation of it is loaded with `afetch()`.
+    `asave(obj)` leaves the instance's mode as it is.
+12. **#21 composes with `async def`, not with a core.** `get_or_create` needs a read, a savepoint, model code
+    outside the scope and possibly the model's `asave()`, a coroutine. No single kind of core serves all four,
+    and a request that awaits arbitrary user code inside a core would hide it from the runner. So those
+    methods are thin `async def` functions over `async_atomic(savepoint=True)`, `aget` and Decision 2's save,
+    each step of which is a core.
+
+## Consequences
++ The save path is one inspectable generator, unit-testable without a database.
++ #23 needs no separate implementation.
+- A model with its own `save()` needs a port of that method before asyncopation can create or save it. This
+  is the price of never skipping it.
+- More ported code under drift pins: `Model.save`, `save_base`, `_save_parents`, `_save_table`,
+  `_do_update`, `_do_insert`, `AbstractBaseUser.save`, `QuerySet.create`, `bulk_create`,
+  `_handle_order_with_respect_to`, `_batched_insert`, `_insert`, `_update`,
+  `SQLInsertCompiler.execute_sql`, `SQLUpdateCompiler.execute_returning_sql`, and the functions that make the
+  reverse foreign key's and the generic relation's managers.
+- Many-to-many writes (`aadd`, `aset`, `acreate` through a many-to-many manager) stay unsupported.
+
+## Validation
+- differential (`writable_db`, against the sync ORM, on the three backends): `asave(obj)` for inserts,
+  updates, `update_fields`, `force_insert` / `force_update`, a missing row, multi-table models, database
+  defaults, generated fields and expressions, `select_on_save`, `order_with_respect_to`, composite pks, a
+  pk that is not automatic, deferred fields, a base manager that joins, `auth.User`; `acreate()` also through related managers;
+  `abulk_create()` with and without pks, mixed, in batches, with `ignore_conflicts` and
+  `update_conflicts`: the rows of the tables, the returned instance with its fields, `_state` and deferred
+  fields, the error, the statements, and the signals with their arguments.
+- unit: the request sequence of the cores; every refusal of Decision 2 and 3 is raised by the call, before
+  a coroutine exists and without I/O, including an `asave()` that calls `super().asave()` and one that
+  a newer `save()` hides; the runner serves `Returning` in the scope and converts outside it; the
+  compile-only wrapper refuses transactions and hooks; a cancelled multi-table save is rolled back.
+- drift: the pins above and the identities of the related manager classes.
+- e2e: the strict xfails of the `orders` scenario pass, without and with concurrent requests.
+- benchmark: the read path does not regress from the new branch in `run_core`; `writes.save_insert`,
+  `writes.save_update` and `writes.bulk_create_1000` are recorded as baselines.

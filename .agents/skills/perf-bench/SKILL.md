@@ -20,6 +20,9 @@ synchronous `compile_scope` swap and need no database round trip. `transaction.*
 (`empty_block`, `nested_savepoint`, `on_commit_x10`, `list20_in_block`) time `async_atomic`
 (ADR-0011) on the live database; `list20_in_block` against `asyncopation.list20` shows the pinned
 executor and its rollback gate (expected within noise of `develop`).
+`writes.<case>.core` / `.asyncopation` (ADR-0014, `bench/write_micro.py`; `save_insert`, `save_update`,
+`bulk_create_1000`) save through Django in a thread / `asave()` and `abulk_create()`, each in a block that is
+rolled back.
 `deletion.cascade_120.core` / `deletion.cascade_120.asyncopation` (ADR-0013, `bench/deletion_micro.py`)
 delete the seeded hub with 120 spokes and 3 rims through Django's `delete()` in a thread /
 `aq(qs).adelete()`, each in a block that is rolled back (the write-path baseline: collect, BEGIN,

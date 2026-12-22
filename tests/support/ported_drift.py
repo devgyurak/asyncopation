@@ -190,6 +190,29 @@ PORTED: Pins = {
         _GENERIC,
         "create_generic_related_manager.GenericRelatedObjectManager.get_prefetch_querysets",
     ): ("4ef21c7d005807d0",),
+    # `asave()`, `acreate()` and `abulk_create()` (#20; `_django/save.py`, `_django/create.py`,
+    # `_django/returning.py`, `writes/`).
+    ("db/models/base.py", "Model.save"): ("3d5665ceaecbcdbd",),
+    ("db/models/base.py", "Model.save_base"): ("27331abaa15d82ec",),
+    ("db/models/base.py", "Model._save_parents"): ("1a2c73104d695265",),
+    ("db/models/base.py", "Model._save_table"): ("023ead2f6c317831",),
+    ("db/models/base.py", "Model._do_update"): ("f106203ecd5f6760",),
+    ("db/models/base.py", "Model._do_insert"): ("8d08aaed91815901",),
+    ("contrib/auth/base_user.py", "AbstractBaseUser.save"): ("4f1c2f2fbd289b40",),
+    ("db/models/query.py", "QuerySet.create"): ("2d6476a54db0fbc7",),
+    ("db/models/query.py", "QuerySet.bulk_create"): ("b97abf8f8a85be6a",),
+    ("db/models/query.py", "QuerySet._handle_order_with_respect_to"): ("013ddad9265e36a3",),
+    ("db/models/query.py", "QuerySet._batched_insert"): ("b42872ddf635991a",),
+    ("db/models/query.py", "QuerySet._insert"): ("1b6b7361cd4373cd",),
+    ("db/models/query.py", "QuerySet._update"): ("ece71de506329eb0",),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.execute_sql"): ("746f3cdabb4f4313",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.execute_returning_sql"): ("b655d0854dcdeb69",),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.create"): (
+        "f105acb297dc73ca",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.create"): (
+        "315108d3c2595f81",
+    ),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -325,6 +348,30 @@ REUSED: Pins = {
     # What `evaluate_list` follows: when the lookups run and what marks them done.
     ("db/models/query.py", "QuerySet._fetch_all"): ("a2425d887580c46b",),
     ("db/models/query.py", "QuerySet._prefetch_related_objects"): ("879b6f7352249987",),
+    # Called by the save and bulk-create cores (#20): no I/O. The INSERT compiler calls `pre_save()` of
+    # each field (user code, inside `compile_scope`).
+    ("db/models/base.py", "Model._prepare_related_fields_for_save"): ("82ea60a6f38c7fe6",),
+    ("db/models/base.py", "Model._validate_force_insert"): ("eafb75ab0d304ab9",),
+    ("db/models/base.py", "Model._assign_returned_values"): ("d411abd61c35ab32",),
+    ("db/models/query.py", "QuerySet._prepare_for_bulk_create"): ("2ecb7777876ba341",),
+    ("db/models/query.py", "QuerySet._check_bulk_create_options"): ("04f59cd065de9882",),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.as_sql"): ("d3e06c27dfd29f92",),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.pre_save_val"): ("1200e0374a8443f3",),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.prepare_value"): ("ad54cbc3634b2155",),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.field_as_sql"): ("d6c2d5fc72e36ed0",),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.assemble_as_sql"): ("200f16e13cb87e3a",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.as_sql"): ("ec09297af921b8f2",),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager._check_fk_val"): (
+        "8c7834d5a8ca88f6",
+    ),
+    (
+        _DESCRIPTORS,
+        "create_reverse_many_to_one_manager.RelatedManager._remove_prefetched_objects",
+    ): ("07b23c8af012c7ac",),
+    (
+        _GENERIC,
+        "create_generic_related_manager.GenericRelatedObjectManager._remove_prefetched_objects",
+    ): ("5d020558444cc8fc",),
 }
 
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
@@ -332,6 +379,30 @@ REUSED: Pins = {
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
     ("dispatch/dispatcher.py", "_run_parallel"): ("dispatch/dispatcher.py", "Signal.asend"),
     ("dispatch/dispatcher.py", "_restore_context"): ("dispatch/dispatcher.py", "Signal.asend"),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLInsertCompiler.execute_sql",
+    ),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.pre_save_val"): (
+        "db/models/sql/compiler.py",
+        "SQLInsertCompiler.execute_sql",
+    ),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.prepare_value"): (
+        "db/models/sql/compiler.py",
+        "SQLInsertCompiler.execute_sql",
+    ),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.field_as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLInsertCompiler.execute_sql",
+    ),
+    ("db/models/sql/compiler.py", "SQLInsertCompiler.assemble_as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLInsertCompiler.execute_sql",
+    ),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLUpdateCompiler.execute_returning_sql",
+    ),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
@@ -359,6 +430,12 @@ PORT_FILES = (
     "fetch/forward.py",
     "fetch/reverse.py",
     "fetch/api.py",
+    "_django/save.py",
+    "_django/create.py",
+    "_django/returning.py",
+    "writes/save.py",
+    "writes/bulk.py",
+    "writes/api.py",
 )
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)

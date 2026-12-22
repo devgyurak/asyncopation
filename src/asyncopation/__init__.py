@@ -5,7 +5,7 @@ re-implemented on top of native async drivers (psycopg3, asyncmy). See docs/arch
 
 ``setup`` / ``close`` / ``configure`` import ``asyncopation.connection`` when called, and ``observe``
 / ``intercept`` (ADR-0005), ``async_atomic`` / ``on_commit`` (ADR-0011), the query facade,
-``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
+``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``asave`` / ``asave_base`` / ``asave_override`` (ADR-0014) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
 ``AFETCH_PEERS``; ADR-0010) load on first access, so that ``import asyncopation`` (which Django does
 before the app registry is ready) imports neither Django nor a database driver.
 """
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from asyncopation.query import AsyncObjects, AsyncQuerySet, aq
     from asyncopation.query.contenttypes import aprime_content_types
     from asyncopation.transaction import async_atomic, on_commit
+    from asyncopation.writes import asave, asave_base, asave_override
 
 __version__ = "0.0.0"
 __all__ = [
@@ -38,6 +39,9 @@ __all__ = [
     "afetch",
     "aprime_content_types",
     "aq",
+    "asave",
+    "asave_base",
+    "asave_override",
     "async_atomic",
     "close",
     "configure",
@@ -68,6 +72,10 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
             from asyncopation import deletion
 
             return deletion.adelete
+        if name in ("asave", "asave_base", "asave_override"):
+            from asyncopation import writes
+
+            return getattr(writes, name)
         if name in ("observe", "intercept"):
             from asyncopation.connection import hooks
 

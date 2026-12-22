@@ -86,6 +86,16 @@ EXPECTED_COUNTS = {
     "DbNullable": 2,
     "Review": N_REVIEWS,
     "Passport": N_PASSPORTS,
+    # write coverage (#20): created by the tests that need them
+    "Invoice": 0,
+    "InvoiceLine": 0,
+    "Meter": 0,
+    "Vessel": 0,
+    "Ship": 0,
+    "Ferry": 0,
+    "Stall": 0,
+    "Article": 0,
+    "Member": 0,
 }
 PG_EXPECTED_COUNTS = {"PgFieldZoo": 4, "DbDefaultChild": 2}  # harness.pgcatalog, PostgreSQL only
 
@@ -485,6 +495,7 @@ def reset() -> None:
     )
 
     with transaction.atomic():
+        _reset_writes()
         _reset_ondelete()
         Review.objects.all().delete()  # no database constraint: nothing cascades to it
         Passport.objects.all().delete()
@@ -502,6 +513,18 @@ def reset() -> None:
 
             PgFieldZoo.objects.all().delete()
     seed()
+
+
+def _reset_writes() -> None:
+    """Delete the write coverage rows; the seed has none."""
+    from harness.catalog.models import Article, Invoice, Member, Meter, Stall, Vessel
+
+    Invoice.objects.all().delete()  # cascades to the lines
+    Meter.objects.all().delete()
+    Vessel.objects.all().delete()  # cascades to the ships and ferries
+    Stall.objects.all().delete()
+    Article.objects.all().delete()
+    Member.objects.all().delete()
 
 
 def _reset_ondelete() -> None:

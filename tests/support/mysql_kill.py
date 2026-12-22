@@ -45,6 +45,7 @@ class FakeSession:
         *,
         handshake: int | None = None,
         reading_fails: BaseException | None = None,
+        no_row: bool = False,
         kills: list[Any] | None = None,
     ) -> None:
         self.connected = True
@@ -57,6 +58,8 @@ class FakeSession:
         self._handshake = thread_id if handshake is None else handshake
         self._server = server or FakeServer()
         self._reading_fails = reading_fails
+        self._no_row = no_row
+        self.quit = False
         self._kills = list(kills or [])
 
     def thread_id(self) -> int:
@@ -75,7 +78,9 @@ class FakeSession:
         self.reads += 1
         await self._answer(self._reading_fails)
 
-    async def fetchone(self) -> tuple[Any, ...]:
+    async def fetchone(self) -> tuple[Any, ...] | None:
+        if self._no_row:
+            return None
         return self._thread_id, self._server.name, self._server.started
 
     async def query(self, sql: str) -> None:
@@ -99,6 +104,7 @@ class FakeSession:
         self.connected = False
 
     async def ensure_closed(self) -> None:
+        self.quit = self.connected
         self.connected = False
 
     def get_transaction_status(self) -> bool:
@@ -222,6 +228,14 @@ async def behind_a_proxy() -> tuple[list[bool], int, list[str]]:
         return queued, second.reads, env.sent
 
 
+async def connections_opened_once_the_option_is_off() -> tuple[int, list[str]]:
+    """The option turns itself off, on a borrow, while two KILLs wait and the worker has a connection."""
+    async with kill_env(FakeSession(98, kills=["hang"]), FakeSession(99)) as env:
+        await env.drop(FakeSession(6), FakeSession(7), FakeSession(8, handshake=80))
+        await env.settle()
+        return len(env.opened), env.sent
+
+
 async def turned_off_with_a_kill_queued() -> list[str]:
     """A connection behind a proxy is borrowed while the KILL of an earlier one waits."""
     async with kill_env(FakeSession(99)) as env:
@@ -232,8 +246,25 @@ async def turned_off_with_a_kill_queued() -> list[str]:
         return env.sent
 
 
-async def reads_of_a_connection_borrowed_twice(reading_fails: BaseException | None = None) -> int:
-    raw = FakeSession(7, reading_fails=reading_fails)
+async def kills_asked_for_by_borrows_that_end_well() -> tuple[int, list[str], bool]:
+    """A connection is borrowed twice and stays open: the KILLs queued, those sent, and whether the
+    connection is still open."""
+    raw = FakeSession(7)
+    async with kill_env(FakeSession(99)) as env:
+        env.serve(raw, raw)
+        queued = 0
+        for _ in range(2):
+            async with env.driver.connection():
+                pass
+            queued += len(env.killer._pending)
+        await env.settle()
+        return queued, env.sent, raw.connected
+
+
+async def reads_of_a_connection_borrowed_twice(
+    reading_fails: BaseException | None = None, *, no_row: bool = False
+) -> int:
+    raw = FakeSession(7, reading_fails=reading_fails, no_row=no_row)
     async with kill_env() as env:
         env.serve(raw, raw)
         async with env.driver.connection():
@@ -313,6 +344,7 @@ class Closed:
     elapsed: float
     worker_done: bool
     connected: list[bool]
+    quit: list[bool]
     queued_afterwards: bool
 
 
@@ -334,6 +366,7 @@ async def close_with_a_queued_kill(outcome: Any = None) -> Closed:
             elapsed,
             worker.done(),
             [session.connected for session in env.opened],
+            [session.quit for session in env.opened],
             killer.request(late),
         )
 

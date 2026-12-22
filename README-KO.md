@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=1ec5b0331d4c -->
+<!-- i18n: source=README.md source-sha256=55fc5966ab9c -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -456,7 +456,7 @@ DATABASES = {
 `max_idle`은 그 시간(초) 이상 유휴 상태인 연결을 재생성한다(PostgreSQL의 `max_lifetime`처럼 총 수명이 아니다). PostgreSQL 별칭에 `ASYNCOPATION` 키를 쓰면 `ImproperlyConfigured`이다(`OPTIONS["pool"]`를 쓴다). 풀 크기 기본값은 #8 벤치마크 전까지 잠정값이다. 실행 중에 취소된 문장은
 재연결 비용이 들고, 서버는 그 문장을 계속 실행한다(asyncmy는 소켓만 닫고 `KILL QUERY`를 보내지 않는다. 서버는 대기 자체가 연결을 확인하는 경우가 아니면 다음에 소켓에 쓸 때에야 끊긴 것을 알아채므로, 쓰기와 행 lock 대기는 끝까지 실행된다). 행 lock 대기는 lock을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어지고, MySQL에서는 메타데이터 lock 대기가 `lock_wait_timeout`까지 이어진다(MariaDB는 약 1초 안에 알아챈다). 그 트랜잭션이 이미 잡은 lock도 그때까지 남는다. `SLEEP()`은 약 5초, `GET_LOCK()`은 약 1초 안에 연결 끊김을 확인해 일찍 반환하지만 문장은 계속된다(행마다 도는 `SLEEP()`은 남은 행마다 최대 약 5초씩 실행된다. MySQL 8.4와 MariaDB 11.8에서 측정). 트랜잭션 밖에서 취소된 쓰기는 그대로 커밋될 수 있고, 서버 세션은 취소된 문장이 끝날 때까지 남으므로 서버에서는 연결이 `max_size`보다 많아 보일 수 있다. Django의 ASGI 핸들러는 클라이언트 연결이 끊기면 뷰를 취소하므로, 끊긴 요청도 마찬가지다. 이런 문장을 제한하려면 `OPTIONS["init_command"]`로 서버 쪽 제한을 두라: MariaDB의 `max_statement_time`(초 단위, 예: `SET SESSION max_statement_time = 30`)은 모든 문장에 적용되고, MySQL의 `max_execution_time`(밀리초 단위)은 `SELECT`에만 적용되므로 MySQL에서는 쓰기를 lock 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`).
 
-그런 문장을 아예 멈추려면 `"ASYNCOPATION": {"kill_on_cancel": True}`를 켠다(기본값 `False`). 취소된 문장, 버려진 stream, 제때 끝까지 읽지 못한 stream 때문에 연결이 닫히면 드라이버가 `KILL CONNECTION`으로 서버 세션을 끝낸다. 백그라운드 태스크 하나가 풀과 별도인 자기 연결 하나로 보낸다. lock은 서버가 트랜잭션을 롤백하고 나면 풀리고, 취소된 쓰기는 그 전에 끝난 경우에만 커밋된다. 보내지 못한 KILL은 `asyncopation.drivers.mysql` logger에 WARNING으로 남는다. 프록시나 로드 밸런서 뒤에서는 켜지 말라: 드라이버가 먼저 서버의 신원을 비교하고 프록시를 알아채면 옵션을 끄지만, 모든 프록시를 알아챌 수는 없다. 데이터베이스 사용자에게 추가 권한은 필요 없다. 다른 사용자의 세션까지 끝낼 수 있게 되므로 `CONNECTION_ADMIN`이나 `SUPER`를 주지 말라.
+그런 문장을 아예 멈추려면 `"ASYNCOPATION": {"kill_on_cancel": True}`를 켠다(기본값 `False`). 취소된 문장, 버려진 stream, 제때 끝까지 읽지 못한 stream 때문에 연결이 닫히면 드라이버가 `KILL CONNECTION`으로 서버 세션을 끝낸다. 백그라운드 태스크 하나가 풀과 별도인 자기 연결 하나로 보낸다. `async_atomic` 안에서는 가장 바깥 블록을 나갈 때 보낸다. lock은 서버가 트랜잭션을 롤백하고 나면 풀리고, 취소된 쓰기는 그 전에 끝난 경우에만 커밋된다. 보내지 못한 KILL은 `asyncopation.drivers.mysql` logger에 WARNING으로 남는다. 프록시나 로드 밸런서 뒤에서는 켜지 말라: 드라이버가 먼저 서버의 신원을 비교하고 프록시를 알아채면 옵션을 끄지만, 모든 프록시를 알아챌 수는 없다. 데이터베이스 사용자에게 추가 권한은 필요 없다. 다른 사용자의 세션까지 끝낼 수 있게 되므로 `CONNECTION_ADMIN`이나 `SUPER`를 주지 말라.
 
 서버의 `max_connections`는 프로세스와 별칭마다 `max_size`에, 초당 취소 수 × 취소된 문장이 더 실행되는 시간(초, 최대 lock 대기 타임아웃)을 더해 잡는다. `kill_on_cancel`을 켜면 하나에, 초당 취소 수 × KILL과 롤백에 걸리는 시간(보통 1초 미만, 큰 쓰기는 더 길다)을 더한다(측정값은 [ADR-0003](docs/adr/0003-driver-contract.md)에 있다). `async for`를 느리게 소비하면 서버의 `net_write_timeout` 때문에 연결을 잃을 수 있다.
 
@@ -703,8 +703,8 @@ make help                   # 나머지 전부
 
 `harness/settings.py`는 `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
 `ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_LOG_LEVEL`을 읽는다. MySQL/MariaDB에서
-e2e lifespan 테스트는 컨테이너의 root 계정(`ASYNCOPATION_DB_ROOT_PASSWORD`, 기본값 `asyncopation`)으로
-만든 전용 사용자로 서버를 접속시킨다(`test-db` 스킬 참고).
+e2e lifespan 테스트는 서버를, `kill_on_cancel` 테스트는 드라이버를, 컨테이너의 root 계정
+(`ASYNCOPATION_DB_ROOT_PASSWORD`, 기본값 `asyncopation`)으로 만든 전용 사용자로 접속시킨다(`test-db` 스킬 참고).
 
 도구: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (포맷 + 린트),
 ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k6 (부하).

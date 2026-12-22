@@ -505,7 +505,8 @@ writes through their lock waits
 To stop such statements instead, set `"ASYNCOPATION": {"kill_on_cancel": True}` (default `False`). When a
 cancelled statement, a dropped stream or a stream that was not read to its end in time closes a
 connection, the driver ends its server session with `KILL CONNECTION`, sent by one background task over
-one connection of its own next to the pool. The locks are free once the server has rolled the
+one connection of its own next to the pool. Inside `async_atomic` it is sent when the outermost block is
+left. The locks are free once the server has rolled the
 transaction back, and a cancelled write commits only if it finished before that. A KILL that was not sent is a
 WARNING on the `asyncopation.drivers.mysql` logger. Do not enable it behind a proxy or a load balancer:
 the driver compares the server's identity first and turns the option off when it notices a proxy, but
@@ -812,7 +813,7 @@ make help                   # everything else
 
 `harness/settings.py` reads `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
 `ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE` and `ASYNCOPATION_LOG_LEVEL`. On MySQL/MariaDB the
-e2e lifespan tests log the server in as a user of its own, created through the container's root
+e2e lifespan tests log the server in, and the `kill_on_cancel` tests the driver, as a user of its own, created through the container's root
 account (`ASYNCOPATION_DB_ROOT_PASSWORD`, default `asyncopation`; see the `test-db` skill).
 
 Tooling: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (format + lint),

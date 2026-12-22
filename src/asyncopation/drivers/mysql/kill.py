@@ -56,6 +56,10 @@ class Session:
         return (self.server, self.started) == (other.server, other.started)
 
 
+class _Unidentified(Exception):
+    """The server answered the identity query with something else than a session."""
+
+
 class Killer:
     """The KILL side of one driver. Construction does no I/O; every method runs in the driver's loop."""
 
@@ -87,7 +91,7 @@ class Killer:
 
     async def learn(self, raw: Any) -> None:
         """Read the session of ``raw``, once per physical connection. A failure is logged and leaves
-        the connection without a KILL; it is closed unless the server reported the failure."""
+        the connection without a KILL; it is closed unless the server's answer was read to its end."""
         try:
             session = await _read_session(raw, self._session_sql)
         except Exception as exc:
@@ -97,7 +101,7 @@ class Killer:
                 exc,
             )
             self._sessions[raw] = None
-            if not keeps_connection(raw, exc):
+            if not isinstance(exc, _Unidentified) and not keeps_connection(raw, exc):
                 raw.close()
             return
         if self._is_direct(raw, session):
@@ -175,8 +179,10 @@ class Killer:
         is on the session's server."""
         try:
             async with asyncio.timeout(_KILL_TIMEOUT):
-                own = self._own or await self._connect()
-                if not self._enabled:
+                own = self._own
+                if own is None and self._enabled:
+                    own = await self._connect()
+                if own is None or not self._enabled:  # turned off before, or by this connection
                     self._drop_connection()
                     return "the option was turned off"
                 if not own.shares_server_with(session):
@@ -216,6 +222,12 @@ class Killer:
             with contextlib.suppress(Exception):
                 raw.close()
 
+    async def _quit(self) -> None:
+        """End the idle worker's connection with ``COM_QUIT``, so the server counts no aborted client."""
+        if self._raw is not None:
+            with contextlib.suppress(Exception):
+                await self._raw.ensure_closed()
+
     async def close(self, limit: float) -> None:
         """Give the queued KILLs ``limit`` seconds, then end the worker."""
         worker, self._worker = self._worker, None
@@ -226,6 +238,7 @@ class Killer:
                 with contextlib.suppress(TimeoutError):
                     async with asyncio.timeout(limit):
                         await self._queue.join()
+                        await self._quit()
         finally:
             if self._pending:
                 logger.warning(
@@ -240,5 +253,9 @@ class Killer:
 async def _read_session(raw: Any, sql: str) -> Session:
     async with raw.cursor() as cursor:
         await cursor.execute(sql)
-        thread_id, server, started = await cursor.fetchone()
-    return Session(int(thread_id), str(server), int(started))
+        row = await cursor.fetchone()
+    try:
+        thread_id, server, started = row
+        return Session(int(thread_id), str(server), int(started))
+    except (TypeError, ValueError):
+        raise _Unidentified(f"the server answered {row!r}") from None

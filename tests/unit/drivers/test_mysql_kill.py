@@ -19,9 +19,11 @@ from tests.support.mysql_kill import (
     borrow_when_the_first_connection_is_lost_while_read,
     close_while_borrowed,
     close_with_a_queued_kill,
+    connections_opened_once_the_option_is_off,
     drop_connections,
     drop_more_than_the_queue_holds,
     first_killer,
+    kills_asked_for_by_borrows_that_end_well,
     loop_ends_without_a_close,
     messages,
     reads_of_a_connection_borrowed_twice,
@@ -85,6 +87,13 @@ async def test_the_session_is_read_once_per_physical_connection():
     assert reads == 1
 
 
+async def test_a_borrow_that_ends_with_its_connection_open_asks_for_no_kill():
+    # when
+    queued, sent, connected = await kills_asked_for_by_borrows_that_end_well()
+    # then
+    assert (queued, sent, connected) == (0, [], True)
+
+
 # -- when the id may be another session's -------------------------------------------------------------
 @pytest.mark.parametrize(
     "other",
@@ -106,6 +115,14 @@ async def test_nothing_queued_is_sent_once_the_option_is_off(caplog):
     # then
     assert sent == []
     assert "session 7 of 'default' was not killed" in messages(caplog, WARNING)[1]
+
+
+async def test_the_worker_connects_no_more_once_the_option_is_off():
+    # when
+    with short_kill_timeout():
+        opened, sent = await connections_opened_once_the_option_is_off()
+    # then
+    assert (opened, sent) == (1, ["KILL CONNECTION 6"])
 
 
 async def test_a_killer_whose_own_handshake_id_differs_turns_the_option_off(caplog):
@@ -142,6 +159,14 @@ async def test_a_session_that_cannot_be_read_is_not_read_again(caplog):
     reads = await reads_of_a_connection_borrowed_twice(denied)
     # then
     assert (reads, len(messages(caplog, WARNING))) == (1, 1)
+
+
+async def test_a_server_that_answers_without_a_row_costs_one_read_and_no_connection(caplog):
+    # when
+    reads = await reads_of_a_connection_borrowed_twice(no_row=True)
+    # then: the same connection serves the second borrow
+    assert (reads, len(messages(caplog, WARNING))) == (1, 1)
+    assert "the server answered None" in messages(caplog, WARNING)[0]
 
 
 # -- retries ------------------------------------------------------------------------------------------
@@ -275,7 +300,7 @@ async def test_close_sends_the_queued_kills_first():
     closed = await close_with_a_queued_kill()
     # then
     assert closed.sent == ["KILL CONNECTION 7"]
-    assert (closed.worker_done, closed.connected) == (True, [False])
+    assert (closed.worker_done, closed.connected, closed.quit) == (True, [False], [True])
     assert closed.queued_afterwards is False
 
 

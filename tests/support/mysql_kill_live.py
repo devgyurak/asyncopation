@@ -194,6 +194,18 @@ async def close_while_a_write_waits(table: str) -> tuple[bool, bool]:
         return still_waiting, await thread_ends(held[0], within=SOON)
 
 
+async def session_after_a_statement(driver: Any) -> tuple[int, int]:
+    """The sessions of two borrows one after the other, on a pool of one, each with a statement that
+    finishes; every queued KILL is done before the second."""
+    seen: list[int] = []
+    for _ in range(2):
+        async with driver.connection() as connection:
+            await connection.execute("SELECT 1", None)
+            seen.append(await connection_id(connection))
+        await settle(driver)
+    return seen[0], seen[1]
+
+
 async def server_starts(driver: Any) -> tuple[int, set[tuple[str, int]]]:
     """How many sessions read the server's identity, and what they read, over more than a second and in
     several time zones."""

@@ -13,6 +13,7 @@ from tests.support.mysql_kill_live import (
     drop_a_stream,
     killing_driver,
     server_starts,
+    session_after_a_statement,
     sessions_left_by_a_closed_driver,
     settle,
 )
@@ -35,6 +36,14 @@ async def test_a_cancelled_write_waiting_for_a_lock_ends_and_changes_nothing(
     # then: the session was gone before the lock was free, so its locks were too
     assert (wait.cancelled, wait.ended) == (True, True)
     assert wait.quantities == {"locked": 0, "own": 0}
+
+
+async def test_a_statement_that_finishes_keeps_its_session(django_db_setup):
+    # when
+    async with killing_driver(max_size=1) as driver:
+        first, second = await session_after_a_statement(driver)
+    # then
+    assert first == second
 
 
 async def test_a_burst_of_cancels_adds_one_connection(killing, scratch):

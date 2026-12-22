@@ -45,6 +45,22 @@ async def test_priming_asks_only_for_the_models_not_cached_yet(compile_env):
     assert statement_params(primed) == {"catalog", "book"}
 
 
+@pytest.mark.parametrize("models", [("author",), ()], ids=["named-model", "every-model"])
+async def test_a_row_cached_under_another_alias_is_primed_on_the_asked_alias(compile_env, models):
+    # when: `author` is cached under "default" only and the prime asks for "other"
+    primed = await prime(
+        compile_env,
+        *models,
+        rows=("author",),
+        precached=("author",),
+        precached_on="default",
+        using="other",
+    )
+    # then: each alias has its own entries
+    assert len(primed.statements) == 1
+    assert primed.cached["other"] == {("catalog", "author"), 7}
+
+
 async def test_priming_without_models_selects_the_whole_table_in_one_statement(compile_env):
     # when
     primed = await prime(compile_env, rows=("author", "book", "comment"))

@@ -79,6 +79,7 @@ async def prime(
     *names: str,
     rows: tuple[str, ...] = (),
     precached: tuple[str, ...] = (),
+    precached_on: str | None = None,
     instance: bool = False,
     **kwargs: Any,
 ) -> Primed:
@@ -91,7 +92,7 @@ async def prime(
         env.drivers[alias].queue([ROWS[name] for name in rows])
     targets = [MODELS[name](pk=1) if instance else MODELS[name] for name in names]
     with isolated_content_type_cache():
-        precache(alias, *precached)
+        precache(precached_on or alias, *precached)
         error = "none"
         try:
             await aprime_content_types(*targets, **kwargs)

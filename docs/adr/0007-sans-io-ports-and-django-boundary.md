@@ -93,7 +93,8 @@ differential tests of the core itself. - generator protocol is less familiar.
    must re-resolve the executor and the compile `autocommit` flag inside it.*
    *Clarified 2026-11-30 by [ADR-0012](0012-content-type-cache-priming.md) (#18, PR #83): no core yields
    for `aprime_content_types()` yet; its plan and fill are pure `_django.contenttypes` halves and
-   it awaits `evaluate_list` directly, as `alist` does, until #15's `run_scopeless_core` exists.*
+   it awaits `evaluate_list` directly, as `alist` does, until #15 moves it onto
+   `run_scopeless_core`.*
    *Amended 2026-12-01 (#22, PR #90): the shape is decided by the deletion cores of #22, not by
    #21 ([ADR-0013](0013-async-collector-and-adelete.md) Decision 7). `Execute` of a `ROWCOUNT`
    `CompiledQuery` is answered by the statement's rowcount (`None` for an EMPTY query).

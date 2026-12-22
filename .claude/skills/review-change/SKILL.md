@@ -20,7 +20,7 @@ Spawn in parallel, each with the base ref and the list of touched files:
 - **arch-guardian** - always.
 - **code-reviewer** - always when `src/` changed.
 - **test-reviewer** - when tests or behaviour changed.
-- **perf-analyst** - only for hot-path changes (query/, connection/, drivers/, fetch/, prefetch/).
+- **perf-analyst** - only for hot-path changes (query/, connection/, engine/, drivers/, fetch/).
 
 How to spawn per tool:
 | Tool | How |

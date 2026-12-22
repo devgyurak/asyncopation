@@ -1,11 +1,11 @@
-"""The pure halves of Django's generic foreign key fetcher for ``afetch()`` and the single-level
-prefetch (ADR-0010 Decisions 2, 6, 7 and 8).
+"""The pure halves of Django's generic foreign key fetcher for ``afetch()`` and ``prefetch_related``
+(ADR-0010 Decisions 2, 6, 7 and 8).
 
 ``GenericForeignKeyDescriptor`` runs a query wherever its ContentType cache misses: in ``__get__``'s
 match check of a cached object, in ``fetch_one`` before the target's query, per content type in
 ``get_prefetch_querysets`` and while ``prefetch_one_level`` matches the loaded objects with their
 instances. Here each of those points returns ``contenttypes.LoadContentType`` instead; the callers
-(``fetch.api``, ``fetch.generic``, ``engine.prefetch_level``) run that query and go on.
+(``fetch.api``, ``fetch.generic``, ``engine.prefetch``) run that query and go on.
 
 No awaits, no I/O, and no import of ``django.contrib.contenttypes``: the descriptor is given.
 """
@@ -18,7 +18,7 @@ No awaits, no I/O, and no import of ``django.contrib.contenttypes``: the descrip
 # entry, not `is_cached`: `fetch_one` replaces a stale cached object). `get_prefetch_querysets` is
 # split into the grouping (`group_instances`), one QuerySet per content type (`target_queryset`) and
 # the two match keys (`target_key`, `instance_key`); its `querysets` branch (`GenericPrefetch`) is
-# #17's. `fetch_many`'s first line is `_django.fetch.missing_instances`.
+# in `engine.prefetch`. `fetch_many`'s first line is `_django.fetch.missing_instances`.
 
 from __future__ import annotations
 

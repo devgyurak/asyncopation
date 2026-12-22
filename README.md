@@ -100,8 +100,29 @@ Asyncopation installed. A QuerySet you pass in Django's `FETCH_RAISE` is cloned 
 `aiterator`, ...) raise `NotImplementedError`, as does `raw()` (it would return an unwrapped
 `RawQuerySet`). A `QuerySet` that cannot match (`.none()`, `pk__in=[]`) runs no statement, but the
 read API still opens the alias's pool first (ADR-0004).
-The read API on PostgreSQL, MySQL and MariaDB is `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()` and `async for`
-(no `prefetch_related` yet). Related managers: see below.
+The read API on PostgreSQL, MySQL and MariaDB is `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()` and `async for`,
+with `select_related()` and `prefetch_related()`. Related managers: see below.
+
+`prefetch_related()` takes what Django's does: names, nested lookups, `Prefetch` objects with a
+QuerySet (sliced ones too) and `to_attr`, `GenericPrefetch`, and every relation (foreign keys and
+one-to-ones both ways, many-to-many, generic foreign keys and generic relations), and runs Django's
+statements:
+
+```python
+authors = await Author.aobjects.prefetch_related(
+    "books__tags",
+    Prefetch("books", Book.objects.filter(published=True), to_attr="published"),
+).alist()
+[book.title for book in authors[0].published]  # no query
+```
+
+What differs from the sync ORM: keys deferred with `only()` / `defer()` are loaded with one query for
+all the rows instead of one per row; the loaded objects raise on lazy access like every other object
+Asyncopation loads (`await obj.afetch(...)`), whatever `fetch_mode()` the `Prefetch` QuerySet asks
+for; and when the prefetch fails or is cancelled, the next `alist()` runs the whole QuerySet again. A
+prefetcher of your own (an attribute with a `get_prefetch_querysets` method) and a subclass of
+Django's related descriptors that overrides what builds its manager raise `NotImplementedError`.
+Outside an evaluation (`prefetch_related_objects()`) there is no async function yet.
 
 Some Django deprecation warnings raised through `aq()` or `aobjects` point at an Asyncopation file
 instead of your line: `select_related()` without arguments, a `%` in a column alias, JSONField
@@ -310,11 +331,11 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   access leaves it).
 - Not supported: a related model whose base manager selects for update, wherever a query would load
   it (`NotImplementedError`; Django needs a transaction there; an MTI parent that `AFETCH_ONE` builds
-  from the child's columns runs no query and is not refused), or has its own `prefetch_related()`
-  lookups (when the relation's key is deferred, its key query runs first, as in Django), and a subclass of Django's relation descriptors that overrides
+  from the child's columns runs no query and is not refused; when the relation's key is deferred, its
+  key query runs first, as in Django), and a subclass of Django's relation descriptors that overrides
   `get_object`, `fetch_one`, `fetch_many` or `get_prefetch_querysets` (`NotImplementedError`). Any
   other subclass is dispatched like its base class; its own `__get__` is not called. For fields: a
-  model whose base manager selects for update or has its own `prefetch_related()` lookups, a
+  model whose base manager selects for update, a
   subclass of `DeferredAttribute` that overrides `fetch_one`, `fetch_many` or `_check_parent_chain`
   (one that overrides `__get__` or `__set__`, as `FileDescriptor` does, is used as it is), and
   loading an `ImageField` with `width_field` / `height_field` (its `post_init` handler reads the

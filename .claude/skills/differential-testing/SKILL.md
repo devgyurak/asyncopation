@@ -18,8 +18,8 @@ Asyncopation must give identical snapshots on every backend.
   prefetch), recursively and sorted by cache name: a relation that was not loaded has no entry,
   one loaded as `None` is `(name, None)`,
   and an object already on the recursion path (1:1 cycle) becomes `("<ref>", label, pk)`.
-  `_prefetched_objects_cache` (multi-valued prefetch: reverse FK, M2M, GenericRelation) is not
-  covered yet (#17).
+  `_prefetched_objects_cache` (multi-valued prefetch: reverse FK, M2M, GenericRelation) follows as
+  `(cache_name, ("<prefetched>", rows))`, `rows` being `None` for a QuerySet that is not evaluated.
   `snapshot_result(rows)` keeps order; `field_snapshot(snap, attname, *relation_path)` returns
   `(type_name, value)` of one field (`LookupError` when the relation was loaded as None or the path
   ends on a `<ref>` marker, `KeyError` for a relation that was not loaded or an unknown field).

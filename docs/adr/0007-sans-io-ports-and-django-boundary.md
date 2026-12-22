@@ -10,6 +10,7 @@
 - Amended: 2026-11-30 (#14, PR #77) - Decisions 1, 4 and 5 (`Evaluate(queryset)` arrives in Phase 3 with the `afetch()` cores of #15 instead of Phase 4: it is served by `evaluate_list` on the queryset's own alias and answered by the materialized result, instances or `values_list()` rows, and `alist` keeps calling `evaluate_list` directly; a `BatchSize` request answers `bulk_batch_size` from the compile-only wrapper of a named alias; a core that yields only `Evaluate` / `BatchSize` requests is driven by `run_scopeless_core(core)`, which runs its synchronous stretches and its `close()` outside `compile_scope`, because they run user code, and rejects `Compile` / `Execute` / `Convert`; the ContentType cache is warmed by the async port before the GFK `afetch()` too; the per-feature cores of `afetch()` live in `asyncopation.fetch` and the single-level prefetch core in `asyncopation.engine`, with their pure halves in `_django/fetch_modes.py`, `fetch.py`, `prefetch.py` and `contenttypes.py`; decided by [ADR-0010](0010-async-fetch-modes-afetch.md)); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #77 review; architect verdict: APPROVE (architect review 2026-11-30; two rounds of APPROVE WITH CHANGES, all changes applied)
 - Amended: 2026-11-30 (#19, PR #78) - Option D (one contract, three loops), Decision 1 (query cores are driven by `engine.runner.run_core`; the `async_atomic` control cores of ADR-0011 are driven by `asyncopation.transaction`'s own loop with the same throw / close / note contract; the engine's future `Atomic` / `Savepoint` requests are served through `asyncopation.transaction`, their shape decided with that core), Decision 5 (the `async_atomic` generators live in `transaction/core.py`, with no `_django` half), Consequences (the runner bullet covers both loops) and a new Validation item (one shared contract table for the three loops); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #78 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, changes applied)
 - Amended: 2026-12-01 (#22, PR #90) - Decision 1 (the shape of the engine's write requests is decided by #22, not #21: `ResultKind.ROWCOUNT` for `Execute`, `Atomic(core, savepoint)` and `MarkForRollbackOnError(core)` as requests that carry a nested core run by a nested `run_core` inside the block, and `SendSignal` served outside `compile_scope`; `run_scopeless_core` refuses all of them; decided by [ADR-0013](0013-async-collector-and-adelete.md) Decision 7) and Decision 3 (the Django 6.1 `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT` handlers are recognised through Django's `SKIP_COLLECTION` and skipped as in Django; `SET(...)` is a closure, recognised by its module, qualified name and `deconstruct()`, not by identity, with a drift pin; ADR-0013 Decision 6); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied)
+- Amended: 2026-12-22 (#17, PR #102) - Decision 1 (a third scopeless request, `InScope(alias, call)`; an `Evaluate` runs the `prefetch_related` lookups of its QuerySet) and Decision 5 (the prefetch core stays in `asyncopation.engine`; the package `asyncopation.prefetch` is removed); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
 
 ## Context
 Plan §4.4 requires rewriting Django code that interleaves I/O and logic as async:
@@ -95,6 +96,15 @@ differential tests of the core itself. - generator protocol is less familiar.
    for `aprime_content_types()` yet; its plan and fill are pure `_django.contenttypes` halves and
    it awaits `evaluate_list` directly, as `alist` does, until #15 moves it onto
    `run_scopeless_core`.*
+   *Amended 2026-12-22 (#17, PR #102): a third scopeless request, `InScope(alias, call)`: the runner
+   opens the alias, enters its `compile_scope` with the executor's current `autocommit` flag and
+   answers `call(wrapper)`. It is for the pure functions of the prefetch that read the connection while they build a
+   query or a match value ([ADR-0010](0010-async-fetch-modes-afetch.md) Decision 5's mark): Django's
+   `_filter_prefetch_queryset` for a sliced QuerySet, `quote_name` and `get_db_prep_value`. The call
+   is synchronous and does no I/O; only its function sees the wrapper, the generator still does not.
+   An error of the call is thrown into the core as any other. `run_core` refuses the request as it
+   refuses the other two. `Evaluate` runs the `prefetch_related` lookups of its QuerySet too, as
+   `alist()` does: `evaluate_list` drives the prefetch core on a nested `run_scopeless_core`.*
    *Amended 2026-12-01 (#22, PR #90): the shape is decided by the deletion cores of #22, not by
    #21 ([ADR-0013](0013-async-collector-and-adelete.md) Decision 7). `Execute` of a `ROWCOUNT`
    `CompiledQuery` is answered by the statement's rowcount (`None` for an EMPTY query).
@@ -157,6 +167,9 @@ differential tests of the core itself. - generator protocol is less familiar.
    ContentType cache, imported lazily and only when `django.contrib.contenttypes` is installed); the
    generators live in `asyncopation/fetch/` (one per fetcher kind) and, for the single-level
    prefetch core that `asyncopation.prefetch` extends in #17, in `asyncopation/engine/`.*
+   *Amended 2026-12-22 (#17, PR #102): the whole prefetch core lives in `asyncopation/engine/prefetch.py`,
+   because `evaluate_list` runs it for every evaluation; `asyncopation.prefetch` is removed
+   ([ADR-0010](0010-async-fetch-modes-afetch.md) Decision 6's mark).*
    *Amended 2026-11-30 (#19, PR #78): the `async_atomic` generators live in
    `asyncopation/transaction/core.py`; they read no non-public Django attribute, so they have no
    `_django` half ([ADR-0011](0011-async-atomic.md) Decision 2).*

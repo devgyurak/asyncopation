@@ -44,7 +44,7 @@ review in one sitting. Each step names its gate; do not move on until the gate p
 - Run the `review-change` skill (arch-guardian + code-reviewer + test-reviewer in parallel).
 - Gate: zero BLOCKER/MAJOR findings left open (fixed, or rebutted with evidence).
 
-## 7. Performance (hot paths: query/, connection/, drivers/, fetch/, prefetch/)
+## 7. Performance (hot paths: query/, connection/, engine/, drivers/, fetch/)
 - `make bench-micro`; for user-visible paths delegate to **perf-analyst** for a k6 run.
 - Gate: no unexplained regression > 10% vs baseline.
 

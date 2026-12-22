@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=ecc0aa051bb8 -->
+<!-- i18n: source=README.md source-sha256=59ae17c7bb3a -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()`로 Django의 cascade 규칙에 따라 삭제할 수 있다(다중 테이블 상속과 `GenericRelation` cascade는 아직 지원하지 않는다). 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -87,7 +87,26 @@ Asyncopation이 설치돼 있어야 한다. Django의 `FETCH_RAISE`인 QuerySet�
 `raw()`(래핑되지 않은 `RawQuerySet`을 돌려주게 된다)는 `NotImplementedError`를 낸다. 일치할 수 없는
 `QuerySet`(`.none()`, `pk__in=[]`)은 SQL을 실행하지 않지만, 읽기 API는 먼저 해당 alias의 풀을 연다(ADR-0004).
 PostgreSQL, MySQL, MariaDB의 읽기 API는 `alist()`, `aget()`, `afirst()`, `acount()`, `aexists()`, `async for`이다
-(`prefetch_related`는 아직 없다). related manager는 아래를 보라.
+`select_related()`와 `prefetch_related()`를 지원한다. related manager는 아래를 보라.
+
+`prefetch_related()`는 Django와 같은 것을 받는다. 이름, 중첩 lookup, QuerySet(슬라이스 포함)과 `to_attr`를
+가진 `Prefetch` 객체, `GenericPrefetch`, 그리고 모든 관계(양방향 외래 키와 일대일, 다대다, generic 외래 키,
+generic relation)를 지원하며 Django와 같은 문장을 실행한다.
+
+```python
+authors = await Author.aobjects.prefetch_related(
+    "books__tags",
+    Prefetch("books", Book.objects.filter(published=True), to_attr="published"),
+).alist()
+[book.title for book in authors[0].published]  # 쿼리 없음
+```
+
+동기 ORM과 다른 점은 다음과 같다. `only()` / `defer()`로 지연된 키는 행마다 한 번이 아니라 모든 행에 대해
+쿼리 한 번으로 로드한다. 로드된 객체는 `Prefetch` QuerySet의 `fetch_mode()`와 관계없이 Asyncopation이
+로드하는 다른 객체처럼 지연 접근 시 예외를 낸다(`await obj.afetch(...)`를 쓰라). prefetch가 실패하거나
+취소되면 다음 `alist()`는 QuerySet 전체를 다시 실행한다. 직접 만든 prefetcher(`get_prefetch_querysets`
+메서드를 가진 속성)와, 매니저를 만드는 부분을 재정의한 Django 관계 디스크립터의 서브클래스는
+`NotImplementedError`를 낸다. 평가 밖에서 쓰는 async 함수(`prefetch_related_objects()`)는 아직 없다.
 
 `aq()`나 `aobjects`를 거쳐 발생한 일부 Django deprecation 경고는 호출한 줄이 아니라 Asyncopation
 파일을 위치로 가리킨다. 인자 없는 `select_related()`, 컬럼 별칭의 `%`, JSONField `exact=None`,
@@ -285,11 +304,11 @@ author = await afetch(books[0], "author")  # 지연된 `author_id`를 먼저 로
   Django 접근도 그렇게 남긴다).
 - 지원하지 않는 것: 기본 매니저가 select for update를 하는 관계 모델을 쿼리로 로드하는 경우
   (`NotImplementedError`. Django는 그 경우 트랜잭션이 필요하다. `AFETCH_ONE`이 자식의 컬럼으로 만드는 MTI
-  부모는 쿼리를 실행하지 않으므로 거부되지 않는다)나 기본 매니저가 자체 `prefetch_related()` lookup을
-  가진 관계 모델(관계의 키가 지연되어 있으면 Django처럼 키 쿼리가 먼저 실행된다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
+  부모는 쿼리를 실행하지 않으므로 거부되지 않는다. 관계의 키가 지연되어 있으면 Django처럼 키 쿼리가 먼저
+  실행된다), 그리고 `get_object`, `fetch_one`, `fetch_many`,
   `get_prefetch_querysets`를 재정의한 Django 관계 디스크립터의 서브클래스(`NotImplementedError`).
   그 밖의 서브클래스는 기반 클래스처럼 처리되며, 그 서브클래스의 `__get__`은 호출되지 않는다.
-  필드의 경우: 기본 매니저가 select for update를 하거나 자체 `prefetch_related()` lookup을 가진 모델,
+  필드의 경우: 기본 매니저가 select for update를 하는 모델,
   `fetch_one`, `fetch_many`, `_check_parent_chain`을 재정의한 `DeferredAttribute`의 서브클래스
   (`FileDescriptor`처럼 `__get__`이나 `__set__`을 재정의한 서브클래스는 그대로 사용된다),
   `width_field` / `height_field`가 있는 `ImageField`의 로드(그 `post_init` 핸들러가 지연된 크기

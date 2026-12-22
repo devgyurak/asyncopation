@@ -1,4 +1,4 @@
-"""The single-level prefetch three ways (ADR-0007 and ADR-0010 Validation): Django's own
+"""One level of the prefetch core three ways (ADR-0007 and ADR-0010 Validation): Django's own
 ``prefetch_related_objects(instances, name)``, ``prefetch_core`` on the sync runner and the
 same core on ``run_scopeless_core``. Each side loads its own instances with the sync ORM, prefetches
 them, and is compared by the instances' snapshots (fields and relation caches), the

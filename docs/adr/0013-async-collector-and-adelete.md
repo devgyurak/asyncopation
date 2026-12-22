@@ -119,7 +119,9 @@ Facts from Django 6.1.3 (`django/db/models/deletion.py` unless named; `D/` below
   manager has no `delete()`; `aobjects` follows the manager (ADR-0009). Django's
   `QuerySet.adelete` and `Model.adelete` are `sync_to_async` of the sync methods.
   `QuerySet.delete` keeps `_prefetch_related_lookups`, so a sync delete of a QuerySet with
-  `prefetch_related` runs the prefetch queries while collecting; `evaluate_list` refuses them.
+  `prefetch_related` runs the prefetch queries while collecting; `evaluate_list` refuses them
+  (*clarified 2026-12-22 (#17, PR #102): it runs them now; the deletion still ignores them, as decided
+  below*).
 
 ## Options
 ### A - `async def` port of `Collector`

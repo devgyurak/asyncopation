@@ -1691,7 +1691,7 @@ async def test_a_select_for_update_base_manager_is_refused_on_both_field_paths(c
     outcome = await run(compile_env, peers[0], "name", mode=mode)
     # then: the field paths' own refusal, not the get() core's
     assert outcome.error_type == "NotImplementedError"
-    assert "afetch() cannot load LockedWriter.name" in outcome.message
+    assert "asyncopation cannot load LockedWriter.name" in outcome.message
     assert "select_for_update" in outcome.message
     assert outcome.statements == []
 

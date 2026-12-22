@@ -382,7 +382,15 @@ ENTRY_POINTS: dict[str, tuple[Callable[[], Any], Callable[[], Awaitable[Any]]]] 
         lambda: aq(authors(Prefetch("books", Book.aobjects.order_by("-pk")))).alist(),
     ),
 }
+ENTRY_POINTS["async-for"] = (
+    lambda: list(_one(Author.objects.order_by("pk"))),
+    lambda: _iterated(aq(_one(Author.objects.order_by("pk")))),
+)
 ENTRY_POINT_NAMES = list(ENTRY_POINTS)
+
+
+async def _iterated(queryset: Any) -> list[Any]:
+    return [row async for row in queryset]
 
 
 async def _books_of_author_three() -> list[Any]:

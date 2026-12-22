@@ -136,6 +136,15 @@ def build_cases(
         books = await Book.aobjects.all()[:20].alist()
         return [(await b.afetch("author", mode=AFETCH_ONE)).name for b in books]
 
+    # `prefetch_related` (#17): 20 authors, their books and the books' tags in three statements.
+    async def core_prefetch_nested() -> Any:
+        authors = Author.objects.order_by("pk").prefetch_related("books__tags")[:20]
+        return [author async for author in authors]
+
+    async def aopt_prefetch_nested() -> Any:
+        authors = Author.aobjects.order_by("pk").prefetch_related("books__tags")[:20]
+        return await authors.alist()
+
     # ADR-0011: BEGIN / COMMIT on one pinned connection, a savepoint, ten hooks, and list20 on the
     # pinned executor (its rollback gate reads the transaction slot on every statement).
     async def tx_empty_block() -> Any:
@@ -165,6 +174,8 @@ def build_cases(
         "core.books_with_authors": core_books_with_authors,
         "asyncopation.books_with_authors": aopt_books_with_authors,
         "asyncopation.books_with_authors_one": aopt_books_with_authors_one,
+        "core.prefetch_nested": core_prefetch_nested,
+        "asyncopation.prefetch_nested": aopt_prefetch_nested,
         "transaction.empty_block": tx_empty_block,
         "transaction.nested_savepoint": tx_nested_savepoint,
         "transaction.on_commit_x10": tx_on_commit_x10,
@@ -240,7 +251,7 @@ def main() -> None:
         "--only",
         default="",
         help=(
-            "comma separated case suffixes: aget,gather3,list20,books_with_authors,books_with_authors_one,compile_scope,as_sql_scoped,"
+            "comma separated case suffixes: aget,gather3,list20,books_with_authors,books_with_authors_one,prefetch_nested,compile_scope,as_sql_scoped,"
             "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases "
             "such as pinned_fetch.s0, fetch-mode cases such as alist1000 (both modes) or "
             "alist1000.raise_peers, deletion cases such as cascade_120 (both) or cascade_120.core, "
@@ -288,6 +299,7 @@ def main() -> None:
         "list20",
         "books_with_authors",
         "books_with_authors_one",
+        "prefetch_nested",
         "compile_scope",
         "as_sql_scoped",
         "as_sql_unscoped",

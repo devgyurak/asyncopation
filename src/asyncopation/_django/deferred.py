@@ -122,7 +122,7 @@ def _refuse_base_manager(queryset: Any, model: Any, attname: str) -> None:
     """The base manager QuerySet the port cannot evaluate, refused before any I/O."""
     if dq.select_for_update(queryset):
         raise NotImplementedError(
-            f"afetch() cannot load {model.__name__}.{attname} through a base manager whose"
+            f"asyncopation cannot load {model.__name__}.{attname} through a base manager whose"
             " QuerySet selects for update (select_for_update()): not supported"
         )
 

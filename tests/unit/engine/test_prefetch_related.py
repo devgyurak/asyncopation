@@ -1,18 +1,25 @@
 """``prefetch_related`` over recording drivers (#17; no database): what ``alist()`` publishes, the
 loads of deferred keys, the fetch modes, ``InScope`` and the refusals."""
 
+import pytest
+
 from tests.support.engine.prefetching import (
     Gathered,
     KeyLoad,
     Published,
     ScopeCall,
+    afetch_cancelled_in_an_added_lookup,
+    afetch_whose_added_lookup_locks,
     alist_cancelled_in_its_prefetch,
     alist_of_a_filled_cache,
     alist_whose_prefetch_fails,
+    alist_with_a_deferred_key_behind_a_lock,
     books_cancelled_in_flight,
     call_in_scope,
     failing_call_in_scope,
-    prefetch_through_an_overriding_descriptor,
+    generic_relation_without_its_content_type,
+    prefetch_that_selects_for_update,
+    prefetch_through,
     prefetch_with_deferred_keys,
     prefetched_book_modes,
     two_gathered_alists,
@@ -79,12 +86,64 @@ async def test_a_many_valued_prefetch_cancelled_in_flight_assigns_nothing(compil
     assert caches == [{}, {}]
 
 
-async def test_a_descriptor_that_builds_its_own_manager_is_refused(compile_env):
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [("overriding", "overrides __get__"), ("own", "has its own get_prefetch_querysets()")],
+)
+async def test_a_prefetcher_that_is_not_djangos_own_is_refused(compile_env, kind, reason):
     # when
-    error, message, statements = await prefetch_through_an_overriding_descriptor(compile_env)
-    # then
+    error, message, statements = await prefetch_through(compile_env, kind)
+    # then: before the level's query
     assert (error, statements) == ("NotImplementedError", 0)
-    assert "overrides __get__" in message
+    assert reason in message
+
+
+async def test_a_prefetch_that_selects_for_update_needs_a_block_as_in_django(
+    compile_env, related_managers
+):
+    # when
+    outcome = await prefetch_that_selects_for_update(compile_env)
+    # then
+    assert outcome == ("TransactionManagementError", 0)
+
+
+@pytest.mark.parametrize(
+    ("mode", "crate"), [("peers", "crate 5"), ("one", "<missing>")], ids=["peers", "one"]
+)
+async def test_an_afetch_cancelled_in_a_lookup_its_base_manager_adds_keeps_the_levels_done(
+    compile_env, mode, crate
+):
+    # when
+    outcome = await afetch_cancelled_in_an_added_lookup(compile_env, mode)
+    # then: the many-path has assigned the relation, the one-path is still in its `get()`
+    assert outcome == (True, crate, "<missing>")
+
+
+@pytest.mark.parametrize("mode", ["peers", "one"])
+async def test_an_added_lookup_that_selects_for_update_needs_a_block_on_both_paths(
+    compile_env, mode
+):
+    # when
+    outcome = await afetch_whose_added_lookup_locks(compile_env, mode)
+    # then: the outcome does not depend on the number of live peers
+    assert outcome == ("TransactionManagementError", 1)
+
+
+async def test_a_deferred_key_behind_a_locking_base_manager_is_refused(compile_env):
+    # when
+    error, message, statements = await alist_with_a_deferred_key_behind_a_lock(compile_env)
+    # then
+    assert (error, statements) == ("NotImplementedError", 1)
+    assert "asyncopation cannot load LockedParcel.depot_id" in message
+
+
+async def test_a_generic_relation_without_its_content_type_row_raises(
+    compile_env, related_managers
+):
+    # when: Django's `get_or_create` would write the row
+    outcome = await generic_relation_without_its_content_type(compile_env)
+    # then
+    assert outcome == ("DoesNotExist", 1)
 
 
 async def test_an_in_scope_call_sees_the_compile_only_wrapper_as_the_connection(compile_env):

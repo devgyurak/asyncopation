@@ -5,7 +5,7 @@ the fetch modes of the loaded objects."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,10 +14,11 @@ from django.db import connections, models
 from django.db.models import FETCH_ONE, Prefetch  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.fields.related_descriptors import ReverseManyToOneDescriptor
 
-from asyncopation import aq
+from asyncopation import AFETCH_ONE, AFETCH_PEERS, afetch, aq
 from asyncopation.engine.prefetch import prefetch_core
 from asyncopation.engine.runner import Core, InScope, run_scopeless_core
 from harness.catalog.models import Author, Book
+from tests.support.afetch_unit import peered, saved
 from tests.support.compile_wrappers import make_wrapper
 from tests.support.engine.evaluate import ALIAS, CompileEnv
 from tests.support.engine.scopeless import (
@@ -26,6 +27,7 @@ from tests.support.engine.scopeless import (
     saved_author,
     three_books,
 )
+from tests.support.related_managers import isolated_content_type_cache
 
 # (id, title, author_id) of `Book.objects.only("title", "author")`
 BOOK_ROWS = [(1, "one", 10), (2, "two", 11), (3, "three", 10)]
@@ -77,8 +79,15 @@ async def alist_cancelled_in_its_prefetch(env: CompileEnv) -> Published:
     queryset = slim_books("author")
     env.default.queue(list(BOOK_ROWS))
     env.default.queue(list(AUTHOR_ROWS))
-    entered = asyncio.Event()
+    task = await _cancelled_in_its_second_statement(env, aq(queryset).alist())
+    return _published(env, queryset, task)
 
+
+async def _cancelled_in_its_second_statement(
+    env: CompileEnv, call: Coroutine[Any, Any, Any]
+) -> asyncio.Future[Any]:
+    """The finished task of ``call``, cancelled while its second statement is in flight."""
+    entered = asyncio.Event()
     started: list[None] = []
 
     async def hold() -> None:
@@ -88,13 +97,13 @@ async def alist_cancelled_in_its_prefetch(env: CompileEnv) -> Published:
             await asyncio.Event().wait()
 
     env.default.during = hold
-    task = asyncio.ensure_future(aq(queryset).alist())
+    task = asyncio.ensure_future(call)
     waiter = asyncio.ensure_future(entered.wait())
     await asyncio.wait([task, waiter], return_when=asyncio.FIRST_COMPLETED)
     waiter.cancel()
     task.cancel()
     await asyncio.wait([task])
-    return _published(env, queryset, task)
+    return task
 
 
 async def alist_of_a_filled_cache(env: CompileEnv) -> tuple[list[int], bool, int]:
@@ -237,10 +246,22 @@ class OwnManagerDescriptor(ReverseManyToOneDescriptor):
         return super().__get__(instance, cls)
 
 
-async def prefetch_through_an_overriding_descriptor(env: CompileEnv) -> tuple[str, str, int]:
-    """(error type, message, statements) of a prefetch through a subclass of Django's descriptor."""
+class OwnPrefetcher:
+    """A prefetcher Django does not define: its QuerySets are built by user code."""
+
+    def is_cached(self, instance: Any) -> bool:
+        return False
+
+    def get_prefetch_querysets(self, instances: Any, querysets: Any = None) -> Any:
+        raise AssertionError("user code that may query ran")
+
+
+async def prefetch_through(env: CompileEnv, kind: str) -> tuple[str, str, int]:
+    """(error type, message, statements) of a prefetch through a descriptor that is not Django's own:
+    a subclass ("overriding"), or a prefetcher of the user ("own")."""
     original = Shed.__dict__["tools"]
-    Shed.tools = OwnManagerDescriptor(original.rel)  # ty: ignore[missing-attribute]
+    replacement = {"overriding": lambda: OwnManagerDescriptor(original.rel), "own": OwnPrefetcher}
+    Shed.tools = replacement[kind]()  # ty: ignore[missing-attribute]
     shed = Shed(pk=1)
     shed._state.db = ALIAS
     shed._state.adding = False
@@ -251,6 +272,160 @@ async def prefetch_through_an_overriding_descriptor(env: CompileEnv) -> tuple[st
     finally:
         Shed.tools = original  # ty: ignore[missing-attribute]
     return "none", "", len(env.default.statements)
+
+
+async def prefetch_that_selects_for_update(env: CompileEnv) -> tuple[str, int]:
+    """(error type, statements) of a ``Prefetch`` whose QuerySet locks its rows, outside a block."""
+    authors = [saved_author(10)]
+    lookup = Prefetch("books", Book.objects.select_for_update())
+    try:
+        await run_scopeless_core(prefetch_core(authors, lookup))
+    except Exception as exc:
+        return type(exc).__name__, len(env.default.statements)
+    return "none", len(env.default.statements)
+
+
+# -- the lookups a base manager adds ----------------------------------------------------------
+
+
+class LockingManager(models.Manager):
+    """Its QuerySets select for update."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().select_for_update()
+
+
+class DepotManager(models.Manager):
+    """Its QuerySets prefetch the depot."""
+
+    def get_queryset(self) -> Any:
+        return super().get_queryset().prefetch_related("depot")
+
+
+def _meta(**options: Any) -> type:
+    return type("Meta", (), {"app_label": "prefetching", "apps": _registry, **options})
+
+
+class Depot(models.Model):
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"depot {self.pk}"
+
+
+class LockedDepot(models.Model):
+    objects = LockingManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return f"locked depot {self.pk}"
+
+
+class Crate(models.Model):
+    """Following a relation to it prefetches its depot."""
+
+    depot = models.ForeignKey(Depot, on_delete=models.CASCADE, related_name="+")
+
+    objects = DepotManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return f"crate {self.pk}"
+
+
+class LockedCrate(models.Model):
+    """The same with a depot whose own base manager selects for update."""
+
+    depot = models.ForeignKey(LockedDepot, on_delete=models.CASCADE, related_name="+")
+
+    objects = DepotManager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return f"locked crate {self.pk}"
+
+
+class Parcel(models.Model):
+    crate = models.ForeignKey(Crate, on_delete=models.CASCADE, related_name="+")
+    locked_crate = models.ForeignKey(LockedCrate, on_delete=models.CASCADE, related_name="+")
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return f"parcel {self.pk}"
+
+
+class LockedParcel(models.Model):
+    """Its own base manager, which loads its deferred fields, selects for update."""
+
+    depot = models.ForeignKey(Depot, on_delete=models.CASCADE, related_name="+")
+
+    objects = models.Manager()
+    locking = LockingManager()
+
+    Meta = _meta(base_manager_name="locking")
+
+    def __str__(self) -> str:
+        return f"locked parcel {self.pk}"
+
+
+FETCH_MODES = {"peers": AFETCH_PEERS, "one": AFETCH_ONE}
+
+
+def _parcels() -> list[Parcel]:
+    """Two live peers, so that ``AFETCH_PEERS`` takes the many-path."""
+    return peered([saved(Parcel(pk=pk, crate_id=5, locked_crate_id=5)) for pk in (1, 2)])
+
+
+async def afetch_cancelled_in_an_added_lookup(env: CompileEnv, mode: str) -> tuple[bool, Any, Any]:
+    """``afetch("crate")`` cancelled while the lookup of the crate's base manager runs: (cancelled,
+    the parcel's crate, that crate's depot), ``"<missing>"`` for an empty relation cache."""
+    parcel, _peer = _parcels()
+    env.default.queue([(5, 9)])
+    task = await _cancelled_in_its_second_statement(
+        env, afetch(parcel, "crate", mode=FETCH_MODES[mode])
+    )
+    crate = cached_relation(parcel, "crate")
+    depot = "<missing>" if crate == "<missing>" else cached_relation(crate, "depot")
+    return task.cancelled(), str(crate), depot
+
+
+async def afetch_whose_added_lookup_locks(env: CompileEnv, mode: str) -> tuple[str, int]:
+    """(error type, statements) of an ``afetch()`` whose relation adds a lookup through a base manager
+    that selects for update, outside a block."""
+    parcel, _peer = _parcels()
+    env.default.queue([(5, 9)])
+    try:
+        await afetch(parcel, "locked_crate", mode=FETCH_MODES[mode])
+    except Exception as exc:
+        return type(exc).__name__, len(env.default.statements)
+    return "none", len(env.default.statements)
+
+
+async def alist_with_a_deferred_key_behind_a_lock(env: CompileEnv) -> tuple[str, str, int]:
+    """(error type, message, statements) of an ``alist()`` whose prefetch reads a deferred key that
+    Django would load through a base manager that selects for update."""
+    env.default.queue([(1,)])
+    try:
+        await aq(LockedParcel.objects.only("pk").prefetch_related("depot")).alist()
+    except Exception as exc:
+        return type(exc).__name__, str(exc), len(env.default.statements)
+    return "none", "", len(env.default.statements)
+
+
+async def generic_relation_without_its_content_type(env: CompileEnv) -> tuple[str, int]:
+    """(error type, statements) of the prefetch of a ``GenericRelation`` whose model has no
+    ContentType row."""
+    env.default.queue([])
+    try:
+        with isolated_content_type_cache():
+            await run_scopeless_core(prefetch_core(three_books(), "comments"))
+    except Exception as exc:
+        return type(exc).__name__, len(env.default.statements)
+    return "none", len(env.default.statements)
 
 
 # -- InScope ----------------------------------------------------------------------------------

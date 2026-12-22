@@ -64,7 +64,7 @@ def prefetch_core(
 ) -> Core[dict[str, list[Any]]]:
     """Populate the prefetched object caches of ``model_instances``; the objects each lookup path
     loaded, by path. ``mode`` is the fetch mode of the loaded objects; ``refuse_select_for_update``
-    is ``afetch()``'s refusal of a base manager that selects for update."""
+    is ``afetch()``'s refusal of a base manager that selects for update, for the given lookups only."""
     # We need to be able to dynamically add to the list of prefetch_related lookups that we look up
     # (see below). So we need some book keeping to ensure we don't do duplicate work.
     done_queries: dict[str, list[Any]] = {}  # dictionary of things like 'foo__bar': [results]
@@ -135,7 +135,9 @@ def prefetch_core(
                     level,
                     is_fetched,
                     mode=mode,
-                    refuse_select_for_update=refuse_select_for_update,
+                    # A lookup a base manager adds is evaluated as in `afetch()`'s one-path.
+                    refuse_select_for_update=refuse_select_for_update
+                    and lookup not in auto_lookups,
                 )
                 # We need to ensure we don't keep adding lookups from the same relationships to stop
                 # infinite recursion. So, if we are already on an automatically added lookup, don't

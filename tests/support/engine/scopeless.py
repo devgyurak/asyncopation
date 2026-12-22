@@ -12,8 +12,6 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from django.apps.registry import Apps
-from django.db import models
 from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query import ModelIterable
 
@@ -509,37 +507,6 @@ async def prefetched_author_modes(env: CompileEnv, mode: Any) -> LoadedModes:
 
 
 # -- refusals ---------------------------------------------------------------------------------
-
-_registry = Apps()
-
-
-def _meta(**options: Any) -> type:
-    return type("Meta", (), {"app_label": "prefetch_level_unit", "apps": _registry, **options})
-
-
-class PrefetchingManager(models.Manager):
-    """A base manager whose QuerySet has its own `prefetch_related` lookup (#17's case)."""
-
-    def get_queryset(self) -> Any:
-        return super().get_queryset().prefetch_related("shelves")
-
-
-class Owner(models.Model):
-    objects = PrefetchingManager()
-
-    Meta = _meta(base_manager_name="objects")
-
-    def __str__(self) -> str:
-        return f"owner {self.pk}"
-
-
-class Shelf(models.Model):
-    owner = models.ForeignKey(Owner, on_delete=models.CASCADE, related_name="shelves")
-
-    Meta = _meta()
-
-    def __str__(self) -> str:
-        return f"shelf {self.pk}"
 
 
 def _saved(instance: Any) -> Any:

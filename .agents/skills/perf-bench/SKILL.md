@@ -13,7 +13,8 @@ Measures per-call latency of core async vs Asyncopation for single lookups, gath
 and list evaluation against the seeded DB. Writes `bench/results/micro-<ts>.json`.
 `books_with_authors` is the site's N+1 page (20 books and their authors: Django's
 `prefetch_related` against one `afetch()` for every peer), `books_with_authors_one` the same page with
-one load per book. Compile cases
+one load per book, `prefetch_nested` 20 authors with `prefetch_related("books__tags")` (three
+statements) through Django core and `alist()`. Compile cases
 (`compile_scope`, `as_sql_scoped`, `as_sql_unscoped`; PostgreSQL only) measure the cost of the
 synchronous `compile_scope` swap and need no database round trip. `transaction.*` cases
 (`empty_block`, `nested_savepoint`, `on_commit_x10`, `list20_in_block`) time `async_atomic`

@@ -12,6 +12,7 @@
 - Amended: 2026-11-26 (#6, PR #68, third review round) - the ported `cached_property` is `functools.cached_property`, A101 also bans `django.utils.module_loading` and the `from P import M` form of every banned module, and the consequences of the time zone rebuild; approved by: maintainer (@devgyurak), 2026-11-26 in the PR #68 review; architect verdict: APPROVE (architect review 2026-11-26 of the final wording at c32b6d1)
 - Amended: 2026-11-26 (#6, PR #68, fourth review round) - Decision 5 and the Validation drift item (the `MySQLServerInfo` field order is a load-bearing contract pinned to the `row[n]` order of Django's `mysql_server_data` query; the source drift test detects members declared in class-level `if` / `try` / `with` / loops / `match` and dict keys built by `**` or computed; the two CI drift steps have fixed ids in `ci.yml` and the test tooling `pin_marker` finds them by id and compares each whole step except its `name`, the job keys that can skip or neuter a step (including `PYTEST_ADDOPTS` in the job or workflow `env`), a workflow-level `defaults`, and that the canary's drift step directly follows the Django main install step); approved by: maintainer (@devgyurak), 2026-11-26 in the PR #68 review; architect verdict: APPROVE (architect review 2026-11-26 of the final wording at c32b6d1)
 - Amended: 2026-11-26 (#7, PR #70) - Decision 5 (the #7 probe builds `MySQLServerInfo` by keyword from the driver's `MySQLServerData`, not positionally with `MySQLServerInfo(*row)`; the row-to-key mapping lives in `_django.mysql.mysql_server_data_from_row`, which the source drift test pins to Django's `row[n]` indexes; the `MySQLServerInfo` field order stays pinned; the positional wording of the approved 2026-11-26 fourth-round mark is struck); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the working tree for PR #70; changes applied)
+- Amended: 2026-12-22 (#17, PR #102) - Decision 2 (one Django method that reads a feature constant of `connections[...]` is called outside a scope by the prefetch's assignment); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
 - Architect review: raised by the architect review of ADR-0002/0004 (2026-11-24); spike results added 2026-11-24 and re-reviewed (approve with changes, incorporated)
 
 ## Context
@@ -83,6 +84,12 @@ A-scoped, concretely:
    (`results_iter` / converters) uses the connection the compiler was built with and needs no
    scope; the sweep could not confirm this without rows, so #3 verifies it with the differential
    suite's "zero sync connections" assertion.
+   *Amended 2026-12-22 (#17, PR #102): one exception: the prefetch's assignment builds each instance's
+   related QuerySet with Django's own reverse foreign key manager, outside a scope because it runs
+   user manager code; its `_apply_rel_filters` reads
+   `connections[alias].features.interprets_empty_strings_as_nulls`, a class constant, without
+   connecting. The prefetch's other connection reads run in a scope, through `InScope` (ADR-0007
+   Decision 1). No new `_django.connections` operation and no guard change.*
 3. The wrapper's `autocommit` state is a scope argument, held in a `ContextVar` that the scope
    sets at entry and restores on exit; it is not an attribute of the wrapper, because a single
    wrapper per alias is shared across tasks *and threads*. *Amended 2026-11-24 (#3, PR #45): autocommit is held in a `ContextVar` instead of an attribute of the wrapper, after a four-thread experiment showed an instance attribute is read across threads.* `compile` does not import

@@ -45,6 +45,7 @@ from harness.catalog.models import (
     Category,
     Comment,
     FieldZoo,
+    Passport,
     Place,
     Restaurant,
     Review,
@@ -332,7 +333,8 @@ def build_zoo_queryset(spec: ZooProjectionSpec) -> QuerySet[Any]:
 # (`Author.profile`, the multi-table child `Place.restaurant`), the self-referential
 # `Category.parent` chain, the parent link and the inherited FK of `Restaurant`, the
 # composite-pk `BookEdition`, the generic `Comment.content_type` and the constraint-less
-# `Review.book`, whose dangling keys drop their rows from the INNER JOIN. Orderings use the root's
+# `Review.book`, whose dangling keys drop their rows from the INNER JOIN, and `Passport.author`, a
+# one-to-one to the author's email (a non-pk `to_field`). Orderings use the root's
 # own columns; `pk` always breaks ties.
 type RootName = Literal[
     "Author",
@@ -340,6 +342,7 @@ type RootName = Literal[
     "BookEdition",
     "Category",
     "Comment",
+    "Passport",
     "Place",
     "Restaurant",
     "Review",
@@ -366,6 +369,7 @@ ROOTS: dict[RootName, tuple[type[Any], tuple[str, ...], tuple[str, ...]]] = {
         ("-seats", "serves_pizza"),
     ),
     "Review": (Review, ("book", "book__author"), ("-rating", "book__title")),
+    "Passport": (Passport, ("author", "author__publisher"), ("number", "-author__name")),
 }
 
 

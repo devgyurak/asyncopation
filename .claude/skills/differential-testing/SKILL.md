@@ -77,7 +77,8 @@ Asyncopation must give identical snapshots on every backend.
   `rooted_select_related_specs()` draws select_related over the other root models (`ROOTS`:
   reverse one-to-ones, the self-referential `Category.parent` chain, the multi-table
   `Place` / `Restaurant`, the composite-pk `BookEdition`, `Comment.content_type`, the constraint-less
-  `Review.book` whose dangling keys drop their rows from the join), with `build_rooted_queryset`.
+  `Review.book` whose dangling keys drop their rows from the join, and `Passport.author`, a
+  one-to-one to a non-pk `to_field="email"`), with `build_rooted_queryset`.
   `tests/support/afetch_differential.py` compares `await afetch(obj, name)` with Django's
   `getattr(obj, name)` (`FETCH_PEERS`, and `FETCH_ONE`'s dispatch in a peers-tracking `FetchOne`):
   outcome, the state of every parent and peer, statements; `tests/support/fetch_trio.py` runs the
@@ -108,7 +109,8 @@ group; run pytest with `uv run --no-sync`): `compare_with_sync(sql, params, opti
 `tests/support/mysql_reference.py`, `compare_server_data`, `compare_transaction_isolation`,
 `compare_open_failure` (`mysql_scenarios.py`), a typed-table column comparison
 (`mysql_values.py`) and an errno sweep through a stored procedure (`mysql_errno.py`). Their
-fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`) are in
+fixtures (`scratch`, `typed`, `binary_table`, `signal_procedure`, `two_result_calls`,
+`single_no_cursor_driver`) are in
 `tests/integration/mysql/conftest.py`; a test that uses mysqlclient needs `readonly_db` (it unblocks
 Django's database access).
 

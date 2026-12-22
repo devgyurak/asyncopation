@@ -3,9 +3,16 @@ amended 2026-11-30): only an instance entered once may be left from another task
 refuses and touches no record; done tasks' records go."""
 
 import pytest
+from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.transaction.core import MARKED_EXIT_MESSAGE
+from tests.support.transaction.unit_atomic import (
+    blocks_left_after_the_pin_closed,
+    kept_state_after_a_raw_pin_exit,
+    nested_block_left_after_the_outer_one_and_the_raw_pin,
+    statement_after_a_refused_exit_inside_a_pin,
+)
 from tests.support.transaction.unit_closers import (
     fresh_generator_closed_inside_another_instances_block,
     refused_close_kept_after_the_closing_task_ended,
@@ -365,3 +372,198 @@ async def test_the_owners_pin_held_by_the_closed_generator_refuses_for_good(
     assert closed.holder_gone is True
     assert type(closed.use_error) is ConcurrentQueryError
     assert closed.settled is True
+
+
+async def test_a_refused_exit_inside_a_pin_refuses_the_owner_s_next_statement(execenv):
+    # when
+    refused = await statement_after_a_refused_exit_inside_a_pin(execenv)
+    # then: the state stays marked while the pin is open, so the gate refuses
+    assert type(refused.exit_error) is ConcurrentQueryError
+    assert type(refused.statement_error) is TransactionManagementError
+
+
+async def test_the_owner_s_refused_statement_is_raised_from_the_refused_exit(execenv):
+    # when
+    refused = await statement_after_a_refused_exit_inside_a_pin(execenv)
+    # then
+    assert refused.statement_error is not None
+    assert refused.statement_error.__cause__ is refused.exit_error
+
+
+@pytest.mark.parametrize("pin_exit_fails", [False, True], ids=["normal", "pin-exit-raises"])
+async def test_the_pin_exit_clears_a_state_a_refused_exit_left_in_the_slot(execenv, pin_exit_fails):
+    # when
+    kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=pin_exit_fails)
+    # then
+    assert kept.kept_before is True
+    assert kept.slot_after is None
+
+
+@pytest.mark.parametrize("pin_exit_fails", [False, True], ids=["normal", "pin-exit-raises"])
+async def test_the_pin_exit_drops_the_error_of_a_state_left_in_the_slot(execenv, pin_exit_fails):
+    # when
+    kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=pin_exit_fails)
+    # then
+    assert kept.rollback_exc_after is None
+
+
+@pytest.mark.parametrize("pin_exit_fails", [False, True], ids=["normal", "pin-exit-raises"])
+async def test_the_pin_exit_keeps_the_mark_of_a_state_left_in_the_slot(execenv, pin_exit_fails):
+    # when
+    kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=pin_exit_fails)
+    # then: only the error is forgotten (forget_rollback_exc)
+    assert kept.needs_rollback_after is True
+
+
+async def test_a_raw_pin_exit_whose_stream_close_fails_still_raises_that_failure(execenv):
+    # when
+    kept = await kept_state_after_a_raw_pin_exit(execenv, pin_exit_fails=True)
+    # then: the scenario's pin exit raised, so the slot was cleared on that path too
+    assert str(kept.pin_error) == "the close failed"
+
+
+async def test_a_nested_block_without_savepoint_left_after_its_outer_block_and_the_raw_pin_raises_the_marked_exit_error(
+    execenv,
+):
+    # when
+    left = await nested_block_left_after_the_outer_one_and_the_raw_pin(savepoint=False)
+    # then: the outer exit left the dropped state marked, without its error (ADR-0001 10b)
+    assert type(left.outer_error) is ConcurrentQueryError
+    assert type(left.nested_error) is TransactionManagementError
+    assert str(left.nested_error) == MARKED_EXIT_MESSAGE
+    assert left.nested_error.__cause__ is None
+    assert left.after_outer == (True, None)
+
+
+async def test_a_nested_block_with_a_savepoint_left_after_its_outer_block_and_the_raw_pin_is_refused(
+    execenv,
+):
+    # when
+    left = await nested_block_left_after_the_outer_one_and_the_raw_pin(savepoint=True)
+    # then: its RELEASE SAVEPOINT is a request on the closed pin, and that error is not kept on
+    # the state
+    assert type(left.outer_error) is ConcurrentQueryError
+    assert type(left.nested_error) is ConcurrentQueryError
+    assert left.after_nested == (True, None)
+
+
+# blocks A > B > C (nested; "-" without a savepoint, "s" with one) left after the pin closed
+CAUSED = [
+    pytest.param("raw-pin", "CBA", id="in-nesting-order-after-the-raw-pin"),
+    pytest.param("raw-pin", "ACB", id="outermost-first-after-the-raw-pin"),
+    pytest.param("refused-outer-exit", "CBA", id="after-a-refused-outermost-exit"),
+]
+
+
+@pytest.mark.parametrize(("empties", "order"), CAUSED)
+async def test_a_body_error_left_after_the_pin_closed_stays_the_marked_exit_cause(
+    execenv, empties, order
+):
+    # when: C, without a savepoint, is left with a body error, then B, also without one
+    errors = await blocks_left_after_the_pin_closed(
+        empties=empties, savepoints="--", order=order, body="C"
+    )
+    # then: the state keeps C's own exception (ADR-0011 Decision 7)
+    assert type(errors["C"]) is ValueError
+    assert type(errors["B"]) is TransactionManagementError
+    assert errors["B"].__cause__ is errors["C"]
+
+
+@pytest.mark.parametrize("empties", ["raw-pin", "refused-outer-exit"])
+async def test_only_the_first_enclosing_block_left_raises_from_the_kept_body_error(
+    execenv, empties
+):
+    # when: D is left with a body error, then C and B (none has a savepoint)
+    errors = await blocks_left_after_the_pin_closed(
+        empties=empties, savepoints="---", order="DCBA", body="D"
+    )
+    # then: C raises from D's exception, and its exit drops it, so B's error has no cause
+    assert type(errors["C"]) is TransactionManagementError
+    assert errors["C"].__cause__ is errors["D"]
+    assert type(errors["B"]) is TransactionManagementError
+    assert errors["B"].__cause__ is None
+
+
+async def test_a_body_error_that_left_the_enclosing_block_too_is_the_next_block_s_cause(execenv):
+    # when: D is left with a body error, C with that error propagating out of it, then B
+    errors = await blocks_left_after_the_pin_closed(
+        empties="raw-pin", savepoints="---", order="DCBA", body="DC"
+    )
+    # then: C keeps it on the state (its own body's exception), so B raises from it
+    assert errors["C"] is errors["D"]
+    assert type(errors["B"]) is TransactionManagementError
+    assert errors["B"].__cause__ is errors["D"]
+
+
+async def test_a_refused_rollback_to_savepoint_between_drops_the_kept_body_error(execenv):
+    # when: D, without a savepoint, is left with a body error, C, with one, normally, then B
+    errors = await blocks_left_after_the_pin_closed(
+        empties="raw-pin", savepoints="-s-", order="DCBA", body="D"
+    )
+    # then: C's ROLLBACK TO SAVEPOINT on the closed pin is refused, and its exit drops what the
+    # state held, so B's error has no cause
+    assert type(errors["C"]) is ConcurrentQueryError
+    assert type(errors["B"]) is TransactionManagementError
+    assert errors["B"].__cause__ is None
+
+
+async def test_a_refused_rollback_to_savepoint_after_the_raw_pin_leaves_no_cause(execenv):
+    # when: C, with a savepoint, is left with a body error, then B, without one
+    errors = await blocks_left_after_the_pin_closed(
+        empties="raw-pin", savepoints="-s", order="CBA", body="C"
+    )
+    # then: the closed pin's error C's exit marked the state with is dropped (ADR-0011 Decision 7)
+    assert type(errors["B"]) is TransactionManagementError
+    assert errors["B"].__cause__ is None
+
+
+# (savepoints, order, body) with B left while C is open, before C
+MISORDERED = [
+    pytest.param("--", "BCA", "", id="middle-block-left-out-of-nesting-order"),
+    pytest.param("--", "BCA", "B", id="middle-block-left-out-of-nesting-order-with-a-body-error"),
+    pytest.param("ss", "ABC", "", id="outermost-then-middle-left-out-of-nesting-order"),
+]
+
+
+@pytest.mark.parametrize(("savepoints", "order", "body"), MISORDERED)
+async def test_a_block_left_out_of_nesting_order_after_the_raw_pin_leaves_the_next_no_cause(
+    execenv, savepoints, order, body
+):
+    # when
+    errors = await blocks_left_after_the_pin_closed(
+        empties="raw-pin", savepoints=savepoints, order=order, body=body
+    )
+    # then: B's exit drops its `RuntimeError` (Decision 6) and keeps no body exception on the
+    # state, so C's marked-exit error has no cause (ADR-0011 Decision 7)
+    assert type(errors["C"]) is TransactionManagementError
+    assert errors["C"].__cause__ is None
+
+
+async def test_a_refused_rollback_to_savepoint_after_the_raw_pin_is_a_note_on_the_body_error(
+    execenv,
+):
+    # when: C, with a savepoint, is left with a body error
+    errors = await blocks_left_after_the_pin_closed(
+        empties="raw-pin", savepoints="-s", order="CBA", body="C"
+    )
+    # then: its ROLLBACK TO SAVEPOINT on the closed pin is refused, a note on the body's exception
+    assert type(errors["C"]) is ValueError
+    assert "ConcurrentQueryError" in errors["C"].__notes__[0]
+
+
+@pytest.mark.parametrize(
+    ("savepoints", "order"),
+    [
+        pytest.param("--", "BCA", id="middle-block-left-out-of-nesting-order"),
+        pytest.param("ss", "ABC", id="outermost-then-middle-left-out-of-nesting-order"),
+    ],
+)
+async def test_a_block_left_out_of_nesting_order_after_the_raw_pin_raises_runtime_error(
+    execenv, savepoints, order
+):
+    # when
+    errors = await blocks_left_after_the_pin_closed(
+        empties="raw-pin", savepoints=savepoints, order=order
+    )
+    # then: B is left while C is open (ADR-0011 Decision 6)
+    assert type(errors["B"]) is RuntimeError

@@ -281,3 +281,49 @@ def live_engine() -> str:
     from tests.support.lifecycle.mysql import MY_ENGINE
 
     return MY_ENGINE if IS_MYSQL_FAMILY else PG_ENGINE
+
+
+# --------------------------------------------------------------------------- slow streams
+# The bound the stream-exit scenarios lower `STREAM_CLOSE_WAIT` and the MySQL / MariaDB drain bound
+# (`_RECOVERY_TIMEOUT`) to.
+LOWERED_BOUND = 0.2
+_WIDE = "REPEAT('x', 40000)" if IS_MYSQL_FAMILY else "repeat('x', 40000)"
+
+
+def paced_rows_sql(rows: int, pause: float) -> str:
+    """`rows` wide rows (`rows` <= 1000), the server pausing `pause` s before each (a slow
+    producer: draining what is left takes about `rows * pause` s on MySQL / MariaDB, while
+    PostgreSQL closes its cursor at once)."""
+    if IS_MYSQL_FAMILY:
+        return f"SELECT n, {_WIDE}, SLEEP({pause}) FROM ({series_sql(rows)}) AS s"
+    return f"SELECT n, {_WIDE}, pg_sleep({pause}) FROM generate_series(1, {rows}) AS n"
+
+
+# Five rows: read with chunks of ten, the first read reaches the end of the result.
+SHORT_STREAM_SQL = series_sql(5)
+# Draining what is left after the first row takes about 1 s / about 5 s on MySQL / MariaDB.
+ONE_SECOND_DRAIN_SQL = paced_rows_sql(50, 0.02)
+FIVE_SECOND_DRAIN_SQL = paced_rows_sql(50, 0.1)
+# The MySQL / MariaDB driver's logger (the WARNING of a drain past its bound).
+MYSQL_DRIVER_LOGGER = "asyncopation.drivers.mysql"
+
+
+def interrupted_sql(sql: str, seconds: float) -> str:
+    """`sql` (a `SELECT`) with a server-side time limit: MySQL / MariaDB interrupt it with an error
+    packet (3024 / 1969) after `seconds`, also while the client still reads its rows."""
+    if VENDOR == "mysql":
+        hint = f"SELECT /*+ MAX_EXECUTION_TIME({round(seconds * 1000)}) */ "
+        return sql.replace("SELECT ", hint, 1)
+    if VENDOR == "mariadb":
+        return f"SET STATEMENT max_statement_time={seconds} FOR {sql}"
+    raise ValueError(f"interrupted_sql() is for MySQL / MariaDB, not {VENDOR}")
+
+
+def lower_drain_bounds(monkeypatch: Any) -> None:
+    """The executor's wait for another task's stream close and (MySQL / MariaDB) the driver's drain
+    bound, both lowered to `LOWERED_BOUND`."""
+    monkeypatch.setattr("asyncopation.connection.executor.STREAM_CLOSE_WAIT", LOWERED_BOUND)
+    if IS_MYSQL_FAMILY:
+        monkeypatch.setattr(
+            "asyncopation.drivers.mysql.connection._RECOVERY_TIMEOUT", LOWERED_BOUND
+        )

@@ -7,10 +7,14 @@ it (``*_before_fetch``) answers every path that needs no query, the part after i
 generators that yield the requests live in ``asyncopation.fetch``. ``FetchPeers.fetch`` gives
 :func:`live_peers`, the dispatch ``AFETCH_PEERS`` follows whatever the instance's own mode.
 
-No awaits and no I/O: an attname a fetcher reads is refused (``NotImplementedError``) when it is
-deferred, because reading it would load it through the instance's fetch mode (the nested loads of
-Decision 2 arrive with deferred fields, #15). The GFK descriptor class is imported only when
-``django.contrib.contenttypes`` is installed (its ``fields`` module imports its models).
+No awaits and no I/O: where Django would read a deferred attname (and so load it through the
+instance's fetch mode), the pre-checks return :class:`LoadAttname` instead; ``afetch`` loads it with
+the call's mode (Decision 2's nested load) and runs ``__get__`` again from its start (after taking
+off the relation cache entry left by a requester's own key write-back that covered the relation's
+field: :func:`detach_copy`). The deferred
+field fetcher's own halves live in ``asyncopation._django.deferred``. The GFK descriptor class is
+imported only when ``django.contrib.contenttypes`` is installed (its ``fields`` module imports its
+models).
 """
 
 # Ported from django/db/models/fields/related_descriptors.py::_traverse_ancestors, ForwardManyToOneDescriptor.__get__, ForwardManyToOneDescriptor.fetch_one, ForwardManyToOneDescriptor.fetch_many, ForwardOneToOneDescriptor.get_object, ReverseOneToOneDescriptor.__get__, ReverseOneToOneDescriptor.fetch_one, ReverseOneToOneDescriptor.fetch_many @ 6.1.3
@@ -20,9 +24,19 @@ Decision 2 arrive with deferred fields, #15). The GFK descriptor class is import
 # see `_FIXED_37513`). `fetch_one` is split around `qs.get()` (the caller's `get_core`); its
 # assignment skips an instance whose relation was cached, or whose key changed, while the query was
 # awaited (ADR-0010 Decision 8). `ForwardOneToOneDescriptor.get_object` keeps its parent-link branch
-# (`parent_from_columns`); `super().get_object` is the caller's `get_core`. A deferred attname the
-# fetcher reads raises NotImplementedError instead of loading it. `missing_instances` is the first
-# line of both `fetch_many`s (the rest is in `fetch/`).
+# (`parent_from_columns`); `super().get_object` is the caller's `get_core`. Where the forward
+# `__get__` reads a deferred local attname it returns `LoadAttname` (Decision 2's nested load,
+# awaited by `afetch`, which then runs `__get__` again; after the requester's own key load whose
+# write-back covered the relation's field (`WriteBack.covers`: its loop processed it), `afetch`
+# takes the relation cache entry that write-back left off the instance,
+# `detach_copy`, as Django's single pass, which read the cache before the key, never sees it, and
+# puts it back on an error exit, `restore_copy`).
+# `missing_instances` is the first line of both `fetch_many`s (the rest is in `fetch/`).
+# Ported from django/db/models/fields/related.py::ForeignObject.get_instance_value_for_fields @ 6.1.3
+# Changes: only its choice of the attname it reads for each field (`instance.pk`'s for a primary key
+# without a usable parent link, else the field's), as `deferred_read`: the first one not loaded, or
+# None. The values themselves are read by Django's `get_local_related_value` /
+# `get_foreign_related_value`, called as they are once nothing is deferred.
 # Ported from django/db/models/fetch_modes.py::FetchPeers.fetch @ 6.1.3
 # Changes: only the list of live peers (`live_peers`); the caller dispatches on its length.
 
@@ -36,6 +50,7 @@ from enum import Enum
 from typing import Any
 
 import django
+from django.db.models import ImageField
 from django.db.models.fields.related_descriptors import (
     ForwardManyToOneDescriptor,
     ForwardOneToOneDescriptor,
@@ -48,22 +63,30 @@ from asyncopation._django import apps
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 
 __all__ = [
+    "DEFERRED",
     "FETCH",
+    "UNCACHED",
     "Fetcher",
     "Kind",
+    "LoadAttname",
+    "deferred_read",
+    "detach_copy",
     "forward_after_fetch",
     "forward_after_fetch_613",
     "forward_after_fetch_614",
     "forward_before_fetch",
     "forward_fetch_one_assign",
+    "key_fields",
+    "key_load",
     "live_peers",
     "missing_instances",
     "parent_from_columns",
-    "read_attnames",
-    "refuse_deferred",
+    "refuse_image_field",
+    "refuse_nested_target",
     "refuse_overrides",
     "release",
     "resolve",
+    "restore_copy",
     "reverse_after_fetch",
     "reverse_before_fetch",
     "reverse_fetch_one_assign",
@@ -86,11 +109,48 @@ class _Fetch:
 FETCH: Any = _Fetch()
 
 
+class _Deferred:
+    """A key :meth:`Fetcher.key` cannot read without loading a deferred attname."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "DEFERRED"
+
+
+DEFERRED: Any = _Deferred()
+
+
+class _Uncached:
+    """No relation cache entry (``get_cached_value``'s default, distinct from a cached ``None``)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "UNCACHED"
+
+
+UNCACHED: Any = _Uncached()
+
+
+@dataclass(frozen=True, slots=True)
+class LoadAttname:
+    """Django's ``__get__`` would read ``attname`` of ``instance`` here, which is deferred, and so load
+    it through the instance's fetch mode: ``afetch`` loads it with the call's mode first (ADR-0010
+    Decision 2's nested load), then runs ``__get__`` again from its start (after taking off the entry
+    left by a requester's own key write-back that covered the relation's field, see
+    :func:`detach_copy`)."""
+
+    instance: Any
+    attname: str
+
+
 class Kind(Enum):
     FORWARD = (
         "forward"  # ForwardManyToOneDescriptor, ForwardOneToOneDescriptor (MTI parent link too)
     )
     REVERSE = "reverse"  # ReverseOneToOneDescriptor
+    FIELD = "field"  # DeferredAttribute (ForeignKeyDeferredAttribute, FileDescriptor, ...)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,27 +163,43 @@ class Fetcher:
 
     @property
     def is_cached(self) -> Callable[[Any], bool]:
+        """The relation descriptor's ``is_cached`` (not used for :attr:`Kind.FIELD`)."""
         return self.descriptor.is_cached
 
     @property
     def cache(self) -> Any:
-        """The field (forward) or ``OneToOneRel`` (reverse) whose relation cache ``__get__`` reads."""
+        """The field (forward) or ``OneToOneRel`` (reverse) whose relation cache ``__get__`` reads
+        (not used for :attr:`Kind.FIELD`)."""
         if self.kind is Kind.FORWARD:
             return self.descriptor.field
         return self.descriptor.related
 
     def key(self, instance: Any) -> Any:
-        """The value the fetcher's query is built from (Decision 8 compares it after the await)."""
+        """The value the fetcher's query is built from (Decision 8 compares it after the await):
+        :data:`DEFERRED` when an attname it is read from is deferred, so reading it never loads."""
+        if self.kind is Kind.FIELD:
+            # The pk: `field_before_fetch` read it (`_is_pk_set`) before the load; another task may
+            # have deferred it again since.
+            if deferred_read(instance._meta.pk_fields, instance) is not None:
+                return DEFERRED
+            return instance.pk
         if self.kind is Kind.FORWARD:
-            return self.descriptor.field.get_local_related_value(instance)
-        return self.descriptor.related.field.get_foreign_related_value(instance)
+            field = self.descriptor.field
+            if deferred_read(field.local_related_fields, instance) is not None:
+                return DEFERRED
+            return field.get_local_related_value(instance)
+        field = self.descriptor.related.field
+        if deferred_read(field.foreign_related_fields, instance) is not None:
+            return DEFERRED
+        return field.get_foreign_related_value(instance)
 
 
 def resolve(instance: Any, name: str) -> Fetcher:
     """The fetcher of ``type(instance).<name>`` (ADR-0010 Decision 2), looked up without running a
     class-level ``__get__``. Many-valued relations raise ``TypeError`` pointing to ``aq()``, other
-    attributes ``TypeError``, an unknown name ``AttributeError`` as ``getattr`` does; fields and
-    generic foreign keys are not supported yet (#15)."""
+    attributes ``TypeError``, an unknown name ``AttributeError`` as ``getattr`` does; generic foreign
+    keys are not supported yet (#15). A field (a ``DeferredAttribute``) is loaded as Decision 4 says
+    (``afetch`` refuses the load of an ``ImageField`` with dimension fields, :func:`refuse_image_field`)."""
     cls = type(instance)
     descriptor = inspect.getattr_static(cls, name, _MISSING)
     if descriptor is _MISSING:
@@ -147,9 +223,8 @@ def resolve(instance: Any, name: str) -> Fetcher:
             f" `await aq(instance.{name}).alist()`)"
         )
     if isinstance(descriptor, DeferredAttribute):
-        raise NotImplementedError(
-            f"afetch() of the field {cls.__name__}.{name} is not implemented yet (issue #15)"
-        )
+        refuse_overrides(descriptor)
+        return Fetcher(Kind.FIELD, descriptor, name)
     if _is_generic_foreign_key(descriptor):
         raise NotImplementedError(
             f"afetch() of the generic foreign key {cls.__name__}.{name} is not implemented yet"
@@ -158,36 +233,77 @@ def resolve(instance: Any, name: str) -> Fetcher:
     raise _not_a_relation(cls, name)
 
 
-# The methods of Django's relation descriptors that the port replaces (it never calls them): a
-# subclass that overrides one would be silently bypassed. Its own `__get__` is not honoured either
-# (ADR-0010 Decision 2, a recorded divergence); `get_queryset` and `is_cached` are called as they
-# are, so overriding them is fine (except in the one-path's Decision 8 re-check, `skips_assignment`,
-# which reads the relation cache the pre-checks read).
-_PORTED_METHODS = ("get_object", "fetch_one", "fetch_many", "get_prefetch_querysets")
+# The methods of Django's descriptors that the port replaces (it never calls them), per Django
+# class: a subclass that overrides one would be silently bypassed. A relation descriptor's own
+# `__get__` is not honoured either (ADR-0010 Decision 2, a recorded divergence); `get_queryset` and
+# `is_cached` are called as they are, so overriding them is fine (except in the one-path's Decision 8
+# re-check, `skips_assignment`, which reads the relation cache the pre-checks read). A field
+# descriptor's `__get__` and `__set__` are honoured: `afetch` reads the value with `getattr` and the
+# load writes it with `setattr` (`FileDescriptor`, `ForeignKeyDeferredAttribute`).
+_RELATION_METHODS = ("get_object", "fetch_one", "fetch_many", "get_prefetch_querysets")
+_PORTED_METHODS: dict[type, tuple[str, ...]] = {
+    ForwardOneToOneDescriptor: _RELATION_METHODS,
+    ForwardManyToOneDescriptor: _RELATION_METHODS,
+    ReverseOneToOneDescriptor: _RELATION_METHODS,
+    DeferredAttribute: ("fetch_one", "fetch_many", "_check_parent_chain"),
+}
 
 
 def _django_base(descriptor: Any) -> type:
-    for base in (ForwardOneToOneDescriptor, ForwardManyToOneDescriptor, ReverseOneToOneDescriptor):
+    for base in _PORTED_METHODS:  # the most derived Django class first
         if isinstance(descriptor, base):
             return base
-    raise TypeError(f"{type(descriptor).__name__} is no relation descriptor afetch() ports")
+    raise TypeError(f"{type(descriptor).__name__} is no descriptor afetch() ports")
 
 
 def refuse_overrides(descriptor: Any) -> None:
     """``NotImplementedError`` when the descriptor's class overrides a method the port replaces
-    (``get_object``, ``fetch_one``, ``fetch_many``, ``get_prefetch_querysets``) of the Django class
-    it derives from: the ported logic would ignore the override."""
+    (``get_object``, ``fetch_one``, ``fetch_many``, ``get_prefetch_querysets`` of a relation
+    descriptor; ``fetch_one``, ``fetch_many``, ``_check_parent_chain`` of a ``DeferredAttribute``)
+    of the Django class it derives from: the ported logic would ignore the override."""
     base = _django_base(descriptor)
     overridden = [
         name
-        for name in _PORTED_METHODS
+        for name in _PORTED_METHODS[base]
         if getattr(type(descriptor), name, None) is not getattr(base, name, None)
     ]
     if overridden:
         raise NotImplementedError(
             f"{type(descriptor).__qualname__} overrides {', '.join(overridden)} of"
             f" {base.__name__}: asyncopation runs Django's ported logic instead, so it cannot load"
-            " this relation"
+            " this relation or field"
+        )
+
+
+def refuse_image_field(descriptor: Any) -> None:
+    """``NotImplementedError`` for loading an ``ImageField`` with ``width_field`` / ``height_field``
+    (called before either path's load; a loaded value is read without one): its
+    ``post_init`` handler (``update_dimension_fields``) reads the deferred dimension fields of the
+    instance Django's ``refresh_from_db`` builds (nested loads, or the image file from storage when
+    they are empty) and the write-back copies them; none of that can run without sync I/O. Refused
+    on both paths, so the outcome never depends on the number of live peers (ADR-0010 Decision 2),
+    and also for an MTI child or a proxy of the declaring model, whose instances Django does not send
+    to the handler (connected with the declaring model as sender): a conservative refusal."""
+    field = descriptor.field
+    if isinstance(field, ImageField) and (field.width_field or field.height_field):
+        raise NotImplementedError(
+            f"afetch() of {field.model.__name__}.{field.attname}, an ImageField with"
+            " width_field / height_field, is not supported: Django's post_init handler reads the"
+            " dimension fields synchronously"
+        )
+
+
+def refuse_nested_target(load: LoadAttname, name: str) -> None:
+    """``NotImplementedError`` when the attname a nested load of ``name`` needs is not loaded through
+    a ``DeferredAttribute`` (a custom descriptor class Django would call, which ``afetch`` cannot
+    port): named after the relation or field asked for, before that nested load's I/O."""
+    cls = type(load.instance)
+    descriptor = inspect.getattr_static(cls, load.attname, None)
+    if not isinstance(descriptor, DeferredAttribute):
+        raise NotImplementedError(
+            f"afetch() cannot load {cls.__name__}.{name}: it reads the deferred"
+            f" {load.attname!r}, whose class attribute ({type(descriptor).__name__}) is no"
+            " DeferredAttribute afetch() can load"
         )
 
 
@@ -218,28 +334,46 @@ def missing_instances(fetcher: Fetcher, instances: Sequence[Any]) -> list[Any]:
     return [i for i in instances if not is_cached(i)]
 
 
-def read_attnames(descriptor: Any) -> frozenset[str]:
-    """The attnames a fetcher reads from an instance before its query (and the prefetch reads from
-    each instance): the local FK columns of a forward relation, the parent's target columns of a
-    reverse one-to-one."""
+def key_fields(descriptor: Any) -> tuple[Any, ...]:
+    """The fields whose values a fetcher's query is built from (and the prefetch reads from each
+    instance, ``instance_attr``): the local FK fields of a forward relation, the parent's target
+    fields of a reverse one-to-one. Which attname each one reads is :func:`deferred_read`'s rule."""
     if isinstance(descriptor, ReverseOneToOneDescriptor):
-        fields = descriptor.related.field.foreign_related_fields
-    else:
-        fields = descriptor.field.local_related_fields
-    return frozenset(field.attname for field in fields)
+        return tuple(descriptor.related.field.foreign_related_fields)
+    return tuple(descriptor.field.local_related_fields)
 
 
-def refuse_deferred(fetcher: Fetcher, instances: Sequence[Any]) -> None:
-    """``NotImplementedError`` when an attname the fetcher reads is deferred on any of ``instances``:
-    Django would load it first through the instance's fetch mode (Decision 2's nested load)."""
-    # When deferred fields arrive (#15), these attnames are loaded first, on the requester and on
-    # every peer whose relation is missing, not only on the requester.
-    attnames = read_attnames(fetcher.descriptor)
-    if any(attnames & instance.get_deferred_fields() for instance in instances):
-        raise NotImplementedError(
-            f"afetch() of {type(instances[0]).__name__}.{fetcher.name} when"
-            f" {sorted(attnames)} is deferred is not implemented yet (issue #15)"
-        )
+def deferred_read(fields: Sequence[Any], instance: Any) -> str | None:
+    """The first attname ``get_instance_value_for_fields(instance, fields)`` would read that is not
+    loaded (reading it would load it through the instance's fetch mode), or None."""
+    opts = instance._meta
+    for field in fields:
+        # Gotcha: in some cases (like fixture loading) a model can have different values in
+        # parent_ptr_id and parent's id. So, use instance.pk (that is, parent_ptr_id) when asked for
+        # instance.id.
+        if field.primary_key:
+            possible_parent_link = opts.get_ancestor_link(field.model)
+            if (
+                not possible_parent_link
+                or possible_parent_link.primary_key
+                or possible_parent_link.model._meta.abstract
+            ):
+                pk_attnames = [pk_field.attname for pk_field in opts.pk_fields]
+                missing = [attname for attname in pk_attnames if attname not in instance.__dict__]
+                if missing:
+                    return missing[0]
+                continue
+        if field.attname not in instance.__dict__:
+            return field.attname
+    return None
+
+
+def key_load(fetcher: Fetcher, instance: Any) -> LoadAttname | None:
+    """The nested load of the first deferred attname ``fetcher``'s query is built from on
+    ``instance`` (``instance_attr`` of ``get_prefetch_querysets``, the filter of ``fetch_one``), or
+    None when they are loaded."""
+    attname = deferred_read(key_fields(fetcher.descriptor), instance)
+    return None if attname is None else LoadAttname(instance, attname)
 
 
 # -- forward many-to-one / one-to-one ----------------------------------------------------------
@@ -259,7 +393,8 @@ def _traverse_ancestors(model: Any, starting_instance: Any) -> Iterator[tuple[An
 
 def forward_before_fetch(fetcher: Fetcher, instance: Any) -> Any:
     """``ForwardManyToOneDescriptor.__get__`` up to ``fetch_mode.fetch()``: the related object,
-    ``RelatedObjectDoesNotExist``, or :data:`FETCH` when it must be loaded."""
+    ``RelatedObjectDoesNotExist``, :data:`FETCH` when it must be loaded, or :class:`LoadAttname`
+    when a local attname it reads is deferred."""
     descriptor = fetcher.descriptor
     # The related instance is loaded from the database and then cached by the field on the model
     # instance state. It can also be pre-cached by the reverse accessor
@@ -267,7 +402,8 @@ def forward_before_fetch(fetcher: Fetcher, instance: Any) -> Any:
     try:
         rel_obj = descriptor.field.get_cached_value(instance)
     except KeyError:
-        refuse_deferred(fetcher, [instance])  # the read below would load a deferred attname
+        if (load := key_load(fetcher, instance)) is not None:
+            return load  # Django's read below loads it first (Decision 2's nested load)
         rel_obj = None
         has_value = None not in descriptor.field.get_local_related_value(instance)
         if has_value:
@@ -370,6 +506,37 @@ def parent_from_columns(fetcher: Fetcher, instance: Any) -> Any:
     return None
 
 
+def _cached_entry(fetcher: Fetcher, instance: Any) -> Any:
+    """The relation cache entry ``__get__``'s pre-checks read (:data:`UNCACHED` when there is
+    none)."""
+    return fetcher.cache.get_cached_value(instance, default=UNCACHED)
+
+
+def detach_copy(fetcher: Fetcher, instance: Any) -> tuple[Any, Any]:
+    """Take the relation cache entry the requester's own key write-back just left off ``instance``,
+    when that write-back covered the relation's field (the caller checks ``WriteBack.covers``)
+    (ADR-0010 Decision 2's nested load): Django's ``__get__`` read the cache once, before the key,
+    so its single pass never sees it, and nothing else should while the relation's query is
+    awaited. The entry (:data:`UNCACHED` when there was none) and the key it belongs to, for
+    :func:`restore_copy`."""
+    held = _cached_entry(fetcher, instance)
+    if held is not UNCACHED:
+        fetcher.cache.delete_cached_value(instance)
+    return held, fetcher.key(instance)
+
+
+def restore_copy(fetcher: Fetcher, instance: Any, held: Any, held_key: Any) -> None:
+    """Put the entry :func:`detach_copy` took back when the call ends with an exception (no row, a
+    refusal, cancellation) while the relation is still uncached and the key unchanged, as an
+    interrupted Django access leaves it."""
+    if (
+        held is not UNCACHED
+        and not fetcher.cache.is_cached(instance)
+        and fetcher.key(instance) == held_key
+    ):
+        fetcher.cache.set_cached_value(instance, held)
+
+
 def skips_assignment(fetcher: Fetcher, instance: Any, key: Any) -> bool:
     """Decision 8's re-check after a one-path query built from ``key``: the relation became cached,
     or the key changed, while the query was awaited (the result then belongs to nobody). It reads
@@ -411,7 +578,6 @@ def reverse_before_fetch(fetcher: Fetcher, instance: Any) -> Any:
         if not instance._is_pk_set():
             rel_obj = None
         else:
-            refuse_deferred(fetcher, [instance])  # the query reads the parent's target columns
             return FETCH
         descriptor.related.set_cached_value(instance, rel_obj)
 

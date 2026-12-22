@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("catalog", "0005_ondelete_coverage"),
+        ("catalog", "0006_ondelete_coverage"),
         ("pgcatalog", "0001_initial"),
     ]
 

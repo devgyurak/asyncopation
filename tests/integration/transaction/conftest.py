@@ -44,6 +44,20 @@ async def single_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterato
 
 
 @pytest.fixture
+async def buffered_single_pool(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
+    """`single_pool` with `DISABLE_SERVER_SIDE_CURSORS`: streams are chunked client-side."""
+    from tests.support.lifecycle.live import patched_alias_settings
+    from tests.support.transaction.live_sql import single_pool_settings
+
+    with patched_alias_settings(
+        "default", DISABLE_SERVER_SIDE_CURSORS=True, **single_pool_settings()
+    ):
+        prepare_registry()
+        yield tx_table
+        await release_drivers()
+
+
+@pytest.fixture
 async def two_aliases(tx_table: str, lifecycle_configured: None) -> AsyncIterator[str]:
     """`table` with a second alias `other` copied from `default` (the same test database, a pool of
     its own): the registry is configured for both, and the drivers of both are closed afterwards."""

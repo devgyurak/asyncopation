@@ -11,6 +11,11 @@ them does I/O.
 ``django.contrib.contenttypes.models`` is imported only inside ``manager()``, after checking that
 the app is installed: importing it without the app raises ``RuntimeError``, and ``import
 asyncopation`` must neither fail nor load it.
+
+The generic foreign key loads of ``afetch()`` (ADR-0010 Decision 7) look one ContentType up at a
+time, where Django calls ``get_for_id`` / ``get_for_model``: :func:`by_id` and :func:`for_model`
+answer from the cache, or return the :class:`LoadContentType` whose query
+``engine.content_types.content_type_core`` runs and :func:`store` caches.
 """
 
 from __future__ import annotations
@@ -24,8 +29,20 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from asyncopation._django.apps import is_installed
+from asyncopation._django.query import does_not_exist
 
-__all__ = ["NaturalKeyPlan", "fill", "manager", "plan_all", "plan_natural_keys"]
+__all__ = [
+    "LoadContentType",
+    "NaturalKeyPlan",
+    "by_id",
+    "fill",
+    "for_model",
+    "manager",
+    "missing_row",
+    "plan_all",
+    "plan_natural_keys",
+    "store",
+]
 
 APP = "django.contrib.contenttypes"
 
@@ -107,3 +124,70 @@ def fill(content_types: Any, alias: str, rows: Iterable[Any], keys: frozenset[Na
             f"No ContentType row on {alias!r} for {names}; aprime_content_types() never creates "
             "one (run `migrate`, whose post_migrate signal creates them)."
         )
+
+
+@dataclass(frozen=True, slots=True)
+class LoadContentType:
+    """A ContentType lookup that missed the cache: the query Django runs there."""
+
+    content_types: Any  # the `db_manager(alias)` copy of `ContentType.objects`
+    alias: str
+    lookup: dict[str, Any]  # the `get()` arguments
+    key: int | NaturalKey  # the cache key looked up
+
+
+def _alias_manager(alias: str | None) -> tuple[Any, str]:
+    """``ContentType.objects.db_manager(alias)`` and its alias (``None``: the router's), resolved
+    once: Django's ``self.db`` asks the router at every step."""
+    content_types = manager().db_manager(alias)
+    resolved = content_types.db
+    return manager().db_manager(resolved), resolved
+
+
+# Ported from django/contrib/contenttypes/models.py::ContentTypeManager.get_for_id, ContentTypeManager.get_for_model @ 6.1.3
+# Changes: a cache miss returns the lookup to run (`LoadContentType`) instead of calling
+# `self.get()`; the alias is resolved once per lookup; `get_for_model` never creates a missing row
+# (a write; `missing_row` is raised instead: ADR-0010 Decision 7).
+def by_id(alias: str | None, pk: int) -> Any:
+    """``get_for_id(pk)`` on ``alias``: the cached ContentType, or the :class:`LoadContentType`."""
+    content_types, alias = _alias_manager(alias)
+    try:
+        return content_types._cache[alias][pk]
+    except KeyError:
+        return LoadContentType(content_types, alias, {"pk": pk}, pk)
+
+
+def for_model(alias: str | None, model: Any, for_concrete_model: bool) -> Any:
+    """``get_for_model(model, for_concrete_model)`` on ``alias`` (``model``: a class or an
+    instance): the cached ContentType, or the :class:`LoadContentType`."""
+    content_types, alias = _alias_manager(alias)
+    opts = content_types._get_opts(model, for_concrete_model)
+    key = (opts.app_label, opts.model_name)
+    try:
+        return content_types._cache[alias][key]
+    except KeyError:
+        lookup = {"app_label": opts.app_label, "model": opts.model_name}
+        return LoadContentType(content_types, alias, lookup, key)
+
+
+def store(load: LoadContentType, ct: Any) -> Any:
+    """Cache the row ``load`` found under its id and its natural key; the cached object, which is
+    another one when another task cached it during the query (never replaced, as :func:`fill`)."""
+    cached = load.content_types._cache.get(load.alias, {}).get(load.key)
+    if cached is not None:
+        return cached
+    load.content_types._add_to_cache(load.alias, ct)
+    return ct
+
+
+def missing_row(load: LoadContentType) -> Exception:
+    """``ContentType.DoesNotExist`` for a ``load`` that found no row: Django's own for an id; for a
+    model Django would create the row, which asyncopation never does."""
+    model = load.content_types.model
+    if isinstance(load.key, tuple):
+        label, name = load.key
+        return model.DoesNotExist(
+            f"No ContentType row on {load.alias!r} for {label}.{name}; afetch() never creates one"
+            " (run `migrate`, whose post_migrate signal creates them)."
+        )
+    return does_not_exist(model)

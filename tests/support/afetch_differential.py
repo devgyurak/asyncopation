@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import pickle
-from collections.abc import Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 from unittest import mock
@@ -37,6 +37,7 @@ from harness.catalog.models import (
     Book,
     BookEdition,
     Category,
+    Comment,
     FieldZoo,
     Place,
     Restaurant,
@@ -44,6 +45,7 @@ from harness.catalog.models import (
 )
 from harness.seed import MISSING_BOOK_ID
 from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
+from tests.support.related_managers import isolated_content_type_cache, warm_content_type_cache
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot, snapshot_value
 
@@ -90,6 +92,9 @@ class Case:
     preload: str | None = None
     # `bulk_batch_size` answered with this on both sides (Django's `ops`, our `BatchSize`)
     batch_size: int | None = None
+    # the ContentType cache at the read: "warm" (every row cached), "cold" (empty); the keys it holds
+    # afterwards are part of the state. None: whatever the process cached.
+    content_types: str | None = None
     # the outcome also names the relation caches of the loaded object that hold the target (the
     # requester in a one-to-one's reverse cache)
     back_pointers: bool = False
@@ -127,6 +132,114 @@ def _vanish(objects: list[Any], index: int) -> None:
 
 def _unsave(objects: list[Any], index: int) -> None:
     objects[index].pk = None
+
+
+COMMENTED = ("on book-0", "on book-1", "on book-2", "on author-0", "on author-1", "on author-2")
+
+
+def six_comments(*only: str) -> Callable[[], Any]:
+    """Six comments, three on books then three on authors (``only`` these fields loaded)."""
+
+    def build() -> Any:
+        comments = Comment.objects.filter(body__in=COMMENTED).order_by("pk")
+        return comments.only(*only) if only else comments
+
+    return build
+
+
+def _set(**values: Any) -> Callable[[list[Any]], None]:
+    """Assign attributes of the first object (no I/O)."""
+
+    def prepare(objects: list[Any]) -> None:
+        for name, value in values.items():
+            setattr(objects[0], name, value)
+
+    return prepare
+
+
+def _cache_target(comments: list[Any], *, offset: int = 0) -> None:
+    """Cache a book as the first comment's target (``set_cached_value``: no I/O), the one its
+    ``object_id`` names or, with ``offset``, another one (a stale target)."""
+    target = Book(pk=comments[0].object_id + offset, title="cached", author_id=1)
+    target._state.db = ALIAS
+    target._state.fetch_mode = FETCH_RAISE_PEERS  # ty: ignore[missing-attribute] - not renamed on Django's side
+    Comment.target.field.set_cached_value(comments[0], target)  # ty: ignore[missing-union-attribute]
+
+
+def _cache_stale_target(comments: list[Any]) -> None:
+    _cache_target(comments, offset=1)
+
+
+def _cache_no_target(comments: list[Any]) -> None:
+    Comment.target.field.set_cached_value(comments[0], None)  # ty: ignore[missing-union-attribute]
+
+
+def _clear_peer_content_type(comments: list[Any]) -> None:
+    """The second comment has no content type: Django never reads its (deferred) object id."""
+    comments[1].content_type_id = None
+
+
+GENERIC_CASES: dict[str, Case] = {
+    "comment-target": Case(six_comments(), "target", content_types="warm"),
+    "comment-author-target": Case(six_comments(), "target", index=5, content_types="warm"),
+    "comment-target-cold": Case(six_comments(), "target", content_types="cold"),
+    "comment-missing-target": Case(
+        six_comments(), "target", content_types="warm", prepare=_set(object_id=MISSING_BOOK_ID)
+    ),
+    "comment-null-content-type": Case(
+        six_comments(), "target", content_types="cold", prepare=_set(content_type_id=None)
+    ),
+    "comment-null-object-id": Case(
+        six_comments(), "target", content_types="cold", prepare=_set(object_id=None)
+    ),
+    "comment-missing-content-type": Case(
+        six_comments(),
+        "target",
+        content_types="cold",
+        prepare=_set(content_type_id=MISSING_BOOK_ID),
+    ),
+    "comment-cached-target": Case(
+        six_comments(), "target", content_types="warm", prepare=_cache_target
+    ),
+    "comment-cached-target-cold": Case(
+        six_comments(), "target", content_types="cold", prepare=_cache_target
+    ),
+    "comment-stale-target": Case(
+        six_comments(), "target", content_types="warm", prepare=_cache_stale_target
+    ),
+    "comment-stale-target-cold": Case(
+        six_comments(), "target", content_types="cold", prepare=_cache_stale_target
+    ),
+    "comment-cached-none-target": Case(
+        six_comments(), "target", content_types="cold", prepare=_cache_no_target
+    ),
+    "unpickled-comment-target-cold": Case(
+        six_comments(), "target", content_types="cold", parents="pickled"
+    ),
+    "sync-fetch-one-comment-target": Case(
+        six_comments(), "target", content_types="warm", parents="sync-one"
+    ),
+    "sync-fetch-peers-comment-target": Case(
+        six_comments(), "target", content_types="warm", parents="sync-peers"
+    ),
+    "unsaved-comment-target": Case(
+        lambda: [Comment(body="new")], "target", content_types="cold", parents="list"
+    ),
+    "comment-deferred-object-id-target": Case(
+        six_comments("body", "content_type"), "target", content_types="warm"
+    ),
+    "comment-deferred-content-type-target": Case(
+        six_comments("body", "object_id"), "target", content_types="warm"
+    ),
+    "comment-deferred-keys-target-cold": Case(six_comments("body"), "target", content_types="cold"),
+    "comment-deferred-peer-object-id-target": Case(
+        six_comments("body", "content_type"),
+        "target",
+        content_types="warm",
+        preload="object_id",
+        prepare=_clear_peer_content_type,
+    ),
+}
 
 
 def _deferred_books() -> Any:
@@ -320,6 +433,7 @@ CASES: dict[str, Case] = {
     # the parent's pk (`id`) is deferred, but the reverse one-to-one reads `instance.pk` (the loaded
     # `place_ptr_id`), and the filter reads `id` through the parent chain: no key load
     "restaurant-deferred-parent-id-restaurant": Case(_pizza_restaurants, "restaurant"),
+    **GENERIC_CASES,
 }
 
 _NO_QUERY_IN_BOTH_MODES = (
@@ -334,11 +448,36 @@ _NO_QUERY_IN_BOTH_MODES = (
     "unsaved-author-profile",
 )
 CASE_NAMES = [pytest.param(name, id=name) for name in CASES]
+GENERIC_CASE_NAMES = [pytest.param(name, id=name) for name in GENERIC_CASES]
 MODES = ("peers", "one")
 
 # (case, mode) pairs Django answers without a query: a cached relation, a null key, an ancestor's
 # cache, an unsaved parent, and the MTI parent `FETCH_ONE` builds from the child's columns (a
 # loaded or unpickled restaurant; the unpickled one has no peers in either mode).
+_GENERIC_STATEMENTS = {
+    # (peers, one): one query per content type of the six comments, plus one per ContentType row a
+    # cold cache misses, plus the nested key loads
+    "comment-target": (2, 1),
+    "comment-author-target": (2, 1),
+    "comment-target-cold": (4, 2),
+    "comment-missing-target": (2, 1),
+    "comment-null-content-type": (4, 0),  # the peers' targets under FETCH_PEERS
+    "comment-null-object-id": (4, 2),
+    "comment-missing-content-type": (1, 1),
+    "comment-cached-target": (0, 0),
+    "comment-cached-target-cold": (1, 1),  # the match check's lookup
+    "comment-stale-target": (2, 1),
+    "comment-stale-target-cold": (4, 2),
+    "comment-cached-none-target": (0, 0),
+    "unpickled-comment-target-cold": (2, 2),
+    "sync-fetch-one-comment-target": (1, 1),
+    "sync-fetch-peers-comment-target": (2, 1),
+    "unsaved-comment-target": (0, 0),
+    "comment-deferred-object-id-target": (3, 2),
+    "comment-deferred-content-type-target": (3, 2),
+    "comment-deferred-keys-target-cold": (6, 4),
+    "comment-deferred-peer-object-id-target": (3, 1),
+}
 _NO_QUERY = frozenset(
     {(name, mode) for name in _NO_QUERY_IN_BOTH_MODES for mode in MODES}
     | {("restaurant-place-ptr", "one")}
@@ -381,6 +520,10 @@ EXPECTED_STATEMENTS = {
     )
     for name in CASES
     for mode in MODES
+} | {
+    (name, mode): count
+    for name, counts in _GENERIC_STATEMENTS.items()
+    for mode, count in zip(MODES, counts, strict=True)
 }
 
 
@@ -469,6 +612,7 @@ class Side:
     state: Any
     statements: Statements
     queries: Counts  # per alias, around the read only (`tests.support.capture.counts`)
+    content_types: tuple[str, ...] = ()  # the ContentType cache keys after the read
 
 
 @dataclass(frozen=True)
@@ -551,6 +695,25 @@ def _django_preload(case: Case, objects: list[Any]) -> None:
         target._state.fetch_mode = mode
 
 
+@contextlib.asynccontextmanager
+async def _content_types(case: Case) -> AsyncGenerator[None]:
+    """The ContentType cache ``case`` reads with, isolated from the process's."""
+    if case.content_types is None:
+        yield
+        return
+    with isolated_content_type_cache():
+        if case.content_types == "warm":
+            await warm_content_type_cache()
+        yield
+
+
+def content_type_keys() -> tuple[str, ...]:
+    """The natural keys and ids the ContentType cache holds for the alias."""
+    from django.contrib.contenttypes.models import ContentType
+
+    return tuple(sorted(map(str, ContentType.objects._cache.get(ALIAS, {}))))
+
+
 def _batch_size(case: Case, *, django: bool) -> contextlib.AbstractContextManager[Any]:
     """``bulk_batch_size`` answering ``case.batch_size`` on one side, or nothing changed."""
     if case.batch_size is None:
@@ -575,7 +738,8 @@ def _django_side(case: Case, mode: Any) -> Side:
             outcome = with_back_pointers(case, outcome_of(value), value, objects[case.index])
         except Exception as exc:
             outcome = error_of(exc)
-    return Side(outcome, state_of(objects, django=True), log, counter.counts)
+    state = state_of(objects, django=True)
+    return Side(outcome, state, log, counter.counts, content_type_keys())
 
 
 async def _our_parents(case: Case) -> list[Any]:
@@ -612,7 +776,8 @@ async def _afetch_side(case: Case, mode: Any) -> Side:
             outcome = with_back_pointers(case, outcome_of(value), value, objects[case.index])
         except Exception as exc:
             outcome = error_of(exc)
-    return Side(outcome, state_of(objects, django=False), log, counter.counts)
+    state = state_of(objects, django=False)
+    return Side(outcome, state, log, counter.counts, content_type_keys())
 
 
 async def afetch_differential(name: str, mode: str) -> Differential:
@@ -621,14 +786,17 @@ async def afetch_differential(name: str, mode: str) -> Differential:
     from asyncopation import AFETCH_ONE, AFETCH_PEERS
 
     case = CASES[name]
-    django = await in_sync(lambda: _django_side(case, DJANGO_MODES[mode]))
-    ours = await _afetch_side(case, {"peers": AFETCH_PEERS, "one": AFETCH_ONE}[mode])
+    async with _content_types(case):
+        django = await in_sync(lambda: _django_side(case, DJANGO_MODES[mode]))
+    async with _content_types(case):
+        ours = await _afetch_side(case, {"peers": AFETCH_PEERS, "one": AFETCH_ONE}[mode])
     return Differential(django, ours)
 
 
 async def django_read(name: str, mode: Any) -> Side:
     """Case ``name`` read by Django in ``mode`` (for the `FETCH_ONE_TRACKING` self-check)."""
-    return await in_sync(lambda: _django_side(CASES[name], mode))
+    async with _content_types(CASES[name]):
+        return await in_sync(lambda: _django_side(CASES[name], mode))
 
 
 def without_peers(side: Side) -> tuple[Any, Any, Statements, Counts]:

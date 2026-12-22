@@ -64,10 +64,26 @@ from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-n
 from django.db.models.query import get_prefetcher, normalize_prefetch_lookups  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
 
-from asyncopation._django.fetch import deferred_read, key_fields, refuse_overrides
+from asyncopation._django import generic
+from asyncopation._django.fetch import (
+    DEFERRED,
+    deferred_key,
+    deferred_read,
+    generic_key,
+    is_generic_foreign_key,
+    key_fields,
+    refuse_overrides,
+)
 from asyncopation._django.query import has_prefetch, select_for_update
 
-__all__ = ["Level", "assign_level", "prepare_level", "prepare_objects"]
+__all__ = [
+    "GenericLevel",
+    "Level",
+    "assign_level",
+    "prepare_level",
+    "prepare_objects",
+    "refuse_queryset",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,11 +92,12 @@ class Level:
     ``get_prefetch_querysets`` returned with it."""
 
     instances: list[Any]
-    keys: list[Any]  # `instance_attr(obj)` of each instance when the QuerySet was built
-    key_fields: tuple[Any, ...]  # the fields `instance_attr` reads (`_django.fetch.key_fields`)
+    keys: list[Any]  # `read_key(obj)` of each instance when the QuerySet was built
+    # What the query is built from: `instance_attr(obj)`, or DEFERRED (never loading an attname)
+    read_key: Callable[[Any], Any]
     queryset: Any
     rel_obj_attr: Callable[[Any], Any]
-    instance_attr: Callable[[Any], Any]
+    match_keys: list[Any]  # the key each instance's related object is looked up by
     single: bool
     cache_name: str
     is_descriptor: bool
@@ -91,23 +108,64 @@ class Level:
     after_evaluation: Callable[[list[Any]], None]
 
 
+@dataclass(frozen=True, slots=True)
+class GenericLevel:
+    """One prepared level of a generic foreign key: a QuerySet per content type, built once its
+    ContentType is known (``engine.prefetch_level`` turns it into a :class:`Level`)."""
+
+    instances: list[Any]
+    keys: list[Any]
+    read_key: Callable[[Any], Any]
+    aliases: list[str | None]  # `obj._state.db` of each instance: the alias `gfk_key` looks up on
+    groups: list[generic.Group]
+    field: Any  # the GenericForeignKey
+    mode: Any  # the first instance's fetch mode, Django's for every loaded object
+    lookup: Any
+    level: int
+    is_fetched: Callable[[Any], bool]
+
+    def matched(self, match_keys: list[Any]) -> Level:
+        """The :class:`Level` ``assign_level`` fills, once every content type is known."""
+        return Level(
+            instances=self.instances,
+            keys=self.keys,
+            read_key=self.read_key,
+            queryset=None,  # evaluated already, one per content type
+            rel_obj_attr=generic.target_key,
+            match_keys=match_keys,
+            single=True,
+            cache_name=self.field.name,
+            is_descriptor=False,
+            lookup=self.lookup,
+            level=self.level,
+            is_fetched=self.is_fetched,
+            after_evaluation=lambda rel_objs: None,
+        )
+
+
 def _refuse_unsupported(prefetcher: Any, lookup: Any, instances: list[Any]) -> None:
     """Only the single-valued relations whose ``get_prefetch_querysets`` is ported here are
-    supported (ADR-0010 Decision 6): a forward foreign key or one-to-one and a reverse one-to-one.
+    supported (ADR-0010 Decision 6): a forward foreign key or one-to-one, a reverse one-to-one and
+    a generic foreign key.
     Their QuerySet is built from the instances' key attnames, which must be loaded (a deferred one
     would be fetched through the instance's fetch mode). ``afetch()`` loads them before it starts the
     core (ADR-0010 Decision 2), so this refusal is a backstop it cannot reach; #17 decides it for
     the eager prefetch."""
-    if not isinstance(prefetcher, ForwardManyToOneDescriptor | ReverseOneToOneDescriptor):
+    if not (
+        isinstance(prefetcher, ForwardManyToOneDescriptor | ReverseOneToOneDescriptor)
+        or is_generic_foreign_key(prefetcher)
+    ):
         raise NotImplementedError(
             f"asyncopation cannot prefetch {lookup.prefetch_through!r} yet: only a forward foreign"
-            " key or one-to-one and a reverse one-to-one are supported (issues #15, #17)"
+            " key or one-to-one, a reverse one-to-one and a generic foreign key are supported"
+            " (issue #17)"
         )
     refuse_overrides(prefetcher)
     # The attname `instance_attr` reads (`get_instance_value_for_fields`' rule: an MTI parent's pk is
     # read as `instance.pk`, the loaded link), the same rule `afetch()`'s nested loads follow.
-    fields = key_fields(prefetcher)
-    deferred = [a for instance in instances if (a := deferred_read(fields, instance)) is not None]
+    deferred = [
+        a for instance in instances if (a := deferred_key(prefetcher, instance)) is not None
+    ]
     if deferred:
         raise NotImplementedError(
             f"asyncopation cannot prefetch {lookup.prefetch_through!r} of instances whose"
@@ -141,7 +199,24 @@ def prepare_objects(obj_list: Sequence[Any]) -> bool:
     return True
 
 
-def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | None:
+def refuse_queryset(rel_qs: Any, lookup_name: str) -> None:
+    """The two base managers a level cannot evaluate through, before any I/O of its QuerySet."""
+    # A base manager that selects for update: `afetch()`'s one-path cannot run its `get()` (it
+    # reads the alias's features), so neither path supports it, whatever the number of live peers.
+    if select_for_update(rel_qs):
+        raise NotImplementedError(
+            f"asyncopation cannot prefetch {lookup_name!r} through a base manager whose QuerySet"
+            " selects for update (select_for_update()): not supported"
+        )
+    # Django merges a manager's own prefetch_related lookups into the next levels (#17).
+    if has_prefetch(rel_qs):
+        raise NotImplementedError(
+            "asyncopation cannot prefetch through a manager whose QuerySet has its own"
+            " prefetch_related lookups yet (issue #17)"
+        )
+
+
+def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | GenericLevel | None:
     """``prefetch_related_objects(model_instances, lookup_name)`` up to the evaluation of
     ``prefetch_one_level``; ``None`` when there is nothing to fetch."""
     if not model_instances:
@@ -187,6 +262,19 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
 
     # prefetch_one_level, up to `list(rel_qs)`.
     _refuse_unsupported(prefetcher, lookup, obj_to_fetch)
+    if is_generic_foreign_key(prefetcher):
+        return GenericLevel(
+            instances=obj_to_fetch,
+            keys=[generic_key(prefetcher, obj) for obj in obj_to_fetch],
+            read_key=lambda obj: generic_key(prefetcher, obj),
+            aliases=[obj._state.db for obj in obj_to_fetch],
+            groups=generic.group_instances(prefetcher, obj_to_fetch),
+            field=prefetcher.field,
+            mode=obj_to_fetch[0]._state.fetch_mode,
+            lookup=lookup,
+            level=level,
+            is_fetched=is_fetched,
+        )
     get_prefetch_querysets = (
         _reverse_prefetch_querysets
         if isinstance(prefetcher, ReverseOneToOneDescriptor)
@@ -203,30 +291,22 @@ def prepare_level(model_instances: Sequence[Any], lookup_name: str) -> Level | N
         ),
         after_evaluation,
     ) = get_prefetch_querysets(prefetcher, obj_to_fetch, lookup.get_current_querysets(level))
-    # A base manager that selects for update: `afetch()`'s one-path cannot run its `get()` (it
-    # reads the alias's features), so neither path supports it, whatever the number of live peers.
-    if select_for_update(rel_qs):
-        raise NotImplementedError(
-            f"asyncopation cannot prefetch {lookup_name!r} through a base manager whose QuerySet"
-            " selects for update (select_for_update()): not supported"
-        )
-    # Django merges a manager's own prefetch_related lookups into the next levels (#17).
-    if has_prefetch(rel_qs):
-        raise NotImplementedError(
-            "asyncopation cannot prefetch through a manager whose QuerySet has its own"
-            " prefetch_related lookups yet (issue #17)"
-        )
+    refuse_queryset(rel_qs, lookup_name)
     if not single:  # a many-valued prefetcher: #17 (unreachable past the plain-FK check)
         raise NotImplementedError(
             f"asyncopation cannot prefetch the many-valued {lookup_name!r} yet (issue #17)"
         )
+    keys = [instance_attr(obj) for obj in obj_to_fetch]
+    fields = key_fields(prefetcher)
     return Level(
         instances=obj_to_fetch,
-        keys=[instance_attr(obj) for obj in obj_to_fetch],
-        key_fields=key_fields(prefetcher),
+        keys=keys,
+        read_key=lambda obj: (
+            DEFERRED if deferred_read(fields, obj) is not None else instance_attr(obj)
+        ),
         queryset=rel_qs,
         rel_obj_attr=rel_obj_attr,
-        instance_attr=instance_attr,
+        match_keys=keys,
         single=single,
         cache_name=cache_name,
         is_descriptor=is_descriptor,
@@ -373,14 +453,13 @@ def assign_level(level: Level, all_related_objects: list[Any]) -> list[Any]:
             msg = "to_attr={} conflicts with a field on the {} model."
             raise ValueError(msg.format(to_attr, model.__name__))
 
-    for obj, key in zip(level.instances, level.keys, strict=True):
-        if level.is_fetched(obj) or deferred_read(level.key_fields, obj) is not None:
-            # Cached during the await, or its key deferred again (`del obj.<attname>`), which
-            # Django's getter would load through the instance's mode: leave it (ADR-0010 Decision 8).
+    for obj, key, instance_attr_val in zip(
+        level.instances, level.keys, level.match_keys, strict=True
+    ):
+        # Cached, re-keyed or its key deferred again (`del obj.<attname>`, which Django's getter would
+        # load through the instance's mode) during the await: leave it (ADR-0010 Decision 8).
+        if level.is_fetched(obj) or level.read_key(obj) != key:
             continue
-        instance_attr_val = level.instance_attr(obj)
-        if instance_attr_val != key:
-            continue  # re-keyed during the await: leave it (ADR-0010 Decision 8)
         vals = rel_obj_cache.get(instance_attr_val, [])
         val = vals[0] if vals else None
         if as_attr:

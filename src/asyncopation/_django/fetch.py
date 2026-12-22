@@ -69,6 +69,7 @@ __all__ = [
     "Fetcher",
     "Kind",
     "LoadAttname",
+    "deferred_key",
     "deferred_read",
     "detach_copy",
     "forward_after_fetch",
@@ -76,6 +77,8 @@ __all__ = [
     "forward_after_fetch_614",
     "forward_before_fetch",
     "forward_fetch_one_assign",
+    "generic_key",
+    "is_generic_foreign_key",
     "key_fields",
     "key_load",
     "live_peers",
@@ -150,6 +153,7 @@ class Kind(Enum):
         "forward"  # ForwardManyToOneDescriptor, ForwardOneToOneDescriptor (MTI parent link too)
     )
     REVERSE = "reverse"  # ReverseOneToOneDescriptor
+    GENERIC = "generic"  # contenttypes' GenericForeignKeyDescriptor
     FIELD = "field"  # DeferredAttribute (ForeignKeyDeferredAttribute, FileDescriptor, ...)
 
 
@@ -168,9 +172,9 @@ class Fetcher:
 
     @property
     def cache(self) -> Any:
-        """The field (forward) or ``OneToOneRel`` (reverse) whose relation cache ``__get__`` reads
-        (not used for :attr:`Kind.FIELD`)."""
-        if self.kind is Kind.FORWARD:
+        """The field (forward, generic) or ``OneToOneRel`` (reverse) whose relation cache ``__get__``
+        reads (not used for :attr:`Kind.FIELD`)."""
+        if self.kind is not Kind.REVERSE:
             return self.descriptor.field
         return self.descriptor.related
 
@@ -188,6 +192,8 @@ class Fetcher:
             if deferred_read(field.local_related_fields, instance) is not None:
                 return DEFERRED
             return field.get_local_related_value(instance)
+        if self.kind is Kind.GENERIC:
+            return generic_key(self.descriptor, instance)
         field = self.descriptor.related.field
         if deferred_read(field.foreign_related_fields, instance) is not None:
             return DEFERRED
@@ -197,8 +203,7 @@ class Fetcher:
 def resolve(instance: Any, name: str) -> Fetcher:
     """The fetcher of ``type(instance).<name>`` (ADR-0010 Decision 2), looked up without running a
     class-level ``__get__``. Many-valued relations raise ``TypeError`` pointing to ``aq()``, other
-    attributes ``TypeError``, an unknown name ``AttributeError`` as ``getattr`` does; generic foreign
-    keys are not supported yet (#15). A field (a ``DeferredAttribute``) is loaded as Decision 4 says
+    attributes ``TypeError``, an unknown name ``AttributeError`` as ``getattr`` does. A field (a ``DeferredAttribute``) is loaded as Decision 4 says
     (``afetch`` refuses the load of an ``ImageField`` with dimension fields, :func:`refuse_image_field`)."""
     cls = type(instance)
     descriptor = inspect.getattr_static(cls, name, _MISSING)
@@ -225,11 +230,9 @@ def resolve(instance: Any, name: str) -> Fetcher:
     if isinstance(descriptor, DeferredAttribute):
         refuse_overrides(descriptor)
         return Fetcher(Kind.FIELD, descriptor, name)
-    if _is_generic_foreign_key(descriptor):
-        raise NotImplementedError(
-            f"afetch() of the generic foreign key {cls.__name__}.{name} is not implemented yet"
-            " (issue #15)"
-        )
+    if is_generic_foreign_key(descriptor):
+        refuse_overrides(descriptor)
+        return Fetcher(Kind.GENERIC, descriptor, name)
     raise _not_a_relation(cls, name)
 
 
@@ -249,27 +252,40 @@ _PORTED_METHODS: dict[type, tuple[str, ...]] = {
 }
 
 
-def _django_base(descriptor: Any) -> type:
-    for base in _PORTED_METHODS:  # the most derived Django class first
+_GENERIC_METHODS = ("fetch_one", "fetch_many", "get_prefetch_querysets")
+
+
+def _django_base(descriptor: Any) -> tuple[type, tuple[str, ...]]:
+    for base, methods in _PORTED_METHODS.items():  # the most derived Django class first
         if isinstance(descriptor, base):
-            return base
+            return base, methods
+    if is_generic_foreign_key(descriptor):
+        return _generic_foreign_key_classes()[0], _GENERIC_METHODS
     raise TypeError(f"{type(descriptor).__name__} is no descriptor afetch() ports")
 
 
 def refuse_overrides(descriptor: Any) -> None:
     """``NotImplementedError`` when the descriptor's class overrides a method the port replaces
     (``get_object``, ``fetch_one``, ``fetch_many``, ``get_prefetch_querysets`` of a relation
-    descriptor; ``fetch_one``, ``fetch_many``, ``_check_parent_chain`` of a ``DeferredAttribute``)
-    of the Django class it derives from: the ported logic would ignore the override."""
-    base = _django_base(descriptor)
+    descriptor; ``fetch_one``, ``fetch_many``, ``_check_parent_chain`` of a ``DeferredAttribute``;
+    ``fetch_one``, ``fetch_many``, ``get_prefetch_querysets`` of a generic foreign key's descriptor
+    and ``get_content_type`` of its field) of the Django class it derives from: the ported logic would
+    ignore the override."""
+    base, methods = _django_base(descriptor)
+    _refuse_overridden(type(descriptor), base, methods)
+    if methods is _GENERIC_METHODS:
+        _refuse_overridden(
+            type(descriptor.field), _generic_foreign_key_classes()[1], ("get_content_type",)
+        )
+
+
+def _refuse_overridden(cls: type, base: type, methods: tuple[str, ...]) -> None:
     overridden = [
-        name
-        for name in _PORTED_METHODS[base]
-        if getattr(type(descriptor), name, None) is not getattr(base, name, None)
+        name for name in methods if getattr(cls, name, None) is not getattr(base, name, None)
     ]
     if overridden:
         raise NotImplementedError(
-            f"{type(descriptor).__qualname__} overrides {', '.join(overridden)} of"
+            f"{cls.__qualname__} overrides {', '.join(overridden)} of"
             f" {base.__name__}: asyncopation runs Django's ported logic instead, so it cannot load"
             " this relation or field"
         )
@@ -311,15 +327,21 @@ def _not_a_relation(cls: type, name: str) -> TypeError:
     return TypeError(f"afetch() loads a relation or a field; {cls.__name__}.{name} is neither")
 
 
-def _is_generic_foreign_key(descriptor: Any) -> bool:
-    if not apps.is_installed("django.contrib.contenttypes"):
-        return False
+def _generic_foreign_key_classes() -> tuple[type, type]:
+    """The descriptor and field classes of generic foreign keys; only when the app is installed."""
     # Imported only here: the module imports contenttypes models, which need the app installed.
     from django.contrib.contenttypes.fields import (
+        GenericForeignKey,
         GenericForeignKeyDescriptor,  # ty: ignore[missing-module-member] - missing from django-types
     )
 
-    return isinstance(descriptor, GenericForeignKeyDescriptor)
+    return GenericForeignKeyDescriptor, GenericForeignKey
+
+
+def is_generic_foreign_key(descriptor: Any) -> bool:
+    if not apps.is_installed("django.contrib.contenttypes"):
+        return False
+    return isinstance(descriptor, _generic_foreign_key_classes()[0])
 
 
 def live_peers(instance: Any) -> list[Any]:
@@ -337,10 +359,40 @@ def missing_instances(fetcher: Fetcher, instances: Sequence[Any]) -> list[Any]:
 def key_fields(descriptor: Any) -> tuple[Any, ...]:
     """The fields whose values a fetcher's query is built from (and the prefetch reads from each
     instance, ``instance_attr``): the local FK fields of a forward relation, the parent's target
-    fields of a reverse one-to-one. Which attname each one reads is :func:`deferred_read`'s rule."""
+    fields of a reverse one-to-one, the content type and object id fields of a generic foreign key.
+    Which attname each one reads is :func:`deferred_read`'s rule."""
     if isinstance(descriptor, ReverseOneToOneDescriptor):
         return tuple(descriptor.related.field.foreign_related_fields)
-    return tuple(descriptor.field.local_related_fields)
+    if isinstance(descriptor, ForwardManyToOneDescriptor):
+        return tuple(descriptor.field.local_related_fields)
+    gfk = descriptor.field
+    opts = gfk.model._meta
+    return opts.get_field(gfk.ct_field), opts.get_field(gfk.fk_field)
+
+
+def generic_key(descriptor: Any, instance: Any) -> Any:
+    """What a generic foreign key's query is built from: ``(content type id, target pk)``,
+    ``(None, None)`` without a content type (Django then reads no target pk), :data:`DEFERRED` while
+    one of them that Django reads is deferred."""
+    if deferred_key(descriptor, instance) is not None:
+        return DEFERRED
+    ct_field, _fk_field = key_fields(descriptor)
+    ct_id = getattr(instance, ct_field.attname)
+    return (None, None) if ct_id is None else (ct_id, getattr(instance, descriptor.field.fk_field))
+
+
+def deferred_key(descriptor: Any, instance: Any) -> str | None:
+    """The first deferred attname the fetcher's many-path reads on ``instance`` (:func:`deferred_read`
+    of its :func:`key_fields`; the target pk of a generic foreign key only with a content type)."""
+    fields = key_fields(descriptor)
+    if isinstance(descriptor, ForwardManyToOneDescriptor | ReverseOneToOneDescriptor):
+        return deferred_read(fields, instance)
+    ct_field, fk_field = fields
+    if (attname := deferred_read((ct_field,), instance)) is not None:
+        return attname
+    if getattr(instance, ct_field.attname) is None:
+        return None
+    return deferred_read((fk_field,), instance)
 
 
 def deferred_read(fields: Sequence[Any], instance: Any) -> str | None:
@@ -372,7 +424,7 @@ def key_load(fetcher: Fetcher, instance: Any) -> LoadAttname | None:
     """The nested load of the first deferred attname ``fetcher``'s query is built from on
     ``instance`` (``instance_attr`` of ``get_prefetch_querysets``, the filter of ``fetch_one``), or
     None when they are loaded."""
-    attname = deferred_read(key_fields(fetcher.descriptor), instance)
+    attname = deferred_key(fetcher.descriptor, instance)
     return None if attname is None else LoadAttname(instance, attname)
 
 

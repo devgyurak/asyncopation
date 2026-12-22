@@ -29,11 +29,14 @@ from enum import Enum
 from types import MethodType
 from typing import Any
 
-from asyncopation._django import deferred, fetch, prefetch
+from asyncopation._django import deferred, fetch, generic, prefetch
+from asyncopation._django.contenttypes import LoadContentType
 from asyncopation._django.deferred import WriteBack
 from asyncopation._django.fetch import Kind, LoadAttname
+from asyncopation.engine.content_types import content_type_core
 from asyncopation.engine.runner import run_scopeless_core
 from asyncopation.fetch import field, forward, reverse
+from asyncopation.fetch import generic as generic_fetch
 
 __all__ = ["AFETCH_ONE", "AFETCH_PEERS", "AFetchMode", "AsyncFetch", "afetch"]
 
@@ -54,14 +57,21 @@ AFETCH_PEERS = AFetchMode.PEERS
 _BEFORE_FETCH = {
     Kind.FORWARD: fetch.forward_before_fetch,
     Kind.REVERSE: fetch.reverse_before_fetch,
+    Kind.GENERIC: generic.generic_before_fetch,
     Kind.FIELD: deferred.field_before_fetch,
 }
 _AFTER_FETCH = {
     Kind.FORWARD: fetch.forward_after_fetch,
     Kind.REVERSE: fetch.reverse_after_fetch,
+    Kind.GENERIC: generic.generic_after_fetch,
     Kind.FIELD: deferred.field_after_fetch,
 }
-_CORES = {Kind.FORWARD: forward, Kind.REVERSE: reverse, Kind.FIELD: field}
+_CORES = {
+    Kind.FORWARD: forward,
+    Kind.REVERSE: reverse,
+    Kind.GENERIC: generic_fetch,
+    Kind.FIELD: field,
+}
 
 
 async def afetch(instance: Any, name: str, /, *, mode: AFetchMode = AFETCH_PEERS) -> Any:
@@ -113,6 +123,11 @@ async def _passes(
     last_write_back: WriteBack | None = None
     while True:
         rel_obj = _BEFORE_FETCH[fetcher.kind](fetcher, instance)
+        if isinstance(rel_obj, LoadContentType):
+            # The match check of a cached generic foreign key object on a cold ContentType cache.
+            await run_scopeless_core(content_type_core(rel_obj))
+            last_write_back = None
+            continue
         if isinstance(rel_obj, LoadAttname):
             # Always on `instance`: the forward pre-checks build it with `key_load(fetcher,
             # instance)`, `_check_parent_chain` with its own instance; the reverse ones never do.

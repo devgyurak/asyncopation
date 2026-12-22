@@ -1,4 +1,4 @@
-"""`run_scopeless_core`: the runner of the cores that yield `Evaluate` / `BatchSize` (ADR-0007
+"""`run_scopeless_core`: the runner of the cores that yield `Evaluate`, `BatchSize` and `InScope` (ADR-0007
 Decision 1 amendment of #14, ADR-0010 Decisions 4, 5 and 8), over recording drivers."""
 
 import pytest
@@ -25,6 +25,7 @@ from tests.support.engine.scopeless import (
     scopeless,
     scopeless_requests,
     stubborn_core,
+    unsupported_queryset,
 )
 from tests.support.engine.write_runs import WRITE_REQUEST_NAMES, write_requests
 
@@ -69,8 +70,8 @@ async def test_every_synchronous_stretch_of_the_core_runs_outside_compile_scope(
 
 
 async def test_an_evaluation_error_is_thrown_into_the_core(compile_env):
-    # given: an unsupported prefetch_related lookup is refused by `evaluate_list`
-    queryset = Book.objects.prefetch_related("tags")
+    # given: `evaluate_list` refuses an iterable class it does not know
+    queryset = unsupported_queryset()
     # when
     outcome = await scopeless(catching_evaluate_core(queryset))
     # then
@@ -107,7 +108,7 @@ async def test_a_compile_scope_request_is_refused_with_a_type_error(compile_env,
     assert log == ["GeneratorExit"]
 
 
-@pytest.mark.parametrize("name", ["evaluate", "batch-size"])
+@pytest.mark.parametrize("name", ["evaluate", "batch-size", "in-scope"])
 async def test_run_core_refuses_a_scopeless_request_with_a_type_error(compile_env, name):
     # given
     log = []
@@ -169,19 +170,19 @@ async def test_a_cancellation_is_never_thrown_into_the_core(compile_env):
 async def test_an_evaluate_error_the_core_does_not_handle_propagates(compile_env):
     # given
     log = []
-    core = mixing_core(Evaluate(Book.objects.prefetch_related("tags")), log)
+    core = mixing_core(Evaluate(unsupported_queryset()), log)
     # when
     outcome = await scopeless(core, log)
     # then: thrown into the core, which lets it go
     assert outcome.error_type == "NotImplementedError"
-    assert "prefetch_related evaluation is not implemented" in str(outcome.error)
+    assert "iterable class is OwnIterable" in str(outcome.error)
     assert log == ["NotImplementedError"]
 
 
 async def test_a_core_that_handles_an_error_may_ask_for_another_evaluation(compile_env):
     # given
     compile_env.default.queue(list(BOOK_ROWS))
-    core = continuing_core(Book.objects.prefetch_related("tags"), Book.objects.all())
+    core = continuing_core(unsupported_queryset(), Book.objects.all())
     # when
     outcome = await scopeless(core)
     # then

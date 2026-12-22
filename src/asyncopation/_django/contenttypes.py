@@ -191,7 +191,7 @@ def missing_row(load: LoadContentType) -> Exception:
     if isinstance(load.key, tuple):
         label, name = load.key
         return model.DoesNotExist(
-            f"No ContentType row on {load.alias!r} for {label}.{name}; afetch() never creates one"
+            f"No ContentType row on {load.alias!r} for {label}.{name}; asyncopation never creates one"
             " (run `migrate`, whose post_migrate signal creates them)."
         )
     return does_not_exist(model)

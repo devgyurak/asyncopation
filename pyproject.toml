@@ -125,7 +125,7 @@ layers = [
     "asyncopation.apps",
     "asyncopation.testing",
     "asyncopation.query",
-    "asyncopation.deletion | asyncopation.prefetch",
+    "asyncopation.deletion",
     "asyncopation.fetch",
     "asyncopation.engine",
     "asyncopation.transaction",

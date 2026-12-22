@@ -12,14 +12,15 @@ run ends with ``close()``, which raises ``GeneratorExit`` in the core), so a cor
 an error it raises never replaces the original exception: the runner attaches it to the original
 as a note.
 
-Two more requests serve the cores of ``afetch()`` and the single-level prefetch (ADR-0010
-Decisions 4 to 8, ADR-0007 Decision 1 amendment of #14): ``Evaluate`` (a QuerySet, answered by its
-materialized result list on its own alias, as ``alist()`` builds it) and ``BatchSize``
-(``bulk_batch_size`` of an alias's compile-only wrapper). Such a core is driven by
-:func:`run_scopeless_core`, which takes no alias and runs the core's synchronous stretches, which
-call user managers, routers and model code, outside ``compile_scope``; it rejects the three
-compile-scope requests, and ``run_core`` rejects these two, so the two kinds of core cannot be
-mixed unnoticed.
+Three more requests serve the cores of ``afetch()`` and of ``prefetch_related`` (ADR-0010
+Decisions 4 to 8, ADR-0007 Decision 1 amendments of #14 and #17): ``Evaluate`` (a QuerySet, answered
+by its materialized result list on its own alias, as ``alist()`` builds it, its own prefetches
+included), ``BatchSize`` (``bulk_batch_size`` of an alias's compile-only wrapper) and ``InScope`` (a
+call that needs an alias's connection: it runs inside ``compile_scope`` with the compile-only
+wrapper). Such a core is driven by :func:`run_scopeless_core`, which takes no alias and runs the
+core's synchronous stretches, which call user managers, routers and model code, outside
+``compile_scope``; it rejects the three compile-scope requests, and ``run_core`` rejects these
+three, so the two kinds of core cannot be mixed unnoticed.
 
 The write requests of #22 (ADR-0013 Decision 7) are served by ``run_core`` only: ``Execute`` of a
 ``ROWCOUNT`` statement is answered by its row count (``None`` for an EMPTY one); ``Atomic`` and
@@ -55,6 +56,7 @@ __all__ = [
     "Core",
     "Evaluate",
     "Execute",
+    "InScope",
     "MarkForRollbackOnError",
     "Request",
     "SendSignal",
@@ -111,6 +113,16 @@ class BatchSize:
 
 
 @dataclass(frozen=True, slots=True)
+class InScope:
+    """``call(wrapper)`` with the compile-only wrapper of ``alias``, inside its ``compile_scope`` once
+    it is open; the answer is what the call returns. For Django code that reads
+    ``connections[alias]`` while it builds a query or a match value."""
+
+    alias: str
+    call: Callable[[Any], Any]
+
+
+@dataclass(frozen=True, slots=True)
 class Atomic:
     """Run the nested ``core`` inside ``async_atomic(alias, savepoint=savepoint)`` on the run's alias;
     the answer is the nested core's result (Django's ``with transaction.atomic(using, savepoint)``)."""
@@ -153,10 +165,11 @@ type Request = (
     | SendSignal
     | Evaluate
     | BatchSize
+    | InScope
 )
 # Served by run_core (`Convert`, `Atomic`, `MarkForRollbackOnError` and `SendSignal` outside any scope).
 _RUN_CORE = (Compile, Execute, Convert, Atomic, MarkForRollbackOnError, SendSignal)
-_SCOPELESS = (Evaluate, BatchSize)
+_SCOPELESS = (Evaluate, BatchSize, InScope)
 type Core[T] = Generator[Request, Any, T]
 
 
@@ -284,7 +297,8 @@ def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> 
 
 
 async def run_scopeless_core[T](core: Core[T]) -> T:
-    """Drive ``core``, a core that yields only ``Evaluate`` and ``BatchSize``, and return its result.
+    """Drive ``core``, a core that yields only ``Evaluate``, ``BatchSize`` and ``InScope``, and return
+    its result.
 
     No alias and no ``compile_scope``: the core's synchronous stretches build QuerySets through user
     managers and routers and run model ``__init__``, descriptor ``__set__`` and ``to_python``, which
@@ -311,6 +325,13 @@ async def run_scopeless_core[T](core: Core[T]) -> T:
                 answer: Any
                 if isinstance(request, Evaluate):
                     answer = await evaluate_list(request.queryset)
+                elif isinstance(request, InScope):
+                    alias = require_alias(request.alias)
+                    await lifecycle.ensure_driver(alias)
+                    wrapper = lifecycle.compile_wrapper(alias)
+                    autocommit = not current_executor(alias).pinned
+                    with compile_scope(alias, wrapper, autocommit=autocommit):
+                        answer = request.call(wrapper)
                 else:
                     assert isinstance(request, BatchSize)  # `_require` refused the others
                     await lifecycle.ensure_driver(require_alias(request.alias))

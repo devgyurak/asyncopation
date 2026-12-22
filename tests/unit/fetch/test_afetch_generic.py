@@ -203,7 +203,7 @@ async def test_a_cached_target_whose_content_type_row_is_missing_raises_instead_
     outcome = await run(compile_env, comment, "target", [])
     # then
     assert outcome.error_type == "DoesNotExist"
-    assert "catalog.author; afetch() never creates one" in outcome.message
+    assert "catalog.author; asyncopation never creates one" in outcome.message
     assert len(outcome.statements) == 1
 
 

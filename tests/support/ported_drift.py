@@ -142,10 +142,15 @@ PORTED: Pins = {
     (_QUERY_UTILS, "DeferredAttribute.fetch_one"): ("74c2007e5ebdfc3e",),
     (_QUERY_UTILS, "DeferredAttribute.fetch_many"): ("637931d7efc09554",),
     ("db/models/base.py", "Model.refresh_from_db"): ("0069ebaa6af9ec14",),
-    ("db/models/query.py", "QuerySet.in_bulk"): ("92897af0c210b2c5",),
+    ("db/models/query.py", "QuerySet.in_bulk"): (
+        "92897af0c210b2c5",
+        # Django main, reviewed 2026-12-22 (main at 75c356457b9c): the non-flat values branch splits
+        # the `extra` columns off (deprecated there); the ported flat branch is unchanged.
+        "9aab5c4cd8dbc9d3",
+    ),
     (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
     # The generic foreign key fetcher of `afetch()` (#15, PR 5; `_django/generic.py`,
-    # `_django/contenttypes.py`, `fetch/generic.py`, `engine/prefetch_level.py`). The same digests on
+    # `_django/contenttypes.py`, `fetch/generic.py`, `engine/prefetch.py`). The same digests on
     # 6.1.3, stable/6.1.x and main, checked 2026-12-22.
     (_GENERIC, "GenericForeignKeyDescriptor.__get__"): ("1e9310cfcde0ea4b",),
     (_GENERIC, "GenericForeignKeyDescriptor.fetch_one"): ("092b2286b78e1217",),
@@ -155,6 +160,25 @@ PORTED: Pins = {
     (_CONTENT_TYPES, "ContentTypeManager.get_for_id"): ("0f935048c4b9e162",),
     (_CONTENT_TYPES, "ContentTypeManager.get_for_model"): ("4d313a855e001499",),
     (_CONTENT_TYPES, "ContentTypeManager.get_for_models"): ("e92a16016c2ce84c",),
+    # The many-valued relations of `prefetch_related` (#17; `_django/prefetch.py`). The same digests
+    # on 6.1.3 and stable/6.1.x, checked 2026-12-22.
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.get_prefetch_querysets"): (
+        "ce0f082cb0a6e001",
+    ),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager.get_prefetch_querysets",
+    ): (
+        "63fb3e2c4cdb8e30",
+        # Django main, reviewed 2026-12-22 (main at 75c356457b9c): the through table's columns are
+        # annotated as `Col(join_table, f)` instead of `extra(select=...)`: the same names and
+        # values, another place in the SELECT list. The port keeps 6.1's `extra` until the pin moves.
+        "0fe3dfcb6316e3e2",
+    ),
+    (
+        _GENERIC,
+        "create_generic_related_manager.GenericRelatedObjectManager.get_prefetch_querysets",
+    ): ("4ef21c7d005807d0",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -242,6 +266,54 @@ REUSED: Pins = {
     # The delete core yields SendSignal only while `has_listeners(model)` (ADR-0013 Decision 5).
     ("dispatch/dispatcher.py", "Signal.has_listeners"): ("174d2a13803c037b",),
     ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
+    # Called by `prefetch_related` (#17): the related managers' own QuerySets and the filter of a
+    # many-valued prefetch. No I/O once the caller loaded the deferred keys and cached the
+    # ContentTypes (`relation_types`); `_filter_prefetch_queryset` compiles a sliced QuerySet's
+    # ordering (inside `compile_scope`), `_apply_rel_filters` reads a feature flag of the connection.
+    # The same digests on 6.1.3 and stable/6.1.x, checked 2026-12-22.
+    (_DESCRIPTORS, "_filter_prefetch_queryset"): ("b91876158f410f9e",),
+    (_DESCRIPTORS, "ReverseManyToOneDescriptor.__get__"): ("5835abf5528cd56d",),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.__init__"): (
+        "b65957cd05806381",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager._apply_rel_filters"): (
+        "bf23e30bb34a61f6",
+        # Django main, reviewed 2026-12-22 (main at 75c356457b9c): `connections[db].features` is read
+        # only when a key value is an empty string. Same result, still no I/O.
+        "9a57c275df95986b",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.get_queryset"): (
+        "ba7d60c9a9deb64b",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.__init__"): (
+        "f829bfba6a9f81fe",
+        # Django main, reviewed 2026-12-22 (main at 75c356457b9c): the names the port reads (`through`,
+        # `source_field_name`, `query_field_name`, `prefetch_cache_name`) moved from the instance to
+        # the class; the same values.
+        "75abeb85e8759578",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._apply_rel_filters"): (
+        "46d1ba7a3d63b318",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.get_queryset"): (
+        "250e593d0ceb7476",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.__init__"): (
+        "9872dcd55c1ab24b",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager._apply_rel_filters"): (
+        "34a98cf25bb43d5e",
+        # Django main, reviewed 2026-12-22 (main at 75c356457b9c): the instance is added as a router
+        # hint and the alias is chosen when the QuerySet runs; the prefetch fills its cache instead.
+        "4c040876a506e2b8",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.get_queryset"): (
+        "9b8b856c30cccc7d",
+    ),
+    ("db/models/query.py", "Prefetch.get_current_querysets"): ("428fd894ad699fa2",),
+    # What `evaluate_list` follows: when the lookups run and what marks them done.
+    ("db/models/query.py", "QuerySet._fetch_all"): ("a2425d887580c46b",),
+    ("db/models/query.py", "QuerySet._prefetch_related_objects"): ("879b6f7352249987",),
 }
 
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
@@ -254,7 +326,8 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
     "_django/prefetch.py",
-    "engine/prefetch_level.py",
+    "engine/prefetch.py",
+    "engine/deferred.py",
     "_django/query.py",
     "_django/update.py",
     "_django/deletion.py",

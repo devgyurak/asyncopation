@@ -41,6 +41,7 @@ from asyncopation.engine.runner import (
     Convert,
     Core,
     Evaluate,
+    InScope,
     MarkForRollbackOnError,
     SendSignal,
 )
@@ -132,6 +133,8 @@ def _serve(request: Any, alias: str, wrapper: Any) -> Any:
     if isinstance(request, BatchSize):
         ops = connections[request.alias].ops
         return ops.bulk_batch_size(list(request.fields), list(range(request.count)))
+    if isinstance(request, InScope):
+        return request.call(connections[request.alias])
     if isinstance(request, Compile):
         return _compile(request, alias, wrapper)
     if isinstance(request, Convert):

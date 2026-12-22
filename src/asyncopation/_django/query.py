@@ -62,12 +62,12 @@ __all__ = [
     "get_limit",
     "get_result",
     "has_extra_select",
-    "has_prefetch",
     "iterable_kind",
     "klass_info",
     "known_related_objects",
     "limit_results",
     "namedtuple_class",
+    "pending_prefetch",
     "queryset_fetch_mode",
     "queryset_fields",
     "raise_on_fetch",
@@ -77,6 +77,7 @@ __all__ = [
     "set_cached_result",
     "set_fetch_mode",
     "set_peers",
+    "set_prefetch_done",
     "supports_select_for_update_with_limit",
     "values_names",
 ]
@@ -120,8 +121,13 @@ def set_cached_result(queryset: Any, result: list[Any]) -> None:
     queryset._result_cache = result
 
 
-def has_prefetch(queryset: Any) -> bool:
-    return bool(queryset._prefetch_related_lookups)
+def pending_prefetch(queryset: Any) -> tuple[Any, ...]:
+    """The ``prefetch_related`` lookups ``QuerySet._fetch_all`` still has to run, if any."""
+    return () if queryset._prefetch_done else queryset._prefetch_related_lookups
+
+
+def set_prefetch_done(queryset: Any) -> None:
+    queryset._prefetch_done = True
 
 
 def queryset_fetch_mode(queryset: Any) -> Any:

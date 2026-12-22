@@ -55,6 +55,7 @@ from django.db.models import ImageField
 from django.db.models.fields.related_descriptors import (
     ForwardManyToOneDescriptor,
     ForwardOneToOneDescriptor,
+    ManyToManyDescriptor,
     ReverseManyToOneDescriptor,
     ReverseOneToOneDescriptor,
 )
@@ -80,6 +81,7 @@ __all__ = [
     "forward_fetch_one_assign",
     "generic_key",
     "is_generic_foreign_key",
+    "is_generic_relation",
     "key_fields",
     "key_load",
     "live_peers",
@@ -254,6 +256,8 @@ _PORTED_METHODS: dict[type, tuple[str, ...]] = {
 
 
 _GENERIC_METHODS = ("fetch_one", "fetch_many", "get_prefetch_querysets")
+# What gives a many-valued relation its manager, whose `get_prefetch_querysets` the prefetch ports.
+_MANAGER_METHODS = ("__get__", "related_manager_cls")
 
 
 def _django_base(descriptor: Any) -> tuple[type, tuple[str, ...]]:
@@ -262,6 +266,10 @@ def _django_base(descriptor: Any) -> tuple[type, tuple[str, ...]]:
             return base, methods
     if is_generic_foreign_key(descriptor):
         return _generic_foreign_key_classes()[0], _GENERIC_METHODS
+    if isinstance(descriptor, ReverseManyToOneDescriptor):
+        for base in type(descriptor).__mro__:  # Django's own class, the most derived first
+            if base.__module__.startswith("django."):
+                return base, _MANAGER_METHODS
     raise TypeError(f"{type(descriptor).__name__} is no descriptor afetch() ports")
 
 
@@ -318,9 +326,9 @@ def refuse_nested_target(load: LoadAttname, name: str) -> None:
     descriptor = inspect.getattr_static(cls, load.attname, None)
     if not isinstance(descriptor, DeferredAttribute):
         raise NotImplementedError(
-            f"afetch() cannot load {cls.__name__}.{name}: it reads the deferred"
+            f"asyncopation cannot load {cls.__name__}.{name}: it reads the deferred"
             f" {load.attname!r}, whose class attribute ({type(descriptor).__name__}) is no"
-            " DeferredAttribute afetch() can load"
+            " DeferredAttribute it can load"
         )
 
 
@@ -345,6 +353,18 @@ def is_generic_foreign_key(descriptor: Any) -> bool:
     return isinstance(descriptor, _generic_foreign_key_classes()[0])
 
 
+def is_generic_relation(descriptor: Any) -> bool:
+    """Whether ``descriptor`` manages a ``GenericRelation`` (its manager looks a ContentType up as soon
+    as it is built)."""
+    if not apps.is_installed("django.contrib.contenttypes"):
+        return False
+    from django.contrib.contenttypes.fields import (
+        ReverseGenericManyToOneDescriptor,
+    )
+
+    return isinstance(descriptor, ReverseGenericManyToOneDescriptor)
+
+
 def live_peers(instance: Any) -> list[Any]:
     """The live peers of ``instance``, as ``FetchPeers.fetch`` collects them (``_state.peers`` is
     ``()`` on an instance no evaluation tracked)."""
@@ -360,12 +380,21 @@ def missing_instances(fetcher: Fetcher, instances: Sequence[Any]) -> list[Any]:
 def key_fields(descriptor: Any) -> tuple[Any, ...]:
     """The fields whose values a fetcher's query is built from (and the prefetch reads from each
     instance, ``instance_attr``): the local FK fields of a forward relation, the parent's target
-    fields of a reverse one-to-one, the content type and object id fields of a generic foreign key.
+    fields of a reverse one-to-one or foreign key, the fields a many-to-many's through table refers
+    to, the pk for a generic relation, the content type and object id fields of a generic foreign key.
     Which attname each one reads is :func:`deferred_read`'s rule."""
     if isinstance(descriptor, ReverseOneToOneDescriptor):
         return tuple(descriptor.related.field.foreign_related_fields)
     if isinstance(descriptor, ForwardManyToOneDescriptor):
         return tuple(descriptor.field.local_related_fields)
+    if is_generic_relation(descriptor):
+        return tuple(descriptor.rel.field.model._meta.pk_fields)
+    if isinstance(descriptor, ManyToManyDescriptor):
+        field = descriptor.rel.field
+        name = field.m2m_reverse_field_name() if descriptor.reverse else field.m2m_field_name()
+        return tuple(descriptor.through._meta.get_field(name).foreign_related_fields)
+    if isinstance(descriptor, ReverseManyToOneDescriptor):
+        return tuple(descriptor.rel.field.foreign_related_fields)
     gfk = descriptor.field
     opts = gfk.model._meta
     return opts.get_field(gfk.ct_field), opts.get_field(gfk.fk_field)
@@ -386,7 +415,10 @@ def deferred_key(descriptor: Any, instance: Any) -> str | None:
     """The first deferred attname the fetcher's many-path reads on ``instance`` (:func:`deferred_read`
     of its :func:`key_fields`; the target pk of a generic foreign key only with a content type)."""
     fields = key_fields(descriptor)
-    if isinstance(descriptor, ForwardManyToOneDescriptor | ReverseOneToOneDescriptor):
+    if isinstance(
+        descriptor,
+        ForwardManyToOneDescriptor | ReverseOneToOneDescriptor | ReverseManyToOneDescriptor,
+    ):
         return deferred_read(fields, instance)
     ct_field, fk_field = fields
     if (attname := deferred_read((ct_field,), instance)) is not None:

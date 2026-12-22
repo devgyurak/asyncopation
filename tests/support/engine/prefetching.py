@@ -1,0 +1,293 @@
+"""``prefetch_related`` over recording drivers (#17, no database): what ``alist()`` publishes when a
+prefetch fails or is cancelled, concurrent evaluations, the loads of deferred keys, ``InScope`` and
+the fetch modes of the loaded objects."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from django.apps.registry import Apps
+from django.db import connections, models
+from django.db.models import FETCH_ONE, Prefetch  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.fields.related_descriptors import ReverseManyToOneDescriptor
+
+from asyncopation import aq
+from asyncopation.engine.prefetch import prefetch_core
+from asyncopation.engine.runner import Core, InScope, run_scopeless_core
+from harness.catalog.models import Author, Book
+from tests.support.compile_wrappers import make_wrapper
+from tests.support.engine.evaluate import ALIAS, CompileEnv
+from tests.support.engine.scopeless import (
+    AUTHOR_ROWS,
+    cached_relation,
+    saved_author,
+    three_books,
+)
+
+# (id, title, author_id) of `Book.objects.only("title", "author")`
+BOOK_ROWS = [(1, "one", 10), (2, "two", 11), (3, "three", 10)]
+
+
+def slim_books(*lookups: Any) -> Any:
+    return Book.objects.only("title", "author").prefetch_related(*lookups)
+
+
+@dataclass(frozen=True)
+class Published:
+    """What an ``alist()`` left on its QuerySet."""
+
+    error: str | None
+    cancelled: bool
+    cache_filled: bool
+    prefetch_done: bool
+    statements: int
+
+
+def _published(env: CompileEnv, queryset: Any, task: asyncio.Future[Any]) -> Published:
+    cancelled = task.cancelled()
+    error = None if cancelled else task.exception()
+    return Published(
+        type(error).__name__ if error else None,
+        cancelled,
+        queryset._result_cache is not None,
+        queryset._prefetch_done,
+        env.default.statement_calls,
+    )
+
+
+async def alist_whose_prefetch_fails(env: CompileEnv) -> tuple[Published, list[int]]:
+    """An ``alist()`` whose prefetch statement fails, then another one of the same QuerySet that
+    succeeds: the first one's state, the author pks of the second one's rows."""
+    queryset = slim_books("author")
+    env.default.queue(list(BOOK_ROWS))
+    env.default.queue(RuntimeError("the prefetch failed"))
+    task = asyncio.ensure_future(aq(queryset).alist())
+    await asyncio.wait([task])
+    state = _published(env, queryset, task)
+    env.default.queue(list(BOOK_ROWS))
+    env.default.queue(list(AUTHOR_ROWS))
+    return state, [book.author.pk for book in await aq(queryset).alist()]
+
+
+async def alist_cancelled_in_its_prefetch(env: CompileEnv) -> Published:
+    """An ``alist()`` cancelled while its prefetch statement is in flight."""
+    queryset = slim_books("author")
+    env.default.queue(list(BOOK_ROWS))
+    env.default.queue(list(AUTHOR_ROWS))
+    entered = asyncio.Event()
+
+    started: list[None] = []
+
+    async def hold() -> None:
+        started.append(None)
+        if len(started) == 2:
+            entered.set()
+            await asyncio.Event().wait()
+
+    env.default.during = hold
+    task = asyncio.ensure_future(aq(queryset).alist())
+    waiter = asyncio.ensure_future(entered.wait())
+    await asyncio.wait([task, waiter], return_when=asyncio.FIRST_COMPLETED)
+    waiter.cancel()
+    task.cancel()
+    await asyncio.wait([task])
+    return _published(env, queryset, task)
+
+
+async def alist_of_a_filled_cache(env: CompileEnv) -> tuple[list[int], bool, int]:
+    """``alist()`` twice of a QuerySet whose cache is filled and whose lookups have not run (as after
+    ``bool(qs)`` failed in its prefetch): the author pks, whether the cached rows are answered, the
+    statements."""
+    books = three_books()
+    queryset = Book.objects.prefetch_related("author")
+    queryset._result_cache = books
+    env.default.queue(list(AUTHOR_ROWS))
+    first = await aq(queryset).alist()
+    await aq(queryset).alist()
+    same = [id(book) for book in first] == [id(book) for book in books]
+    return [book.author.pk for book in first], same, len(env.default.statements)
+
+
+def answer_connections_with_wrappers(monkeypatch: Any) -> None:
+    """``connections[alias]`` creates a never-connected wrapper: Django's related managers read its
+    features while they build a QuerySet, and the fake engine of ``compile_env`` has none."""
+    monkeypatch.setattr(connections, "create_connection", make_wrapper)
+
+
+@dataclass(frozen=True)
+class Gathered:
+    same_books: bool
+    author_pks: list[list[int]]
+
+
+async def two_gathered_alists(env: CompileEnv) -> Gathered:
+    """Two concurrent ``alist()`` of one QuerySet, both past the cache check."""
+    queryset = slim_books("author")
+    for rows in (BOOK_ROWS, BOOK_ROWS, AUTHOR_ROWS, AUTHOR_ROWS):
+        env.default.queue(list(rows))
+
+    async def let_the_other_run() -> None:
+        await asyncio.sleep(0)
+
+    env.default.during = let_the_other_run
+    wrapper = aq(queryset)
+    first, second = await asyncio.gather(wrapper.alist(), wrapper.alist())
+    return Gathered(
+        [id(book) for book in first] == [id(book) for book in second],
+        [[book.author.pk for book in rows] for rows in (first, second)],
+    )
+
+
+async def prefetched_book_modes(env: CompileEnv) -> tuple[set[str], bool]:
+    """The fetch modes of books loaded through a ``Prefetch`` whose QuerySet asks for ``FETCH_ONE``,
+    and whether they share one peers list."""
+    books = Book.objects.only("title", "author").fetch_mode(FETCH_ONE)
+    env.default.queue([(10, "ann"), (11, "bob")])
+    env.default.queue(list(BOOK_ROWS))
+    authors = await aq(
+        Author.objects.only("name").prefetch_related(Prefetch("books", books))
+    ).alist()
+    loaded = [book for author in authors for book in author.books.all()]
+    return (
+        {type(book._state.fetch_mode).__name__ for book in loaded},
+        len({id(book._state.peers) for book in loaded}) == 1,
+    )
+
+
+# -- deferred keys ----------------------------------------------------------------------------
+
+
+def books_deferring_their_author() -> list[Book]:
+    books = three_books()
+    for book in books:
+        del book.__dict__["author_id"]
+    return books
+
+
+@dataclass(frozen=True)
+class KeyLoad:
+    error: str | None
+    author_pks: list[int | None]
+    params: list[tuple[Any, ...]]
+
+
+async def prefetch_with_deferred_keys(env: CompileEnv, *keys: tuple[int, int]) -> KeyLoad:
+    """Prefetch the author of three books whose ``author_id`` is deferred; the key query answers
+    ``keys`` (pk, author_id)."""
+    books = books_deferring_their_author()
+    env.default.queue(list(keys))
+    env.default.queue(list(AUTHOR_ROWS))
+    error = None
+    try:
+        await run_scopeless_core(prefetch_core(books, "author"))
+    except Exception as exc:
+        error = type(exc).__name__
+    return KeyLoad(
+        error,
+        [getattr(cached_relation(book, "author"), "pk", None) for book in books],
+        [tuple(statement.params or ()) for statement in env.default.statements],
+    )
+
+
+# -- many-valued relations --------------------------------------------------------------------
+
+
+async def books_cancelled_in_flight(env: CompileEnv) -> list[dict[str, Any]]:
+    """The prefetched caches of two authors after their ``books`` prefetch was cancelled."""
+    authors = [saved_author(10), saved_author(11)]
+    hold = env.default.hold_statements()
+    task = asyncio.ensure_future(run_scopeless_core(prefetch_core(authors, "books")))
+    await hold.wait_entered()
+    task.cancel()
+    await asyncio.wait([task])
+    assert task.cancelled()
+    return [vars(author)["_prefetched_objects_cache"] for author in authors]
+
+
+_registry = Apps()
+
+
+class Shed(models.Model):
+    class Meta:
+        app_label = "prefetching"
+        apps = _registry
+
+    def __str__(self) -> str:
+        return f"shed {self.pk}"
+
+
+class Tool(models.Model):
+    shed = models.ForeignKey(Shed, on_delete=models.CASCADE, related_name="tools")
+
+    class Meta:
+        app_label = "prefetching"
+        apps = _registry
+
+    def __str__(self) -> str:
+        return f"tool {self.pk}"
+
+
+class OwnManagerDescriptor(ReverseManyToOneDescriptor):
+    """Overrides ``__get__``: the manager is not the one the port knows."""
+
+    def __get__(self, instance: Any, cls: Any = None) -> Any:
+        return super().__get__(instance, cls)
+
+
+async def prefetch_through_an_overriding_descriptor(env: CompileEnv) -> tuple[str, str, int]:
+    """(error type, message, statements) of a prefetch through a subclass of Django's descriptor."""
+    original = Shed.__dict__["tools"]
+    Shed.tools = OwnManagerDescriptor(original.rel)  # ty: ignore[missing-attribute]
+    shed = Shed(pk=1)
+    shed._state.db = ALIAS
+    shed._state.adding = False
+    try:
+        await run_scopeless_core(prefetch_core([shed], "tools"))
+    except Exception as exc:
+        return type(exc).__name__, str(exc), len(env.default.statements)
+    finally:
+        Shed.tools = original  # ty: ignore[missing-attribute]
+    return "none", "", len(env.default.statements)
+
+
+# -- InScope ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ScopeCall:
+    answer: Any
+    sees_the_wrapper: bool
+    opened_first: bool
+
+
+async def call_in_scope(env: CompileEnv, call: Callable[[Any], Any]) -> ScopeCall:
+    seen: list[Any] = []
+
+    def recording(wrapper: Any) -> Any:
+        seen.append(connections[ALIAS] is wrapper)
+        return call(wrapper)
+
+    def core() -> Core[Any]:
+        return (yield InScope(ALIAS, recording))
+
+    answer = await run_scopeless_core(core())
+    return ScopeCall(answer, seen == [True], all(env.opened_when_wrapper_asked))
+
+
+async def failing_call_in_scope(env: CompileEnv) -> str:
+    """The error an ``InScope`` call raised, as the core caught it."""
+
+    def fail(wrapper: Any) -> None:
+        raise LookupError("in scope")
+
+    def core() -> Core[str]:
+        try:
+            yield InScope(ALIAS, fail)
+        except LookupError as exc:
+            return str(exc)
+        return "not raised"
+
+    return await run_scopeless_core(core())

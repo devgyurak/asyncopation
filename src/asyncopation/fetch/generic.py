@@ -1,7 +1,7 @@
 """The generic foreign key fetcher's cores (ADR-0010 Decisions 5, 7 and 8).
 
 ``fetch_one_core`` is ``GenericForeignKeyDescriptor.fetch_one`` (the content type on a cold cache,
-then the target) and ``fetch_many_core`` its ``fetch_many`` (the single-level prefetch core: one
+then the target) and ``fetch_many_core`` its ``fetch_many`` (the prefetch core: one
 query per content type). Both yield only ``Evaluate`` and are driven by
 ``engine.runner.run_scopeless_core``; their pure halves live in ``asyncopation._django.generic``.
 """
@@ -25,7 +25,7 @@ from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation.engine.content_types import cache_target_types, content_type_core
 from asyncopation.engine.cores import get_core
-from asyncopation.engine.prefetch_level import prefetch_level_core
+from asyncopation.engine.prefetch import prefetch_core
 from asyncopation.engine.runner import Core
 
 __all__ = ["fetch_many_core", "fetch_one_core"]
@@ -53,6 +53,9 @@ def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[bool]:
 
 def fetch_many_core(fetcher: fetch.Fetcher, missing_instances: Sequence[Any]) -> Core[None]:
     """``fetch_many`` for the peers whose relation is missing: one query per content type."""
-    yield from prefetch_level_core(
-        missing_instances, fetcher.descriptor.field.name, mode=FETCH_RAISE_PEERS
+    yield from prefetch_core(
+        missing_instances,
+        fetcher.descriptor.field.name,
+        mode=FETCH_RAISE_PEERS,
+        refuse_select_for_update=True,
     )

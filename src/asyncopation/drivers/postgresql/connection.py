@@ -299,9 +299,12 @@ class PostgresConnection:
 
     async def _fail(self, exc: Exception) -> NoReturn:
         """Discard a dead connection, then re-raise ``exc`` as its ``django.db`` class."""
-        if isinstance(exc, psycopg.Error) and (is_disconnect(exc) or self._raw.broken):
-            await self._discard()
-        raise_mapped(exc, psycopg)
+        try:
+            if isinstance(exc, psycopg.Error) and (is_disconnect(exc) or self._raw.broken):
+                await self._discard()
+            raise_mapped(exc, psycopg)
+        finally:
+            del exc  # no reference cycle through its traceback (see `raise_as`)
 
     async def _recover_from_cancel(self) -> None:
         """Leave the connection idle or discard it - never hand back an unknown state.

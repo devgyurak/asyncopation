@@ -58,6 +58,45 @@ async def begin_failing_inside_a_raw_pin(env: ExecEnv) -> FailedBegin:
     )
 
 
+@dataclass(frozen=True)
+class RefusedSecondBlock:
+    error: BaseException | None
+    failure: BaseException
+    statement_error: BaseException | None
+    """What the owner's next statement raised."""
+    depth: int
+    kept: bool
+    """The first block's state is still in the slot, marked with ``failure``."""
+    logged: list[tuple[str, str | None]]
+
+
+async def second_block_after_an_exit_that_left_its_transaction_open(
+    env: ExecEnv,
+) -> RefusedSecondBlock:
+    """Inside a raw ``pin()``, a block's COMMIT fails with an error that is not the database's, so
+    the transaction stays open; the owner then enters and exits a second block."""
+    failure = ValueError("not the database's")
+
+    async def first() -> None:
+        async with async_atomic():
+            fail_next_control(env, failure)
+
+    async with pin(ALIAS) as executor:
+        await raised_by(first())
+        state = executor.transaction
+        error = await raised_by(enter_and_exit(async_atomic()))
+        kept = (
+            state is not None
+            and executor.transaction is state
+            and state.needs_rollback
+            and state.rollback_exc is failure
+        )
+        statement_error = await raised_by(executor.fetch_all(SELECT, None))
+        return RefusedSecondBlock(
+            error, failure, statement_error, executor.depth, kept, logged(env)
+        )
+
+
 async def begin_failing(env: ExecEnv) -> FailedBegin:
     """An outermost block whose BEGIN fails."""
     failure = DatabaseError("begin failed")

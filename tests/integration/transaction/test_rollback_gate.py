@@ -13,6 +13,7 @@ from tests.support.transaction.live_gate import (
     merged_failure_then_normal_exit,
     read_after_caught_merged_failure,
     read_after_caught_savepoint_failure,
+    second_block_after_a_stopped_commit,
     timeout_caught_inside_block,
 )
 from tests.support.transaction.live_sql import cause_of
@@ -190,3 +191,15 @@ async def test_a_broken_block_returns_the_pool_to_its_baseline(table):
     # then
     assert isinstance(outcome.inner, TimeoutError)  # the statement timed out in the block
     assert outcome.pool_after == outcome.pool_before
+
+
+# --------------------------------------------------------------------------- a kept state
+async def test_a_block_after_a_failed_exit_in_a_raw_pin_is_refused_and_commits_nothing(table):
+    # when: the first block's COMMIT never reached the server
+    outcome = await second_block_after_a_stopped_commit(table)
+    # then: the second block sends nothing, and the pin exit rolls the first one back
+    assert type(outcome.error) is TransactionManagementError
+    assert outcome.error.__cause__ is outcome.first_error
+    assert outcome.controls == []
+    assert outcome.committed == []
+    assert outcome.pool == outcome.baseline

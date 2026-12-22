@@ -7,8 +7,6 @@ is imported here.
 from __future__ import annotations
 
 import functools
-from collections.abc import Generator
-from contextlib import contextmanager
 from types import ModuleType
 from typing import NoReturn
 
@@ -26,7 +24,9 @@ from django.db import (
 
 # Ported from django/db/utils.py::DatabaseErrorWrapper.__exit__ @ 6.1.3
 # Changes: the wrapper/`errors_occurred` bookkeeping is dropped; the walk is a plain function over
-# the driver's DB-API module so it also works for exceptions raised outside a `with` block.
+# the driver's DB-API module so it also works for exceptions raised outside a `with` block; the
+# mapped error is raised by functions that drop their references to it (`raise_as`), where Django's
+# `__exit__` frame keeps them.
 # The order matters: the first Django class whose driver counterpart matches wins.
 _DJANGO_ERRORS: tuple[type[Error], ...] = (
     DataError,
@@ -59,18 +59,27 @@ def map_exception(exc: BaseException, dbapi: ModuleType) -> Error | None:
     return None
 
 
+def raise_as(exc: BaseException, mapped: BaseException | None) -> NoReturn:
+    """Raise ``mapped`` from ``exc`` with its traceback, or ``exc`` itself without one.
+
+    This frame is in the traceback of what it raises: a local that still referred to the error
+    would close a reference cycle, and every frame of the traceback - with the caller's rows and
+    parameters - would live until the cyclic GC runs. So it drops its references on the way out,
+    as every frame that raises an error it was given must (ADR-0003 Decision 4). That is also why
+    the drivers call functions here: ``contextlib`` keeps the error in its ``__exit__`` frame.
+    """
+    try:
+        if mapped is None:
+            raise exc
+        mapped.__traceback__ = exc.__traceback__
+        raise mapped from exc
+    finally:
+        del exc, mapped
+
+
 def raise_mapped(exc: BaseException, dbapi: ModuleType) -> NoReturn:
     """Re-raise ``exc`` as its Django class (``__cause__`` = the driver exception)."""
-    mapped = map_exception(exc, dbapi)
-    if mapped is None:
-        raise exc
-    raise mapped.with_traceback(exc.__traceback__) from exc
-
-
-@contextmanager
-def wrap_database_errors(dbapi: ModuleType) -> Generator[None]:
-    """``with`` block translating driver exceptions; everything else passes through."""
     try:
-        yield
-    except Exception as exc:
-        raise_mapped(exc, dbapi)
+        raise_as(exc, map_exception(exc, dbapi))
+    finally:
+        del exc

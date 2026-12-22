@@ -287,7 +287,9 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 ## Drivers
 
 `drivers/base.py` holds the `AsyncDriver` / `AsyncDbConnection` protocols and the frozen value
-types; `drivers/errors.py` ports Django's `DatabaseErrorWrapper` mapping. A driver connection
+types; `drivers/errors.py` ports Django's `DatabaseErrorWrapper` mapping
+(its functions drop every reference to the error they raise, so a dropped error frees the caller's
+frames at once: ADR-0003 Decision 4). A driver connection
 behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contract.md)):
 
 - **PostgreSQL** (`drivers/postgresql`): `psycopg_pool.AsyncConnectionPool` created `open=False` and
@@ -521,7 +523,8 @@ control requests (`_Begin`, `_Commit`, `_Rollback`, `_SavepointCreate`, `_Savepo
 COMMIT, RELEASE and ROLLBACK TO. Every block level enters `pin(alias)`; the outermost one creates
 the state and attaches it to the executor's `transaction` slot (removed when the exit ends the
 transaction; a state an exit left marked is removed, its error dropped, by the pin exit that
-closes the executor). A
+closes the executor, and until then a new block inside that raw `pin()` is refused with
+`TransactionManagementError`: ADR-0011 Decision 5). A
 broken executor takes Django's `closed_in_transaction` branch (no request); a block that exits
 without an exception while marked or broken rolls back and raises `TransactionManagementError`
 (after the pin exited at the outermost level). `AsyncAtomic` keeps its open blocks per task (a weak

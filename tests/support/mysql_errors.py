@@ -17,15 +17,13 @@ def asyncmy_error(name: str, *args: Any) -> Exception:
 
 
 def translated(exc: BaseException) -> BaseException:
-    """What `translate_errors()` raises for `exc` raised in its block."""
-    from asyncopation.drivers.mysql.errors import translate_errors
+    """What `raise_translated()` raises for `exc`."""
+    from asyncopation.drivers.mysql.errors import raise_translated
 
     try:
-        with translate_errors():
-            raise exc
+        raise_translated(exc)
     except BaseException as raised:
         return raised
-    raise AssertionError("translate_errors must not swallow")
 
 
 def translated_class(exc: BaseException) -> type[BaseException]:

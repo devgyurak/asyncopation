@@ -16,6 +16,7 @@ from tests.support.afetch_unit import (
 )
 from tests.support.generic_unit import (
     AUTHOR_TYPE,
+    BOOK_ROW,
     BOOK_TYPE,
     MODES,
     NOTE_TYPE,
@@ -28,6 +29,7 @@ from tests.support.generic_unit import (
     cache_type,
     cached_type,
     cached_types,
+    cached_types_of,
     cancelled_in_statement,
     cancelled_in_the_target_type_statement,
     comments,
@@ -304,12 +306,15 @@ async def test_the_type_of_a_target_on_the_instance_s_alias_is_looked_up_once(co
 async def test_a_group_s_type_is_looked_up_on_its_last_instance_s_alias(compile_env):
     # given: id 7 is the author type on `default` and the book type on `other`
     cache_type()
+    cache_type(BOOK_TYPE)  # the loaded book's own type
     cache_type((7, "catalog", "book"), alias="other")
     peers = two_aliases()
     # when
-    outcome = await run(compile_env, peers[0], "target", [])
-    # then: Django takes the last instance of the group for the alias
+    outcome = await run(compile_env, peers[0], "target", [BOOK_ROW])
+    # then: Django takes the last instance of the group for the alias, and matches each instance
+    # with the type its own alias gives the id
     assert tables(outcome) == ["catalog_book"]
+    assert cached_types_of(peers, "target") == ["NoneType", "Book"]
 
 
 async def test_comments_without_an_object_id_ask_for_no_target(compile_env):
@@ -353,6 +358,20 @@ async def test_a_cancelled_target_type_query_assigns_no_target(compile_env):
     # then
     assert cancelled is True
     assert cached_pks(peers, "target") == ("<missing>", "<missing>")
+
+
+async def test_a_cancelled_target_type_query_assigns_no_target_on_the_one_path(
+    compile_env, monkeypatch
+):
+    # given: a key that names a proxy, so the loaded target's concrete type is looked up
+    cache_type(PROXY_TYPE)
+    patch_type_model(monkeypatch, AuthorProxy)
+    remark = proxy_remark(10)
+    # when
+    cancelled = await cancelled_in_statement(compile_env, remark, [AUTHOR_ROWS[10]], at=2)
+    # then
+    assert cancelled is True
+    assert cached(remark, "target") == "<missing>"
 
 
 async def test_a_content_type_without_a_model_fails_as_in_django(compile_env):

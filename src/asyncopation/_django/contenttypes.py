@@ -139,9 +139,9 @@ class LoadContentType:
 def _alias_manager(alias: str | None) -> tuple[Any, str]:
     """``ContentType.objects.db_manager(alias)`` and its alias (``None``: the router's), resolved
     once: Django's ``self.db`` asks the router at every step."""
-    content_types = manager().db_manager(alias)
-    resolved = content_types.db
-    return manager().db_manager(resolved), resolved
+    if alias is None:
+        alias = manager().db_manager(None).db
+    return manager().db_manager(alias), alias
 
 
 # Ported from django/contrib/contenttypes/models.py::ContentTypeManager.get_for_id, ContentTypeManager.get_for_model @ 6.1.3

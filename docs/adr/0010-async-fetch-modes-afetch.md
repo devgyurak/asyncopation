@@ -866,7 +866,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   that names a proxy model runs during `afetch()` instead of at the next read (Decision 7's mark,
   next to the multi-database one above); a subclass that overrides a ported method is refused, where
   Django calls the override; the one-path never overwrites an object another task cached during the
-  await (`__get__` runs again and answers it when it matches the key).
+  await (`__get__` runs again and answers it when it matches the key); and on the many-path a later
+  peer's failing ContentType lookup (`gfk_key`) assigns no peer, where Django has already assigned
+  the earlier ones.
 - *Added 2026-12-01 (#15, PR #95):* deliberate divergences of the deferred fields: the many-path
   re-checks the pk it recorded instead of reading it at assignment, and the one-path skips its whole
   write-back (and drops its no-row `DoesNotExist`) when the attname appeared or the pk changed during

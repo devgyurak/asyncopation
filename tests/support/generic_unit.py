@@ -22,17 +22,20 @@ from tests.support.afetch_unit import (
     AUTHOR_ROWS,
     LockingManager,
     Run,
+    cached,
     entered_or_failed,
     peered,
     run,
     saved,
 )
 from tests.support.engine import routers
+from tests.support.engine.catalog import BOOK_ROWS
 from tests.support.engine.evaluate import ALIAS, CompileEnv
 from tests.support.related_managers import isolated_content_type_cache
 
 AUTHOR_TYPE = (7, "catalog", "author")
 BOOK_TYPE = (9, "catalog", "book")
+BOOK_ROW = (10, *BOOK_ROWS[0][1:])
 NOTE_TYPE = (30, "generic_unit", "lockednote")
 PROXY_TYPE = (31, "generic_unit", "authorproxy")
 
@@ -130,6 +133,11 @@ def two_aliases() -> list[Comment]:
     return [first, last]
 
 
+def cached_types_of(objects: list[Any], name: str) -> list[str]:
+    """The class name of what each object's relation ``name`` has cached."""
+    return [type(cached(obj, name)).__name__ for obj in objects]
+
+
 async def cancelled_in_the_target_type_statement(env: CompileEnv, comments_: list[Comment]) -> bool:
     """The many-path with every model read from ``other``, cancelled while the query for the loaded
     targets' own ContentType is in flight there."""
@@ -141,7 +149,7 @@ async def cancelled_in_the_target_type_statement(env: CompileEnv, comments_: lis
 
 
 async def cancelled_in_statement(
-    env: CompileEnv, comment: Comment, *rows: Any, at: int, driver: Any = None
+    env: CompileEnv, comment: Comment | Remark, *rows: Any, at: int, driver: Any = None
 ) -> bool:
     """``afetch(comment, "target")`` cancelled while ``driver``'s (``default``'s) statement number
     ``at`` is in flight."""
@@ -182,6 +190,11 @@ async def run_routed_targets(env: CompileEnv, comments_: list[Comment], *types: 
 class FetchOneOverridingDescriptor(GenericForeignKeyDescriptor):
     def fetch_one(self, instance: Any) -> None:
         super().fetch_one(instance)
+
+
+class QuerysetsOverridingDescriptor(GenericForeignKeyDescriptor):
+    def get_prefetch_querysets(self, instances: Any, querysets: Any = None) -> Any:
+        raise AssertionError("the port must refuse this descriptor")
 
 
 class FetchManyOverridingDescriptor(GenericForeignKeyDescriptor):
@@ -227,8 +240,15 @@ class Remark(models.Model):
 setattr(Remark, "one", FetchOneOverridingDescriptor(Remark._meta.get_field("target")))  # noqa: B010
 setattr(Remark, "many", FetchManyOverridingDescriptor(Remark._meta.get_field("target")))  # noqa: B010
 
+setattr(Remark, "prefetched", QuerysetsOverridingDescriptor(Remark._meta.get_field("target")))  # noqa: B010
+
 # attribute -> the overridden method the refusal names
-OVERRIDES = {"one": "fetch_one", "many": "fetch_many", "typed": "get_content_type"}
+OVERRIDES = {
+    "one": "fetch_one",
+    "many": "fetch_many",
+    "prefetched": "get_prefetch_querysets",
+    "typed": "get_content_type",
+}
 MODES = {"peers": AFETCH_PEERS, "one": AFETCH_ONE}
 
 

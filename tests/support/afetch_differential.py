@@ -243,6 +243,18 @@ GENERIC_CASES: dict[str, Case] = {
     "comment-deferred-content-type-target": Case(
         six_comments("body", "object_id"), "target", content_types="warm"
     ),
+    "comment-deferred-content-type-cached-none-target": Case(
+        six_comments("body", "object_id"),
+        "target",
+        content_types="warm",
+        prepare=_cache_no_target,
+    ),
+    "comment-deferred-object-id-cached-none-target": Case(
+        six_comments("body", "content_type"),
+        "target",
+        content_types="warm",
+        prepare=_cache_no_target,
+    ),
     "comment-deferred-keys-target-cold": Case(six_comments("body"), "target", content_types="cold"),
     "comment-deferred-peer-object-id-target": Case(
         six_comments("body", "content_type"),
@@ -488,6 +500,9 @@ _GENERIC_STATEMENTS = {
     "unsaved-comment-target": (0, 0),
     "comment-deferred-object-id-target": (3, 2),
     "comment-deferred-content-type-target": (3, 2),
+    # Django reads the keys before the relation cache
+    "comment-deferred-content-type-cached-none-target": (1, 1),
+    "comment-deferred-object-id-cached-none-target": (1, 1),
     "comment-deferred-keys-target-cold": (6, 4),
     "comment-deferred-peer-object-id-target": (3, 1),
 }

@@ -1004,7 +1004,7 @@ signatures = { get_forward_related_filter = "(self, obj)", get_reverse_related_f
 owner = "django.db.models.base.Model"
 names = ["_is_pk_set", "get_deferred_fields", "_base_manager"]
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py"]
-reason = "The unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, as Django's do"
+reason = "The unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, and of the generic foreign key's `fetch_one` (`ContentType.get_object_for_this_type`), as Django's do"
 verified_against = "6.1.3"
 signatures = { _is_pk_set = "(self, meta=None)", get_deferred_fields = "(self)" }
 
@@ -1012,7 +1012,7 @@ signatures = { _is_pk_set = "(self, meta=None)", get_deferred_fields = "(self)" 
 owner = "django.db.models.base.ModelState"
 names = ["db", "adding"]
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/engine/content_types.py", "src/asyncopation/fetch/generic.py"]
-reason = "Copied from the child onto the MTI parent the ported `ForwardOneToOneDescriptor.get_object` builds from the child's columns; `db` is the alias of the deferred-field `fetch_many` (the first live peer's) and is copied from `refresh_from_db`'s instance by the ported write-back"
+reason = "Copied from the child onto the MTI parent the ported `ForwardOneToOneDescriptor.get_object` builds from the child's columns; `db` is the alias of the deferred-field `fetch_many` (the first live peer's) and is copied from `refresh_from_db`'s instance by the ported write-back, and is the alias of the generic foreign key's target and ContentType lookups, as the ported `GenericForeignKeyDescriptor` methods read it"
 verified_against = "6.1.3"
 
 [[attribute]]

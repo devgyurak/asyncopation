@@ -163,18 +163,11 @@ CALLS: dict[str, Call] = {
     "in-bulk-with-a-prefetch": _call(
         lambda: books().prefetch_related("author"), "in_bulk", _pks(0, 1, 2)
     ),
-    "in-bulk-of-a-deferred-key": _call(
-        lambda: Author.objects.defer("email"),
-        "in_bulk",
-        ["author-1@example.com"],
-        field_name="email",
-    ),
 }
 CALL_NAMES = list(CALLS)
 WITHOUT_ROWS = {
     "in-bulk-by-any-field",
     "in-bulk-by-an-unknown-field",
-    "in-bulk-of-a-deferred-key",
     "in-bulk-of-a-slice",
     "in-bulk-of-nothing",
     "in-bulk-of-nothing-by-any-field",
@@ -214,12 +207,16 @@ def _error(exc: Exception) -> tuple[str, str]:
 async def compared(name: str) -> Compared:
     """One call on both sides."""
     build, method, given, kwargs = CALLS[name]
-    args = await in_sync(lambda: [arg() if callable(arg) else arg for arg in given])
+
+    def arguments() -> list[Any]:  # for one side: an iterator is read once
+        return [arg() if callable(arg) else arg for arg in given]
+
+    django_args, args = await in_sync(lambda: (arguments(), arguments()))
 
     def django() -> Outcome:
         with _sync_statements() as log:
             try:
-                value = getattr(build(), method)(*args, **kwargs)
+                value = getattr(build(), method)(*django_args, **kwargs)
             except Exception as exc:
                 return Outcome(None, _error(exc), log)
         return Outcome(described(value), None, log)
@@ -231,6 +228,30 @@ async def compared(name: str) -> Compared:
         except Exception as exc:
             return Compared(expected, Outcome(None, _error(exc), log))
     return Compared(expected, Outcome(described(value), None, log))
+
+
+KEY_DEFERRED: dict[str, Callable[[], Any]] = {
+    "defer": lambda: Author.objects.defer("email", "name"),
+    "only": lambda: Author.objects.only("name"),
+    "loaded-by-only": lambda: Author.objects.only("email"),
+    "loaded-by-defer": lambda: Author.objects.defer("name"),
+}
+
+
+async def in_bulk_by_a_deferred_key(name: str) -> tuple[Any, Any, int, int]:
+    """``in_bulk(field_name="email")`` of a QuerySet that may defer it: (Django's answer, ours, its
+    statements, ours). The snapshots tell which fields are loaded."""
+    emails = ["author-1@example.com", "author-2@example.com"]
+
+    def django() -> tuple[Any, int]:
+        with _sync_statements() as log:
+            found = KEY_DEFERRED[name]().in_bulk(emails, field_name="email")
+        return described(found), len(log)
+
+    expected, count = await in_sync(django)
+    with _async_statements() as log:
+        found = await aq(KEY_DEFERRED[name]()).ain_bulk(emails, field_name="email")
+    return expected, described(found), count, len(log)
 
 
 async def filled_cache_answers() -> tuple[bool, bool, int]:

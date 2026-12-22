@@ -8,7 +8,8 @@ requests is ``asyncopation.engine.cores.in_bulk_core``. No awaits and no I/O.
 
 # Ported from django/db/models/query.py::QuerySet.in_bulk @ 6.1.3
 # Changes: split around `connections[self.db].ops.bulk_batch_size()` and the evaluation; the
-# QuerySets evaluated are engine-owned clones in the raising fetch mode.
+# QuerySets evaluated are engine-owned clones in the raising fetch mode; a `field_name` the QuerySet
+# defers is selected (`_with_the_key`), where Django loads it with one query per instance.
 
 from __future__ import annotations
 
@@ -82,7 +83,8 @@ def prepare(self: Any, id_list: Any = None, *, field_name: str = "pk") -> InBulk
     )
 
     if issubclass(self._iterable_class, ModelIterable):
-        # Raise an AttributeError if field_name is deferred.
+        if field_name != "pk":
+            qs = _with_the_key(qs, opts.get_field(field_name))
         get_key = operator.attrgetter(field_name)
 
     elif issubclass(self._iterable_class, ValuesIterable):
@@ -134,6 +136,20 @@ def prepare(self: Any, id_list: Any = None, *, field_name: str = "pk") -> InBulk
         get_key=get_key,
         get_obj=get_obj,
     )
+
+
+def _with_the_key(queryset: Any, field: Any) -> Any:
+    """``queryset`` with ``field`` loaded although ``defer()`` / ``only()`` left it out: ``result``
+    reads it on every instance, which would load it lazily."""
+    names, defer = queryset.query.deferred_loading
+    names = set(names)
+    key = {field.name, field.attname}
+    loaded = names - key if defer else names | {field.name}
+    if not names or loaded == names or (not defer and key & names):
+        return queryset
+    queryset = queryset._chain()
+    queryset.query.deferred_loading = frozenset(loaded), defer
+    return queryset
 
 
 def batches(bulk: InBulk, batch_size: int) -> list[Any]:

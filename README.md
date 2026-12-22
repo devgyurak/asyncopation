@@ -126,6 +126,10 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   time), and other queries can run in the loop.
 - `prefetch_related()` and `afetch()` load relations for one chunk at a time.
 
+`ain_bulk(field_name=...)` selects a `field_name` that `defer()` / `only()` left out together with the
+rows, where Django loads it with one query per object. A relation as the key (`author`)
+is not loaded for you: add `select_related("author")`, or use its column (`author_id`).
+
 `prefetch_related()` takes what Django's does: names, nested lookups, `Prefetch` objects with a
 QuerySet (sliced ones too) and `to_attr`, `GenericPrefetch`, and every relation (foreign keys and
 one-to-ones both ways, many-to-many, generic foreign keys and generic relations), and runs Django's

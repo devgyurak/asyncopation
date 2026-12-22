@@ -13,6 +13,7 @@ from tests.support.read_methods import (
     explained,
     fetched_while_iterating,
     filled_cache_answers,
+    in_bulk_by_a_deferred_key,
     iterated,
     left_early,
     read_on_after_the_block,
@@ -33,6 +34,19 @@ async def test_an_in_bulk_case_finds_rows(async_env, name):
     outcome = await compared(name)
     # then: the comparison above is not vacuous
     assert outcome.django.value
+
+
+@pytest.mark.parametrize(
+    ("name", "django_statements"),
+    [("defer", 3), ("only", 3), ("loaded-by-only", 1), ("loaded-by-defer", 1)],
+)
+async def test_in_bulk_loads_a_deferred_key_with_the_rows(async_env, name, django_statements):
+    # when
+    expected, ours, django_count, our_count = await in_bulk_by_a_deferred_key(name)
+    # then: the same instances with the same fields loaded, without Django's query per instance
+    assert len(expected) == 2
+    assert ours == expected
+    assert (django_count, our_count) == (django_statements, 1)
 
 
 async def test_contains_reads_a_filled_cache_without_a_query(async_env):

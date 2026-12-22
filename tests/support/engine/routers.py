@@ -42,6 +42,19 @@ class SplitRouter:
         return "primary"
 
 
+WRITE_TO_OTHER_PATH = "tests.support.engine.routers.WriteToOtherRouter"
+
+
+class WriteToOtherRouter:
+    """Reads go to ``default``, writes to ``other`` (both have a recording driver)."""
+
+    def db_for_read(self, model: Any, **hints: Any) -> str:
+        return "default"
+
+    def db_for_write(self, model: Any, **hints: Any) -> str:
+        return "other"
+
+
 RAISING_WRITE_PATH = "tests.support.engine.routers.RaisingWriteRouter"
 
 

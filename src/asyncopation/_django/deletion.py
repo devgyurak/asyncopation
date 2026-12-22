@@ -469,9 +469,17 @@ class CollectorState:
 
 
 _DJANGO_RAW_DELETE = vars(QuerySet)["_raw_delete"]
+_DJANGO_UPDATE = vars(QuerySet)["update"]
 
 
 def overrides_raw_delete(queryset: Any) -> bool:
     """Whether the class of a fast-delete QuerySet overrides ``_raw_delete``, which Django's
     ``Collector.delete`` calls for it and ``raw_delete_core`` would bypass (ADR-0013 Decision 1)."""
     return getattr(type(queryset), "_raw_delete", _DJANGO_RAW_DELETE) is not _DJANGO_RAW_DELETE
+
+
+def overrides_update(queryset: Any) -> bool:
+    """Whether the class of a lazy field update's QuerySet overrides ``update``, which Django's
+    ``Collector.delete`` calls for it and ``update_queryset_core`` would bypass (ADR-0013
+    Decision 1)."""
+    return getattr(type(queryset), "update", _DJANGO_UPDATE) is not _DJANGO_UPDATE

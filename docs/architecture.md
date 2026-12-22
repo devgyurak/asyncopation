@@ -207,7 +207,8 @@ through `_base_manager` and runs routers and model code) is `Collector.collect`:
 truthiness is an `Evaluate`, `get_del_batches` a `BatchSize`, the RESTRICT check an `Evaluate`,
 CASCADE a `yield from`; the related QuerySets drop the base manager's `prefetch_related` lookups,
 the rows of a PROTECT / RESTRICT relation are loaded whole (not `.only()`: they end up in the
-error), a fast-delete QuerySet whose class overrides `_raw_delete` is refused; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
+error), a fast-delete QuerySet whose class overrides `_raw_delete` is refused, and so is a `SET_NULL` /
+`SET(value)` relation whose QuerySet class overrides `update`; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
 (identity, `SKIP_COLLECTION`, the `SET(...)` closure's shape) and run inline; `SET(callable)`,
 custom handlers and - until #22's last PR - multi-table parents and `GenericRelation` raise
 `NotImplementedError`, all before any write. `CollectorState` in `_django.deletion` is the

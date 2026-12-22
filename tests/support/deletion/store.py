@@ -39,28 +39,36 @@ from harness.catalog.models import (
     Venue,
 )
 from tests.support.deletion.models import (
+    Anchor,
     Badge,
     Bale,
     Bin,
     Branch,
     Clamp,
+    Cleat,
     Composer,
     Crate,
     CustomTarget,
     Dock,
     Gate,
+    Jetty,
     Latch,
     LatchNote,
     Leaf,
     Lid,
     LookalikeTarget,
     Node,
+    Oar,
     Owner,
+    Pier,
     Pin,
     PinNote,
+    Pontoon,
+    Quay,
     Record,
     Root,
     Shelf,
+    Skiff,
     Stake,
     Stub,
     Target,
@@ -293,6 +301,16 @@ def _review_rows() -> list[Model]:
         # wharf-1: one bale, its base manager's QuerySet class inherits the override (t7)
         Wharf(pk=1, name="wharf-1"),
         Bale(pk=1, wharf_id=1),
+        # pier-1 / quay-1: rows referenced through base managers overriding update()
+        Pier(pk=1, name="pier-1"),
+        Quay(pk=1, name="quay-1"),
+        Pontoon(pk=1, name="pontoon-1"),
+        Anchor(pk=1, pontoon_id=1),
+        # jetty-1: a cleat (SET_DEFAULT) and a skiff with an oar (a nullable CASCADE)
+        Jetty(pk=1, name="jetty-1"),
+        Cleat(pk=1, jetty_id=1),
+        Skiff(pk=1, jetty_id=1),
+        Oar(pk=1, skiff_id=1),
     ]
 
 

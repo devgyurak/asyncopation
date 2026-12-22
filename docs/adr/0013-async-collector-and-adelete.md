@@ -33,6 +33,11 @@
 - Depends on amendments made in the same PR: ADR-0001 Decision 3, ADR-0002 Decision 2, ADR-0007 Decisions 1 and 3,
   ADR-0011 Decisions 1, 7 and 8. Depends on PR #83 (`_django/contenttypes.py`; ADR-0012 arrives with it) for
   #22's last PR (open); PR #70 (asyncmy) is merged.
+- Amended: 2026-12-22 (#22, PR #94) - Decision 1 (the collect core also refuses a lazy field update,
+  `SET_NULL` or `SET(value)`, whose QuerySet class overrides `update()`), Decision 10 (the same
+  refusal in the divergence list; which failures of an `adelete()` caught inside a block leave it
+  marked) and the Validation item on refused overrides; approved by: to be confirmed in the PR
+  review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 4 changes applied)
 
 ## Context
 Plan §4.4 lists `Collector.collect` among the Django code that runs queries while it builds its
@@ -151,7 +156,14 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    ignore the override and hard-delete with cascades, irreversibly, where `qs.delete()` and
    Django's `qs.adelete()` call it. The collect core refuses in the same way a fast-delete
    QuerySet of a related model (its base manager's QuerySet class) that overrides `_raw_delete`,
-   before any write. The instance form has the same hazard when the model class overrides `Model.delete()`
+   before any write. *Amended 2026-12-22 (#22, PR #94): and, before any write too, a `SET_NULL` or
+   `SET(value)` relation whose related QuerySet class overrides `update()`: Django's
+   `Collector.delete` updates those rows with `update()` on that QuerySet, unevaluated, so it calls
+   the override, which the ported UPDATE would bypass. The refusal does not depend on whether a row
+   references the deleted ones: once its collect phase succeeds, Django calls `update()` in either
+   case. `SET_DEFAULT`, and the NULL update of a nullable CASCADE where constraint checks cannot be deferred, are not refused:
+   Django evaluates those rows and updates them with `UpdateQuery.update_batch`, never with
+   `update()`.* The instance form has the same hazard when the model class overrides `Model.delete()`
    (Django's `Model.adelete` calls the override); whether `adelete(obj)` refuses it the same way is
    decided in #22's last PR. Instances reached by cascade are deleted without calling
    `Model.delete`, as in Django. The delete query also drops its `prefetch_related` lookups, and so does every QuerySet
@@ -352,7 +364,11 @@ in the engine, and one more `await` boundary between collecting and deleting tha
     - `adelete()` on `aq(manager)` and `Model.aobjects.delete` / `adelete` raise `AttributeError`
       (Decision 1); a QuerySet whose class overrides `delete()`, `adelete()` or `_raw_delete()`
       is refused with `NotImplementedError` (Decision 1) - a `_raw_delete()` override also when
-      the QuerySet is not fast-deletable and Django would not call it;
+      the QuerySet is not fast-deletable and Django would not call it; *amended 2026-12-22 (#22,
+      PR #94): a related QuerySet class that overrides `update()` is refused as soon as `collect`
+      reaches it through a `SET_NULL` or `SET(value)` relation (Decision 1), also when Django's
+      `collect` would go on to raise `ProtectedError` or `RestrictedError` and never call
+      `update()`;*
     - the `prefetch_related` lookups of a related model's `_base_manager` are dropped too
       (Decision 1), and PROTECT / RESTRICT objects are loaded whole (Decision 4);
     - `delete_core` decides the single-object fast path (`can_fast_delete(instance)`, which reads
@@ -413,6 +429,13 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       #97 (ADR-0005 Decisions 6 and 7 point there);
     - an `adelete()` failure caught inside `async_atomic` leaves the transaction marked, so the
       block raises at its exit (ADR-0011 Decision 7), where Django's block rolls back silently;
+      *amended 2026-12-22 (#22, PR #94): this holds for a failure of the delete phase (a database
+      error, a receiver's exception) in the task that owns the block. A failure of the collect phase
+      comes before the delete's `async_atomic` and marks nothing: after a `ProtectedError`, a
+      `RestrictedError` (as in Django) or a refusal the block goes on and commits. A database error
+      of a collect read does not mark it either, but leaves the transaction as the database left it
+      (PostgreSQL refuses further statements and rolls back at COMMIT, as under Django), and a lost
+      connection breaks the block (ADR-0011 Decision 7);*
     - no parallel `Batch` in the collect phase; no `force_collection`; the deferred MTI parents in
       one query (Decision 9).
 
@@ -446,7 +469,9 @@ This makes the collector items of ADR-0007 Validation concrete:
   module.
 - unit: a QuerySet class overriding `delete()`, `adelete()` or `_raw_delete()` raises
   `NotImplementedError` when `adelete()` is called, before any request; a related model's
-  fast-delete QuerySet overriding `_raw_delete()` is refused by the collect core before any write;
+  fast-delete QuerySet overriding `_raw_delete()` is refused by the collect core before any write
+  *(amended 2026-12-22 (#22, PR #94): and so is a `SET_NULL` / `SET(value)` relation whose QuerySet
+  class overrides `update()`)*;
   no `SendSignal` request without listeners, and a receiver connected by an earlier receiver is
   sent the later instances.
 - differential: PROTECT / RESTRICT error objects are fully loaded with Django's statement count;

@@ -4,7 +4,8 @@ ADR-0013 Decision 1, re-review r1 / r2 of #22): a fast delete whose QuerySet cla
 empties the caller's result cache, and the wrapper reads again through a `FETCH_RAISE_PEERS`
 clone; a prefetched manager wrapper (`Model.aobjects.all()` of a manager that hands out an
 evaluated QuerySet) is no longer shared by `all()` once its rows are deleted. The same holds for a
-QuerySet class that only inherits a `_raw_delete` override. A documented limit is characterized:
+QuerySet class that only inherits a `_raw_delete` override, and for a SET_NULL relation whose
+QuerySet class overrides `update`. A documented limit is characterized:
 another wrapper over the same QuerySet object reads it in the caller's fetch mode."""
 
 from asyncopation import aq
@@ -16,8 +17,9 @@ from tests.support.deletion.fake_adelete import (
     evaluated_rims,
     fast_delete_of_one_rim,
     fetch_mode_name,
+    routed_adelete,
 )
-from tests.support.deletion.models import Dock, Kept, Wharf
+from tests.support.deletion.models import Dock, Kept, Pier, Wharf
 from tests.support.deletion.scripted import missing_words
 
 
@@ -46,6 +48,19 @@ async def test_adelete_refuses_a_fast_delete_whose_queryset_inherits_a_raw_delet
     # then: the wharf was read; no BEGIN, no DELETE
     assert type(deleted.error) is NotImplementedError
     assert missing_words(deleted.error, ("InheritedRawDeleteQuerySet", "_raw_delete()")) == []
+    assert deleted.kinds == ["fetch_all"]
+
+
+async def test_adelete_refuses_a_set_null_whose_queryset_overrides_update_before_any_write(
+    compile_env,
+):
+    # given: pier-1's buoys are updated through Buoy's base manager (UpdatingQuerySet)
+    wrapper = aq(Pier.objects.filter(name="pier-1"))
+    # when
+    deleted = await adelete_on_fake_driver(compile_env, wrapper, [(1, "pier-1")])
+    # then: the pier was read; no BEGIN, no UPDATE
+    assert type(deleted.error) is NotImplementedError
+    assert missing_words(deleted.error, ("UpdatingQuerySet", "update()", "#22")) == []
     assert deleted.kinds == ["fetch_all"]
 
 
@@ -81,6 +96,14 @@ async def test_adelete_of_an_evaluated_queryset_reads_again_through_a_raising_cl
     assert len(rows) == 1
     assert fetch_mode_name(wrapper.queryset) == "FetchRaisePeers"
     assert cached_rows(queryset) is None
+
+
+async def test_adelete_reads_and_deletes_on_the_write_router_s_alias(compile_env):
+    # when: the router reads from `default` and writes to `other`
+    on_default, on_other = await routed_adelete(compile_env)
+    # then: as in Django, the collect reads the alias it deletes from
+    assert on_default == []
+    assert on_other == ["fetch_all", "begin", "execute", "execute", "commit"]
 
 
 # --------------------------------------------------------------------------- a documented limit

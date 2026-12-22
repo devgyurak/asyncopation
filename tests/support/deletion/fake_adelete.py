@@ -14,10 +14,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.db.models import QuerySet
+from django.test import override_settings
 
+from asyncopation import aq
 from asyncopation.testing import ExecResult
-from harness.catalog.models import Rim
+from harness.catalog.models import Rim, Spoke
+from tests.support.engine import routers
 from tests.support.engine.evaluate import ALIAS, CompileEnv
+
+SPOKE_ROW = (101, 11, 0)
+"""``(id, hub_id, position)`` of the spoke ``routed_adelete`` deletes."""
 
 RIM_ROW = (301, 101, "rim-1")
 """``(id, spoke_id, label)`` of the rim the fake driver answers a ``Rim`` read with."""
@@ -71,6 +77,15 @@ async def fast_delete_of_one_rim(env: CompileEnv, wrapper: Any) -> Deleted:
     return await adelete_on_fake_driver(env, wrapper, ExecResult(rowcount=1))
 
 
+async def routed_adelete(env: CompileEnv) -> tuple[list[str], list[str]]:
+    """``adelete()`` of one spoke (read) and its rims (fast-deleted) under a router that reads from
+    ``default`` and writes to ``other``: the driver calls on each."""
+    env.other.queue([SPOKE_ROW], ExecResult(rowcount=1), ExecResult(rowcount=1))
+    with override_settings(DATABASE_ROUTERS=[routers.WRITE_TO_OTHER_PATH]):
+        await aq(Spoke.objects.filter(pk=SPOKE_ROW[0])).adelete()
+    return env.default.kinds(), env.other.kinds()
+
+
 async def alist_on_fake_driver(env: CompileEnv, wrapper: Any) -> list[Any]:
     """``await wrapper.alist()`` answered with ``RIM_ROW``."""
     env.default.queue([RIM_ROW])
@@ -87,4 +102,5 @@ __all__ = [
     "fast_delete_of_one_rim",
     "fetch_mode_name",
     "result_items",
+    "routed_adelete",
 ]

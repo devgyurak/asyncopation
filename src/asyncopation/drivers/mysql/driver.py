@@ -11,7 +11,7 @@ from django.db import OperationalError
 from asyncopation._django.mysql import MYSQL_SERVER_DATA_SQL
 from asyncopation.drivers.base import Capabilities, PoolStats
 from asyncopation.drivers.mysql.connection import MySQLConnection
-from asyncopation.drivers.mysql.errors import is_disconnect, translate_errors
+from asyncopation.drivers.mysql.errors import is_disconnect, raise_translated
 from asyncopation.drivers.mysql.server_data import MySQLServerData
 from asyncopation.drivers.mysql.settings import MySQLConfig, build_config
 
@@ -68,10 +68,12 @@ class MySQLDriver:
         config = self._config
         data = await self._probe()
         server_version = data.server_version  # parsed before any pool exists: it can raise
-        with translate_errors():
+        try:
             pool = await asyncmy.create_pool(
                 **config.pool_kwargs, **config.pooled_kwargs(sql_auto_is_null=data.sql_auto_is_null)
             )
+        except Exception as exc:
+            raise_translated(exc)
         self._pool = pool
         self._server_data = data
         self._capabilities = Capabilities(
@@ -124,7 +126,7 @@ class MySQLDriver:
 
     async def _probe(self) -> MySQLServerData:
         """First, direct connection: runs Django's ``mysql_server_data`` ``SELECT`` once."""
-        with translate_errors():
+        try:
             raw = await asyncmy.connect(**self._config.conn_kwargs)
             try:
                 async with raw.cursor() as cursor:
@@ -133,6 +135,8 @@ class MySQLDriver:
             finally:
                 await raw.ensure_closed()
             return MySQLServerData.from_row(row)
+        except Exception as exc:
+            raise_translated(exc)
 
 
 class _Borrow:
@@ -205,13 +209,14 @@ class _Borrow:
 
 
 def _raise_acquire_error(exc: Exception, alias: str) -> NoReturn:
-    if isinstance(exc, RuntimeError) and "closing pool" in str(exc):
-        # asyncmy: the pool is closing (a close() raced this acquire); psycopg_pool's `PoolClosed`
-        # is an OperationalError too.
-        raise OperationalError(f"the connection pool of {alias!r} is closed") from exc
-    with translate_errors():
-        raise exc
-    raise exc  # unreachable: translate_errors re-raises  # pragma: no cover
+    try:
+        if isinstance(exc, RuntimeError) and "closing pool" in str(exc):
+            # asyncmy: the pool is closing (a close() raced this acquire); psycopg_pool's
+            # `PoolClosed` is an OperationalError too.
+            raise OperationalError(f"the connection pool of {alias!r} is closed") from exc
+        raise_translated(exc)
+    finally:
+        del exc  # no reference cycle through its traceback (see `raise_as`)
 
 
 async def _drop(pool: Any, raw: Any) -> None:

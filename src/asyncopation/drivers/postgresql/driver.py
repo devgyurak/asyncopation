@@ -12,7 +12,7 @@ from asyncopation.drivers.errors import raise_mapped
 from asyncopation.drivers.postgresql import contrib_types
 from asyncopation.drivers.postgresql.connection import PostgresConnection
 from asyncopation.drivers.postgresql.contrib_types import ContribTypes
-from asyncopation.drivers.postgresql.errors import is_disconnect, translate_errors
+from asyncopation.drivers.postgresql.errors import is_disconnect
 from asyncopation.drivers.postgresql.settings import PostgresConfig, build_config
 
 
@@ -88,8 +88,10 @@ class PostgresDriver:
         )
         server_version = await self._probe(contrib)
         try:
-            with translate_errors():
-                await pool.open(wait=True)
+            await pool.open(wait=True)
+        except Exception as exc:
+            await pool.close()
+            raise_mapped(exc, psycopg, move_traceback=True)  # as in `_probe`
         except BaseException:
             await pool.close()
             raise
@@ -129,7 +131,7 @@ class PostgresDriver:
     async def _probe(self, contrib: list[ContribTypes]) -> tuple[int, ...]:
         """First, direct connection: configured like a pooled one; yields the server version and,
         with ``register_contrib_types``, appends the type OIDs to ``contrib``."""
-        with translate_errors():
+        try:
             connection_class = (
                 self._config.pool_kwargs.get("connection_class") or psycopg.AsyncConnection
             )
@@ -145,6 +147,9 @@ class PostgresDriver:
                 return divmod(raw.info.server_version, 10000)
             finally:
                 await raw.close()
+        except Exception as exc:
+            # psycopg's `connect()` keeps the error in a local of its own frame.
+            raise_mapped(exc, psycopg, move_traceback=True)
 
     async def _configure_pooled(
         self, raw: psycopg.AsyncConnection, contrib: list[ContribTypes]
@@ -188,7 +193,9 @@ class _Borrow:
         try:
             raw = await self._pool.getconn()
         except Exception as exc:  # PoolTimeout -> OperationalError (ADR-0001 Decision 8)
-            raise_mapped(exc, psycopg)
+            # psycopg_pool's waiting client keeps the timeout this one replaced, and its frame the
+            # client.
+            raise_mapped(exc, psycopg, move_traceback=True)
         self._raw = raw
         self._connection = PostgresConnection(
             raw,

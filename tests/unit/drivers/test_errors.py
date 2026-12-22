@@ -20,7 +20,7 @@ from django.db import (
     ProgrammingError,
 )
 
-from asyncopation.drivers.errors import map_exception, raise_mapped, wrap_database_errors
+from asyncopation.drivers.errors import map_exception, raise_mapped
 from tests.support.drivers import (
     custom_subclass,
     django_wrapper_class,
@@ -28,6 +28,13 @@ from tests.support.drivers import (
     instance_of,
     our_mapped_class,
     psycopg_error_classes,
+)
+from tests.support.error_cycles import (
+    CONNECTIONS,
+    TRANSLATIONS,
+    dropped_error_keeps_its_frames,
+    foreign_error_of_fail_keeps_its_frames,
+    traced,
 )
 
 
@@ -110,37 +117,41 @@ def test_raise_mapped_reraises_foreign_exception_unchanged():
     assert caught.value is original
 
 
-def test_wrap_database_errors_translates_driver_errors():
-    # when / then
-    with pytest.raises(DataError) as caught, wrap_database_errors(psycopg):
-        raise psycopg.errors.DivisionByZero("x")
-    assert isinstance(caught.value.__cause__, psycopg.errors.DivisionByZero)
-
-
-def test_wrap_database_errors_passes_foreign_exceptions_through():
+def test_raise_mapped_keeps_the_driver_traceback():
     # given
-    original = ValueError("x")
-    # when / then
-    with pytest.raises(ValueError, match="x") as caught, wrap_database_errors(psycopg):
-        raise original
-    assert caught.value is original
-
-
-def test_wrap_database_errors_does_not_touch_cancellation():
-    # given
-    original = asyncio.CancelledError()
-    # when / then
-    with pytest.raises(asyncio.CancelledError) as caught, wrap_database_errors(psycopg):
-        raise original
-    assert caught.value is original
-
-
-def test_wrap_database_errors_is_transparent_without_errors():
+    original = traced(psycopg.errors.DivisionByZero("x"))
     # when
-    with wrap_database_errors(psycopg):
-        value = 1 + 1
+    with pytest.raises(DataError) as caught:
+        raise_mapped(original, psycopg)
+    # then: the frame the driver failed in is still named
+    assert caught.traceback[-1].name == "traced"
+
+
+def test_raise_mapped_moves_the_traceback_on_request():
+    # given
+    original = traced(psycopg.OperationalError("down"))
+    # when
+    with pytest.raises(OperationalError) as caught:
+        raise_mapped(original, psycopg, move_traceback=True)
+    # then: no frame is lost, and the cause refers to none
+    assert caught.traceback[-1].name == "traced"
+    assert original.__traceback__ is None
+
+
+@pytest.mark.parametrize("translation", list(TRANSLATIONS))
+def test_a_dropped_translated_error_keeps_no_frame_alive(translation):
+    # when: the cyclic GC is off
+    kept = dropped_error_keeps_its_frames(translation)
+    # then: no reference cycle through the error's traceback
+    assert kept is False
+
+
+@pytest.mark.parametrize("vendor", list(CONNECTIONS))
+async def test_a_dropped_error_a_connection_passes_on_keeps_no_frame_alive(vendor):
+    # when: the cyclic GC is off
+    kept = await foreign_error_of_fail_keeps_its_frames(vendor)
     # then
-    assert value == 2
+    assert kept is False
 
 
 @pytest.mark.parametrize("exc_class", psycopg_error_classes(), ids=lambda c: c.__name__)

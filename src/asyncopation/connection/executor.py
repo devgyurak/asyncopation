@@ -108,6 +108,11 @@ _BROKEN_MESSAGE = (
 )
 
 
+def broken_transaction_error() -> TransactionManagementError:
+    """What the rollback gate raises (``raise ... from`` what broke or marked the transaction)."""
+    return TransactionManagementError(_BROKEN_MESSAGE)
+
+
 def describe_error(error: BaseException) -> str:
     """``repr(error)`` for a note; a failing ``__repr__`` must not replace the original."""
     try:
@@ -504,12 +509,12 @@ class PinnedExecutor:
         another task (busy) must not hide the broken-transaction error (Decision 7 (2))."""
         self.check_owner()
         if self.broken:
-            raise TransactionManagementError(_BROKEN_MESSAGE) from self.broken_by
+            raise broken_transaction_error() from self.broken_by
         if self._busy and not allow_busy:
             raise ConcurrentQueryError(_BUSY_MESSAGE)
         transaction = self.transaction
         if gated and transaction is not None and transaction.needs_rollback:
-            raise TransactionManagementError(_BROKEN_MESSAGE) from transaction.rollback_exc
+            raise broken_transaction_error() from transaction.rollback_exc
         assert self._connection is not None
         return self._connection
 

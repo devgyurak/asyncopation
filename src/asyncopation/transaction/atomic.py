@@ -35,7 +35,12 @@ from django.db import DEFAULT_DB_ALIAS
 
 from asyncopation._django.transaction import TransactionManagementError
 from asyncopation.connection import lifecycle
-from asyncopation.connection.executor import PinnedExecutor, current_executor, pin
+from asyncopation.connection.executor import (
+    PinnedExecutor,
+    broken_transaction_error,
+    current_executor,
+    pin,
+)
 from asyncopation.connection.executor import describe_error as _describe
 from asyncopation.errors import ConcurrentQueryError
 from asyncopation.transaction.core import (
@@ -422,6 +427,11 @@ class AsyncAtomic:
                 executor.transaction = state
             else:
                 state = cast(AtomicState, found)
+                if not state.atomic_blocks:
+                    # Inside a raw `pin()`, an outermost exit failed and left its state here,
+                    # marked (see `__aexit__`). A BEGIN is not a gated statement, so it is refused
+                    # here: it would clear the mark and, on MySQL, commit that block's writes.
+                    raise broken_transaction_error() from state.rollback_exc
                 check_durable(state, self.durable)
             block = Block(self.savepoint, self.durable)
             await drive(enter_core(state, block, broken=executor.broken), executor)

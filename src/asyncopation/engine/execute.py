@@ -7,7 +7,7 @@ from typing import Any
 from asyncopation.connection.executor import Executor
 from asyncopation.engine.compiled import CompiledQuery, ResultKind
 
-__all__ = ["execute_multi", "execute_rowcount", "execute_single"]
+__all__ = ["execute_multi", "execute_rowcount", "execute_single", "trimmed"]
 
 
 async def execute_multi(compiled: CompiledQuery, executor: Executor) -> list[tuple[Any, ...]]:
@@ -18,7 +18,11 @@ async def execute_multi(compiled: CompiledQuery, executor: Executor) -> list[tup
     """
     if compiled.kind is ResultKind.EMPTY:
         return []
-    rows = await executor.fetch_all(compiled.sql, compiled.params)
+    return trimmed(compiled, await executor.fetch_all(compiled.sql, compiled.params))
+
+
+def trimmed(compiled: CompiledQuery, rows: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+    """``rows`` cut to ``col_count`` when the query has extra select columns."""
     if compiled.has_extra_select:
         count = compiled.col_count
         return [row[:count] for row in rows]

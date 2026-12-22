@@ -279,8 +279,8 @@ names = [
     "get_related_populators",
     "MAX_GET_RESULTS",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/read.py", "src/asyncopation/_django/deferred.py"]
-reason = "`MAX_GET_RESULTS` bounds the `get()` query (`aget`); the iterable classes classify `QuerySet._iterable_class` by exact identity (an unknown or subclassed iterable is refused), and `FlatValuesListIterable` selects the branch of the ported `in_bulk` the deferred-field `fetch_many` reaches (`_django.deferred.bulk_query`, ADR-0010 Decision 4); `_get_from_db` binds the fetch mode to `Model.from_db` (deprecated-override shim; `_django/query.py` relies on its return shape, a `functools.partial` unless the override does not accept `fetch_mode`, pinned by `tests/unit/django_drift/test_from_db_binding_drift.py`; remove with `RemovedInDjango2028Warning`) and `get_related_populators` builds the `select_related` populators, both used by the ported materializer (ADR-0002)"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/read.py", "src/asyncopation/_django/in_bulk.py"]
+reason = "`MAX_GET_RESULTS` bounds the `get()` query (`aget`); the iterable classes classify `QuerySet._iterable_class` by exact identity (an unknown or subclassed iterable is refused), and `FlatValuesListIterable` selects the branch of the ported `in_bulk` the deferred-field `fetch_many` reaches (`_django.in_bulk.prepare`, ADR-0010 Decision 4); `_get_from_db` binds the fetch mode to `Model.from_db` (deprecated-override shim; `_django/query.py` relies on its return shape, a `functools.partial` unless the override does not accept `fetch_mode`, pinned by `tests/unit/django_drift/test_from_db_binding_drift.py`; remove with `RemovedInDjango2028Warning`) and `get_related_populators` builds the `select_related` populators, both used by the ported materializer (ADR-0002)"
 verified_against = "6.1.3"
 signatures = { _get_from_db = "(model_cls, fetch_mode)", get_related_populators = "(klass_info, select, db, fetch_mode)" }
 
@@ -382,9 +382,12 @@ names = [
     "get_initial_alias",
     "exists",
     "clear_deferred_loading",
+    "deferred_loading",
+    "add_ordering",
+    "explain_info",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py"]
-reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `delete_query_of` clears the delete query's deferred loading, ADR-0013 Decision 1; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does; the ported `in_bulk` (`_django.deferred`) reads `is_sliced` as Django does, and the deferred-field loads refuse a base manager whose QuerySet has `select_for_update` set (ADR-0010 Decision 2)"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/in_bulk.py", "src/asyncopation/engine/cores.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py"]
+reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `delete_query_of` clears the delete query's deferred loading, ADR-0013 Decision 1; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does; the ported `in_bulk` (`_django.in_bulk`) reads `is_sliced` as Django does and takes its `field_name` out of `deferred_loading`, the ported `_earliest` (`_django.reads`) replaces the ordering, `explain_info` is set for `aexplain()` and read back by `engine.cores.explain_core`, and the deferred-field loads refuse a base manager whose QuerySet has `select_for_update` set (ADR-0010 Decision 2)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -434,16 +437,16 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_check_ordering_first_last_queryset_aggregation"]
-used_by = ["src/asyncopation/_django/query.py"]
-reason = "Called by `first_queryset` exactly where QuerySet.first() calls it: refuses first() on an unordered aggregating QuerySet"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/reads.py"]
+reason = "Called by `first_queryset` / `last_queryset` exactly where QuerySet.first() / last() call it: refuses them on an unordered aggregating QuerySet"
 verified_against = "6.1.3"
 signatures = { _check_ordering_first_last_queryset_aggregation = "(self, method)" }
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_chain"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/query.py", "src/asyncopation/_django/deletion.py"]
-reason = "Called by `delete_query_of` exactly where QuerySet.delete() calls it (ADR-0013). Called by `get_clone` for a combinator, exactly where QuerySet.get() calls it (not `all()`, which a QuerySet subclass may override to return itself): the clone `aget` limits and makes FETCH_RAISE_PEERS must never be the wrapper's own QuerySet. Also the fallback of `_own_clone`, which `get_clone` (after `filter()`) and `first_queryset` (after `order_by('pk')`) use when a subclass returns the shared QuerySet itself; the ported `prefetch_one_level` copies the given QuerySet once per instance with it (#17)"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/query.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/in_bulk.py"]
+reason = "Called by `delete_query_of` exactly where QuerySet.delete() calls it (ADR-0013). Called by `get_clone` for a combinator, exactly where QuerySet.get() calls it (not `all()`, which a QuerySet subclass may override to return itself): the clone `aget` limits and makes FETCH_RAISE_PEERS must never be the wrapper's own QuerySet. Also the fallback of `own_clone`, which `get_clone` (after `filter()`) and `first_queryset` (after `order_by('pk')`) use when a subclass returns the shared QuerySet itself; the ported `prefetch_one_level` copies the given QuerySet once per instance with it (#17); the ported `_earliest` calls it as Django does, and `in_bulk()` without an id list evaluates such a clone"
 verified_against = "6.1.3"
 signatures = { _chain = "(self)" }
 
@@ -458,8 +461,8 @@ names = [
     "_fields",
     "_known_related_objects",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
-reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does, and reset by `_django.update.clear_result_cache` after an update or delete, ADR-0013; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared); `_fetch_mode` and `_prefetch_related_lookups` written in place on the delete query and on each related QuerySet the deletion collector builds, both its own clones (ADR-0013 Decision 1)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_prefetch_done` tells `evaluate_list` whether the lookups still have to run and is set once they did, as `_fetch_all` / `_prefetch_related_objects` do; `_django/prefetch.py` moves the lookups of a level's QuerySet into the current run and fills the QuerySet of each instance's many-valued cache (`_result_cache`, `_prefetch_done`), as the ported `prefetch_one_level` does (#17); `_django/deferred.py` reads `_iterable_class` as the ported `in_bulk` does"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/in_bulk.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
+reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does, and reset by `_django.update.clear_result_cache` after an update or delete, ADR-0013; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared); `_fetch_mode` and `_prefetch_related_lookups` written in place on the delete query and on each related QuerySet the deletion collector builds, both its own clones (ADR-0013 Decision 1)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_prefetch_done` tells `evaluate_list` whether the lookups still have to run and is set once they did, as `_fetch_all` / `_prefetch_related_objects` do; `_django/prefetch.py` moves the lookups of a level's QuerySet into the current run and fills the QuerySet of each instance's many-valued cache (`_result_cache`, `_prefetch_done`), as the ported `prefetch_one_level` does (#17); `_django/in_bulk.py` reads `_iterable_class` as `in_bulk` does, `_django/reads.py` the result cache and `_fields` as `contains` does"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -538,8 +541,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.sql.query.Query"
 names = ["selected", "extra_select", "values_select", "annotation_select"]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/deferred.py"]
-reason = "Column names of `values()` / `values_list(named=True)` rows, as ValuesIterable and NamedValuesListIterable compute them; `selected` is also copied before compiling, because `Query.clone()` shares that dict and `as_sql()` of a combined query adds `__orderbycol<N>` entries to it; the ported `in_bulk` (`_django.deferred.bulk_query`) reads all four as Django does to transform the flat `values_list()` back into `values_list('pk', attname)`"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/in_bulk.py"]
+reason = "Column names of `values()` / `values_list(named=True)` rows, as ValuesIterable and NamedValuesListIterable compute them; `selected` is also copied before compiling, because `Query.clone()` shares that dict and `as_sql()` of a combined query adds `__orderbycol<N>` entries to it; the ported `in_bulk` (`_django.in_bulk.prepare`) reads all four as Django does to transform the flat `values_list()` back into `values_list('pk', attname)`"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -873,10 +876,64 @@ ported = true
 [[internal]]
 module = "django.db.models.query"
 names = ["QuerySet.in_bulk"]
-used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/engine/deferred.py"]
-reason = "Ported: the `FlatValuesListIterable` branch with an id list and `field_name=\"pk\"` that `DeferredAttribute.fetch_many` reaches: `values_list(\"pk\", attname)`, the batch size as a `BatchSize` request (`bulk_batch_size([opts.pk], id_list)` of the compile-only wrapper), one `Evaluate` per `pk__in` batch, the `{pk: value}` dictionary. AST pinned"
+used_by = ["src/asyncopation/_django/in_bulk.py", "src/asyncopation/engine/cores.py"]
+reason = "Ported whole, split at its I/O, for `ain_bulk()` and `DeferredAttribute.fetch_many`: the checks and the per-iterable key and object getters (`prepare`), the batch size as a `BatchSize` request (`bulk_batch_size([opts.pk], id_list)` of the compile-only wrapper), one `Evaluate` per `<field_name>__in` batch (or one of the whole QuerySet), the dictionary (`result`). AST pinned"
 verified_against = "6.1.3"
 ported = true
+
+[[internal]]
+module = "django.db.models.query"
+names = ["QuerySet.last", "QuerySet._earliest", "QuerySet.earliest", "QuerySet.latest", "QuerySet.contains", "QuerySet.aggregate"]
+used_by = ["src/asyncopation/_django/reads.py"]
+reason = "Ported up to their evaluation, which `engine/read.py` runs: `alast`, `aearliest`, `alatest` (through the ported `get()`), `acontains` (through the ported `exists()`) and `aaggregate` (through the ported `get_aggregation`). AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.query"
+names = ["QuerySet.aiterator"]
+used_by = ["src/asyncopation/engine/iterate.py"]
+reason = "Ported: the chunks come from an executor stream and are materialized one by one (a peers list per chunk); the prefetch of each chunk is the ported `prefetch_related_objects`; with lookups on a pinned connection the rows are fetched first. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.sql.query"
+names = ["Query.explain"]
+used_by = ["src/asyncopation/_django/reads.py"]
+reason = "Ported for `aexplain()`: the option name check and the clone with its `explain_info`, without the compiler run. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.sql.query"
+names = ["EXPLAIN_OPTIONS_PATTERN", "ExplainInfo"]
+used_by = ["src/asyncopation/_django/reads.py"]
+reason = "The option name pattern and the `explain_info` value the ported `Query.explain` uses"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.sql.compiler"
+names = ["SQLCompiler.explain_query"]
+used_by = ["src/asyncopation/_django/reads.py"]
+reason = "Ported for `aexplain()`: the plan's rows flattened into lines, from the rows the engine executed. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[attribute]]
+owner = "django.db.models.query.QuerySet"
+names = ["_validate_values_are_expressions"]
+used_by = ["src/asyncopation/_django/reads.py"]
+reason = "The check `aggregate()` starts with, called where Django calls it"
+verified_against = "6.1.3"
+signatures = { _validate_values_are_expressions = "(values, method_name)" }
+
+[[attribute]]
+owner = "django.db.models.options.Options"
+names = ["total_unique_constraints", "get_latest_by"]
+used_by = ["src/asyncopation/_django/in_bulk.py", "src/asyncopation/_django/reads.py"]
+reason = "Read by the ported `in_bulk` (is `field_name` unique) and `_earliest` (the default ordering)"
+verified_against = "6.1.3"
 
 [[internal]]
 module = "django.db.models.fields.related"
@@ -1043,8 +1100,8 @@ signatures = { get_forward_related_filter = "(self, obj)", get_reverse_related_f
 [[attribute]]
 owner = "django.db.models.base.Model"
 names = ["_is_pk_set", "get_deferred_fields", "_base_manager"]
-used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/deletion.py"]
-reason = "The unsaved check of the ported `Model.delete`, the unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, and of the generic foreign key's `fetch_one` (`ContentType.get_object_for_this_type`), as Django's do"
+used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py"]
+reason = "The unsaved check of the ported `Model.delete`, the unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, and of the generic foreign key's `fetch_one` (`ContentType.get_object_for_this_type`), as Django's do; the ported `contains` refuses an unsaved object"
 verified_against = "6.1.3"
 signatures = { _is_pk_set = "(self, meta=None)", get_deferred_fields = "(self)" }
 
@@ -1180,8 +1237,8 @@ names = [
     "order_by",
     "get_meta",
 ]
-used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
-reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early"
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py"]
+reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1194,8 +1251,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_not_support_combined_queries", "_for_write", "_clone"]
-used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
-reason = "QuerySet.update's and QuerySet.delete's combined-query check and write flag, ported in `update_query` and `delete_query_of`; `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py"]
+reason = "QuerySet.update's and QuerySet.delete's combined-query check and write flag, ported in `update_query` and `delete_query_of` (`contains_queryset` makes the same check for QuerySet.contains); `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1311,8 +1368,8 @@ signatures = { create = "(children=None, connector=None, negated=False)" }
 [[attribute]]
 owner = "django.db.models.options.Options"
 names = ["parents", "all_parents", "concrete_model", "auto_created"]
-used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
-reason = "Read by the ported Collector as Django reads them: the parent links of a multi-table model (ADR-0013 Decision 9), `keep_parents`, the concrete models of the dependency graph, the auto-created models that get no signals"
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
+reason = "Read by the ported Collector (and `concrete_model` by the ported `contains`) as Django reads them: the parent links of a multi-table model (ADR-0013 Decision 9), `keep_parents`, the concrete models of the dependency graph, the auto-created models that get no signals"
 verified_against = "6.1.3"
 
 [[attribute]]

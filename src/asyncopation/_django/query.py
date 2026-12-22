@@ -67,7 +67,9 @@ __all__ = [
     "known_related_objects",
     "limit_results",
     "namedtuple_class",
+    "own_clone",
     "pending_prefetch",
+    "prefetch_lookups",
     "queryset_fetch_mode",
     "queryset_fields",
     "raise_on_fetch",
@@ -124,6 +126,11 @@ def set_cached_result(queryset: Any, result: list[Any]) -> None:
 def pending_prefetch(queryset: Any) -> tuple[Any, ...]:
     """The ``prefetch_related`` lookups ``QuerySet._fetch_all`` still has to run, if any."""
     return () if queryset._prefetch_done else queryset._prefetch_related_lookups
+
+
+def prefetch_lookups(queryset: Any) -> tuple[Any, ...]:
+    """Every ``prefetch_related`` lookup of the QuerySet (``aiterator()`` runs them for each chunk)."""
+    return queryset._prefetch_related_lookups
 
 
 def set_prefetch_done(queryset: Any) -> None:
@@ -321,7 +328,7 @@ def get_clone(queryset: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> A
     clone = (
         queryset._chain()
         if query.combinator
-        else _own_clone(queryset.filter(*args, **kwargs), queryset)
+        else own_clone(queryset.filter(*args, **kwargs), queryset)
     )
     if query.can_filter() and not query.distinct_fields:
         clone = clone.order_by()
@@ -359,7 +366,7 @@ def get_result(model: Any, rows: list[Any], limit: int | None) -> Any:
     )
 
 
-def _own_clone(clone: Any, shared: Any) -> Any:
+def own_clone(clone: Any, shared: Any) -> Any:
     """``clone``, or a ``_chain()`` of ``shared`` if a QuerySet subclass returned ``shared`` itself:
     the engine mutates its clones and must never touch the wrapper's own QuerySet."""
     return shared._chain() if clone is shared else clone
@@ -392,7 +399,7 @@ def first_queryset(queryset: Any) -> Any:
     if queryset.ordered or not queryset.query.default_ordering:
         return queryset
     queryset._check_ordering_first_last_queryset_aggregation(method="first")
-    return raise_on_fetch(_own_clone(queryset.order_by("pk"), queryset))
+    return raise_on_fetch(own_clone(queryset.order_by("pk"), queryset))
 
 
 def chunks(pk_list: Sequence[Any]) -> Iterator[Sequence[Any]]:

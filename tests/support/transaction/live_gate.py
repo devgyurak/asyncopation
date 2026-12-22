@@ -14,8 +14,6 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
-
 from asyncopation import async_atomic
 from asyncopation.connection.executor import pin
 from harness.catalog.models import Book
@@ -35,7 +33,6 @@ from tests.support.transaction.live_sql import (
     settled_snapshot,
     sleep_statement,
 )
-from tests.support.transaction.unit_script import raised_by as raised_unless_unimplemented
 
 GATED_READS: list[Any] = [
     "acount",
@@ -44,19 +41,10 @@ GATED_READS: list[Any] = [
     "fetch_all",
     "execute",
     "stream",
-    pytest.param(
-        "aiterator",
-        marks=pytest.mark.xfail(
-            raises=NotImplementedError,
-            strict=True,
-            reason="aiterator() arrives with #15",
-        ),
-        id="aiterator",
-    ),
+    "aiterator",
 ]
 """Ways to reach the database inside a marked block: ``aobjects`` reads (count, list, ``async
-for`` - which evaluates through ``alist`` - and ``aiterator``, a strict xfail until #15 implements
-it: ``AsyncQuerySet.aiterator`` raises ``NotImplementedError``, which the scenario lets propagate)
+for`` - which evaluates through ``alist`` - and ``aiterator``)
 and raw SQL on the pinned executor (statements and a stream). Each is its own case: ``async for``
 and the stream are not stand-ins for ``aiterator``."""
 
@@ -129,13 +117,13 @@ async def read_after_caught_merged_failure(kind: str, table: str) -> Gated:
             seen["needs_rollback"] = getattr(transaction, "needs_rollback", None)
             during = Recorder()
             with observe(during):
-                seen["refused"] = await raised_unless_unimplemented(_read(kind)())
+                seen["refused"] = await raised_by(_read(kind)())
             seen["refused_events"] = len(during.events)
-            seen["child"] = await raised_unless_unimplemented(in_gather_child(_read(kind)()))
+            seen["child"] = await raised_by(in_gather_child(_read(kind)()))
 
     with observe(whole):
         # An unimplemented read (``NotImplementedError``) fails the test instead of being observed.
-        exit_error = await raised_unless_unimplemented(run())
+        exit_error = await raised_by(run())
     return Gated(
         seen["inner"],
         seen["refused"],

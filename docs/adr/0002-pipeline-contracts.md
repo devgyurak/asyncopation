@@ -7,6 +7,7 @@
 - Amended: 2026-11-25 (#6, PR #65) - Decision 2 (`CompiledQuery` also carries `alias` and `values_names`, so the pipeline diagram box and the field description change; the alias is resolved once per evaluation; an EMPTY query does no statement I/O but still opens the alias first), Decision 4 (the key names of `values()` rows are read before `as_sql()`; the compile stage compiles a copy of the QuerySet's Query, so overlapping evaluations of one QuerySet do not see each other's `as_sql()` mutations), new Validation items; approved by: maintainer (@devgyurak), 2026-11-26 in the PR #65 review; architect verdict: APPROVE (architect review 2026-11-26 of the final wording at 867ac9f)
 - Amended: 2026-11-25 (#6, PR #67) - Decision 2 (`ResultKind` gains `SINGLE`, which `acount` / `aexists` use; `CompiledQuery` also carries `requested`, the shape asked for, because an EMPTY query keeps it; the compile stage is `compile_statement(query, alias, wrapper, ...)` over a Django `Query`, `compile_query` is its MULTI shorthand), Decision 3 (the SINGLE paths are implemented as sans-I/O cores, ADR-0007); approved by: maintainer (@devgyurak), 2026-11-26 in the PR #67 review; architect verdict: APPROVE (architect re-review 2026-11-26 of the final wording; the diagram note requested in the first pass is applied)
 - Amended: 2026-12-01 (#22, PR #90) - Decision 2 (`ResultKind.ROWCOUNT` arrives with #22's write cores (DELETE and the minimal UPDATE), not with #21: the execute stage answers a ROWCOUNT `CompiledQuery` with `ExecResult.rowcount` of `executor.execute()`, and an EMPTY one with `None` and no statement I/O, as `execute_sql(ROW_COUNT)`; a ROWCOUNT `CompiledQuery` does not read `col_count` / `has_extra_select`, which write compilers do not reliably set; [ADR-0013](0013-async-collector-and-adelete.md) Decision 7); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied; one wording fix applied)
+- Amended: 2026-12-22 (#15, PR #103) - Decision 4 (`aiterator()` sets the materializer up per chunk, so the peers of an instance are the instances of its chunk, not of the whole iteration) and Validation (what the `aiterator` item checks); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 
 ## Context
 Plan §4.1 fixes *what* is reused (Django's `as_sql()`) and *what* is replaced (execution), but
@@ -89,7 +90,14 @@ QuerySet (Django, lazy)
 4. **Streaming.** The materializer sets up once per query (`select`, `klass_info`, `init_list`,
    `related_populators`, `known_related_objects`, one shared `peers` list) and then calls
    `results_iter(results=[chunk])` for each fetched chunk; sharing `peers` across chunks matches
-   sync `FETCH_PEERS` semantics. *Amended 2026-11-25 (#6, PR #65): the key names of `values()` /
+   sync `FETCH_PEERS` semantics. *Amended 2026-12-22 (#15, PR #103): `aiterator()` sets the
+   materializer up once per chunk instead, so an instance's peers are the instances of its chunk.
+   One list for the whole iteration would keep a weak reference per row read (Django's does), which
+   grows with a result `aiterator()` exists to not hold, and every `afetch()` would walk it. What
+   `afetch()` loads is the same, and so are its queries when it is called in the loop: a caller
+   that keeps the instances and calls `afetch()` only after later chunks were read gets one query
+   per chunk, where Django's single list gives one. The objects `select_related` loads get one
+   peers list per level and chunk in the same way.* *Amended 2026-11-25 (#6, PR #65): the key names of `values()` /
    `values_list(named=True)` rows are read from the Query before `as_sql()` (Django reads them
    before `execute_sql`): compiling a combined query ordered by an unselected column adds
    `__orderbycol<N>` annotations that are not row keys. The compile stage stores them in
@@ -114,7 +122,11 @@ QuerySet (Django, lazy)
   backends, including `FieldZoo` fields with `from_db_value`.
 - differential: `alist` / `acount` on `qs[:3]`, `distinct()`, `annotate()` + count (aggregate
   compiler); `extra(select=...)` + `order_by` (col_count trimming); `filter(pk__in=[])` issues zero
-  queries; chunked `aiterator` under `FETCH_PEERS`.
+  queries; chunked `aiterator` under `FETCH_PEERS`. *Amended 2026-12-22 (#15, PR #103): `aiterator` is
+  compared for rows, statements and order with chunks of 1, 4 and 2000 rows, inside and outside a
+  transaction; `afetch()` in its loop is compared, values and statements, with Django's attribute
+  access under `FETCH_PEERS` over `iterator()` read in lists of `chunk_size`, as Django's own
+  `aiterator()` reads it.*
 - differential: a composite-pk model must produce the same rows, tuple pks included, through
   asyncopation as through the sync ORM (`alist` / `aget`, tracked in #6). `BookEdition`
   (`CompositePrimaryKey("book", "number")`) is in `harness/catalog` (migration, seed,

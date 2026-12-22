@@ -42,7 +42,7 @@ def attached_bare():
 
 @pytest.fixture
 def evaluator_calls(monkeypatch):
-    """The five `AsyncQuerySet` evaluators replaced by recording stubs (no database)."""
+    """The coroutine evaluators of `AsyncQuerySet` replaced by recording stubs (no database)."""
     return record_evaluators(monkeypatch)
 
 

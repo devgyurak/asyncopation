@@ -4,7 +4,7 @@
 part before it (:func:`field_before_fetch`) answers a loaded field, the MTI parent chain and an
 unsaved instance without a query; the part after it (:func:`field_after_fetch`) reads the value the
 load wrote. ``fetch_one`` (the ``refresh_from_db(fields=[attname])`` subset) and ``fetch_many`` (the
-flat ``values_list().in_bulk()`` branch) are split at their I/O: the QuerySets they evaluate are
+flat ``values_list().in_bulk()``, ``_django.in_bulk``) are split at their I/O: the QuerySets they evaluate are
 built here, the assignments after the evaluation are here, with ADR-0010 Decision 8's re-checks; the
 generators that yield the requests live in ``asyncopation.fetch.field`` and
 ``asyncopation.engine.deferred``.
@@ -33,37 +33,27 @@ back through the class attribute (``getattr(instance, name)``), so ``FileDescrip
 # and returns a `WriteBack` (the relation fields its loop processed) instead of nothing.
 # The write-back's two loops over `related_objects` and `private_fields` clear an entry named like
 # the one field loaded, which only a relation can be: kept for structure, untested.
-# Ported from django/db/models/query.py::QuerySet.in_bulk @ 6.1.3
-# Changes: only `id_list` given, `field_name="pk"` and the `FlatValuesListIterable` branch that
-# `DeferredAttribute.fetch_many` reaches (another iterable raises TypeError, as an unported branch);
-# the empty-`id_list` early return and the unique-field check are left out (`prepare_many` returns
-# None before an empty id list, and `field_name` is always "pk");
-# split around the batch size (`BatchSize` request) and the evaluation of each batch (one
-# `Evaluate` each): `bulk_query` before, `in_bulk_result` after.
 
 from __future__ import annotations
 
-import operator
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from django.db.models.constants import LOOKUP_SEP
-from django.db.models.query import FlatValuesListIterable
 
+from asyncopation._django import in_bulk
 from asyncopation._django import query as dq
 from asyncopation._django.fetch import FETCH, Fetcher, LoadAttname
+from asyncopation._django.in_bulk import InBulk
 
 __all__ = [
     "Bulk",
     "WriteBack",
     "assign_many",
-    "bulk_batches",
-    "bulk_query",
     "check_parent_chain",
     "field_after_fetch",
     "field_before_fetch",
-    "in_bulk_result",
     "prepare_many",
     "refresh_queryset",
     "skips_write_back",
@@ -224,18 +214,12 @@ def write_back(fetcher: Fetcher, instance: Any, db_instance: Any, key: Any) -> W
 @dataclass(frozen=True, slots=True)
 class Bulk:
     """One prepared ``fetch_many``: the instances to fill with the pk each had when the id list was
-    built, and ``in_bulk``'s query before its evaluation."""
+    built, and its ``in_bulk`` before the evaluation."""
 
     attname: str
     to_fetch: list[Any]
     pks: list[Any]
-    queryset: Any  # the QuerySet each batch filters (`values_list("pk", attname)`)
-    alias: str  # `self.db` of the values_list QuerySet: the batch size's and the evaluation's
-    batch_fields: tuple[Any, ...]  # `[opts.pk]`, as `in_bulk` passes it to `bulk_batch_size`
-    id_list: tuple[Any, ...]
-    filter_key: str
-    get_key: Callable[[Any], Any]
-    get_obj: Callable[[Any], Any]
+    in_bulk: InBulk
 
 
 def prepare_many(fetcher: Fetcher, instances: Sequence[Any]) -> Bulk | None:
@@ -249,81 +233,9 @@ def prepare_many(fetcher: Fetcher, instances: Sequence[Any]) -> Bulk | None:
     queryset = model._base_manager.using(db).values_list(attname, flat=True)
     _refuse_base_manager(queryset, model, attname)
     pks = [i.pk for i in to_fetch]
-    return bulk_query(queryset, attname, to_fetch, pks)
-
-
-def bulk_query(
-    self: Any, attname: str, to_fetch: list[Any], id_list: Any, *, field_name: str = "pk"
-) -> Bulk:
-    """``self.in_bulk(id_list)`` up to ``bulk_batch_size`` (``self`` a flat ``values_list()``)."""
-    if self.query.is_sliced:
-        raise TypeError("Cannot use 'limit' or 'offset' with in_bulk().")
-    opts = self.model._meta
-
-    qs = self
-
-    get_obj: Callable[[Any], Any] = _same
-    get_key: Callable[[Any], Any]
-
-    selected_fields = tuple(
-        self.query.selected
-        or (
-            *self.query.extra_select,
-            *self.query.values_select,
-            *self.query.annotation_select,
-        )
-    )
-
-    if issubclass(self._iterable_class, FlatValuesListIterable):
-        if self.query.values_select == (field_name,):
-            # Mapping field_name to itself.
-            get_key = get_obj
-        else:
-            # Transform it back into a non-flat values_list().
-            qs = qs.values_list(field_name, *selected_fields)
-            get_key = operator.itemgetter(0)
-            get_obj = operator.itemgetter(1)
-
-    else:
-        raise TypeError(f"in_bulk() cannot be used with {self._iterable_class.__name__} here.")
-
-    filter_key = f"{field_name}__in"
-    id_list = tuple(id_list)
-    return Bulk(
-        attname=attname,
-        to_fetch=to_fetch,
-        pks=list(id_list),
-        queryset=qs,
-        alias=self.db,
-        batch_fields=(opts.pk,),
-        id_list=id_list,
-        filter_key=filter_key,
-        get_key=get_key,
-        get_obj=get_obj,
-    )
-
-
-def _same(obj: Any) -> Any:
-    return obj
-
-
-def bulk_batches(bulk: Bulk, batch_size: int) -> list[Any]:
-    """The QuerySets ``in_bulk`` evaluates, in order: one per batch when the batch size is smaller
-    than the id list, else one."""
-    # If the database has a limit on the number of query parameters (e.g. SQLite), retrieve objects
-    # in batches if necessary.
-    id_list = bulk.id_list
-    if batch_size and batch_size < len(id_list):
-        return [
-            bulk.queryset.filter(**{bulk.filter_key: id_list[offset : offset + batch_size]})
-            for offset in range(0, len(id_list), batch_size)
-        ]
-    return [bulk.queryset.filter(**{bulk.filter_key: id_list})]
-
-
-def in_bulk_result(bulk: Bulk, rows: Sequence[Any]) -> dict[Any, Any]:
-    """``in_bulk``'s dictionary from the rows of every batch, in order."""
-    return {bulk.get_key(obj): bulk.get_obj(obj) for obj in rows}
+    bulk = in_bulk.prepare(queryset, pks)
+    assert bulk is not None  # `to_fetch` is not empty
+    return Bulk(attname=attname, to_fetch=to_fetch, pks=pks, in_bulk=bulk)
 
 
 def assign_many(fetcher: Fetcher, bulk: Bulk, value_by_pk: dict[Any, Any]) -> None:

@@ -9,11 +9,8 @@ Django would load each one synchronously through its instance's fetch mode. Both
 """
 
 # Ported from django/db/models/query_utils.py::DeferredAttribute.fetch_many @ 6.1.3
-# Changes: asks the runner for `bulk_batch_size` (`BatchSize`) and evaluates each batch with one
-# `Evaluate`; the assignment re-checks the attname and the pk (ADR-0010 Decision 8).
-# Ported from django/db/models/query.py::QuerySet.in_bulk @ 6.1.3
-# Changes: the flat branch in `_django.deferred`; here `connections[self.db].ops.bulk_batch_size()`
-# as a `BatchSize` request and `tuple(qs.filter(...))` per batch as an `Evaluate` request.
+# Changes: `in_bulk()` is `engine.cores.in_bulk_core`; the assignment re-checks the attname and the pk
+# (ADR-0010 Decision 8).
 
 from __future__ import annotations
 
@@ -21,7 +18,8 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from asyncopation._django import deferred, fetch
-from asyncopation.engine.runner import BatchSize, Core, Evaluate
+from asyncopation.engine.cores import in_bulk_core
+from asyncopation.engine.runner import Core
 
 __all__ = ["fetch_many_core", "load_keys_core"]
 
@@ -32,11 +30,8 @@ def fetch_many_core(fetcher: fetch.Fetcher, instances: Sequence[Any]) -> Core[No
     bulk = deferred.prepare_many(fetcher, instances)
     if bulk is None:
         return
-    batch_size = yield BatchSize(bulk.alias, bulk.batch_fields, len(bulk.id_list))
-    rows: list[Any] = []
-    for queryset in deferred.bulk_batches(bulk, batch_size):
-        rows += yield Evaluate(queryset)
-    deferred.assign_many(fetcher, bulk, deferred.in_bulk_result(bulk, rows))
+    value_by_pk = yield from in_bulk_core(bulk.in_bulk)
+    deferred.assign_many(fetcher, bulk, value_by_pk)
 
 
 def load_keys_core(

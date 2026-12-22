@@ -12,13 +12,16 @@ from asyncopation.query.objects import EVALUATORS
 from tests.support.aq_wrapper import has_attribute, read_attribute
 from tests.support.manager_models import (
     alist_twice,
+    await_evaluator,
     call_names,
     collected,
     distinct_querysets,
+    forwarded,
     gather_two,
     iterated,
     or_combined,
     record_evaluators,
+    record_iterations,
     shares_manager,
     sliced,
 )
@@ -27,7 +30,7 @@ from tests.support.object_models import Plain, Widget, fetch_mode_of, where_cond
 
 @pytest.fixture
 def evaluator_calls(monkeypatch):
-    """The five `AsyncQuerySet` evaluators replaced by recording stubs (no database)."""
+    """The coroutine evaluators of `AsyncQuerySet` replaced by recording stubs (no database)."""
     return record_evaluators(monkeypatch)
 
 
@@ -143,6 +146,22 @@ def test_repr_of_aobjects_runs_no_sql(no_sql):
     assert isinstance(text, str)
 
 
+@pytest.mark.parametrize(
+    ("args", "chunk_size"), [((), 2000), ((7,), 7)], ids=["default", "chunk-size"]
+)
+def test_aiterator_iterates_a_fetch_raise_peers_queryset_of_the_bound_model(
+    monkeypatch, args, chunk_size
+):
+    # given
+    calls = record_iterations(monkeypatch)
+    # when
+    Widget.aobjects.aiterator(*args)
+    # then
+    ((queryset, passed),) = calls
+    assert (queryset.model, passed) == (Widget, chunk_size)
+    assert queryset._fetch_mode is FETCH_RAISE_PEERS
+
+
 # -- evaluators never cache ----------------------------------------------------------------------
 
 
@@ -153,9 +172,9 @@ async def test_an_evaluator_runs_on_a_fetch_raise_peers_queryset_of_the_bound_mo
     # given
     bound = Widget.aobjects
     # when
-    result = await getattr(bound, name)()
+    result = await await_evaluator(bound, name)
     # then
-    assert result == ("default", name, (), {})
+    assert result == forwarded(name)
     assert evaluator_calls[0].queryset.model is Widget
     assert fetch_mode_of(evaluator_calls[0]) is FETCH_RAISE_PEERS
     assert where_conditions(evaluator_calls[0]) == [("active", "exact")]

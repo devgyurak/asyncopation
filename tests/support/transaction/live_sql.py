@@ -301,11 +301,11 @@ async def overlapping_blocks(within: float = 2.0) -> OverlappingBlocks:
     return OverlappingBlocks(waited, first_pid == second_pid)
 
 
-def single_pool_settings() -> dict[str, Any]:
+def single_pool_settings(timeout: float = 5) -> dict[str, Any]:
     """Settings overrides for a pool of exactly one connection on `default`: psycopg reads its pool
     from `OPTIONS["pool"]`, the asyncmy driver from `ASYNCOPATION["pool"]` (Django's MySQL backend
     forwards every `OPTIONS` key to `MySQLdb.connect`, ADR-0001 Decision 8)."""
-    pool = {"min_size": 1, "max_size": 1, "timeout": 5}
+    pool = {"min_size": 1, "max_size": 1, "timeout": timeout}
     settings = connections.settings["default"]
     if VENDOR == "postgresql":
         return {"OPTIONS": {**settings.get("OPTIONS", {}), "pool": pool}}

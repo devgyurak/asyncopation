@@ -144,12 +144,21 @@ PORTED: Pins = {
     (_QUERY_UTILS, "DeferredAttribute.fetch_one"): ("74c2007e5ebdfc3e",),
     (_QUERY_UTILS, "DeferredAttribute.fetch_many"): ("637931d7efc09554",),
     ("db/models/base.py", "Model.refresh_from_db"): ("0069ebaa6af9ec14",),
-    ("db/models/query.py", "QuerySet.in_bulk"): (
-        "92897af0c210b2c5",
-        # Django main, reviewed 2026-12-22 (main at 75c356457b9c): the non-flat values branch splits
-        # the `extra` columns off (deprecated there); the ported flat branch is unchanged.
-        "9aab5c4cd8dbc9d3",
-    ),
+    # The read methods of `_django/reads.py`, `_django/in_bulk.py` and `engine/iterate.py`. Reviewed on
+    # Django main 2026-12-22 (75c356457b9c); three differ there and are to be adapted with the next
+    # minor, so their main digests are not listed: `in_bulk` (the `extra()` columns come from
+    # `_partition_extra_annotation_select`), `contains` (another message for an object without a
+    # pk) and `aiterator` (`chunk_size=None`, deprecated after `prefetch_related()`).
+    ("db/models/query.py", "QuerySet.in_bulk"): ("92897af0c210b2c5",),
+    ("db/models/query.py", "QuerySet.last"): ("bfb60236d483eb19",),
+    ("db/models/query.py", "QuerySet._earliest"): ("ababc192f768d75e",),
+    ("db/models/query.py", "QuerySet.earliest"): ("6208157aa599ae52",),
+    ("db/models/query.py", "QuerySet.latest"): ("86be092034e3dceb",),
+    ("db/models/query.py", "QuerySet.contains"): ("f833ba3b51bdadb3",),
+    ("db/models/query.py", "QuerySet.aggregate"): ("5c25050c8ae25a96",),
+    ("db/models/query.py", "QuerySet.aiterator"): ("df0b43e9e8550af8",),
+    ("db/models/sql/query.py", "Query.explain"): ("4ac459ddc84f6177",),
+    ("db/models/sql/compiler.py", "SQLCompiler.explain_query"): ("34ed32c13c2cee63",),
     (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
     # The generic foreign key fetcher of `afetch()` (#15, PR 5; `_django/generic.py`,
     # `_django/contenttypes.py`, `fetch/generic.py`, `engine/prefetch.py`). The same digests on
@@ -331,6 +340,9 @@ PORT_FILES = (
     "engine/prefetch.py",
     "engine/deferred.py",
     "_django/query.py",
+    "_django/reads.py",
+    "_django/in_bulk.py",
+    "engine/iterate.py",
     "_django/update.py",
     "_django/deletion.py",
     "engine/write.py",

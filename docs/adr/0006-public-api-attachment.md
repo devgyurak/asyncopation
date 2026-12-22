@@ -15,6 +15,7 @@
 - Amended: 2026-11-30 (#7, PR #70) - Validation (the two #81 integration items run on MySQL and MariaDB now that the asyncmy driver exists); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 13 of PR #70)
 - Amended: 2026-12-01 (#15, PR #91) - Validation (the `afetch()` part of the `from_db()` item, which the PR #85 amendment moved to the PR that adds `afetch()`, is done); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #91 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, 2 required changes applied); L418 rewrite re-confirmed by maintainer (@devgyurak), 2026-12-01 in the PR #91 review
 - Amended: 2026-12-22 (#17, PR #102) - Decision 1 (a filled result cache whose `prefetch_related` lookups have not run gets them run) and Decision 2 (a wrapper given as the queryset of a `Prefetch` or in the list of a `GenericPrefetch` is unwrapped); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
+- Amended: 2026-12-22 (#15, PR #103) - Decision 2 (`aiterator`, `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are implemented, `ain_bulk()` with two named differences; the `iterator()` error names `aiterator()`) and Validation (the item "`aq(qs).aiterator()` raises `NotImplementedError` without a thread hop" is lifted: Decision 2 refuses only names not implemented yet, but the item had no declared end, so the approval must name it); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -70,7 +71,13 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    async generator** (`aiterator`) Django defines on `QuerySet`, found by scanning the class, minus
    those implemented; a slice with a step (`qs[::2]`, which Django evaluates) is a sync evaluator
    too; `raw()` raises `NotImplementedError` (it returns an unwrapped `RawQuerySet`); the
-   `iterator()` error says `aiterator()` is not implemented yet and points to `alist()`.* *Amended
+   `iterator()` error says `aiterator()` is not implemented yet and points to `alist()`.* *Amended 2026-12-22 (#15, PR #103): `aiterator`,
+   `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are
+   implemented and follow Django 6.1's methods, except `ain_bulk(field_name=...)`: a field the
+   QuerySet defers is selected with the rows (Django loads it with one query per object), and a
+   relation as the key raises `FieldFetchBlocked` after the SELECT unless `select_related()` loads
+   it (Django loads each lazily); the `iterator()` error names `aiterator()`; the
+   unimplemented names are the write methods of #20 and #21.* *Amended
    2026-11-26 (#6, PR #65): the sync evaluators are every name of the `_SYNC_EVALUATORS` table:
    the list above plus `last`, `earliest`, `latest`, `contains`, `update_or_create`,
    `bulk_create`, `bulk_update` and `explain`; `pickle` (`__reduce__`) raises
@@ -90,7 +97,7 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    `select_for_update` limit decision read from the compile-only wrapper's `features`, Django's
    error messages, and the result-cache shortcut of `count` / `exists` / `first`). `async for`
    evaluates like `alist()`: it fills the wrapped QuerySet's result cache and then yields from it,
-   as Django's `__aiter__` does; chunked iteration is `aiterator()`, still `NotImplementedError`.
+   as Django's `__aiter__` does; chunked iteration is `aiterator()`, still `NotImplementedError`. *Amended 2026-12-22 (#15, PR #103): implemented.*
    For a `select_for_update()` QuerySet `aget` asks the database router once (the alias is
    resolved once and reused by the evaluation), where Django's `get()` asks it for `features` and
    again when it evaluates; the router answers the same alias both times, so this is an
@@ -325,6 +332,8 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   a thread hop (it is an async generator, so a coroutine-only scan would miss it); `aq(qs)[::2]`
   raises `SyncEvaluationError`; `aq(qs).raw(...)` raises `NotImplementedError`; copies keep
   `FETCH_RAISE`.
+  *Amended 2026-12-22 (#15, PR #103): `aiterator()` is implemented and runs without a thread hop; the
+  scan still covers async generators, and every write method not implemented yet is refused.*
   *Superseded in part 2026-11-30 by [ADR-0010](0010-async-fetch-modes-afetch.md) (#14, PR #77): copies keep `FETCH_RAISE_PEERS`; the rest of this item stands.*
 - *Amended 2026-11-26 (#6, PR #65):* unit (`tests/unit/query/test_chaining.py`): a combination or
   proxied call never wraps a QuerySet one of its operands holds, for `|`, `&`, `^`, `union()`,

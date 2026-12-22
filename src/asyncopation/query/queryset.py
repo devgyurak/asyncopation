@@ -12,7 +12,7 @@ from __future__ import annotations
 import copy
 import functools
 import inspect
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
 from typing import Any
 
 from django.db.models import Manager, QuerySet
@@ -22,7 +22,20 @@ from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
 from asyncopation._django.managers import BaseManager
 from asyncopation.deletion.api import delete_queryset
 from asyncopation.engine.evaluate import evaluate_list
-from asyncopation.engine.read import evaluate_count, evaluate_exists, evaluate_first, evaluate_get
+from asyncopation.engine.iterate import iterate
+from asyncopation.engine.read import (
+    evaluate_aggregate,
+    evaluate_contains,
+    evaluate_count,
+    evaluate_earliest,
+    evaluate_exists,
+    evaluate_explain,
+    evaluate_first,
+    evaluate_get,
+    evaluate_in_bulk,
+    evaluate_last,
+    evaluate_latest,
+)
 from asyncopation.errors import SyncEvaluationError
 
 __all__ = [
@@ -77,8 +90,8 @@ _SYNC_EVALUATORS = {
 }
 
 
-# Evaluators whose async twin is not there yet: the advice is another coroutine that is.
-_PENDING_ADVICE = {"iterator": "aiterator() is not implemented yet; await alist() instead"}
+# Evaluators whose async twin is not a coroutine.
+_ITERATION_ADVICE = {"iterator": "use `async for` over aiterator() instead"}
 
 
 def _evaluation_error(name: str, hint: str | None = None) -> SyncEvaluationError:
@@ -141,6 +154,34 @@ class AsyncQuerySet:
         """Whether the QuerySet has any row (a ``LIMIT 1`` query unless the result cache is filled)."""
         return await evaluate_exists(self._queryset)
 
+    async def alast(self) -> Any:
+        """The last object (by ``pk`` when the QuerySet has no ordering), or ``None``."""
+        return await evaluate_last(self._queryset)
+
+    async def aearliest(self, *fields: Any) -> Any:
+        """The first object by ``fields``, or by the model's ``Meta.get_latest_by``."""
+        return await evaluate_earliest(self._queryset, fields)
+
+    async def alatest(self, *fields: Any) -> Any:
+        """The last object by ``fields``, or by the model's ``Meta.get_latest_by``."""
+        return await evaluate_latest(self._queryset, fields)
+
+    async def acontains(self, obj: Any) -> bool:
+        """Whether the QuerySet has ``obj`` (a ``LIMIT 1`` query unless the result cache is filled)."""
+        return await evaluate_contains(self._queryset, obj)
+
+    async def aaggregate(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """The aggregates over the rows, by name, as Django's ``aggregate()``."""
+        return await evaluate_aggregate(self._queryset, args, kwargs)
+
+    async def ain_bulk(self, id_list: Any = None, *, field_name: str = "pk") -> dict[Any, Any]:
+        """The objects by ``field_name`` (a unique field): those of ``id_list``, or every one."""
+        return await evaluate_in_bulk(self._queryset, id_list, field_name)
+
+    async def aexplain(self, *, format: str | None = None, **options: Any) -> str:
+        """The database's EXPLAIN output for the query (``analyze=True`` runs it)."""
+        return await evaluate_explain(self._queryset, format, options)
+
     def adelete(self) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
         """Delete the rows with Django's cascade rules, as ``QuerySet.delete()`` (ADR-0013): await
         it for the number of deleted rows and the count per model label. ``pre_delete`` /
@@ -184,6 +225,21 @@ class AsyncQuerySet:
         """Iterate the rows: evaluates like :meth:`alist` (filling the result cache) first."""
         for obj in await self.alist():
             yield obj
+
+    def aiterator(self, chunk_size: int = 2000) -> AsyncGenerator[Any]:
+        """Iterate the rows without keeping them, ``chunk_size`` at a time, as Django's
+        ``aiterator()``: always a new query, the result cache is neither read nor filled.
+
+        The query's connection is held until the iteration ends. Leaving the loop early (``break``,
+        an exception) leaves the close to the event loop's finalizer; close it at once with
+        ``async with contextlib.aclosing(qs.aiterator()) as rows``. Inside ``async_atomic`` no other
+        query can run on that database until then (``ConcurrentQueryError``); with
+        ``prefetch_related()`` there, every row is fetched first and kept until the end instead, and
+        other queries can run."""
+        queryset = self._queryset
+        if not is_raising(dq.queryset_fetch_mode(queryset)):
+            queryset = _raise_clone(queryset)  # wrapped as it was, for its filled cache
+        return iterate(queryset, chunk_size)
 
     # -- synchronous evaluators are refused ---------------------------------------------------
     def __iter__(self) -> Any:
@@ -286,10 +342,10 @@ def refuse_blocked(name: str) -> None:
     """Raise for a name of the blocking tables (ADR-0006 Decision 2), also used by ``aobjects``
     (ADR-0009 Decision 3): sync evaluators, Django's coroutines that are not implemented and
     ``raw``."""
-    if name in _PENDING_ADVICE:
+    if name in _ITERATION_ADVICE:
         raise SyncEvaluationError(
             f"QuerySet.{name}() would run a blocking database query on the event loop; "
-            f"{_PENDING_ADVICE[name]}"
+            f"{_ITERATION_ADVICE[name]}"
         )
     if name in _SYNC_EVALUATORS:
         raise _evaluation_error(f"QuerySet.{name}()", _SYNC_EVALUATORS[name])
@@ -303,7 +359,7 @@ def refuse_blocked(name: str) -> None:
 
 # Every name `refuse_blocked` raises for: `aobjects` refuses them before reading the manager.
 BLOCKED_NAMES = frozenset().union(
-    _PENDING_ADVICE, _SYNC_EVALUATORS, _UNSUPPORTED, _DJANGO_COROUTINES
+    _ITERATION_ADVICE, _SYNC_EVALUATORS, _UNSUPPORTED, _DJANGO_COROUTINES
 )
 
 

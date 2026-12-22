@@ -759,9 +759,39 @@ def declared_object(model: Any, name: str = "aobjects") -> Any:
     return vars(model)[name]
 
 
+# name -> the arguments of a call, which the manager-level method passes on; the others take none.
+EVALUATOR_CALLS: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {
+    "aget": (("a condition",), {"pk": 1}),
+    "aearliest": (("name", "-pk"), {}),
+    "alatest": (("name", "-pk"), {}),
+    "acontains": (("an object",), {}),
+    "aaggregate": (("an aggregate",), {"total": "another"}),
+    "ain_bulk": (([1],), {"field_name": "name"}),
+    "aexplain": ((), {"format": "json", "analyze": True}),
+}
+
+
+def forwarded(name: str) -> tuple[Any, ...]:
+    """What a recorded evaluator (`record_evaluators`) answers when called by `await_evaluator`."""
+    args, kwargs = EVALUATOR_CALLS.get(name, ((), {}))
+    return ("default", name, args, kwargs)
+
+
 async def await_evaluator(obj: Any, name: str) -> Any:
-    """`await obj.<name>()`; the attribute access, the call or the await may raise."""
-    return await getattr(obj, name)()
+    """`await obj.<name>(...)` with the arguments it needs; the attribute access, the call or the
+    await may raise."""
+    args, kwargs = EVALUATOR_CALLS.get(name, ((), {}))
+    return await getattr(obj, name)(*args, **kwargs)
+
+
+def record_iterations(monkeypatch: Any) -> list[tuple[Any, int]]:
+    """Replace the engine's `iterate` under `AsyncQuerySet.aiterator()` with a stub that records
+    `(queryset, chunk_size)`."""
+    from asyncopation.query import queryset as module
+
+    calls: list[tuple[Any, int]] = []
+    monkeypatch.setattr(module, "iterate", lambda *args: calls.append(args))
+    return calls
 
 
 def sliced(obj: Any) -> Any:

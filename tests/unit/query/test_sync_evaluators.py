@@ -97,11 +97,11 @@ def test_every_sync_evaluator_with_a_django_async_twin_is_listed():
     assert unlisted == []
 
 
-def test_iterator_error_says_aiterator_is_not_implemented_and_points_to_alist(no_sql):
+def test_the_iterator_error_points_to_aiterator(no_sql):
     # given
     wrapper = aq(fresh_books())
     # when / then
-    with pytest.raises(SyncEvaluationError, match=r"aiterator\(\) is not implemented yet.*alist"):
+    with pytest.raises(SyncEvaluationError, match=r"`async for` over aiterator\(\)"):
         wrapper.iterator()
 
 

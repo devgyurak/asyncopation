@@ -224,7 +224,9 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
     each step of which is a core. *Amended 2026-12-22 (#21, PR #107): `aupdate()` and `abulk_update()` run no
     model code between their statements and are cores: `update_queryset_core`, and one of those per batch in an
     `Atomic(savepoint=False)`, after a scopeless core that reads the features, loads the deferred fields it
-    writes (one query per field and alias; Django: one per object and field) and builds the `CASE` expressions. The write
+    writes and builds the `CASE` expressions. The load is one query per field and alias, on the table that has
+    the field; Django runs one per object and field, on the object's model, so for a multi-table object whose
+    own row is gone while its parent's is there Django raises `DoesNotExist` and this load does not. The write
     router is asked once per call and its answer kept; Django asks it at each step.*
 
 ## Consequences

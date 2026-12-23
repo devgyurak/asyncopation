@@ -17,6 +17,7 @@ from harness.catalog.models import (
     Book,
     BookEdition,
     Comment,
+    Ferry,
     FieldZoo,
     Invoice,
     Market,
@@ -25,6 +26,7 @@ from harness.catalog.models import (
     Restaurant,
     Stall,
     Tag,
+    Vessel,
 )
 from tests.support.hooks.events import Recorder
 from tests.support.seeded import in_sync
@@ -40,6 +42,7 @@ from tests.support.writes.live import (
     _changed,
     _gone,
     _invoice,
+    _load,
     _saved,
     _tag,
     _with_unsaved_author,
@@ -178,6 +181,12 @@ BULK_UPDATES: dict[str, Build] = {
     "deferred": lambda: _bulk(
         Book.objects, [Book.objects.defer("pages").get(title="book-0")], ["pages", "title"]
     ),
+    "deferred-gone": lambda: _bulk(Vessel.objects, [_gone(_load(Vessel, "tonnage"))], ["tonnage"]),
+    "deferred-parent-fields": lambda: _bulk(
+        Ferry.objects,
+        [_changed(_load(Ferry, "tonnage", "masts"), route="new")],
+        ["tonnage", "masts", "route"],
+    ),
     "empty": lambda: _bulk(Tag.objects, [], ["name"]),
     "no-field": lambda: _bulk(Tag.objects, [_tag()], []),
     "batch-size-zero": lambda: _bulk(Tag.objects, [_tag()], ["name"], batch_size=0),
@@ -314,9 +323,13 @@ UPDATE_CASES: dict[str, Build] = {
     **{f"put-{name}": build for name, build in PUTS.items()},
 }
 UPDATE_CASE_NAMES = sorted(UPDATE_CASES)
+UPDATE_STATEMENT_CASES = sorted(set(UPDATE_CASES) - {"bulk-deferred-parent-fields"})
+"""Without the case whose loads differ: `abulk_update()` reads a parent's field from the parent's table, for all
+objects at once, where Django joins it to each object's own row (ADR-0014 Decision 12)."""
 UPDATE_UNCHANGED = [
     "bulk-batch-size-zero",
     "bulk-deferred",
+    "bulk-deferred-gone",
     "bulk-duplicate-in-the-second-batch",
     "bulk-empty",
     "bulk-many-to-many-field",

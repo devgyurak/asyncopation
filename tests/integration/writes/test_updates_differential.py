@@ -4,7 +4,12 @@
 import pytest
 
 from tests.support.writes.live import compare_build
-from tests.support.writes.updates import UPDATE_CASE_NAMES, UPDATE_CASES, UPDATE_CHANGING
+from tests.support.writes.updates import (
+    UPDATE_CASE_NAMES,
+    UPDATE_CASES,
+    UPDATE_CHANGING,
+    UPDATE_STATEMENT_CASES,
+)
 
 
 @pytest.mark.parametrize("name", UPDATE_CASE_NAMES)
@@ -26,7 +31,7 @@ async def test_an_update_sends_django_s_signals(write_env, name):
     assert pair.ours.calls == pair.django.calls
 
 
-@pytest.mark.parametrize("name", UPDATE_CASE_NAMES)
+@pytest.mark.parametrize("name", UPDATE_STATEMENT_CASES)
 async def test_an_update_in_a_block_runs_django_s_statements(write_env, name):
     # when
     pair = await compare_build(UPDATE_CASES[name], mode="in-block")
@@ -36,7 +41,7 @@ async def test_an_update_in_a_block_runs_django_s_statements(write_env, name):
     assert pair.ours.rows == pair.django.rows
 
 
-@pytest.mark.parametrize("name", UPDATE_CASE_NAMES)
+@pytest.mark.parametrize("name", UPDATE_STATEMENT_CASES)
 async def test_a_committed_update_opens_django_s_transactions(write_env, name):
     # when: both sides commit
     pair = await compare_build(UPDATE_CASES[name], mode="committed")

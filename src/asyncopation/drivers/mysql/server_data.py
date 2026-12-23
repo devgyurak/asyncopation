@@ -25,6 +25,11 @@ class MySQLServerData:
         return cls(**mysql_server_data_from_row(row))
 
     @property
+    def is_mariadb(self) -> bool:
+        """``mysql_is_mariadb``."""
+        return "mariadb" in self.version.lower()
+
+    @property
     def server_version(self) -> tuple[int, ...]:
         """``mysql_version``: the numeric part of ``VERSION()`` (``Capabilities.server_version``)."""
         return parse_server_version(self.version)

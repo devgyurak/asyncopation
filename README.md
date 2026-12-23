@@ -500,7 +500,23 @@ such statements, set a server-side limit in `OPTIONS["init_command"]`: MariaDB's
 `max_statement_time` (seconds, e.g. `SET SESSION max_statement_time = 30`) applies to every
 statement; MySQL's `max_execution_time` (milliseconds) applies only to `SELECT`, so on MySQL bound
 writes through their lock waits
-(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`). A slow
+(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`).
+
+To stop such statements instead, set `"ASYNCOPATION": {"kill_on_cancel": True}` (default `False`). When a
+cancelled statement, a dropped stream or a stream that was not read to its end in time closes a
+connection, the driver ends its server session with `KILL CONNECTION`, sent by one background task over
+one connection of its own next to the pool. Inside `async_atomic` it is sent when the outermost block is
+left. The locks are free once the server has rolled the
+transaction back, and a cancelled write commits only if it finished before that. A KILL that was not sent is a
+WARNING on the `asyncopation.drivers.mysql` logger. Do not enable it behind a proxy or a load balancer:
+the driver compares the server's identity first and turns the option off when it notices a proxy, but
+it cannot notice every one. The database user needs no extra rights; do not give it
+`CONNECTION_ADMIN` or `SUPER`, which would let it end sessions of other users.
+
+Plan the server's `max_connections` for `max_size` per process and alias, plus the cancels per second
+times the seconds a cancelled statement goes on (up to the lock-wait timeout). With `kill_on_cancel` it
+is plus one and the cancels per second times the KILL and rollback time (usually under a second,
+longer for large writes) ([ADR-0003](docs/adr/0003-driver-contract.md) has measurements). A slow
 consumer of an `async for` loop can lose its connection to the server's `net_write_timeout`.
 
 A stream left early by a `break` reads the rest of its result before the connection can run
@@ -801,7 +817,7 @@ make help                   # everything else
 
 `harness/settings.py` reads `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
 `ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE` and `ASYNCOPATION_LOG_LEVEL`. On MySQL/MariaDB the
-e2e lifespan tests log the server in as a user of its own, created through the container's root
+e2e lifespan tests log the server in, and the `kill_on_cancel` tests the driver, as a user of its own, created through the container's root
 account (`ASYNCOPATION_DB_ROOT_PASSWORD`, default `asyncopation`; see the `test-db` skill).
 
 Tooling: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (format + lint),

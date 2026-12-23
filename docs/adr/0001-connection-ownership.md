@@ -192,8 +192,11 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    they still borrow, outside the transaction. A row that no exit removed is told apart from a reused
    frame id by the code and by its executor being alive, not when a new generator of the same function gets
    the id while the executor lives; CPython reuses the frame of a freed generator for the next one of its
-   function as a rule, so that generator is then refused although it is in no block. Only the two leftovers
-   above (a closed loop, `pop_all()`) with a shared instance get there. An eager task created directly over `anext(gen)` inside another async generator has no
+   function as a rule, so that generator is then refused although it is in no block. The two leftovers above
+   (a closed loop, `pop_all()`) with a shared instance get there, and a block moved out with `pop_all()` of any
+   instance for as long as it is open. A generator that runs the refused exit of a shared instance's block
+   entered elsewhere, outside any generator, while a generator it iterates is inside a block of the same
+   instance, ends the tracking of that inner block: a later step of it in another task borrows. An eager task created directly over `anext(gen)` inside another async generator has no
    coroutine frame to stop the walk, so that outer generator is recorded too and is refused on the
    alias until the block is left; wrap the step in a coroutine. *Cost:* one empty-dict check per `current_executor` and `pin()` while no generator is
    inside a block anywhere in the process; while one is (a block in an `asynccontextmanager` helper

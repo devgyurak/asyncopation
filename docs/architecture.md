@@ -554,7 +554,8 @@ or a helper, leaves this task's block open). For each block entered inside an as
 also keeps the pin and the generators around it (`_held`) until the block's exit runs: when the owner
 task, and with it the record, is gone, later steps are still refused, the exit finds that entry, drops
 those generators' rows and raises `RuntimeError` (or lets the body's exception pass), and it never leaves a
-block of the task it runs in instead (`_abandoned_here`). A pin opened inside an async generator (not one driven
+block of the task it runs in instead, also when a generator it iterated had entered the block
+(`_abandoned_here`). A pin opened inside an async generator (not one driven
 by `asynccontextmanager`) serves only that generator's body: while the generator is suspended, its
 use from the iterating task raises `ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit
 core checks that its block is the innermost open one: a block left out of nesting order (a generator

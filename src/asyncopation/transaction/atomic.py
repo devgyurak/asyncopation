@@ -427,12 +427,16 @@ class AsyncAtomic:
         )
 
     def _abandoned_here(self, stack: list[_Record], exiting: tuple[int, CodeType] | None) -> bool:
-        """The exit runs inside a generator that entered a block of this instance whose record is gone
-        with its owner task: it must not leave a block of the current task instead."""
-        return (
-            exiting is not None
-            and _held_by(stack, exiting) is None
-            and any(entry.generator == exiting for entry in self._held or ())
+        """The exit runs inside a generator that entered a block of this instance, or that is around one
+        (see ``_leave_held``), and the current task does not own that block: it must not leave a block of
+        the current task instead."""
+        if exiting is None or _held_by(stack, exiting) is not None:
+            return False
+        around = (self.using, exiting[0])
+        return any(
+            around in entry.rows  # `entry.generator` is one of them
+            and not any(record.executor is entry.executor for record in stack)
+            for entry in self._held or ()
         )
 
     def _foreign_record(

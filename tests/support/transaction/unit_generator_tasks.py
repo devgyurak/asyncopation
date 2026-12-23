@@ -19,7 +19,7 @@ from typing import Any, cast
 
 from asyncopation.connection import executor as executors
 from asyncopation.connection import registry
-from asyncopation.connection.executor import current_executor, pin
+from asyncopation.connection.executor import PinnedExecutor, current_executor, pin
 from asyncopation.transaction import async_atomic, on_commit
 from tests.support.aio import collect
 from tests.support.executors.fakes import ExecEnv
@@ -367,16 +367,25 @@ class EndedInAnotherBlock:
 
 
 async def generator_ended_inside_a_block_of_its_shared_instance(
-    env: ExecEnv, owner: str
+    env: ExecEnv, owner: str, entered_by: str
 ) -> EndedInAnotherBlock:
-    """A generator entered a shared instance through ``AsyncExitStack``; a task inside its own block of
+    """A generator, or an ``inner`` one it iterates to its end, entered a shared instance into the
+    ``AsyncExitStack`` of the first; a task inside its own block of
     that instance runs it to its end while the ``owner`` of the first step is ``"alive"`` or ``"gone"``,
     and then executes one statement."""
     shared, stop, ready = async_atomic(), asyncio.Event(), asyncio.Event()
 
+    async def inner(stack: AsyncExitStack[Any]) -> AsyncGenerator[int]:
+        await stack.enter_async_context(shared)
+        yield 1
+
     async def generator() -> AsyncGenerator[int]:
         async with AsyncExitStack() as stack:
-            await stack.enter_async_context(shared)
+            if entered_by == "inner":
+                async for _ in inner(stack):
+                    pass
+            else:
+                await stack.enter_async_context(shared)
             yield 1
 
     steps = generator()
@@ -644,6 +653,40 @@ async def block_left_by_the_generator_around(env: ExecEnv, owner: str) -> Left:
     )
     await steps.aclose()
     return left
+
+
+@dataclass(frozen=True)
+class OtherPin:
+    kept: bool
+    """The row still counts its block after a block of another pin was left under the same key."""
+    left: str
+    """Which of two entries of one generator the exit of the first one's record removed."""
+
+
+async def entries_of_two_pins(env: ExecEnv) -> OtherPin:
+    """Leftovers can put the blocks of two pins under one generator key (a reused frame id): the exit
+    of one must not count for the other."""
+    shared = async_atomic()
+
+    async def generator() -> AsyncGenerator[int]:
+        async with shared:
+            yield 1
+
+    steps = generator()
+    async with aclosing(steps):
+        await anext(steps)
+        held = shared._held
+        assert held is not None
+        (first,) = held
+        other = cast("PinnedExecutor", object())
+        executors.leave_generators(first.rows, other)
+        kept = set(first.rows) <= set(executors._generator_pins)
+        ((record,),) = shared._records.values()
+        held.append(first._replace(executor=other))
+        shared._leave_held(record, None)
+        left = "the first" if [entry.executor for entry in held] == [other] else "the other"
+        held[:] = [first]
+    return OtherPin(kept, left)
 
 
 async def rows_after_a_block_in_a_context_manager(env: ExecEnv) -> int:

@@ -12,6 +12,7 @@ from tests.support.transaction.unit_generator_tasks import (
     block_left_by_the_generator_around,
     children_of_a_foreign_step,
     driver_after_its_inner_generator_was_abandoned,
+    entries_of_two_pins,
     exit_part_of_a_context_manager_in_another_task,
     fixture_teardown_after_its_setup_task_is_gone,
     generator_ended_inside_a_block_of_its_shared_instance,
@@ -85,10 +86,13 @@ async def test_a_shared_instance_keeps_the_pins_of_suspended_generators_only(exe
     assert after == ["one"]
 
 
+@pytest.mark.parametrize("entered_by", ["itself", "inner"])
 @pytest.mark.parametrize("owner", ["alive", "gone"])
-async def test_a_generator_ended_by_another_task_never_leaves_that_task_s_block(execenv, owner):
+async def test_a_generator_ended_by_another_task_never_leaves_that_task_s_block(
+    execenv, owner, entered_by
+):
     # when
-    ended = await generator_ended_inside_a_block_of_its_shared_instance(execenv, owner)
+    ended = await generator_ended_inside_a_block_of_its_shared_instance(execenv, owner, entered_by)
     # then: the exit is refused, and the task's own block goes on and commits
     assert type(ended.refused) is RuntimeError
     assert ended.sent == ["execute", "commit"]
@@ -178,6 +182,14 @@ async def test_a_block_entered_by_an_inner_generator_is_left_by_the_one_around_i
     # then
     assert left.errors == [None]
     assert (left.borrows, left.rows, left.kept) == (1, 0, [])
+
+
+async def test_the_blocks_of_two_pins_under_one_generator_are_told_apart(execenv):
+    # when
+    entries = await entries_of_two_pins(execenv)
+    # then
+    assert entries.kept
+    assert entries.left == "the first"
 
 
 async def test_no_row_is_left_by_a_block_in_a_context_manager_whose_owner_is_gone(execenv):

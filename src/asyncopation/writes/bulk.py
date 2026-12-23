@@ -3,7 +3,8 @@
 # Ported from django/db/models/query.py::QuerySet.bulk_create, QuerySet._handle_order_with_respect_to, QuerySet._batched_insert @ 6.1.3
 # Changes: `prepare_core` (driven by `run_scopeless_core`) is everything before the first INSERT, so the
 # `_order` query runs before the transaction of a mixed call, not in it; `insert_all_core` (driven by
-# `run_core`) runs the INSERTs, and each `transaction.atomic` is an `Atomic` request.
+# `run_core`) runs the INSERTs, and each `transaction.atomic` is an `Atomic` request;
+# deferred fields are loaded right before the stretch that reads them.
 
 from __future__ import annotations
 
@@ -11,8 +12,10 @@ from collections.abc import Generator
 from typing import Any
 
 from asyncopation._django import create as dc
+from asyncopation._django import save as ds
 from asyncopation.engine.runner import Atomic, Core, Evaluate, InScope
 from asyncopation.engine.write import insert_core
+from asyncopation.writes.deferred import load_core, load_deferred
 
 __all__ = ["insert_all_core", "prepare_core"]
 
@@ -26,6 +29,8 @@ def prepare_core(
         lambda _wrapper: dc.bulk_create_options(bulk, ignore_conflicts, update_conflicts),
     )
     bulk.objs_with_pk, bulk.objs_without_pk = bulk.queryset._prepare_for_bulk_create(objs)
+    for obj in objs:
+        yield from load_core(obj, ds.deferred_among(obj, ds.order_attnames(bulk.queryset.model)))
     orders = dc.next_orders(bulk, objs)
     if orders is not None:
         dc.assign_orders(orders, (yield Evaluate(orders.queryset)))
@@ -57,6 +62,9 @@ def _batched_insert(
 ) -> Generator[Any, Any, list[Any]]:
     inserted_rows: list[Any] = []
     for batch in batches:
+        read = ds.read_by(dc.insert_fields(bulk.queryset.model, with_pk=with_pk), add=True)
+        for obj in batch:
+            yield from load_deferred(obj, read)
         query = dc.bulk_insert_query(bulk, batch, with_pk=with_pk)
         inserted_rows.extend((yield from insert_core(query, returning_fields)))
     return inserted_rows

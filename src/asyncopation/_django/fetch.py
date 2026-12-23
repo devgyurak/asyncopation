@@ -300,6 +300,12 @@ def _refuse_overridden(cls: type, base: type, methods: tuple[str, ...]) -> None:
         )
 
 
+def has_dimension_fields(descriptor: Any) -> bool:
+    """An ``ImageField`` with ``width_field`` / ``height_field``."""
+    field = descriptor.field
+    return isinstance(field, ImageField) and bool(field.width_field or field.height_field)
+
+
 def refuse_image_field(descriptor: Any) -> None:
     """``NotImplementedError`` for loading an ``ImageField`` with ``width_field`` / ``height_field``
     (called before either path's load; a loaded value is read without one): its
@@ -310,7 +316,7 @@ def refuse_image_field(descriptor: Any) -> None:
     and also for an MTI child or a proxy of the declaring model, whose instances Django does not send
     to the handler (connected with the declaring model as sender): a conservative refusal."""
     field = descriptor.field
-    if isinstance(field, ImageField) and (field.width_field or field.height_field):
+    if has_dimension_fields(descriptor):
         raise NotImplementedError(
             f"afetch() of {field.model.__name__}.{field.attname}, an ImageField with"
             " width_field / height_field, is not supported: Django's post_init handler reads the"

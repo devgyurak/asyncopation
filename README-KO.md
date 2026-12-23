@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=4e3c57fbab07 -->
+<!-- i18n: source=README.md source-sha256=4a9f7e018ae0 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `asave(obj)` / `acreate()` / `abulk_create()`로 Django의 시그널과 함께 저장하고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -406,7 +406,7 @@ class Article(models.Model):
   (`await asyncio.to_thread(obj.file.save, name, content, save=False)`).
 - **비밀번호 검증기**는 행을 저장한 뒤 이벤트 루프에서 새 비밀번호를 전달받는다(`password_changed()`).
   거기서 데이터베이스에 쿼리하면 예외가 난다.
-- 저장이 읽는 **지연된 필드**는 `pre_save` 전에 필드마다 쿼리 하나로 먼저 로드한다.
+- 저장이 읽는 **지연된 필드**는 Django가 로드하는 시점에 필드마다 쿼리 하나로 로드한다.
 - **취소.** 행 하나를 저장하다 취소되면, 인스턴스는 저장되지 않은 것처럼 보여도 서버가 커밋했을 수 있다.
   이것이 중요하면 `async_atomic`을 쓰라. 다중 테이블 저장은 롤백된다.
 - **다대다** 매니저에는 아직 `acreate()`가 없고 `aadd()` / `aset()`도 없다. 객체를 만든 다음 `through`

@@ -655,14 +655,15 @@ def _format(raw: Any, cursor: Any, sql: str, params: Params) -> bytes:
 
 
 # Every conversion of a statement (`%%` is none), with the `_binary` introducer Django writes before it
-# for a `BinaryField` value (`DatabaseOperations.binary_placeholder_sql`).
-_CONVERSION = re.compile(r"%%|(_binary )?%[^%]")
+# for a `BinaryField` value (`DatabaseOperations.binary_placeholder_sql`), in any spelling the server takes.
+_CONVERSION = re.compile(r"%%|(\b_binary\s*)?%[^%]", re.IGNORECASE)
+_INTRODUCED = re.compile(r"\b_binary\s*%", re.IGNORECASE)
 
 
 def _without_second_introducer(sql: str, prepared: Params) -> Params:
     """asyncmy renders ``bytes`` as ``_binary'..'``; after an introducer in the statement that is a syntax
     error, so there the value is the bare literal, as mysqlclient renders it."""
-    if not isinstance(prepared, tuple | list) or "_binary %" not in sql:
+    if not isinstance(prepared, tuple | list) or not _INTRODUCED.search(sql):
         return prepared
     values = list(prepared)
     conversions = [match for match in _CONVERSION.finditer(sql) if match[0] != "%%"]

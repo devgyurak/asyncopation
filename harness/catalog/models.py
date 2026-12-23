@@ -21,7 +21,8 @@ the notes make Django defer the guards and songs it loads (the objects of a `Pro
 Write coverage (#20, ADR-0014), empty in the seed: `Invoice` (a pk with a Python default, database
 defaults, a generated field, `auto_now`) and its ordered lines `InvoiceLine`
 (`order_with_respect_to`); `Meter` (`select_on_save`); `Vessel` <- `Ship` <- `Ferry` (two levels of
-multi-table inheritance); `Stall`, whose base manager joins; `Article` (its own `save()` and the
+multi-table inheritance, `auto_now_add` at the top and the bottom) and `Houseboat` (two parents: `Vessel` and
+`Cabin`); `Stall`, whose base manager joins; `Article` (its own `save()` and the
 async twin); `Member` (`AbstractBaseUser`).
 """
 
@@ -499,6 +500,7 @@ class Invoice(models.Model):
     number = models.IntegerField(db_default=7)
     issued_at = models.DateTimeField(db_default=Now())
     updated_at = models.DateTimeField(auto_now=True)
+    entered_at = models.DateTimeField(auto_now_add=True)
     note = models.CharField(max_length=50, default="")
 
 
@@ -528,6 +530,7 @@ class Vessel(models.Model):
 
     name = models.CharField(max_length=50)
     tonnage = models.IntegerField(db_default=1)
+    built_at = models.DateTimeField(auto_now_add=True)
 
 
 class Ship(Vessel):
@@ -540,6 +543,22 @@ class Ferry(Ship):
     aobjects = AsyncObjects()
 
     route = models.CharField(max_length=50)
+    licensed_at = models.DateTimeField(auto_now_add=True)
+
+
+class Cabin(models.Model):
+    aobjects = AsyncObjects()
+
+    cabin_id = models.BigAutoField(primary_key=True)
+    beds = models.IntegerField()
+
+
+class Houseboat(Vessel, Cabin):
+    """Two parents: the link to the second one is no primary key, so it can be deferred."""
+
+    aobjects = AsyncObjects()
+
+    mooring = models.CharField(max_length=50)
 
 
 class StallManager(models.Manager):

@@ -12,7 +12,7 @@ from typing import Any, ClassVar
 
 from django.db import IntegrityError
 from django.db.backends.postgresql.operations import DatabaseOperations
-from django.db.models import signals
+from django.db.models import FETCH_RAISE, signals  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.sql.subqueries import InsertQuery
 from django.db.transaction import TransactionManagementError
 from django.test import override_settings
@@ -26,7 +26,16 @@ from tests.support.afetch_unit import saved
 from tests.support.engine import routers
 from tests.support.engine.evaluate import CompileEnv
 from tests.support.related_managers import cache_content_type, isolated_content_type_cache
-from tests.support.writes.models import Marked, Noted, Owner, Plain, PlainProxy, UsesConnection
+from tests.support.writes.models import (
+    Marked,
+    Noted,
+    Owner,
+    Pictured,
+    Plain,
+    PlainProxy,
+    Stamped,
+    UsesConnection,
+)
 
 
 def rows(*returned: tuple[Any, ...]) -> ExecResult:
@@ -85,6 +94,25 @@ def loaded_plain() -> Any:
 def loaded_without_name() -> Any:
     plain = loaded_plain()
     del plain.__dict__["name"]
+    return plain
+
+
+def picture_without_its_image() -> Any:
+    picture = loaded(Pictured(pk=1, name="n", width=3))
+    del picture.__dict__["image"]
+    return picture
+
+
+def stamped_copy_without_what_pre_save_sets() -> Any:
+    copy = loaded(Stamped(pk=1, name="n"))
+    del copy.__dict__["editor"], copy.__dict__["note"]
+    copy.pk = None
+    return copy
+
+
+def loaded_to_raise_without_name() -> Any:
+    plain = loaded_without_name()
+    plain._state.fetch_mode = FETCH_RAISE
     return plain
 
 
@@ -207,6 +235,13 @@ def auto_created_row() -> Any:
 
 def new_proxy() -> Any:
     return PlainProxy(name="n")
+
+
+def restaurant_copy_without_serves_pizza() -> Any:
+    restaurant = loaded(Restaurant(id=1, place_ptr_id=1, name="r"))
+    restaurant.pk = None
+    del restaurant.__dict__["serves_pizza"]
+    return restaurant
 
 
 def restaurant_with_a_pk() -> Any:

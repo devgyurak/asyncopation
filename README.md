@@ -433,7 +433,7 @@ What to know:
   first (`await asyncio.to_thread(obj.file.save, name, content, save=False)`).
 - **Password validators** hear of a user's new password (`password_changed()`) on the event loop, after the
   row is saved. One that queries the database raises there.
-- **Deferred fields** that the save reads are loaded first, one query each, before `pre_save`.
+- **Deferred fields** that the save reads are loaded with one query each, when Django would load them.
 - **Cancellation.** A cancelled save of one row may still be committed by the server, while the instance
   looks unsaved. Use `async_atomic` when that matters. A multi-table save is rolled back.
 - **Many-to-many** managers have no `acreate()` yet, nor `aadd()` / `aset()`: create the object, then the

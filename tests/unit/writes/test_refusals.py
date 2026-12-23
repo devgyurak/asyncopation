@@ -19,6 +19,8 @@ from tests.support.writes.models import (
     InheritsOwnSave,
     InsertedByItsManager,
     NewerSave,
+    OnlyKeyAsked,
+    OnlyLinkAsked,
     OwnSave,
     Plain,
     SelectingChild,
@@ -99,6 +101,13 @@ def test_asave_reads_select_on_save_from_the_saved_model(model):
     # when / then
     with pytest.raises(NotImplementedError, match=r"overrides exists\(\)"):
         asave(model(name="n"))
+
+
+@pytest.mark.parametrize("obj", [OnlyKeyAsked(pk=1), OnlyLinkAsked(name="n")], ids=["key", "link"])
+def test_asave_refuses_an_exists_override_for_a_table_without_other_columns(obj):
+    # when / then
+    with pytest.raises(NotImplementedError, match=r"overrides exists\(\)"):
+        asave(obj)
 
 
 @pytest.mark.parametrize("model", [*UNUSED_STEPS.values(), ChildOfSelecting])

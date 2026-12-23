@@ -17,6 +17,8 @@ Decision 2) are here too. No awaits and no I/O.
 
 from __future__ import annotations
 
+import inspect
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -31,6 +33,7 @@ from django.db.models import (
 from django.db.models.expressions import DatabaseDefault  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.functions import Coalesce
 from django.db.models.manager import BaseManager
+from django.db.models.query_utils import DeferredAttribute
 from django.db.models.sql.subqueries import InsertQuery, UpdateQuery
 
 from asyncopation._django.managers import is_django_copy, manager_definitions
@@ -40,15 +43,18 @@ __all__ = [
     "TableWrite",
     "Update",
     "after_save",
-    "deferred_attname",
+    "deferred_among",
     "insert_query",
+    "inserted_fields",
     "link_parent",
     "mark_override",
     "missing_row",
     "next_order_query",
+    "order_attnames",
     "own_asave",
     "parent_plan",
     "plan",
+    "read_by",
     "refuse_not_a_model",
     "refuse_steps",
     "sync_parent_link",
@@ -251,49 +257,26 @@ def _write_alias(obj: Any) -> str:
     return routed.db
 
 
-def deferred_attname(obj: Any, save: SavePlan) -> str | None:
-    """The first attname ``save_base`` reads on ``obj`` that is deferred (ADR-0014 Decision 6)."""
-    chosen = save.update_fields
-    for field in obj._meta.concrete_fields:
-        if field.generated or field.attname in obj.__dict__ or getattr(field, "auto_now", False):
-            continue  # not written, not deferred, or set without being read
-        if getattr(field, "auto_now_add", False) and _inserts_only(obj, field.model, save):
-            continue  # an INSERT sets it, and no UPDATE that reads it comes first
-        if chosen is None or field.name in chosen or field.attname in chosen:
-            return field.attname
-    return None
+def deferred_among(obj: Any, attnames: Iterable[str]) -> list[str]:
+    """Those of ``attnames`` whose read would run Django's deferred-field query on ``obj``. Without a pk
+    that read raises or finds the value in the parent chain, and a class attribute that is no
+    ``DeferredAttribute`` keeps its value wherever it likes."""
+    missing = [
+        name
+        for name in attnames
+        if name not in obj.__dict__
+        and isinstance(inspect.getattr_static(type(obj), name, None), DeferredAttribute)
+    ]
+    return missing if missing and obj._is_pk_set() else []
 
 
-def _inserts_only(obj: Any, model: Any, save: SavePlan) -> bool:
-    """Whether ``_save_table`` inserts the row of ``model`` without trying an UPDATE, as far as it is
-    known before the first statement."""
-    meta = model._meta
-    if any(_inserts_only(obj, parent, save) for parent in meta.parents):
-        return True
-    if model is obj._meta.concrete_model:
-        forced = bool(save.force_insert)
-    else:
-        forced = isinstance(save.force_insert, tuple) and issubclass(model, save.force_insert)
-    if forced:
-        return True
-    has_default = all(f.has_default() or f.has_db_default() for f in meta.pk_fields)
-    if obj._state.adding and has_default and not save.force_update:
-        return True
-    if save.update_fields is not None or meta.parents or meta.pk.has_default():
-        return False  # needs a key, gets its parent's, or is given one before the UPDATE
-    keys = [f.attname for f in meta.pk_fields]
-    keys_unset = all(name in obj.__dict__ for name in keys) and not obj._is_pk_set(meta)
-    return keys_unset and all(obj.__dict__.get(name, "") is None for name in _links_to(obj, model))
-
-
-def _links_to(obj: Any, model: Any) -> list[str]:
-    """The attnames of the links to ``model`` of the classes below it: ``sync_parent_link`` gives
-    ``model``'s missing key the value of one."""
-    concrete = obj._meta.concrete_model
+def read_by(fields: Iterable[Any], *, add: bool) -> list[str]:
+    """The attnames ``Field.pre_save(obj, add)`` reads: a date that sets itself is not read."""
     return [
-        table._meta.parents[model].attname
-        for table in (concrete, *concrete._meta.all_parents)
-        if table._meta.parents.get(model) is not None
+        field.attname
+        for field in fields
+        if not getattr(field, "auto_now", False)
+        and not (add and getattr(field, "auto_now_add", False))
     ]
 
 
@@ -420,6 +403,16 @@ def missing_row(obj: Any, save: SavePlan) -> Exception | None:
     return None
 
 
+def order_attnames(model: Any) -> list[str]:
+    """What ``next_order_query`` reads on the instance."""
+    ordered = model._meta.order_with_respect_to
+    if not ordered:
+        return []
+    if isinstance(getattr(ordered, "ct_field", None), str):  # a generic foreign key
+        return [model._meta.get_field(ordered.fk_field).attname, ordered.ct_field_attname]
+    return [ordered.attname]
+
+
 def next_order_query(obj: Any, model: Any, using: str) -> tuple[Any, dict[str, Any]] | None:
     """``(QuerySet, the aggregate)`` of the next ``_order`` of an ``order_with_respect_to`` model."""
     if not model._meta.order_with_respect_to:
@@ -436,16 +429,22 @@ def next_order_query(obj: Any, model: Any, using: str) -> tuple[Any, dict[str, A
     }
 
 
+def inserted_fields(table: TableWrite) -> list[Any]:
+    """The fields ``_save_table`` gives to ``_do_insert``."""
+    meta = table.model._meta
+    return [
+        f
+        for f in meta.local_concrete_fields
+        if not f.generated and (table.pk_set or f is not meta.auto_field)
+    ]
+
+
 def insert_query(obj: Any, table: TableWrite, using: str) -> tuple[Any, list[Any]]:
     """The ``InsertQuery`` of ``_do_insert`` and its returning fields. Runs inside ``compile_scope`` of
     ``using`` (it reads a feature)."""
     self, meta = obj, table.model._meta
     query = InsertQuery(table.model)
-    insert_fields = [
-        f
-        for f in meta.local_concrete_fields
-        if not f.generated and (table.pk_set or f is not meta.auto_field)
-    ]
+    insert_fields = inserted_fields(table)
     returning_fields = list(meta.db_returning_fields)
     features = query.get_compiler(using).connection.features
     can_return_columns_from_insert = features.can_return_columns_from_insert

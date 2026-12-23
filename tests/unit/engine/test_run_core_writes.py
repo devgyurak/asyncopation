@@ -1,13 +1,14 @@
 """`run_core` serves the write requests of ADR-0013 Decision 7 over the gated recording driver:
 `Execute` of a ROWCOUNT statement, `Atomic` and `MarkForRollbackOnError` (a nested `run_core` inside
-the block), and `SendSignal` (outside `compile_scope`)."""
+the block), `Scopeless` and `SendSignal` (outside `compile_scope`)."""
 
 import pytest
 
 from asyncopation import ConcurrentQueryError
-from asyncopation.engine.runner import Atomic, MarkForRollbackOnError
+from asyncopation.engine.runner import Atomic, MarkForRollbackOnError, Scopeless
 from asyncopation.testing import ExecResult
 from harness.catalog.models import Book
+from tests.support.engine.catalog import BOOK_ROWS
 from tests.support.engine.write_runs import (
     asking,
     atomic_cancelled_in_flight,
@@ -25,6 +26,7 @@ from tests.support.engine.write_runs import (
     receiver_pairs,
     run,
     run_in_block,
+    scopeless_books,
     send_signal,
     signal_cancelled_while_a_receiver_waits,
     swallowing_marked,
@@ -250,6 +252,46 @@ async def test_a_cancelled_mark_request_rolls_the_block_back_and_leaves_nothing_
     outcome = await mark_cancelled_in_flight(compile_env)
     # then
     assert (outcome.run.kinds, outcome.run.in_flight) == (["begin", "rollback"], 0)
+
+
+# --------------------------------------------------------------------------- Scopeless
+async def test_a_scopeless_request_runs_its_core_outside_the_compile_scope(compile_env):
+    # when
+    outcome = await run(compile_env, asking(Scopeless(scopeless_books())), list(BOOK_ROWS))
+    # then
+    assert outcome.result == ([1, 2, 3], False)
+    assert outcome.kinds == ["fetch_all"]
+
+
+async def test_a_scopeless_request_in_a_block_reads_on_its_connection(compile_env):
+    # when
+    outcome = await run(
+        compile_env, asking(Atomic(asking(Scopeless(scopeless_books())))), list(BOOK_ROWS)
+    )
+    # then
+    assert outcome.result == ([1, 2, 3], False)
+    assert (outcome.kinds, compile_env.default.borrows) == (["begin", "fetch_all", "commit"], 1)
+
+
+async def test_an_error_of_a_scopeless_request_is_thrown_into_the_core(compile_env):
+    # when
+    outcome = await run(
+        compile_env, catching(Scopeless(scopeless_books()), lambda: "after"), ValueError("boom")
+    )
+    # then
+    assert outcome.result == ("ValueError", "after")
+
+
+async def test_a_cancelled_scopeless_request_closes_every_core_and_rolls_back(compile_env):
+    # when
+    cancelled = await atomic_cancelled_in_flight(compile_env, in_scopeless=True)
+    # then
+    assert (cancelled.cancelled, cancelled.in_flight) == (True, 0)
+    assert cancelled.log == [
+        "load closed after begin",
+        "inner closed after begin",
+        "outer closed after rollback",
+    ]
 
 
 # --------------------------------------------------------------------------- SendSignal

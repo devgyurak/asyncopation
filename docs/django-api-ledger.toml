@@ -860,8 +860,8 @@ names = [
     "DeferredAttribute.fetch_one",
     "DeferredAttribute.fetch_many",
 ]
-used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/engine/deferred.py", "src/asyncopation/fetch/field.py"]
-reason = "Ported for `afetch()` of a deferred field, split at their I/O: `__get__` around `fetch_mode.fetch()` (`_django.deferred.field_before_fetch` / `field_after_fetch`, which read the value back through the class attribute so `FileDescriptor` wraps it), `_check_parent_chain` returning `LoadAttname` for a deferred link attname (Decision 2's nested load), `fetch_one` as the `fetch.field` core over the `refresh_from_db` subset, `fetch_many` around the `in_bulk` evaluation (the pks recorded when the id list is built; Decision 8's re-checks at assignment). AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
+used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/engine/deferred.py", "src/asyncopation/fetch/field.py", "src/asyncopation/writes/deferred.py"]
+reason = "Ported for `afetch()` of a deferred field and for the deferred fields a save reads (`writes.deferred.load_core`, ADR-0014 Decision 6), split at their I/O: `__get__` around `fetch_mode.fetch()` (`_django.deferred.field_before_fetch` / `field_after_fetch`, which read the value back through the class attribute so `FileDescriptor` wraps it), `_check_parent_chain` returning `LoadAttname` for a deferred link attname (Decision 2's nested load), `fetch_one` as the `fetch.field` core over the `refresh_from_db` subset, `fetch_many` around the `in_bulk` evaluation (the pks recorded when the id list is built; Decision 8's re-checks at assignment). AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
 verified_against = "6.1.3"
 ported = true
 
@@ -947,7 +947,7 @@ ported = true
 owner = "django.db.models.fields.files.ImageField"
 names = ["width_field", "height_field"]
 used_by = ["src/asyncopation/_django/fetch.py"]
-reason = "`_django.fetch.refuse_image_field` refuses `afetch()` of an `ImageField` with dimension fields on both paths (ADR-0010 Decision 2): `contribute_to_class` connects `update_dimension_fields` to `post_init` only then, and that handler reads the deferred dimension fields of `refresh_from_db`'s instance (nested sync loads, or the image file); without dimension fields it returns before any read (its `has_dimension_fields` early return, which `refuse_image_field`'s condition mirrors). `contribute_to_class` and `update_dimension_fields` are AST pinned in `REUSED`"
+reason = "`_django.fetch.refuse_image_field` refuses `afetch()` of an `ImageField` with dimension fields on both paths (ADR-0010 Decision 2): `contribute_to_class` connects `update_dimension_fields` to `post_init` only then, and that handler reads the deferred dimension fields of `refresh_from_db`'s instance (nested sync loads, or the image file); without dimension fields it returns before any read (its `has_dimension_fields` early return, which `refuse_image_field`'s condition mirrors); a save that reads such a field while it is deferred loads it alone (`writes.deferred`, ADR-0014 Decision 6). `contribute_to_class` and `update_dimension_fields` are AST pinned in `REUSED`"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1514,4 +1514,32 @@ owner = "django.db.models.sql.compiler.SQLInsertCompiler"
 names = ["returning_fields"]
 used_by = ["src/asyncopation/_django/returning.py"]
 reason = "Set before `as_sql()` as `execute_sql` sets it, and read back to convert the returned rows"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.Field"
+names = ["pre_save", "get_filter_kwargs_for_object"]
+used_by = ["src/asyncopation/_django/save.py"]
+reason = "`read_by` and `order_attnames` name the attributes these methods read on the instance, so that a deferred one is loaded before Django calls them (ADR-0014 Decision 6): `get_filter_kwargs_for_object` of `GenericForeignKey` too. AST pinned in `REUSED`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.DateField"
+names = ["pre_save"]
+used_by = ["src/asyncopation/_django/save.py"]
+reason = "Sets an `auto_now` / `auto_now_add` value without reading it, else `Field.pre_save`: `read_by` leaves such a field out (ADR-0014 Decision 6). AST pinned in `REUSED`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.DateTimeField"
+names = ["pre_save"]
+used_by = ["src/asyncopation/_django/save.py"]
+reason = "Sets an `auto_now` / `auto_now_add` value without reading it, else `Field.pre_save`: `read_by` leaves such a field out (ADR-0014 Decision 6). AST pinned in `REUSED`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.TimeField"
+names = ["pre_save"]
+used_by = ["src/asyncopation/_django/save.py"]
+reason = "Sets an `auto_now` / `auto_now_add` value without reading it, else `Field.pre_save`: `read_by` leaves such a field out (ADR-0014 Decision 6). AST pinned in `REUSED`"
 verified_against = "6.1.3"

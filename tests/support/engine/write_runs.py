@@ -25,6 +25,8 @@ from asyncopation.engine.runner import (
     Evaluate,
     Execute,
     MarkForRollbackOnError,
+    Returning,
+    Scopeless,
     SendSignal,
     run_core,
 )
@@ -244,8 +246,11 @@ class CancelledRun:
     in_flight: int
 
 
-async def atomic_cancelled_in_flight(env: CompileEnv) -> CancelledRun:
-    """Cancel a run while the statement of its ``Atomic``'s nested core is in flight."""
+async def atomic_cancelled_in_flight(
+    env: CompileEnv, *, in_scopeless: bool = False
+) -> CancelledRun:
+    """Cancel a run while the statement of its ``Atomic``'s nested core is in flight, or that of the
+    scopeless core which the nested one waits for."""
     hold = env.default.hold_statements()
     log: list[str] = []
 
@@ -257,6 +262,9 @@ async def atomic_cancelled_in_flight(env: CompileEnv) -> CancelledRun:
 
     labels = Labelled()
     inner = finalizing_delete(labels, "inner closed")
+    if in_scopeless:
+        load = asking_with_finally(Evaluate(Book.objects.all()), labels, "load closed")
+        inner = asking_with_finally(Scopeless(load), labels, "inner closed")
     outer = asking_with_finally(Atomic(inner), labels, "outer closed")  # referenced: no GC close
     task = asyncio.ensure_future(run_core(outer, ALIAS))
     await hold.wait_entered()
@@ -419,12 +427,21 @@ def receiver_pairs(record: SignalRun) -> list[tuple[Any, str]]:
     return [(receiver, "pong") for receiver in record.receivers]
 
 
+def scopeless_books() -> Core[Any]:
+    """A scopeless core: the pks of the books, and whether it ever ran inside the compile scope."""
+    before = has_entry(ALIAS)
+    books = yield Evaluate(Book.objects.all())
+    return [book.pk for book in books], before or has_entry(ALIAS)
+
+
 # -- the write requests, for the refusal of run_scopeless_core -------------------------------------
 WRITE_REQUEST_NAMES = {
     "atomic": "Atomic",
     "mark-for-rollback-on-error": "MarkForRollbackOnError",
     "send-signal": "SendSignal",
     "execute-rowcount": "Execute",
+    "returning": "Returning",
+    "scopeless": "Scopeless",
 }
 
 
@@ -446,6 +463,8 @@ def write_requests() -> dict[str, Any]:
         "mark-for-rollback-on-error": MarkForRollbackOnError(delete_books()),
         "send-signal": SendSignal(Signal(), Book, {}),
         "execute-rowcount": Execute(compiled),
+        "returning": Returning(None, ()),
+        "scopeless": Scopeless(delete_books()),
     }
 
 

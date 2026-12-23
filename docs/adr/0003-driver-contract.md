@@ -15,6 +15,7 @@
 - Amended: 2026-12-01, revised 2026-12-05, 2026-12-06 and 2026-12-07 (#7, PR #99) - Decision 2 (new `Capabilities` field `rollback_discards_open_streams`, default `False`, set by the asyncmy driver when it streams unbuffered, with the contract a driver accepts by setting it; chosen over a connection attribute read with `getattr`; streaming buffered, the outermost ROLLBACK closes the streams first and waits for another task's close, revised 2026-12-07), Decision 5 (the drain of an unbuffered stream inside a transaction has no total bound unless the task is being cancelled (`asyncio.Task.cancelling()`), where the 5 s bound stays and passing it discards the connection with a disconnect-class `OperationalError`, also when the body failed; one WARNING when an unbounded drain passes 5 s, from a loop timer; outside a transaction and on return to the pool the 5 s bound is unchanged; a `rollback()` with an unbuffered stream still open discards the connection instead of sending ROLLBACK; a stream that read the end of its result is not discarded; a drain that fails with no body error is classified as every failed call of the driver (a server-reported error is raised and keeps the connection), while in a quiet close (the body failed) only the statement time limit or `KILL QUERY` (3024 / 1969 / 1317) keeps the connection, and with it any transaction, and every other error - another server error (a deadlock may have ended the transaction; a lock wait timeout, 1205, is lost too), a lost connection or a protocol error - discards the connection, in or outside a transaction alike, and only inside a `begin()` transaction raises the disconnect-class error (`_DrainAbandoned`), for a buffered cursor too (maintainer decisions 2026-12-05: an error-code list, no status refresh, no exception outside a transaction; maintainer decision 2026-12-06: the same rule for a buffered cursor); every stream close counts as draining, and gets the long-drain WARNING, whatever the cursor (revised 2026-12-06: a buffered cursor's close reads the further results of a call); a buffered cursor's close is never abandoned at once ((a), (b)), and a cancelled one aborts the transport; streaming buffered, every exit that sends a request waits for another task's close with no bound ((c)) (revised 2026-12-07); a failing close after a failed body is a note on any body exception but `GeneratorExit` ((c), revised 2026-12-06); returning a connection another task still drains aborts it at once instead of reading it too), Decision 5 asyncmy-internals list (new reliances), Decision 7 (correction: asyncmy's `commit()` and `rollback()` both raise `InterfaceError` on a closed connection; the driver's `rollback()` skips the call, its `commit()` does not; the discard closes the transport even when cancelled), Consequences (new bullets: an early exit inside a transaction reads the rest of the result; a quiet drain ended by a lock wait timeout loses the transaction, and what a statement time limit below `innodb_lock_wait_timeout` costs, the limit ending such a wait pinned by a live test), Validation (new items); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect reviews, oldest first: 2026-12-01 to 2026-12-05, before the PR opened, the drafts and their re-reviews, their changes applied, the last of them (2026-12-05) APPROVE WITH CHANGES: the Decision 5 (d) error-code rule with no exception outside a transaction (3024 / 1969 / 1317 keep the connection, everything else discards it, `_DrainAbandoned` only in a begin() transaction); 2026-12-06, first: APPROVE WITH CHANGES, 5 changes applied, after the maintainer decision of 2026-12-06: the buffered-cursor rule of Decision 5 (d), (c) in any transaction and (d) raising in a begin() transaction only, the softened Consequences bullet and its cost, and the right-after-DDL and buffered Validation items, checked against _close_cursor, _DrainAbandoned and _STATEMENT_ONLY_ERRORS; 2026-12-06, second: APPROVE WITH CHANGES, 4 changes applied: the drain flag and WARNING for every close ((d), (e)), the (c) note rule and the lock-wait live test of the Consequences bullet, checked against _close_cursor, _warn_long_drain and _PinnedStream.close; 2026-12-07, first: APPROVE WITH CHANGES, 2 changes applied: Decision 2's buffered ROLLBACK wait, Decision 5 (a)/(b) for a buffered cursor and (c) scoped to unbuffered streaming, checked against _close_cursor, rollback, reset and PinnedExecutor.close_streams; 2026-12-07, second: APPROVE, no change: Decision 5 (c)'s "every exit that sends a request", checked against _guarded_wait, PinnedExecutor.rollback, close_streams and _PinnedStream.close; 2026-12-07, third: APPROVE, no Decision text changed: the pre-PR entry, reworded in the same commit (the drafts' re-reviews and the 2026-12-05 verdict named), and the README's buffered ROLLBACK, checked against _close_cursor, PinnedExecutor.rollback and close_streams; 2026-12-08: APPROVE, no change: no ADR-0003 text in this round; the README's buffered waits (the ROLLBACK, a COMMIT and a savepoint request, no time limit) checked against Decision 5 (c), PinnedExecutor.rollback, close_streams and _guarded_wait)
 - Amended: 2026-12-22 (#7, PR #101) - Decision 4 (the error translation keeps no frame alive through a reference cycle: functions instead of context managers, each dropping its references; on psycopg's connect and acquire paths the driver also clears the locals of the finished frames below its own, and the traceback and context of the timeout `getconn()` replaced), Validation (live tests with the cyclic GC off); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22 of the revised design, changes applied: both limits, when a waiter leaves the queue, and which failures and frames are cleared, in Decision 4; checked against `_raise_connect_error`, `raise_as`, both drivers' `_fail`, Django 6.1.3's `DatabaseErrorWrapper`, psycopg 3.3.9's `connect()` and psycopg_pool 3.3.3's `getconn()`, `_add_to_pool`, `close()` and `WaitingClient`)
 - Amended: 2026-12-23 (#20, PR #106) - Decision 5's parameter rules (a `bytes` parameter after an introducer in the statement is rendered without a second one); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, changes applied)
+- Amended: 2026-12-22, revised 2026-12-23 (#7, PR #109) - Decision 7 (the opt-in `kill_on_cancel`), Consequences (the sessions a cancel leaves, measured) and Validation; design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
 
 ## Context
 Plan §4.3 lists the driver operations and the per-driver pitfalls (psycopg needs
@@ -188,6 +189,39 @@ class Capabilities:  # driver/runtime facts only - never SQL shape
    in autocommit with no open stream. `async_atomic` relies on this
    ([ADR-0011](0011-async-atomic.md) Decision 9); every driver must keep it, asyncmy included
    (#7).*
+   *Amended 2026-12-22 (#7, PR #109): `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` (a bool,
+   default `False`, MySQL and MariaDB only) stops the statement on the server.* Everything above about
+   statements that keep running holds with the option off, and for the KILLs below that are not sent.
+   - *What.* When a borrow ends with its connection closed on our side - a cancelled statement, a
+     stream dropped or not drained in time, a lost connection - the driver sends
+     `KILL CONNECTION <id>`: the statement stops, the transaction rolls back and the session ends.
+     The SQL statement, not asyncmy's `kill()`: MySQL 8.4 no longer knows `COM_PROCESS_KILL` (1047).
+     A connection that `close()` terminates while it is borrowed is queued at once. Not covered: a
+     connection a cancel had already closed inside a borrow that outlasts `close()`; only a DEBUG record
+     names it.
+   - *Who.* One worker task per driver, started by `open()` in an empty `contextvars` Context and
+     awaited by `close()`. It opens one connection outside the pool for the first KILL and keeps it, so
+     a burst of cancels adds one connection. The cancelled task only puts the id into a queue as long
+     as `max_size`; past that a WARNING says which session is left to end by itself. An attempt has 5 s;
+     it is repeated once, on a new connection, when the kept one turned out to be dead or on another
+     server. A KILL that fails is a WARNING on the `asyncopation.drivers.mysql` logger, never an error of
+     the user's task; a session that had ended (1094) is not even that. `close()` gives the queue 5 s
+     after the pool, and names the sessions left over in a WARNING.
+   - *Never another session.* Each physical connection reads `CONNECTION_ID()`, its server
+     (`server_uuid`; host name, port and server id on MariaDB) and the server's start time once, at its
+     first borrow (one round trip; a failure is a WARNING and is not tried again). The KILL is sent
+     only by a connection to the same server with the same start, in seconds (`UNIX_TIMESTAMP()` minus
+     `Uptime`, equal in every session: 2000 reads per server on 2026-12-23), so an id reused after a
+     restart is safe. When `CONNECTION_ID()` is not the id of the handshake, on a pooled connection or
+     on the killer's, something sits between (a proxy, or a MariaDB id beyond 32 bits): the option turns
+     itself off for the alias with a WARNING, queued KILLs included. Not detected: a proxy that changes the backend per query and shows the backend's id, two servers with
+     the same identity. *The option is verified on direct connections only; do not enable it behind a
+     proxy or a load balancer (#89).*
+   - *Rights.* A user may kill its own sessions; `CONNECTION_ADMIN` / `SUPER` are not needed, and
+     without them the server refuses (1095) a session of another user, so do not grant them.
+   - *Still true.* A cancelled autocommit write may commit before the KILL arrives; the window shrinks
+     from the length of the statement to that of the KILL. Inside `pin()` nothing changes for the
+     caller (ADR-0001 6c).
 
 ## Consequences
 + `engine`/`query` stay backend-agnostic; a new backend is one driver module.
@@ -208,8 +242,23 @@ class Capabilities:  # driver/runtime facts only - never SQL shape
 - *Added 2026-11-30 (#7, PR #70):* a cancelled MySQL/MariaDB statement is not stopped on the server
   (Decision 7): a cancelled write outside a transaction may still commit, and the server can hold
   sessions beyond `max_size` until the cancelled statements end; deployments bound them with a
-  server-side limit in `init_command`. Stopping them (an opt-in `KILL CONNECTION`) is #7b's
-  question and would amend Decision 7.
+  server-side limit in `init_command`. Stopping them is opt-in (*amended 2026-12-22 (#7, PR #109)*:
+  `kill_on_cancel`, Decision 7).
+- *Added 2026-12-22 (#7, PR #109):* sessions a deployment must allow for (`max_connections`), per
+  process and alias: about `max_size` + λ × T, where λ is the number of cancels per second and T how long
+  a cancelled statement goes on; with `kill_on_cancel` one more for the killer and T is the KILL's
+  delay plus the rollback, which is long after a large write. Measured on 2026-12-01 with `max_size` 4 and about 20 cancels per second for 1.2 s (MySQL 8.4,
+  MariaDB 11.8; a prototype of the option), peak sessions and time above `max_size`:
+
+  | Cancelled statement | option off | option on |
+  |---|---|---|
+  | `SLEEP(3)` | 22-25, 3.6 s | 5-6, up to 0.7 s |
+  | long `SELECT` | 25-26, 5 s | 5-6, 0.8 s |
+  | row-lock wait | 25-26, 44-45 s | 5-6, 0.8 s |
+  | write of 300 000 rows | 24-26, 7-8 s, most committed | 7-18, up to 1.3 s, none committed |
+
+  The pool does not count the sessions left behind: it would starve for up to a lock-wait timeout after
+  a burst. Each drop is a DEBUG record with the session id.
 - *Added 2026-12-01 (#7, PR #99):* an early exit from an unbuffered MySQL/MariaDB stream inside a
   transaction (a `break`, a handled body error, a stream left open when a block commits) reads
   the rest of the result before the transaction can go on (Decision 5 (b)); a large remainder
@@ -232,6 +281,14 @@ class Capabilities:  # driver/runtime facts only - never SQL shape
   included (Decision 7).
 
 ## Validation
+- *Added 2026-12-22 (#7, PR #109):* `kill_on_cancel`: unit tests with scripted connections (which session
+  is killed, the identity checks, the queue bound, the retry, the bounded close, the empty Context) in
+  `tests/unit/drivers/test_mysql_kill.py`; on MySQL and MariaDB, as a user of the run with rights on the
+  test database only, a cancelled write that waits for a row lock is gone while the lock is still held,
+  in autocommit and in a transaction, and changes nothing; a burst adds one connection; a killer whose
+  own session was killed reconnects; `close()` stops a statement that outlasts it and leaves no session
+  (`tests/integration/mysql/test_kill_on_cancel.py`); the handshake id is `CONNECTION_ID()` and is
+  readable after the close (`test_asyncmy_pins.py`).
 - *Added 2026-12-22 (#7, PR #101):* integration, on every backend and Python 3.12 and 3.14 (the CI matrix), with the
   cyclic GC off: once dropped, no error of a failed statement, batch, evaluation, stream (its
   statement, body, read and close), `async_atomic` block (also nested, and with its session killed

@@ -6,7 +6,9 @@ The database is selected through environment variables:
     ASYNCOPATION_DB_HOST  default 127.0.0.1
     ASYNCOPATION_DB_USER  default asyncopation (the e2e lifespan server on MySQL/MariaDB logs in
                           as a user of its own, so its sessions are countable in the processlist)
-    ASYNCOPATION_CONN_MAX_AGE  Django CONN_MAX_AGE (default 0; benchmarks use persistent connections)
+    ASYNCOPATION_CONN_MAX_AGE  Django CONN_MAX_AGE (default 0; the WSGI benchmark keeps connections)
+    ASYNCOPATION_DB_POOL  the pool's max_size (default: no Django pool, Asyncopation's default size). On
+                          PostgreSQL Django pools too; its MySQL backend has no pool
     ASYNCOPATION_DB_PROXY  unset: connect to the database directly (default) | pgbouncer-session |
                            pgbouncer-transaction (PostgreSQL only; `make proxy-up`, issue #89)
 """
@@ -66,6 +68,14 @@ if VENDOR != "postgresql":
         "CHARSET": "utf8mb4",
         "COLLATION": "utf8mb4_0900_ai_ci" if VENDOR == "mysql" else None,
     }
+
+_pool = os.environ.get("ASYNCOPATION_DB_POOL")
+if _pool:
+    _sizes = {"min_size": 1, "max_size": int(_pool)}
+    if VENDOR == "postgresql":
+        _db["OPTIONS"] = {**_db.get("OPTIONS", {}), "pool": _sizes}
+    else:
+        _db["ASYNCOPATION"] = {"pool": _sizes}
 
 DATABASES = {"default": _db}
 

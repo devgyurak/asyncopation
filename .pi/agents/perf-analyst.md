@@ -12,11 +12,11 @@ Read `.agents/skills/perf-bench/SKILL.md` and `.agents/rules/harness-and-bench.m
 
 1. Make sure DBs are up (`make db-up`) and nothing else heavy is running.
 2. Run what was asked, default:
-   `make bench-micro` and `make bench BENCH_ARGS="--configs wsgi,asgi-core,asyncopation --duration 20s"`.
+   `make bench-micro` and `make bench BENCH_ARGS="--configs wsgi,asgi-core,asgi-core-pool,asyncopation --duration 20s"`.
 3. Compare with `uv run python -m bench.compare bench/baseline/<backend>.json <result.json>`.
 4. Interpret, do not just paste numbers:
    - p50/p95/p99 latency, throughput, error rate, peak DB connections, server RSS;
-   - asyncopation vs asgi-core vs wsgi per scenario, and the delta to baseline;
+   - asyncopation vs asgi-core-pool (PostgreSQL), asgi-core and wsgi per scenario, and the delta to baseline;
    - for regressions, point at the likely cause in the diff (extra round-trips, lost parallelism,
      pool contention, converter overhead) and suggest a micro-benchmark to confirm.
 

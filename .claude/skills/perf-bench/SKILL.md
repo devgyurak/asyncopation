@@ -112,7 +112,7 @@ pool calls:
 
 ## Load (k6, minutes)
 ```bash
-make bench BENCH_ARGS="--configs wsgi,asgi-core,asyncopation --scenarios single,gather,nplus1,write --duration 30s --vus 50"
+make bench BENCH_ARGS="--configs wsgi,asgi-core,asgi-core-pool,asyncopation --scenarios single,gather,nplus1,write --duration 30s --vus 50"
 ```
 `bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed), starts the server
 (gunicorn for `wsgi`, uvicorn for ASGI configs, same worker count), waits for `/health/`,
@@ -120,6 +120,21 @@ pins the default database account (`ASYNCOPATION_DB_USER=asyncopation`, `bench.d
 samples DB connections (`pg_stat_activity`; the processlist from `performance_schema` on MySQL and `information_schema` on MariaDB) and server RSS
 every 250 ms, runs k6 in docker (`docker compose --profile bench run k6`), and writes
 `bench/results/load-<ts>.json` plus a markdown table to stdout.
+
+Each config connects the way [Django's documentation](https://docs.djangoproject.com/en/6.1/ref/databases/)
+recommends for it (`bench.run.server_env`); a comparison is only worth publishing when it does:
+
+| Config | Connections |
+|---|---|
+| `wsgi` | persistent (`CONN_MAX_AGE=600`), one per thread |
+| `asgi-core` | a new one per request (`CONN_MAX_AGE=0`). Never set it higher: under ASGI each request has a thread of its own, so a kept connection is not used again and they pile up to the server's limit |
+| `asgi-core-pool` | Django's pool, `--pool-size` per worker (default 10); PostgreSQL only, `unavailable` on MySQL / MariaDB, where Django has none |
+| `asyncopation` | its own pool, the same `--pool-size` |
+
+On PostgreSQL compare `asyncopation` with `asgi-core-pool` first: against `asgi-core` a part of the
+difference is the cost of connecting. A row in which more than 0.1 % of the requests failed has the
+status `errors` instead of `ok` and is left out of `bench.compare`: find the cause and run it again.
+Results from before this split (every config with `CONN_MAX_AGE=600`) are not comparable.
 
 The `write` scenario (`POST <prefix>/orders/`) runs, in every variant, a view decorated with
 `@atomic` / `@async_atomic` whose write sits in a savepoint of a shared module-level instance, plus

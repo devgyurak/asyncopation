@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=d09059624ed0 -->
+<!-- i18n: source=README.md source-sha256=ef9499b51972 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `asave(obj)` / `acreate()` / `abulk_create()`로 Django의 시그널과 함께 저장하고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -772,7 +772,7 @@ make help                   # 나머지 전부
 ```
 
 `harness/settings.py`는 `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
-`ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_LOG_LEVEL`을 읽는다. MySQL/MariaDB에서
+`ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL`, `ASYNCOPATION_LOG_LEVEL`을 읽는다. MySQL/MariaDB에서
 e2e lifespan 테스트는 서버를, `kill_on_cancel` 테스트는 드라이버를, 컨테이너의 root 계정
 (`ASYNCOPATION_DB_ROOT_PASSWORD`, 기본값 `asyncopation`)으로 만든 전용 사용자로 접속시킨다(`test-db` 스킬 참고).
 

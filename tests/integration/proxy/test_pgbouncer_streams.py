@@ -8,13 +8,13 @@ the server connection, the driver reads the rest. In autocommit the stream's cur
 import pytest
 
 from tests.support.backends import (
+    PGBOUNCER_ONLY,
     PGBOUNCER_SESSION_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
-    PROXY_ONLY,
 )
 from tests.support.proxy import StreamHop, stream_after_hop
 
-pytestmark = PROXY_ONLY
+pytestmark = PGBOUNCER_ONLY
 
 VARIANTS = pytest.mark.parametrize(
     ("server_side_cursors", "transactional"),

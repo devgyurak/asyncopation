@@ -19,11 +19,11 @@ from tests.support.mysql_env import (
     VENDOR,
     admin_query,
     admin_scalar,
-    connection_id,
     my_settings,
     open_my_driver,
     poll_server,
     second_session,
+    server_thread,
     thread_ends,
     waits_for_a_row_lock,
 )
@@ -94,7 +94,7 @@ async def _cancel_waiting(driver: Any, work: Callable[[Any], Awaitable[Any]]) ->
 
     async def worker() -> None:
         async with driver.connection() as connection:
-            held.append(await connection_id(connection))
+            held.append(await server_thread(connection))
             await work(connection)
 
     async def waiting() -> bool:
@@ -178,7 +178,7 @@ async def close_while_a_write_waits(table: str) -> tuple[bool, bool]:
 
     async def worker(driver: Any) -> None:
         async with driver.connection() as connection:
-            held.append(await connection_id(connection))
+            held.append(await server_thread(connection))
             await connection.execute(_update(table, "locked"), None)
 
     async def waiting() -> bool:
@@ -201,7 +201,7 @@ async def session_after_a_statement(driver: Any) -> tuple[int, int]:
     for _ in range(2):
         async with driver.connection() as connection:
             await connection.execute("SELECT 1", None)
-            seen.append(await connection_id(connection))
+            seen.append(await server_thread(connection))
         await settle(driver)
     return seen[0], seen[1]
 
@@ -226,7 +226,7 @@ async def drop_a_stream(driver: Any) -> tuple[BaseException | None, int]:
     held = 0
     try:
         async with driver.connection() as connection:
-            held = await connection_id(connection)
+            held = await server_thread(connection)
             sql = (
                 "SELECT a.id FROM information_schema.collations a, information_schema.collations b"
             )

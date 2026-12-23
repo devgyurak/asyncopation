@@ -8,7 +8,8 @@ The database is selected through environment variables:
                           as a user of its own, so its sessions are countable in the processlist)
     ASYNCOPATION_CONN_MAX_AGE  Django CONN_MAX_AGE (default 0; benchmarks use persistent connections)
     ASYNCOPATION_DB_PROXY  unset: connect to the database directly (default) | pgbouncer-session |
-                           pgbouncer-transaction (PostgreSQL only; `make proxy-up`, issue #89)
+                           pgbouncer-transaction (PostgreSQL) | proxysql (MySQL and MariaDB);
+                           `make proxy-up` / `make proxysql-up`, issue #89
 """
 
 from __future__ import annotations
@@ -28,25 +29,29 @@ _BACKENDS: dict[str, dict[str, Any]] = {
 if VENDOR not in _BACKENDS:
     raise RuntimeError(f"ASYNCOPATION_DB must be one of {sorted(_BACKENDS)}, got {VENDOR!r}")
 
-# The database server's own port. Tests that observe the server (pg_stat_activity, catalog
-# set-up) connect here even when the alias goes through a proxy.
+# The database server's own port. Tests that observe the server (pg_stat_activity, the processlist,
+# catalog set-up) connect here even when the alias goes through a proxy.
 DIRECT_PORT: int = _BACKENDS[VENDOR]["PORT"]
 
-# Connection proxies in front of the PostgreSQL service (docker-compose `proxy` profile). Each
-# entry changes the port and turns on only what the pooling mode needs: transaction pooling
-# cannot keep a server-side cursor open across transactions, so Django's documented
-# DISABLE_SERVER_SIDE_CURSORS is set there (docs/proxy-measurements.md has the measurements).
-_PROXIES: dict[str, dict[str, Any]] = {
-    "pgbouncer-session": {"PORT": 25433},
-    "pgbouncer-transaction": {"PORT": 25434, "DISABLE_SERVER_SIDE_CURSORS": True},
+# Connection proxies in front of the database services (docker-compose `proxy` profile), per
+# server they stand in front of. Each entry changes the port and turns on only what the pooling
+# mode needs: transaction pooling cannot keep a server-side cursor open across transactions, so
+# Django's documented DISABLE_SERVER_SIDE_CURSORS is set there (docs/proxy-measurements.md has the
+# measurements).
+_PROXIES: dict[str, dict[str, dict[str, Any]]] = {
+    "pgbouncer-session": {"postgresql": {"PORT": 25433}},
+    "pgbouncer-transaction": {"postgresql": {"PORT": 25434, "DISABLE_SERVER_SIDE_CURSORS": True}},
+    "proxysql": {"mysql": {"PORT": 23316}, "mariadb": {"PORT": 23317}},
 }
 PROXY: str | None = os.environ.get("ASYNCOPATION_DB_PROXY") or None
 if PROXY is not None and PROXY not in _PROXIES:
     raise RuntimeError(
         f"ASYNCOPATION_DB_PROXY must be one of {sorted(_PROXIES)} or unset, got {PROXY!r}"
     )
-if PROXY is not None and VENDOR != "postgresql":
-    raise RuntimeError(f"ASYNCOPATION_DB_PROXY={PROXY} needs ASYNCOPATION_DB=postgresql")
+if PROXY is not None and VENDOR not in _PROXIES[PROXY]:
+    raise RuntimeError(
+        f"ASYNCOPATION_DB_PROXY={PROXY} needs ASYNCOPATION_DB={' or '.join(_PROXIES[PROXY])}"
+    )
 
 _db: dict[str, Any] = {
     **_BACKENDS[VENDOR],
@@ -58,7 +63,7 @@ _db: dict[str, Any] = {
     "TEST": {"NAME": "test_asyncopation"},
 }
 if PROXY is not None:
-    _db.update(_PROXIES[PROXY])
+    _db.update(_PROXIES[PROXY][VENDOR])
 if VENDOR != "postgresql":
     _db["OPTIONS"] = {"charset": "utf8mb4"}
     _db["TEST"] = {

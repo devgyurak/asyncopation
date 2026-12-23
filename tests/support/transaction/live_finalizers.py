@@ -1117,6 +1117,38 @@ async def statements_between_yields(table: str) -> BetweenYields:
 
 
 @dataclass(frozen=True)
+class StepsInTwoTasks:
+    foreign: BaseException | None
+    """What the write of the second step, run by another task, raised."""
+    rows: list[str]
+    pool_before: PoolSnapshot
+    pool_after: PoolSnapshot
+
+
+async def second_step_run_by_another_task(table: str) -> StepsInTwoTasks:
+    """A generator opens the block and writes "a" in one task, which ends; another task runs its second
+    step, which writes "b" inside the block and lets the error out."""
+    from asyncopation import async_atomic
+
+    baseline = await baseline_snapshot()
+
+    async def names() -> AsyncGenerator[str]:
+        async with async_atomic():
+            await insert("a", table)
+            yield "a"
+            await insert("b", table)
+            yield "b"
+
+    iterated = names()
+    await in_other_task(anext(iterated))
+    await settled_snapshot(baseline)  # that task is gone: the loop rolled its transaction back
+    foreign = await in_other_task(anext(iterated))
+    return StepsInTwoTasks(
+        foreign, await committed_names(table), baseline, await settled_snapshot(baseline)
+    )
+
+
+@dataclass(frozen=True)
 class NestedHolders:
     outer_use: BaseException | None
     """What the outer generator's write raised while the inner one was suspended."""

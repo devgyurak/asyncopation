@@ -27,6 +27,7 @@ from tests.support.transaction.live_finalizers import (
     outer_block_left_while_a_generator_block_is_open,
     outer_generator_over_a_suspended_inner_holder,
     own_generator_closed_inside_a_later_block,
+    second_step_run_by_another_task,
     shared_block_around_its_own_generator,
     shared_block_left_unmatched_around_a_broken_async_for,
     shared_holder_closed_by_a_task_without_a_block,
@@ -522,6 +523,15 @@ async def test_statements_inside_the_generator_between_yields_commit_with_its_bl
     outcome = await statements_between_yields(single_pool)
     # then
     assert (outcome.controls, outcome.rows) == (["BEGIN", "COMMIT"], ["a", "b"])
+    assert outcome.pool_after == outcome.pool_before
+
+
+async def test_a_step_another_task_runs_inside_the_block_writes_nothing(single_pool):
+    # when
+    outcome = await second_step_run_by_another_task(single_pool)
+    # then: refused, not committed on another connection
+    assert type(outcome.foreign) is ConcurrentQueryError
+    assert outcome.rows == []
     assert outcome.pool_after == outcome.pool_before
 
 

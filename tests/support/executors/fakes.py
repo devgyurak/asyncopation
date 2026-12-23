@@ -330,12 +330,19 @@ def drain_all(env: ExecEnv) -> None:
 def finish_executor_test(env: ExecEnv, *, leaves_in_flight: bool) -> None:
     """Teardown of an executor test: nothing may stay in flight unless the test opted out; whatever
     is left is finished so that it cannot hold back a later `close()`. No row may be left in the
-    per-Context record of open pins (`_live_pins`); it is cleared either way."""
-    from asyncopation.connection import executor, registry
+    records of open pins (`_live_pins`), of generators inside a block (`_generator_pins`) and of
+    scoped hooks (`hooks._live`); they are cleared either way."""
+    from asyncopation.connection import executor, hooks, registry
 
     left = {alias: registry.in_flight(alias) for alias in env.drivers}
     drain_all(env)
     rows = {key: dict(pins) for key, pins in executor._live_pins.items()}
-    executor._live_pins.clear()  # a leaked row must not fail the NEXT test instead of this one
+    generators, scoped = list(executor._generator_pins), dict(hooks._live)
+    # A leaked row must not fail the NEXT test instead of this one.
+    executor._live_pins.clear()
+    executor._generator_pins.clear()
+    hooks._live.clear()
     assert leaves_in_flight or not any(left.values()), f"work left in flight by the test: {left}"
     assert not rows, f"open-pin rows left in _live_pins by the test: {rows}"
+    assert not generators, f"rows left in _generator_pins by the test: {generators}"
+    assert not scoped, f"rows left in hooks._live by the test: {scoped}"

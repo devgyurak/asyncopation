@@ -5,13 +5,13 @@ server connection between them; do both run in the same server session?
 """
 
 from tests.support.backends import (
+    PGBOUNCER_ONLY,
     PGBOUNCER_SESSION_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
-    PROXY_ONLY,
 )
 from tests.support.proxy import pin_sessions
 
-pytestmark = PROXY_ONLY
+pytestmark = PGBOUNCER_ONLY
 
 
 @PGBOUNCER_SESSION_ONLY

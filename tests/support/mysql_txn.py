@@ -16,6 +16,7 @@ from django.db import connections
 
 from tests.support.aio import collect
 from tests.support.mysql_env import (
+    SERVER_THREAD_SQL,
     admin_query,
     connection_id,
     insert_named,
@@ -330,6 +331,8 @@ async def _hold_row_two_and_wait_for_row_one(other: Any, table: str) -> asyncio.
     """B: BEGIN, update r2, then block on r1 (held by the victim)."""
     async with other.cursor() as cur:
         await cur.execute("BEGIN")
+        await cur.execute(SERVER_THREAD_SQL)
+        (thread,) = await cur.fetchone()
         await cur.execute(f"UPDATE {table} SET qty = qty + 1 WHERE name = 'r2'")
 
     async def blocked_update() -> None:
@@ -338,7 +341,7 @@ async def _hold_row_two_and_wait_for_row_one(other: Any, table: str) -> asyncio.
 
     task = asyncio.create_task(blocked_update())
     try:
-        await _until_blocked(other.thread_id())
+        await _until_blocked(thread)
     except BaseException:
         task.cancel()
         await asyncio.wait([task])

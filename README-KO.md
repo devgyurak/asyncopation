@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=d09059624ed0 -->
+<!-- i18n: source=README.md source-sha256=25ab88da5553 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `asave(obj)` / `acreate()` / `abulk_create()`로 Django의 시그널과 함께 저장하고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -529,6 +529,25 @@ DATABASES = {
 `break`로 일찍 빠져나온 stream은 연결이 다른 일을 하기 전에 남은 결과를 읽는다. 루프 본문의 오류로 빠져나온 stream은 트랜잭션 안에서만 그렇게 한다(트랜잭션 밖이거나 루프가 취소되면 연결을 바로 버리고 새로 연다. `DISABLE_SERVER_SIDE_CURSORS`면 쿼리를 실행할 때 결과를 읽으므로 쿼리 하나는 drain하거나 버릴 것을 남기지 않는다. `CALL`의 뒤쪽 결과는 close 때 여전히 읽는다). 트랜잭션 안에서는 이 읽기에 시간 제한이 없어서, task가 취소되는 중이 아니면(아래) drain이 길다고 트랜잭션을 잃지는 않는다. 다만 루프 본문의 오류 뒤 서버가 문장 시간 제한(`max_execution_time` / `max_statement_time`)이나 `KILL QUERY` 말고 다른 오류(예: deadlock, lock 대기 시간 초과)로 drain을 끝내면 트랜잭션을 잃는다(서버가 이미 롤백했을 수 있다. lock 대기 시간 초과는 서버가 트랜잭션을 유지했을 수 있어도 잃는다). 이때 루프의 오류에 note가 붙고, 블록의 다음 문장은 트랜잭션이 깨졌다는 `TransactionManagementError`를 낸다. 긴 drain은 5초를 넘으면 `asyncopation.drivers.mysql` logger에 WARNING을 한 번 남기고, 남은 결과가 크면 그만큼 오래 걸리므로 루프가 일찍 멈출 수 있으면 쿼리를 제한하라(slicing, `LIMIT`). 트랜잭션 밖에서 `break`한 stream은 최대 5초 drain한 뒤 연결을 바꾼다. unbuffered stream(기본값)을 연 채 `async_atomic` 블록이 취소되거나 실패하면 ROLLBACK이 남은 결과를 읽지 않고 연결을 닫는다(서버는 알아채는 대로 롤백하고, 다음 대여는 새 연결을 연다). 가장 바깥 블록의 ROLLBACK은 기다리지 않는다. `DISABLE_SERVER_SIDE_CURSORS`면 다른 close와 같은 방식으로(아래) stream을 먼저 닫은 뒤 ROLLBACK을 보낸다. task가 취소되는 중에는(`except asyncio.CancelledError:`나 `finally` 안의 정리 코드, `Task.uncancel()` 없이 취소를 삼킨 task 포함) 트랜잭션 안의 drain도 5초 뒤 멈추고, 그 트랜잭션은 잃는다(`OperationalError`). 그래서 중첩 블록이 `asyncio.timeout`으로 끊기고 바깥 블록이 `TimeoutError`를 잡아 계속하면, 남은 결과를 읽는 데 5초가 넘을 때 MySQL / MariaDB에서는 바깥 트랜잭션을 잃는다(다음 문장이 `TransactionManagementError`). PostgreSQL은 cursor를 바로 닫으므로 바깥 블록이 커밋된다. 닫지 않고 떠난 async generator가 쥔 stream은 나중에 event loop가 다른 task에서 닫는다. unbuffered stream이면 가장 바깥 블록의 ROLLBACK은 그 close를 기다리지 않고, COMMIT이나 savepoint 요청은 기다린다(task가 취소되는 중이면 최대 5초, 기다리는 중에 취소되면 바로 롤백한다. 5초를 넘으면 `TransactionManagementError`). `DISABLE_SERVER_SIDE_CURSORS`면 ROLLBACK, COMMIT, savepoint 요청이 모두 시간 제한 없이 그 close를 기다린다. 그래서 그런 generator는 순회하는 task에서 닫아라: `async with contextlib.aclosing(gen()) as rows:`. `UNLOCK TABLES`로 끝내지 않은
 `LOCK TABLES`는 연결이 풀로 돌아간 뒤에도 남는다(드라이버는 추적하지 않는다). 직접 설정한 다른 세션 상태도 마찬가지다.
 
+## 커넥션 프록시
+
+지원하는 서버 앞에 PgBouncer 1.26과 ProxySQL 3.0을 두고 테스트했다
+([ADR-0015](docs/adr/0015-connection-proxies.md). 측정한 내용 전체는
+[docs/proxy-measurements.md](docs/proxy-measurements.md)에 있다):
+
+| 프록시 | 동작 | 설정할 것 |
+|---|---|---|
+| PgBouncer, session pooling | 됨 | `default_pool_size`를 `max_size` × 프로세스 수만큼: 풀이 연 연결은 쉬고 있어도 서버 연결을 하나씩 잡는다. `OPTIONS["options"]`는 쓰지 말 것: PgBouncer가 기본으로 거부한다 |
+| PgBouncer, transaction pooling | 됨 | `"DISABLE_SERVER_SIDE_CURSORS": True`. `OPTIONS["assume_role"]`과 코드에서 세션 전체에 거는 `SET`은 쓰지 말 것: 다른 클라이언트로 새어 나간다(트랜잭션 안의 `SET LOCAL`은 괜찮다). `OPTIONS["options"]`도 쓰지 말 것. `server_side_binding`과 `prepare_threshold`를 함께 쓰면 PgBouncer의 `max_prepared_statements`를 0보다 크게 둘 것: 아니면 다른 클라이언트의 행이 돌아올 수 있다 |
+| PgBouncer, statement pooling | 안 됨 | 트랜잭션을 거부한다 |
+| ProxySQL (MySQL, MariaDB) | 호스트그룹 하나, 쿼리 규칙 없이 됨. 읽기/쓰기 분리는 테스트하지 않았다 | 사용자의 `transaction_persistent=1`(기본값), 서버와 같은 `mysql-server_version`과 기본 charset. 문자열 비교가 collation에 의존하면 기본 collation도 같게 할 것(MariaDB에서는 프록시의 `utf8mb4_general_ci`로 테스트했다). `kill_on_cancel`은 끈 채로 둘 것: 거기서는 스스로 꺼진다. 취소된 문장은 기본 설정의 ProxySQL이 직접 멈춘다. 트랜잭션 밖에서 취소된 쓰기는 이미 적용됐을 수 있다. 스트림은 4 MiB가 모이거나 문장이 끝나야 도착한다 |
+| Amazon RDS Proxy와 그 밖 | 테스트 안 함 | [먼저 확인할 것](docs/proxy-measurements.md#rds-proxy-a-manual-checklist) |
+
+트랜잭션 단위로 풀링하는 다른 PostgreSQL 풀러에도 최소한 PgBouncer transaction 모드의 설정이 필요하다.
+Asyncopation은 프록시를 감지하지 않는다. 프록시의 클라이언트 한도는 프로세스와 별칭마다 `max_size`로 잡는다.
+PgBouncer 뒤에서 PostgreSQL 세션을 잃으면 다음 트랜잭션(session 모드)이나 `COMMIT`이 `OperationalError` 대신
+`InternalError`를 낸다. Django 자체 백엔드도 같다. 연결이 끊겼는지 확인하는 코드는 둘 다 예상해야 한다.
+
 ## 동시성과 트랜잭션
 
 트랜잭션 밖에서는 구문마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 구문이 병렬로
@@ -765,6 +784,7 @@ make db-up                  # docker compose로 PostgreSQL, MySQL, MariaDB 실�
 make check                  # ruff + ty + import-linter + guards + 에이전트 설정 동기화 + 단위 테스트
 make test-int               # 통합 테스트 (ASYNCOPATION_DB=postgresql|mysql|mariadb)
 make proxy-up && make test-proxy  # PgBouncer session/transaction 모드: 측정 + 스위트 일부
+make proxysql-up && make test-proxysql  # MySQL과 MariaDB 앞의 ProxySQL에 대해 같은 것
 make test-e2e               # 하네스 사이트를 uvicorn으로 띄워 테스트 (ASYNCOPATION_DB는 위와 같다)
 make bench-micro            # 프로세스 내 마이크로 벤치마크
 make bench                  # k6 부하 테스트: WSGI vs ASGI 코어 vs Asyncopation
@@ -790,7 +810,7 @@ ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k
 - [docs/design/plan-KO.md](docs/design/plan-KO.md) - 배경, 설계, 로드맵
 - [docs/architecture.md](docs/architecture.md) - 레이어와 불변 조건
 - [docs/adr/](docs/adr/) - 아키텍처 결정 기록
-- [docs/proxy-measurements.md](docs/proxy-measurements.md) - 커넥션 프록시 뒤에서 측정한 동작 (PgBouncer, 이슈 #89)
+- [docs/proxy-measurements.md](docs/proxy-measurements.md) - 커넥션 프록시 뒤에서 측정한 동작 (PgBouncer, ProxySQL, 이슈 #89)
 - [docs/workflow-KO.md](docs/workflow-KO.md) - 에이전트 개발 워크플로
 - 원본 언어는 영어이고, 번역 문서는 `-<LANG>` 접미사를 쓴다(`README-KO.md`).
   [docs/i18n.toml](docs/i18n.toml) 참고.

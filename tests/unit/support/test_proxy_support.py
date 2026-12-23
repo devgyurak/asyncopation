@@ -94,6 +94,16 @@ def test_pool_delta_subtracts_per_counter():
             HarnessDatabase(25434, True, "pgbouncer-transaction", 25432),
             id="transaction",
         ),
+        pytest.param(
+            {"ASYNCOPATION_DB_PROXY": "proxysql", "ASYNCOPATION_DB": "mysql"},
+            HarnessDatabase(23316, None, "proxysql", 23306),
+            id="proxysql-mysql",
+        ),
+        pytest.param(
+            {"ASYNCOPATION_DB_PROXY": "proxysql", "ASYNCOPATION_DB": "mariadb"},
+            HarnessDatabase(23317, None, "proxysql", 23307),
+            id="proxysql-mariadb",
+        ),
     ],
 )
 def test_harness_settings_select_the_proxy_port_and_its_settings(env, expected):
@@ -115,6 +125,11 @@ def test_harness_settings_select_the_proxy_port_and_its_settings(env, expected):
             {"ASYNCOPATION_DB_PROXY": "pgbouncer-session", "ASYNCOPATION_DB": "mysql"},
             "needs ASYNCOPATION_DB=postgresql",
             id="not-postgresql",
+        ),
+        pytest.param(
+            {"ASYNCOPATION_DB_PROXY": "proxysql"},
+            "needs ASYNCOPATION_DB=mysql or mariadb",
+            id="not-mysql",
         ),
     ],
 )

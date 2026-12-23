@@ -9,9 +9,9 @@ from django.db import InternalError, OperationalError
 
 from asyncopation.drivers.base import PoolStats
 from tests.support.backends import (
+    PGBOUNCER_ONLY,
     PGBOUNCER_SESSION_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
-    PROXY_ONLY,
 )
 from tests.support.drivers import cancel_during_sleep
 from tests.support.executors.live import terminate_pinned_backend
@@ -27,7 +27,7 @@ from tests.support.proxy import (
     terminate_then_transaction,
 )
 
-pytestmark = PROXY_ONLY
+pytestmark = PGBOUNCER_ONLY
 
 # psycopg's message for the lazy BEGIN after PgBouncer forwarded the server's FATAL
 TWO_RESULTS_FOR_BEGIN = "received 2 results from command 'BEGIN'"

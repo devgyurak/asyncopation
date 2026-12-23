@@ -29,6 +29,7 @@ from tests.support.e2e_server import _root_connection, grant_on_database_sql
 from tests.support.executors.ops import raised_by
 from tests.support.live_backend import series_sql
 from tests.support.logs import captured_logs
+from tests.support.mysql_contract_failures import dirty_count, dirty_count_settled
 from tests.support.mysql_env import (
     SERVER_THREAD_SQL,
     admin_query,
@@ -36,11 +37,10 @@ from tests.support.mysql_env import (
     insert_named,
     open_my_driver,
     poll_server,
-    scratch_names,
+    running_thread,
     server_thread,
     statement_running,
     thread_ends,
-    thread_exists,
 )
 from tests.support.run_users import run_user_name
 
@@ -154,43 +154,54 @@ def release_proxy_servers() -> None:
 
 # --------------------------------------------------------------------------- session state
 @asynccontextmanager
-async def thread_taken(thread: int) -> AsyncGenerator[bool]:
-    """Other clients open transactions until one of them runs on `thread`, and keep them open; whether
-    one got it. ProxySQL gives a client any free connection, so as many clients ask as it has
-    connections."""
+async def thread_taken(thread: int, set_sql: str | None = None) -> AsyncGenerator[Any]:
+    """Other clients (each runs `set_sql` first) open transactions until one of them runs on `thread`,
+    and keep them open; the one that got it, or `None`. ProxySQL gives a client any free connection, or
+    one that has the client's session state already, so as many clients ask as it has connections."""
     connected = await admin_console(
         "SELECT SUM(ConnUsed) + SUM(ConnFree) FROM stats_mysql_connection_pool"
     )
     async with contextlib.AsyncExitStack() as stack:
-        taken = False
         for _ in range(int(connected[0][0]) + 1):
             client = await stack.enter_async_context(proxy_client())
+            if set_sql is not None:
+                await rows(client, set_sql)
             await client.begin()
-            taken = await thread_of(client) == thread
-            if taken:
-                break
-        yield taken
+            if await thread_of(client) == thread:
+                yield client
+                return
+        yield None
 
 
 @dataclass(frozen=True)
 class StateHandoff:
-    """A client changes session state and another client asks for it. Then others take the thread the
-    first one ran on, if the proxy lets it go, and the first one asks again."""
+    """A client changes session state and goes idle. Another one takes the thread it ran on, if the
+    proxy lets it go, and then every client is asked for the state."""
 
+    held: int
+    """Server connections the idle client keeps."""
+    taken: bool
+    moved: bool
+    """The owner's next statement ran on another thread."""
     owner: Any
+    taker: Any
     other: Any
-    owner_after: Any
+    """What a client that never set anything has."""
 
 
-async def state_handoff(set_sql: str, probe: str) -> StateHandoff:
-    asked = f"SELECT CONNECTION_ID() + 0, ({probe})"
+async def state_handoff(set_sql: str, probe: str, *, twin: bool) -> StateHandoff:
+    """`twin`: the clients that ask for the thread set the same state first (ProxySQL prefers a
+    connection that has it). `probe` runs last: a statement with an `@` pins its client."""
+    base = await _threads_in_use()
     async with proxy_client() as owner, proxy_client() as other:
         await rows(owner, set_sql)
-        thread, owner_value = (await rows(owner, asked))[0]
-        _, other_value = (await rows(other, asked))[0]
-        async with thread_taken(thread):
-            _, owner_after = (await rows(owner, asked))[0]
-    return StateHandoff(owner_value, other_value, owner_after)
+        first = await thread_of(owner)
+        held = await _threads_in_use() - base
+        async with thread_taken(first, set_sql if twin else None) as taker:
+            second, owned = (await rows(owner, f"SELECT CONNECTION_ID() + 0, ({probe})"))[0]
+            taken = None if taker is None else (await rows(taker, probe))[0][0]
+            plain = (await rows(other, probe))[0][0]
+    return StateHandoff(held, taker is not None, second != first, owned, taken, plain)
 
 
 # --------------------------------------------------------------------------- pins
@@ -213,7 +224,7 @@ async def pin_threads(*, transactional: bool) -> PinThreads:
             second = await server_thread(connection)
         if transactional:
             await connection.rollback()
-        return PinThreads(connection._raw.thread_id(), first, taken, second)
+        return PinThreads(connection._raw.thread_id(), first, taken is not None, second)
 
 
 async def bare_connection_id() -> tuple[int, int, int]:
@@ -228,9 +239,11 @@ async def bare_connection_id() -> tuple[int, int, int]:
 class Cancelled:
     stopped: bool
     """The statement was gone from the server within 2 s (it sleeps for 6)."""
+    thread_lives: bool
+    """Its thread is still on the server once the statement is gone."""
     client_kept: bool
-    names: list[str]
-    """The rows of the scratch table afterwards."""
+    written: tuple[int, int]
+    """The transaction's rows as a READ UNCOMMITTED reader sees them, before the cancel and after."""
 
 
 async def cancel_a_statement(table: str, *, transactional: bool) -> Cancelled:
@@ -255,11 +268,17 @@ async def cancel_a_statement(table: str, *, transactional: bool) -> Cancelled:
     async with open_my_driver(pool=SINGLE) as driver:
         task = asyncio.create_task(work())
         await poll_server(running, within=10)
+        thread = await running_thread(marker)
+        if thread is None:
+            raise RuntimeError("the statement ended before it was cancelled")
+        before = await dirty_count(table, "written")
         task.cancel()
         await asyncio.wait([task])
         stopped = await raised_by(poll_server(gone, within=2)) is None
         await poll_server(gone, within=10)
-        return Cancelled(stopped, raws[0].connected, await scratch_names(table))
+        after = await dirty_count_settled(table, "written")
+        lives = not await thread_ends(thread, within=2)
+        return Cancelled(stopped, lives, raws[0].connected, (before, after))
 
 
 # --------------------------------------------------------------------------- KILL
@@ -286,8 +305,11 @@ async def kill_through_the_proxy(by: str) -> Killed:
         await target.begin()
         thread = await thread_of(target)
         error = await _kill(killer, thread if by == "thread" else target.thread_id())
-        await asyncio.sleep(0.5)
-        return Killed(error, await _answers(target))
+
+        async def gone() -> bool:
+            return not await _answers(target)
+
+        return Killed(error, await raised_by(wait_until(gone, within=2)) is not None)
 
 
 @asynccontextmanager
@@ -365,16 +387,25 @@ async def lose_the_thread(when: str) -> Lost:
         return Lost(error, disconnect, connection._raw.connected)
 
 
-async def close_inside_a_transaction(table: str) -> tuple[bool, list[str]]:
-    """A client goes away in a transaction that wrote: whether its thread is still there 1 s later, and
-    the rows."""
+@dataclass(frozen=True)
+class ClosedInside:
+    written: tuple[int, int]
+    """As in `Cancelled`: before the client goes away and after."""
+    reused: bool
+    """Another client got its thread."""
+
+
+async def close_inside_a_transaction(table: str) -> ClosedInside:
+    """A client goes away in a transaction that wrote."""
     async with proxy_client() as client:
         await client.begin()
         thread = await thread_of(client)
         await rows(client, f"INSERT INTO {table} (name) VALUES ('written')")
+        before = await dirty_count(table, "written")
         client.close()
-    await asyncio.sleep(1)
-    return await thread_exists(thread), await scratch_names(table)
+    after = await dirty_count_settled(table, "written")
+    async with thread_taken(thread) as taker:
+        return ClosedInside((before, after), taker is not None)
 
 
 # --------------------------------------------------------------------------- pools
@@ -402,8 +433,8 @@ async def _least_threads_in_use(base: int) -> int:
 
 
 async def pool_mapping(*, clients: int, busy: int) -> PoolMapping:
-    """Server connections in use, beyond those of other clients, while `clients` pooled connections are idle, while `busy` of them are
-    in a transaction, and once the driver is closed."""
+    """Server connections in use, beyond those of other clients, while `clients` pooled connections are
+    idle, while `busy` of them are in a transaction, and once the driver is closed."""
     connections.close_all()  # Django's own may hold one
     base = await _threads_in_use()
     pool = {"min_size": clients, "max_size": clients, "timeout": 10}
@@ -423,7 +454,7 @@ async def pool_mapping(*, clients: int, busy: int) -> PoolMapping:
 class StreamStart:
     first_row_early: bool
     """The first row arrived while the server was still in the first half of the rows."""
-    rows: int
+    numbers: list[int]
 
 
 async def stream_start(*, width: int) -> StreamStart:
@@ -433,10 +464,12 @@ async def stream_start(*, width: int) -> StreamStart:
     async with open_my_driver(pool=SINGLE) as driver, driver.connection() as connection:
         started = time.monotonic()
         arrived: list[float] = []
+        numbers: list[int] = []
         async with connection.stream(sql, None, 1) as chunks:
             async for chunk in chunks:
-                arrived += [time.monotonic() - started for _ in chunk]
-    return StreamStart(arrived[0] < count * pause / 2, len(arrived))
+                arrived.append(time.monotonic() - started)
+                numbers += [row[0] for row in chunk]
+    return StreamStart(arrived[0] < count * pause / 2, numbers)
 
 
 # --------------------------------------------------------------------------- the record

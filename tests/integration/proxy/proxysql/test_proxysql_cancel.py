@@ -25,7 +25,8 @@ async def test_a_cancelled_statement_is_stopped_by_the_proxy(scratch, transactio
     # when
     seen = await cancel_a_statement(scratch, transactional=transactional)
     # then
-    assert (seen.stopped, seen.client_kept, seen.names) == (True, False, [])
+    assert (seen.stopped, seen.thread_lives, seen.client_kept) == (True, False, False)
+    assert seen.written == (int(transactional), 0)
 
 
 @pytest.mark.parametrize(
@@ -36,10 +37,11 @@ async def test_a_cancelled_statement_runs_on_when_the_proxy_does_not_kill(scratc
     async with proxy_variables(kill_backend_connection_when_disconnect="false"):
         seen = await cancel_a_statement(scratch, transactional=transactional)
     # then
-    assert (seen.stopped, seen.client_kept, seen.names) == (False, False, [])
+    assert (seen.stopped, seen.client_kept) == (False, False)
+    assert seen.written == (int(transactional), 0)
 
 
-async def test_a_kill_of_the_servers_thread_does_nothing_and_reports_nothing():
+async def test_a_kill_of_the_servers_thread_does_not_reach_it_and_reports_success():
     # when
     seen = await kill_through_the_proxy("thread")
     # then
@@ -83,6 +85,6 @@ async def test_a_thread_lost_in_a_transaction_is_a_disconnect(when):
 
 async def test_a_client_gone_in_a_transaction_is_rolled_back_and_its_thread_reused(scratch):
     # when
-    thread_lives, names = await close_inside_a_transaction(scratch)
+    seen = await close_inside_a_transaction(scratch)
     # then
-    assert (thread_lives, names) == (True, [])
+    assert (seen.written, seen.reused) == ((1, 0), True)

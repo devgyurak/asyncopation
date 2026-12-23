@@ -1,4 +1,4 @@
-"""Fixtures for the ProxySQL measurements (issue #89, `make test-proxy`)."""
+"""Fixtures for the ProxySQL measurements (issue #89, `make proxysql-up`, `make test-proxysql`)."""
 
 from __future__ import annotations
 

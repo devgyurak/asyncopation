@@ -9,7 +9,7 @@ The database is selected through environment variables:
     ASYNCOPATION_CONN_MAX_AGE  Django CONN_MAX_AGE (default 0; benchmarks use persistent connections)
     ASYNCOPATION_DB_PROXY  unset: connect to the database directly (default) | pgbouncer-session |
                            pgbouncer-transaction (PostgreSQL) | proxysql (MySQL and MariaDB);
-                           `make proxy-up`, issue #89
+                           `make proxy-up` / `make proxysql-up`, issue #89
 """
 
 from __future__ import annotations

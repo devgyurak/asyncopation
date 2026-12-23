@@ -106,5 +106,5 @@ BACKEND_TERMINATION_DIRECT_ONLY = pytest.mark.skipif(
     reason="terminating an idle client's backend behind PgBouncer: session mode reports the next "
     "transaction as Django's InternalError (not a disconnect), transaction mode does not reach "
     "the client (a backend lost inside a transaction does: tests/integration/proxy/"
-    "test_pgbouncer_cancel.py)",
+    "test_pgbouncer_cancel.py); ProxySQL runs the next statement on another thread",
 )

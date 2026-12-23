@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=e4127c7e94b6 -->
+<!-- i18n: source=README.md source-sha256=75052c5dd886 -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 나머지 쿼리 API는 설계 목표이며 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -474,7 +474,7 @@ DATABASES = {
 | PgBouncer, session pooling | 됨 | `default_pool_size`를 `max_size` × 프로세스 수만큼: 풀이 연 연결은 쉬고 있어도 서버 연결을 하나씩 잡는다. `OPTIONS["options"]`는 쓰지 말 것: PgBouncer가 기본으로 거부한다 |
 | PgBouncer, transaction pooling | 됨 | `"DISABLE_SERVER_SIDE_CURSORS": True`. `OPTIONS["assume_role"]`과 코드에서 세션 전체에 거는 `SET`은 쓰지 말 것: 다른 클라이언트로 새어 나간다(트랜잭션 안의 `SET LOCAL`은 괜찮다). `OPTIONS["options"]`도 쓰지 말 것. `server_side_binding`과 `prepare_threshold`를 함께 쓰면 PgBouncer의 `max_prepared_statements`를 0보다 크게 둘 것: 아니면 다른 클라이언트의 행이 돌아올 수 있다 |
 | PgBouncer, statement pooling | 안 됨 | 트랜잭션을 거부한다 |
-| ProxySQL (MySQL, MariaDB) | 호스트그룹 하나, 쿼리 규칙 없이 됨. 읽기/쓰기 분리는 테스트하지 않았다 | 사용자의 `transaction_persistent=1`(기본값), 서버와 같은 `mysql-server_version`과 기본 charset, collation. `kill_on_cancel`은 끈 채로 둘 것: 거기서는 스스로 꺼진다. 취소된 문장은 기본 설정의 ProxySQL이 직접 멈춘다. 트랜잭션 밖에서 취소된 쓰기는 이미 적용됐을 수 있다. 스트림은 4 MiB가 모이거나 문장이 끝나야 도착한다 |
+| ProxySQL (MySQL, MariaDB) | 호스트그룹 하나, 쿼리 규칙 없이 됨. 읽기/쓰기 분리는 테스트하지 않았다 | 사용자의 `transaction_persistent=1`(기본값), 서버와 같은 `mysql-server_version`과 기본 charset. 문자열 비교가 collation에 의존하면 기본 collation도 같게 할 것(MariaDB에서는 프록시의 `utf8mb4_general_ci`로 테스트했다). `kill_on_cancel`은 끈 채로 둘 것: 거기서는 스스로 꺼진다. 취소된 문장은 기본 설정의 ProxySQL이 직접 멈춘다. 트랜잭션 밖에서 취소된 쓰기는 이미 적용됐을 수 있다. 스트림은 4 MiB가 모이거나 문장이 끝나야 도착한다 |
 | Amazon RDS Proxy와 그 밖 | 테스트 안 함 | [먼저 확인할 것](docs/proxy-measurements.md#rds-proxy-a-manual-checklist) |
 
 트랜잭션 단위로 풀링하는 다른 PostgreSQL 풀러에도 최소한 PgBouncer transaction 모드의 설정이 필요하다.

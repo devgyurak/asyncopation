@@ -27,14 +27,15 @@ there. What matters here:
 - PgBouncer in transaction mode breaks what lives in a session outside a transaction: a server-side cursor
   in autocommit fails or stays open on another session, a named prepared statement works only through
   PgBouncer's own tracking, and session state it does not track (`SET ROLE`, `search_path`, `lock_timeout`,
-  custom settings) **leaks to the next client**. ProxySQL kept all session state that was measured (user
-  variables, `time_zone`, isolation level, `sql_mode`, other settings, a named lock) with its client.
+  custom settings) **leaks to the next client**. ProxySQL kept all session state that was measured with
+  its client: it replays `time_zone`, isolation level, `sql_mode`, `SQL_AUTO_IS_NULL` and `lock_wait_timeout` on
+  the next thread, and for a user variable, another setting or a named lock it reserves the thread for the client.
 - Cancelling works. In every measured case PgBouncer passed psycopg's cancel request to the right session (a
   cancel that crosses the end of its statement was not tried). ProxySQL, with its default
   `mysql-kill_backend_connection_when_disconnect=true`, stops the statement of a client that disconnected,
   which the servers themselves do not do.
 - `kill_on_cancel` (ADR-0003 Decision 7) turns itself off behind ProxySQL. A `KILL` of a server thread sent
-  through ProxySQL does nothing and reports success.
+  through ProxySQL does not reach it and reports success (the number is read as a client id of ProxySQL).
 - A server session lost while its client is idle is a disconnect directly, unseen behind ProxySQL and
   PgBouncer's transaction mode, and Django's `InternalError` (not a disconnect) behind PgBouncer's session
   mode; so is a `COMMIT` that finds its session lost, in both modes.
@@ -67,7 +68,7 @@ added without changing this decision.
    | PgBouncer, session pooling | yes | `default_pool_size` for every open client connection, idle ones included (`max_size` per process and alias); no `OPTIONS["options"]`, which PgBouncer refuses by default |
    | PgBouncer, transaction pooling | yes | `DISABLE_SERVER_SIDE_CURSORS = True`; no `OPTIONS["options"]` (as above); no `OPTIONS["assume_role"]`; no session-wide `SET` in application code (`SET LOCAL` in a transaction is fine); if `server_side_binding` is combined with a `prepare_threshold`, PgBouncer's `max_prepared_statements` above 0 (200 by default in 1.26) |
    | PgBouncer, statement pooling | no | it refuses transactions (PgBouncer's documentation) |
-   | ProxySQL, MySQL and MariaDB | yes | `transaction_persistent=1` for the user (the default); `mysql-server_version` and the default charset and collation as on the server; leave `kill_on_cancel` off, it has no effect. Tested with one hostgroup, no query rules (no read/write split) and TLS on both sides |
+   | ProxySQL, MySQL and MariaDB | yes | `transaction_persistent=1` for the user (the default); `mysql-server_version` and the default charset as on the server (the MariaDB measurements ran with the collation `utf8mb4_general_ci` in ProxySQL and `utf8mb4_uca1400_ai_ci` on the server); leave `kill_on_cancel` off, it has no effect. Tested with one hostgroup, no query rules (no read/write split) and TLS from ProxySQL to the server, not from the driver to ProxySQL |
    | Amazon RDS Proxy | not tested | the checklist in `docs/proxy-measurements.md` says what to try before relying on it |
    | others (Supavisor, Odyssey, PgCat, MaxScale, HAProxy, ...) | not tested | PostgreSQL poolers that pool per transaction need at least what PgBouncer's transaction mode needs |
 

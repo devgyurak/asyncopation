@@ -2,6 +2,7 @@
 #   make db-up                    # postgres + mysql + mariadb
 #   make db-up SERVICES=postgres  # just one
 #   make proxy-up                 # postgres + PgBouncer (session and transaction mode, issue #89)
+#   make proxysql-up              # mysql + mariadb, each behind a ProxySQL (issue #89)
 # Host ports avoid default DB ports (local installs) and stay below 32768, outside the OS
 # ephemeral port ranges (Linux 32768-60999, macOS 49152-65535) where random collisions happen.
 name: asyncopation

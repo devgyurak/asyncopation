@@ -290,14 +290,19 @@ async def thread_exists(thread_id: int) -> bool:
     return bool(await admin_scalar(sql, (thread_id,)))
 
 
-async def statement_running(marker: str) -> bool:
-    """True while a statement containing `marker` runs on the server (the admin query that looks
-    for it carries the marker too and is excluded)."""
+async def running_thread(marker: str) -> int | None:
+    """The server thread that runs a statement containing `marker` (the admin query that looks for it
+    carries the marker too and is excluded)."""
     if VENDOR == "mysql":
-        sql = "SELECT COUNT(*) FROM performance_schema.processlist WHERE info LIKE %s AND id <> CONNECTION_ID()"
+        sql = "SELECT MAX(id) FROM performance_schema.processlist WHERE info LIKE %s AND id <> CONNECTION_ID()"
     else:
-        sql = "SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE %s AND id <> CONNECTION_ID()"
-    return bool(await admin_scalar(sql, (f"%{marker}%",)))
+        sql = "SELECT MAX(id) FROM information_schema.processlist WHERE info LIKE %s AND id <> CONNECTION_ID()"
+    return await admin_scalar(sql, (f"%{marker}%",))
+
+
+async def statement_running(marker: str) -> bool:
+    """True while a statement containing `marker` runs on the server."""
+    return await running_thread(marker) is not None
 
 
 # Whether a server thread waits for a row lock, read from views InnoDB builds on every query. Not

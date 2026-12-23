@@ -22,6 +22,7 @@ from tests.support.writes.fake import (
     last_sql,
     loaded,
     loaded_plain,
+    loaded_to_raise_without_name,
     loaded_without_name,
     marked_created,
     marked_saved,
@@ -34,9 +35,11 @@ from tests.support.writes.fake import (
     owner_without_a_code,
     parameters,
     passwords_changed,
+    picture_without_its_image,
     plains,
     publisher_without_its_name,
     query_after_a_failed_save,
+    restaurant_copy_without_serves_pizza,
     restaurant_with_a_cached_parent,
     restaurant_with_a_pk,
     routed_saves,
@@ -50,6 +53,7 @@ from tests.support.writes.fake import (
     saved_to,
     scope_calls,
     sends_without_receivers,
+    stamped_copy_without_what_pre_save_sets,
     state,
     states,
     uses_connection,
@@ -58,6 +62,7 @@ from tests.support.writes.models import (
     CheckedFirst,
     DatabaseKeyed,
     Diamond,
+    KeptElsewhere,
     Noted,
     OnlyKey,
     Plain,
@@ -136,6 +141,55 @@ async def test_a_deferred_field_is_loaded_before_the_update(compile_env):
     saved = await run(compile_env, asave(obj, update_fields=["name"]), [(1, "db")], count(1))
     # then
     assert (saved.error, saved.statements, obj.name) == (None, ["SELECT", "UPDATE"], "db")
+
+
+async def test_a_deferred_field_that_pre_save_sets_is_not_missed_in_a_copy(compile_env):
+    # given: no pk, so a read of a deferred field would raise
+    obj = stamped_copy_without_what_pre_save_sets()
+    # when
+    saved = await run(compile_env, asave(obj), rows((2,)))
+    # then
+    assert (saved.error, saved.statements) == (None, ["INSERT"])
+    assert parameters(compile_env) == ("n", "me", "me")
+
+
+async def test_a_value_kept_outside_the_instance_s_dict_is_not_a_deferred_one(compile_env):
+    # given: a stored object, whose value nothing has to load
+    obj = loaded(KeptElsewhere(pk=1, name="n", secret="s"))
+    # when
+    saved = await run(compile_env, asave(obj, update_fields=["secret"]), count(1))
+    # then
+    assert (saved.error, saved.statements) == (None, ["UPDATE"])
+    assert parameters(compile_env)[0] == "s"
+
+
+async def test_a_deferred_field_is_loaded_whatever_the_fetch_mode_of_the_object(compile_env):
+    # given: Django's save raises FieldFetchBlocked
+    obj = loaded_to_raise_without_name()
+    # when
+    saved = await run(compile_env, asave(obj, update_fields=["name"]), [(1, "db")], count(1))
+    # then
+    assert (saved.error, saved.statements, obj.name) == (None, ["SELECT", "UPDATE"], "db")
+
+
+async def test_a_deferred_field_is_loaded_inside_the_transaction_of_the_save(compile_env):
+    # given: a copy, which has the key of its row again once its parent is saved
+    obj = restaurant_copy_without_serves_pizza()
+    # when
+    saved = await run(compile_env, asave(obj), count(1), [(1, True)], count(1))
+    # then
+    assert (saved.error, obj.pk, obj.serves_pizza) == (None, 1, True)
+    assert saved.statements == ["begin", "UPDATE", "SELECT", "UPDATE", "commit"]
+
+
+async def test_a_deferred_image_with_dimension_fields_is_loaded_alone(compile_env):
+    # given: building a new instance with it would read its deferred dimensions
+    obj = picture_without_its_image()
+    # when
+    saved = await run(compile_env, asave(obj, update_fields=["image"]), [(1, "a.png")], count(1))
+    # then
+    assert (saved.error, saved.statements) == (None, ["SELECT", "UPDATE"])
+    assert parameters(compile_env)[0] == "a.png"
 
 
 async def test_no_update_fields_is_no_statement(compile_env):

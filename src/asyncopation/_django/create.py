@@ -40,6 +40,7 @@ __all__ = [
     "bulk_insert_query",
     "check_bulk_create",
     "create_target",
+    "insert_fields",
     "new_instance",
     "next_orders",
     "prepare_bulk_create",
@@ -272,7 +273,7 @@ def assign_orders(orders: Orders, rows: Sequence[Any]) -> None:
             group_next_orders[group_key] += 1
 
 
-def _insert_fields(model: Any, *, with_pk: bool) -> list[Any]:
+def insert_fields(model: Any, *, with_pk: bool) -> list[Any]:
     fields = [f for f in model._meta.concrete_fields if not f.generated]
     return fields if with_pk else [f for f in fields if not isinstance(f, AutoField)]
 
@@ -282,7 +283,7 @@ def batches(bulk: BulkCreate, objs: list[Any], *, with_pk: bool) -> tuple[list[l
     alias."""
     model = bulk.queryset.model
     connection = InsertQuery(model).get_compiler(bulk.using).connection
-    fields = _insert_fields(model, with_pk=with_pk)
+    fields = insert_fields(model, with_pk=with_pk)
     max_batch_size = max(connection.ops.bulk_batch_size(fields, objs), 1)
     batch_size = min(bulk.batch_size, max_batch_size) if bulk.batch_size else max_batch_size
     returning_fields = (
@@ -303,7 +304,7 @@ def bulk_insert_query(bulk: BulkCreate, batch: list[Any], *, with_pk: bool) -> A
         update_fields=bulk.update_fields,
         unique_fields=bulk.unique_fields,
     )
-    query.insert_values(_insert_fields(model, with_pk=with_pk), batch, raw=False)
+    query.insert_values(insert_fields(model, with_pk=with_pk), batch, raw=False)
     return query
 
 

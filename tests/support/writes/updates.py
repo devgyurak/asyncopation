@@ -30,6 +30,7 @@ from tests.support.hooks.events import Recorder
 from tests.support.seeded import in_sync
 from tests.support.writes.live import (
     BYTES,
+    PK,
     UUIDS,
     WHEN,
     Build,
@@ -168,7 +169,7 @@ BULK_UPDATES: dict[str, Build] = {
         ["isbn"],
     ),
     "missing-row": lambda: _bulk(
-        Tag.objects, [_changed(_tag(), name="a"), _gone(_saved(Tag(pk=900003, name="g")))], ["name"]
+        Tag.objects, [_changed(_tag(), name="a"), _gone(_saved(Tag(pk=3 * PK, name="g")))], ["name"]
     ),
     "outside-the-queryset": lambda: _bulk(
         Tag.objects.filter(name="other"), [_changed(_tag(), name="a")], ["name"]
@@ -207,7 +208,7 @@ GETS: dict[str, Build] = {
     "created-from-lookups": lambda: _get(
         Publisher.objects, {"name": "Given"}, name__iexact="given", country="KR"
     ),
-    "in-a-queryset": lambda: _get(Tag.objects.filter(name="other"), {"pk": 900001}, name="new"),
+    "in-a-queryset": lambda: _get(Tag.objects.filter(name="other"), {"pk": PK}, name="new"),
     "several": lambda: _get(Book.objects, author=_author()),
     "unknown-lookup": lambda: _get(Tag.objects, nothing=1),
     "unknown-default": lambda: _get(Tag.objects, {"nothing": 1, "nor_this": 2}, name="new"),

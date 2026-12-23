@@ -38,6 +38,7 @@
   refusal in the divergence list; which failures of an `adelete()` caught inside a block leave it
   marked) and the Validation item on refused overrides; approved by: to be confirmed in the PR
   review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 4 changes applied)
+- Amended: 2026-12-22 (#97, PR #108) - Decision 10 (a pointer: the write-back limit of the scoped hooks is resolved, ADR-0005 Decision 6); approved by: to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE
 - Amended: 2026-12-22 (#22, PR #104) - Decision 1 (`adelete(obj)`: its checks and alias, and the
   refusal of a model that overrides `delete()` or `adelete()`, which was left open), Decision 4 (the
   deferred fields of the caller's instance are read on the instance's own alias), Decision 9 (the
@@ -475,7 +476,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       `assert_num_queries`) live in a contextvar too and are exposed to the same write-backs inside
       one send (a sibling's registration dropped; one put back after its block exited is ignored,
       since `active()` skips exited registrations); not addressed by #22, tracked in
-      #97 (ADR-0005 Decisions 6 and 7 point there);
+      #97 (ADR-0005 Decisions 6 and 7 point there) - *amended 2026-12-22 (#97, PR #108): resolved, the
+      hooks keep their registrations per Context (ADR-0005 Decision 6)*;
     - an `adelete()` failure caught inside `async_atomic` leaves the transaction marked, so the
       block raises at its exit (ADR-0011 Decision 7), where Django's block rolls back silently;
       *amended 2026-12-22 (#22, PR #94): this holds for a failure of the delete phase (a database

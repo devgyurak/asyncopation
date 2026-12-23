@@ -29,7 +29,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Generator
 from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass
 from types import CodeType, FrameType, TracebackType
-from typing import Any, cast, overload
+from typing import Any, NamedTuple, cast, overload
 
 from django.db import DEFAULT_DB_ALIAS
 
@@ -39,6 +39,7 @@ from asyncopation.connection.executor import (
     PinnedExecutor,
     broken_transaction_error,
     current_executor,
+    leave_generators,
     pin,
 )
 from asyncopation.connection.executor import describe_error as _describe
@@ -177,6 +178,15 @@ class _Record:
     suspended, no other exit may leave this record (Decision 5)."""
 
 
+class _Held(NamedTuple):
+    """A block entered inside an async generator, until its exit runs (also one without a record)."""
+
+    generator: tuple[int, CodeType]
+    executor: PinnedExecutor
+    rows: list[tuple[str, int]]
+    """Every generator that was around the block, ``PinnedExecutor.entered_generators``."""
+
+
 Frames = frozenset[tuple[int, CodeType]]
 
 
@@ -208,6 +218,13 @@ def _last_not_suspended(stack: list[_Record], running: Frames) -> int:
         if not _suspended(stack[index], running):
             return index
     return len(stack) - 1
+
+
+def _last(held: list[_Held], matches: Callable[[_Held], bool]) -> int | None:
+    for index in range(len(held) - 1, -1, -1):
+        if matches(held[index]):
+            return index
+    return None
 
 
 def _task_root() -> FrameType | None:
@@ -267,12 +284,12 @@ def _caller_key() -> tuple[int, CodeType]:
 class AsyncAtomic:
     """An ``async_atomic`` block: an async context manager and a decorator for coroutine functions.
 
-    Holds only its arguments, the records of its open blocks, per task, and how often it was
-    entered, so one instance may be shared by concurrent tasks and re-entered in one task
+    Holds only its arguments, the records of its open blocks, per task, how often it was entered
+    and the pins of blocks entered inside async generators, so one instance may be shared by concurrent tasks and re-entered in one task
     (ADR-0011 Decision 5).
     """
 
-    __slots__ = ("_entries", "_records", "_watched", "durable", "savepoint", "using")
+    __slots__ = ("_entries", "_held", "_records", "_watched", "durable", "savepoint", "using")
 
     def __init__(self, using: str | None, savepoint: bool, durable: bool) -> None:
         self.using = DEFAULT_DB_ALIAS if using is None else using
@@ -284,10 +301,14 @@ class AsyncAtomic:
             weakref.WeakKeyDictionary()
         )
         self._entries = 0
+        # The blocks entered inside an async generator, until they are left. Such a generator may be
+        # resumed inside its block when the owner task and its records are gone, and is then refused
+        # through the pin kept here (ADR-0001 Decision 3, #98).
+        self._held: list[_Held] | None = None
         self._watched: weakref.WeakSet[asyncio.Task[Any]] | None = None  # once shared
 
     # -- records (ADR-0011 Decision 5, amended 2026-11-30) -----------------------------------
-    def _push(self, record: _Record) -> None:
+    def _push(self, record: _Record, rows: list[tuple[str, int]]) -> None:
         task = asyncio.current_task()
         assert task is not None  # pin() refused to run outside a task
         self._entries += 1
@@ -300,6 +321,33 @@ class AsyncAtomic:
         if self._watched is not None:
             self._watch(task)
         stack.append(record)
+        if record.holder is not None:
+            if self._held is None:
+                self._held = []
+            self._held.append(_Held(record.holder, record.executor, rows))
+
+    def _leave_held(self, record: _Record | None, exiting: tuple[int, CodeType] | None) -> None:
+        """The block of ``record`` is left, or, by an exit inside the generator ``exiting`` that found no
+        record or was refused, the last block entered inside it, else the last one that was around it
+        (entered by a generator it iterates, into an ``AsyncExitStack`` of its own). In the second case
+        no exit of ``pin()`` tells the generators around the block that they left it."""
+        held = self._held or []
+        index: int | None = None
+        if record is not None:
+            index = _last(
+                held,
+                lambda entry: (
+                    entry.generator == record.holder and entry.executor is record.executor
+                ),
+            )
+        elif exiting is not None:
+            index = _last(held, lambda entry: entry.generator == exiting)
+            if index is None:
+                index = _last(held, lambda entry: (self.using, exiting[0]) in entry.rows)
+        if index is not None:
+            entry = held.pop(index)
+            if record is None:
+                leave_generators(entry.rows, entry.executor)
 
     def _watch(self, task: asyncio.Task[Any]) -> None:
         """Drop ``task``'s records once it is done (a done callback, registered once per task)."""
@@ -336,7 +384,11 @@ class AsyncAtomic:
         generator = bool(caller[1].co_flags & inspect.CO_ASYNC_GENERATOR)
         if stack and (
             index is not None
-            or (not generator and not self._entered_elsewhere(caller, current, running))
+            or (
+                not generator
+                and not self._entered_elsewhere(caller, current, running)
+                and not self._abandoned_here(stack, _innermost_generator(1))
+            )
         ):
             owner = current
             if index is None:
@@ -372,6 +424,19 @@ class AsyncAtomic:
             for task, records in list(self._records.items())
             if task is not current and not task.done()
             for record in records
+        )
+
+    def _abandoned_here(self, stack: list[_Record], exiting: tuple[int, CodeType] | None) -> bool:
+        """The exit runs inside a generator that entered a block of this instance, or that is around one
+        (see ``_leave_held``), and the current task does not own that block: it must not leave a block of
+        the current task instead."""
+        if exiting is None or _held_by(stack, exiting) is not None:
+            return False
+        around = (self.using, exiting[0])
+        return any(
+            around in entry.rows  # `entry.generator` is one of them
+            and not any(record.executor is entry.executor for record in stack)
+            for entry in self._held or ()
         )
 
     def _foreign_record(
@@ -419,6 +484,7 @@ class AsyncAtomic:
     async def __aenter__(self) -> None:
         manager = pin(self.using)
         executor = await manager.__aenter__()
+        rows = executor.entered_generators  # before the next await: a nested block replaces it
         found = executor.transaction
         outermost = found is None
         try:
@@ -444,7 +510,8 @@ class AsyncAtomic:
         self._push(
             _Record(
                 manager, executor, state, block, outermost, _caller_key(), _innermost_generator(1)
-            )
+            ),
+            rows,
         )
 
     async def __aexit__(
@@ -453,7 +520,12 @@ class AsyncAtomic:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        record = self._pop(_caller_key())
+        record: _Record | None = None
+        try:
+            record = self._pop(_caller_key())
+        finally:
+            if self._held:
+                self._leave_held(record, None if record else _innermost_generator(1))
         if record is None:
             if exc is not None:
                 return  # nothing to leave: the block's exception propagates (Decision 5)

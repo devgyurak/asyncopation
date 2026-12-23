@@ -42,6 +42,8 @@ from django.db.models.sql.compiler import SQLUpdateCompiler
 from django.db.models.sql.query import Query
 from django.db.models.sql.subqueries import UpdateQuery
 
+from asyncopation._django.save import deferred_among
+
 __all__ = [
     "BulkUpdate",
     "PreSelect",
@@ -272,7 +274,7 @@ def prepare_bulk_update(
 
 def bulk_deferred_attname(bulk: BulkUpdate, obj: Any) -> str | None:
     """The first attname ``bulk_updates`` reads on ``obj`` that is deferred."""
-    return next((f.attname for f in bulk.fields if f.attname not in obj.__dict__), None)
+    return next(iter(deferred_among(obj, [f.attname for f in bulk.fields])), None)
 
 
 def bulk_update_limits(bulk: BulkUpdate, connection: Any) -> tuple[int, bool]:

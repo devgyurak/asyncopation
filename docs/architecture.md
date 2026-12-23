@@ -32,7 +32,8 @@ ADR-0013 ([async `Collector` and `aq(qs).adelete()`](adr/0013-async-collector-an
 is Accepted; it amends ADR-0001 Decision 3, ADR-0002 Decision 2, ADR-0007 Decisions 1 and 3 and
 ADR-0011 Decisions 1, 7 and 8, partially supersedes ADR-0009 (Decision 3 step 4, question 5 and a
 Validation item, for the queryset-only `delete` / `adelete`), clarifies ADR-0006 Decision 1 and
-points ADR-0005 Decisions 6 and 7 to #97 (the scoped hooks in a Context coroutines share).
+points ADR-0005 Decisions 6 and 7 to #97 (the scoped hooks in a Context coroutines share; fixed there:
+the hooks keep their registrations per Context, as `pin()` does).
 ADR-0012 ([ContentType cache priming](adr/0012-content-type-cache-priming.md), #18) is Accepted and
 implemented: `aprime_content_types()` fills Django's ContentType cache on our executor so that
 `aq()` of a generic relation works in a coroutine.
@@ -67,7 +68,7 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 6 | `asyncopation.deletion` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 6 | `asyncopation.writes` | `asave(obj)`, `acreate()`, `abulk_create()`, `aupdate()`, `abulk_update()`, `aget_or_create()`, `aupdate_or_create()`: the save core, the bulk cores and their entry functions (`writes.api`); beside `deletion`, neither imports the other ([ADR-0014](adr/0014-async-writes.md), #20, #21) | - |
 | 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`; `fetch.api`), the per-fetcher sans-I/O cores (`fetch.forward`: forward FK / O2O and the MTI parent link, `fetch.reverse`: reverse O2O, `fetch.field`: deferred fields, the `refresh_from_db` subset and the batched `in_bulk`, `fetch.generic`: generic foreign keys); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | - |
-| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` / `InScope` requests and the `prefetch_related` core (`engine.prefetch`, run by every evaluation and by the many-path of `fetch`, #17), `engine.iterate` (`aiterator()`), `engine.deferred` (deferred attnames of several instances in one query), `engine.content_types` (the ContentType rows the generic foreign key loads read on a cold cache) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` and `writes` use ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22), with `Returning` and the INSERT ([ADR-0014](adr/0014-async-writes.md), #20) | import the public facade |
+| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` / `InScope` requests and the `prefetch_related` core (`engine.prefetch`, run by every evaluation and by the many-path of `fetch`, #17), `engine.iterate` (`aiterator()`), `engine.deferred` (deferred attnames of several instances in one query), `engine.content_types` (the ContentType rows the generic foreign key loads read on a cold cache) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`, `Returning`, `Scopeless`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` and `writes` use ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22), with `Returning` and the INSERT ([ADR-0014](adr/0014-async-writes.md), #20) | import the public facade |
 | 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)); the internal `mark_for_rollback_on_error` that the engine's `MarkForRollbackOnError` request uses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
@@ -210,7 +211,8 @@ served by `run_core` only (`run_scopeless_core` refuses them): `Execute` of a `R
 the pin), so the nested run sees the block's pinned executor and compiles with
 `autocommit=False`, and an exception leaving it leaves the block before it is thrown into the
 outer core; `SendSignal(signal, sender, named)` is answered by `Signal.asend` outside
-`compile_scope`, like `Convert`. `engine.write` holds the write cores: `raw_delete_core`
+`compile_scope`, like `Convert`; `Scopeless(core)` drives a nested scopeless core with
+`run_scopeless_core`, outside the scope (ADR-0014 Decision 6). `engine.write` holds the write cores: `raw_delete_core`
 (`QuerySet._raw_delete`), `delete_batch_core` (`DeleteQuery.delete_batch`, 100 pks per
 statement), `update_core` (`SQLUpdateCompiler.execute_sql(ROW_COUNT)`: the pk `SELECT` of
 `pre_sql_setup` is a request only when it does I/O - MTI ancestor updates, or several tables on
@@ -222,13 +224,13 @@ part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves
 Saving (#20, [ADR-0014](adr/0014-async-writes.md)): `asave(obj)` first refuses, when called, a model whose
 own `save()` or whose override of a step of it the port would skip; a model with an `asave()` marked by
 `@asave_override` is handed to that method. Otherwise `_django.save.plan` is `Model.save` up to
-`save_base` (outside any scope), the deferred fields the save reads are loaded (`engine.deferred`), and
-`writes.save.save_core`, driven by `run_core` on the alias of the save, is `save_base`: `SendSignal`
+`save_base` (outside any scope), and `writes.save.save_core`, driven by `run_core` on the alias of the save, is `save_base`: `SendSignal`
 (`pre_save`, only while it has receivers), the statements in `Atomic(savepoint=False)` for a multi-table model and in
 `MarkForRollbackOnError` otherwise, `SendSignal` (`post_save`). An INSERT, and an UPDATE that returns
 rows, is one `Returning(query, fields)` request: compiled in the scope (Django's INSERT compiler calls
 `Field.pre_save()` there), executed, and its rows converted outside it (`_django.returning`; on MySQL the
-row is `lastrowid`). Any other UPDATE is `update_core`. `acreate()` builds the instance as
+row is `lastrowid`). Any other UPDATE is `update_core`. Before a stretch that reads a deferred
+field, a `Scopeless(core)` request loads it (`writes.deferred`). `acreate()` builds the instance as
 `QuerySet.create` or the related manager's `create` does (`_django.create.create_target`; the wrapper keeps
 the manager it was given) and saves it the same way. `abulk_create()` is `writes.bulk.prepare_core`
 (scopeless: the options, the `_order` query) and `insert_all_core` (the batches). `abulk_update()` (#21) has
@@ -503,7 +505,7 @@ and pin exit closes the streams still open. It passes `begin` / `commit` / `roll
 calls through with no policy; the one flag of `async_atomic`'s policy it enforces is the rollback
 gate: while its `transaction` slot (a `TransactionState` protocol with read-only properties and
 `forget_rollback_exc()`, set by the outermost block) has `needs_rollback`, statements, streams and savepoint calls raise
-`TransactionManagementError` from `rollback_exc`, after the closed, owner, suspended-holder,
+`TransactionManagementError` from `rollback_exc`, after the generator-step, closed, owner, suspended-holder,
 broken and busy checks (in that order: a broken executor's connection is gone, so a stream close
 still running in another task must not hide the broken-transaction error behind
 `ConcurrentQueryError`) and before `_run` (no event), while BEGIN / COMMIT / ROLLBACK are not
@@ -529,8 +531,15 @@ task asyncio reports it to the loop's exception handler, "Task exception was nev
 for any failing async-generator finalizer: the failure is not lost). A disconnect recorded that way
 breaks the transaction, and the marked-exit error of the broken block keeps no cause but names it
 in a note while its pin is open (ADR-0001 Decision 7 (5), ADR-0011 Decision 7).
-`check_owner()` (closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
-`async_atomic`. `current_executor(alias)` returns the contextvar's pinned executor
+`check_owner()` (generator-step, closed, owner and suspended-generator checks, not busy) and `close_streams()` are public for
+`async_atomic`. `current_executor(alias)` first looks at the async generators on the current stack
+while any generator in the process is inside a block (`_generator_pins`: per alias and frame id the
+frame's code, a weak reference to the pin and the number of its blocks around the generator; `pin()`
+records every generator among its callers): when the innermost recorded one is inside a block that
+another task opened, that pin is returned, also before the task's own, and its owner check refuses with
+`ConcurrentQueryError`; `pin()` refuses a new block there. A generator whose steps run in different tasks thus
+never runs a statement outside the transaction its body is in (ADR-0001 Decision 3, amended for #98; tasks
+such a step starts are not covered). Otherwise it returns the contextvar's pinned executor
 (even a closed one, so a child's use raises; the owner task gets a borrowed executor again once its
 own block ended; another task's open pin is replaced by the task's own open pin from `_live_pins`),
 else the open pin `_live_pins` holds for the task's Context (its own, put back, or a sibling's,
@@ -566,7 +575,12 @@ a task without a record (an async generator finalized elsewhere) is served only 
 entered once, a shared instance refuses it, and it also refuses an exit whose frame entered another
 task's record, or that runs inside an async generator in which another task's record was entered
 (closing that task's generator inside a block of this task, directly or through an `AsyncExitStack`
-or a helper, leaves this task's block open). A pin opened inside an async generator (not one driven
+or a helper, leaves this task's block open). For each block entered inside an async generator the instance
+also keeps the pin and the generators around it (`_held`) until the block's exit runs: when the owner
+task, and with it the record, is gone, later steps are still refused, the exit finds that entry, drops
+those generators' rows and raises `RuntimeError` (or lets the body's exception pass), and it never leaves a
+block of the task it runs in instead, also when a generator it iterated had entered the block
+(`_abandoned_here`). A pin opened inside an async generator (not one driven
 by `asynccontextmanager`) serves only that generator's body: while the generator is suspended, its
 use from the iterating task raises `ConcurrentQueryError` (ADR-0001 Decision 3 amendment). The exit
 core checks that its block is the innermost open one: a block left out of nesting order (a generator
@@ -585,7 +599,7 @@ registration by identity and marks it exited, so a block exited in another Conte
 order stops reporting, and a task started inside the block reports only until it exits);
 `asyncopation.connection.add_observer` / `remove_observer` register process-wide (an immutable
 module-level tuple). When a call starts, the executor snapshots the subscribers (`hooks.active()`:
-global, then scoped; two empty-tuple checks) and, only if there are any, the time it asked for a
+global, then scoped; two empty-tuple checks and an empty-dict check) and, only if there are any, the time it asked for a
 pooled connection. `_run(connection, subscribers, alias, queued_at, kind, *args)` returns the
 driver's own awaitable or stream context manager when the snapshot is empty (no extra coroutine
 frame); otherwise `hooks.observed_call` emits a `QueryEvent` `query_started` right before the driver

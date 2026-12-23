@@ -14,10 +14,12 @@
   7 and 11); how #21 composes (Decision 12); the marks below.
   2026-12-23, APPROVE WITH CHANGES, all applied, on the changes that answer the review of PR #106 (more
   refusals in Decision 2, receivers in Decision 4, `auto_now_add` in Decision 6)
+  2026-12-23, APPROVE WITH CHANGES, 7 changes, all applied, on the revised Decision 6 (nothing is loaded
+  without a pk, descriptors that keep their value elsewhere, the list of differences, `abulk_create()`)
 - Amended: 2026-12-22 (#21, PR #107) - Decision 1 (the four methods of #21), Decision 2 (what their overrides refuse), Decision 3 (the related managers' `get_or_create` and `update_or_create`), Decision 8 (`filter()` of the batches of `abulk_update()` runs in the scope), Decision 12 (`aupdate` and `abulk_update` are cores; the alias is resolved once) and Validation (the items of #21); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
 - Amends: [ADR-0002](0002-pipeline-contracts.md) Decisions 2 and 3 (the `RETURNING` kind),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper keeps its manager; the implemented
-  names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `#21`'s glue),
+  names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `Scopeless`, `#21`'s glue),
   [ADR-0008](0008-compile-only-wrapper-reachability.md) Decisions 2 and 3 (user code of a save in the scope; no transaction on
   the wrapper), [ADR-0009](0009-async-manager-level-aobjects.md) Decision 3 (`acreate` / `abulk_create` on `aobjects`),
   [ADR-0011](0011-async-atomic.md) Decision 1 (`mark_for_rollback_on_error` stays internal),
@@ -157,15 +159,35 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    that a base manager filtering through a join needs on MySQL. No change to the driver protocol: `ExecResult` has `rows`
    and `lastrowid` (ADR-0003). The MySQL driver had to stop sending a second `_binary` introducer for a
    `BinaryField` value (ADR-0003 Decision 5, amended 2026-12-23).
-6. **Deferred fields.** A save that will read a field the instance defers loads it first, one query per
-   field as Django's `getattr` does, on the instance's alias: when the save is not an `update_fields` save
-   (another alias than the instance's, `force_insert`, or only the pk is loaded), or when `update_fields`
-   names it. `load_keys_core` is a scopeless core, so this happens before `save_core`: before `pre_save` and
-   outside the transaction, and a load that fails (its row is gone) raises before `pre_save` is sent. An `auto_now` field is set without being read and is not loaded, and neither is an `auto_now_add` field of
-   a table that is certain to be inserted without an UPDATE first (no pk, `force_insert`, a new object whose
-   pk has a default, or below such a parent). When only the UPDATE of a parent finds that its row is gone,
-   Django inserts the child without reading its deferred `auto_now_add` field; here it was loaded first:
-   one more query, and `DoesNotExist` if the row is gone from the instance's own alias too.
+6. **Deferred fields.** Django reads a deferred field with `getattr` when it builds the statement of the table
+   it belongs to: after `pre_save`, inside the transaction, with the keys the object has by then. The save
+   core loads it at the same point: before each stretch that reads fields it yields
+   `Scopeless(load_core(obj, attnames))` (`writes.deferred`), a new request of `run_core` that drives a
+   scopeless core outside the scope (ADR-0007 Decision 1). One query per field, for this object
+   (`fetch.field.fetch_one_core`, the port of `DeferredAttribute.fetch_one`), as Django does for an object in
+   its default fetch mode; so there the errors (`AttributeError` without a key, `DoesNotExist` without a
+   row), the signals sent before them, the rollback and the order of the statements are Django's. A field
+   Django does not read (`auto_now`, `auto_now_add` on an INSERT) is not loaded, and nothing is loaded for an
+   object without a pk, because Django's read does not query then: it raises, unless the field's own
+   `pre_save()` sets the value instead. `abulk_create()` loads the same way before each batch, and what
+   `order_with_respect_to` reads before the `_order` query. Differences:
+   - **fetch mode**: the field is loaded for this object only, whatever its mode is. In Django
+     `FETCH_PEERS` loads the peers too and `FETCH_RAISE` raises `FieldFetchBlocked`;
+   - **custom `pre_save()`** of an object with a pk: all fields a stretch reads are loaded before the first
+     `pre_save()` of the stretch. One that would have set a deferred field costs a query Django does not
+     make, or raises `DoesNotExist` when the row is gone; an error comes before a `FileField` stored its
+     file; and a `pre_save()` that reads another deferred field of the object, not read by the save itself,
+     fails as every query there does (Decision 8);
+   - **what cannot be loaded** (ADR-0010 Decisions 2 and 4: a base manager with `select_for_update()` or
+     its own `prefetch_related`, a descriptor that overrides `fetch_one`) raises `NotImplementedError` during
+     the save, after `pre_save` was sent; a `refresh_from_db()` override is not called;
+   - **an `ImageField` with dimension fields** is read alone (`fetch_many`'s query), because Django's way
+     builds an instance whose `post_init` handler reads the deferred dimensions. Django also copies the
+     dimensions of the row onto the object, over a `width` that was changed; here the object's value is kept
+     and saved.
+
+   *Revised 2026-12-23 in the review of PR #106.* Before, every field was loaded ahead of `save_core`, with the
+   keys of that moment: a multi-table copy (`pk = None`, the parent's key kept) that Django updates raised.
 7. **`abulk_create`** is two cores: a scopeless one that checks the options against the compile-only
    wrapper's features (`InScope`), prepares the objects and reads the next `_order` values of an
    `order_with_respect_to` model (`Evaluate`); and one on `run_core` that runs the batches (`Returning`),
@@ -227,7 +249,9 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
   fields, the error, the statements, and the signals with their arguments.
 - unit: the request sequence of the cores; every refusal of Decision 2 and 3 is raised by the call, before
   a coroutine exists and without I/O, including an `asave()` that calls `super().asave()` and one that
-  a newer `save()` hides; the runner serves `Returning` in the scope and converts outside it; the
+  a newer `save()` hides; the runner serves `Returning` in the scope and converts outside it, and
+  `Scopeless` outside it, on the connection of the block, closed first when the run is cancelled; a deferred
+  field is loaded inside the transaction, and not without a pk; the
   compile-only wrapper refuses transactions and hooks; a cancelled multi-table save is rolled back.
 - *Amended 2026-12-22 (#21, PR #107):* differential: the four methods of #21, also through related managers, with
   their errors, results, rows, signals and statements in and outside a block; integration: a row another

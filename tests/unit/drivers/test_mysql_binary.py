@@ -128,6 +128,10 @@ def test_default_mode_leaves_plain_bytes_to_asyncmy():
         pytest.param("LIKE '%%' AND b = _binary %s", (b"b",), ["'b'"], id="after-a-percent-sign"),
         pytest.param("SELECT '_binary %%', %s", (b"a",), [b"a"], id="escaped-percent"),
         pytest.param("VALUES (_binary %s)", ("text",), ["text"], id="not-bytes"),
+        pytest.param("VALUES (_BINARY\n %s)", (b"a",), ["'a'"], id="upper-case-and-a-new-line"),
+        pytest.param("VALUES (_binary%s)", (b"a",), ["'a'"], id="no-blank"),
+        pytest.param("SELECT a_binary %s, _binary %s", (b"a", b"b"), [b"a", "'b'"], id="two-names"),
+        pytest.param("SELECT a_binary %s", (b"a",), [b"a"], id="the-end-of-a-name"),
         pytest.param("VALUES (_binary %s, %s)", (b"a",), ["'a'"], id="too-few-parameters"),
     ],
 )

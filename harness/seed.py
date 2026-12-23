@@ -93,6 +93,8 @@ EXPECTED_COUNTS = {
     "Vessel": 0,
     "Ship": 0,
     "Ferry": 0,
+    "Cabin": 0,
+    "Houseboat": 0,
     "Stall": 0,
     "Article": 0,
     "Member": 0,
@@ -517,11 +519,12 @@ def reset() -> None:
 
 def _reset_writes() -> None:
     """Delete the write coverage rows; the seed has none."""
-    from harness.catalog.models import Article, Invoice, Member, Meter, Stall, Vessel
+    from harness.catalog.models import Article, Cabin, Invoice, Member, Meter, Stall, Vessel
 
     Invoice.objects.all().delete()  # cascades to the lines
     Meter.objects.all().delete()
-    Vessel.objects.all().delete()  # cascades to the ships and ferries
+    Vessel.objects.all().delete()  # cascades to the ships, ferries and houseboats
+    Cabin.objects.all().delete()
     Stall.objects.all().delete()
     Article.objects.all().delete()
     Member.objects.all().delete()

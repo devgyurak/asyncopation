@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=4043984d6681 -->
+<!-- i18n: source=README.md source-sha256=96b5bbd9545d -->
 # Asyncopation
 
 > **상태: pre-alpha.** PostgreSQL과 MySQL/MariaDB 라이프사이클(`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, 드라이버 레지스트리)과 `asyncopation.testing`을 사용할 수 있고, PostgreSQL, MySQL, MariaDB에서 `aq(qs)`(`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`)와 매니저 수준 `aobjects`(`async for`를 뺀 같은 evaluator와 async 매니저 메서드)로 데이터를 읽을 수 있다(related manager의 `aq()` 포함. generic relation은 `asyncopation.aprime_content_types()` 뒤에). 반환된 인스턴스의 정방향 외래 키, generic foreign key, 일대일 관계, 역방향 일대일 관계와 지연된 필드는 `afetch()`로 로드할 수 있다. `asyncopation.observe()`는 모든 쿼리를 동기 옵저버에 알리고, `asyncopation.intercept()`는 구문을 async 체인으로 감싸고, `asyncopation.testing.assert_num_queries()`는 테스트에서 쿼리 수를 세며, PostgreSQL, MySQL, MariaDB에서 `async_atomic` / `on_commit`으로 savepoint와 커밋 훅을 갖춘 트랜잭션을 실행할 수 있고, `asave(obj)` / `acreate()` / `aget_or_create()` / `aupdate_or_create()`로 Django의 시그널과 함께 저장하고, `aupdate()` / `abulk_create()` / `abulk_update()`로 여러 행을 쓰고, `aq(qs).adelete()` / `adelete(obj)`로 Django의 cascade 규칙에 따라 삭제할 수 있다. 다대다 쓰기(`aadd()`, `aset()`)와 `raw()`는 아직 구현되지 않았다. [계획](docs/design/plan-KO.md) 참고.
@@ -412,7 +412,7 @@ class Article(models.Model):
   (`await asyncio.to_thread(obj.file.save, name, content, save=False)`).
 - **비밀번호 검증기**는 행을 저장한 뒤 이벤트 루프에서 새 비밀번호를 전달받는다(`password_changed()`).
   거기서 데이터베이스에 쿼리하면 예외가 난다.
-- 저장이 읽는 **지연된 필드**는 `pre_save` 전에 필드마다 쿼리 하나로 먼저 로드한다.
+- 저장이 읽는 **지연된 필드**는 Django가 로드하는 시점에 필드마다 쿼리 하나로 로드한다.
 - **취소.** 행 하나를 저장하다 취소되면, 인스턴스는 저장되지 않은 것처럼 보여도 서버가 커밋했을 수 있다.
   이것이 중요하면 `async_atomic`을 쓰라. 다중 테이블 저장은 롤백된다.
 - **`aget_or_create()`는** Django에서처럼 조회 조건에 **유니크 제약이 있을 때만 동시 생성에 안전하다.**
@@ -594,8 +594,10 @@ async def create_order(payload): ...
   `ConcurrentQueryError`를 낸다. 루프 본문에서 그 alias를 써야 한다면 루프를 바깥 `async_atomic()` 블록으로
   감싼다. 그러면 generator의 블록은 그 트랜잭션의 savepoint가 된다. generator는 여전히 `aclosing`으로
   닫는다), 이벤트 루프가 다른 태스크에서 finalize한 generator는 커밋하지 않은 채
-  블록을 떠난다. `@asynccontextmanager` generator 안의 블록은 영향을 받지 않는다. 그 `async with` 본문은
-  블록 안에서 실행된다. 공유 인스턴스(여러 요청이 쓰는
+  블록을 떠난다. 이런 generator의 모든 단계는 한 태스크에서 실행하라. 다른 태스크가 블록 안의 단계를
+  실행하면(`create_task(anext(gen))`, 다른 태스크에서 정리되는 fixture) 그 alias에서
+  `ConcurrentQueryError`가 난다. `@asynccontextmanager` generator 안의 블록은 그 `async with` 본문에서도
+  쓸 수 있다. `yield` 뒤에 있는 generator 자신의 코드만 진입한 태스크에서 실행하면 된다. 공유 인스턴스(여러 요청이 쓰는
   모듈 수준 `async_atomic()`)는 다른 태스크에서 아예 빠져나올 수 없다. 그 연결은 블록을 연 태스크가
   끝난 뒤에야 반환된다. 같은 공유 인스턴스를 쥔 다른 태스크의 generator를 닫으면, 그 인스턴스로 연
   자기 블록 안에서라도 같은 `RuntimeError`가 난다. 자기 블록은 그대로 열려 있다.
@@ -678,6 +680,8 @@ with asyncopation.intercept(no_writes):
 ROLLBACK TO SAVEPOINT, 모든 BEGIN / COMMIT / ROLLBACK이며, 실패한 쿼리와 인터셉터가 대신 응답한 쿼리도
 포함된다. `assert_num_queries`는 Django의 `assertNumQueries`가 던지는 것과 같은 텍스트(`"2 != 1 : 2 queries
 executed, 1 expected\nCaptured queries were:\n1. ..."`)로 `AssertionError`를 던진다. 단, 블록이 예외를 던졌다면 그 예외가 그대로 전파된다.
+다른 코루틴과 context를 공유하는 코루틴(async 시그널 리시버)에서는, 다른 쪽이 context를 되돌려 쓴 직후에
+시작한 태스크의 쿼리는 블록을 연 코루틴이 쿼리를 한 번 실행한 뒤부터 세어진다.
 
 ```python
 from asyncopation.testing import assert_num_queries, capture_queries
@@ -697,8 +701,8 @@ async def test_book_list_runs_one_query():
 Django와 다른 점:
 
 - 범위는 커넥션이 아니라 블록의 태스크 트리다. `gather` 자식의 쿼리도 캡처되며, 자식 안에서 연 캡처는
-  그 자식의 쿼리만 본다. 코루틴들이 공유하는 컨텍스트(한 시그널의 async 리시버)에서는 다른 코루틴의
-  중첩된 시그널이나 `sync_to_async`가 `observe()` / `capture_queries()` 등록을 떨어뜨릴 수 있다(#97).
+  그 자식의 쿼리만 본다. 코루틴들이 공유하는 컨텍스트(한 시그널의 async 리시버)에서는 캡처가 다른
+  코루틴의 쿼리도 본다.
 - asyncopation이 실행하는 쿼리만 캡처된다. 동기 ORM과 Django 코어 async(일반 QuerySet의 `aget()`은
   스레드에서 동기 ORM을 실행한다)는 캡처되지 않는다.
 - `sql`은 플레이스홀더가 남아 있는 구문이고, 트랜잭션 제어에는 설명용 텍스트(`SAVEPOINT s1`)가 들어간다.

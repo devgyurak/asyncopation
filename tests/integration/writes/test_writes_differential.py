@@ -6,8 +6,6 @@ from tests.support.writes.live import (
     CASE_NAMES,
     CHANGING,
     compare,
-    compare_build,
-    deferred_copy,
 )
 
 
@@ -47,15 +45,6 @@ async def test_a_committed_write_opens_django_s_transactions(write_env, name):
     pair = await compare(name, mode="committed")
     # then: BEGIN / COMMIT / ROLLBACK included
     assert pair.ours.shapes == pair.django.shapes
-
-
-async def test_a_deferred_field_that_cannot_be_loaded_fails_before_the_signals(write_env):
-    # when
-    pair = await compare_build(deferred_copy, receivers=True)
-    # then: Django's error, but Django sends pre_save first (ADR-0014 Decision 6)
-    assert pair.ours.error == pair.django.error
-    assert pair.ours.rows == pair.django.rows
-    assert pair.ours.calls == []
 
 
 @pytest.mark.parametrize("name", CHANGING)

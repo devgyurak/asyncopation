@@ -40,10 +40,12 @@ from harness.catalog.models import (
     AuthorProfile,
     Book,
     BookEdition,
+    Cabin,
     Category,
     Comment,
     Ferry,
     FieldZoo,
+    Houseboat,
     Invoice,
     InvoiceLine,
     Market,
@@ -65,7 +67,7 @@ from tests.support.seeded import in_sync
 
 ALIAS = "default"
 TABLES: tuple[Any, ...] = (
-    Article, Author, AuthorProfile, Book, BookEdition, Category, Comment, FieldZoo, Ferry, Invoice, InvoiceLine,
+    Article, Author, AuthorProfile, Book, BookEdition, Cabin, Category, Comment, FieldZoo, Ferry, Houseboat, Invoice, InvoiceLine,
     Market, Member, Meter, Order, Passport, Place, Publisher, Restaurant, Ship, Stall, Tag, Vessel,
 )  # fmt: skip
 UUIDS = [uuid.UUID(int=n) for n in range(1, 9)]
@@ -211,6 +213,9 @@ def _third_line() -> InvoiceLine:
     return InvoiceLine(invoice=invoice, label="third")
 
 
+PK = 1_000_000
+"""The integer pks a case chooses are multiples of it. MySQL and MariaDB make the next keys from the highest
+one, so a chosen key must be far from every other."""
 BYTES = b"\x00\x01'\"\\\xff%s"
 
 
@@ -234,7 +239,7 @@ def _with_late_author() -> Book:
 
 SAVES: dict[str, Build] = {
     "insert": lambda: Save(Publisher(name="new", country="KR")),
-    "insert-with-a-pk": lambda: Save(Publisher(pk=900001, name="new", country="KR")),
+    "insert-with-a-pk": lambda: Save(Publisher(pk=PK, name="new", country="KR")),
     "insert-with-a-foreign-key": lambda: Save(
         Book(title="t", author=_author(), price="1.50", pages=3, metadata={"a": [1]})
     ),
@@ -262,7 +267,7 @@ SAVES: dict[str, Build] = {
         )
     ),
     "insert-forced-update-of-a-child-without-rows": lambda: Save(
-        Restaurant(pk=900001, name="r", serves_pizza=True), {"force_update": True}
+        Restaurant(pk=PK, name="r", serves_pizza=True), {"force_update": True}
     ),
     "insert-two-levels": lambda: Save(Ferry(name="f", masts=2, route="a-b")),
     "insert-member": lambda: Save(_member()),
@@ -274,7 +279,7 @@ SAVES: dict[str, Build] = {
         Ferry(name="f", masts=2, route="a-b"), {"force_insert": (Vessel, Ship)}
     ),
     "insert-forced-parents-with-a-pk": lambda: Save(
-        Ferry(pk=900001, name="f", masts=2, route="a-b"), {"force_insert": (Ship,)}
+        Ferry(pk=PK, name="f", masts=2, route="a-b"), {"force_insert": (Ship,)}
     ),
     "insert-forced-by-a-stranger": lambda: Save(
         Ferry(name="f", masts=2, route="a-b"), {"force_insert": (Tag,)}
@@ -286,9 +291,9 @@ SAVES: dict[str, Build] = {
     ),
     "update-forced": lambda: Save(_changed(_tag(), name="renamed"), {"force_update": True}),
     "update-forced-missing": lambda: Save(
-        _gone(_saved(Tag(pk=900003, name="g"))), {"force_update": True}
+        _gone(_saved(Tag(pk=3 * PK, name="g"))), {"force_update": True}
     ),
-    "update-missing-row": lambda: Save(_gone(_saved(Tag(pk=900003, name="g")))),
+    "update-missing-row": lambda: Save(_gone(_saved(Tag(pk=3 * PK, name="g")))),
     "update-fields": lambda: Save(
         _changed(_book(), title="new", pages=1), {"update_fields": ["title"]}
     ),
@@ -300,7 +305,7 @@ SAVES: dict[str, Build] = {
     "update-fields-unknown": lambda: Save(_tag(), {"update_fields": ["nothing"]}),
     "update-fields-pk": lambda: Save(_tag(), {"update_fields": ["id"]}),
     "update-fields-missing-row": lambda: Save(
-        _gone(_saved(Tag(pk=900003, name="g"))), {"update_fields": ["name"]}
+        _gone(_saved(Tag(pk=3 * PK, name="g"))), {"update_fields": ["name"]}
     ),
     "update-fields-unsaved": lambda: Save(Tag(name="n"), {"update_fields": ["name"]}),
     "update-fields-and-force-insert": lambda: Save(
@@ -337,7 +342,7 @@ SAVES: dict[str, Build] = {
     "update-own-save": lambda: Save(_saved(Article(title="Own Save"), title="New Title")),
     "update-select-on-save": lambda: Save(_saved(Meter(name="m"), value=9)),
     "update-select-on-save-missing": lambda: Save(
-        _gone(_saved(Meter(pk=900003, name="m", value=1)))
+        _gone(_saved(Meter(pk=3 * PK, name="m", value=1)))
     ),
     "update-select-on-save-fields": lambda: Save(
         _saved(Meter(name="m"), value=9), {"update_fields": ["value"]}
@@ -427,17 +432,127 @@ def _lines() -> list[InvoiceLine]:
 
 
 UPSERT = {"update_conflicts": True, "update_fields": ["isbn"]}
+
+
+def _load(model: Any, *deferred: str) -> Any:
+    """A stored object of the inheritance chain, or an invoice, with fields deferred. Its pk is the same
+    for both sides: a case may delete the row again."""
+    values: dict[type[Model], dict[str, Any]] = {
+        Vessel: {"id": 4 * PK, "name": "v"},
+        Ship: {"id": 4 * PK, "name": "s", "masts": 2},
+        Ferry: {"id": 4 * PK, "name": "f", "masts": 2, "route": "a-b"},
+        Houseboat: {"id": 4 * PK, "cabin_id": 5 * PK, "name": "h", "beds": 3, "mooring": "m"},
+        Invoice: {"id": UUIDS[0], "quantity": 2, "unit_price": 3},
+    }
+    return model.objects.defer(*deferred).get(pk=_saved(model(**values[model])).pk)
+
+
+def _row_gone(obj: Any) -> Any:
+    """Only the row of the object's own table is deleted, the parents' stay."""
+    type(obj).objects.filter(pk=obj.pk)._raw_delete(ALIAS)
+    return obj
+
+
+NO_KEYS = {"pk": None, "ship_ptr_id": None, "vessel_ptr_id": None, "id": None}
+NO_PARENT_KEYS = {"vessel_ptr_id": None, "id": None}
+# A deferred field is read when Django writes its table: with the keys the object has by then.
+DEFERRED: dict[str, Build] = {
+    "copy": lambda: Save(_changed(_load(Ferry, "built_at"), **NO_KEYS)),
+    "copy-both": lambda: Save(_changed(_load(Ferry, "built_at", "licensed_at"), **NO_KEYS)),
+    "copy-bottom": lambda: Save(_changed(_load(Ferry, "licensed_at"), **NO_KEYS)),
+    "copy-of-a-plain-field": lambda: Save(_changed(_load(Ferry, "tonnage"), **NO_KEYS)),
+    "copy-bottom-plain-field": lambda: Save(_changed(_load(Ferry, "route"), **NO_KEYS)),
+    "copy-force-update": lambda: Save(
+        _changed(_load(Ferry, "built_at"), **NO_KEYS), {"force_update": True}
+    ),
+    "copy-pk-and-id-only": lambda: Save(_changed(_load(Ferry, "built_at"), pk=None, id=None)),
+    "copy-pk-only": lambda: Save(_changed(_load(Ferry, "licensed_at"), pk=None, name="new")),
+    "copy-pk-only-plain-field": lambda: Save(_changed(_load(Ferry, "route"), pk=None, name="new")),
+    "copy-pk-only-top-field": lambda: Save(_changed(_load(Ferry, "tonnage"), pk=None)),
+    "copy-pk-only-two-levels": lambda: Save(_changed(_load(Ship, "masts"), pk=None, name="new")),
+    "copy-top": lambda: Save(_changed(_load(Vessel, "built_at"), pk=None)),
+    "copy-top-plain-field": lambda: Save(_changed(_load(Vessel, "tonnage"), pk=None)),
+    "copy-foreign-key": lambda: Save(
+        _changed(Category.objects.defer("parent").get(name="child-0-0"), pk=None)
+    ),
+    "gone-forced": lambda: Save(_gone(_load(Ferry, "built_at")), {"force_insert": True}),
+    "gone-forced-bottom": lambda: Save(_gone(_load(Ferry, "licensed_at")), {"force_insert": True}),
+    "gone-forced-plain-field": lambda: Save(_gone(_load(Ferry, "route")), {"force_insert": True}),
+    "gone-top-forced": lambda: Save(_gone(_load(Ferry, "built_at")), {"force_insert": (Vessel,)}),
+    "gone-top-forced-bottom": lambda: Save(
+        _gone(_load(Ferry, "licensed_at")), {"force_insert": (Vessel,)}
+    ),
+    "gone-middle-forced": lambda: Save(_gone(_load(Ferry, "built_at")), {"force_insert": (Ship,)}),
+    "gone-middle-forced-bottom": lambda: Save(
+        _gone(_load(Ferry, "licensed_at")), {"force_insert": (Ship,)}
+    ),
+    "gone-bottom-forced": lambda: Save(
+        _gone(_load(Ferry, "licensed_at")), {"force_insert": (Ferry,)}
+    ),
+    "gone": lambda: Save(_gone(_load(Ferry, "licensed_at"))),
+    "gone-all-parents-forced": lambda: Save(
+        _gone(_load(Ferry, "built_at", "licensed_at")), {"force_insert": (Vessel, Ship)}
+    ),
+    "present-top-forced": lambda: Save(_load(Ferry, "built_at"), {"force_insert": (Vessel,)}),
+    "links-unset": lambda: Save(_changed(_load(Ferry, "built_at"), **NO_PARENT_KEYS)),
+    "links-unset-forced": lambda: Save(
+        _changed(_load(Ferry, "built_at"), **NO_PARENT_KEYS), {"force_insert": True}
+    ),
+    "links-unset-forced-row-gone": lambda: Save(
+        _changed(_row_gone(_load(Ferry, "built_at")), **NO_PARENT_KEYS), {"force_insert": True}
+    ),
+    "links-unset-forced-loaded": lambda: Save(
+        _changed(_row_gone(_load(Ferry)), **NO_PARENT_KEYS), {"force_insert": True}
+    ),
+    "update-fields": lambda: Save(
+        _load(Ferry, "built_at"), {"update_fields": ["built_at", "name"]}
+    ),
+    "update-fields-without-a-key": lambda: Save(
+        _changed(_load(Vessel, "tonnage"), pk=None), {"update_fields": ["tonnage"]}
+    ),
+    "update": lambda: Save(_changed(_load(Ferry, "built_at", "licensed_at"), name="new")),
+    "update-only-pk": lambda: Save(Ferry.objects.only("pk").get(pk=_load(Ferry).pk)),
+    "second-link": lambda: Save(_changed(_load(Houseboat, "cabin_ptr"), name="new")),
+    "second-link-and-key": lambda: Save(
+        _changed(_load(Houseboat, "cabin_ptr", "cabin_id"), name="new")
+    ),
+    "second-link-and-key-without-a-key": lambda: Save(
+        _changed(_load(Houseboat, "cabin_ptr"), cabin_id=None)
+    ),
+    "second-link-forced": lambda: Save(
+        _gone(_load(Houseboat, "cabin_ptr", "beds")), {"force_insert": True}
+    ),
+    "uuid-copy": lambda: Save(_changed(_load(Invoice, "entered_at"), pk=None)),
+    "uuid-copy-plain-field": lambda: Save(_changed(_load(Invoice, "note"), pk=None)),
+    "uuid-copy-adding": lambda: Save(_as_new(_changed(_load(Invoice, "entered_at"), pk=None))),
+    "uuid-adding": lambda: Save(_as_new(_load(Invoice, "entered_at"))),
+    "uuid-adding-forced-update": lambda: Save(
+        _as_new(_load(Invoice, "entered_at")), {"force_update": True}
+    ),
+    "uuid-gone-forced": lambda: Save(_gone(_load(Invoice, "entered_at")), {"force_insert": True}),
+    "ordered-duplicate": lambda: Save(
+        InvoiceLine.objects.defer("invoice", "label").get(pk=_saved(_third_line()).pk),
+        {"force_insert": True},
+    ),
+}
+
+
+def _as_new(obj: Any) -> Any:
+    obj._state.adding = True
+    return obj
+
+
 BULKS: dict[str, Build] = {
     "empty": lambda: Bulk(Tag.objects, []),
     "without-pks": lambda: Bulk(Tag.objects, _tags("a", "b", "c")),
-    "with-pks": lambda: Bulk(Tag.objects, [Tag(pk=900001, name="a"), Tag(pk=900002, name="b")]),
-    "mixed": lambda: Bulk(Tag.objects, [Tag(name="a"), Tag(pk=900002, name="b"), Tag(name="c")]),
+    "with-pks": lambda: Bulk(Tag.objects, [Tag(pk=PK, name="a"), Tag(pk=2 * PK, name="b")]),
+    "mixed": lambda: Bulk(Tag.objects, [Tag(name="a"), Tag(pk=2 * PK, name="b"), Tag(name="c")]),
     "one": lambda: Bulk(Tag.objects, _tags("a")),
     "every-type": lambda: Bulk(FieldZoo.objects, [_zoo(), _zoo(binary=b"")]),
     "batches": lambda: Bulk(Tag.objects, _tags(*"abcde"), {"batch_size": 2}),
     "mixed-batches": lambda: Bulk(
         Tag.objects,
-        [*_tags(*"abc"), *(Tag(pk=900000 + n, name=f"n{n}") for n in range(3))],
+        [*_tags(*"abc"), *(Tag(pk=PK * (6 + n), name=f"n{n}") for n in range(3))],
         {"batch_size": 2},
     ),
     "batch-size-zero": lambda: Bulk(Tag.objects, _tags("a"), {"batch_size": 0}),
@@ -477,15 +592,34 @@ BULKS: dict[str, Build] = {
     "related-manager": lambda: Bulk(
         _author().books, [Book(title="t", author=_author(), price=1, pages=1)]
     ),
+    "deferred": lambda: Bulk(
+        Publisher.objects,
+        [_deferred_publisher(), Publisher(name="b")],
+        {"ignore_conflicts": True},
+    ),
+    "deferred-copy": lambda: Bulk(Publisher.objects, [_changed(_deferred_publisher(), pk=None)]),
+    "deferred-gone": lambda: Bulk(Invoice.objects, [_gone(_load(Invoice, "note"))]),
+    "deferred-ordered": lambda: Bulk(
+        InvoiceLine.objects, _deferred_lines(), {"ignore_conflicts": True}
+    ),
+    "deferred-set-by-the-insert": lambda: Bulk(
+        Invoice.objects, [_gone(_load(Invoice, "updated_at", "entered_at"))]
+    ),
     "composite": lambda: Bulk(
         BookEdition.objects, [BookEdition(book=_book(), number=n, isbn=str(n)) for n in (7, 8)]
     ),
 }
 
 
-def deferred_copy() -> Call:
-    """A copy of an object (``pk = None``) whose deferred field no query can find any more."""
-    return Save(_changed(Category.objects.defer("parent").get(name="child-0-0"), pk=None))
+def _deferred_publisher() -> Publisher:
+    return Publisher.objects.defer("country").order_by("pk")[0]
+
+
+def _deferred_lines() -> list[InvoiceLine]:
+    """Two stored lines of one invoice: no chosen pk, whose place among the keys the database makes would
+    differ between the two runs."""
+    _saved(_third_line())
+    return list(InvoiceLine.objects.defer("invoice", "label").order_by("-pk")[:2])
 
 
 def _upsert() -> dict[str, Any]:
@@ -498,13 +632,23 @@ def _upsert() -> dict[str, Any]:
 
 CASES: dict[str, Build] = {
     **{f"save-{name}": build for name, build in SAVES.items()},
+    **{f"deferred-{name}": build for name, build in DEFERRED.items()},
     **{f"create-{name}": build for name, build in CREATES.items()},
     **{f"bulk-{name}": build for name, build in BULKS.items()},
 }
 CASE_NAMES = sorted(CASES)
 UNCHANGED = [
+    "deferred-copy-foreign-key",
+    "deferred-gone",
+    "deferred-gone-forced",
+    "deferred-gone-forced-plain-field",
+    "deferred-gone-middle-forced",
+    "deferred-second-link-forced",
     "bulk-batch-size-zero",
     "bulk-both-conflict-options",
+    "bulk-deferred-copy",
+    "bulk-deferred-gone",
+    "bulk-deferred-ordered",
     "bulk-duplicate",
     "bulk-duplicate-in-the-second-batch",
     "bulk-empty",
@@ -570,6 +714,11 @@ async def _our_raw_rows() -> dict[Any, list[dict[str, Any]]]:
     }
 
 
+def _fixed(pk: Any) -> bool:
+    """A pk a case chose: the same on both sides."""
+    return pk in UUIDS if isinstance(pk, uuid.UUID) else isinstance(pk, int) and pk % PK == 0
+
+
 def _pks(rows: dict[Any, list[dict[str, Any]]]) -> dict[Any, list[Any]]:
     return {
         model: [row[model._meta.pk.attname] for row in found]
@@ -578,21 +727,28 @@ def _pks(rows: dict[Any, list[dict[str, Any]]]) -> dict[Any, list[Any]]:
     }
 
 
+_NOW = dt.timedelta(minutes=10)
+
+
 @dataclass
 class Names:
     """Replaces what differs between two runs."""
 
     new: dict[Any, list[Any]]
+    known: dict[Any, list[Any]]
 
     def value(self, model_field: Any, value: Any) -> Any:
-        ranks = self.new.get(_root(model_field), [])
+        root = _root(model_field)
+        ranks = self.new.get(root, [])
         if value in ranks:
             return f"new-{ranks.index(value)}"
+        if value is not None and value not in self.known.get(root, [value]) and not _fixed(value):
+            return "a new pk whose row was not kept"
         return self.plain(value)
 
     @staticmethod
     def plain(value: Any) -> Any:
-        if isinstance(value, dt.datetime) and abs(dt.datetime.now(dt.UTC) - value).seconds < 600:
+        if isinstance(value, dt.datetime) and abs(dt.datetime.now(dt.UTC) - value) < _NOW:
             return "now"
         if hasattr(value, "resolve_expression"):
             return repr(value)
@@ -704,7 +860,9 @@ def _side(
     log: SignalLog | None,
     sqls: Iterable[str],
 ) -> Side:
-    names = Names({m: [pk for pk in pks if pk not in known[m]] for m, pks in _pks(raw).items()})
+    names = Names(
+        {m: [pk for pk in pks if pk not in known[m]] for m, pks in _pks(raw).items()}, known
+    )
     # `create()` answers the object, `get_or_create()` it and whether it is new, `update()` a number.
     obj, returned = result if isinstance(result, tuple) else (result, result)
     created = [obj] if isinstance(obj, Model) else []
@@ -828,4 +986,4 @@ async def compare_build(build: Build, *, receivers: bool = False, mode: str = "a
         await in_sync(reset)
         known = _pks(await in_sync(_raw_rows))
     ours = await _our_side(build, known, receivers=receivers, block=mode == "in-block")
-    return Pair(django, ours, Names({}).rows(before))
+    return Pair(django, ours, Names({}, {}).rows(before))

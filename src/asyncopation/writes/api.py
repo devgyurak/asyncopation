@@ -19,7 +19,6 @@ from asyncopation._django import create as dc
 from asyncopation._django import query as dq
 from asyncopation._django import save as ds
 from asyncopation._django import update as dupdate
-from asyncopation.engine.deferred import load_keys_core
 from asyncopation.engine.read import evaluate_get
 from asyncopation.engine.runner import run_core, run_scopeless_core
 from asyncopation.engine.write import update_queryset_core
@@ -129,11 +128,6 @@ async def _save(
         update_fields=update_fields,
     )
     if save is not None:
-        if ds.deferred_attname(obj, save) is not None:
-            # Django reads each one through the instance's fetch mode when it builds the statement.
-            await run_scopeless_core(
-                load_keys_core([obj], lambda instance: ds.deferred_attname(instance, save), "save")
-            )
         await run_core(save_core(obj, save), save.using)
     ds.after_save(obj)
 

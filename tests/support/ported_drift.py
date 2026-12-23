@@ -366,6 +366,15 @@ REUSED: Pins = {
     ("db/models/query.py", "QuerySet._prefetch_related_objects"): ("879b6f7352249987",),
     # Called by the save and bulk-create cores (#20): no I/O. The INSERT compiler calls `pre_save()` of
     # each field (user code, inside `compile_scope`).
+    # What they read on the instance is written down in `_django/save.py` (`read_by`, `order_attnames`).
+    ("db/models/fields/__init__.py", "Field.pre_save"): ("067cf7726a58fbe0",),
+    ("db/models/fields/__init__.py", "DateField.pre_save"): ("d965880a0469099d",),
+    ("db/models/fields/__init__.py", "DateTimeField.pre_save"): ("cdd56296a99b302f",),
+    ("db/models/fields/__init__.py", "TimeField.pre_save"): ("4f21b5cf9c953f5a",),
+    ("db/models/fields/__init__.py", "Field.get_filter_kwargs_for_object"): ("3270aa581ff56d76",),
+    ("contrib/contenttypes/fields.py", "GenericForeignKey.get_filter_kwargs_for_object"): (
+        "f4a4ba5b51fc0232",
+    ),
     ("db/models/base.py", "Model._prepare_related_fields_for_save"): ("82ea60a6f38c7fe6",),
     ("db/models/base.py", "Model._validate_force_insert"): ("eafb75ab0d304ab9",),
     ("db/models/base.py", "Model._assign_returned_values"): ("d411abd61c35ab32",),
@@ -508,7 +517,7 @@ def ledger_version(key: tuple[str, str]) -> str:
     ``ForeignKeyDeferredAttribute.__set__`` behind ``ForeignKeyDeferredAttribute.field``); a private
     helper of ``CALLED_BY`` is covered by the entry of the function that calls it."""
     key = CALLED_BY.get(key, key)
-    module = "django." + key[0].removesuffix(".py").replace("/", ".")
+    module = "django." + key[0].removesuffix(".py").removesuffix("/__init__").replace("/", ".")
     names = {key[1], key[1].split(".")[0]}  # a ported method is named in full, a class by itself
     ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))
     found = next(

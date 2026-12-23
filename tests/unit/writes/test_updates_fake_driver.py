@@ -22,7 +22,7 @@ from tests.support.writes.fake import (
     two_loaded_without_name,
     updates,
 )
-from tests.support.writes.models import Stamped
+from tests.support.writes.models import StampedKey
 
 FOUND = [(1, "n")]
 NOT_FOUND = []
@@ -178,7 +178,7 @@ async def test_the_lookup_of_aupdate_or_create_locks_the_row(compile_env):
 
 def test_a_found_object_is_saved_with_the_fields_its_pre_save_sets():
     # when
-    fields = update_or_create_fields(Stamped, {"name": "m"})
+    fields = update_or_create_fields(StampedKey, {"name": "m"})
     # then: a relation under both its names, never the key
     assert fields == {"name", "plain", "plain_id", "changed"}
 

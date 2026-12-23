@@ -194,6 +194,35 @@ UNUSED_STEPS: dict[str, Any] = {
 }
 
 
+class OnlyKeyAsked(models.Model):
+    """Django's save asks whether the row of a table without other columns exists."""
+
+    id = models.IntegerField(primary_key=True)
+    objects = _queryset_class("exists").as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class OnlyLinkAsked(Plain):
+    """The same for a child that adds no column."""
+
+    objects = _queryset_class("exists").as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+class Pictured(Named):
+    """Building an instance reads the dimension field."""
+
+    image = models.ImageField(width_field="width")
+    width = models.PositiveIntegerField(null=True)
+
+    Meta = _meta()
+
+
 class SelectingProxy(UNUSED_STEPS["exists"]):
     class Meta:
         app_label = "write_refusals"
@@ -282,7 +311,7 @@ class Noted(Named):
     Meta = _meta()
 
 
-class Stamped(models.Model):
+class StampedKey(models.Model):
     """Fields that ``pre_save()`` sets: the key, a relation and a plain one."""
 
     key = models.DateField(auto_now_add=True, primary_key=True)
@@ -294,6 +323,41 @@ class Stamped(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+class StampingField(models.CharField):
+    """Sets itself and ``note`` without reading them."""
+
+    def pre_save(self, model_instance: Any, add: bool) -> Any:
+        model_instance.editor = model_instance.note = "me"
+        return "me"
+
+
+class Stamped(Named):
+    editor = StampingField(max_length=20)
+    note = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+
+class ElsewhereField(models.CharField):
+    """Its class attribute keeps the value in ``instance._elsewhere``, not under the attname."""
+
+    def contribute_to_class(self, cls: Any, name: str, private_only: bool = False) -> None:
+        super().contribute_to_class(cls, name, private_only)
+        setattr(
+            cls,
+            name,
+            property(
+                lambda obj: obj._elsewhere, lambda obj, value: setattr(obj, "_elsewhere", value)
+            ),
+        )
+
+
+class KeptElsewhere(Named):
+    secret = ElsewhereField(max_length=20)
+
+    Meta = _meta()
 
 
 class DatabaseKeyed(Named):

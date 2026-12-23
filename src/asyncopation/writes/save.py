@@ -8,7 +8,8 @@ Django's INSERT compiler makes do.
 
 # Ported from django/db/models/base.py::Model.save_base, Model._save_parents, Model._save_table, Model._do_update, Model._do_insert @ 6.1.3
 # Changes: each signal is a `SendSignal`, `transaction.atomic` an `Atomic`, `mark_for_rollback_on_error` a
-# `MarkForRollbackOnError`; a signal nobody listens to is not sent; each query is a core or a `Returning`; `raw` is not ported.
+# `MarkForRollbackOnError`; a signal nobody listens to is not sent; each query is a core or a `Returning`; `raw` is not ported;
+# a deferred field is loaded right before the stretch that reads it (`Scopeless`).
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from asyncopation._django import save as ds
 from asyncopation.engine.cores import aggregation_core, exists_core
 from asyncopation.engine.runner import Atomic, Core, MarkForRollbackOnError, SendSignal
 from asyncopation.engine.write import insert_core, update_returning_core
+from asyncopation.writes.deferred import load_deferred
 
 __all__ = ["save_core"]
 
@@ -74,6 +76,7 @@ def _save_parents(
     inserted = False
     parent_save = ds.parent_plan(save)
     for parent, field in cls._meta.parents.items():
+        yield from _load_links(obj, parent, field)
         ds.sync_parent_link(obj, parent, field)
         if (parent_updated := updated_parents.get(parent)) is None:
             parent_inserted = yield from _save_parents(
@@ -94,6 +97,14 @@ def _save_parents(
     return inserted
 
 
+def _load_links(obj: Any, parent: Any, field: Any) -> Generator[Any, Any, None]:
+    """What ``sync_parent_link`` reads: the parent's key, and the link when there is no key."""
+    if field:
+        yield from load_deferred(obj, [parent._meta.pk.attname])
+        if getattr(obj, parent._meta.pk.attname) is None:
+            yield from load_deferred(obj, [field.attname])
+
+
 def _save_table(
     obj: Any, cls: Any, save: ds.SavePlan, *, force_insert: bool
 ) -> Generator[Any, Any, bool]:
@@ -101,6 +112,7 @@ def _save_table(
     table = ds.table_write(obj, cls, save, force_insert=force_insert)
     # If possible, try an UPDATE. If that doesn't update anything, do an INSERT.
     if table.try_update:
+        yield from load_deferred(obj, ds.read_by(table.fields, add=False))
         update = ds.updates_row(obj, table, save)
         results = yield from _do_update(obj, update, save)
         if results:
@@ -109,11 +121,13 @@ def _save_table(
         error = ds.missing_row(obj, save)
         if error is not None:
             raise error
+    yield from load_deferred(obj, ds.order_attnames(cls))
     next_order = ds.next_order_query(obj, cls, save.using)
     if next_order is not None:
         queryset, aggregate = next_order
         answer = yield from aggregation_core(*reads.aggregate_query(queryset, (), aggregate))
         obj._order = answer["_order__max"]
+    yield from load_deferred(obj, ds.read_by(ds.inserted_fields(table), add=True))
     query, returning_fields = ds.insert_query(obj, table, save.using)
     results = yield from insert_core(query, returning_fields)
     if results:

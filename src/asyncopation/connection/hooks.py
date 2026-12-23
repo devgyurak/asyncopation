@@ -15,7 +15,8 @@ tuples - one process-global (``add_observer`` / ``remove_observer``), one in a c
 (``with observe(fn):``, so a ``gather`` child sees its parent's observers and nothing leaks to a
 sibling). An executor snapshots both when a call starts (``active()``) and the finished event goes
 to that same snapshot, even when a stream is closed by a finalizer in another task or context.
-With no subscriber the cost is the two empty-tuple checks of ``active()``.
+With no subscriber the cost is the empty checks of ``active()``. A scoped registration is also kept
+per Context (``_live``), so that a Context write-back between coroutines that share one cannot drop it.
 
 Parameters are in an event only for observers registered with ``params=True``, or for everyone
 while ``settings.DEBUG`` is true (parameters may hold secrets).
@@ -24,7 +25,7 @@ Interceptors (``with intercept(fn):`` / ``add_interceptor``) are an async chain 
 Django's ``execute_wrapper``, ``await fn(execute, sql, params, many, context)``, around the
 ``fetch_all`` / ``execute`` / ``execute_many`` driver call (streams and transaction control are not
 interceptable in v1). They share the subscriber tuples with the observers, so the zero-subscriber
-path stays two empty-tuple checks. Observers wrap the whole chain: a suppressed query still emits
+path stays the empty checks of ``active()``. Observers wrap the whole chain: a suppressed query still emits
 both events with the original SQL. ``QueueObserver`` is the bounded-queue observer async
 consumers drain themselves.
 """
@@ -34,7 +35,9 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import inspect
+import itertools
 import logging
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from time import perf_counter
@@ -137,15 +140,28 @@ class _Subscription:
     is equal, not identical), most recent first; the same function may be registered twice.
     ``exited`` is set when its ``observe()`` / ``intercept()`` block exits: a Context that still
     holds it (the block exited in another Context) stops using it. ``interceptor`` tells the two
-    kinds apart (they share the tuples, so the fast path stays two checks)."""
+    kinds apart (they share the tuples, so the fast path has no check of its own for them). ``order``,
+    ``context`` and ``context_key`` are set when a scoped block is entered."""
 
-    __slots__ = ("exited", "fn", "interceptor", "params")
+    __slots__ = (
+        "__weakref__",
+        "context",
+        "context_key",
+        "exited",
+        "fn",
+        "interceptor",
+        "order",
+        "params",
+    )
 
     def __init__(self, fn: Any, params: bool, interceptor: bool = False) -> None:
         self.fn = fn
         self.params = params
         self.interceptor = interceptor
         self.exited = False
+        self.order = 0  # when its block was entered, among all scoped blocks
+        self.context: weakref.ref[contextvars.Context] | None = None  # the entering task's
+        self.context_key: int | None = None  # its `_live` key
 
 
 type Subscribers = tuple[_Subscription, ...]
@@ -154,15 +170,97 @@ _global: Subscribers = ()
 _scoped: contextvars.ContextVar[Subscribers] = contextvars.ContextVar(
     "asyncopation_observers", default=()
 )
+_marker: contextvars.ContextVar[object] = contextvars.ContextVar("asyncopation_marker")
+_entered = itertools.count(1)
+_live: dict[int, tuple[weakref.ref[_Subscription], ...]] = {}
+"""``id(Context of the entering task)`` -> weak references to the scoped registrations entered in it
+whose block is open. Coroutines may share one Context (Django's ``Signal.asend`` runs every async
+receiver of one send in one), and code that copies a Context and writes the copy back later (a
+nested ``asend``, ``sync_to_async``) can drop a registration from its tuple: ``active()`` finds it
+here and puts it back (ADR-0005 Decision 6, #97), as ``_live_pins`` does for pins. The open block
+holds its registration, so nothing is referenced strongly; a reused id is told apart by the
+registration's weak Context reference."""
+
+
+def _task_context() -> contextvars.Context | None:
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:  # no running loop
+        return None
+    return task.get_context() if task is not None else None
+
+
+def _is_current(context: contextvars.Context) -> bool:
+    """Whether the running code runs in ``context`` itself, not in one entered with ``Context.run``."""
+    marker = object()
+    token = _marker.set(marker)
+    try:
+        return context.get(_marker) is marker
+    finally:
+        _marker.reset(token)
+
+
+def _track(subscription: _Subscription) -> None:
+    """Keep ``subscription``, whose block is being entered, by the current task's Context.
+    Outside a task, or in a Context entered with ``Context.run``, the contextvar alone holds it."""
+    context = _task_context()
+    if context is None or not _is_current(context):
+        return
+    key = subscription.context_key = id(context)
+    subscription.context = weakref.ref(context)
+    ref = weakref.ref(subscription, lambda ref: _drop(key, ref))
+    _live[key] = (*_live.get(key, ()), ref)
+
+
+def _drop(key: int, ref: weakref.ref[_Subscription]) -> None:
+    # Dead references go too: a collection while `_live[key]` was replaced may have missed one.
+    kept = tuple(held for held in _live.get(key, ()) if held is not ref and held() is not None)
+    if kept:
+        _live[key] = kept
+    else:
+        _live.pop(key, None)
+
+
+def _untrack(subscription: _Subscription) -> None:
+    """Remove the row of ``subscription``, wherever its block exits."""
+    key = subscription.context_key
+    if key is not None:
+        for ref in _live.get(key, ()):
+            if ref() is subscription:
+                _drop(key, ref)
+
+
+def _put_back(scoped: Subscribers) -> Subscribers:
+    """``scoped`` with the open registrations of the current task's Context it lacks (a write-back
+    dropped them), in the order their blocks were entered; the Context's tuple is repaired."""
+    context = _task_context()
+    held = _live.get(id(context)) if context is not None else None
+    if context is None or held is None:
+        return scoped
+    missing = [
+        subscription
+        for ref in held
+        if (subscription := ref()) is not None  # an exited one has no row
+        and subscription not in scoped
+        and subscription.context is not None
+        and subscription.context() is context
+    ]
+    if missing and _is_current(context):
+        scoped = tuple(sorted((*scoped, *missing), key=lambda subscription: subscription.order))
+        _scoped.set(scoped)
+    return scoped
 
 
 def active() -> Subscribers:
     """The subscribers a call starting now reports to: global ones first, then the scoped ones of
-    this context, in registration order. ``()`` when nobody observes (two empty-tuple checks).
+    this context, in registration order. ``()`` when nobody observes (two empty-tuple checks and
+    an empty-dict check).
 
     A scoped registration whose block already exited in another Context is dropped here, and from
     this Context's tuple, so it neither reports nor accumulates."""
     scoped = _scoped.get()
+    if _live:
+        scoped = _put_back(scoped)
     if scoped:
         for subscription in scoped:
             if subscription.exited:
@@ -252,7 +350,10 @@ class _Observation:
                 "an observe() / intercept() block can be entered only once; call it again"
             )
         self._entered = True
-        _scoped.set((*_scoped.get(), self._subscription))
+        self._subscription.order = next(_entered)
+        scoped = (*_scoped.get(), self._subscription)
+        _scoped.set(scoped)
+        _track(self._subscription)
         return self
 
     def __exit__(
@@ -265,6 +366,7 @@ class _Observation:
         if subscription.exited:
             return
         subscription.exited = True
+        _untrack(subscription)
         current = _scoped.get()
         if subscription in current:
             _scoped.set(tuple(s for s in current if s is not subscription))

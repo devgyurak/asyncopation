@@ -2,7 +2,14 @@
 
 import pytest
 
-from tools.release import ReleaseError, check_dist, main, release_notes, version_of_tag
+from tools.release import (
+    ReleaseError,
+    check_dist,
+    main,
+    pypi_readme,
+    release_notes,
+    version_of_tag,
+)
 
 CHANGELOG = """# Changelog
 
@@ -147,3 +154,22 @@ def test_a_copy_that_is_not_installed_has_no_version(monkeypatch):
     known = hasattr(asyncopation, "__version__")
     # then
     assert known is False
+
+
+@pytest.mark.parametrize(
+    ("link", "expected"),
+    [
+        (
+            "docs/guide/setup.md",
+            "https://github.com/devgyurak/asyncopation/blob/v1.2.0/docs/guide/setup.md",
+        ),
+        ("a.md#b", "https://github.com/devgyurak/asyncopation/blob/v1.2.0/a.md#b"),
+        ("https://example.com/a.md", "https://example.com/a.md"),
+        ("#quick-start", "#quick-start"),
+    ],
+)
+def test_the_readme_for_pypi_has_no_relative_link(link, expected):
+    # when
+    readme = pypi_readme("1.2.0", f"See [this]({link}).")
+    # then
+    assert readme == f"See [this]({expected})."

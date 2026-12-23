@@ -2,6 +2,7 @@
 
     python -m tools.release version v1.2.3            # 1.2.3, or an error for a tag that is no version
     python -m tools.release notes 1.2.3               # the CHANGELOG section of that version
+    python -m tools.release readme 1.2.3              # README.md with links that work on PyPI, in place
     python -m tools.release check-dist 1.2.3 dist     # one wheel and one sdist, both of that version
 
 A tag is `v` and the version as it is published: `X.Y.Z`, or `X.Y.Z` with `a`, `b` or `rc` and a number.
@@ -13,7 +14,10 @@ import re
 import sys
 from pathlib import Path
 
-CHANGELOG = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
+ROOT = Path(__file__).resolve().parents[1]
+CHANGELOG = ROOT / "CHANGELOG.md"
+README = ROOT / "README.md"
+_FILES = "https://github.com/devgyurak/asyncopation/blob"
 _NUMBER = r"(?:0|[1-9]\d*)"
 _TAG = re.compile(rf"v({_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:(?:a|b|rc){_NUMBER})?)")
 
@@ -52,6 +56,12 @@ def release_notes(version: str, changelog: str) -> str:
     return notes
 
 
+def pypi_readme(version: str, readme: str) -> str:
+    """The README with its relative links pointing at the files of the version's tag: PyPI shows it
+    without the repository around it."""
+    return re.sub(r"\]\((?!https?://|#)([^)\s]+)\)", rf"]({_FILES}/v{version}/\1)", readme)
+
+
 def check_dist(version: str, files: list[str]) -> None:
     """Raise unless `files` are exactly the wheel and the sdist of `version`."""
     name = f"django_asyncopation-{version}"
@@ -67,6 +77,9 @@ def main(argv: list[str]) -> int:
                 print(version_of_tag(tag))
             case ["notes", version]:
                 print(release_notes(version, CHANGELOG.read_text(encoding="utf-8")))
+            case ["readme", version]:
+                text = README.read_text(encoding="utf-8")
+                README.write_text(pypi_readme(version, text), encoding="utf-8")
             case ["check-dist", version, folder]:
                 files = [p.name for p in Path(folder).iterdir() if not p.name.startswith(".")]
                 check_dist(version, files)

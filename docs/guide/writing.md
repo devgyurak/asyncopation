@@ -1,0 +1,141 @@
+# Writing and deleting data
+
+## Creating and saving
+
+```python
+from asyncopation import aq, asave
+
+book = await Book.aobjects.acreate(title="Dune", author=author)
+book.title = "Dune Messiah"
+await asave(book)  # book.save()
+await asave(book, update_fields=["title"])
+await Book.aobjects.abulk_create([Book(title="a", author=author), Book(title="b", author=author)])
+await aq(author.books).acreate(title="c")  # adds author=author, as author.books.create()
+
+tag, created = await Tag.aobjects.aget_or_create(name="scifi")
+book, created = await Book.aobjects.aupdate_or_create({"pages": 412}, title="Dune", author=author)
+await Book.aobjects.filter(author=author).aupdate(price=F("price") * 2)  # the number of rows
+await Book.aobjects.abulk_update(books, ["price"])
+```
+
+These are Django's `save()`, `create()`, `bulk_create()`, `get_or_create()`, `update_or_create()`,
+`update()` and `bulk_update()` with the same arguments, results, statements, errors and `pre_save` / `post_save` signals ([ADR-0014](../adr/0014-async-writes.md)). `asave` is a function
+because Django already defines `obj.asave()`, which saves in a thread on Django's own connection. So do
+`QuerySet.acreate()`, `aget_or_create()` and the others: use `aq(...)` or `aobjects`.
+
+## Models that override `save()`
+
+A model that overrides `save()` is refused with `NotImplementedError`: that method is synchronous,
+and skipping it would lose what it does. Give the model its async twin, and `asave(obj)`, `acreate()`,
+`aget_or_create()` and `aupdate_or_create()` call it:
+
+```python
+from asyncopation import asave_base, asave_override
+
+
+class Article(models.Model):
+    def save(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        super().save(*args, **kwargs)
+
+    @asave_override
+    async def asave(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        await asave_base(self, *args, **kwargs)  # not super().asave(): Django's saves in a thread
+```
+
+An `asave()` without the decorator is refused, and so is a `save()` defined below the class whose
+`asave()` it inherits. `AbstractBaseUser.save()` is supported as it is. A class that overrides an
+internal step (`save_base()`, `_do_update()`, a base manager's `_update()`, ...), or a QuerySet or manager
+class that overrides the method Django would run (`create()`, `update()`, `get_or_create()`, ...), is
+refused too. As in Django, `aupdate()`, `abulk_create()` and `abulk_update()` call no `save()` and send no
+signals.
+
+## What to know about writes
+
+- **Signals.** Inside your own `async_atomic` block no `post_save` receiver can use the block's
+  transaction, so the usual "create a profile for a new user" receiver does not work there. A synchronous
+  one runs in a thread on Django's own connection, which does not see the uncommitted row: it fails or
+  waits for a lock. An `async def` one runs in a task of its own, so its query raises
+  `ConcurrentQueryError`. Do such work after `await asave(...)`, or in the model's `asave()` after
+  `asave_base()`. Outside a block, write the receiver as an `async def` one that uses Asyncopation.
+- **`Field.pre_save()` and `get_db_prep_save()` run on the event loop**, while the statement is built. A
+  query, a transaction or an `on_commit()` on the database being written raises
+  `CompileOnlyConnectionError` there. A new upload in a
+  `FileField` is written to its storage by `pre_save()`, which blocks the loop: save the file in a thread
+  first (`await asyncio.to_thread(obj.file.save, name, content, save=False)`).
+- **Password validators** hear of a user's new password (`password_changed()`) on the event loop, after the
+  row is saved. One that queries the database raises there.
+- **Deferred fields** that the save reads are loaded with one query each, when Django would load them.
+- **Cancellation.** A cancelled save of one row may still be committed by the server, while the instance
+  looks unsaved. Use `async_atomic` when that matters. A multi-table save is rolled back.
+- **`aget_or_create()` is safe against a concurrent creation only with a unique constraint** on what it
+  looks up, as in Django: the `IntegrityError` of the slower task is followed by a second read. Inside your
+  own `async_atomic` block on a connection configured for `REPEATABLE READ` or stricter (Django's default is
+  `READ COMMITTED`) that read may not see the other task's row, and the `IntegrityError` is raised.
+- **`aupdate_or_create()`** locks the row it finds until the end of its transaction, or of your
+  `async_atomic` block.
+- **Many-to-many** managers have no `acreate()`, `aget_or_create()` or `aupdate_or_create()` yet, nor
+  `aadd()` / `aset()`: create the object, then the row of the `through` model.
+- The objects these methods return raise on lazy access, like the ones `aq()` loads.
+
+## Deleting
+
+```python
+from asyncopation import adelete, aq
+
+deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()  # qs.delete()
+await Book.aobjects.filter(pages__lt=10).adelete()
+await adelete(book)  # book.delete()
+await adelete(restaurant, keep_parents=True)  # keeps the row of its parent model, Place
+```
+
+Both return `(total, {"app.Model": count, ...})`, follow every `on_delete` rule of the models they reach, send `pre_delete` /
+`post_delete` and reset the pks, as in Django ([ADR-0013](../adr/0013-async-collector-and-adelete.md)). Django's own
+`QuerySet.adelete()` and `Model.adelete()` still run in a thread.
+
+As on a Django manager there is no `adelete()` on `Book.aobjects` or `aq(Book.objects)` themselves: filter first, or call `.all()`.
+
+**The deletion is one transaction.** First the related rows are collected, which only reads; then the rows are deleted in
+`async_atomic(savepoint=False)`, which joins a block of yours.
+
+- What refuses the deletion (`ProtectedError`, `RestrictedError`, something unsupported) is raised before anything is written.
+  When you catch it, your own block stays usable.
+- When the deletion itself fails (a database error, an exception in a receiver) and you catch that inside your own block, the block
+  raises `TransactionManagementError` at its end ([Transactions](transactions.md#errors-and-cancellation)).
+
+### Signal receivers of a deletion
+
+- **Synchronous receivers** run in a thread on Django's own connection, outside the deletion's transaction. What they write is not
+  rolled back with it, Django's `transaction.on_commit` runs at once there, and they can wait for row locks the
+  deletion holds: set `lock_timeout` or `innodb_lock_wait_timeout`.
+- **`async def` receivers** cannot query the database of the deletion through Asyncopation, nor call `on_commit`:
+  `ConcurrentQueryError`. On another database they can, but all receivers of one signal share a context, so only one at a time can
+  have an `async_atomic` block there ([details](transactions.md#coroutines-that-share-a-context)).
+- The instances they get raise on lazy relation access: use `afetch()`. The instance you pass to `adelete(obj)` keeps its own
+  fetch mode.
+
+### What is refused
+
+`NotImplementedError`, before anything is written:
+
+- **a model that overrides `delete()` or `adelete()`**: call its own method. Inside that method,
+  `await aq(Model.objects.filter(pk=self.pk)).adelete()` deletes the row;
+- **a QuerySet class that overrides `delete()`, `adelete()` or `_raw_delete()`** (a soft delete), also of a related model whose rows
+  would be deleted without loading them. Skipping the override would delete the rows for good;
+- a related model whose base manager's QuerySet overrides `update()`, when the delete sets its foreign key;
+- **`on_delete=SET(callable)`** and handlers of your own, as soon as the deletion reaches the relation. `CASCADE`, `PROTECT`,
+  `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`, `DO_NOTHING` and Django 6.1's `DB_CASCADE`, `DB_SET_NULL`,
+  `DB_SET_DEFAULT` are supported. A `SET_DEFAULT` default that queries raises `SynchronousOnlyOperation`;
+- a third-party generic relation with its own `bulk_related_objects()`.
+
+### Differences from Django
+
+- `prefetch_related()`, `.defer()` and `.only()` on the deleted QuerySet are ignored. Django runs the prefetch queries and
+  discards them.
+- Parents of a multi-table child that were not loaded are read in batches from the database of the delete. Django reads
+  each one from the read router's.
+- An instance in Django's `FETCH_RAISE` mode can be deleted; its `obj.delete()` may raise `FieldFetchBlocked`.
+- A related model that reads fields while an instance is built (a `post_init` receiver, an `__init__` or `from_db` override) is loaded
+  whole, and so are the objects of a `ProtectedError` or `RestrictedError`: reading them runs no query.
+- A missing `ContentType` row raises `ContentType.DoesNotExist` before anything is deleted. Django creates it.

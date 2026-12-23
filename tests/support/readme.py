@@ -1,4 +1,5 @@
-"""Run the python snippets of a README section (documentation that cannot rot)."""
+"""Run or compile the python snippets of the README and the user guide, and follow their links
+(documentation that cannot rot)."""
 
 from __future__ import annotations
 
@@ -10,8 +11,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-README = Path(__file__).resolve().parents[2] / "README.md"
+ROOT = Path(__file__).resolve().parents[2]
+README = ROOT / "README.md"
+GUIDE = ROOT / "docs" / "guide"
+PAGES = sorted([README, ROOT / "README-KO.md", *GUIDE.glob("*.md")])
+PAGE_NAMES = [str(page.relative_to(ROOT)) for page in PAGES]
 _FENCE = re.compile(r"```python\n(.*?)```", re.DOTALL)
+
+
+def page_snippets(name: str) -> list[str]:
+    """The ```python blocks of a page."""
+    return _FENCE.findall((ROOT / name).read_text(encoding="utf-8"))
 
 
 def section_snippets(heading: str, readme: Path = README) -> list[str]:
@@ -64,3 +74,35 @@ def compile_errors(snippets: list[str]) -> list[str]:
         except SyntaxError as exc:
             errors.append(str(exc))
     return errors
+
+
+_LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def _anchors(page: Path) -> set[str]:
+    """The heading anchors of a page as GitHub makes them (no page repeats a heading)."""
+    text = re.sub(r"```.*?```", "", page.read_text(encoding="utf-8"), flags=re.DOTALL)
+    headings = re.findall(r"^#+ (.*)$", text, re.MULTILINE)
+    return {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in headings}
+
+
+def broken_links(name: str) -> list[str]:
+    """The relative links of a page that lead to no file or to no heading."""
+    page = ROOT / name
+    broken = []
+    for link in _LINK.findall(page.read_text(encoding="utf-8")):
+        if link.startswith(("http://", "https://")):
+            continue
+        path, _, anchor = link.partition("#")
+        target = (page.parent / path).resolve() if path else page
+        if not target.exists() or (anchor and anchor not in _anchors(target)):
+            broken.append(link)
+    return broken
+
+
+def names_missing_from_the_reference(
+    module: Any, name: str = "docs/guide/reference.md"
+) -> list[str]:
+    """The public names of ``module`` the API reference does not mention."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return [public for public in module.__all__ if not re.search(rf"\b{public}\b", text)]

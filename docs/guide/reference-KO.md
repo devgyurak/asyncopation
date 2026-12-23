@@ -1,0 +1,71 @@
+<!-- i18n: source=docs/guide/reference.md source-sha256=b925924e163a -->
+# API 참조
+
+공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
+
+## `asyncopation`
+
+| 이름 | 하는 일 |
+|---|---|
+| `aq(queryset_or_manager)` | QuerySet, 매니저, related manager를 감싼 [`AsyncQuerySet`](reading-KO.md) |
+| `AsyncObjects()` | 모델의 [`aobjects = AsyncObjects()`](reading-KO.md#aobjects-매니저-수준). 고칠 수 없는 모델은 `AsyncObjects.attach(Model)`. 직접 만드는 async 매니저 메서드는 서브클래스에 둔다 |
+| `AsyncQuerySet` | `aq()`가 돌려주는 타입. 직접 만들지 않는다 |
+| `await afetch(instance, name, *, mode=AFETCH_PEERS)` | [관계나 지연 필드](relations-KO.md)를 로드해 돌려준다 |
+| `AFETCH_PEERS`, `AFETCH_ONE` | 같은 쿼리가 로드한 모든 객체에 대해 로드하거나, 이 객체만 로드한다 |
+| `AsyncFetch()` | 모델에 `afetch = AsyncFetch()`를 두면 `await obj.afetch(name)`을 쓸 수 있다. `AsyncFetch.attach(Model)` |
+| `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing-KO.md) |
+| `await asave_base(obj, ...)` | 모델 자신의 `asave()`가 `super().save()` 대신 부르는 것 |
+| `@asave_override` | 모델의 `async def asave()`를 그 `save()`의 async 버전으로 표시한다 |
+| `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing-KO.md#삭제하기) |
+| `async_atomic(using=None, savepoint=True, durable=False)` | [`transaction.atomic`](transactions-KO.md). `async with`로 쓰거나 코루틴 함수의 데코레이터로 쓴다 |
+| `await on_commit(func, using=None, robust=False)` | 가장 바깥 블록이 커밋한 뒤 `func`를 실행한다 |
+| `await aprime_content_types(*models, using=None, for_concrete_models=True)` | [generic relation](reading-KO.md#related-manager와-generic-relation)을 위해 Django의 ContentType 캐시를 채운다 |
+| `await setup(aliases=None)` | 실행 중인 이벤트 루프의 풀을 연다([설정](setup-KO.md)) |
+| `await close(timeout=None)` | 풀을 닫는다. 기본 10초 |
+| `configure()` | `DATABASES`를 다시 읽는다. 시작할 때는 `AppConfig.ready()`가 한다 |
+| `observe(fn, *, params=False)` | `with observe(fn):`이 [모든 쿼리](observing-KO.md)를 함수에 알린다 |
+| `intercept(fn)` | `with intercept(fn):`이 모든 문장을 async 함수로 감싼다 |
+| `ConcurrentQueryError` | 한 태스크에 속한 연결을 다른 태스크가 쓰거나, 사용 중에 다시 썼다 |
+| `SyncEvaluationError` | `aq()` QuerySet을 동기로 평가했다(`list()`, `len()`, `get()`) |
+
+## `AsyncQuerySet`과 `AsyncObjects`
+
+| | 메서드 |
+|---|---|
+| 읽기 | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
+| 쓰기 | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
+| `AsyncQuerySet`만 | `adelete()`, `async for`, 슬라이싱, `\|`, `&`, `^`, `.queryset`(안에 든 Django QuerySet) |
+
+행을 리스트로 돌려주는 `alist()`를 빼면 인자와 결과는 같은 이름의 Django 메서드와 같다. 나머지(`filter()`, `order_by()`,
+직접 만든 QuerySet과 매니저 메서드)는 Django의 것이고, 돌려받은 QuerySet은 다시 감싼다.
+
+## `asyncopation.connection`
+
+| 이름 | 하는 일 |
+|---|---|
+| `asyncopation.connection.asgi.LifespanApp(app)` | 서버가 시작할 때 풀을 열고 종료할 때 닫는다 |
+| `add_observer(fn, *, params=False)`, `remove_observer(fn)` | 프로세스 전체의 옵저버 |
+| `add_interceptor(fn)`, `remove_interceptor(fn)` | 프로세스 전체의 인터셉터 |
+| `QueueObserver(maxsize=1000)` | 이벤트를 async 소비자에게 넘긴다 |
+| `QueryEvent` | 옵저버가 받는 것 |
+
+`setup`, `close`, `configure`, `observe`, `intercept`도 여기에 있다.
+
+## `asyncopation.testing`
+
+| 이름 | 하는 일 |
+|---|---|
+| `capture_queries(using="default", *, params=False)` | 블록이 실행한 쿼리([테스트](testing-KO.md)). `CapturedQuery`를 담은 `QueryCapture`를 돌려준다 |
+| `assert_num_queries(n, *, using="default")` | 블록이 실행한 쿼리 수가 다르면 실패한다 |
+| `RecordingDriver(capabilities=None)` | 데이터베이스 없는 드라이버. 결과를 큐에 넣고, 실행된 `Statement`의 기록을 본다. 연결은 `RecordingConnection`이다 |
+| `ExecResult`, `Capabilities` | 문장의 결과와, 드라이버가 할 수 있는 것 |
+| `NoQueuedResult` | 큐에 결과가 없는데 문장이 실행됐다 |
+
+## 설정
+
+| 설정 | 데이터베이스 | |
+|---|---|---|
+| `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | `psycopg_pool.AsyncConnectionPool`의 옵션([설정](setup-KO.md)) |
+| `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle`([MySQL](mysql-KO.md)) |
+| `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | 취소된 태스크의 문장을 서버에서 멈춘다 |
+| `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | 전부 | Django와 같다. [일부 풀러 뒤에서](proxies-KO.md) 필요하다 |

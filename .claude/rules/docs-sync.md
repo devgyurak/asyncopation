@@ -22,7 +22,7 @@ Update them **in the same commit/PR** as the change - never "docs later", never 
 
 | If you change | Also update |
 |---|---|
-| Public API in `src/asyncopation` (`aobjects`, `aq`, `afetch`, `async_atomic`, `asyncopation.testing`) | `README.md` usage, `docs/architecture.md`, `CHANGELOG.md` (Unreleased); ADR if the shape changes |
+| Public API in `src/asyncopation` (`aobjects`, `aq`, `afetch`, `async_atomic`, `asyncopation.testing`) | the page in `docs/guide/` and `docs/guide/reference.md` (the README only has the quick start and the index), `docs/architecture.md`, `CHANGELOG.md` (Unreleased); ADR if the shape changes |
 | A package/layer in `src/` (new, moved, renamed) | `docs/architecture.md` layer table, `[tool.importlinter]` in `pyproject.toml`, `.agents/rules/architecture.md` |
 | Use or port of a Django internal | `docs/django-api-ledger.toml` (+ attribution header in code) |
 | Code adapted from a non-Django project | `THIRD_PARTY_NOTICES.md` entry, `license-files` in `pyproject.toml`, `# Adapted from` header in code (`django-porting` rule 8) |
@@ -31,6 +31,7 @@ Update them **in the same commit/PR** as the change - never "docs later", never 
 | Guard codes in `tools/guards` | the module docstring, the matching `.agents/rules/*.md`, `architecture-guard` skill, `docs/workflow.md` enforcement table |
 | Hooks (`tools/hooks`, `.claude/settings.json`, `.codex/hooks.json`, `.pi/extensions/`) | `docs/workflow.md` section 1, `CLAUDE.md`, agent notes in `AGENTS.md` |
 | `.agents/` rules, skills or sub-agents | `make agents-sync`; the tables in `docs/workflow.md` when one is added, removed or renamed |
+| A setting in `DATABASES`, a known limitation, a difference from Django | `docs/guide/reference.md`, `docs/guide/migration.md`, the topic's page |
 | `Makefile` targets or day-to-day commands | `AGENTS.md` commands table, `README.md` development section, skills that quote the command |
 | `docker-compose.yml` services/ports, env vars in `harness/settings.py` | `test-db` skill, `AGENTS.md`, `README.md`, `bench/run.py` |
 | `harness/catalog` models or `harness/seed.py` sizes | `EXPECTED_COUNTS`, a new migration (`makemigrations catalog`), strategies in `tests/support/strategies.py` |

@@ -1,0 +1,72 @@
+# API reference
+
+Every public name, with the page that explains it. Anything else, and every module or attribute that starts
+with an underscore, is internal and may change without notice.
+
+## `asyncopation`
+
+| Name | What it does |
+|---|---|
+| `aq(queryset_or_manager)` | an [`AsyncQuerySet`](reading.md) around a QuerySet, a manager or a related manager |
+| `AsyncObjects()` | [`aobjects = AsyncObjects()`](reading.md#aobjects-the-manager-level) on a model; `AsyncObjects.attach(Model)` for one you cannot edit; subclass it for your own async manager methods |
+| `AsyncQuerySet` | the type `aq()` returns; never created by hand |
+| `await afetch(instance, name, *, mode=AFETCH_PEERS)` | loads a [relation or deferred field](relations.md) and returns it |
+| `AFETCH_PEERS`, `AFETCH_ONE` | load for every object of the same query, or for this one only |
+| `AsyncFetch()` | `afetch = AsyncFetch()` on a model gives `await obj.afetch(name)`; `AsyncFetch.attach(Model)` |
+| `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing.md) |
+| `await asave_base(obj, ...)` | what a model's own `asave()` calls instead of `super().save()` |
+| `@asave_override` | marks a model's `async def asave()` as the async version of its `save()` |
+| `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing.md#deleting) |
+| `async_atomic(using=None, savepoint=True, durable=False)` | [`transaction.atomic`](transactions.md): `async with`, or a decorator for coroutine functions |
+| `await on_commit(func, using=None, robust=False)` | runs `func` after the outermost block commits |
+| `await aprime_content_types(*models, using=None, for_concrete_models=True)` | fills Django's ContentType cache for [generic relations](reading.md#related-managers-and-generic-relations) |
+| `await setup(aliases=None)` | opens the pools of the running event loop ([setup](setup.md)) |
+| `await close(timeout=None)` | closes them; 10 seconds by default |
+| `configure()` | reads `DATABASES` again; `AppConfig.ready()` does it at startup |
+| `observe(fn, *, params=False)` | `with observe(fn):` reports [every query](observing.md) to a function |
+| `intercept(fn)` | `with intercept(fn):` wraps every statement in an async function |
+| `ConcurrentQueryError` | a connection that belongs to one task was used by another, or while busy |
+| `SyncEvaluationError` | a synchronous evaluation (`list()`, `len()`, `get()`) of an `aq()` QuerySet |
+
+## `AsyncQuerySet` and `AsyncObjects`
+
+| | Methods |
+|---|---|
+| Read | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
+| Write | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
+| `AsyncQuerySet` only | `adelete()`, `async for`, slicing, `\|`, `&`, `^`, `.queryset` (the Django QuerySet inside) |
+
+Except `alist()`, which returns the rows as a list, each has the arguments and the result of the
+Django method of the same name. Everything else (`filter()`, `order_by()`, your own QuerySet and manager
+methods) is Django's, and a QuerySet it returns is wrapped again.
+
+## `asyncopation.connection`
+
+| Name | What it does |
+|---|---|
+| `asyncopation.connection.asgi.LifespanApp(app)` | opens the pools at the server's startup and closes them at its shutdown |
+| `add_observer(fn, *, params=False)`, `remove_observer(fn)` | observers for the whole process |
+| `add_interceptor(fn)`, `remove_interceptor(fn)` | interceptors for the whole process |
+| `QueueObserver(maxsize=1000)` | hands the events to an async consumer |
+| `QueryEvent` | what an observer gets |
+
+`setup`, `close`, `configure`, `observe` and `intercept` are here too.
+
+## `asyncopation.testing`
+
+| Name | What it does |
+|---|---|
+| `capture_queries(using="default", *, params=False)` | the queries of a block ([testing](testing.md)); returns a `QueryCapture` of `CapturedQuery` |
+| `assert_num_queries(n, *, using="default")` | fails when a block runs another number of queries |
+| `RecordingDriver(capabilities=None)` | a driver without a database: queued results in, a log of `Statement`s out; its connections are `RecordingConnection`s |
+| `ExecResult`, `Capabilities` | a statement's result, and what a driver can do |
+| `NoQueuedResult` | a statement ran and no result was queued for it |
+
+## Settings
+
+| Setting | Database | |
+|---|---|---|
+| `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | options of `psycopg_pool.AsyncConnectionPool` ([setup](setup.md)) |
+| `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle` ([MySQL](mysql.md)) |
+| `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | stops the statement of a cancelled task on the server |
+| `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | all | as in Django; needed [behind some poolers](proxies.md) |

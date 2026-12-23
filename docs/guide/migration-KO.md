@@ -1,0 +1,76 @@
+<!-- i18n: source=docs/guide/migration.md source-sha256=dd3fd7939425 -->
+# Django 기본 async ORM에서 옮겨오기
+
+Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
+실행한다. Asyncopation은 같은 QuerySet을 async 드라이버로 실행한다. 모델, 마이그레이션, QuerySet, admin은 그대로이고 두
+방식을 함께 쓸 수 있으므로 뷰 하나씩 옮기면 된다.
+
+## 순서
+
+1. 설치하고 ASGI 애플리케이션을 감싼다([설정](setup-KO.md)).
+2. 자주 쿼리하는 모델에 `aobjects = AsyncObjects()`를 선언하거나, 이미 있는 QuerySet을 `aq(...)`로 감싼다.
+3. 아래 표대로 호출을 바꾼다.
+4. 뷰를 실행한다. 로드하지 않은 관계나 필드는 `FieldFetchBlocked`를 내고 메시지가 그 이름을 알려준다.
+   `select_related()` / `prefetch_related()`를 붙이거나 [`afetch()`](relations-KO.md)로 로드한다.
+5. `transaction.atomic()`을 감싼 `sync_to_async` 헬퍼를 [`async_atomic`](transactions-KO.md)으로 바꾼다.
+
+## 무엇을 바꾸나
+
+| Django | Asyncopation |
+|---|---|
+| `[b async for b in qs]` | `await aq(qs).alist()` |
+| `async for b in qs` | `async for b in aq(qs)` |
+| `qs.aiterator()` | `aq(qs).aiterator()`, `contextlib.aclosing`으로 닫는다 |
+| `await Book.objects.aget(pk=1)` | `await Book.aobjects.aget(pk=1)` |
+| `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()` | `aq(qs)`나 `aobjects`의 같은 이름 |
+| `await sync_to_async(lambda: book.author)()` | `await afetch(book, "author")` |
+| `await aprefetch_related_objects(books, "tags")` | QuerySet의 `prefetch_related("tags")`. 외래 키나 일대일 관계는 `afetch()` |
+| `await Book.objects.acreate(...)` | `await Book.aobjects.acreate(...)` |
+| `abulk_create()`, `abulk_update()`, `aupdate()`, `aget_or_create()`, `aupdate_or_create()` | `aq(qs)`나 `aobjects`의 같은 이름 |
+| `await book.asave()` | `await asave(book)` |
+| `await qs.adelete()` | `await aq(qs).adelete()` |
+| `await book.adelete()` | `await adelete(book)` |
+| `await book.arefresh_from_db(fields=["price"])` | `await Book.aobjects.aget(pk=book.pk)`(새 객체) |
+| `await author.books.acreate(...)` | `await aq(author.books).acreate(...)` |
+| `await book.tags.aadd(tag)`, `aset()`, `aremove()`, `aclear()` | 아직 없음. `through` 모델의 행을 `acreate()` / `adelete()`한다 |
+| `transaction.atomic()`을 감싼 `sync_to_async` | `async with async_atomic():` |
+| `transaction.on_commit(fn)` | `await on_commit(fn)` |
+| `CaptureQueriesContext`, `assertNumQueries` | [`capture_queries()`, `assert_num_queries()`](testing-KO.md) |
+
+**`objects`의 메서드는 여전히 스레드에서 실행된다.** `await Book.objects.aget(pk=1)`은 예외를 내지 않지만 Asyncopation을 쓰지도
+않는다. 옮길 때는 `objects`, related manager, 인스턴스의 `a*` 메서드를 찾아 바꾼다.
+
+## 다르게 동작하는 것
+
+- **지연 접근은 예외를 낸다.** Asyncopation이 로드한 객체에서 `book.author`는 `SynchronousOnlyOperation`이 아니라
+  `FieldFetchBlocked`를 내며, 동기 코드에서도 그렇다. 지연 로드에 기대는 코드(템플릿, serializer)에 객체를 넘기려면 관계를
+  먼저 로드해야 한다.
+- **쿼리가 정말로 동시에 실행된다.** 쿼리 열 개를 `asyncio.gather()`하면 풀의 연결을 최대 열 개 쓴다. Django는 연결 하나에서
+  차례로 실행한다. 풀 크기를 그에 맞춘다([설정](setup-KO.md)).
+- **Django의 연결은 다른 세션이다.** `transaction.atomic()`이 쓰고 커밋하지 않은 것은 Asyncopation에 보이지 않고, 반대도
+  마찬가지다. 한 작업 단위에서 둘을 섞지 않는다. `async_atomic` 블록 안의 동기 시그널 리시버, `sync_to_async` 헬퍼, 서드파티
+  코드는 그 트랜잭션 밖에서 동작한다.
+- **실패를 숨긴 블록은 예외를 낸다.** Django가 조용히 롤백하는 곳에서 `async_atomic`은
+  `TransactionManagementError`를 낸다([트랜잭션](transactions-KO.md)).
+- **`save()`나 `delete()`를 오버라이드한 모델**은 async 버전이 무엇인지 알려줄 때까지 거부된다([쓰기](writing-KO.md)).
+- **테스트.** Django의 `TestCase`는 테스트를 Django 연결의 트랜잭션으로 감싼다. 테스트가 거기서 만든 데이터는 Asyncopation에
+  보이지 않고, Asyncopation이 쓴 것은 롤백되지 않는다. `TransactionTestCase`나 커밋된 데이터를 쓴다([테스트](testing-KO.md)).
+
+## Django에 남는 것
+
+마이그레이션, admin, 세션, 인증(`request.auser()`, `aauthenticate()`), 폼, 동기 뷰는 계속 Django의 연결을 쓰며, async 코드에서
+부르면 스레드에서 실행된다. Asyncopation과 함께 써도 안전하다. `ATOMIC_REQUESTS`는 Django에서도 async 뷰와 함께 쓸 수 없으니
+뷰에 `@async_atomic`을 붙인다.
+
+## 알려진 제한
+
+- 데이터베이스: PostgreSQL, MySQL, MariaDB. SQLite와 Oracle은 지원하지 않는다.
+- Django 6.1만 지원한다. ORM 내부를 쓰므로 Django 마이너 버전마다 새 릴리스가 필요하다.
+- ASGI만 지원한다. 풀은 이벤트 루프에 속하는데, WSGI에서는 async 뷰마다 자기 루프에서 실행된다.
+- 아직 없음: `raw()`, 다대다 쓰기(`aadd()`, `aset()`, `aremove()`, `aclear()`), async `prefetch_related_objects()`,
+  async `refresh_from_db()`.
+- async 버전이 사용자의 코드를 건너뛰게 되므로 `NotImplementedError`로 거부하는 것: 내부 저장 단계의 오버라이드, Django가
+  호출할 메서드를 오버라이드한 QuerySet이나 매니저 클래스, `on_delete=SET(callable)`과 직접 만든 `on_delete` 핸들러, 직접 만든
+  관계 디스크립터.
+- MySQL과 MariaDB에서 취소된 문장은 `kill_on_cancel`을 켜지 않으면 서버에서 계속 실행된다([MySQL](mysql-KO.md)).
+- Django의 deprecation 경고가 호출한 파일이 아니라 Asyncopation의 파일을 가리킬 수 있다([읽기](reading-KO.md)).

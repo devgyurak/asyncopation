@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=cb66e8137bc3 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=b8c7f66257ba -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -330,7 +330,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 릴리스 파이프라인 (#26): 태그로 시작하는 워크플로, 태그에서 정하는 버전, 버전 정책과 CHANGELOG 절차(`docs/workflow.md` 8절), 릴리스 노트 분류
 - [ ] 첫 릴리스 `0.1.0` (#26): PyPI trusted publisher, GitHub 환경, 태그는 메인테이너의 몫
 - [ ] 첫 PostgreSQL 벤치마크 기준선 (#8), 벤치마크 보고서와 README 비교표 (#24)
-- [ ] 사용자 문서 (#25), MySQL 설정 안내 (#37)
+- [x] 사용자 문서 (#25), MySQL 설정 안내 (#37): `docs/guide/`의 사용자 가이드(영어와 한국어), 짧은 README, 예제를 컴파일하고 링크와 공개 이름을 확인하는 테스트
 
 ---
 

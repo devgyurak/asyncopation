@@ -1,0 +1,140 @@
+<!-- i18n: source=docs/guide/writing.md source-sha256=413c48510373 -->
+# 쓰기와 삭제
+
+## 만들고 저장하기
+
+```python
+from asyncopation import aq, asave
+
+book = await Book.aobjects.acreate(title="Dune", author=author)
+book.title = "Dune Messiah"
+await asave(book)  # book.save()
+await asave(book, update_fields=["title"])
+await Book.aobjects.abulk_create([Book(title="a", author=author), Book(title="b", author=author)])
+await aq(author.books).acreate(title="c")  # adds author=author, as author.books.create()
+
+tag, created = await Tag.aobjects.aget_or_create(name="scifi")
+book, created = await Book.aobjects.aupdate_or_create({"pages": 412}, title="Dune", author=author)
+await Book.aobjects.filter(author=author).aupdate(price=F("price") * 2)  # the number of rows
+await Book.aobjects.abulk_update(books, ["price"])
+```
+
+Django의 `save()`, `create()`, `bulk_create()`, `get_or_create()`, `update_or_create()`, `update()`,
+`bulk_update()`와 인자, 결과, SQL 문, 에러, `pre_save` / `post_save` 시그널이 같다([ADR-0014](../adr/0014-async-writes.md)). Django가 이미 `obj.asave()`를 정의하고 있어서 `asave`는
+함수로 제공한다. Django의 `obj.asave()`는 스레드에서 Django 자체 연결로 저장한다. Django의
+`QuerySet.acreate()`, `aget_or_create()` 등도 그러므로 `aq(...)`나 `aobjects`를 쓰라.
+
+## `save()`를 오버라이드한 모델
+
+`save()`를 오버라이드한 모델은 `NotImplementedError`로 거부된다. 그 메서드는 동기 코드이고, 건너뛰면
+그 메서드가 하는 일이 사라지기 때문이다. 모델에 async 짝을 만들어 두면 `asave(obj)`, `acreate()`, `aget_or_create()`,
+`aupdate_or_create()`가 그것을 호출한다.
+
+```python
+from asyncopation import asave_base, asave_override
+
+
+class Article(models.Model):
+    def save(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        super().save(*args, **kwargs)
+
+    @asave_override
+    async def asave(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        await asave_base(self, *args, **kwargs)  # not super().asave(): Django's saves in a thread
+```
+
+데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
+정의한 모델도 거부된다. `AbstractBaseUser.save()`는 그대로 지원한다. 내부 단계(`save_base()`,
+`_do_update()`, base manager의 `_update()` 등)를 오버라이드한 클래스와, Django가 실행할 메서드(`create()`,
+`update()`, `get_or_create()` 등)를 오버라이드한 QuerySet이나 매니저 클래스도 거부된다. Django와
+마찬가지로 `aupdate()`, `abulk_create()`, `abulk_update()`는 `save()`를 호출하지 않고 시그널도 보내지
+않는다.
+
+## 쓰기에서 알아 둘 것
+
+- **시그널.** 직접 연 `async_atomic` 블록 안에서는 어떤 `post_save` 리시버도 그 블록의 트랜잭션을 쓸 수
+  없다. "새 사용자의 프로필 만들기" 같은 흔한 리시버가 거기서는 동작하지 않는다. 동기 리시버는 스레드에서
+  Django 자체 연결로 실행되는데, 그 연결에서는 아직 커밋되지 않은 행이 보이지 않아 실패하거나 락을
+  기다린다. `async def` 리시버는 별도 태스크에서 실행되므로 쿼리하면 `ConcurrentQueryError`가 난다. 이런
+  작업은 `await asave(...)` 다음에 하거나, 모델의 `asave()`에서 `asave_base()` 다음에 하라. 블록
+  밖에서는 Asyncopation을 쓰는 `async def` 리시버로 작성하라.
+- **`Field.pre_save()`와 `get_db_prep_save()`는** SQL 문을 만드는 동안 **이벤트 루프에서 실행된다**.
+  거기서 쓰는 중인 데이터베이스에 쿼리, 트랜잭션, `on_commit()`을 쓰면 `CompileOnlyConnectionError`가 난다. `FileField`에 새로
+  올린 파일은 `pre_save()`가 스토리지에 쓰므로 루프를 막는다. 먼저 스레드에서 파일을 저장하라
+  (`await asyncio.to_thread(obj.file.save, name, content, save=False)`).
+- **비밀번호 검증기**는 행을 저장한 뒤 이벤트 루프에서 새 비밀번호를 전달받는다(`password_changed()`).
+  거기서 데이터베이스에 쿼리하면 예외가 난다.
+- 저장이 읽는 **지연된 필드**는 Django가 로드하는 시점에 필드마다 쿼리 하나로 로드한다.
+- **취소.** 행 하나를 저장하다 취소되면, 인스턴스는 저장되지 않은 것처럼 보여도 서버가 커밋했을 수 있다.
+  이것이 중요하면 `async_atomic`을 쓰라. 다중 테이블 저장은 롤백된다.
+- **`aget_or_create()`는** Django에서처럼 조회 조건에 **유니크 제약이 있을 때만 동시 생성에 안전하다.**
+  늦은 태스크의 `IntegrityError` 다음에 한 번 더 읽는다. 연결을 `REPEATABLE READ` 이상으로
+  설정했고(Django의 기본값은 `READ COMMITTED`) 직접 연 `async_atomic` 블록 안이라면, 그 읽기가 다른
+  태스크의 행을 보지 못할 수 있고 그때는 `IntegrityError`가 그대로 난다.
+- **`aupdate_or_create()`는** 찾은 행을 자기 트랜잭션이 끝날 때까지, `async_atomic` 블록 안이라면 그 블록이
+  끝날 때까지 잠근다.
+- **다대다** 매니저에는 아직 `acreate()`, `aget_or_create()`, `aupdate_or_create()`가 없고 `aadd()` /
+  `aset()`도 없다. 객체를 만든 다음 `through` 모델의 행을 만들라.
+- 이 메서드들이 돌려준 객체는 `aq()`로 로드한 객체처럼 지연 접근 시 예외를 낸다.
+
+## 삭제하기
+
+```python
+from asyncopation import adelete, aq
+
+deleted, per_model = await aq(Book.objects.filter(published=False)).adelete()  # qs.delete()
+await Book.aobjects.filter(pages__lt=10).adelete()
+await adelete(book)  # book.delete()
+await adelete(restaurant, keep_parents=True)  # 부모 모델 Place의 행은 남긴다
+```
+
+둘 다 Django처럼 `(total, {"app.Model": count, ...})`를 돌려주고, 닿는 모델의 `on_delete` 규칙을 모두 따르며, `pre_delete` /
+`post_delete`를 보내고 pk를 초기화한다([ADR-0013](../adr/0013-async-collector-and-adelete.md)). Django 자체의
+`QuerySet.adelete()`와 `Model.adelete()`는 여전히 스레드에서 실행된다.
+
+Django 매니저처럼 `Book.aobjects`나 `aq(Book.objects)` 자체에는 `adelete()`가 없다. 먼저 필터링하거나 `.all()`을 호출한다.
+
+**삭제는 트랜잭션 하나다.** 먼저 관련 행을 수집하고(읽기만 한다), 그다음 `async_atomic(savepoint=False)`에서 행을 지운다. 이
+블록은 직접 연 블록에 합류한다.
+
+- 삭제를 거부하는 것(`ProtectedError`, `RestrictedError`, 지원하지 않는 것)은 아무것도 쓰기 전에 난다. 그것을 잡으면 직접 연
+  블록은 계속 쓸 수 있다.
+- 삭제 자체가 실패했는데(데이터베이스 오류, 리시버의 예외) 직접 연 블록 안에서 잡으면, 블록이 끝날 때
+  `TransactionManagementError`가 난다([트랜잭션](transactions-KO.md#오류와-취소)).
+
+### 삭제의 시그널 리시버
+
+- **동기 리시버**는 Django 자체 연결로 스레드에서 실행되며 삭제의 트랜잭션 밖에 있다. 쓴 것은 함께 롤백되지 않고, Django의
+  `transaction.on_commit`은 거기서 즉시 실행되며, 삭제가 쥔 행 lock을 기다릴 수 있다. `lock_timeout`이나
+  `innodb_lock_wait_timeout`을 설정한다.
+- **`async def` 리시버**는 Asyncopation으로 삭제 중인 데이터베이스를 조회하거나 `on_commit`을 호출할 수 없다
+  (`ConcurrentQueryError`). 다른 데이터베이스는 쓸 수 있지만, 한 시그널의 리시버는 모두 컨텍스트를 공유하므로 거기서
+  `async_atomic` 블록은 한 번에 하나만 가질 수 있다([자세히](transactions-KO.md#컨텍스트를-공유하는-코루틴)).
+- 리시버가 받는 인스턴스는 지연 관계 접근 시 예외를 낸다. `afetch()`를 쓴다. `adelete(obj)`에 넘긴 인스턴스는 자기 fetch
+  mode를 유지한다.
+
+### 거부하는 것
+
+아무것도 쓰기 전에 `NotImplementedError`를 낸다.
+
+- **`delete()`나 `adelete()`를 오버라이드한 모델.** 그 모델의 메서드를 호출한다. 그 메서드 안에서는
+  `await aq(Model.objects.filter(pk=self.pk)).adelete()`로 행을 지운다
+- **`delete()`, `adelete()`, `_raw_delete()`를 오버라이드한 QuerySet 클래스**(소프트 삭제). 행을 로드하지 않고 지우게 되는 관련
+  모델의 것도 해당한다. 오버라이드를 건너뛰면 행이 정말로 지워지기 때문이다
+- 삭제가 외래 키를 바꿔야 하는데 base manager의 QuerySet이 `update()`를 오버라이드한 관련 모델
+- **`on_delete=SET(callable)`**과 직접 만든 핸들러. 삭제가 그 관계에 닿는 즉시 거부한다. `CASCADE`, `PROTECT`, `RESTRICT`,
+  `SET_NULL`, `SET_DEFAULT`, `SET(value)`, `DO_NOTHING`과 Django 6.1의 `DB_CASCADE`, `DB_SET_NULL`,
+  `DB_SET_DEFAULT`는 지원한다. 쿼리하는 `SET_DEFAULT` 기본값은 `SynchronousOnlyOperation`을 낸다
+- 자체 `bulk_related_objects()`를 가진 서드파티 generic relation
+
+### Django와 다른 점
+
+- 삭제되는 QuerySet의 `prefetch_related()`, `.defer()`, `.only()`는 무시한다. Django는 prefetch 쿼리를 실행한 뒤 버린다.
+- 다중 테이블 자식의 로드되지 않은 부모는 삭제하는 데이터베이스에서 배치로 읽는다. Django는 read 라우터가 고른 데이터베이스에서
+  하나씩 읽는다.
+- Django의 `FETCH_RAISE` 모드인 인스턴스도 삭제할 수 있다. 그 `obj.delete()`는 `FieldFetchBlocked`를 낼 수 있다.
+- 인스턴스를 만드는 동안 필드를 읽는 관련 모델(`post_init` 리시버, `__init__`이나 `from_db` 오버라이드)은 통째로 로드한다.
+  `ProtectedError`와 `RestrictedError`의 객체도 그렇다. 그래서 그 객체를 읽어도 쿼리하지 않는다.
+- `ContentType` 행이 없으면 아무것도 지우기 전에 `ContentType.DoesNotExist`를 낸다. Django는 그 행을 만든다.

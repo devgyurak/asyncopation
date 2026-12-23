@@ -6,6 +6,8 @@ from __future__ import annotations
 from typing import Any
 
 from django.apps.registry import Apps
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
 from django.db.models.functions import UUID4  # ty: ignore[missing-module-member] - missing from django-types
 
@@ -337,6 +339,32 @@ class KeptElsewhere(Named):
     secret = ElsewhereField(max_length=20)
 
     Meta = _meta()
+
+
+class Remark(models.Model):
+    """Ordered within the object a generic foreign key points to."""
+
+    content_type = models.ForeignKey(ContentType, models.CASCADE)
+    object_id = models.IntegerField()
+    target = GenericForeignKey()
+
+    class Meta:
+        app_label = "write_refusals"
+        apps = _registry
+        order_with_respect_to = "target"
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class LinkedElsewhere(Plain):
+    """Its parent link is no ``DeferredAttribute``."""
+
+    Meta = _meta()
+
+
+_linked_elsewhere: Any = LinkedElsewhere
+_linked_elsewhere.plain_ptr_id = property(lambda obj: 1, lambda obj, value: None)
 
 
 class DatabaseKeyed(Named):

@@ -655,7 +655,8 @@ def _format(raw: Any, cursor: Any, sql: str, params: Params) -> bytes:
 
 
 # Every conversion of a statement (`%%` is none), with the `_binary` introducer Django writes before it
-# for a `BinaryField` value (`DatabaseOperations.binary_placeholder_sql`), in any spelling the server takes.
+# for a `BinaryField` value (`DatabaseOperations.binary_placeholder_sql`), in any case and
+# with any blanks (under NO_BACKSLASH_ESCAPES at least one is needed: `_binaryX'..'` would be a name).
 _CONVERSION = re.compile(r"%%|(\b_binary\s*)?%[^%]", re.IGNORECASE)
 _INTRODUCED = re.compile(r"\b_binary\s*%", re.IGNORECASE)
 

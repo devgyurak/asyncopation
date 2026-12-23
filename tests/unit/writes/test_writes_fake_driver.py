@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from asyncopation import aq, asave
+from asyncopation.writes.deferred import load_core
 from harness.catalog.models import Place
 from tests.support.writes.fake import (
     CREATORS,
@@ -15,11 +16,13 @@ from tests.support.writes.fake import (
     bulk,
     bulk_proxies,
     cancelled,
+    child_without_its_parents_key,
     count,
     create_related,
     create_through,
     holds_its_parent,
     last_sql,
+    load_whose_pk_changes,
     loaded,
     loaded_plain,
     loaded_to_raise_without_name,
@@ -32,6 +35,7 @@ from tests.support.writes.fake import (
     new_proxy,
     new_restaurant,
     one_row_per_statement,
+    order_attnames_and_what_django_reads,
     owner_without_a_code,
     parameters,
     passwords_changed,
@@ -39,6 +43,7 @@ from tests.support.writes.fake import (
     plains,
     publisher_without_its_name,
     query_after_a_failed_save,
+    remark_without_its_target_key,
     restaurant_copy_without_serves_pizza,
     restaurant_with_a_cached_parent,
     restaurant_with_a_pk,
@@ -190,6 +195,38 @@ async def test_a_deferred_image_with_dimension_fields_is_loaded_alone(compile_en
     # then
     assert (saved.error, saved.statements) == (None, ["SELECT", "UPDATE"])
     assert parameters(compile_env)[0] == "a.png"
+
+
+def test_an_order_by_a_generic_foreign_key_reads_both_of_its_fields():
+    # when
+    ours, django = order_attnames_and_what_django_reads()
+    # then
+    assert ours == django
+
+
+async def test_what_the_order_reads_is_loaded_before_the_order_query(compile_env):
+    # given
+    obj = remark_without_its_target_key()
+    # when
+    saved = await run(compile_env, asave(obj, force_insert=True), [(1, 7)], [(3,)], rows((1,)))
+    # then
+    assert (saved.error, obj.object_id, obj._order) == (None, 7, 3)
+    assert saved.statements == ["SELECT", "SELECT", "INSERT"]
+
+
+def test_a_parent_link_that_is_no_deferred_attribute_cannot_be_loaded():
+    # given
+    core = load_core(child_without_its_parents_key(), ["id"])
+    # when / then
+    with pytest.raises(NotImplementedError, match=r"'plain_ptr_id'.*no DeferredAttribute"):
+        next(core)
+
+
+def test_a_load_starts_again_when_the_pk_changed_meanwhile():
+    # when
+    asked, name = load_whose_pk_changes()
+    # then
+    assert (asked, name) == ([["1"], ["2"]], "new")
 
 
 async def test_no_update_fields_is_no_statement(compile_env):

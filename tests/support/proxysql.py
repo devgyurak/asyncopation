@@ -157,7 +157,8 @@ def release_proxy_servers() -> None:
 async def thread_taken(thread: int, set_sql: str | None = None) -> AsyncGenerator[Any]:
     """Other clients (each runs `set_sql` first) open transactions until one of them runs on `thread`,
     and keep them open; the one that got it, or `None`. ProxySQL gives a client any free connection, or
-    one that has the client's session state already, so as many clients ask as it has connections."""
+    one whose session has the same variables set, so as many clients ask as it has connections. They stay
+    behind as free connections of the proxy for 10 s, of at most 100."""
     connected = await admin_console(
         "SELECT SUM(ConnUsed) + SUM(ConnFree) FROM stats_mysql_connection_pool"
     )
@@ -189,15 +190,15 @@ class StateHandoff:
     """What a client that never set anything has."""
 
 
-async def state_handoff(set_sql: str, probe: str, *, twin: bool) -> StateHandoff:
-    """`twin`: the clients that ask for the thread set the same state first (ProxySQL prefers a
-    connection that has it). `probe` runs last: a statement with an `@` pins its client."""
+async def state_handoff(set_sql: str, probe: str, taker_sql: str | None = None) -> StateHandoff:
+    """The clients that ask for the thread run `taker_sql` first (ProxySQL gives them a connection on
+    which the same variables are set). `probe` runs last: a statement with an `@` pins its client."""
     base = await _threads_in_use()
     async with proxy_client() as owner, proxy_client() as other:
         await rows(owner, set_sql)
         first = await thread_of(owner)
         held = await _threads_in_use() - base
-        async with thread_taken(first, set_sql if twin else None) as taker:
+        async with thread_taken(first, taker_sql) as taker:
             second, owned = (await rows(owner, f"SELECT CONNECTION_ID() + 0, ({probe})"))[0]
             taken = None if taker is None else (await rows(taker, probe))[0][0]
             plain = (await rows(other, probe))[0][0]
@@ -314,6 +315,8 @@ async def kill_through_the_proxy(by: str) -> Killed:
     async with proxy_client() as target, proxy_client() as killer:
         await target.begin()
         thread = await thread_of(target)
+        if thread in (target.thread_id(), killer.thread_id()):  # the KILL would find a client
+            raise RuntimeError(f"thread {thread} has the number of a client: run the test again")
         error = await _kill(killer, thread if by == "thread" else target.thread_id())
         return Killed(error, not await _stops_answering(target, within=2))
 

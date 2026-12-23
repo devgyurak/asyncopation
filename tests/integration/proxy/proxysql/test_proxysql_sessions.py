@@ -51,35 +51,31 @@ async def test_the_bare_connection_id_is_the_proxys_own():
 
 
 @pytest.mark.parametrize(
-    ("set_sql", "probe", "value"),
+    ("name", "value", "taker_value"),
     [
-        pytest.param("SET time_zone = '+09:00'", "SELECT @@time_zone", "+09:00", id="time-zone"),
-        pytest.param(
-            "SET sql_mode = 'NO_BACKSLASH_ESCAPES'",
-            "SELECT @@sql_mode",
-            "NO_BACKSLASH_ESCAPES",
-            id="sql-mode",
-        ),
-        pytest.param("SET SQL_AUTO_IS_NULL = 1", "SELECT @@sql_auto_is_null", 1, id="auto-is-null"),
-        pytest.param(
-            "SET SESSION lock_wait_timeout = 7", "SELECT @@lock_wait_timeout", 7, id="lock-timeout"
-        ),
+        pytest.param("time_zone", "+09:00", "+01:00", id="time-zone"),
+        pytest.param("sql_mode", "NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", id="sql-mode"),
+        pytest.param("sql_auto_is_null", 1, 0, id="auto-is-null"),
+        pytest.param("lock_wait_timeout", 7, 9, id="lock-timeout"),
     ],
 )
-async def test_replayed_state_follows_its_client_to_another_thread(set_sql, probe, value):
-    # when: a client with the same state takes the thread
-    seen = await state_handoff(set_sql, probe, twin=True)
+async def test_replayed_state_follows_its_client_to_another_thread(name, value, taker_value):
+    # when: a client with another value of the same variable takes the thread
+    seen = await state_handoff(
+        f"SET SESSION {name} = {value!r}",
+        f"SELECT @@{name}",
+        f"SET SESSION {name} = {taker_value!r}",
+    )
     # then
     assert (seen.held, seen.taken, seen.moved) == (0, True, True)
-    assert (seen.owner, seen.taker, seen.other != value) == (value, value, True)
+    assert (seen.owner, seen.taker, seen.other != value) == (value, taker_value, True)
 
 
 async def test_the_isolation_level_follows_its_client_and_leaves_the_thread():
-    # when: a client that set nothing takes the thread
+    # when: a client with the level the driver sets at login takes the thread
     seen = await state_handoff(
         "SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE",
         "SELECT @@transaction_isolation",
-        twin=False,
     )
     # then
     assert (seen.held, seen.taken, seen.moved) == (0, True, True)
@@ -110,7 +106,7 @@ async def test_the_isolation_level_follows_its_client_and_leaves_the_thread():
 )
 async def test_other_state_keeps_the_thread_with_its_client(set_sql, probe, value):
     # when
-    seen = await state_handoff(set_sql, probe, twin=False)
+    seen = await state_handoff(set_sql, probe)
     # then
     assert (seen.held, seen.taken, seen.moved) == (1, False, False)
     assert (seen.owner, seen.other != value) == (value, True)

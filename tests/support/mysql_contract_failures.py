@@ -45,7 +45,7 @@ from tests.support.mysql_env import (
     timed,
     tracked_pool_threads,
 )
-from tests.support.mysql_scenarios import LATE_ERROR_SQL, SLOW_SERIES_SQL, error_of
+from tests.support.mysql_scenarios import LATE_ERROR_SQL, SLOW_SERIES_SQL, error_of, slow_series_sql
 from tests.support.run_users import run_user_name, stale_run_users
 
 AUTOCOMMIT_SQL = "SELECT @@autocommit"
@@ -152,7 +152,7 @@ async def cancel_during_stream_drain(driver: Any) -> GatedCancel:
     at the first suspension of the cursor close, which drains the unread rows (bounded by 5 s in
     autocommit)."""
     # The stream itself says which thread runs it: behind a proxy another statement may use another.
-    sql = SLOW_SERIES_SQL.replace("SELECT n", "SELECT CONNECTION_ID() + 0", 1)
+    sql = slow_series_sql("CONNECTION_ID() + 0")
 
     async def worker(held: dict[str, int]) -> None:
         async with driver.connection() as conn:

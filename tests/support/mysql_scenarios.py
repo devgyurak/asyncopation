@@ -47,7 +47,11 @@ SERIES_SQL = (
 )
 # Rows arrive one every 100 ms (wide enough that the server flushes each one instead of buffering
 # them): draining the 500 of them would take 50 s.
-SLOW_SERIES_SQL = f"SELECT n, REPEAT('x', 40000), SLEEP(0.1) FROM ({SERIES_SQL}) AS s"
+def slow_series_sql(first_column: str) -> str:
+    return f"SELECT {first_column}, REPEAT('x', 40000), SLEEP(0.1) FROM ({SERIES_SQL}) AS s"
+
+
+SLOW_SERIES_SQL = slow_series_sql("n")
 EVERY_ROW = [(n,) for n in range(1, SERIES_ROWS + 1)]
 SESSION_VALUES_SQL = (
     "SELECT @@transaction_isolation, @@autocommit, @@session.time_zone, @@global.time_zone"

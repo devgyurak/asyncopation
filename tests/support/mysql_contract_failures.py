@@ -45,7 +45,7 @@ from tests.support.mysql_env import (
     timed,
     tracked_pool_threads,
 )
-from tests.support.mysql_scenarios import LATE_ERROR_SQL, SLOW_SERIES_SQL, error_of, slow_series_sql
+from tests.support.mysql_scenarios import LATE_ERROR_SQL, error_of, slow_series_sql
 from tests.support.run_users import run_user_name, stale_run_users
 
 AUTOCOMMIT_SQL = "SELECT @@autocommit"

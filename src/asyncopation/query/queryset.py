@@ -12,7 +12,7 @@ from __future__ import annotations
 import copy
 import functools
 import inspect
-from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
+from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterable
 from typing import Any
 
 from django.db.models import Manager, QuerySet
@@ -37,6 +37,7 @@ from asyncopation.engine.read import (
     evaluate_latest,
 )
 from asyncopation.errors import SyncEvaluationError
+from asyncopation.writes import api as writes
 
 __all__ = [
     "AQ_MANAGER_HOOK",
@@ -106,7 +107,8 @@ class AsyncQuerySet:
     # `_prefetched`: the cache was already filled when `aq()` wrapped it (a prefetched related
     # manager), so `all()` may share it; a cache `alist()` filled later is never shared.
     # Invariant: `_prefetched` implies `_fresh` (only `aq()` sets it, always with `fresh=True`).
-    # `_manager`: `aq()` wrapped a Manager itself, which has no queryset-only method (`adelete`).
+    # `_manager`: the Manager `aq()` wrapped (None: a QuerySet). It has no queryset-only method
+    # (`adelete`), and a related one adds its relation to `acreate()`.
     __slots__ = ("_fresh", "_manager", "_prefetched", "_queryset")
 
     def __init__(
@@ -115,7 +117,7 @@ class AsyncQuerySet:
         *,
         fresh: bool = False,
         prefetched: bool = False,
-        manager: bool = False,
+        manager: Any = None,
     ) -> None:
         self._queryset = queryset
         self._fresh = fresh
@@ -194,7 +196,7 @@ class AsyncQuerySet:
         ``NotImplementedError``,
         because the ported ``QuerySet.delete`` would bypass the override and hard-delete with
         cascades."""
-        if self._manager:
+        if self._manager is not None:
             raise AttributeError(
                 "'AsyncQuerySet' of a manager has no adelete(): QuerySet.delete() is "
                 "queryset-only, as Manager.delete does not exist; use aq(manager.all()).adelete()"
@@ -210,6 +212,43 @@ class AsyncQuerySet:
                     "instead (#22)"
                 )
         return self._adelete()
+
+    def acreate(self, **kwargs: Any) -> Coroutine[Any, Any, Any]:
+        """Create an object, save it with an INSERT and return it, as ``create()`` (ADR-0014). Through
+        the manager of a reverse foreign key or a generic relation (``aq(author.books)``) the relation
+        is set.
+
+        Checked when called: a model that overrides ``save()`` needs an async twin, ``asave()``, which is
+        then called (see ``asyncopation.asave``); a manager or QuerySet class that overrides ``create()``
+        and a many-to-many manager raise ``NotImplementedError``."""
+        return writes.create(self._manager, self._queryset, self._raising_mode(), kwargs)
+
+    def abulk_create(
+        self,
+        objs: Iterable[Any],
+        batch_size: int | None = None,
+        ignore_conflicts: bool = False,
+        update_conflicts: bool = False,
+        update_fields: Iterable[str] | None = None,
+        unique_fields: Iterable[str] | None = None,
+    ) -> Coroutine[Any, Any, list[Any]]:
+        """Insert ``objs`` with one INSERT per batch, as ``bulk_create()``: neither ``save()`` nor the
+        signals run, and MySQL does not give the new objects their automatic pks."""
+        return writes.bulk_create(
+            self._manager,
+            self._queryset,
+            objs,
+            batch_size=batch_size,
+            ignore_conflicts=ignore_conflicts,
+            update_conflicts=update_conflicts,
+            update_fields=update_fields,
+            unique_fields=unique_fields,
+        )
+
+    def _raising_mode(self) -> Any:
+        """The fetch mode of the objects this wrapper makes: never one that reads on the event loop."""
+        mode = dq.queryset_fetch_mode(self._queryset)
+        return mode if is_raising(mode) else FETCH_RAISE_PEERS
 
     async def _adelete(self) -> tuple[int, dict[str, int]]:
         result = await delete_queryset(self._queryset)
@@ -465,7 +504,7 @@ def aq(obj: Any) -> AsyncQuerySet:
     if isinstance(obj, AsyncQuerySet):
         return obj
     if isinstance(obj, Manager):
-        return manager_queryset(obj.get_queryset(), manager=True)
+        return manager_queryset(obj.get_queryset(), manager=obj)
     # The manager-level `aobjects` object (ADR-0009 Decision 7), found on its type: its instance
     # `__getattr__` proxies a manager and must not be asked.
     bound_manager = getattr(type(obj), AQ_MANAGER_HOOK, None)
@@ -475,13 +514,13 @@ def aq(obj: Any) -> AsyncQuerySet:
     queryset = obj.get_queryset() if from_source else obj
     _require_queryset(queryset)
     # A `BaseManager.from_queryset(...)` manager that is no `Manager` has no `delete()` either.
-    manager = from_source and isinstance(obj, BaseManager)
+    manager = obj if from_source and isinstance(obj, BaseManager) else None
     if dq.cached_result(queryset) is not None:
         return AsyncQuerySet(queryset, manager=manager)
     return AsyncQuerySet(_raise_clone(queryset), manager=manager)
 
 
-def manager_queryset(queryset: Any, *, manager: bool = False) -> AsyncQuerySet:
+def manager_queryset(queryset: Any, *, manager: Any = None) -> AsyncQuerySet:
     """Wrap a real ``Manager``'s own fresh ``get_queryset()`` result (or Django's ``all()``, which
     returns it unchained): ``FETCH_RAISE_PEERS`` is set in place (ADR-0006 Decision 4, ADR-0010
     Decision 1); a QuerySet that is already in a raising mode (Django's ``FETCH_RAISE`` or

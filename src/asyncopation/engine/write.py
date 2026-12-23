@@ -25,17 +25,20 @@ from typing import Any
 
 from asyncopation._django import deletion as ddel
 from asyncopation._django import query as dq
+from asyncopation._django import returning as dret
 from asyncopation._django import update as dupdate
 from asyncopation.compile.wrapper import CompileOnlyMixin
 from asyncopation.engine.compiled import ResultKind
-from asyncopation.engine.runner import Compile, Core, Execute, MarkForRollbackOnError
+from asyncopation.engine.runner import Compile, Core, Execute, MarkForRollbackOnError, Returning
 
 __all__ = [
     "delete_batch_core",
+    "insert_core",
     "raw_delete_core",
     "update_batch_core",
     "update_core",
     "update_queryset_core",
+    "update_returning_core",
 ]
 
 
@@ -123,3 +126,20 @@ def update_queryset_core(queryset: Any, values: dict[str, Any], using: str) -> C
     rows = yield MarkForRollbackOnError(update_core(query, using))
     dupdate.clear_result_cache(queryset)
     return rows
+
+
+def insert_core(query: Any, returning_fields: Sequence[Any]) -> Core[list[Any]]:
+    """``query.get_compiler(using).execute_sql(returning_fields)`` for an ``InsertQuery``: the rows of the
+    returned fields, ``[]`` when the backend cannot return them."""
+    return (yield Returning(query, tuple(returning_fields)))
+
+
+def update_returning_core(
+    query: Any, using: str, returning_fields: Sequence[Any]
+) -> Core[list[Any]]:
+    """``query.get_compiler(using).execute_returning_sql(returning_fields)`` for an ``UpdateQuery``: one
+    row per updated row, empty ones when nothing is returned."""
+    if dret.returns_updated_rows(query, using, returning_fields):
+        return (yield Returning(query, tuple(returning_fields)))
+    count = yield from update_core(query, using)
+    return [()] * count

@@ -111,6 +111,7 @@ def test_get_autocommit_returns_the_scope_argument(alias, autocommit):
         ("cursor", ()),
         ("chunked_cursor", ()),
         ("create_cursor", ()),
+        ("on_commit", (print,)),
         ("get_new_connection", ({},)),
     ],
 )

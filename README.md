@@ -1,6 +1,6 @@
 # Asyncopation
 
-> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, including `aq()` of related managers (generic relations after `asyncopation.aprime_content_types()`), `afetch()` loads forward and generic foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB and `aq(qs).adelete()` / `adelete(obj)` delete with Django's cascade rules; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
+> **Status: pre-alpha.** The PostgreSQL and MySQL/MariaDB lifecycle (`INSTALLED_APPS`, `setup()` / `close()`, `LifespanApp`, the driver registry) and `asyncopation.testing` are usable, and `aq(qs)` (`alist` / `aget` / `afirst` / `acount` / `aexists` / `async for`) and the manager-level `aobjects` (the same evaluators except `async for`, plus async manager methods) read data on PostgreSQL, MySQL and MariaDB, including `aq()` of related managers (generic relations after `asyncopation.aprime_content_types()`), `afetch()` loads forward and generic foreign keys, one-to-ones, reverse one-to-ones and deferred fields of the instances they return, `asyncopation.observe()` reports every query to synchronous observers, `asyncopation.intercept()` wraps statements in an async chain, `asyncopation.testing.assert_num_queries()` counts them in tests, `async_atomic` / `on_commit` run transactions with savepoints and commit hooks on PostgreSQL, MySQL and MariaDB, `asave(obj)` / `acreate()` / `abulk_create()` save with Django's signals, and `aq(qs).adelete()` / `adelete(obj)` delete with Django's cascade rules; the rest of the query API is the design target, not yet implemented. See the [plan](docs/design/plan.md).
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation
 executes it on native async drivers (psycopg3 for PostgreSQL, asyncmy for MySQL/MariaDB)
@@ -96,8 +96,8 @@ the instances one query loads share a peers list, so `afetch()` (below) loads a 
 one query. Instances pickle the mode as a reference to `asyncopation._django.fetch_modes`, so unpickling them needs
 Asyncopation installed. A QuerySet you pass in Django's `FETCH_RAISE` is cloned into that mode. Synchronous evaluators (`list(aq(qs))`,
 `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, a slice with a step such as `aq(qs)[::2]`) raise
-`asyncopation.SyncEvaluationError`, and `a*` methods that are not implemented yet (`acreate`,
-`aupdate`, ...) raise `NotImplementedError`, as does `raw()` (it would return an unwrapped
+`asyncopation.SyncEvaluationError`, and `a*` methods that are not implemented yet (`aupdate`,
+`aget_or_create`, ...) raise `NotImplementedError`, as does `raw()` (it would return an unwrapped
 `RawQuerySet`). A `QuerySet` that cannot match (`.none()`, `pk__in=[]`) runs no statement, but the
 read API still opens the alias's pool first (ADR-0004).
 The read API on PostgreSQL, MySQL and MariaDB is `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`,
@@ -216,14 +216,14 @@ Things to know about subclasses:
   checked, so do not define such names on a subclass.
 - `super()` reaches only what `AsyncObjects` defines (the evaluators). It does not reach proxied
   names. Call the manager's own method with `super().__getattr__("published")(...)`, or a QuerySet
-  method with `aq(self).filter(...)`. `super().acreate()` raises `AttributeError` until the write
-  API exists.
+  method with `aq(self).filter(...)`. `super().aupdate()` raises `AttributeError` until that
+  method exists.
 - An evaluator override applies to the manager-level call only. `Book.aobjects.filter(...).aget()`
   and `aq(Book.aobjects).aget()` go to the `AsyncQuerySet` and bypass it, just as overriding
   `Manager.get` does not change `Book.objects.filter().get()`. An override used for access control
   must cover the chaining methods too.
 
-An async `create_user` becomes possible with the write API (#20), as a subclass method such as
+An async `create_user` is a subclass method such as
 `return await self.acreate(username=username, password=make_password(password))`. `make_password`
 hashes on the event loop, blocking it for the hash's CPU time.
 
@@ -374,6 +374,72 @@ author = await afetch(books[0], "author")  # loads the deferred `author_id` firs
   passes `fetch_mode` on to `super().from_db()` and, after it, reads another deferred field of the reloaded row gets `FieldFetchBlocked`
   (Django queries); code in `__init__` or a `post_init` handler that does it gets
   `SynchronousOnlyOperation`, as with `aq()` (above).
+
+## Creating and saving data
+
+```python
+from asyncopation import aq, asave
+
+book = await Book.aobjects.acreate(title="Dune", author=author)
+book.title = "Dune Messiah"
+await asave(book)  # book.save()
+await asave(book, update_fields=["title"])
+await Book.aobjects.abulk_create([Book(title="a", author=author), Book(title="b", author=author)])
+await aq(author.books).acreate(title="c")  # adds author=author, as author.books.create()
+```
+
+These are Django's `save()`, `create()` and `bulk_create()` with the same arguments, statements, errors
+and `pre_save` / `post_save` signals ([ADR-0014](docs/adr/0014-async-writes.md)). `asave` is a function
+because Django already defines `obj.asave()`, which saves in a thread on Django's own connection. So do
+`QuerySet.acreate()` and `abulk_create()`: use `aq(...)` or `aobjects`.
+
+**A model that overrides `save()`** is refused with `NotImplementedError`: that method is synchronous,
+and skipping it would lose what it does. Give the model its async twin, and `asave(obj)` and `acreate()`
+call it:
+
+```python
+from asyncopation import asave_base, asave_override
+
+
+class Article(models.Model):
+    def save(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        super().save(*args, **kwargs)
+
+    @asave_override
+    async def asave(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        await asave_base(self, *args, **kwargs)  # not super().asave(): Django's saves in a thread
+```
+
+An `asave()` without the decorator is refused, and so is a `save()` defined below the class whose
+`asave()` it inherits. `AbstractBaseUser.save()` is supported as it is. A class that overrides an
+internal step (`save_base()`, `_do_update()`, a base manager's `_update()`, ...), or a QuerySet or manager
+class that overrides `create()` / `bulk_create()`, is refused too. As in Django, `abulk_create()` calls no
+`save()` and sends no signals.
+
+What to know:
+
+- **Signals.** Inside your own `async_atomic` block no `post_save` receiver can use the block's
+  transaction, so the usual "create a profile for a new user" receiver does not work there. A synchronous
+  one runs in a thread on Django's own connection, which does not see the uncommitted row: it fails or
+  waits for a lock. An `async def` one runs in a task of its own, so its query raises
+  `ConcurrentQueryError`. Do such work after `await asave(...)`, or in the model's `asave()` (above) after
+  `asave_base()`. Outside a block, write the receiver as an `async def` one that uses Asyncopation.
+- **`Field.pre_save()` and `get_db_prep_save()` run on the event loop**, while the statement is built. A
+  query, a transaction or an `on_commit()` on the database being written raises
+  `CompileOnlyConnectionError` there. A new upload in a
+  `FileField` is written to its storage by `pre_save()`, which blocks the loop: save the file in a thread
+  first (`await asyncio.to_thread(obj.file.save, name, content, save=False)`).
+- **Password validators** hear of a user's new password (`password_changed()`) on the event loop, after the
+  row is saved. One that queries the database raises there.
+- **Deferred fields** that the save reads are loaded with one query each, when Django would load them.
+- **Cancellation.** A cancelled save of one row may still be committed by the server, while the instance
+  looks unsaved. Use `async_atomic` when that matters. A multi-table save is rolled back.
+- **Many-to-many** managers have no `acreate()` yet, nor `aadd()` / `aset()`: create the object, then the
+  row of the `through` model.
+- Objects from `acreate()` raise on lazy access, like the ones `aq()` loads.
+- `aupdate()`, `aget_or_create()`, `aupdate_or_create()` and `abulk_update()` are not implemented yet (#21).
 
 ## Deleting data
 
@@ -596,8 +662,8 @@ async def transfer(request):
 async def create_order(payload): ...
 ```
 
-The async write API (`acreate()`, `asave()`, ...) arrives with #20; until then a block groups the
-reads of `aq()` / `aobjects`, the deletes of `aq(qs).adelete()` and the commit hooks.
+A block groups the reads of `aq()` / `aobjects`, the writes (`asave(obj)`, `acreate()`,
+`abulk_create()`), the deletes and the commit hooks.
 
 - One connection is pinned to the task that opened the block. Using it from another task (a
   `gather` or `TaskGroup` child, a task created inside the block), re-entrantly while a statement

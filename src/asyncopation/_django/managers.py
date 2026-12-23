@@ -23,8 +23,10 @@ __all__ = [
     "MANAGER_METHOD_CODE",
     "BaseManager",
     "default_manager",
+    "is_django_copy",
     "is_queryset_copy",
     "is_queryset_only",
+    "manager_definitions",
 ]
 
 # `co_qualname` of the copies `_get_queryset_methods` makes (a drift test pins it).
@@ -109,3 +111,17 @@ def _queryset_only_names(queryset_class: type) -> frozenset[str]:
         for attribute, value in vars(klass).items():
             names[attribute] = bool(getattr(value, "queryset_only", False))
     return frozenset(attribute for attribute, only in names.items() if only)
+
+
+def manager_definitions(manager: Any, name: str) -> list[Any]:
+    """What the classes of ``manager``'s MRO define as ``name``, nearest first."""
+    return [vars(klass)[name] for klass in type(manager).__mro__ if name in vars(klass)]
+
+
+def is_django_copy(value: Any, name: str) -> bool:
+    """Whether ``value`` is the QuerySet method ``name`` as Django copies it onto a manager class."""
+    return (
+        isinstance(value, FunctionType)
+        and value.__code__ is MANAGER_METHOD_CODE
+        and value.__name__ == name
+    )

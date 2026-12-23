@@ -4,10 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from asyncopation._django import returning
 from asyncopation.connection.executor import Executor
 from asyncopation.engine.compiled import CompiledQuery, ResultKind
 
-__all__ = ["execute_multi", "execute_rowcount", "execute_single", "trimmed"]
+__all__ = [
+    "execute_multi",
+    "execute_returning",
+    "execute_rowcount",
+    "execute_single",
+    "trimmed",
+]
 
 
 async def execute_multi(compiled: CompiledQuery, executor: Executor) -> list[tuple[Any, ...]]:
@@ -55,3 +62,11 @@ async def execute_rowcount(compiled: CompiledQuery, executor: Executor) -> int |
         return None
     result = await executor.execute(compiled.sql, compiled.params)
     return result.rowcount
+
+
+async def execute_returning(compiled: CompiledQuery, executor: Executor) -> list[Any]:
+    """The converted rows of a RETURNING statement (``[]`` when it returns none), as Django's
+    ``execute_sql(returning_fields)``. Called outside ``compile_scope``: the converters are user code.
+    """
+    result = await executor.execute(compiled.sql, compiled.params)
+    return returning.returned_rows(compiled.compiler, result.rows, result.lastrowid)

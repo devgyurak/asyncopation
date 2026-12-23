@@ -45,6 +45,8 @@ SERIES_SQL = (
     f"WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < {SERIES_ROWS}) "
     "SELECT n FROM s ORDER BY n"
 )
+
+
 # Rows arrive one every 100 ms (wide enough that the server flushes each one instead of buffering
 # them): draining the 500 of them would take 50 s.
 def slow_series_sql(first_column: str) -> str:

@@ -11,6 +11,7 @@
 - Amended: 2026-11-30 (#19, PR #78) - Option D (one contract, three loops), Decision 1 (query cores are driven by `engine.runner.run_core`; the `async_atomic` control cores of ADR-0011 are driven by `asyncopation.transaction`'s own loop with the same throw / close / note contract; the engine's future `Atomic` / `Savepoint` requests are served through `asyncopation.transaction`, their shape decided with that core), Decision 5 (the `async_atomic` generators live in `transaction/core.py`, with no `_django` half), Consequences (the runner bullet covers both loops) and a new Validation item (one shared contract table for the three loops); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #78 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30, changes applied)
 - Amended: 2026-12-01 (#22, PR #90) - Decision 1 (the shape of the engine's write requests is decided by #22, not #21: `ResultKind.ROWCOUNT` for `Execute`, `Atomic(core, savepoint)` and `MarkForRollbackOnError(core)` as requests that carry a nested core run by a nested `run_core` inside the block, and `SendSignal` served outside `compile_scope`; `run_scopeless_core` refuses all of them; decided by [ADR-0013](0013-async-collector-and-adelete.md) Decision 7) and Decision 3 (the Django 6.1 `DB_CASCADE` / `DB_SET_NULL` / `DB_SET_DEFAULT` handlers are recognised through Django's `SKIP_COLLECTION` and skipped as in Django; `SET(...)` is a closure, recognised by its module, qualified name and `deconstruct()`, not by identity, with a drift pin; ADR-0013 Decision 6); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied)
 - Amended: 2026-12-22 (#17, PR #102) - Decision 1 (a third scopeless request, `InScope(alias, call)`; an `Evaluate` runs the `prefetch_related` lookups of its QuerySet) and Decision 5 (the prefetch core stays in `asyncopation.engine`; the package `asyncopation.prefetch` is removed); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
+- Amended: 2026-12-22 (#20, PR #106) - Decision 1 (`Returning(query, fields)`, a request that compiles, executes and converts one statement; `Scopeless(core)`, a nested scopeless core; #21's `get_or_create` is an `async def` function, not a core) and Validation (the same); decided by [ADR-0014](0014-async-writes.md) Decisions 5, 6 and 12; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 
 ## Context
 Plan §4.4 requires rewriting Django code that interleaves I/O and logic as async:
@@ -121,6 +122,14 @@ differential tests of the core itself. - generator protocol is less familiar.
    `run_scopeless_core` refuses the three new requests. #21's `get_or_create` uses
    `Atomic(savepoint=True)`; a separate `Savepoint` request is added only if a core needs a
    savepoint without a block. `Batch` still has no consumer.*
+   *Amended 2026-12-22 (#20, PR #106): `Returning(query, fields)` runs an INSERT, or an UPDATE that returns rows, and is
+   answered by its converted rows: compiled in the scope, converted outside it
+   ([ADR-0014](0014-async-writes.md) Decision 5). `run_scopeless_core` refuses it. `get_or_create` is not a
+   core and does not use `Atomic`: it needs a coroutine of the model between two statements, so #21 writes it
+   as an `async def` function over `async_atomic` and the cores (ADR-0014 Decision 12). `Scopeless(core)` lets a
+   core of `run_core` load something in the middle: the runner drives the nested core with
+   `run_scopeless_core`, outside the scope, and answers its result (ADR-0014 Decision 6). The two kinds of
+   core still cannot be mixed unnoticed: the request names the switch, and `run_scopeless_core` refuses it.*
 2. **Fan-out.** The runner executes a `Batch` in parallel only with a borrowed executor, capped at
    a configurable width (default: pool max - 1), and sequentially with a pinned one.
 3. **Deletion.** The `Collector` core produces an inspectable plan before execution. Django's
@@ -195,6 +204,8 @@ differential tests of the core itself. - generator protocol is less familiar.
 ## Validation
 - unit: each core (prefetch level, collector plan, get_or_create) over a recording driver yields
   the expected requests in order; `IntegrityError` thrown into `get_or_create` leads to the get path.
+  *(amended 2026-12-22 (#20, PR #106): `get_or_create` is not a core, ADR-0014 Decision 12; #21 tests that path
+  through its function.)*
 - differential: the same core run by the sync runner and by the async runner matches Django's
   `prefetch_related_objects` / `Collector` results; CASCADE deletes children; a custom `on_delete`
   callable raises.

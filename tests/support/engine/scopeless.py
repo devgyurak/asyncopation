@@ -26,6 +26,7 @@ from asyncopation.engine.runner import (
     Evaluate,
     Execute,
     InScope,
+    Returning,
     run_core,
     run_scopeless_core,
 )
@@ -127,7 +128,7 @@ def raising_finally_core(queryset: Any, error: BaseException) -> Core[Any]:
         raise error
 
 
-# The three compile-scope requests (`run_scopeless_core` refuses them) and the two scopeless ones
+# The compile-scope requests (`run_scopeless_core` refuses them) and the two scopeless ones
 # (`run_core` refuses them).
 def scoped_requests() -> dict[str, Any]:
     query = Book.objects.all().query
@@ -135,6 +136,7 @@ def scoped_requests() -> dict[str, Any]:
         "compile": Compile(query, ResultKind.MULTI),
         "execute": Execute(None),  # ty: ignore[invalid-argument-type] - never served
         "convert": Convert(None, None, None, []),  # ty: ignore[invalid-argument-type]
+        "returning": Returning(query, ()),
     }
 
 

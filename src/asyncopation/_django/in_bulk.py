@@ -36,9 +36,8 @@ class InBulk:
     """One ``in_bulk`` call before its evaluation."""
 
     queryset: Any  # the QuerySet each batch filters
-    alias: (
-        str | None
-    )  # `self.db`, when there is an `id_list`: the batch size's; each batch resolves its own, as in Django
+    # `self.db` when there is an `id_list`, for the batch size; each batch resolves its own, as in Django
+    alias: str | None
     batch_fields: tuple[Any, ...]  # `[opts.pk]`, as `in_bulk` passes it to `bulk_batch_size`
     id_list: tuple[Any, ...] | None  # None: the whole QuerySet
     filter_key: str

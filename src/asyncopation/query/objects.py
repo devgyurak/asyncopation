@@ -22,7 +22,7 @@ No method of a Django manager runs a coroutine here (non-negotiable #1).
 from __future__ import annotations
 
 import inspect
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Coroutine, Iterable
 from types import MemberDescriptorType
 from typing import Any, NoReturn, Self, overload
 
@@ -61,6 +61,8 @@ EVALUATORS = (
     "aaggregate",
     "ain_bulk",
     "aexplain",
+    "acreate",
+    "abulk_create",
 )
 
 # Names a subclass may not shadow (ADR-0009 Decision 3, step 1). The machinery the binding and
@@ -223,6 +225,24 @@ class AsyncObjects:
         """Iterate every row ``chunk_size`` at a time without keeping them, as
         ``Model.objects.aiterator()`` (see ``AsyncQuerySet.aiterator``)."""
         return aq(self._asyncopation_aq_manager("aiterator()")).aiterator(chunk_size)
+
+    def acreate(self, **kwargs: Any) -> Coroutine[Any, Any, Any]:
+        """``aq(Model.objects).acreate(**kwargs)``: create an object, save it and return it."""
+        return aq(self._asyncopation_aq_manager("acreate()")).acreate(**kwargs)
+
+    def abulk_create(
+        self,
+        objs: Iterable[Any],
+        batch_size: int | None = None,
+        ignore_conflicts: bool = False,
+        update_conflicts: bool = False,
+        update_fields: Iterable[str] | None = None,
+        unique_fields: Iterable[str] | None = None,
+    ) -> Coroutine[Any, Any, list[Any]]:
+        """``aq(Model.objects).abulk_create(objs, ...)``: insert ``objs`` in batches."""
+        return aq(self._asyncopation_aq_manager("abulk_create()")).abulk_create(
+            objs, batch_size, ignore_conflicts, update_conflicts, update_fields, unique_fields
+        )
 
     def __repr__(self) -> str:
         # Never touches the database (a Manager's repr does not either).

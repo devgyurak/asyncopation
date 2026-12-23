@@ -17,22 +17,12 @@ def test_unimplemented_async_method_raises_not_implemented(no_sql, no_thread_hop
         call_named(wrapper, name)
 
 
-def test_acreate_raises_not_implemented_without_a_thread_hop(no_sql, no_thread_hop):
-    # given
-    wrapper = aq(fresh_books())
-    # when / then
-    with pytest.raises(NotImplementedError):
-        wrapper.acreate(title="x")
-
-
 def test_only_the_write_methods_are_unimplemented():
     # when
     names = unimplemented_async_names()
-    # then: #20 and #21
+    # then: #21
     assert names == [
-        "abulk_create",
         "abulk_update",
-        "acreate",
         "aget_or_create",
         "aupdate",
         "aupdate_or_create",

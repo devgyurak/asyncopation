@@ -36,10 +36,12 @@ class Hold:
         self._changed.set()
 
     async def wait_entered(self, count: int = 1) -> None:
-        """Wait until `count` statements stand at the gate."""
-        while self.entered < count:
-            self._changed.clear()
-            await self._changed.wait()
+        """Wait until `count` statements stand at the gate (`TimeoutError` when the code under test
+        never gets there)."""
+        async with asyncio.timeout(10):
+            while self.entered < count:
+                self._changed.clear()
+                await self._changed.wait()
 
     def release(self) -> None:
         self.event.set()

@@ -55,6 +55,19 @@ class WriteToOtherRouter:
         return "other"
 
 
+WRITE_BY_INSTANCE_PATH = "tests.support.engine.routers.WriteByInstanceRouter"
+
+
+class WriteByInstanceRouter:
+    """Writes of an instance named ``"other"`` go to ``other``."""
+
+    def db_for_read(self, model: Any, **hints: Any) -> str:
+        return "default"
+
+    def db_for_write(self, model: Any, **hints: Any) -> str:
+        return "other" if getattr(hints.get("instance"), "name", None) == "other" else "default"
+
+
 RAISING_WRITE_PATH = "tests.support.engine.routers.RaisingWriteRouter"
 
 

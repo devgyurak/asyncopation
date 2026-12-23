@@ -20,17 +20,17 @@ paths:
    it; and state a task must not lose is also kept outside the contextvar, keyed by the task's
    Context, the contextvar only making it visible to other tasks (`pin()`'s owner table,
    ADR-0001 Decision 3). One receiver's pin is visible to its siblings (ADR-0013 Decision 10).
-   Known exception, not yet following this rule: the ADR-0005 scoped hooks (`observe()`,
-   `intercept()`, `capture_queries`) read their contextvar and set it again across the block
-   (`connection/hooks.py`), so a stale write-back can drop a registration in a shared Context (one
-   put back after its exit is skipped by `active()`; #97, ADR-0005 Decisions 6 and 7).
+   The ADR-0005 scoped hooks (`observe()`, `intercept()`, `capture_queries`) follow it too:
+   `connection/hooks.py` keeps each open registration per Context and `active()` puts a dropped
+   one back (Decision 6).
 3. **One connection = one in-flight query.** Outside a transaction borrow a pooled connection
    per query and return it in `finally`/`async with` (buffered results: release before
    materialization). Inside `async_atomic` the connection is pinned to the task that opened it;
    use from any other task, or re-entrant use while a statement/stream is in flight, raises
    `ConcurrentQueryError` - never serialize with a lock. A pin opened inside an async generator
    (not one driven by `asynccontextmanager`) serves only that generator's body: while it is
-   suspended, use raises too (ADR-0001 Decision 3 amendment). The pinned executor is invalidated on
+   suspended, use raises too, and so does a step of that generator run by another task (ADR-0001
+   Decision 3 amendments). The pinned executor is invalidated on
    exit (use afterwards raises), a pin counts as one in-flight unit, an executor starts its unit
    right after `ensure_driver` returns (no `await` between) and finishes it exactly once, and
    closing a stream is exempt from the owner check. A cancelled statement inside a transaction

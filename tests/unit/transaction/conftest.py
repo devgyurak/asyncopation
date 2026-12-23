@@ -38,6 +38,13 @@ async def execenv(fake: FakeEnv, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
 
 
 @pytest.fixture
+def sync_execenv(fake: FakeEnv, monkeypatch: pytest.MonkeyPatch) -> ExecEnv:
+    """`execenv` for a test that runs (and closes) event loops of its own; what such a loop leaves in
+    flight goes with its registry entry."""
+    return install_executor_environment(fake, monkeypatch)
+
+
+@pytest.fixture
 async def compile_env(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[CompileEnv]:
     """`default` served by a gated RecordingDriver with a real PostgreSQL compile-only wrapper
     (what `run_core` needs); `pin()` works on it too, so both loops run on one environment."""

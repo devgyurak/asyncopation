@@ -294,6 +294,16 @@ async def _answers(client: Any) -> bool:
     return await raised_by(rows(client, "SELECT 1")) is None
 
 
+async def _stops_answering(client: Any, *, within: float) -> bool:
+    """Not `wait_until`: its timeout would cancel a question on its way, which breaks the client too."""
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        if not await _answers(client):
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
 async def _kill(killer: Any, number: int) -> str:
     error = await raised_by(rows(killer, f"KILL CONNECTION {number}"))
     return "ok" if error is None else type(error).__name__
@@ -305,11 +315,7 @@ async def kill_through_the_proxy(by: str) -> Killed:
         await target.begin()
         thread = await thread_of(target)
         error = await _kill(killer, thread if by == "thread" else target.thread_id())
-
-        async def gone() -> bool:
-            return not await _answers(target)
-
-        return Killed(error, await raised_by(wait_until(gone, within=2)) is not None)
+        return Killed(error, not await _stops_answering(target, within=2))
 
 
 @asynccontextmanager

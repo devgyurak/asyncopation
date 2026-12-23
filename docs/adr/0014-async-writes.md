@@ -169,7 +169,8 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    row), the signals sent before them, the rollback and the order of the statements are Django's. A field
    Django does not read (`auto_now`, `auto_now_add` on an INSERT) is not loaded, and nothing is loaded for an
    object without a pk, because Django's read does not query then: it raises, unless the field's own
-   `pre_save()` sets the value instead. `abulk_create()` loads the same way before each batch, and what
+   `pre_save()` sets the value instead. A field whose class attribute is no `DeferredAttribute` keeps its value
+   where it likes, so it is never taken for a deferred one: the save reads it as Django does. `abulk_create()` loads the same way before each batch, and what
    `order_with_respect_to` reads before the `_order` query. Differences:
    - **fetch mode**: the field is loaded for this object only, whatever its mode is. In Django
      `FETCH_PEERS` loads the peers too and `FETCH_RAISE` raises `FieldFetchBlocked`;

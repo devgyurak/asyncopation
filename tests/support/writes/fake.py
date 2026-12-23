@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -20,20 +21,24 @@ from django.test import override_settings
 from asyncopation import aq, asave, async_atomic
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation._django.returning import returned_rows
+from asyncopation._django.save import order_attnames
 from asyncopation._django.update import BulkUpdate, bulk_update_limits
 from asyncopation.testing import ExecResult
+from asyncopation.writes.deferred import load_core
 from harness.catalog.models import Book, Member, Place, Publisher, Restaurant
 from tests.support.afetch_unit import saved
 from tests.support.engine import routers
 from tests.support.engine.evaluate import CompileEnv
 from tests.support.related_managers import cache_content_type, isolated_content_type_cache
 from tests.support.writes.models import (
+    LinkedElsewhere,
     Marked,
     Noted,
     Owner,
     Pictured,
     Plain,
     PlainProxy,
+    Remark,
     Stamped,
     UsesConnection,
 )
@@ -115,6 +120,41 @@ def loaded_to_raise_without_name() -> Any:
     plain = loaded_without_name()
     plain._state.fetch_mode = FETCH_RAISE
     return plain
+
+
+def remark_without_its_target_key() -> Any:
+    remark = loaded(Remark(pk=1, content_type_id=5, object_id=7))
+    del remark.__dict__["object_id"]
+    return remark
+
+
+def order_attnames_and_what_django_reads() -> tuple[list[str], list[str]]:
+    remark = Remark(content_type_id=5, object_id=7)
+    target: Any = Remark._meta.order_with_respect_to
+    return order_attnames(Remark), list(target.get_filter_kwargs_for_object(remark))
+
+
+def child_without_its_parents_key() -> Any:
+    child = loaded(LinkedElsewhere(id=1, name="n"))
+    del child.__dict__["id"]
+    child.__dict__.pop("plain_ptr_id", None)
+    return child
+
+
+def load_whose_pk_changes() -> tuple[list[Any], Any]:
+    """The pks a load asks for when another task changes the pk while the first answer is on its way, and
+    the value it ends with."""
+    plain = loaded_without_name()
+    core: Any = load_core(plain, ["name"])
+    first = next(core)
+    plain.pk = 2
+    second = core.send([loaded(Plain(pk=1, name="old"))])
+    asked = [
+        re.findall(r'"id" = (\d+)', str(request.queryset.query)) for request in (first, second)
+    ]
+    with contextlib.suppress(StopIteration):
+        core.send([loaded(Plain(pk=2, name="new"))])
+    return asked, plain.name
 
 
 def publisher_without_its_name() -> Any:

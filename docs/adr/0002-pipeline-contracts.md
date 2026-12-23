@@ -8,6 +8,7 @@
 - Amended: 2026-11-25 (#6, PR #67) - Decision 2 (`ResultKind` gains `SINGLE`, which `acount` / `aexists` use; `CompiledQuery` also carries `requested`, the shape asked for, because an EMPTY query keeps it; the compile stage is `compile_statement(query, alias, wrapper, ...)` over a Django `Query`, `compile_query` is its MULTI shorthand), Decision 3 (the SINGLE paths are implemented as sans-I/O cores, ADR-0007); approved by: maintainer (@devgyurak), 2026-11-26 in the PR #67 review; architect verdict: APPROVE (architect re-review 2026-11-26 of the final wording; the diagram note requested in the first pass is applied)
 - Amended: 2026-12-01 (#22, PR #90) - Decision 2 (`ResultKind.ROWCOUNT` arrives with #22's write cores (DELETE and the minimal UPDATE), not with #21: the execute stage answers a ROWCOUNT `CompiledQuery` with `ExecResult.rowcount` of `executor.execute()`, and an EMPTY one with `None` and no statement I/O, as `execute_sql(ROW_COUNT)`; a ROWCOUNT `CompiledQuery` does not read `col_count` / `has_extra_select`, which write compilers do not reliably set; [ADR-0013](0013-async-collector-and-adelete.md) Decision 7); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied; one wording fix applied)
 - Amended: 2026-12-22 (#15, PR #103) - Decision 4 (`aiterator()` sets the materializer up per chunk, so the peers of an instance are the instances of its chunk, not of the whole iteration) and Validation (what the `aiterator` item checks); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
+- Amended: 2026-12-22 (#20, PR #106) - Decisions 2 and 3 (`ResultKind.RETURNING`: an INSERT, or an UPDATE that returns rows, whose rows are converted by its own compiler and not by the materializer; decided by [ADR-0014](0014-async-writes.md) Decision 5); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 
 ## Context
 Plan §4.1 fixes *what* is reused (Django's `as_sql()`) and *what* is replaced (execution), but
@@ -79,6 +80,10 @@ QuerySet (Django, lazy)
    read `col_count` / `has_extra_select` for it (write compilers do not reliably set them); the execute stage answers it with
    `ExecResult.rowcount` of `executor.execute()` (Django's `cursor.rowcount`), and an EMPTY one with
    `None` and no statement I/O, as `execute_sql(ROW_COUNT)` does.*
+   *Amended 2026-12-22 (#20, PR #106): `RETURNING` is an INSERT, or an UPDATE that returns rows
+   ([ADR-0014](0014-async-writes.md) Decision 5): `compile_returning` keeps the returning fields on the
+   compiler, and `execute_returning` answers the converted rows, from `ExecResult.rows` or, on MySQL,
+   `lastrowid`. Decision 3's materializer does not take part: no instance is built.*
 3. **Scope of the seam.** The `results_iter` seam covers MULTI evaluation: `ModelIterable`,
    `ValuesIterable`, `ValuesListIterable`, `FlatValuesListIterable`, `NamedValuesListIterable`.
    SINGLE paths (`acount` via `Query.get_aggregation`, `aexists` via `has_results`) are separate,

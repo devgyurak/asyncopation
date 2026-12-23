@@ -66,6 +66,22 @@ def isolated_content_type_cache() -> Generator[None]:
         manager._cache.update(saved)
 
 
+def cache_content_type(model: Any) -> None:
+    """The ContentType of ``model`` on ``default``, without a query."""
+    manager = _content_type_manager()
+    app_label, name = model._meta.label_lower.split(".")
+    manager._add_to_cache("default", manager.model(pk=1, app_label=app_label, model=name))
+
+
+def related_manager_class(instance: Any, relation: str) -> tuple[str, str]:
+    """The module and qualified name of the class of ``instance.<relation>`` (a generic relation looks
+    its ContentType up when the manager is made: cached here)."""
+    with isolated_content_type_cache():
+        cache_content_type(type(instance))
+        related = type(getattr(instance, relation))
+    return related.__module__, related.__qualname__
+
+
 def clear_content_type_cache() -> None:
     """Django's own `clear_cache()`: no I/O, every alias."""
     _content_type_manager().clear_cache()

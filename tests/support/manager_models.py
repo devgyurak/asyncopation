@@ -324,8 +324,8 @@ class DelegatingAsyncObjects(AsyncObjects):
     def published(self) -> Any:
         return super().__getattr__("published")()
 
-    async def acreate(self, **kwargs: Any) -> Any:
-        return await super().acreate(**kwargs)  # ty: ignore[missing-attribute]
+    async def aupdate(self, **kwargs: Any) -> Any:
+        return await super().aupdate(**kwargs)  # ty: ignore[missing-attribute]
 
 
 def define_subclass_with(attribute: str) -> type:
@@ -768,6 +768,8 @@ EVALUATOR_CALLS: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {
     "aaggregate": (("an aggregate",), {"total": "another"}),
     "ain_bulk": (([1],), {"field_name": "name"}),
     "aexplain": ((), {"format": "json", "analyze": True}),
+    "acreate": ((), {"name": "n"}),
+    "abulk_create": (([], 10, False, True, ["name"], ["pk"]), {}),
 }
 
 

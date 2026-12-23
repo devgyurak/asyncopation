@@ -11,17 +11,7 @@ PREFIXES = [
     pytest.param("/core", id="core"),
     pytest.param("/aopt", id="asyncopation"),
 ]
-# `raises=AssertionError`: the status assertion comes first in the test, so only the expected 500
-# of the pending scenario is an xfail; a transport error or a malformed body stays a failure.
-ASYNC_WRITE_PENDING = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="needs acreate() (#20)"
-)
 CONCURRENT_ORDERS = 5
-PREFIXES_NEEDING_WRITES = [
-    pytest.param("/sync", id="sync"),
-    pytest.param("/core", id="core"),
-    pytest.param("/aopt", id="asyncopation", marks=ASYNC_WRITE_PENDING),
-]
 
 
 async def test_health_reports_seeded_books(http):
@@ -61,7 +51,7 @@ async def test_books_with_authors_returns_one_page(http, readonly_db, prefix):
     assert response.json() == expected.json()
 
 
-@pytest.mark.parametrize("prefix", PREFIXES_NEEDING_WRITES)
+@pytest.mark.parametrize("prefix", PREFIXES)
 async def test_create_order_commits_a_row(http, writable_db, book_pk, prefix):
     # given
     payload = {"book": book_pk, "quantity": 2}
@@ -71,7 +61,7 @@ async def test_create_order_commits_a_row(http, writable_db, book_pk, prefix):
     assert response.status_code == 201
 
 
-@pytest.mark.parametrize("prefix", PREFIXES_NEEDING_WRITES)
+@pytest.mark.parametrize("prefix", PREFIXES)
 async def test_create_order_runs_its_commit_hook(http, writable_db, book_pk, prefix):
     # when
     status, hooked = await post_one_order(http, prefix, book_pk)
@@ -80,7 +70,7 @@ async def test_create_order_runs_its_commit_hook(http, writable_db, book_pk, pre
     assert hooked is True
 
 
-@pytest.mark.parametrize("prefix", PREFIXES_NEEDING_WRITES)
+@pytest.mark.parametrize("prefix", PREFIXES)
 async def test_concurrent_orders_each_commit_and_run_their_hook(http, writable_db, book_pk, prefix):
     # when
     outcome = await post_concurrent_orders(http, prefix, book_pk, CONCURRENT_ORDERS)

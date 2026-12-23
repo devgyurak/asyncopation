@@ -13,6 +13,7 @@
 - Amended: 2026-11-26 (#6, PR #68, fourth review round) - Decision 5 and the Validation drift item (the `MySQLServerInfo` field order is a load-bearing contract pinned to the `row[n]` order of Django's `mysql_server_data` query; the source drift test detects members declared in class-level `if` / `try` / `with` / loops / `match` and dict keys built by `**` or computed; the two CI drift steps have fixed ids in `ci.yml` and the test tooling `pin_marker` finds them by id and compares each whole step except its `name`, the job keys that can skip or neuter a step (including `PYTEST_ADDOPTS` in the job or workflow `env`), a workflow-level `defaults`, and that the canary's drift step directly follows the Django main install step); approved by: maintainer (@devgyurak), 2026-11-26 in the PR #68 review; architect verdict: APPROVE (architect review 2026-11-26 of the final wording at c32b6d1)
 - Amended: 2026-11-26 (#7, PR #70) - Decision 5 (the #7 probe builds `MySQLServerInfo` by keyword from the driver's `MySQLServerData`, not positionally with `MySQLServerInfo(*row)`; the row-to-key mapping lives in `_django.mysql.mysql_server_data_from_row`, which the source drift test pins to Django's `row[n]` indexes; the `MySQLServerInfo` field order stays pinned; the positional wording of the approved 2026-11-26 fourth-round mark is struck); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the working tree for PR #70; changes applied)
 - Amended: 2026-12-22 (#17, PR #102) - Decision 2 (one Django method that reads a feature constant of `connections[...]` is called outside a scope by the prefetch's assignment); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
+- Amended: 2026-12-22 (#20, PR #106) - Decision 2 (user code of a save that Django calls while it builds the statement runs inside the scope) and Decision 3 (the wrapper refuses to enter a transaction and to register an `on_commit` hook); decided by [ADR-0014](0014-async-writes.md) Decision 8; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 - Architect review: raised by the architect review of ADR-0002/0004 (2026-11-24); spike results added 2026-11-24 and re-reviewed (approve with changes, incorporated)
 
 ## Context
@@ -90,6 +91,11 @@ A-scoped, concretely:
    `connections[alias].features.interprets_empty_strings_as_nulls`, a class constant, without
    connecting. The prefetch's other connection reads run in a scope, through `InScope` (ADR-0007
    Decision 1). No new `_django.connections` operation and no guard change.*
+   *Amended 2026-12-22 (#20, PR #106): user code of a save that Django calls while it builds the statement
+   (`Field.pre_save()`, `get_db_prep_save()`, pk defaults, base managers) runs inside the scope, so it sees
+   the compile-only wrapper: a query there raises `CompileOnlyConnectionError`. Routers, `Model.__init__`,
+   signals, a model's own `asave()` and the converters run outside it ([ADR-0014](0014-async-writes.md)
+   Decision 8).*
 3. The wrapper's `autocommit` state is a scope argument, held in a `ContextVar` that the scope
    sets at entry and restores on exit; it is not an attribute of the wrapper, because a single
    wrapper per alias is shared across tasks *and threads*. *Amended 2026-11-24 (#3, PR #45): autocommit is held in a `ContextVar` instead of an attribute of the wrapper, after a four-thread experiment showed an instance attribute is read across threads.* `compile` does not import
@@ -126,6 +132,9 @@ A-scoped, concretely:
    exception class differs from ours), wrong counts and unsupported placeholders are `ValueError`
    (live: `ProgrammingError`; `TypeError` for `%(name)s` with a list; `%b` / `%t` render live).
    Placeholder shapes and the parameter count are checked before any value is rendered.
+   *Amended 2026-12-22 (#20, PR #106): setting `in_atomic_block` to true (`transaction.atomic()`) and `on_commit()` raise
+   `CompileOnlyConnectionError` too: a `Field.pre_save()` that opens a transaction inside a scope would
+   otherwise leave the wrapper, which every task shares, "in a block".*
 4. I/O-bearing Django steps are ported as ADR-0007 cores, not reached through the wrapper:
    `Query.get_aggregation` (compile outer query, `Execute`, convert), `QuerySet.exists` /
    `has_results`, and `SQLUpdateCompiler.pre_sql_setup` + `execute_sql` related updates (Phase 5).

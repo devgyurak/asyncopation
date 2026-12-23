@@ -62,6 +62,13 @@ def format_with(value: Any, sql: str) -> str:
     return _format(FakeRaw(no_backslash_escapes=False), FakeCursor(), sql, [value]).decode()
 
 
+def without_second_introducer(sql: str, params: Any) -> list[Any]:
+    """The parameters as they are formatted into `sql`: the text of a literal, else the value."""
+    from asyncopation.drivers.mysql.connection import _without_second_introducer
+
+    return literal_texts(_without_second_introducer(sql, params))
+
+
 def kinds(params: Any) -> list[str]:
     """Type names of the params after preparing (positional or dict values)."""
     values = params.values() if isinstance(params, dict) else params

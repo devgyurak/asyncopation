@@ -19,6 +19,8 @@ a nested savepoint, ten ``on_commit`` hooks, and ``list20`` inside a block (comp
 spokes and 3 rims through ``aq(qs).adelete()`` and through Django's ``delete()`` in a thread, each in
 a block that is rolled back: paired interleaved rounds with wall and CPU time and the statement
 count (ADR-0013).
+``writes.*`` cases (see ``bench/write_micro.py``) save a new and a loaded book and bulk-create 1000 rows
+through ``asave()`` / ``abulk_create()`` and through Django in a thread, each rolled back (ADR-0014).
 ``fetch_mode.*`` cases (see ``bench/fetch_mode_micro.py``) compare 1000-row ``alist()``
 materialization in ``FETCH_RAISE_PEERS`` with Django's ``FETCH_RAISE`` (paired, interleaved rounds;
 the ADR-0010 10% gate).
@@ -36,7 +38,14 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from bench import deletion_micro, driver_micro, driver_micro_mysql, fetch_mode_micro, hooks_micro
+from bench import (
+    deletion_micro,
+    driver_micro,
+    driver_micro_mysql,
+    fetch_mode_micro,
+    hooks_micro,
+    write_micro,
+)
 from bench.db import BENCH_DB, ROOT, ensure_bench_db, refuse_proxy
 from bench.stats import summarize
 
@@ -180,6 +189,7 @@ def build_cases(
         "transaction.nested_savepoint": tx_nested_savepoint,
         "transaction.on_commit_x10": tx_on_commit_x10,
         "transaction.list20_in_block": tx_list20_in_block,
+        **write_micro.cases(pk),
         **compile_cases(pg_version, settings_dict),
     }
 
@@ -255,6 +265,7 @@ def main() -> None:
             "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases "
             "such as pinned_fetch.s0, fetch-mode cases such as alist1000 (both modes) or "
             "alist1000.raise_peers, deletion cases such as cascade_120 (both) or cascade_120.core, "
+            "write cases such as save_insert.asyncopation, "
             "or driver cases such as "
             "select1.driver.t8 (the baselines of a selected driver case are added automatically)"
         ),
@@ -316,6 +327,7 @@ def main() -> None:
         - hooks_micro.known_suffixes()
         - fetch_mode_micro.known_suffixes()
         - deletion_micro.known_suffixes()
+        - write_micro.known_suffixes()
     )
     if unknown:
         parser.error(f"--only matches no case: {', '.join(unknown)}")

@@ -96,7 +96,7 @@ async def test_a_batch_size_request_opens_its_alias_first(compile_env):
     assert set(compile_env.opened_when_wrapper_asked) == {True}
 
 
-@pytest.mark.parametrize("name", ["compile", "execute", "convert"])
+@pytest.mark.parametrize("name", ["compile", "execute", "convert", "returning"])
 async def test_a_compile_scope_request_is_refused_with_a_type_error(compile_env, name):
     # given
     log = []

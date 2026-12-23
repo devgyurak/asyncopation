@@ -15,9 +15,16 @@ from typing import Any
 from django.core.exceptions import EmptyResultSet
 
 from asyncopation._django import query as dq
+from asyncopation._django import returning
 from asyncopation.compile.scope import compile_scope
 
-__all__ = ["CompiledQuery", "ResultKind", "compile_query", "compile_statement"]
+__all__ = [
+    "CompiledQuery",
+    "ResultKind",
+    "compile_query",
+    "compile_returning",
+    "compile_statement",
+]
 
 
 _NAMED_KINDS = frozenset({dq.IterableKind.VALUES, dq.IterableKind.NAMED})
@@ -25,11 +32,13 @@ _NAMED_KINDS = frozenset({dq.IterableKind.VALUES, dq.IterableKind.NAMED})
 
 class ResultKind(Enum):
     """What the execute stage must do. ``ROWCOUNT`` is a write statement (``DeleteQuery`` /
-    ``UpdateQuery``) answered by its row count (ADR-0002 Decision 2, amended for #22)."""
+    ``UpdateQuery``) answered by its row count (ADR-0002 Decision 2, amended for #22); ``RETURNING``
+    an INSERT, or an UPDATE that returns rows (ADR-0014 Decision 5)."""
 
     MULTI = "multi"
     SINGLE = "single"
     ROWCOUNT = "rowcount"
+    RETURNING = "returning"
     EMPTY = "empty"
 
 
@@ -45,6 +54,18 @@ class CompiledQuery:
     values_names: tuple[str, ...] = ()
     requested: ResultKind = ResultKind.MULTI
     """The shape asked for (an EMPTY ``kind`` keeps it: SINGLE yields ``None``, MULTI ``[]``)."""
+
+
+def compile_returning(
+    query: Any, alias: str, wrapper: Any, *, autocommit: bool, fields: tuple[Any, ...]
+) -> CompiledQuery:
+    """Compile the ``InsertQuery`` / ``UpdateQuery`` ``query`` to return ``fields`` (kept on the compiler,
+    ``returning_fields``). The INSERT compiler calls ``field.pre_save()`` here, inside ``compile_scope``."""
+    with compile_scope(alias, wrapper, autocommit=autocommit):
+        compiler = query.get_compiler(using=alias)
+        sql, params = returning.statement(compiler, fields)
+    kind = ResultKind.RETURNING
+    return CompiledQuery(alias, compiler, sql, tuple(params), kind, 0, False, (), kind)
 
 
 def compile_query(queryset: Any, wrapper: Any, *, alias: str, autocommit: bool) -> CompiledQuery:

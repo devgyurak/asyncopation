@@ -16,13 +16,13 @@ and it is natively async. Never make `as_sql()` or any expression/lookup method 
 apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
-deletion       sans-I/O cores of the Collector
+deletion | writes   sans-I/O cores of the Collector; of save, create and bulk_create (neither imports the other)
 fetch          afetch() and its cores (#15); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
 engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
                the prefetch_related core (prefetch) and the deferred-attname loads (deferred), get_core (QuerySet.get as a scopeless core),
                aiterator() (iterate), the ContentType loads of generic foreign keys (content_types),
-               the write requests (ROWCOUNT Execute, Atomic, MarkForRollbackOnError, SendSignal) and
-               the write cores (engine.write, #22)
+               the write requests (ROWCOUNT Execute, Atomic, MarkForRollbackOnError, SendSignal, Returning) and
+               the write cores (engine.write, #22, #20)
 transaction    async_atomic, savepoints, async on_commit, the internal mark_for_rollback_on_error
 connection     executors (borrowed/pinned, `executor.py`), registry (alias, loop), lifecycle, hooks
 drivers | compile
@@ -53,7 +53,8 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 0006 public API attachment, 0007 sans-I/O ports and `_django`, 0008 compile-only wrapper and
 `compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`,
 0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming, 0013 async
-`Collector`, `aq(qs).adelete()` and the engine write requests (`docs/adr/`). Code must follow them;
+`Collector`, `aq(qs).adelete()` and the engine write requests (`docs/adr/`). Proposed: 0014 async
+writes (`asave(obj)`, `acreate()`, `abulk_create()`), implemented, acceptance to be confirmed. Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)
@@ -103,7 +104,7 @@ Every private Django attribute accessed directly is a ledger `[[attribute]]` ent
 the drift test. See the `port-django-internals` skill.
 
 ## Public API
-`aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `adelete()` (one instance; ADR-0013), `aprime_content_types()` (ADR-0012), `async_atomic` and `on_commit` (ADR-0011), `configure()` / `setup()` /
+`aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `adelete()` (one instance; ADR-0013), `asave()`, `asave_base()` and `asave_override` (ADR-0014), `aprime_content_types()` (ADR-0012), `async_atomic` and `on_commit` (ADR-0011), `configure()` / `setup()` /
 `close()`, the ASGI lifespan wrapper, `ConcurrentQueryError` and `SyncEvaluationError` (`asyncopation.errors`,
 re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
 `AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`; ADR-0010, #15; the `FETCH_RAISE_PEERS` mode object in

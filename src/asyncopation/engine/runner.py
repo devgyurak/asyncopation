@@ -28,7 +28,10 @@ The write requests of #22 (ADR-0013 Decision 7) are served by ``run_core`` only:
 ``async_atomic`` or ``mark_for_rollback_on_error`` on the run's alias (so the nested run resolves
 the pinned executor and the compile ``autocommit`` flag inside the block; any ``Exception``
 leaving it leaves the block first and is then thrown into the outer core); ``SendSignal`` is
-answered by ``Signal.asend`` outside any ``compile_scope`` (receivers are user code). ``Batch``
+answered by ``Signal.asend`` outside any ``compile_scope`` (receivers are user code). ``Returning``
+(ADR-0014 Decision 5) is a whole INSERT, or an UPDATE that returns rows: compiled in the scope,
+executed, and its rows converted outside it. ``Scopeless`` (ADR-0014 Decision 6) carries a nested core of
+the other kind, which ``run_scopeless_core`` drives outside the scope: a load in the middle of a write. ``Batch``
 and ``Savepoint`` arrive with the cores that need them.
 """
 
@@ -43,9 +46,19 @@ from asyncopation._django import query as dq
 from asyncopation.compile.scope import compile_scope
 from asyncopation.connection import lifecycle
 from asyncopation.connection.executor import current_executor, pinned_snapshot, restore_pinned
-from asyncopation.engine.compiled import CompiledQuery, ResultKind, compile_statement
+from asyncopation.engine.compiled import (
+    CompiledQuery,
+    ResultKind,
+    compile_returning,
+    compile_statement,
+)
 from asyncopation.engine.evaluate import evaluate_list, require_alias
-from asyncopation.engine.execute import execute_multi, execute_rowcount, execute_single
+from asyncopation.engine.execute import (
+    execute_multi,
+    execute_returning,
+    execute_rowcount,
+    execute_single,
+)
 from asyncopation.transaction.atomic import async_atomic, mark_for_rollback_on_error
 
 __all__ = [
@@ -59,6 +72,8 @@ __all__ = [
     "InScope",
     "MarkForRollbackOnError",
     "Request",
+    "Returning",
+    "Scopeless",
     "SendSignal",
     "run_core",
     "run_scopeless_core",
@@ -150,10 +165,28 @@ class SendSignal:
 
 
 @dataclass(frozen=True, slots=True)
+class Returning:
+    """Run the INSERT or UPDATE ``query``; the answer is the list of the converted rows of its
+    returning ``fields``, as ``execute_sql(fields)`` / ``execute_returning_sql(fields)`` return them."""
+
+    query: Any
+    fields: tuple[Any, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _Done:
     """The core returned ``value``: a ``StopIteration`` never crosses the ``compile_scope`` exit."""
 
     value: Any
+
+
+@dataclass(frozen=True, slots=True)
+class Scopeless:
+    """Run the nested scopeless ``core`` with :func:`run_scopeless_core`, outside any scope; the answer is
+    its result. Its queries run on the aliases its QuerySets route to, on the pinned connection of a
+    block that is open there."""
+
+    core: Generator[Any, Any, Any]
 
 
 type Request = (
@@ -163,12 +196,24 @@ type Request = (
     | Atomic
     | MarkForRollbackOnError
     | SendSignal
+    | Returning
+    | Scopeless
     | Evaluate
     | BatchSize
     | InScope
 )
-# Served by run_core (`Convert`, `Atomic`, `MarkForRollbackOnError` and `SendSignal` outside any scope).
-_RUN_CORE = (Compile, Execute, Convert, Atomic, MarkForRollbackOnError, SendSignal)
+# Served by run_core (`Convert`, `Atomic`, `MarkForRollbackOnError`, `SendSignal` and `Scopeless` outside
+# any scope).
+_RUN_CORE = (
+    Compile,
+    Execute,
+    Convert,
+    Atomic,
+    MarkForRollbackOnError,
+    SendSignal,
+    Returning,
+    Scopeless,
+)
 _SCOPELESS = (Evaluate, BatchSize, InScope)
 type Core[T] = Generator[Request, Any, T]
 
@@ -192,7 +237,7 @@ async def run_core[T](core: Core[T], alias: str) -> T:
     returned or raised is finished); an error it raises is attached to the original exception as a note
     and never replaces it. ``Convert`` runs outside any scope: converters and user
     ``from_db_value`` code see the real connection registry, as in ``materialize``; so does
-    ``SendSignal`` (receivers). ``Atomic`` / ``MarkForRollbackOnError`` run their nested core with a
+    ``SendSignal`` (receivers) and the core of a ``Scopeless``. ``Atomic`` / ``MarkForRollbackOnError`` run their nested core with a
     nested ``run_core`` on ``alias`` inside the block, so it resolves the executor of the block.
     """
     await lifecycle.ensure_driver(alias)  # the compile-only wrapper needs the alias's server info
@@ -237,6 +282,17 @@ async def run_core[T](core: Core[T], alias: str) -> T:
                         request.row,
                         request.empty_set_result,
                     )
+                elif isinstance(request, Returning):
+                    answer = await execute_returning(
+                        compile_returning(
+                            request.query,
+                            alias,
+                            wrapper,
+                            autocommit=autocommit,
+                            fields=request.fields,
+                        ),
+                        executor,
+                    )
                 else:
                     answer = await _serve_write(request, alias)
             except Exception as exc:
@@ -264,13 +320,16 @@ async def run_core[T](core: Core[T], alias: str) -> T:
 
 
 async def _serve_write(request: Request, alias: str) -> Any:
-    """Serve ``Atomic``, ``MarkForRollbackOnError`` and ``SendSignal`` (none inside a scope)."""
+    """Serve ``Atomic``, ``MarkForRollbackOnError``, ``Scopeless`` and ``SendSignal`` (none inside a
+    scope)."""
     if isinstance(request, Atomic):
         async with async_atomic(alias, savepoint=request.savepoint):
             return await run_core(request.core, alias)
     if isinstance(request, MarkForRollbackOnError):
         with mark_for_rollback_on_error(alias):
             return await run_core(request.core, alias)
+    if isinstance(request, Scopeless):
+        return await run_scopeless_core(request.core)
     assert isinstance(request, SendSignal)  # `_require` refused the others
     # `asend` copies this Context for its receivers and writes the copy back; a receiver's pin
     # closed meanwhile must not stay in it (ADR-0013 Decision 10, ADR-0001 Decision 3).
@@ -305,7 +364,7 @@ async def run_scopeless_core[T](core: Core[T]) -> T:
     must see Django's real connection registry (ADR-0008 Decision 2); each ``Evaluate`` compiles in
     its own scope inside ``evaluate_list``, as ``alist()`` does, on the alias its QuerySet routes to,
     so one run may use several aliases. A request ``run_core`` serves (``Compile``, ``Execute``,
-    ``Convert``, ``Atomic``, ``MarkForRollbackOnError``, ``SendSignal``) raises
+    ``Convert``, ``Atomic``, ``MarkForRollbackOnError``, ``SendSignal``, ``Scopeless``) raises
     ``TypeError`` (it is not thrown into the core). An exception from serving a request is thrown
     into the core; a cancelled or failed run ends with ``close()``, also outside any scope, whose
     ``Exception`` is attached to the original as a note (the contract of :func:`run_core`).

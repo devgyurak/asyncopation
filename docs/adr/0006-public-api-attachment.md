@@ -16,6 +16,7 @@
 - Amended: 2026-12-01 (#15, PR #91) - Validation (the `afetch()` part of the `from_db()` item, which the PR #85 amendment moved to the PR that adds `afetch()`, is done); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #91 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, 2 required changes applied); L418 rewrite re-confirmed by maintainer (@devgyurak), 2026-12-01 in the PR #91 review
 - Amended: 2026-12-22 (#17, PR #102) - Decision 1 (a filled result cache whose `prefetch_related` lookups have not run gets them run) and Decision 2 (a wrapper given as the queryset of a `Prefetch` or in the list of a `GenericPrefetch` is unwrapped); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
 - Amended: 2026-12-22 (#15, PR #103) - Decision 2 (`aiterator`, `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are implemented, `ain_bulk()` with two named differences; the `iterator()` error names `aiterator()`) and Validation (the item "`aq(qs).aiterator()` raises `NotImplementedError` without a thread hop" is lifted: Decision 2 refuses only names not implemented yet, but the item had no declared end, so the approval must name it); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
+- Amended: 2026-12-22 (#20, PR #106) - Decision 1 (the wrapper keeps the manager it was given, for `acreate()` and `abulk_create()`), Decision 2 (both are implemented; an override of them in the wrapped manager or QuerySet class is refused) and Validation (the `acreate` item); decided by [ADR-0014](0014-async-writes.md) Decisions 2 and 3; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -58,6 +59,8 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    *Amended 2026-12-22 (#17, PR #102): except a filled cache whose `prefetch_related` lookups have
    not run (`_prefetch_done` false, as after a prefetch that failed in Django): they run first, as in
    `_fetch_all`.*
+   *Amended 2026-12-22 (#20, PR #106): the wrapper also keeps the Manager itself, because the `create()` of a related manager
+   adds the relation; a chained wrapper has none ([ADR-0014](0014-async-writes.md) Decision 3).*
    *Clarified 2026-12-01 by ADR-0013 (#22, PR #90; approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review): the wrapper of a Manager itself has no
    `adelete()`: calling it raises `AttributeError`, as Django's managers have no `delete()`
    (`.all()` or a filter first); its `delete` still raises `SyncEvaluationError` (Decision 2).*
@@ -77,7 +80,9 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    QuerySet defers is selected with the rows (Django loads it with one query per object), and a
    relation as the key raises `FieldFetchBlocked` after the SELECT unless `select_related()` loads
    it (Django loads each lazily); the `iterator()` error names `aiterator()`; the
-   unimplemented names are the write methods of #20 and #21.* *Amended
+   unimplemented names are the write methods of #20 and #21.* *Amended 2026-12-22 (#20, PR #106): `acreate` and
+   `abulk_create` are implemented. They raise `NotImplementedError` when the wrapped manager or QuerySet
+   class overrides what they port ([ADR-0014](0014-async-writes.md) Decision 2).* *Amended
    2026-11-26 (#6, PR #65): the sync evaluators are every name of the `_SYNC_EVALUATORS` table:
    the list above plus `last`, `earliest`, `latest`, `contains`, `update_or_create`,
    `bulk_create`, `bulk_update` and `explain`; `pickle` (`__reduce__`) raises
@@ -315,7 +320,8 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   `aq(author.book_set)` returns the same rows as the sync ORM.
 - integration: `aq(author.book_set)` after `prefetch_related` issues zero queries.
 - unit: `repr(aq(qs))` issues zero queries; `aq(qs).acreate` raises `NotImplementedError` without a
-  thread hop; `list(aq(qs))` raises `SyncEvaluationError`.
+  thread hop; *(amended 2026-12-22 (#20, PR #106): `acreate` is implemented; the check stays for the
+  methods of #21)* `list(aq(qs))` raises `SyncEvaluationError`.
 - unit: a model declaring only `aobjects` still has `objects` as its default manager; `aobjects` on
   a model with a custom default manager exposes its QuerySet methods.
 - *Amended 2026-11-25 (#6, PR #65):* differential:

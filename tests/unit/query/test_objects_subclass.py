@@ -276,8 +276,8 @@ async def test_super_of_an_evaluator_that_does_not_exist_yet_raises_attribute_er
     # given
     bound = DelegatingItem.aobjects
     # when / then
-    with pytest.raises(AttributeError, match=r"acreate"):
-        await bound.acreate(name="x")
+    with pytest.raises(AttributeError, match=r"aupdate"):
+        await bound.aupdate(name="x")
 
 
 def test_a_bound_object_carries_the_state_its_subclass_set_in_init():

@@ -24,21 +24,21 @@ from tests.support.seeded import (
 @pytest.fixture(scope="session", autouse=True)
 def exclusive_proxy_run() -> Iterator[None]:
     """Behind a proxy (`ASYNCOPATION_DB_PROXY`, issue #89) the whole run holds a lock: the
-    measurements change PgBouncer-wide settings and leave state on server connections that every
-    other test through the same PgBouncer could get. A second run stops before any test."""
+    measurements change proxy-wide settings and leave state on server connections that every
+    other test through the same proxy could get. A second run stops before any test."""
     if PROXY is None:
         yield
         return
-    from tests.support.proxy import hold_measurement_lock, reset_proxy_state
+    from tests.support.proxy_run import hold_measurement_lock, reset_proxy_state
 
     with hold_measurement_lock() as acquired:
         if not acquired:
             pytest.exit(
-                "another run is using the PgBouncer services: run `make test-proxy` (or any "
+                "another run is using the proxy services: run `make test-proxy` (or any "
                 "ASYNCOPATION_DB_PROXY run) one at a time - docs/proxy-measurements.md",
                 returncode=1,
             )
-        reset_proxy_state()  # what an aborted earlier run may have left on PgBouncer
+        reset_proxy_state()  # what an aborted earlier run may have left on the proxy
         yield
 
 

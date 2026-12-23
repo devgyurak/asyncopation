@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=ad980e5e5d01 -->
+<!-- i18n: source=docs/workflow.md source-sha256=26eb21c0c478 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -67,7 +67,9 @@ AGENTS.md 인덱스 블록                               Codex, Pi (Claude는 CL
 (@devgyurak)의 승인이 필요하고 메인테이너는 bypass 머지할 수 있다. `main`에는 누구도 직접 푸시할 수
 없고 `develop`에서 온 PR만 받는다. 릴리스는 `main`의 `vX.Y.Z` 태그이고, 태그를 푸시하면
 배포된다(8절). CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돌기 때문에 back-merge와
-bypass 머지도 검사된다. 커밋/PR 제목은 접두사 하나를 쓴다:
+bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에서 도는 측정과 스위트 일부, ADR-0015)은
+그 푸시와 `proxy` 라벨이 붙은 PR에서만 돈다. `drivers/`, `connection/`, 프록시 서비스를 건드리는 PR에는 라벨을
+붙인다. 커밋/PR 제목은 접두사 하나를 쓴다:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (`commit` 스킬).
 
 ## 3. 서브 에이전트

@@ -1,6 +1,6 @@
 ---
 name: test-db
-description: Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8) and the PgBouncer proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed.
+description: Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed.
 ---
 # Test databases
 
@@ -35,34 +35,42 @@ make db-psql / make db-mysql       # interactive shells
 ## Connection proxies (issue #89)
 PgBouncer 1.26.1 in front of `postgres`, one service per pooling mode (compose profile `proxy`,
 image built from `docker/pgbouncer/Dockerfile`, version and checksum pinned there; settings in
-`docker/pgbouncer/<mode>.ini`, recorded in `docs/proxy-measurements.md`).
+`docker/pgbouncer/<mode>.ini`, recorded in `docs/proxy-measurements.md`), and ProxySQL 3.0.14 in front
+of `mysql` and of `mariadb` (same profile; settings in `docker/proxysql/<server>.cnf`).
 
 | Proxy | Service | Host port | `ASYNCOPATION_DB_PROXY` |
 |---|---|---|---|
 | PgBouncer, session pooling | `pgbouncer-session` | 25433 | `pgbouncer-session` |
 | PgBouncer, transaction pooling | `pgbouncer-transaction` | 25434 | `pgbouncer-transaction` |
+| ProxySQL, MySQL | `proxysql-mysql` | 23316 (admin 23318) | `proxysql`, with `ASYNCOPATION_DB=mysql` |
+| ProxySQL, MariaDB | `proxysql-mariadb` | 23317 (admin 23319) | `proxysql`, with `ASYNCOPATION_DB=mariadb` |
 
 ```bash
 make proxy-up                      # postgres + both PgBouncer services
 make test-proxy                    # measurements + suite subset, both modes (PROXY_MODES, PROXY_TESTS)
 ASYNCOPATION_DB_PROXY=pgbouncer-transaction uv run pytest tests/integration/proxy
+make proxysql-up                   # mysql, mariadb + ProxySQL in front of each
+make test-proxysql                 # the same through ProxySQL, both servers (PROXYSQL_DBS, PROXYSQL_TESTS)
 ```
 
-`ASYNCOPATION_DB_PROXY` (PostgreSQL only) moves the `default` alias to the proxy port and, for
+`ASYNCOPATION_DB_PROXY` moves the `default` alias to the proxy port and, for
 transaction mode, sets `DISABLE_SERVER_SIDE_CURSORS`; unset, nothing changes. Test helpers that
 observe the server (`admin_query`, the scratch-database DDL; `direct_connection_params`) connect to
-the database port (25432) directly while a proxy is set: PgBouncer rejects the `options` startup
+the database port directly while a proxy is set: PgBouncer rejects the `options` startup
 parameter and `pg_stat_activity` is the server's view.
 Django creates and migrates the test database through either mode. Exclusion markers for tests
 that cannot hold behind a proxy are in `tests/support/backends.py`. The proxy admin console is
-database `pgbouncer` on the proxy port (`SHOW POOLS`, `RECONNECT`), user `asyncopation`.
+database `pgbouncer` on the proxy port (`SHOW POOLS`, `RECONNECT`), user `asyncopation`;
+ProxySQL's is a MySQL server on the admin port, user `asyncopation_admin`, password `asyncopation`. ProxySQL
+knows only the database users in its settings, so a test that creates a user cannot log in through it.
 
 One run through the proxies at a time per machine, even with an isolated test database: the
 measurements rely on PgBouncer handing server connections to their own clients, change
 PgBouncer-wide settings and leave state on server connections until they scrub it. Every
 integration run with `ASYNCOPATION_DB_PROXY` set takes a PostgreSQL advisory lock (in the
 `postgres` database, so isolated test databases share it) and stops before its first test when
-another run holds it. Right after taking the lock it restores PgBouncer's
+another run holds it (behind ProxySQL: a named lock on the database server, and ProxySQL's variables are
+restored). Right after taking the lock it restores PgBouncer's
 `max_prepared_statements` and runs `RECONNECT` (all databases: the released server connections
 an aborted run may have left state on are closed). At its end the run closes PgBouncer's server
 connections to the test database, so `DROP DATABASE` / `--create-db` work right after. Benchmarks and e2e tests refuse

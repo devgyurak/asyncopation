@@ -8,9 +8,9 @@ connection the driver released, and a holder keeps that one while the driver ask
 import pytest
 
 from tests.support.backends import (
+    PGBOUNCER_ONLY,
     PGBOUNCER_SESSION_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
-    PROXY_ONLY,
 )
 from tests.support.drivers import TzCase
 from tests.support.proxy import (
@@ -22,7 +22,7 @@ from tests.support.proxy import (
     state_handoff,
 )
 
-pytestmark = PROXY_ONLY
+pytestmark = PGBOUNCER_ONLY
 
 SEOUL = TzCase(True, "Asia/Seoul", "UTC")
 TIME_ZONE_SQL = "SELECT current_setting('TimeZone')"

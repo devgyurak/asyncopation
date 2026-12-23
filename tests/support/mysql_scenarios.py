@@ -33,6 +33,7 @@ from tests.support.mysql_env import (
     live_threads_settle_to,
     open_my_driver,
     poll_server,
+    server_thread,
     settled_stats,
     statement_running,
     timed,
@@ -44,9 +45,15 @@ SERIES_SQL = (
     f"WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < {SERIES_ROWS}) "
     "SELECT n FROM s ORDER BY n"
 )
+
+
 # Rows arrive one every 100 ms (wide enough that the server flushes each one instead of buffering
 # them): draining the 500 of them would take 50 s.
-SLOW_SERIES_SQL = f"SELECT n, REPEAT('x', 40000), SLEEP(0.1) FROM ({SERIES_SQL}) AS s"
+def slow_series_sql(first_column: str) -> str:
+    return f"SELECT {first_column}, REPEAT('x', 40000), SLEEP(0.1) FROM ({SERIES_SQL}) AS s"
+
+
+SLOW_SERIES_SQL = slow_series_sql("n")
 EVERY_ROW = [(n,) for n in range(1, SERIES_ROWS + 1)]
 SESSION_VALUES_SQL = (
     "SELECT @@transaction_isolation, @@autocommit, @@session.time_zone, @@global.time_zone"
@@ -267,8 +274,8 @@ async def borrow_after_idle_thread_killed(*, health_checks: bool) -> HealthOutco
     pool = {"min_size": 1, "max_size": 1, "timeout": 10}
     async with open_my_driver(pool=pool, overrides={"CONN_HEALTH_CHECKS": health_checks}) as driver:
         async with driver.connection() as conn:
-            killed = await connection_id(conn)
-        await kill_thread(killed)
+            killed, thread = await connection_id(conn), await server_thread(conn)
+        await kill_thread(thread)
         try:
             async with driver.connection() as conn:
                 rows = await conn.fetch_all("SELECT 1", None)
@@ -290,8 +297,8 @@ class KillOutcome:
 async def kill_then_query(driver: Any) -> KillOutcome:
     """Kill the borrowed connection's server thread, then use it; borrow again afterwards."""
     async with driver.connection() as conn:
-        killed = await connection_id(conn)
-        await kill_thread(killed)
+        killed, thread = await connection_id(conn), await server_thread(conn)
+        await kill_thread(thread)
         error = await error_of(conn.fetch_all("SELECT 1", None))
     after = await settled_stats(driver)
     async with driver.connection() as conn:

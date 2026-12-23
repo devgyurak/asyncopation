@@ -21,7 +21,7 @@ import pytest
 from django.db import connections
 
 from asyncopation.drivers.base import PoolStats
-from harness.settings import VENDOR
+from harness.settings import DIRECT_PORT, PROXY, VENDOR
 from tests.support.aio import wait_until
 
 MYSQL_FAMILY = pytest.mark.skipif(
@@ -95,13 +95,19 @@ async def open_my_driver(
 _POLLING_ADMIN: ContextVar[Any | None] = ContextVar("mysql_polling_admin", default=None)
 
 
+def direct_port() -> int:
+    """The database server's own port, also while the alias goes through a proxy (issue #89): only the
+    server knows its sessions, and a proxy answers some statements itself."""
+    return int(connections["default"].settings_dict["PORT"]) if PROXY is None else DIRECT_PORT
+
+
 async def _admin_connect() -> Any:
     import asyncmy
 
     cfg = connections["default"].settings_dict
     conn = await asyncmy.connect(
         host=cfg["HOST"],
-        port=int(cfg["PORT"]),
+        port=direct_port(),
         user=cfg["USER"],
         password=cfg["PASSWORD"],
         database=cfg["NAME"],
@@ -259,8 +265,21 @@ async def live_threads_settle_to(
     return await live_thread_count(thread_ids)
 
 
+SERVER_THREAD_SQL = "SELECT CONNECTION_ID() + 0"
+"""The server's thread id. ProxySQL answers the bare `SELECT CONNECTION_ID()` with an id of its own."""
+
+
+async def server_thread(conn: Any) -> int:
+    """The server thread the borrow runs on: what `kill_thread` and `thread_ends` take."""
+    return (await conn.fetch_all(SERVER_THREAD_SQL, None))[0][0]
+
+
 async def connection_id(conn: Any) -> int:
-    return (await conn.fetch_all("SELECT CONNECTION_ID()", None))[0][0]
+    """The id of the borrow's client connection, which must answer a query: tells two borrows of one
+    connection from two connections. Without a proxy it is the server thread. Behind one the thread
+    may change between statements and serve another client next, so it is the handshake's id."""
+    thread = await server_thread(conn)
+    return thread if PROXY is None else conn._raw.thread_id()
 
 
 async def thread_exists(thread_id: int) -> bool:
@@ -271,14 +290,19 @@ async def thread_exists(thread_id: int) -> bool:
     return bool(await admin_scalar(sql, (thread_id,)))
 
 
-async def statement_running(marker: str) -> bool:
-    """True while a statement containing `marker` runs on the server (the admin query that looks
-    for it carries the marker too and is excluded)."""
+async def running_thread(marker: str) -> int | None:
+    """The server thread that runs a statement containing `marker` (the admin query that looks for it
+    carries the marker too and is excluded)."""
     if VENDOR == "mysql":
-        sql = "SELECT COUNT(*) FROM performance_schema.processlist WHERE info LIKE %s AND id <> CONNECTION_ID()"
+        sql = "SELECT MAX(id) FROM performance_schema.processlist WHERE info LIKE %s AND id <> CONNECTION_ID()"
     else:
-        sql = "SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE %s AND id <> CONNECTION_ID()"
-    return bool(await admin_scalar(sql, (f"%{marker}%",)))
+        sql = "SELECT MAX(id) FROM information_schema.processlist WHERE info LIKE %s AND id <> CONNECTION_ID()"
+    return await admin_scalar(sql, (f"%{marker}%",))
+
+
+async def statement_running(marker: str) -> bool:
+    """True while a statement containing `marker` runs on the server."""
+    return await running_thread(marker) is not None
 
 
 # Whether a server thread waits for a row lock, read from views InnoDB builds on every query. Not

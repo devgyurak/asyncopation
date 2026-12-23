@@ -253,11 +253,14 @@ RECORDED_PSYCOPG = ("3.3.9", 180006, "binary", "3.3.3")  # psycopg, libpq, impl,
 
 
 def recorded_versions_missing_from_the_record() -> list[str]:
-    """The recorded versions the record's Setup table does not state (libpq as `18.6`)."""
+    """The recorded versions the record's Setup tables do not state (libpq as `18.6`)."""
     from pathlib import Path
+
+    from tests.support.proxysql import recorded_version
 
     setup = Path(__file__).resolve().parents[2] / "docs" / "proxy-measurements.md"
     rows = setup.read_text().split("## Setup", 1)[1].split("\n\n", 2)[1]
+    proxysql = setup.read_text().split("## ProxySQL", 1)[1]
     psycopg_version, libpq, impl, pool_version = RECORDED_PSYCOPG
     stated = {
         "PgBouncer": f"| PgBouncer | {RECORDED_PGBOUNCER},",
@@ -265,7 +268,8 @@ def recorded_versions_missing_from_the_record() -> list[str]:
         "psycopg": f"| psycopg | {psycopg_version} ({impl}), libpq {libpq // 10000}.{libpq % 100}; "
         f"psycopg_pool {pool_version} ",
     }
-    return [name for name, text in stated.items() if text not in rows]
+    missing = [name for name, text in stated.items() if text not in rows]
+    return missing if f"| ProxySQL | {recorded_version()} (" in proxysql else [*missing, "ProxySQL"]
 
 
 def dockerfile_pgbouncer_version() -> str:

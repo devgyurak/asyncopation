@@ -593,11 +593,10 @@ def _deferred_publisher() -> Publisher:
 
 
 def _deferred_lines() -> list[InvoiceLine]:
-    line = _saved(_third_line())
-    return [
-        InvoiceLine.objects.defer("invoice", "label").get(pk=line.pk),
-        InvoiceLine(pk=PK, invoice=line.invoice, label="new"),
-    ]
+    """Two stored lines of one invoice: no chosen pk, whose place among the keys the database makes would
+    differ between the two runs."""
+    _saved(_third_line())
+    return list(InvoiceLine.objects.defer("invoice", "label").order_by("-pk")[:2])
 
 
 def _upsert() -> dict[str, Any]:
@@ -626,6 +625,7 @@ UNCHANGED = [
     "bulk-both-conflict-options",
     "bulk-deferred-copy",
     "bulk-deferred-gone",
+    "bulk-deferred-ordered",
     "bulk-duplicate",
     "bulk-duplicate-in-the-second-batch",
     "bulk-empty",

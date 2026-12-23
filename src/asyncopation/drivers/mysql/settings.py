@@ -100,6 +100,7 @@ class MySQLConfig:
     isolation_level: str | None  # None: keep the server default
     server_side_cursors: bool
     health_checks: bool
+    kill_on_cancel: bool = False
     user_init_command: str = ""
 
     def pooled_kwargs(self, *, sql_auto_is_null: bool) -> dict[str, Any]:
@@ -199,7 +200,8 @@ def build_config(
             )
     kwargs.update(options)
     kwargs["autocommit"] = True
-    pool_options = _pool_options(alias, settings_dict.get("ASYNCOPATION"))
+    asyncopation = _asyncopation_options(alias, settings_dict.get("ASYNCOPATION"))
+    pool_options = _pool_options(alias, asyncopation.get("pool"))
     config = MySQLConfig(
         alias=alias,
         conn_kwargs=kwargs,
@@ -213,6 +215,7 @@ def build_config(
         isolation_level=isolation_level or None,
         server_side_cursors=not settings_dict.get("DISABLE_SERVER_SIDE_CURSORS", False),
         health_checks=bool(settings_dict.get("CONN_HEALTH_CHECKS")),
+        kill_on_cancel=asyncopation.get("kill_on_cancel", False),
         user_init_command=user_init_command,
     )
     kwargs["init_command"] = config.pooled_kwargs(sql_auto_is_null=False)["init_command"]
@@ -242,14 +245,23 @@ def _check_options(alias: str, options: Mapping[str, Any]) -> None:
         )
 
 
-def _pool_options(alias: str, option: Any) -> dict[str, Any]:
-    """``DATABASES[alias]["ASYNCOPATION"]["pool"]`` -> validated pool options with defaults."""
+def _asyncopation_options(alias: str, option: Any) -> Mapping[str, Any]:
+    """``DATABASES[alias]["ASYNCOPATION"]``, its keys and ``kill_on_cancel`` checked."""
     where = f"DATABASES[{alias!r}]['ASYNCOPATION']"
     if option is None:
-        return dict(DEFAULT_POOL_OPTIONS)
-    if not isinstance(option, Mapping) or set(option) - {"pool"}:
-        raise ImproperlyConfigured(f"{where} must be a mapping with the single key 'pool'.")
-    pool = option.get("pool")
+        return {}
+    if not isinstance(option, Mapping) or set(option) - {"pool", "kill_on_cancel"}:
+        raise ImproperlyConfigured(
+            f"{where} must be a mapping with the keys 'pool' and 'kill_on_cancel' (both optional)."
+        )
+    if not isinstance(option.get("kill_on_cancel", False), bool):
+        raise ImproperlyConfigured(f"{where}['kill_on_cancel'] must be True or False.")
+    return option
+
+
+def _pool_options(alias: str, pool: Any) -> dict[str, Any]:
+    """``DATABASES[alias]["ASYNCOPATION"]["pool"]`` -> validated pool options with defaults."""
+    where = f"DATABASES[{alias!r}]['ASYNCOPATION']"
     if pool is None:
         return dict(DEFAULT_POOL_OPTIONS)
     if not isinstance(pool, Mapping):

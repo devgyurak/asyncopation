@@ -261,6 +261,41 @@ def test_pool_options_are_read_from_the_asyncopation_key():
     ) == (2, 8, 5, 3, 600)
 
 
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        (None, False),
+        ({}, False),
+        ({"pool": {}}, False),
+        ({"kill_on_cancel": False}, False),
+        ({"kill_on_cancel": True}, True),
+    ],
+)
+def test_kill_on_cancel_is_off_unless_it_is_true(option, expected):
+    # when
+    config = my_config(None, ASYNCOPATION=option)
+    # then
+    assert config.kill_on_cancel is expected
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"kill_on_cancel": 1},
+        {"kill_on_cancel": "yes"},
+        {"kill_on_cancel": None},
+        {"kill_on_cancle": True},
+        ["kill_on_cancel"],
+    ],
+)
+def test_an_invalid_kill_on_cancel_is_improperly_configured(option):
+    # when
+    error = my_config_error(ASYNCOPATION=option)
+    # then
+    assert type(error) is ImproperlyConfigured
+    assert "kill_on_cancel" in str(error)
+
+
 def test_the_pool_options_do_not_leak_into_the_connection_params():
     # when
     kwargs = my_config(None, ASYNCOPATION={"pool": {"min_size": 2}}).conn_kwargs

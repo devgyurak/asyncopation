@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=c91025eca76b -->
+<!-- i18n: source=docs/design/plan.md source-sha256=70add9e8b13b -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -297,7 +297,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 매니저 수준 `aobjects` (ADR-0009): 매니저 전용 메서드를 프록시하고 다시 래핑, async 매니저 메서드는 `AsyncObjects` 서브클래스에, 매니저가 정의한 코루틴은 거부 (#72)
 - [x] asyncmy로 같은 흐름 재현 (#7a); 인수 조건(#7): 서버 정보 프로브는 드라이버의 `MySQLServerData`(Django의 `mysql_server_data`가 실행하는 정확한 `SELECT`의 행을 `_django.mysql.mysql_server_data_from_row`로 매핑한 값)에서 `MySQLServerInfo`를 키워드로 만든다 (ADR-0008 결정 5, 2026-11-26 개정; 소스 drift 테스트가 행 인덱스와 필드 순서를 고정한다)
 - [x] MySQL/MariaDB 테스트와 하네스 동등성 (#7b, PR #96): executor, 옵저버, 인터셉터 통합 테스트가 모든 백엔드에서 돈다(`tests/integration/connection/test_executor_live.py`, `test_hooks_live.py`, `test_hooks_intercept_live.py`, 공통 헬퍼 `tests/support/live_backend.py`; ADR-0001, ADR-0004 Validation 개정); PostgreSQL 전용 드라이버·라이프사이클 테스트를 모두 MySQL/MariaDB 짝 있음, PostgreSQL 전용, 빠짐으로 분류하고 빠진 것을 포팅했다(분류표는 PR에 있다)(`tests/integration/mysql/`, `test_lifecycle_mysql.py`); 하네스 사이트는 모든 백엔드에서 `LifespanApp`으로 감싸고, e2e lifespan 테스트(MySQL/MariaDB 세션은 서버 전용 DB 사용자로 센다)와 CI e2e job이 PostgreSQL, MySQL, MariaDB에서 돈다; k6 `asyncopation` 구성은 MySQL/MariaDB에서 더 이상 unavailable로 보고되지 않는다(`--lifespan on`으로 서비스)
-- [ ] MySQL/MariaDB 후속 작업 (#7b): 조용한 머신에서의 `mysqldriver.*` 성능 재측정; 취소된 문장의 한계(메인테이너 결정 2026-11-30): asyncmy 드라이버는 취소된 문장을 서버에서 멈추지 않으며(`KILL` 없음), 7a에서는 이를 문서화된 한계로 받아들인다(ADR-0003 Decision 7); opt-in `KILL CONNECTION`(새 연결에서 백그라운드 태스크로 보내고, 다른 서버로 보낼 수 있는 프록시·로드 밸런서에 대한 가드를 두고 #89에서 검증하며, ADR-0003 Decision 7을 개정)을 다시 검토하고, 취소 뒤 문장이 끝날 때까지 서버에 남는 세션을 감안해 풀 크기를 정한다; `aiterator`가 stream을 공개하기 전(#15)의 stream 항목은 #7b PR 2a(PR #99, 2026-12-01, 2026-12-05, 2026-12-06 메인테이너 결정)에서 정하고 구현했다: unbuffered stream이 열린 채 가장 바깥 ROLLBACK을 하면 drain하지 않고 연결을 폐기한다(PostgreSQL처럼 ROLLBACK 이벤트 하나), 트랜잭션 안의 drain은 task가 취소되는 중이 아니면 총량 제한이 없다(취소 중이면 5초), 가장 바깥 ROLLBACK은 다른 task의 stream close를 기다리지 않고 COMMIT이나 savepoint는 guard를 두고 기다린다(취소 중이면 최대 5초), 모든 백엔드에서 깨진 pinned 트랜잭션을 busy보다 먼저 알리고, 본문 오류 뒤에는 문장 시간 제한이나 `KILL QUERY`로 끝난 drain만 연결을 유지한다(그 밖의 오류는 cursor 종류와 관계없이 `begin()` 트랜잭션을 잃는다)(ADR-0001 Decision 7, 10b, ADR-0003 Decision 2, 5, 7, ADR-0005 Decision 1, 7, ADR-0011 Decision 3, 4, 7, 8, 11, 12 개정); 드라이버 오류 변환이 만들던 순환 참조(메인테이너 결정 2026-12-08)는 #7b PR 2b(PR #101)에서 고쳤고, 모든 백엔드와 Python 3.12, 3.14에서 cyclic GC를 끈 live 테스트를 둔다(ADR-0003 Decision 4 개정)
+- [ ] MySQL/MariaDB 후속 작업 (#7b): 조용한 머신에서의 `mysqldriver.*` 성능 재측정; 취소된 문장의 한계(메인테이너 결정 2026-11-30): asyncmy 드라이버는 취소된 문장을 서버에서 멈추지 않으며(`KILL` 없음), 7a에서는 이를 문서화된 한계로 받아들인다(ADR-0003 Decision 7); opt-in `kill_on_cancel`(PR #109)은 서버의 신원을 비교한 뒤 드라이버의 백그라운드 태스크가 자기 연결로 `KILL CONNECTION`을 보내 문장을 멈추고(프록시 뒤는 #89), 취소가 서버에 남기는 세션 수는 ADR-0003에 적었다; `aiterator`가 stream을 공개하기 전(#15)의 stream 항목은 #7b PR 2a(PR #99, 2026-12-01, 2026-12-05, 2026-12-06 메인테이너 결정)에서 정하고 구현했다: unbuffered stream이 열린 채 가장 바깥 ROLLBACK을 하면 drain하지 않고 연결을 폐기한다(PostgreSQL처럼 ROLLBACK 이벤트 하나), 트랜잭션 안의 drain은 task가 취소되는 중이 아니면 총량 제한이 없다(취소 중이면 5초), 가장 바깥 ROLLBACK은 다른 task의 stream close를 기다리지 않고 COMMIT이나 savepoint는 guard를 두고 기다린다(취소 중이면 최대 5초), 모든 백엔드에서 깨진 pinned 트랜잭션을 busy보다 먼저 알리고, 본문 오류 뒤에는 문장 시간 제한이나 `KILL QUERY`로 끝난 drain만 연결을 유지한다(그 밖의 오류는 cursor 종류와 관계없이 `begin()` 트랜잭션을 잃는다)(ADR-0001 Decision 7, 10b, ADR-0003 Decision 2, 5, 7, ADR-0005 Decision 1, 7, ADR-0011 Decision 3, 4, 7, 8, 11, 12 개정); 드라이버 오류 변환이 만들던 순환 참조(메인테이너 결정 2026-12-08)는 #7b PR 2b(PR #101)에서 고쳤고, 모든 백엔드와 Python 3.12, 3.14에서 cyclic GC를 끈 live 테스트를 둔다(ADR-0003 Decision 4 개정)
 - [ ] 커넥션 프록시와 풀러 검증, 지원 모드 결정 (#89, 스택 PR 3개): PgBouncer session / transaction 모드 측정 - compose 서비스(`proxy` 프로필, 버전을 고정한 `docker/pgbouncer/`), `ASYNCOPATION_DB_PROXY`, `make proxy-up` / `make test-proxy`, `tests/integration/proxy/`의 측정과 그 기록 [`docs/proxy-measurements.md`](../proxy-measurements.md), 프로세스마다 무작위 토큰을 붙인 스트림 커서 이름 (PR 1); MySQL/MariaDB용 ProxySQL과 `async_atomic` 케이스 (PR 2); 지원 프록시 ADR, README 호환성 표, CI 잡 (PR 3)
 
 ### Phase 2 체크리스트 (select_related와 values)
@@ -324,6 +324,13 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] async `Collector`: `aq(qs).adelete()`와 `adelete(obj)`. 내장 `on_delete` 규칙 전부, 다중 테이블 상속, `GenericRelation`, `pre_delete` / `post_delete` 포함 (#22, [ADR-0013](../adr/0013-async-collector-and-adelete.md))
 - [x] `asave(obj)`, `acreate()`, `abulk_create()`. `pre_save` / `post_save`와 모델 자체 `save()`의 async 짝 포함 (#20, #23, [ADR-0014](../adr/0014-async-writes.md))
 - [x] `aupdate()`, `abulk_update()`, `aget_or_create()`, `aupdate_or_create()`. Django의 경쟁 상황 처리 포함 (#21, [ADR-0014](../adr/0014-async-writes.md) Decision 12)
+
+### Phase 6 체크리스트 (벤치마크, 문서, 첫 릴리스)
+
+- [x] 릴리스 파이프라인 (#26): 태그로 시작하는 워크플로, 태그에서 정하는 버전, 버전 정책과 CHANGELOG 절차(`docs/workflow.md` 8절), 릴리스 노트 분류
+- [ ] 첫 릴리스 `0.1.0` (#26): PyPI trusted publisher, GitHub 환경, 태그는 메인테이너의 몫
+- [ ] 첫 PostgreSQL 벤치마크 기준선 (#8), 벤치마크 보고서와 README 비교표 (#24)
+- [ ] 사용자 문서 (#25), MySQL 설정 안내 (#37)
 
 ---
 

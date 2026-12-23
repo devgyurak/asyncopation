@@ -36,7 +36,7 @@ from asyncopation.drivers.base import ExecResult, Params
 from asyncopation.drivers.mysql.errors import (
     _STATEMENT_ONLY_ERRORS,
     _DrainAbandoned,
-    is_disconnect,
+    keeps_connection,
     raise_translated,
 )
 from asyncopation.drivers.mysql.settings import SqlLiteral
@@ -257,7 +257,7 @@ class MySQLConnection:
             self._forget(cursor)
             if not quiet:
                 await self._fail(exc, raw=raw)  # `raw`: the pin may have released it meanwhile
-            if _keeps_connection(raw, exc) and _ends_the_statement_only(exc):
+            if keeps_connection(raw, exc) and _ends_the_statement_only(exc):
                 # The server reported the error (the drain read its error packet). The statement
                 # time limit or KILL QUERY ends the statement only, so the connection and any
                 # transaction go on and the body's error wins. Any other server error may have
@@ -402,12 +402,12 @@ class MySQLConnection:
             )
 
     async def _fail(self, exc: Exception, *, discard: bool = False, raw: Any = None) -> NoReturn:
-        """Discard a connection that may be unusable (see ``_keeps_connection``), then re-raise
+        """Discard a connection that may be unusable (see ``keeps_connection``), then re-raise
         ``exc`` as its ``django.db`` class. ``raw`` is the raw connection the failed call used,
         when the wrapper may have been released since."""
         try:
             self._status_stale = self._in_transaction  # the server may have ended the transaction
-            if discard or not _keeps_connection(self._raw if raw is None else raw, exc):
+            if discard or not keeps_connection(self._raw if raw is None else raw, exc):
                 await self._discard()
             raise_translated(exc)
         finally:
@@ -476,19 +476,6 @@ class MySQLConnection:
 def _ends_the_statement_only(exc: Exception) -> bool:
     """A server error after which the transaction is known to go on (ADR-0003 Decision 5 (d))."""
     return bool(exc.args) and exc.args[0] in _STATEMENT_ONLY_ERRORS
-
-
-def _keeps_connection(raw: Any, exc: Exception) -> bool:
-    """Only an error the server reported leaves the protocol in a known state: anything else (a
-    decoder's ``ValueError`` while a result set is being read, a malformed packet, a lost
-    connection) may leave unread packets behind, and the next borrower would fail with an
-    unrelated error."""
-    return (
-        raw.connected
-        and isinstance(exc, asyncmy.errors.Error)
-        and not isinstance(exc, asyncmy.errors.InternalError)
-        and not is_disconnect(exc)
-    )
 
 
 _DRAIN_FAILED_MESSAGE = (

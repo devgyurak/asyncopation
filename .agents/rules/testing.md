@@ -40,7 +40,7 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 | Dir | Needs | Notes |
 |---|---|---|
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
-| `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB` |
+| `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB the `kill_on_cancel` tests create a user per driver through the root account, as e2e does |
 | `tests/integration/proxy/` | `make proxy-up` | connection-proxy measurements (issue #89); skipped unless `ASYNCOPATION_DB_PROXY` is set (`make test-proxy`) |
 | `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill); refuses `ASYNCOPATION_DB_PROXY` |
 | `tests/support/` | - | the only place for helper logic; has its own unit tests when non-trivial |

@@ -92,8 +92,8 @@ def build_config(
     # driver pools connections itself and never closes them on request end).
     if settings_dict.get("ASYNCOPATION") is not None:
         raise ImproperlyConfigured(
-            f"DATABASES[{alias!r}]['ASYNCOPATION'] configures the MySQL/MariaDB pool; "
-            "PostgreSQL uses OPTIONS['pool'] (ADR-0001 Decision 8)."
+            f"DATABASES[{alias!r}]['ASYNCOPATION'] configures the MySQL/MariaDB driver (its pool "
+            "and kill_on_cancel); PostgreSQL uses OPTIONS['pool'] (ADR-0001 Decision 8)."
         )
     if settings_dict.get("TIME_ZONE") is not None and not use_tz:
         raise ImproperlyConfigured(

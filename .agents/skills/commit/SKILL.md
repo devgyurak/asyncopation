@@ -113,9 +113,13 @@ Consequences for agents: never push to `main` or `develop`; push a work branch a
 ## Releases and versions
 
 Versions are **git tags** (`vX.Y.Z`) created on `main` after a `develop` -> `main` merge. Pushing
-a tag triggers the release CI (not built yet - issue #26). Do not bump `version` in
-`pyproject.toml` by hand; the release pipeline derives it from the tag. Tags are created by the
-maintainer only.
+a tag runs `.github/workflows/release.yml`, which publishes it. Do not bump `version` in
+`pyproject.toml` by hand; the workflow derives it from the tag. Tags are created by the
+maintainer only. Versioning policy, CHANGELOG process and steps: `docs/workflow.md` section 8.
+
+A PR's labels decide its category in the release notes (`.github/release.yml`): `feature` (`ADD:`),
+`bug` (`FIX:`), `dependencies` (`UPT:`), `documentation` (`DOCS:`), `refactor` (`REF:`), `test`, `ci`,
+`perf`, plus `breaking` when it breaks users; `ignore-for-release` leaves it out.
 
 Branch name: lower-case prefix + kebab summary.
 

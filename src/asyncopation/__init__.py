@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 from asyncopation.errors import ConcurrentQueryError, SyncEvaluationError
 
 if TYPE_CHECKING:
+    __version__: str
+
     from asyncopation.connection.hooks import intercept, observe
     from asyncopation.deletion import adelete
     from asyncopation.fetch import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
@@ -26,7 +28,6 @@ if TYPE_CHECKING:
     from asyncopation.transaction import async_atomic, on_commit
     from asyncopation.writes import asave, asave_base, asave_override
 
-__version__ = "0.0.0"
 __all__ = [
     "AFETCH_ONE",
     "AFETCH_PEERS",
@@ -84,6 +85,13 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
             from asyncopation import transaction
 
             return getattr(transaction, name)
+        if name == "__version__":
+            from importlib.metadata import PackageNotFoundError, version
+
+            try:
+                return version("django-asyncopation")
+            except PackageNotFoundError:  # a copy of the source that is not installed
+                raise AttributeError("asyncopation is not installed: no __version__") from None
         raise AttributeError(f"module 'asyncopation' has no attribute {name!r}")
 
 

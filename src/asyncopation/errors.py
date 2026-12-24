@@ -6,7 +6,12 @@ Django or a database driver (an import-linter contract keeps it that way).
 
 from __future__ import annotations
 
-__all__ = ["ConcurrentQueryError", "SyncEvaluationError"]
+__all__ = [
+    "ConcurrentQueryError",
+    "SyncEvaluationError",
+    "TransactionEscapeError",
+    "TransactionEscapeWarning",
+]
 
 
 class ConcurrentQueryError(RuntimeError):
@@ -23,4 +28,20 @@ class SyncEvaluationError(RuntimeError):
 
     ``list(aq(qs))``, ``aq(qs).get()``, ``len(aq(qs))`` and the other synchronous evaluators would
     run blocking database I/O, so the wrapper refuses them and names the ``a*`` method to await.
+    """
+
+
+class TransactionEscapeError(RuntimeError):
+    """Django's own connection was about to write, or to lock rows, inside an open ``async_atomic`` block (ADR-0016).
+
+    ``obj.asave()``, ``objects.acreate()``, ``book.tags.aadd()`` and synchronous code run there, outside the
+    transaction. Raised before the statement is sent. ``allow_django_connection()`` permits it. A ``RuntimeError``,
+    not a ``DatabaseError``, for the reason given at ``ConcurrentQueryError``.
+    """
+
+
+class TransactionEscapeWarning(RuntimeWarning):
+    """Django's own connection read a table inside an open ``async_atomic`` block (ADR-0016): it does not see what
+    the block wrote. As an error (``warnings.filterwarnings("error", category=...)``) it is raised at the ``await``
+    that caused it, which the warning cannot point at: the read runs in a thread.
     """

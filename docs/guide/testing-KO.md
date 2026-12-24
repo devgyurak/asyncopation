@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=972ccd6375df -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=f86574255130 -->
 # 테스트
 
 ## 테스트 데이터베이스와 트랜잭션
@@ -67,7 +67,7 @@ async def test_the_new_title_is_saved():
 
 픽스처나 `asyncSetUp()`에서는 안 된다. 블록은 자기를 연 태스크의 것이다. 이때 테스트 대상 코드는 savepoint 안에서 돌기 때문에
 `on_commit` 훅이 실행되지 않고, `durable=True`는 예외를 내며,
-[Django 자체 메서드](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)가 쓴 것은 남는다.
+[Django 자체 메서드](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)로 쓰면 예외가 난다.
 
 ### pytest-django와 함께
 

@@ -45,10 +45,15 @@ def configure() -> None:
     test databases exist); an alias whose configuration changed loses its server info. Never inside
     the loop: resolving a time zone name reads the tz database from disk.
 
+    Also has every connection Django opens from now on checked for use inside an open block (ADR-0016).
+
     One alias never breaks ``ready()``: an unsupported ENGINE, a bad setting (``ImproperlyConfigured``
     from the driver's settings) or a missing driver library is recorded for that alias and raised
     by its first open.
     """
+    from asyncopation.connection import django_guard  # imports the executors, which import this
+
+    django_guard.install()
     if not registry.is_idle():
         raise RuntimeError(
             "configure() cannot run while a driver is open or opening; close() first"

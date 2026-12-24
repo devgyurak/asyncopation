@@ -13,6 +13,7 @@ Scenarios (every variant runs the same number of queries, tests/integration/test
                         one module-level atomic() / async_atomic() instance shared by concurrent
                         requests (aopt: `harness.site.aopt_orders`); its commit hook sets the
                         `X-Order-Hooked: true` response header once the transaction committed
+    orders/with-django/ (POST, aopt only) Django's own `asave()` in a block, refused (ADR-0016)
     authors/<pk>/delete/ (POST) a delete with its cascade (`harness.site.deletes`)
 """
 
@@ -167,3 +168,10 @@ async def aopt_create_order(request: HttpRequest) -> HttpResponse:
     from harness.site.aopt_orders import create_order
 
     return await create_order(json.loads(request.body))
+
+
+@csrf_exempt
+async def aopt_save_with_django(request: HttpRequest) -> HttpResponse:
+    from harness.site.aopt_orders import save_with_django
+
+    return await save_with_django(json.loads(request.body))

@@ -209,7 +209,7 @@ class AsyncQuerySet:
                     f"aq(qs).adelete() of a {queryset_class.__qualname__}: the class overrides "
                     f"{name}(), which asyncopation's port of Django's QuerySet.delete would bypass "
                     f"(a soft delete would become a hard delete with cascades); call {instead} "
-                    "instead (#22)"
+                    "instead or, for a soft delete, aq(qs).aupdate(deleted_at=...) (#22)"
                 )
         return self._adelete()
 

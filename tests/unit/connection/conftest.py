@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+from typing import Any
 
 import pytest
 
@@ -177,3 +178,10 @@ def my_alias() -> Iterator[str]:
     name = unique_my_alias()
     yield name
     forget_my_wrapper(name)
+
+
+@pytest.fixture
+def django_sqlite(django_db_blocker: Any) -> Iterator[None]:
+    """Lets a unit test open Django connections: only in-memory SQLite ones (tests/support/django_guard.py)."""
+    with django_db_blocker.unblock():
+        yield

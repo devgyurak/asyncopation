@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=97fb0f28ac7f -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=75e4ad903d86 -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -24,8 +24,8 @@ Django의 `save()`, `create()`, `bulk_create()`, `get_or_create()`, `update_or_c
 함수로 제공한다. Django의 `obj.asave()`는 스레드에서 Django 자체 연결로 저장한다. Django의
 `QuerySet.acreate()`, `aget_or_create()` 등도 그러므로 `aq(...)`나 `aobjects`를 쓰라.
 
-> **주의.** `async_atomic` 안에서 `obj.asave()`, `obj.adelete()`, `objects.acreate()`, `book.tags.aadd()`는 조용히 트랜잭션을 벗어난다. 블록이 롤백되어도
-> 이들이 쓴 것은 남는다([트랜잭션](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)).
+> **주의.** `async_atomic` 안에서 `obj.asave()`, `obj.adelete()`, `objects.acreate()`, `book.tags.aadd()`는 `TransactionEscapeError`를 낸다.
+> 트랜잭션 밖에서 쓰게 되기 때문이다([트랜잭션](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)).
 
 ## `save()`를 오버라이드한 모델
 
@@ -48,7 +48,7 @@ class Article(models.Model):
         await asave_base(self, *args, **kwargs)  # super().asave()는 스레드에서 저장한다
 ```
 
-데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
+`manage.py check`가 `aobjects`가 있으면서 아직 짝이 없는 모델을 알려 준다(`asyncopation.W001`). 데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
 정의한 모델도 거부된다. `AbstractBaseUser.save()`는 그대로 지원한다. 내부 단계(`save_base()`,
 `_do_update()`, base manager의 `_update()` 등)를 오버라이드한 클래스와, Django가 실행할 메서드(`create()`,
 `update()`, `get_or_create()` 등)를 오버라이드한 QuerySet이나 매니저 클래스도 거부된다. Django와
@@ -59,8 +59,8 @@ class Article(models.Model):
 
 - **시그널.** 직접 연 `async_atomic` 블록 안에서는 어떤 `post_save` 리시버도 그 블록의 트랜잭션을 쓸 수
   없다. "새 사용자의 프로필 만들기" 같은 흔한 리시버가 거기서는 동작하지 않는다. 동기 리시버는 스레드에서
-  Django 자체 연결로 실행되는데, 그 연결에서는 아직 커밋되지 않은 행이 보이지 않아 실패하거나 락을
-  기다린다. `async def` 리시버는 별도 태스크에서 실행되므로 쿼리하면 `ConcurrentQueryError`가 난다. 이런
+  Django 자체 연결로 실행된다. 쓰면 `TransactionEscapeError`가 나고, 읽어도 아직 커밋되지 않은 행은 보이지
+  않는다. `aget_or_create()`와 `aupdate_or_create()`는 스스로 그런 블록을 연다. `async def` 리시버는 별도 태스크에서 실행되므로 쿼리하면 `ConcurrentQueryError`가 난다. 이런
   작업은 `await asave(...)` 다음에 하거나, 모델의 `asave()`에서 `asave_base()` 다음에 하라. 블록
   밖에서는 Asyncopation을 쓰는 `async def` 리시버로 작성하라.
 - **`Field.pre_save()`와 `get_db_prep_save()`는** SQL 문을 만드는 동안 **이벤트 루프에서 실행된다**.
@@ -109,9 +109,10 @@ Django 매니저처럼 `Book.aobjects`나 `aq(Book.objects)` 자체에는 `adele
 
 ### 삭제의 시그널 리시버
 
-- **동기 리시버**는 Django 자체 연결로 스레드에서 실행되며 삭제의 트랜잭션 밖에 있다. 쓴 것은 함께 롤백되지 않고, Django의
-  `transaction.on_commit`은 거기서 즉시 실행되며, 삭제가 쥔 행 락을 기다릴 수 있다. `lock_timeout`이나
-  `innodb_lock_wait_timeout`을 설정한다.
+- **동기 리시버**는 Django 자체 연결로 스레드에서 실행되며 삭제의 트랜잭션 밖에 있다. 거기서 쓰면 `TransactionEscapeError`가
+  나고 삭제는 실패해 롤백된다. 따로 쓰는 것이 의도라면 리시버 안이나 `adelete()` 바깥에서
+  [허용한다](transactions-KO.md#일부러-블록을-벗어나기). 그러면 쓴 것은 함께 롤백되지 않고, 삭제가 쥔 행 락을 기다릴 수
+  있다(`lock_timeout`이나 `innodb_lock_wait_timeout`을 설정한다). Django의 `transaction.on_commit`은 거기서 즉시 실행된다.
 - **`async def` 리시버**는 Asyncopation으로 삭제 중인 데이터베이스를 조회하거나 `on_commit`을 호출할 수 없다
   (`ConcurrentQueryError`). 다른 데이터베이스는 쓸 수 있지만, 한 시그널의 리시버는 모두 컨텍스트를 공유하므로 거기서
   `async_atomic` 블록은 한 번에 하나만 가질 수 있다([자세히](transactions-KO.md#컨텍스트를-공유하는-코루틴)).
@@ -125,7 +126,8 @@ Django 매니저처럼 `Book.aobjects`나 `aq(Book.objects)` 자체에는 `adele
 - **`delete()`나 `adelete()`를 오버라이드한 모델.** 그 모델의 메서드를 호출한다. 그 메서드 안에서는
   `await aq(Model.objects.filter(pk=self.pk)).adelete()`로 행을 지운다
 - **`delete()`, `adelete()`, `_raw_delete()`를 오버라이드한 QuerySet 클래스**(소프트 삭제). 행을 로드하지 않고 지우게 되는 관련
-  모델의 것도 해당한다. 오버라이드를 건너뛰면 행이 정말로 지워지기 때문이다
+  모델의 것도 해당한다. 오버라이드를 건너뛰면 행이 정말로 지워지기 때문이다. 소프트 삭제라면
+  `await aq(qs).aupdate(deleted_at=now())`로 필드를 직접 바꾼다
 - 삭제가 외래 키를 바꿔야 하는데 base manager의 QuerySet이 `update()`를 오버라이드한 관련 모델
 - **`on_delete=SET(callable)`**과 직접 만든 핸들러. 삭제가 그 관계에 닿는 즉시 거부한다. `CASCADE`, `PROTECT`, `RESTRICT`,
   `SET_NULL`, `SET_DEFAULT`, `SET(value)`, `DO_NOTHING`과 Django 6.1의 `DB_CASCADE`, `DB_SET_NULL`,

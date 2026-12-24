@@ -663,8 +663,8 @@ def async_atomic(
     coroutine function. ``using=None`` is ``DEFAULT_DB_ALIAS``.
 
     Only Asyncopation's calls are part of the block. Django's own ``obj.asave()``, ``obj.adelete()`` and
-    ``objects.acreate()`` use Django's connection: a rollback does not undo them, and they can wait for
-    ever for a row the block has locked."""
+    ``objects.acreate()`` use Django's connection: inside the block a write there raises
+    ``TransactionEscapeError`` and a read warns, unless ``allow_django_connection()`` allows it (ADR-0016)."""
     # Bare decorator: @async_atomic. Decorates a coroutine function (Django: `callable(using)`).
     if callable(using):
         return AsyncAtomic(DEFAULT_DB_ALIAS, savepoint, durable)(

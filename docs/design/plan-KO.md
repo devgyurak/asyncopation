@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=ac27e403fb75 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=9fbe4b2f5b90 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -322,6 +322,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 - [x] `async_atomic` (중첩 savepoint, `durable`, 롤백 표시)과 await하는 `on_commit` (sync / async 콜백, pin이 연결을 반환한 뒤 실행), 취소 시 롤백하고 연결 반환 (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted; MySQL / MariaDB는 #7, PR #70에서 검증(통합 테스트가 마커 없이 돈다); 트랜잭션 없는 raw `pin()` 안에서 취소된 문장의 MySQL/MariaDB 동작은 문서화된 한계다. ADR-0001 Decision 6c, #7, PR #70에서 개정: 고정된 asyncmy 연결이 닫혀 이후 문장은 `InterfaceError`를 내고 이후 `begin()`은 executor를 broken으로 만든다; #19는 `pin()`을 내부 API로 둔 채 들어왔으므로, 재검토 조건은 트랜잭션 밖에서 pin하는 이후의 공개 API로 넘어간다)
 - [x] async `Collector`: `aq(qs).adelete()`와 `adelete(obj)`. 내장 `on_delete` 규칙 전부, 다중 테이블 상속, `GenericRelation`, `pre_delete` / `post_delete` 포함 (#22, [ADR-0013](../adr/0013-async-collector-and-adelete.md))
+- [x] 열린 블록 안에서 Django 자체의 쓰기는 예외, 읽기는 경고, `allow_django_connection()`으로 허용 ([ADR-0016](../adr/0016-django-connection-guard.md), Proposed)
 - [x] `asave(obj)`, `acreate()`, `abulk_create()`. `pre_save` / `post_save`와 모델 자체 `save()`의 async 짝 포함 (#20, #23, [ADR-0014](../adr/0014-async-writes.md))
 - [x] `aupdate()`, `abulk_update()`, `aget_or_create()`, `aupdate_or_create()`. Django의 경쟁 상황 처리 포함 (#21, [ADR-0014](../adr/0014-async-writes.md) Decision 12)
 

@@ -15,7 +15,7 @@ with an underscore, is internal and may change without notice.
 | `AsyncFetch()` | `afetch = AsyncFetch()` on a model gives `await obj.afetch(name)`; `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing.md) |
 | `await asave_base(obj, ...)` | what a model's own `asave()` calls instead of `super().save()` |
-| `@asave_override` | marks a model's `async def asave()` as the async version of its `save()` |
+| `@asave_override` | marks a model's `async def asave()` as the async version of its `save()`; [`manage.py check`](writing.md#models-that-override-save) reports a model that lacks one as `asyncopation.W001` |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing.md#deleting) |
 | `async_atomic(using=None, savepoint=True, durable=False)` | [`transaction.atomic`](transactions.md): `async with`, or a decorator for coroutine functions |
 | `await on_commit(func, using=None, robust=False)` | runs `func` after the outermost block commits |
@@ -25,8 +25,11 @@ with an underscore, is internal and may change without notice.
 | `configure()` | reads `DATABASES` again; `AppConfig.ready()` does it at startup |
 | `observe(fn, *, params=False)` | `with observe(fn):` reports [every query](observing.md) to a function |
 | `intercept(fn)` | `with intercept(fn):` wraps every statement in an async function |
+| `allow_django_connection()` | `with allow_django_connection():` lets [Django's own connection](transactions.md#leaving-the-block-on-purpose) write inside an open block |
 | `ConcurrentQueryError` | a connection that belongs to one task was used by another, or while busy |
 | `SyncEvaluationError` | a synchronous evaluation (`list()`, `len()`, `get()`) of an `aq()` QuerySet |
+| `TransactionEscapeError` | Django's own connection was about to [write inside an open block](transactions.md#djangos-own-methods-are-not-part-of-the-block) |
+| `TransactionEscapeWarning` | it read there; a `RuntimeWarning` |
 
 ## `AsyncQuerySet` and `AsyncObjects`
 

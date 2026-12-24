@@ -87,6 +87,15 @@ async def test_concurrent_orders_each_commit_and_run_their_hook(http, writable_d
     assert (outcome.distinct_ids, outcome.committed) == (CONCURRENT_ORDERS, CONCURRENT_ORDERS)
 
 
+async def test_django_s_own_save_in_a_block_is_refused(http, writable_db, book_pk):
+    # given: a quantity no other order has
+    payload = {"book": book_pk, "quantity": 4711}
+    # when
+    response = await http.post("/aopt/orders/with-django/", json=payload)
+    # then
+    assert response.json() == {"error": "TransactionEscapeError", "saved": False}
+
+
 # --------------------------------------------------------------------------- deletes (#22)
 @pytest.mark.parametrize("block", [False, True], ids=["alone", "in-a-block"])
 @pytest.mark.parametrize("prefix", PREFIXES)

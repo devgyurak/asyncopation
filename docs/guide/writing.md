@@ -23,8 +23,8 @@ These are Django's `save()`, `create()`, `bulk_create()`, `get_or_create()`, `up
 because Django already defines `obj.asave()`, which saves in a thread on Django's own connection. So do
 `QuerySet.acreate()`, `aget_or_create()` and the others: use `aq(...)` or `aobjects`.
 
-> **Warning.** Inside `async_atomic`, `obj.asave()`, `obj.adelete()`, `objects.acreate()` and `book.tags.aadd()` silently leave the
-> transaction: what they write stays when the block rolls back
+> **Warning.** Inside `async_atomic`, `obj.asave()`, `obj.adelete()`, `objects.acreate()` and `book.tags.aadd()` raise
+> `TransactionEscapeError`: they would write outside the transaction
 > ([transactions](transactions.md#djangos-own-methods-are-not-part-of-the-block)).
 
 ## Models that override `save()`
@@ -48,7 +48,7 @@ class Article(models.Model):
         await asave_base(self, *args, **kwargs)  # not super().asave(): Django's saves in a thread
 ```
 
-An `asave()` without the decorator is refused, and so is a `save()` defined below the class whose
+`manage.py check` names the models with `aobjects` that still need one (`asyncopation.W001`). An `asave()` without the decorator is refused, and so is a `save()` defined below the class whose
 `asave()` it inherits. `AbstractBaseUser.save()` is supported as it is. A class that overrides an
 internal step (`save_base()`, `_do_update()`, a base manager's `_update()`, ...), or a QuerySet or manager
 class that overrides the method Django would run (`create()`, `update()`, `get_or_create()`, ...), is
@@ -59,8 +59,8 @@ signals.
 
 - **Signals.** Inside your own `async_atomic` block no `post_save` receiver can use the block's
   transaction, so the usual "create a profile for a new user" receiver does not work there. A synchronous
-  one runs in a thread on Django's own connection, which does not see the uncommitted row: it fails or
-  waits for a lock. An `async def` one runs in a task of its own, so its query raises
+  one runs in a thread on Django's own connection: a write raises `TransactionEscapeError`, and a read does not see
+  the uncommitted row. `aget_or_create()` and `aupdate_or_create()` open such a block themselves. An `async def` one runs in a task of its own, so its query raises
   `ConcurrentQueryError`. Do such work after `await asave(...)`, or in the model's `asave()` after
   `asave_base()`. Outside a block, write the receiver as an `async def` one that uses Asyncopation.
 - **`Field.pre_save()` and `get_db_prep_save()` run on the event loop**, while the statement is built. A
@@ -110,9 +110,11 @@ As on a Django manager there is no `adelete()` on `Book.aobjects` or `aq(Book.ob
 
 ### Signal receivers of a deletion
 
-- **Synchronous receivers** run in a thread on Django's own connection, outside the deletion's transaction. What they write is not
-  rolled back with it, Django's `transaction.on_commit` runs at once there, and they can wait for row locks the
-  deletion holds: set `lock_timeout` or `innodb_lock_wait_timeout`.
+- **Synchronous receivers** run in a thread on Django's own connection, outside the deletion's transaction. A write there raises
+  `TransactionEscapeError`, and the deletion fails and rolls back. When the receiver is meant to write on its own,
+  [allow it](transactions.md#leaving-the-block-on-purpose), in the receiver or around `adelete()`: what it writes
+  is then not rolled back, and it can wait for row locks the deletion holds (set `lock_timeout` or
+  `innodb_lock_wait_timeout`). Django's `transaction.on_commit` runs at once there.
 - **`async def` receivers** cannot query the database of the deletion through Asyncopation, nor call `on_commit`:
   `ConcurrentQueryError`. On another database they can, but all receivers of one signal share a context, so only one at a time can
   have an `async_atomic` block there ([details](transactions.md#coroutines-that-share-a-context)).
@@ -126,7 +128,8 @@ As on a Django manager there is no `adelete()` on `Book.aobjects` or `aq(Book.ob
 - **a model that overrides `delete()` or `adelete()`**: call its own method. Inside that method,
   `await aq(Model.objects.filter(pk=self.pk)).adelete()` deletes the row;
 - **a QuerySet class that overrides `delete()`, `adelete()` or `_raw_delete()`** (a soft delete), also of a related model whose rows
-  would be deleted without loading them. Skipping the override would delete the rows for good;
+  would be deleted without loading them. Skipping the override would delete the rows for good. For a soft delete set the
+  field yourself: `await aq(qs).aupdate(deleted_at=now())`;
 - a related model whose base manager's QuerySet overrides `update()`, when the delete sets its foreign key;
 - **`on_delete=SET(callable)`** and handlers of your own, as soon as the deletion reaches the relation. `CASCADE`, `PROTECT`,
   `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`, `DO_NOTHING` and Django 6.1's `DB_CASCADE`, `DB_SET_NULL`,

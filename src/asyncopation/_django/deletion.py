@@ -170,7 +170,8 @@ def check_deletable(obj: Any) -> None:
             raise NotImplementedError(
                 f"adelete() of a {model.__name__}: the model overrides {name}(), which"
                 f" asyncopation's port of Django's Model.delete would bypass; call that {name}()"
-                " instead (inside it, aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row)"
+                " instead (inside it, aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
+                " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)"
             )
     if not obj._is_pk_set():
         raise ValueError(

@@ -59,6 +59,7 @@ __all__ = [
     "Executor",
     "PinnedExecutor",
     "TransactionState",
+    "block_open",
     "current_executor",
     "describe_error",
     "leave_generators",
@@ -434,6 +435,7 @@ class PinnedExecutor:
         # read by pin() before the acquire, while the driver is certainly open.
         self._drops_streams = drops_streams
         self._owner = weakref.ref(owner)
+        self._loop = weakref.ref(owner.get_loop())
         self._context_key: int | None = None  # its `_live_pins` key, also once the owner is gone
         # The owner task's Context, weakly: compared by identity, never by a reusable id.
         self._context_ref: weakref.ref[contextvars.Context] | None = None
@@ -458,8 +460,9 @@ class PinnedExecutor:
 
     def mark_drivers_closed(self) -> None:
         """``close()`` gave up waiting for this pin and closes the drivers: later use raises."""
-        self.closed = True
+        # This order: `block_open`, read from another thread (ADR-0016), must not be false in between.
         self.drivers_closed = True
+        self.closed = True
         self._closed_message = _DRIVERS_CLOSED_MESSAGE
 
     @property
@@ -1188,6 +1191,17 @@ def current_executor(alias: str) -> Executor:
     if borrowed is None:
         borrowed = _borrowed[alias] = BorrowedExecutor(alias)
     return borrowed
+
+
+def block_open(alias: str) -> bool:
+    """Whether the code that asks was started inside a block of ``alias`` that is still open, in whatever task
+    or thread it runs (a copied Context has the pin). For the check on Django's connections (ADR-0016): one read
+    of the mapping, so a pin that a Context write-back dropped is not found."""
+    found = _pinned.get().get(alias)
+    if found is None or not found.block_open:
+        return False
+    loop = found._loop()  # a loop that was closed over an open block ended it: no exit will run
+    return loop is not None and not loop.is_closed()
 
 
 def pinned_snapshot() -> Mapping[str, tuple[PinnedExecutor, bool]]:

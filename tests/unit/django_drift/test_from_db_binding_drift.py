@@ -3,6 +3,7 @@ and the bare method for a deprecated override without it: `asyncopation._django.
 second kind's instances the QuerySet's mode by telling the two apart by that shape (#81)."""
 
 import pytest
+from django.db.models.query_utils import DeferredAttribute
 
 from harness.catalog.models import Book
 from tests.support.django_drift import from_db_binding_is_partial
@@ -29,3 +30,10 @@ def test_django_binds_a_from_db_override_without_fetch_mode_unwrapped():
     is_partial = from_db_binding_is_partial(LegacyFromDbBook)
     # then
     assert is_partial is False
+
+
+def test_a_deferred_attribute_still_has_no_set():
+    # when: a plain model's values are written to `__dict__` (ADR-0017), past any `__set__`
+    names = vars(DeferredAttribute)
+    # then
+    assert "__set__" not in names

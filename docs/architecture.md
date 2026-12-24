@@ -32,6 +32,9 @@ check in front of every statement of Django's connections (`_django.guard` hooks
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
 lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. It originates no statement
 and reads no `django.db.connections`.
+ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118, Proposed): the materializer builds the
+instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field
+descriptors directly (`_django.instances`); every other model goes through Django's `from_db`.
 ADR-0018 ([an ASGI handler that starts a thread only when a request needs one](adr/0018-asgi-handler.md), #119, Proposed):
 `asyncopation.asgi.get_asgi_application()` returns `_django.handler.ASGIHandler`. It loads eight of Django's middlewares as subclasses
 that run on the event loop (`_django.middleware`) and calls `response.close()` in the request's thread (`_django.threads`, through

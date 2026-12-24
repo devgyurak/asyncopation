@@ -23,6 +23,9 @@ Codes
           ``drivers/postgresql``); ``mogrify`` of a Django module nowhere, a driver cursor's own
           ``.mogrify`` only in ``drivers/``
     A105  async code inside the compile-only layer
+    A106  ``adapt_method_mode`` (Django's handler wraps a synchronous callable in asgiref's
+          ``sync_to_async`` with it) outside ``_django/threads.py`` and, for the override that
+          calls Django's own, ``_django/handler.py`` (ADR-0018 Decision 4)
     A201  Django import not covered by docs/django-api-ledger.toml
     A202  stale ledger entry (full scans only): an [[internal]] item (not marked ``ported``)
           not imported under ``asyncopation/_django/``, or an [[attribute]] name never accessed
@@ -134,6 +137,14 @@ BANNED_ATTRIBUTES = {
     "__self__",
     "__import__",
     "__builtins__",
+}
+
+# A thread hop that no import shows (ADR-0018 Decision 4): who may import `_django.threads` is an
+# import-linter contract.
+THREAD_ADAPTER = "adapt_method_mode"
+THREAD_ADAPTER_FILES = {
+    "src/asyncopation/_django/threads.py",
+    "src/asyncopation/_django/handler.py",
 }
 
 BANNED_METHODS = {"run_until_complete": "the library never drives the event loop"}
@@ -498,6 +509,18 @@ def check(path: str, source: str, ledger: Ledger | None = None) -> list[Violatio
                     "A103",
                     f"`.{node.attr}` reaches module globals / builtins and bypasses the import "
                     "guards",
+                )
+            )
+        if path not in THREAD_ADAPTER_FILES and THREAD_ADAPTER in (
+            getattr(node, "attr", None),
+            _const_getattr_name(node),
+        ):
+            out.append(
+                Violation(
+                    path,
+                    getattr(node, "lineno", 1),
+                    "A106",
+                    f"`.{THREAD_ADAPTER}` sends a call to a thread; only the ASGI handler does (ADR-0018)",
                 )
             )
         if isinstance(node, ast.Name) and node.id == "__builtins__":

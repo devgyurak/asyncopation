@@ -267,6 +267,28 @@ REUSED: Pins = {
     ("contrib/auth/middleware.py", "AuthenticationMiddleware.process_request"): (
         "07dc686ce2f14109",
     ),
+    # The receivers the handler does not call when they have nothing to do, and what runs on the loop
+    # below the methods above.
+    ("db/__init__.py", "reset_queries"): ("24277d2299c72fbf",),
+    ("db/__init__.py", "close_old_connections"): ("6310ab4256fd92c7",),
+    ("core/cache/__init__.py", "close_caches"): ("48bbbf01cc6ec555",),
+    ("core/cache/backends/base.py", "BaseCache.close"): ("c09a03269beacbe5",),
+    ("core/handlers/base.py", "reset_urlconf"): ("930fef080fb219c3",),
+    ("core/handlers/asgi.py", "ASGIHandler.run_get_response"): ("71445b6680540711",),
+    ("core/handlers/asgi.py", "ASGIRequest.close"): ("51a0bf50e1b422d6",),
+    ("middleware/csrf.py", "CsrfViewMiddleware._accept"): ("2785bb065ed6b300",),
+    ("middleware/csrf.py", "CsrfViewMiddleware._get_secret"): ("09b9f79cfde266a8",),
+    ("middleware/csrf.py", "CsrfViewMiddleware._set_csrf_cookie"): ("95603b8682f63705",),
+    ("contrib/sessions/backends/base.py", "SessionBase.__init__"): ("dfb052b2837a048b",),
+    ("contrib/sessions/backends/base.py", "SessionBase.is_empty"): ("1c2d43ba8b39a620",),
+    ("contrib/sessions/backends/cache.py", "SessionStore.__init__"): ("2a8e282e5ce42b3e",),
+    ("contrib/sessions/backends/cached_db.py", "SessionStore.__init__"): ("2a8e282e5ce42b3e",),
+    ("contrib/sessions/backends/file.py", "SessionStore.__init__"): ("89100974c833c6fa",),
+    ("contrib/sessions/backends/db.py", "SessionStore.__init__"): ("bef1a5d194fa2546",),
+    ("contrib/messages/storage/base.py", "BaseStorage.__init__"): ("192423f063683775",),
+    ("contrib/messages/storage/cookie.py", "CookieStorage.__init__"): ("9081c44af84ae965",),
+    ("contrib/messages/storage/fallback.py", "FallbackStorage.__init__"): ("c279e733d2ece194",),
+    ("contrib/messages/storage/session.py", "SessionStorage.__init__"): ("b6dac869161029e4",),
     # What the handler leaves to Django: loading the middlewares, and the thread of the request.
     ("core/handlers/base.py", "BaseHandler.load_middleware"): ("5bd3dcfc4e050707",),
     ("core/handlers/base.py", "BaseHandler.adapt_method_mode"): ("9078530bbc693758",),
@@ -461,6 +483,47 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.as_sql"): (
         "db/models/sql/compiler.py",
         "SQLUpdateCompiler.execute_returning_sql",
+    ),
+    ("db/__init__.py", "reset_queries"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("db/__init__.py", "close_old_connections"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("core/cache/__init__.py", "close_caches"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("core/handlers/base.py", "reset_urlconf"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("core/handlers/asgi.py", "ASGIRequest.close"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("contrib/sessions/backends/base.py", "SessionBase.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/cache.py", "SessionStore.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/cached_db.py", "SessionStore.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/file.py", "SessionStore.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.is_empty"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/messages/storage/cookie.py", "CookieStorage.__init__"): (
+        "contrib/messages/middleware.py",
+        "MessageMiddleware",
+    ),
+    ("contrib/messages/storage/fallback.py", "FallbackStorage.__init__"): (
+        "contrib/messages/middleware.py",
+        "MessageMiddleware",
+    ),
+    ("contrib/messages/storage/session.py", "SessionStorage.__init__"): (
+        "contrib/messages/middleware.py",
+        "MessageMiddleware",
     ),
 }
 

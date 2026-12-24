@@ -1,24 +1,23 @@
 """Django's ASGI handler without a thread for a request that does not need one (ADR-0018).
 
 Django's handler always runs the receivers of ``request_started`` and ``response.close()`` (which sends
-``request_finished``) in a thread, for the connections and caches of Django that the request opened
-there. When it opened none and nobody else is connected, those receivers have nothing to do: they are
-not called and no thread is started. In every other case Django's own path runs.
+``request_finished``) in the thread of the request, for the connections of Django that synchronous code
+opened there. A request that never used its thread has none: when nobody else is connected, those
+receivers have nothing to do, are not called, and no thread is started. In every other case Django's own
+path runs.
 """
 
 # Ported from django/core/handlers/asgi.py::ASGIHandler.handle @ 6.1.3
 # Ported from django/http/response.py::HttpResponseBase.close @ 6.1.3
 # Changes: `request_started.asend()` is `_started()`; the two `sync_to_async(response.close)()` are
-# `_close()`, and `request_finished.asend()` is `_finished()`; the request notes the use of Django's
-# connections. Otherwise identical. Of `HttpResponseBase.close()` (`_close_here`): without the signal,
+# `_close()`, and `request_finished.asend()` is `_finished()`; the sender is Django's class. Otherwise
+# identical. Of `HttpResponseBase.close()` (`_close_here`): without the signal,
 # whose receivers have nothing to do, except `reset_urlconf`, which is `set_urlconf(None)`.
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from contextlib import closing, suppress
-from contextvars import ContextVar
 from typing import Any
 
 from django.conf import settings
@@ -28,13 +27,11 @@ from django.core.cache.backends.base import BaseCache
 from django.core.exceptions import RequestAborted
 from django.core.handlers.asgi import ASGIHandler as DjangoASGIHandler
 from django.core.handlers.asgi import get_script_prefix  # ty: ignore[missing-module-member] - missing from django-types
-from django.db.backends.signals import connection_created
 from django.http.response import HttpResponseBase
 from django.urls import set_script_prefix, set_urlconf
 
-from asyncopation._django.guard import wrap_statements
-from asyncopation._django.middleware import NATIVE
-from asyncopation._django.threads import as_django_runs_it
+from asyncopation._django.middleware import DJANGO_S, NATIVE, CsrfViewMiddleware, check_view
+from asyncopation._django.threads import as_django_runs_it, request_has_a_thread
 
 __all__ = ["ASGIHandler"]
 
@@ -50,54 +47,45 @@ _KNOWN_RECEIVERS = frozenset(
 )
 
 
-class _Use:
-    """Whether the request used a connection of Django's; shared by its tasks and threads."""
-
-    __slots__ = ("connection",)
-
-    def __init__(self) -> None:
-        self.connection = False
-
-
 _caches: Any = caches
-_use: ContextVar[_Use | None] = ContextVar("asyncopation_request_use", default=None)
-
-
-def _note_use() -> None:
-    use = _use.get()
-    if use is not None:
-        use.connection = True
-
-
-def _connected(**kwargs: Any) -> None:
-    _note_use()
-
-
-def _statement(execute: Callable[..., Any], sql: Any, params: Any, many: Any, context: Any) -> Any:
-    _note_use()
-    return execute(sql, params, many, context)
 
 
 class ASGIHandler(DjangoASGIHandler):
     """``ASGIHandler`` of Django; see the module docstring."""
 
-    def __init__(self) -> None:
-        connection_created.connect(_connected, dispatch_uid=_connected)
-        wrap_statements(_statement)  # a connection that was already open sends no signal
-        super().__init__()
-
     def load_middleware(self, is_async: bool = False) -> None:
         """Django's, with our classes in the place of the middlewares that need no thread.
 
         Django imports the classes itself, by the paths in the setting; it is put back at once, so
-        that system checks and everybody else see what the project wrote."""
+        that system checks and everybody else see what the project wrote. A handler that loads in
+        another thread at the same time may have replaced it already."""
         configured = settings.MIDDLEWARE
+        replaced = any(path in DJANGO_S for path in configured)
         settings.MIDDLEWARE = [NATIVE.get(path, path) for path in configured]
         try:
             django_s: Any = super()
             django_s.load_middleware(is_async)
         finally:
-            settings.MIDDLEWARE = configured
+            settings.MIDDLEWARE = (
+                [DJANGO_S.get(path, path) for path in configured] if replaced else configured
+            )
+
+    def adapt_method_mode(self, is_async: bool, method: Any, *args: Any, **kwargs: Any) -> Any:
+        """Django's; the ``process_view`` of our CSRF middleware goes to the thread only for a check.
+
+        A package that wraps the methods of middlewares passes another function: it goes to the thread,
+        as every synchronous one does."""
+        if is_async and getattr(method, "__func__", None) is CsrfViewMiddleware.process_view:
+            return check_view(method)
+        django_s: Any = super()
+        return django_s.adapt_method_mode(is_async, method, *args, **kwargs)
+
+    async def run_get_response(self, request: Any) -> Any:
+        django_s: Any = super()
+        response = await django_s.run_get_response(request)
+        # The sender of `request_finished`: a receiver may be connected for Django's class.
+        response._handler_class = DjangoASGIHandler
+        return response
 
     async def handle(self: Any, scope: Any, receive: Any, send: Any) -> None:
         # Receive the HTTP request body as a stream object.
@@ -109,7 +97,6 @@ class ASGIHandler(DjangoASGIHandler):
         with closing(body_file):
             # Request is complete and can be served.
             set_script_prefix(get_script_prefix(scope))
-            _use.set(_Use())
             await self._started(scope)
             # Get the request and check for basic issues.
             request, error_response = self.create_request(scope, body_file)
@@ -144,14 +131,16 @@ class ASGIHandler(DjangoASGIHandler):
 
     async def _started(self, scope: Any) -> None:
         # Django's receivers look after the connections of the thread, and it would be a new one.
-        if not _only_known_receivers(signals.request_started, self.__class__):
-            await signals.request_started.asend(sender=self.__class__, scope=scope)
+        if request_has_a_thread() or not _only_known_receivers(
+            signals.request_started, DjangoASGIHandler
+        ):
+            await signals.request_started.asend(sender=DjangoASGIHandler, scope=scope)
 
     async def _finished(self) -> None:
-        if _nothing_to_release(self.__class__):
+        if _nothing_to_release(DjangoASGIHandler):
             set_urlconf(None)
         else:
-            await signals.request_finished.asend(sender=self.__class__)
+            await signals.request_finished.asend(sender=DjangoASGIHandler)
 
     async def _close(self, response: Any, request: Any) -> None:
         if _closes_without_blocking(response, request) and _nothing_to_release(
@@ -173,9 +162,8 @@ def _only_known_receivers(signal: Any, sender: Any) -> bool:
 
 def _nothing_to_release(sender: Any) -> bool:
     """Whether the receivers of ``request_finished`` have nothing to do but reset the URLconf."""
-    use = _use.get()
     return (
-        (use is None or not use.connection)
+        not request_has_a_thread()
         and _only_known_receivers(signals.request_finished, sender)
         and all(
             type(cache).close is BaseCache.close for cache in _caches.all(initialized_only=True)
@@ -184,7 +172,7 @@ def _nothing_to_release(sender: Any) -> bool:
 
 
 def _closes_without_blocking(response: Any, request: Any) -> bool:
-    """Whether ``response.close()`` itself only closes a request without uploaded files."""
+    """Whether ``response.close()`` itself only closes a request that has no file on disk."""
     return (
         not response.streaming
         and getattr(response.close, "__func__", None) is HttpResponseBase.close
@@ -192,6 +180,7 @@ def _closes_without_blocking(response: Any, request: Any) -> bool:
             request is not None and closer == request.close for closer in response._resource_closers
         )
         and not getattr(request, "_files", None)
+        and not getattr(getattr(request, "_stream", None), "_rolled", False)  # a large body
     )
 
 

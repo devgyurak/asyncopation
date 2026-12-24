@@ -2,7 +2,14 @@
 
 import pytest
 
-from tests.support.asgi.run import DEFAULT_PROJECT, MIDDLEWARES, SESSIONS, answer, answers
+from tests.support.asgi.run import (
+    DEFAULT_PROJECT,
+    MIDDLEWARES,
+    SESSIONS,
+    answer,
+    answers,
+    traced_middlewares,
+)
 from tests.support.lifecycle_scripts import run_isolated
 
 CSRF = "django.middleware.csrf.CsrfViewMiddleware"
@@ -42,9 +49,10 @@ async def test_the_settings_of_a_middleware_apply_as_under_django(settings, name
 @pytest.mark.parametrize(
     ("name", "middleware", "settings", "hops"),
     [
-        pytest.param("form-with-token", [CSRF], {}, 1, id="the-csrf-check-of-a-form"),
-        pytest.param("form-without-token", [CSRF], {}, 2, id="the-csrf-failure-view-and-its-log"),
-        pytest.param("json-with-token", [CSRF], {}, 1, id="the-csrf-check-of-json"),
+        pytest.param("form-with-token", [CSRF], {}, 2, id="the-csrf-check-of-a-form"),
+        pytest.param("form-without-token", [CSRF], {}, 3, id="the-csrf-failure-view-and-its-log"),
+        pytest.param("json-with-token", [CSRF], {}, 2, id="the-csrf-check-of-json"),
+        pytest.param("exempt-post", [CSRF], {}, 0, id="a-view-without-the-csrf-check"),
         pytest.param(
             "plain",
             [SESSIONS, CSRF],
@@ -53,24 +61,31 @@ async def test_the_settings_of_a_middleware_apply_as_under_django(settings, name
             id="a-csrf-token-in-the-session",
         ),
         pytest.param("session-read", [SESSIONS], {}, 0, id="a-session-that-is-read"),
-        pytest.param("session-write", [SESSIONS], {}, 1, id="a-session-that-is-written"),
+        pytest.param("session-write", [SESSIONS], {}, 2, id="a-session-that-is-written"),
         pytest.param(
-            "plain", [SESSIONS], {"SESSION_SAVE_EVERY_REQUEST": True}, 1, id="every-session-saved"
+            "plain", [SESSIONS], {"SESSION_SAVE_EVERY_REQUEST": True}, 2, id="every-session-saved"
         ),
-        pytest.param("message-add", [MESSAGES], {}, 1, id="a-message-that-is-added"),
-        pytest.param("message-read", [MESSAGES], {}, 1, id="messages-that-are-read"),
+        pytest.param(
+            "plain",
+            [SESSIONS],
+            {"SESSION_ENGINE": "tests.support.asgi.run"},
+            2,
+            id="a-session-engine-with-its-own-init",
+        ),
+        pytest.param("message-add", [MESSAGES], {}, 2, id="a-message-that-is-added"),
+        pytest.param("message-read", [MESSAGES], {}, 2, id="messages-that-are-read"),
         pytest.param(
             "plain",
             [MESSAGES],
             {"MESSAGE_STORAGE": "tests.support.asgi.run.BlockingMessages"},
-            1,
-            id="a-message-storage-with-its-own-update",
+            3,
+            id="a-message-storage-of-the-project",
         ),
         pytest.param(
             "plain",
             ["tests.support.asgi.run.ProjectMiddleware"],
             {},
-            1,
+            2,
             id="a-subclass-of-the-project",
         ),
     ],
@@ -81,6 +96,50 @@ async def test_what_may_block_runs_in_a_thread_as_under_django(name, middleware,
     # then
     assert ours.visible == django_s.visible
     assert ours.hops == hops
+
+
+async def test_the_process_view_of_the_project_runs_in_a_thread():
+    # when
+    ours, django_s = await answers("plain", ["tests.support.asgi.run.ProjectView"])
+    # then
+    assert django_s.seen == [("project process_view", "thread")]
+    assert ours.visible == django_s.visible
+
+
+async def test_a_safe_request_is_marked_as_checked():
+    # when
+    ours, django_s = await answers("csrf-done", [CSRF])
+    # then
+    assert django_s.messages[1]["body"] == b"True"
+    assert ours.visible == django_s.visible
+
+
+@pytest.mark.parametrize("name", ["plain", "form-without-token", "form-with-token"])
+async def test_a_package_may_wrap_the_methods_of_a_middleware(name):
+    # when
+    with traced_middlewares():
+        ours, django_s = await answers(name, [CSRF])
+    # then
+    assert django_s.error == ""
+    assert ours.visible == django_s.visible
+
+
+@pytest.mark.parametrize("position", [0, 3, 7])
+@pytest.mark.parametrize(
+    "name", ["plain", "form-without-token", "form-with-token", "session-write"]
+)
+async def test_a_synchronous_middleware_among_them_changes_nothing(position, name):
+    # given
+    middleware = [
+        *MIDDLEWARES[:position],
+        "tests.support.asgi.run.SyncOnly",
+        *MIDDLEWARES[position:],
+    ]
+    # when
+    ours, django_s = await answers(name, middleware)
+    # then
+    assert ("synchronous middleware", "thread") in django_s.seen
+    assert ours.visible == django_s.visible
 
 
 async def test_a_form_post_checks_the_token():

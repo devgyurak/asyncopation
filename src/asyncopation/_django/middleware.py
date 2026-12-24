@@ -13,11 +13,11 @@ run on the event loop. The handler puts them in the place of Django's classes; s
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from django.conf import settings
 from django.contrib.messages.middleware import MessageMiddleware as DjangoMessageMiddleware
-from django.contrib.messages.storage.base import BaseStorage
 from django.contrib.sessions.middleware import SessionMiddleware as DjangoSessionMiddleware
 from django.middleware.clickjacking import XFrameOptionsMiddleware as DjangoXFrameOptionsMiddleware
 from django.middleware.common import CommonMiddleware as DjangoCommonMiddleware
@@ -30,6 +30,7 @@ from django.middleware.security import SecurityMiddleware as DjangoSecurityMiddl
 from asyncopation._django.threads import as_django_runs_it
 
 __all__ = [
+    "DJANGO_S",
     "NATIVE",
     "CommonMiddleware",
     "ContentSecurityPolicyMiddleware",
@@ -39,6 +40,7 @@ __all__ = [
     "SecurityMiddleware",
     "SessionMiddleware",
     "XFrameOptionsMiddleware",
+    "check_view",
 ]
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
@@ -103,18 +105,31 @@ class CsrfViewMiddleware(OnTheLoop, DjangoCsrfViewMiddleware):
     def in_thread_after(self, request: Any, response: Any) -> bool:
         return settings.CSRF_USE_SESSIONS
 
-    async def process_view(  # ty: ignore[incompatible-method-override] - the handler awaits it
+    def process_view(
         self, request: Any, callback: Any, callback_args: Any, callback_kwargs: Any
     ) -> Any:
-        check: Any = super().process_view
-        if request.method not in SAFE_METHODS or settings.CSRF_USE_SESSIONS:
-            check = as_django_runs_it(check)
-            return await check(request, callback, callback_args, callback_kwargs)
-        return check(request, callback, callback_args, callback_kwargs)
+        # Not `async`: a package may wrap it in a synchronous function. The handler knows it by identity.
+        return super().process_view(request, callback, callback_args, callback_kwargs)
+
+
+def check_view(process_view: Callable[..., Any]) -> Callable[..., Awaitable[Any]]:
+    """The ``process_view`` of :class:`CsrfViewMiddleware` as the handler awaits it."""
+
+    async def checked(request: Any, callback: Any, *args: Any) -> Any:
+        if request.method in SAFE_METHODS or getattr(callback, "csrf_exempt", False):
+            return process_view(request, callback, *args)  # marks the request, or returns None
+        check = as_django_runs_it(process_view)
+        return await check(request, callback, *args)
+
+    return checked
 
 
 class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
-    """In the thread: saving the session."""
+    """In the thread: saving the session, and creating it when the engine has an ``__init__`` of its own."""
+
+    def in_thread_before(self, request: Any) -> bool:
+        store: Any = self.SessionStore
+        return not store.__init__.__module__.startswith("django.")
 
     def in_thread_after(self, request: Any, response: Any) -> bool:
         return settings.SESSION_SAVE_EVERY_REQUEST or getattr(
@@ -123,14 +138,17 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
 
 
 class MessageMiddleware(OnTheLoop, DjangoMessageMiddleware):
-    """In the thread: storing messages that were added or read, which may use the session."""
+    """In the thread: storing messages that were added or read, which may use the session, and everything
+    with a storage that is not Django's."""
+
+    def in_thread_before(self, request: Any) -> bool:
+        return not settings.MESSAGE_STORAGE.startswith("django.")
 
     def in_thread_after(self, request: Any, response: Any) -> bool:
         messages = getattr(request, "_messages", None)
         if messages is None:
             return False
-        own_update = type(messages).update is not BaseStorage.update
-        return own_update or messages.used or messages.added_new
+        return self.in_thread_before(request) or messages.used or messages.added_new
 
 
 # Django's dotted path -> ours.
@@ -148,3 +166,4 @@ NATIVE: dict[str, str] = {
         "asyncopation._django.auth_middleware.AuthenticationMiddleware"
     ),
 }
+DJANGO_S = {ours: django_s for django_s, ours in NATIVE.items()}

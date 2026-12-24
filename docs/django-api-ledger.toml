@@ -1140,8 +1140,8 @@ signatures = { resolve_ref = "(self, name, allow_joins=True, reuse=None, summari
 # --------------------------------------------------------------------------- Runtime dependencies (#49)
 [[dependency]]
 package = "asgiref"
-names = ["local.Local", "sync.SyncToAsync"]
-used_by = ["src/asyncopation/_django/connections.py", "src/asyncopation/connection/executor.py"]
+names = ["local.Local", "sync.SyncToAsync", "sync.SyncToAsync.thread_sensitive_context", "sync.SyncToAsync.context_to_thread_executor", "sync.AsyncToSync.executors"]
+used_by = ["src/asyncopation/_django/connections.py", "src/asyncopation/connection/executor.py", "src/asyncopation/_django/threads.py"]
 reason = """`compile_scope` swaps a wrapper into Django's `ConnectionHandler._connections`, an \
 `asgiref.local.Local(thread_critical=True)`. In sync code it is a plain thread-local; inside a \
 running loop it is backed by a contextvar, so the swap is visible to awaited code and to tasks \
@@ -1158,7 +1158,10 @@ the calling Context and writes the copy back when the sync call returns (`SyncTo
 `_restore_context`), which can overwrite the `pin()` mapping of a coroutine sharing that Context \
 (the async receivers of one `Signal.asend`); `connection/executor.py` keeps the owner's open pins \
 in `_live_pins` for that reason, pinned by tests/unit/connection/test_executor_shared_context.py \
-and test_executor_owner_pins.py (the `sync_to_async` writer)"""
+and test_executor_owner_pins.py (the `sync_to_async` writer). \
+ADR-0018: `_django/threads.py` reads which thread a `SyncToAsync` call would use, and whether it exists \
+(`AsyncToSync.executors`, `thread_sensitive_context`, `context_to_thread_executor`), from the two objects \
+Django's `adapt_method_mode` returns; pinned by the hop counts of tests/unit/asgi"""
 verified_against = "3.13.0"
 
 # -- #22 engine write primitives (ADR-0013 Decisions 7 and 8) ------------------------------------
@@ -1648,7 +1651,7 @@ verified_against = "6.1.3"
 owner = "django.dispatch.dispatcher.Signal"
 names = ["_live_receivers"]
 used_by = ["src/asyncopation/_django/handler.py"]
-reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself makes Django's own path run"
+reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run"
 verified_against = "6.1.3"
 
 [[internal]]
@@ -1743,11 +1746,18 @@ used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Base class of ours, whose methods run on the event loop: creates the storage without reading it; storing runs in the thread (AST pinned in `REUSED`)"
 verified_against = "6.1.3"
 
-[[internal]]
-module = "django.contrib.messages.storage.base"
-names = ["BaseStorage"]
+[[attribute]]
+owner = "django.http.request.HttpRequest"
+names = ["_stream"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "The body, which `ASGIRequest.close()` closes: a `SpooledTemporaryFile` whose `_rolled` says that it is a file on disk, as `ASGIHandler.read_body` reads it; then it is closed in the thread"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.contrib.messages.storage.base.BaseStorage"
+names = ["used", "added_new"]
 used_by = ["src/asyncopation/_django/middleware.py"]
-reason = "`update` by identity: a storage with its own runs in the thread; `used` and `added_new` tell whether there is something to store"
+reason = "Whether `update()` has something to store; a storage that is not Django's always runs in the thread"
 verified_against = "6.1.3"
 
 [[internal]]

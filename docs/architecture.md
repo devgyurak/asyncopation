@@ -34,8 +34,8 @@ lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` 
 and reads no `django.db.connections`.
 ADR-0018 ([an ASGI handler that starts a thread only when a request needs one](adr/0018-asgi-handler.md), #119, Proposed):
 `asyncopation.asgi.get_asgi_application()` returns `_django.handler.ASGIHandler`. It loads eight of Django's middlewares as subclasses
-that run on the event loop (`_django.middleware`) and calls `response.close()` in a thread (`_django.threads`, Django's own
-adapter) only when a connection of Django's, a foreign receiver, a cache or a closer needs it.
+that run on the event loop (`_django.middleware`) and calls `response.close()` in the request's thread (`_django.threads`, through
+Django's own adapter) only when synchronous code ran there or a foreign receiver, a cache or a closer needs it.
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.
@@ -306,7 +306,10 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 
 ## Invariants
 
-1. No thread hops: no `sync_to_async`, threads or executors in `src/`.
+1. No thread hops: no `sync_to_async`, threads or executors in `src/`. ADR-0018 (Proposed) asks the maintainer for one
+   exception, which is in the code but not accepted yet: the ASGI handler sends what may block to the request's thread
+   through Django's `adapt_method_mode`, as Django's handler does. Only `_django.handler` and `_django.middleware` may use it
+   (import-linter, A106).
 2. No Django sync connection/transaction machinery in `src/`. There are three exceptions: the
    synchronous `compile_scope` swap of `connections[alias]` in `_django.connections` (ADR-0008; no
    `await` inside), the read-only `configured_databases()` in the same module (ADR-0008 D6, #5a),

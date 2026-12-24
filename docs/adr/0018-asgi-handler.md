@@ -45,24 +45,39 @@ Option C.
    ContentSecurityPolicy, Session, Authentication and Message. `load_middleware()` is Django's and imports the classes
    (this package has no dynamic import, A101); the setting is put back before it returns. A subclass written by the
    project has another path and stays what it is. What may block still goes to the thread:
-   - CSRF: the check of a method other than GET, HEAD, OPTIONS and TRACE (it reads the form and may call the failure view);
-     everything with `CSRF_USE_SESSIONS`;
-   - Session: `process_response` when the session was modified or `SESSION_SAVE_EVERY_REQUEST` is set;
-   - Message: `process_response` when messages were added or read, or the storage has its own `update()`.
+   - CSRF: the check of a method other than GET, HEAD, OPTIONS and TRACE (it reads the form and may call the failure view),
+     unless the view is `csrf_exempt`; everything with `CSRF_USE_SESSIONS`. `process_view` stays a synchronous method, because
+     packages wrap the methods of middlewares in synchronous functions: the handler's `adapt_method_mode` recognises ours by
+     identity, and a wrapped one goes to the thread as under Django;
+   - Session: `process_response` when the session was modified or `SESSION_SAVE_EVERY_REQUEST` is set; `process_request` when
+     the engine's `__init__` is not Django's;
+   - Message: `process_response` when messages were added or read; both methods when the storage is not one of Django's.
 3. **Signals and `close()`.** `ASGIHandler.handle` is ported. The receivers Django connects itself are not called when
    there is nothing for them to do; `response.close()` then only closes the request and resets the URLconf. All of these
    must hold, otherwise Django's own path runs, with every receiver, in the thread:
-   - no connection of Django's was opened and none ran a statement in the request, in any of its tasks or threads
-     (`connection_created` and a statement wrapper set a mark that they share through a context variable);
+   - no synchronous code ran in the thread of the request. Django's connections belong to a thread and its receivers look
+     only at those of this one, so a thread that was never started has none. Watching for connections instead was tried and
+     missed one whose `connect()` failed half-way, which kept a place in Django's pool;
    - only Django's own receivers are connected to the signal;
    - no cache that was used has a `close()` of its own;
    - the response is not streaming, its `close()` is not overridden or replaced, it has nothing else to close, and the
-     request has no uploaded file.
+     request has no file on disk (an upload, or a body larger than `FILE_UPLOAD_MAX_MEMORY_SIZE`).
+
+   The sender of both signals is Django's `ASGIHandler`, for receivers that are connected for that class.
 4. **How a call goes to the thread.** Through `BaseHandler.adapt_method_mode()`, the method with which Django's handler
-   wraps every synchronous middleware, in one function (`_django.threads.as_django_runs_it`). It is a thread hop of
-   Django's, started from our code. Non-negotiable 1 (no thread hops in `src/`) is about our queries, which gain none; the
-   guards A101 and A102 are unchanged and no exception is added to them. Without it a synchronous part would have to run
-   on the event loop, or every request would have to keep its thread.
+   wraps every synchronous middleware, in one function (`_django.threads.as_django_runs_it`). What it returns is asgiref's
+   `sync_to_async(function, thread_sensitive=True)`: **this is a thread hop in `src/`, which non-negotiable 1 forbids and
+   whose list of exceptions is closed.** The guards A101 and A102 are unchanged, and do not see it, because the import is
+   Django's. The reasons to allow it: Django's handler makes the same hop for the same calls, this one only leaves some
+   of them out; none of our queries goes through it; without it a synchronous part would have to run on the event loop,
+   or every request would have to keep its thread. The alternative is to publish the handler as a package of its own.
+   **Whether it is allowed is the maintainer's decision.** Until then it is confined: only `_django.handler` and
+   `_django.middleware` may import `_django.threads` (import-linter), and no other file may name `adapt_method_mode`
+   (guard A106). When this ADR is Accepted, `AGENTS.md`, `docs/architecture.md` (Invariants) and
+   `.agents/rules/architecture.md` list it with the other exceptions.
+
+   The same module asks whether the request has a thread, by reading what `SyncToAsync.__call__` reads; asgiref's version is
+   pinned by the drift test, and an asgiref without those attributes means Django's path for every request.
 5. **Not covered.** Middlewares of the project or of a package, and Django's others (locale, GZip, cache, ...), run as
    under Django: one of them that is synchronous or a plain `MiddlewareMixin` starts the thread again.
 
@@ -71,17 +86,21 @@ Option C.
 + `check --deploy` gives the same answers.
 - `handle` is ported and the methods called on the loop are pinned: a Django upgrade that makes one of them block must be
   noticed there.
-- During `load_middleware()` a middleware that reads `settings.MIDDLEWARE` in its `__init__` sees our paths, and so would
-  another thread. A handler is created once, when the server imports `asgi.py`.
-- An application that is itself served inside asgiref's `ThreadSensitiveContext` or `async_to_sync` shares one thread
-  among its requests. A connection of Django's that an earlier request left open there is then not checked for its age at
-  the start of a request, only at the end of a request that uses it.
+- During `load_middleware()` a middleware that reads `settings.MIDDLEWARE` in its `__init__` sees our paths, and so do a
+  package that hooks `load_middleware` and another thread. A handler is created once, when the server imports `asgi.py`. If
+  two are created at once in two threads, the setting ends as the project wrote it, but one of them may have loaded Django's
+  classes: it is slower, not wrong.
+- A request that needs its thread for one thing makes the same calls into it as under Django for the signals and
+  `response.close()`.
+- An application that is itself served inside asgiref's `ThreadSensitiveContext` or `async_to_sync` shares one thread among
+  its requests. All of them then run Django's path, and gain only the middlewares.
 - With `DJANGO_ALLOW_ASYNC_UNSAFE` a connection opened on the event loop is treated as under Django.
 
 ## Validation
-- `tests/unit/asgi`: every request (bodies, uploads, errors, disconnects, streaming, sessions, messages, CSRF) gives the
-  messages, the receivers, the closers and the thread or loop they ran on of Django's handler, with and without the
-  middlewares; the number of thread calls for each condition above; a new project's settings and `check --deploy` in a
-  process of its own.
+- `tests/unit/asgi`: requests with bodies, uploads, errors, disconnects, streaming, sessions, messages and CSRF tokens give
+  the messages, the receivers, the closers and the thread or loop they ran on of Django's handler, with and without the
+  middlewares, and with a synchronous one among them; the number of thread calls for each condition above; middlewares
+  whose methods a package wrapped; hosts that share a thread; a new project's settings and `check --deploy` in a process of
+  its own.
 - `tests/unit/django_drift`: the AST of what is ported and of every method called on the loop.
 - `tests/e2e`: the harness site is served by this handler.

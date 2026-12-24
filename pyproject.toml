@@ -151,6 +151,12 @@ type = "independence"
 modules = ["asyncopation.drivers.postgresql", "asyncopation.drivers.mysql"]
 
 [[tool.importlinter.contracts]]
+name = "only the ASGI handler sends a call to the thread of the request (ADR-0018)"
+type = "protected"
+protected_modules = ["asyncopation._django.threads"]
+allowed_importers = ["asyncopation._django.handler", "asyncopation._django.middleware"]
+
+[[tool.importlinter.contracts]]
 name = "public errors import nothing (import asyncopation stays light)"
 type = "forbidden"
 source_modules = ["asyncopation.errors"]

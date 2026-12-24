@@ -5,23 +5,24 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any
 from unittest import mock
 
-from asgiref.sync import SyncToAsync
+from asgiref.sync import SyncToAsync, ThreadSensitiveContext, async_to_sync
 from django.contrib.messages.storage.cookie import CookieStorage
+from django.contrib.sessions.backends.signed_cookies import SessionStore as CookieSession
 from django.core import signals
 from django.core.cache.backends.locmem import LocMemCache
+from django.core.handlers import base
 from django.core.handlers.asgi import ASGIHandler as DjangoHandler
-from django.db.backends.signals import connection_created
 from django.http import HttpRequest
 from django.middleware.clickjacking import XFrameOptionsMiddleware
 from django.test import override_settings
 from django.urls import get_urlconf
+from django.utils.deprecation import MiddlewareMixin
 
-from asyncopation._django import handler
 from asyncopation._django.handler import ASGIHandler
 from tests.support.asgi import site
 from tests.support.lifecycle_scripts import _HEAD
@@ -38,12 +39,6 @@ MIDDLEWARES = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
 ]
-
-
-def forget_the_handler() -> None:
-    signal: Any = connection_created
-    signal.disconnect(dispatch_uid=handler._connected)
-    signal.disconnect(dispatch_uid=handler._statement)
 
 
 class ClosingCache(LocMemCache):
@@ -80,6 +75,7 @@ class Request:
     method: str = "GET"
     headers: tuple[tuple[bytes, bytes], ...] = ()
     body: tuple[bytes, ...] = (b"",)
+    query: bytes = b""
     disconnect: str = ""  # "early": before the body; "later": while the view runs
 
 
@@ -99,8 +95,10 @@ REQUESTS: dict[str, Request] = {
     "django-query": Request("/django-query/"),
     "django-query-in-a-task": Request("/django-query-in-a-task/"),
     "django-connect": Request("/django-connect/"),
+    "django-failed-connect": Request("/django-failed-connect/"),
     "django-open-connection": Request("/django-open-connection/"),
     "cached": Request("/cached/"),
+    "open-cache": Request("/open-cache/"),
     "form": Request("/exempt-form/", "POST", ((b"content-type", FORM),), (b"a=1&", b"b=2")),
     "form-without-token": Request("/form/", "POST", ((b"content-type", FORM),), (b"a=1",)),
     "form-with-token": Request(
@@ -126,7 +124,11 @@ REQUESTS: dict[str, Request] = {
         ),
         (MULTIPART,),
     ),
-    "bad-query-string": Request("/plain/", headers=((b"cookie", b"\xff"),)),
+    "bad-query-string": Request("/plain/", query=b"\xff"),
+    "large-body": Request("/plain/", "PUT", body=(b"x" * 100,)),
+    "exempt-post": Request("/exempt/", "POST"),
+    "csrf-done": Request("/csrf-done/"),
+    "broken-request-close": Request("/broken-request-close/"),
     "disconnect-early": Request("/plain/", disconnect="early"),
     "disconnect-later": Request("/wait/", disconnect="later"),
     "session-read": Request("/session-read/"),
@@ -226,7 +228,7 @@ async def send_to(app: Any, request: Request) -> Answer:
         "type": "http",
         "method": request.method,
         "path": request.path,
-        "query_string": b"",
+        "query_string": request.query,
         "headers": [(b"host", b"localhost"), *request.headers],
         "server": ("localhost", 80),
     }
@@ -246,6 +248,31 @@ async def answer(
     """The answer of a new ``"django"`` or ``"ours"`` handler to a request of ``REQUESTS``."""
     with override_settings(**{**SETTINGS, "MIDDLEWARE": middleware or [], **settings}):
         return await send_to(HANDLERS[whose](), REQUESTS[name])
+
+
+async def _twice(app: Any, request: Request) -> Answer:
+    await send_to(app, request)
+    return await send_to(app, REQUESTS["plain"])
+
+
+async def _twice_in_one_context(app: Any, request: Request) -> Answer:
+    async with ThreadSensitiveContext():
+        return await _twice(app, request)
+
+
+HOSTS: dict[str, Callable[[Any, Request], Awaitable[Answer]]] = {
+    "a-context-around-all": _twice_in_one_context,
+    "async-to-sync": lambda app, request: asyncio.to_thread(async_to_sync(_twice), app, request),
+}
+
+
+async def second_answers(host: str, name: str) -> tuple[Answer, Answer]:
+    """(ours, Django's) to a plain request after the request ``name``, under a host that gives both one
+    thread."""
+    with override_settings(**SETTINGS, MIDDLEWARE=[]):
+        ours = await HOSTS[host](HANDLERS["ours"](), REQUESTS[name])
+        django_s = await HOSTS[host](HANDLERS["django"](), REQUESTS[name])
+    return ours, django_s
 
 
 async def answers(
@@ -274,13 +301,55 @@ RECEIVERS: dict[str, tuple[Any, Any]] = {
 
 
 @contextlib.contextmanager
-def connected(name: str) -> Generator[None]:
+def connected(name: str, sender: Any = None) -> Generator[None]:
     signal, receiver = RECEIVERS[name]
-    signal.connect(receiver)
+    signal.connect(receiver, sender=sender)
     try:
         yield
     finally:
-        signal.disconnect(receiver)
+        signal.disconnect(receiver, sender=sender)
+
+
+def _wrapped(process_view: Any) -> Any:
+    def wrapped(*args: Any) -> Any:
+        return process_view(*args)
+
+    return wrapped
+
+
+@contextlib.contextmanager
+def traced_middlewares() -> Generator[None]:
+    """As a tracing package does it: the `process_view` of every loaded middleware is wrapped in a
+    synchronous function."""
+    import_string: Any = base.import_string  # ty: ignore[missing-attribute]
+
+    def traced(path: str) -> Any:
+        loaded = import_string(path)
+        return type(loaded.__name__, (loaded,), {"process_view": _wrapped(loaded.process_view)})
+
+    with mock.patch.object(base, "import_string", traced):
+        yield
+
+
+class ProjectView(MiddlewareMixin):
+    """A project's middleware with a synchronous ``process_view``."""
+
+    def process_view(self, request: Any, callback: Any, args: Any, kwargs: Any) -> None:
+        site.seen("project process_view")
+
+
+class SyncOnly:
+    """A synchronous middleware: Django runs what is around it in the thread."""
+
+    sync_capable = True
+    async_capable = False
+
+    def __init__(self, get_response: Any) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: Any) -> Any:
+        site.seen("synchronous middleware")
+        return self.get_response(request)
 
 
 class ProjectMiddleware(XFrameOptionsMiddleware):
@@ -292,11 +361,23 @@ class ProjectMiddleware(XFrameOptionsMiddleware):
 
 
 class BlockingMessages(CookieStorage):
-    """A message storage whose ``update`` does something of its own."""
+    """A message storage of the project."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        site.seen("own storage")
+        super().__init__(*args, **kwargs)
 
     def update(self, response: Any) -> Any:
         site.seen("own update")
         return super().update(response)
+
+
+class SessionStore(CookieSession):
+    """The session engine ``tests.support.asgi.run``: something of its own when it is created."""
+
+    def __init__(self, session_key: Any = None) -> None:
+        site.seen("own session")
+        super().__init__(session_key)
 
 
 # `django.contrib.auth` cannot be imported in the test process, whose settings do not install it.

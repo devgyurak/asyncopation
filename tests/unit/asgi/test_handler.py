@@ -2,16 +2,20 @@
 
 import pytest
 from django.conf import settings
+from django.core.handlers.asgi import ASGIHandler as DjangoHandler
 from django.test import override_settings
 
+from asyncopation._django.middleware import NATIVE
 from tests.support.asgi.run import (
     HANDLERS,
+    HOSTS,
     MIDDLEWARES,
     RECEIVERS,
     REQUESTS,
     answer,
     answers,
     connected,
+    second_answers,
 )
 
 # Django's own warning about a file in an async response.
@@ -52,11 +56,14 @@ async def test_a_body_without_files_needs_no_thread_without_the_csrf_check(name)
 @pytest.mark.parametrize(
     ("name", "hops"),
     [
+        pytest.param("sync-view", 2, id="a-synchronous-view"),
         pytest.param("django-query", 2, id="a-query-of-django-s"),
         pytest.param("django-query-in-a-task", 2, id="a-query-of-django-s-in-a-task"),
         pytest.param("django-connect", 2, id="a-connection-of-django-s"),
+        pytest.param("django-failed-connect", 2, id="a-connection-whose-connect-failed"),
         pytest.param("django-open-connection", 2, id="a-query-on-an-open-connection"),
         pytest.param("cached", 2, id="a-cache-that-has-to-be-closed"),
+        pytest.param("open-cache", 1, id="a-cache-with-its-own-close"),
         pytest.param("stream", 1, id="a-streaming-response"),
         pytest.param("file", 2, id="a-file"),
         pytest.param("closing-response", 1, id="a-response-class-with-its-own-close"),
@@ -81,6 +88,61 @@ async def test_a_receiver_of_the_project_is_called_as_by_django(receiver, name):
     # then
     assert django_s.seen != []
     assert ours.visible == django_s.visible
+
+
+async def test_a_large_body_is_a_file_that_is_closed_in_a_thread():
+    # when
+    in_memory = await answer("ours", "large-body")
+    on_disk = await answer("ours", "large-body", FILE_UPLOAD_MAX_MEMORY_SIZE=10)
+    # then
+    assert (in_memory.hops, on_disk.hops) == (0, 1)
+
+
+@pytest.mark.parametrize("receiver", ["started-sync", "finished-sync"])
+async def test_a_receiver_connected_for_django_s_handler_is_called(receiver):
+    # when
+    with connected(receiver, sender=DjangoHandler):
+        ours, django_s = await answers("plain")
+    # then
+    assert django_s.seen != []
+    assert ours.visible == django_s.visible
+
+
+async def test_a_receiver_of_the_project_is_called_for_a_request_that_cannot_be_read():
+    # when
+    with connected("finished-sync"):
+        ours, django_s = await answers("bad-query-string")
+    # then
+    assert django_s.messages[0]["status"] == 400
+    assert django_s.seen != []
+    assert ours.visible == django_s.visible
+
+
+async def test_a_request_that_cannot_be_read_needs_no_thread():
+    # when
+    ours = await answer("ours", "bad-query-string")
+    # then: one hop is Django's log of the answer
+    assert ours.messages[0]["status"] == 400
+    assert ours.hops == 0
+
+
+async def test_a_request_that_fails_to_close_is_ignored():
+    # when
+    ours, django_s = await answers("broken-request-close")
+    # then
+    assert ours.hops == 0
+    assert ours.error == ""
+    assert ours.visible == django_s.visible
+
+
+@pytest.mark.parametrize("host", list(HOSTS))
+async def test_a_thread_that_requests_share_is_looked_after_as_by_django(host):
+    # given: a host in which the connection of an earlier request may still be open
+    # when
+    ours, django_s = await second_answers(host, "sync-view")
+    # then: the receivers of both signals run
+    assert django_s.hops == 2
+    assert ours.hops == 2
 
 
 async def test_the_response_and_the_request_are_closed_and_the_urlconf_is_reset():
@@ -111,3 +173,14 @@ async def test_the_setting_is_put_back_when_a_middleware_does_not_load():
         after = settings.MIDDLEWARE
     # then
     assert after is broken
+
+
+async def test_a_handler_that_loads_beside_another_puts_back_what_the_project_wrote():
+    # given: the setting as the other one has it while it loads
+    replaced = list(map(NATIVE.get, MIDDLEWARES))
+    # when
+    with override_settings(MIDDLEWARE=replaced):
+        HANDLERS["ours"]()
+        after = settings.MIDDLEWARE
+    # then
+    assert after == MIDDLEWARES

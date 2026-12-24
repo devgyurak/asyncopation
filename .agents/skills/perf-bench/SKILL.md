@@ -131,6 +131,8 @@ says to disable persistent connections under ASGI and to use the backend's pool,
 | `asgi-core-pool` | Django's pool; PostgreSQL only, `unavailable` on MySQL / MariaDB, where Django has none | `--connections` |
 | `asyncopation` | its own pool | `--connections` |
 
+`asyncopation` is also served by our ASGI handler; the other ASGI configs keep Django's (`ASYNCOPATION_ASGI_HANDLER=django`, ADR-0018).
+
 `--connections` defaults to 10. Say with every published number:
 - **PostgreSQL:** `asgi-core-pool` is Django's recommended set-up, so compare `asyncopation` with it. The
   difference to `asgi-core` contains the cost of a connection per request.

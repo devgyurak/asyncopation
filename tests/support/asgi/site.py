@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import io
 from typing import Any
+from unittest import mock
 
 from asgiref.sync import sync_to_async
 from django.contrib import messages
@@ -143,6 +145,23 @@ async def django_connect(request: Any) -> HttpResponse:
     return HttpResponse("connected")
 
 
+def _failed_connect() -> None:
+    """A connection of Django's that is open although `connect()` failed: no signal, no statement."""
+    handler = ConnectionHandler(
+        {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+    )
+    connection: Any = handler["default"]
+    failing = mock.patch.object(connection, "init_connection_state", side_effect=RuntimeError)
+    with failing, contextlib.suppress(RuntimeError):
+        connection.ensure_connection()
+    _disconnect(connection)
+
+
+async def django_failed_connect(request: Any) -> HttpResponse:
+    await sync_to_async(_failed_connect)()
+    return HttpResponse("failed")
+
+
 async def django_open_connection(request: Any) -> HttpResponse:
     await sync_to_async(_query_an_open_connection)()
     return HttpResponse("query")
@@ -151,6 +170,11 @@ async def django_open_connection(request: Any) -> HttpResponse:
 async def cached(request: Any) -> HttpResponse:
     await caches["closing"].aget("key")
     return HttpResponse("cached")
+
+
+async def open_cache(request: Any) -> HttpResponse:
+    """A cache with a client of its own that was used without a thread, as an async client is."""
+    return HttpResponse(type(caches["closing"]).__name__)
 
 
 async def form(request: Any) -> JsonResponse:
@@ -198,6 +222,15 @@ async def message_read(request: Any) -> HttpResponse:
     return HttpResponse(str([str(message) for message in messages.get_messages(request)]))
 
 
+async def csrf_done(request: Any) -> HttpResponse:
+    return HttpResponse(str(getattr(request, "csrf_processing_done", None)))
+
+
+async def broken_request_close(request: Any) -> HttpResponse:
+    request._stream = None  # `request.close()` raises, which `response.close()` ignores
+    return HttpResponse("closed")
+
+
 async def user(request: Any) -> HttpResponse:
     """With the authentication middleware: `request.user` is there, and is not loaded."""
     return HttpResponse(str("user" in vars(request)))
@@ -220,11 +253,16 @@ urlpatterns = [
     path("django-query/", django_query),
     path("django-query-in-a-task/", django_query_in_a_task),
     path("django-connect/", django_connect),
+    path("django-failed-connect/", django_failed_connect),
     path("django-open-connection/", django_open_connection),
     path("cached/", cached),
+    path("open-cache/", open_cache),
     path("form/", form),
     path("exempt-form/", csrf_exempt(form)),
     path("upload/", csrf_exempt(upload)),
+    path("exempt/", csrf_exempt(plain)),
+    path("csrf-done/", csrf_done),
+    path("broken-request-close/", broken_request_close),
     path("wait/", wait_for_ever),
     path("session-read/", session_read),
     path("session-write/", session_write),

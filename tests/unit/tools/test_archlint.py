@@ -67,6 +67,30 @@ def test_async_code_in_compile_layer_is_reported():
     assert codes == ["A105"]
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def f(handler, g):\n    return handler.adapt_method_mode(True, g)\n",
+        "def f(handler, g):\n    return getattr(handler, 'adapt_method_mode')(True, g)\n",
+    ],
+    ids=["attribute", "getattr"],
+)
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src/asyncopation/engine/execute.py", ["A106"]),
+        ("src/asyncopation/_django/middleware.py", ["A106"]),
+        ("src/asyncopation/_django/threads.py", []),
+        ("src/asyncopation/_django/handler.py", []),
+    ],
+)
+def test_only_the_asgi_handler_adapts_a_call_to_a_thread(source, path, expected):
+    # when
+    codes = lint_src_module(source, path=path)
+    # then
+    assert codes == expected
+
+
 def test_ledgered_internal_import_is_allowed():
     # given
     ledger = Ledger(

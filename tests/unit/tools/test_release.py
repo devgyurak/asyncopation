@@ -2,7 +2,16 @@
 
 import pytest
 
-from tools.release import ReleaseError, check_dist, main, release_notes, version_of_tag
+from tests.support.readme import README, relative_links
+from tools import release
+from tools.release import (
+    ReleaseError,
+    check_dist,
+    main,
+    pypi_readme,
+    release_notes,
+    version_of_tag,
+)
 
 CHANGELOG = """# Changelog
 
@@ -147,3 +156,38 @@ def test_a_copy_that_is_not_installed_has_no_version(monkeypatch):
     known = hasattr(asyncopation, "__version__")
     # then
     assert known is False
+
+
+@pytest.mark.parametrize(
+    ("link", "expected"),
+    [
+        (
+            "docs/guide/setup.md",
+            "https://github.com/devgyurak/asyncopation/blob/v1.2.0/docs/guide/setup.md",
+        ),
+        ("a.md#b", "https://github.com/devgyurak/asyncopation/blob/v1.2.0/a.md#b"),
+        ("https://example.com/a.md", "https://example.com/a.md"),
+        ("#quick-start", "#quick-start"),
+        ("mailto:someone@example.com", "mailto:someone@example.com"),
+        (
+            'a.md "A page"',
+            'https://github.com/devgyurak/asyncopation/blob/v1.2.0/a.md "A page"',
+        ),
+    ],
+)
+def test_the_readme_for_pypi_has_no_relative_link(link, expected):
+    # when
+    readme = pypi_readme("1.2.0", f"See [this]({link}).")
+    # then
+    assert readme == f"See [this]({expected})."
+
+
+def test_the_command_leaves_no_relative_link_in_the_readme(monkeypatch, tmp_path):
+    # given
+    copy = tmp_path / "README.md"
+    copy.write_text(README.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(release, "README", copy)
+    # when
+    code = main(["readme", "1.2.0"])
+    # then
+    assert (code, relative_links(copy.read_text(encoding="utf-8"))) == (0, [])

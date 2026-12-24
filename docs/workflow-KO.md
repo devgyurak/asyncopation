@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=26eb21c0c478 -->
+<!-- i18n: source=docs/workflow.md source-sha256=51ce16d300a0 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -151,7 +151,8 @@ API를 깰 수 있고, 그때는 CHANGELOG의 **Breaking** 항목에 적는다. 
 
 태그가 올라가면 `.github/workflows/release.yml`이 돈다. 태그가 버전 형식이고, 그 커밋이 `main`에 있으며
 거기서 CI를 통과했고, CHANGELOG에 해당 섹션이 있어야 진행한다(`tools/release.py`). 그다음 태그에서 버전을
-정하고(`pyproject.toml`은 `0.0.0` 그대로), 빌드하고, wheel을 한 번 설치해 보고, PyPI에 올린 뒤 GitHub
+정하고(`pyproject.toml`은 `0.0.0` 그대로), README의 상대 링크가 그 태그의 파일을 가리키게 바꾸고(PyPI는 저장소 없이
+README만 보여준다), 빌드하고, wheel을 한 번 설치해 보고, PyPI에 올린 뒤 GitHub
 릴리스를 만든다. 릴리스 본문은 CHANGELOG 섹션과 라벨별 머지된 PR 목록이다(`.github/release.yml`).
 
 **첫 릴리스 전에 한 번**, 다음 순서로:

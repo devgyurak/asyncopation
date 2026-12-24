@@ -1,0 +1,124 @@
+<!-- i18n: source=docs/guide/mysql.md source-sha256=99725f68a232 -->
+# MySQL과 MariaDB
+
+## 무엇이 설치되고 어떤 드라이버가 무엇을 실행하는가
+
+| 코드 | 드라이버 | 연결 |
+|---|---|---|
+| `aq()`, `aobjects`, `asave()`, `async_atomic`, ... | asyncmy | Asyncopation의 풀 |
+| `Model.objects`, `migrate`, admin, 동기 뷰, Django 자체의 `a*` 메서드 | mysqlclient | Django의 연결, 스레드마다 하나 |
+
+- **mysqlclient는 계속 설치해야 한다.** 운영 환경도 마찬가지다. `ENGINE = "django.db.backends.mysql"`이면 모델을 정의할 때
+  백엔드가 로드되므로, Django는 쿼리 전에 시작 시점부터 mysqlclient를 로드한다. Asyncopation 자체는 import하지 않는다.
+- 둘은 **settings 모듈 하나와 `DATABASES` 항목 하나**를 함께 쓴다. Asyncopation 전용 `ENGINE`은 없으며, mysqlclient를 뺀
+  이미지는 지원하지 않는다([ADR-0008](../adr/0008-compile-only-wrapper-reachability.md)).
+- 서버에는 **두 종류의 연결**이 붙는다. 워커 프로세스와 데이터베이스마다 풀의 `max_size`, `kill_on_cancel`을 쓰면 그 연결
+  하나, 그리고 Django의 동기 ORM을 실행하는 스레드마다 하나를 잡는다(얼마나 유지되는지는 `CONN_MAX_AGE`가 정한다).
+  Asyncopation을 쓰는 async 뷰만 처리하는 프로세스는 후자를 거의 열지 않는다. 보통은 세션과 인증이 연다.
+- 취소된 문장은 서버에 세션을 한동안 남길 수 있으므로 `max_connections`에 여유를 둔다([아래](#취소된-문장)).
+
+## 드라이버와 옵션
+
+두 서버 모두 `ENGINE`은 `django.db.backends.mysql`이다. `pip install "django-asyncopation[mysql]"`은 asyncmy와, MySQL 8의
+기본 `caching_sha2_password` 로그인에 필요한 `cryptography`를 설치한다.
+
+`OPTIONS`는 mysqlclient와 함께 쓰며 `asyncmy.connect`를 기준으로 검사한다. mysqlclient만 아는 키는
+`ImproperlyConfigured`를 내고, asyncmy가 받기만 하고 무시하는 참 값의 `binary_prefix`도 그렇다. 값은 mysqlclient를 쓸 때와
+같게 디코딩된다(`TIME`은 `datetime.time`, 0000-00-00 날짜는 `None`).
+
+Django는 모든 `OPTIONS` 키를 `MySQLdb.connect`에 넘기므로 Asyncopation의 설정은 별도의 키에 둔다.
+
+```python
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.mysql",
+        # NAME, USER, PASSWORD, HOST ... 는 그대로
+        "ASYNCOPATION": {
+            "pool": {
+                "min_size": 1,
+                "max_size": 10,
+                "timeout": 30.0,
+                "max_waiting": 0,
+                "max_idle": 3600,
+            },
+            "kill_on_cancel": False,
+        },
+    }
+}
+```
+
+| 풀 옵션 | |
+|---|---|
+| `min_size`, `max_size` | 열어 두는 연결 수와 최대 연결 수 |
+| `timeout` | 쿼리가 연결을 기다리는 시간(초). 넘으면 `OperationalError` |
+| `max_waiting` | 동시에 기다릴 수 있는 수. 0이면 제한 없음 |
+| `max_idle` | 연결이 유휴 상태로 있을 수 있는 시간(초). 넘으면 새 연결로 바꾼다. PostgreSQL의 `max_lifetime` 같은 총 수명이 아니다 |
+
+위 값이 기본값이다. PostgreSQL 별칭에 `ASYNCOPATION` 키를 쓰면 `ImproperlyConfigured`가 난다.
+
+## 취소된 문장
+
+태스크는 타임아웃, 실패한 `TaskGroup`, 또는 클라이언트 연결이 끊겼을 때 Django의 ASGI 핸들러가 취소한다. 그러면 asyncmy는
+연결을 닫고(재연결 비용이 든다) **서버는 그 문장을 계속 실행한다**. 서버는 다음에 그 연결에 쓸 때에야 끊긴 것을 알아채므로
+쓰기와 행 락 대기는 끝까지 실행된다.
+
+- **행 락 대기**는 락을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어진다. MySQL의 메타데이터 락
+  대기는 `lock_wait_timeout`까지 이어지고, MariaDB는 약 1초 안에 알아챈다. 트랜잭션이 잡은 락도 그때까지 남는다.
+- **`SLEEP()`**은 약 5초, `GET_LOCK()`은 약 1초 안에 반환하지만 문장은 계속된다. 행마다 도는 `SLEEP()`은 남은 행마다
+  실행된다(MySQL 8.4와 MariaDB 11.8에서 측정).
+- **트랜잭션 밖에서** 취소된 쓰기는 **그대로 커밋될 수 있다**.
+- 세션은 문장이 끝날 때까지 남으므로 서버의 연결이 `max_size`보다 많을 수 있다.
+
+**이런 문장을 제한하려면** `OPTIONS["init_command"]`로 서버에 제한을 둔다. MariaDB의 `max_statement_time`(초 단위,
+`SET SESSION max_statement_time = 30`)은 모든 문장에 적용된다. MySQL의 `max_execution_time`(밀리초 단위)은 `SELECT`에만
+적용되므로 쓰기는 락 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`).
+
+**아예 멈추려면** `"kill_on_cancel": True`를 켠다. 취소된 문장, 버려진 스트림, 제때 끝까지 읽지 못한 스트림 때문에 연결이
+닫히면 드라이버가 `KILL CONNECTION`으로 서버 세션을 끝낸다. 백그라운드 태스크 하나가 풀과 별도인 자기 연결 하나로 보내며,
+`async_atomic` 안에서는 가장 바깥 블록을 나갈 때 보낸다.
+
+- 락은 서버가 트랜잭션을 롤백하고 나면 풀린다. 취소된 쓰기는 그 전에 끝난 경우에만 커밋된다.
+- 보내지 못한 KILL은 `asyncopation.drivers.mysql` logger에 WARNING으로 남는다.
+- **프록시나 로드 밸런서 뒤에서는 켜지 않는다.** 드라이버가 먼저 서버의 신원을 비교하고 프록시를 알아채면 옵션을 끄지만, 모든
+  프록시를 알아챌 수는 없다.
+- 데이터베이스 사용자에게 추가 권한은 필요 없다. `CONNECTION_ADMIN`이나 `SUPER`는 주지 않는다. 다른 사용자의 세션까지 끝낼
+  수 있게 된다.
+
+**`max_connections`의 여유:** 프로세스와 별칭마다 `max_size`에, 초당 취소 수 × 취소된 문장이 더 실행되는 시간(초, 최대 락
+대기 타임아웃)을 더한다. `kill_on_cancel`을 켜면 하나에, 초당 취소 수 × KILL과 롤백에 걸리는 시간(보통 1초 미만, 큰 쓰기는
+더 길다)을 더한다. 측정값은 [ADR-0003](../adr/0003-driver-contract.md)에 있다.
+
+## 일찍 끝나는 스트림
+
+`aiterator()`의 `async for`는 루프를 도는 동안 서버에서 읽는다. MySQL 프로토콜은 결과를 끝까지 읽어야 그 연결로 다른 일을 할
+수 있으므로, 루프를 일찍 나가면 비용이 든다. 요약하면 **루프가 일찍 멈출 수 있으면 쿼리를 제한하고(slicing, `LIMIT`),
+스트림을 쥔 generator는 순회하는 태스크에서 닫는다**(`async with contextlib.aclosing(gen()) as rows:`).
+
+| 루프가 끝나는 방식 | 트랜잭션 밖 | 트랜잭션 안 |
+|---|---|---|
+| `break` | 남은 결과를 최대 5초 읽고, 넘으면 연결을 바꾼다 | 남은 결과를 시간 제한 없이 읽는다 |
+| 루프 본문의 오류 | 연결을 바로 바꾼다 | 남은 결과를 시간 제한 없이 읽는다 |
+| 루프가 취소됨 | 연결을 바로 바꾼다 | 같다. 그래서 트랜잭션을 잃는다 |
+
+- 남은 결과가 크면 그만큼 오래 걸리고, 5초를 넘으면 `asyncopation.drivers.mysql`에 WARNING을 한 번 남긴다.
+- 스트림을 연 채 **가장 바깥 블록이 롤백하면** ROLLBACK은 남은 결과를 읽지 않고 연결을 닫는다. 서버는 알아채는 대로
+  롤백하고, 다음 쿼리는 새 연결을 연다.
+- **루프 본문의 오류 뒤** 서버가 문장 시간 제한이나 `KILL QUERY`가 아닌 오류(deadlock, 락 대기 시간 초과 등)로 읽기를
+  끝내면 트랜잭션을 잃는다. 루프의 오류에 note가 붙고, 블록의 다음 문장은 `TransactionManagementError`를 낸다.
+- **태스크가 취소되는 중에** 트랜잭션 안에서 스트림을 닫으면 최대 5초만 읽고, 넘으면 트랜잭션을 잃는다
+  (`OperationalError`). `except asyncio.CancelledError:`나 `finally` 안의 정리 코드, `Task.uncancel()` 없이 취소를 삼킨
+  태스크도 해당한다. 그래서 `asyncio.timeout`이 중첩 블록을 끊고 바깥 블록이 계속하면, 남은 결과를 읽는 데 5초가 넘을 때
+  바깥 트랜잭션을 잃는다. PostgreSQL은 cursor를 바로 닫으므로 바깥 블록이 커밋된다.
+- **닫지 않고 떠난 generator**는 나중에 이벤트 루프가 다른 태스크에서 닫는다. 가장 바깥 ROLLBACK은 그것을 기다리지 않는다.
+  COMMIT과 savepoint는 기다린다. 태스크가 취소되는 중이면 최대 5초이고 넘으면 `TransactionManagementError`이며, 기다리는
+  중에 취소되면 바로 롤백한다.
+- **느리게 소비하면** 서버의 `net_write_timeout` 때문에 연결을 잃을 수 있다.
+
+**`DISABLE_SERVER_SIDE_CURSORS`**면 쿼리를 실행할 때 결과를 읽으므로 쿼리 하나는 남기는 것이 없다. `CALL`의 뒤쪽 결과는 close
+때 여전히 읽는다. ROLLBACK은 스트림을 먼저 닫고, ROLLBACK, COMMIT, savepoint는 다른 태스크가 닫고 있는 스트림을 시간
+제한 없이 기다린다.
+
+## 세션 상태
+
+직접 설정한 상태는 연결이 풀로 돌아간 뒤에도 남는다. `UNLOCK TABLES`가 없는 `LOCK TABLES`, `SET SESSION`이 그렇다.
+드라이버는 추적하지 않는다. 모든 연결에 필요한 설정은 `OPTIONS["init_command"]`에 둔다.

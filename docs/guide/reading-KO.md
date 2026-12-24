@@ -1,0 +1,223 @@
+<!-- i18n: source=docs/guide/reading.md source-sha256=39f6794f108c -->
+# 데이터 읽기
+
+`aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
+드라이버가 실행한다.
+
+```python
+from asyncopation import aq
+
+books = await aq(Book.objects.filter(published=True).order_by("title")).alist()
+book = await Book.aobjects.aget(pk=1)  # 모델에 `aobjects = AsyncObjects()`를 선언한 경우
+how_many = await Book.aobjects.filter(published=True).acount()
+titles = await aq(Book.objects.values_list("title", flat=True)).alist()
+```
+
+메서드는 `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`,
+`acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()`, `async for`이고 `select_related()`와
+`prefetch_related()`를 지원한다. [related manager](#related-manager와-generic-relation)에도 쓸 수 있다.
+
+## 쿼리하지 않고 예외를 내는 것
+
+- **로드하지 않은 관계나 필드**를 읽으면 `FieldFetchBlocked`가 난다. Django의 메시지에 `afetch()`를 안내하는 note가
+  붙는다. 쿼리에서 함께 로드하거나(`select_related()`, `prefetch_related()`) 나중에 [`afetch()`](relations-KO.md)로
+  로드한다.
+- **동기 평가**(`list(aq(qs))`, `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, `aq(qs)[::2]` 같은 step 슬라이스)는
+  `asyncopation.SyncEvaluationError`를 낸다.
+- **`raw()`**는 `NotImplementedError`를 낸다. 이후의 Django가 추가하는 `a*` 메서드도 Asyncopation이 구현하기 전까지는
+  그렇다.
+
+## `aq()`가 QuerySet을 다루는 방식
+
+- **복제본**을 감싸므로 `alist()`는 넘겨받은 QuerySet의 캐시를 채우지 않는다. 클래스 속성에 보관한 QuerySet이 이후
+  요청에 오래된 행을 돌려주는 일이 없다. 조합도 같다(`aq(Book.objects.none()) | qs`, `.union(qs)`. Django는 여기서
+  `qs` 자체를 돌려준다). 매니저가 막 만든 QuerySet은 그대로 쓴다. 직접 만든 `Manager.get_queryset()`과 체이닝 메서드는
+  Django의 것처럼 새 QuerySet을 돌려줘야 한다.
+- 결과 캐시가 **이미 채워진** QuerySet(prefetch된 related manager, 동기로 평가된 QuerySet)은 읽기만 한다. 그 인스턴스는
+  로드될 때의 fetch mode를 유지하며, 그 모드는 동기로 지연 로드할 수 있다.
+- `|`, `&`, `^`에서는 래퍼를 **왼쪽에** 둔다. `QuerySet | aq(...)`는 Django의 연산자를 실행해 예외를 내는 모드가 없는 일반
+  QuerySet을 돌려준다.
+- **인자 안의** 래퍼(`Prefetch(queryset=aq(...))`, 리스트, `Q`)는 지원하지 않는다. `.queryset`을 넘긴다.
+- 일치할 수 없는 QuerySet(`.none()`, `pk__in=[]`)은 문장을 실행하지 않지만, 처음이라면 그 데이터베이스의 풀을 연다.
+
+## 인스턴스의 fetch mode
+
+`aq()`와 `aobjects`는 Django의 `FETCH_RAISE`에, 한 쿼리가 어떤 인스턴스들을 로드했는지 기억하는 기능을 더한 모드를
+쓴다([ADR-0010](../adr/0010-async-fetch-modes-afetch.md)). 그래서 `afetch()`가 그 인스턴스 전체의 관계를 쿼리 한 번으로
+로드한다. Django의 `FETCH_RAISE`인 QuerySet을 넘겨도 이 모드가 된다.
+
+- 인스턴스는 **생성이 끝난 뒤에야** 이 모드를 받는다. `__init__`, `pre_init` / `post_init` 핸들러, `super().from_db()`가
+  반환되기 전의 `from_db()` 오버라이드는 Django의 기본 모드를 본다. 그곳의 지연 접근은 이벤트 루프에서
+  `SynchronousOnlyOperation`을 낸다(sync ORM이라면 쿼리한다).
+- `fetch_mode`를 받는 **`from_db()` 오버라이드**는 그것을 `super().from_db()`에 넘겨야 한다. 넘기지 않으면 Django와
+  같이 인스턴스가 `FETCH_ONE`으로 남는다. 받지 않는 오버라이드의 인스턴스도 여기서는 예외를 내는 모드를 받고(sync ORM은
+  `FETCH_ONE`으로 둔다), 오버라이드가 직접 설정한 모드는 이것으로 바뀐다.
+- **pickle한** 인스턴스는 모드를 import 경로로 가리키므로, unpickle하려면 Asyncopation이 설치돼 있어야 한다.
+
+## 많은 행 읽기: `aiterator()`
+
+`aq()` QuerySet에 대한 `async for`는 Django처럼 모든 행을 먼저 로드하고 보관한다. `aiterator()`는 서버에서
+`chunk_size`행씩 읽고 아무것도 보관하지 않는다.
+
+```python
+import contextlib
+
+async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500)) as books:
+    async for book in books:
+        ...
+```
+
+- 순회가 끝날 때까지 연결 하나를 잡고 있다. 루프를 일찍 빠져나가면 `aclosing`이 연결을 즉시 놓아준다.
+  `aclosing`이 없으면 이벤트 루프가 나중에 제너레이터를 닫는다.
+- 루프 안의 쿼리는 풀에서 두 번째 연결을 빌린다. 이런 루프들이 풀의 연결을 모두 잡고 있으면 그 쿼리들은
+  풀의 타임아웃까지 기다린다. `max_size`는 동시에 도는 루프 수보다 크게 잡는다.
+- `async_atomic` 안에는 트랜잭션의 연결 하나뿐이므로 루프 안의 쿼리는 `ConcurrentQueryError`를 낸다.
+  그 안에서 `prefetch_related()`를 쓰면 `aiterator()`는 대신 첫 청크 전에 모든 행을 가져와 끝날 때까지
+  보관하고(인스턴스는 그래도 청크 단위로 만든다), 루프 안에서 다른 쿼리를 실행할 수 있다.
+  중첩 블록이 끝나면 그 안에서 시작한 스트림은 닫힌다. `prefetch_related()` 때문에 가져온 행은 바깥
+  블록에서 계속 읽을 수 있다.
+- `prefetch_related()`와 `afetch()`는 청크 하나 단위로 관계를 로드한다.
+
+## `ain_bulk()`
+
+`ain_bulk(field_name=...)`는 `defer()` / `only()`가 뺀 `field_name`을 행과 함께 가져온다. Django는
+객체마다 쿼리 하나로 로드한다. 키로 쓴 관계(`author`)는 대신 로드해 주지 않으므로(`FieldFetchBlocked`)
+`select_related("author")`를 붙이거나 컬럼(`author_id`)을 쓴다.
+
+## `prefetch_related()`
+
+`prefetch_related()`는 Django와 같은 것을 받는다. 이름, 중첩 lookup, QuerySet(슬라이스 포함)과 `to_attr`를
+가진 `Prefetch` 객체, `GenericPrefetch`, 그리고 모든 관계(양방향 외래 키와 일대일, 다대다, generic 외래 키,
+generic relation)를 지원하며 Django와 같은 문장을 실행한다.
+
+```python
+authors = await Author.aobjects.prefetch_related(
+    "books__tags",
+    Prefetch("books", Book.objects.filter(published=True), to_attr="published"),
+).alist()
+[book.title for book in authors[0].published]  # 쿼리 없음
+```
+
+동기 ORM과 다른 점은 다음과 같다. `only()` / `defer()`로 지연된 키는 행마다 한 번이 아니라 모든 행에 대해
+쿼리 한 번으로 로드한다. 로드된 객체는 `Prefetch` QuerySet의 `fetch_mode()`와 관계없이 Asyncopation이
+로드하는 다른 객체처럼 지연 접근 시 예외를 낸다(`await obj.afetch(...)`를 쓰라). prefetch가 실패하거나
+취소되면 다음 `alist()`는 QuerySet 전체를 다시 실행한다. 직접 만든 prefetcher(`get_prefetch_querysets`
+메서드를 가진 속성)와, 매니저를 만드는 부분을 재정의한 Django 관계 디스크립터의 서브클래스는
+`NotImplementedError`를 낸다. 평가 밖에서 쓰는 async 함수(`prefetch_related_objects()`)는 아직 없다.
+
+## `aobjects`: 매니저 수준
+
+`aobjects = AsyncObjects()`를 선언한 모델(서드파티 모델은 `AsyncObjects.attach(Model)`)에는
+`objects` 옆에 매니저 수준 객체가 생긴다(ADR-0009). 이 객체는 Django `Manager`가 아니며 `objects`를
+대체하지 않는다. 모델의 기본 매니저에 바인딩되어 그 매니저처럼 동작한다.
+
+- QuerySet 메서드는 `AsyncQuerySet`을 돌려준다(`Book.aobjects.filter(...)`, 사용자 QuerySet의
+  메서드). 매니저에만 정의된 메서드도 마찬가지다(`Book.aobjects.published()`).
+  `Book.aobjects.all()`은 `Book.objects.all()`처럼 매니저의 `all()` 오버라이드를 따른다.
+- evaluator를 쓸 수 있다: `await Book.aobjects.aget(pk=1)`, `alist()`, `afirst()`, `acount()`,
+  `aexists()`. 매니저에서처럼 호출할 때마다 쿼리를 따로 실행한다.
+- 매니저가 할 수 없는 일은 먼저 `.all()`을 거친다: 슬라이싱(`Book.aobjects.all()[:20]`), `|` / `&` /
+  `^`, `.queryset`, `async for`.
+- `Book.aobjects.db_manager("replica")`는 사용자 서브클래스를 유지하고, `aq(Book.aobjects)`는 새
+  `AsyncQuerySet`이다.
+- Django 매니저가 정의한 코루틴과 async generator(`UserManager.acreate_user`,
+  `aget_by_natural_key`)는 `sync_to_async`(스레드)에서 실행되므로 `NotImplementedError`를 낸다.
+  코루틴이나 async generator를 반환하는 매니저 메서드도 마찬가지다.
+- 동기로 쿼리하는 매니저 메서드나 QuerySet 메서드(`create_user`, `get_by_natural_key`,
+  `return self.first().title`)는 여전히 `SynchronousOnlyOperation`을 낸다.
+
+async 매니저 로직은 서브클래스에 작성한다. 서브클래스는 `self`로 QuerySet API에 닿고 I/O는
+evaluator로 하므로 스레드 홉이 없다.
+
+```python
+from asyncopation import AsyncObjects
+
+
+class BookAsyncObjects(AsyncObjects):
+    async def apublished_by(self, author):
+        return await self.filter(author=author, published=True).alist()
+
+    async def aget(self, *args, **kwargs):  # 평가 메서드를 오버라이드할 수 있다
+        return await super().aget(*args, **kwargs)
+
+
+class Book(models.Model):
+    aobjects = BookAsyncObjects()  # 서드파티 모델이면 BookAsyncObjects.attach(Book)
+```
+
+서브클래스에 대해 알아 둘 점:
+
+- `self.model`은 객체를 읽어 온 클래스다(자식 모델이나 프록시 모델은 자기 클래스에 바인딩된다).
+  `model`과 `name`은 다시 정의할 수 없다(`TypeError`).
+- `_asyncopation_`으로 시작하는 이름은 바인딩 장치용으로 예약되어 있다. 검사하지 않으므로
+  서브클래스에 이런 이름을 정의하지 않는다.
+- `super()`는 `AsyncObjects`가 정의한 것(evaluator)에만 닿는다. 프록시되는 이름에는 닿지 않는다.
+  매니저 자신의 메서드는 `super().__getattr__("published")(...)`로, QuerySet 메서드는
+  `aq(self).filter(...)`로 호출한다.
+- evaluator 오버라이드는 매니저 수준 호출에만 적용된다. `Book.aobjects.filter(...).aget()`과
+  `aq(Book.aobjects).aget()`은 `AsyncQuerySet`으로 가므로 오버라이드를 거치지 않는다.
+  `Manager.get`을 오버라이드해도 `Book.objects.filter().get()`이 바뀌지 않는 것과 같다. 접근 제어용
+  오버라이드라면 체이닝 메서드까지 다뤄야 한다.
+
+async `create_user`는 `return await self.acreate(username=username,
+password=make_password(password))` 같은 서브클래스 메서드로 만든다. `make_password`는
+이벤트 루프에서 해시를 계산하므로, 그 CPU 시간 동안 루프를 막는다.
+
+`aobjects`는 교체되어 쓰이지 않는 모델을 거부하지 않으므로, 실제로 사용하는 모델에 붙여야 한다.
+
+## related manager와 generic relation
+
+`aq()`는 QuerySet을 받듯이 related manager도 받는다. 역방향 외래 키, 양방향 다대다, composite pk의
+역방향 외래 키, generic relation 모두 모든 평가 메서드와 체이닝이 된다. prefetch된 manager는 sync
+manager처럼 prefetch 캐시에서 읽으며 SQL을 실행하지 않는다.
+
+```python
+books = await aq(author.books.filter(published=True)).alist()
+tags = await aq(book.tags).acount()
+has_editions = await aq(book.editions).aexists()  # composite pk의 역방향 외래 키
+```
+
+generic relation(`GenericRelation`, 예: `author.comments`)은 `aq()`가 실행되기 전에 ContentType이
+필요하다. Django의 descriptor가 `author.comments`를 읽을 때 ContentType을 조회하고, ContentType
+캐시가 비어 있으면 그 조회는 동기 쿼리이므로 코루틴에서는 `SynchronousOnlyOperation`을 낸다. 먼저
+`aprime_content_types()`로 Django의 캐시를 채워라. 이 헬퍼는 조회를 Asyncopation의 드라이버에서
+실행한다(ADR-0012).
+
+```python
+import asyncopation
+
+# 시작할 때 한 번(예: lifespan 핸들러에서 `await asyncopation.setup()` 다음에):
+# default 데이터베이스의 모든 ContentType 행, 쿼리 하나
+await asyncopation.aprime_content_types()
+
+# 또는 모델별로. 이미 캐시된 모델은 쿼리가 없다
+await asyncopation.aprime_content_types(Author, Book)
+
+# 데이터베이스별로: 캐시는 alias별이고, descriptor는 인스턴스를 읽어 온 별칭을 읽는다
+await asyncopation.aprime_content_types(Author, using="replica")
+comments = await aq(author.comments).alist()  # "replica"에서 읽은 author
+```
+
+- 인자 없이 부르면(빈 리스트를 풀어 넘긴 `aprime_content_types(*[])`도 같다) 별칭의 행을 읽지만
+  **누락된 행은 알리지 않는다**. ContentType 행이 없는 모델은
+  generic relation을 읽을 때 여전히 쿼리한다(그리고 `SynchronousOnlyOperation`을 낸다). 누락을
+  알리려면 모델을 넘겨라. 행이 없는 모델은 찾은 행을 캐시한 뒤 `ContentType.DoesNotExist`를 낸다.
+  헬퍼는 행을 만들지 않는다(Django 자신의 조회는 만든다). `migrate`를 실행하라.
+- 인스턴스를 넘겨도 그 인스턴스를 읽어 온 별칭이 채워지지는 않는다. `using=instance._state.db`를
+  넘겨라.
+- `using=None`은 라우터가 ContentType에 고르는 별칭을 채운다. generic relation을 거치는
+  조인(`Book.objects.filter(comments__body=...)`)이 Django가 SQL을 만드는 동안 읽는 별칭도 이것이며,
+  캐시가 비어 있으면 그 조인은 `CompileOnlyConnectionError`를 낸다.
+- 캐시는 프로세스 전역이고 Django는 `ContentType.objects.clear_cache()`(`flush`,
+  `TransactionTestCase`, `remove_stale_contenttypes`)에서 비운다. 그 뒤에는 다시 채워라.
+- `INSTALLED_APPS`에 `django.contrib.contenttypes`가 있어야 한다(없으면 `ImproperlyConfigured`).
+  `import asyncopation`은 그것을 import하지 않는다.
+
+## Django의 deprecation 경고
+
+일부 경고는 호출한 줄이 아니라 Asyncopation 파일을 가리킨다. 인자 없는 `select_related()`, 컬럼 별칭의 `%`, JSONField
+`exact=None`, `fetch_mode`를 받지 않는 `from_db()` 오버라이드가 그렇다. (앞의 두 경우는 직접 정의한 QuerySet이나 매니저
+메서드가 deprecated 호출을 하면 올바르게 가리킨다.) 그래서 경고를 켜면(`-W default`, `python -X dev`) 프로세스당 한 번,
+`from_db()` 경고는 모델당 한 번만 표시되고, 사용자 모듈로 범위를 정한 `filterwarnings` 규칙은 맞지 않는다. 메시지나
+범주로 필터링하고, 호출한 줄이 담긴 트레이스백이 필요하면 `-W error`로 실행한다. 알려진 제한 사항이다
+([ADR-0006](../adr/0006-public-api-attachment.md) Decision 2, #84).

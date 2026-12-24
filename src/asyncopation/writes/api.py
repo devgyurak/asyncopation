@@ -53,7 +53,8 @@ def asave(
     update_fields: Iterable[str] | None = None,
 ) -> Coroutine[Any, Any, None]:
     """Save the model instance ``obj``, as ``obj.save()`` with the same arguments: an UPDATE or an
-    INSERT per table, ``pre_save`` / ``post_save`` with ``Signal.asend``.
+    INSERT per table, ``pre_save`` / ``post_save`` with ``Signal.asend``. Not to be confused with Django's
+    ``obj.asave()``, which saves on Django's own connection, outside an ``async_atomic`` block.
 
     A model that overrides ``save()`` needs its async twin, an ``asave()`` decorated with
     :func:`asave_override`, which this function then calls; without one it raises

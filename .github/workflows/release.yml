@@ -64,6 +64,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           uv version --frozen "$VERSION"
+          python3 -m tools.release readme "$VERSION"
           uv build --no-sources
           python3 -m tools.release check-dist "$VERSION" dist
       - name: the wheel installs and knows its version

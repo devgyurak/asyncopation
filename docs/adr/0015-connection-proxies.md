@@ -90,7 +90,7 @@ added without changing this decision.
    client connection, idle ones included.
 
 ## Consequences
-- The README has the table and the settings; a user of a hosted pooler can tell which row applies.
+- The user guide ([proxies](../guide/proxies.md)) has the table and the settings; a user of a hosted pooler can tell which row applies.
 - A leak of session state in transaction mode stays the user's to avoid. The driver itself sets nothing
   that was seen to leak except `assume_role`, excluded above; `TIME_ZONE` is tracked.
 - A new proxy version is a deliberate update: the version tests fail until the measurements ran again.

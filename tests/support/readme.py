@@ -1,17 +1,30 @@
-"""Run the python snippets of a README section (documentation that cannot rot)."""
+"""Run or compile the python snippets of the README and the user guide, and follow their links
+(documentation that cannot rot)."""
 
 from __future__ import annotations
 
 import ast
 import asyncio
+import importlib
 import inspect
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-README = Path(__file__).resolve().parents[2] / "README.md"
+import asyncopation
+
+ROOT = Path(__file__).resolve().parents[2]
+README = ROOT / "README.md"
+GUIDE = ROOT / "docs" / "guide"
+PAGES = sorted([README, ROOT / "README-KO.md", *GUIDE.glob("*.md")])
+PAGE_NAMES = [str(page.relative_to(ROOT)) for page in PAGES]
 _FENCE = re.compile(r"```python\n(.*?)```", re.DOTALL)
+
+
+def page_snippets(name: str) -> list[str]:
+    """The ```python blocks of a page."""
+    return _FENCE.findall((ROOT / name).read_text(encoding="utf-8"))
 
 
 def section_snippets(heading: str, readme: Path = README) -> list[str]:
@@ -44,15 +57,39 @@ def run_snippets(snippets: list[str]) -> SnippetRun:
     return SnippetRun(None)
 
 
-def names_imported_from(snippets: list[str], module: str) -> list[str]:
-    """The names the snippets import with ``from <module> import ...``."""
-    return [
-        alias.name
-        for snippet in snippets
-        for node in ast.walk(ast.parse(snippet))
-        if isinstance(node, ast.ImportFrom) and node.module == module
-        for alias in node.names
-    ]
+def unknown_imports(snippets: list[str]) -> list[str]:
+    """The names the snippets import from ``asyncopation`` or a module of it, or read as ``asyncopation.<name>``,
+    that are not public there."""
+    unknown = []
+    for snippet in snippets:
+        for node in ast.walk(ast.parse(snippet)):
+            match node:
+                case ast.Attribute(value=ast.Name(id="asyncopation"), attr=name):
+                    unknown += [f"asyncopation.{name}"] if name not in asyncopation.__all__ else []
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            if node.module.split(".")[0] != "asyncopation":
+                continue
+            module = importlib.import_module(node.module)
+            public = getattr(module, "__all__", dir(module))
+            unknown += [f"{node.module}.{a.name}" for a in node.names if a.name not in public]
+    return unknown
+
+
+_COMMENT = re.compile(r"[ \t]*(?<!\S)#[ \t].*$", re.MULTILINE)
+
+
+def code_without_comments(name: str) -> list[str]:
+    """Every fenced block of a page with its language: a translation may change the comments only."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return [_COMMENT.sub("", block) for block in re.findall(r"```(.*?)```", text, re.DOTALL)]
+
+
+SOURCE_PAGES = [name for name in PAGE_NAMES if not name.endswith("-KO.md")]
+
+
+def korean(name: str) -> str:
+    return name.replace(".md", "-KO.md")
 
 
 def compile_errors(snippets: list[str]) -> list[str]:
@@ -64,3 +101,39 @@ def compile_errors(snippets: list[str]) -> list[str]:
         except SyntaxError as exc:
             errors.append(str(exc))
     return errors
+
+
+_LINK = re.compile(r"\]\(\s*([^)\s]+)")
+
+
+def _anchors(page: Path) -> set[str]:
+    """The heading anchors of a page as GitHub makes them (no page repeats a heading)."""
+    text = re.sub(r"```.*?```", "", page.read_text(encoding="utf-8"), flags=re.DOTALL)
+    headings = re.findall(r"^#+ (.*)$", text, re.MULTILINE)
+    return {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in headings}
+
+
+def broken_links(name: str) -> list[str]:
+    """The relative links of a page that lead to no file or to no heading."""
+    page = ROOT / name
+    broken = []
+    for link in _LINK.findall(page.read_text(encoding="utf-8")):
+        if link.startswith(("http://", "https://")):
+            continue
+        path, _, anchor = link.partition("#")
+        target = (page.parent / path).resolve() if path else page
+        if not target.exists() or (anchor and anchor not in _anchors(target)):
+            broken.append(link)
+    return broken
+
+
+def relative_links(text: str) -> list[str]:
+    """The link targets that lead nowhere without the repository around the page."""
+    return [link for link in _LINK.findall(text) if not re.match(r"[a-z]+:|#", link)]
+
+
+def names_missing_from_the_reference(module: Any, name: str) -> list[str]:
+    """The public names of ``module`` that no table of the API reference has as code."""
+    rows = re.findall(r"^\|.*$", (ROOT / name).read_text(encoding="utf-8"), re.MULTILINE)
+    code = " ".join(span for row in rows for span in re.findall(r"`[^`]+`", row))
+    return [public for public in module.__all__ if not re.search(rf"\b{public}\b", code)]

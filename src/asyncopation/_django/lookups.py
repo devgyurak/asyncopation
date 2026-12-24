@@ -2,7 +2,8 @@
 
 Django filters the related rows with a ``TupleIn`` whose right side becomes one ``Tuple`` and one
 ``Value`` expression per key, each compiled on its own: most of the CPU time of a large load. For a
-key of one column the SQL is always ``((%s), (%s), ...)``, so it is written directly here.
+key of one column the SQL is ``((%s), (%s), ...)``, with ``(NULL)`` for a key prepared to None, so it is
+written directly here.
 """
 
 # Ported from django/db/models/fields/tuple_lookups.py::TupleIn.process_rhs @ 6.1.3
@@ -10,12 +11,13 @@ key of one column the SQL is always ``((%s), (%s), ...)``, so it is written dire
 # Changes: for one column, the text that `Tuple` (a `Func`) and `Value` compile to is written directly,
 # with the parameters `Value.as_sql` prepares and its `NULL` for a key prepared to None. Everything
 # else goes to Django's method: a composite key, a subquery, a key that is an expression, a field with
-# its own placeholder, no key at all.
+# its own placeholder or that raises EmptyResultSet or FullResultSet for a key, no key at all.
 
 from __future__ import annotations
 
 from typing import Any
 
+from django.core.exceptions import EmptyResultSet, FullResultSet
 from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-not-found] - missing from django-types
 
 __all__ = ["KeyIn"]
@@ -37,6 +39,9 @@ class KeyIn(TupleIn):
             or any(hasattr(key, "as_sql") for key in keys)
         ):
             return super().process_rhs(compiler, connection)
-        prepared = [field.get_db_prep_value(key, connection=connection) for key in keys]
+        try:
+            prepared = [field.get_db_prep_value(key, connection=connection) for key in keys]
+        except (EmptyResultSet, FullResultSet):  # `Func.as_sql` replaces what a key raised
+            return super().process_rhs(compiler, connection)
         placeholders = ", ".join(["(NULL)" if value is None else "(%s)" for value in prepared])
         return f"({placeholders})", tuple(value for value in prepared if value is not None)

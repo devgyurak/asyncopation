@@ -38,6 +38,8 @@ NOON = dt.datetime(2026, 1, 2, 12, tzinfo=dt.UTC)
         pytest.param("prepared-to-none", [(2,), (1,), (2,)], id="a-key-prepared-to-null"),
         pytest.param("integer", EXPRESSIONS["value"], id="a-value-expression"),
         pytest.param("integer", EXPRESSIONS["sql"], id="a-sql-expression"),
+        pytest.param("empty", [(1,), (2,), (3,)], id="a-key-that-raises-empty-result-set"),
+        pytest.param("full", [(1,), (2,), (3,)], id="a-key-that-raises-full-result-set"),
         pytest.param("unequal", [(1,), (2,)], id="prepared-values-that-refuse-equality"),
     ],
 )

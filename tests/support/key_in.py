@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.core.exceptions import EmptyResultSet, FullResultSet
 from django.db import models
 from django.db.models import F, Value
 from django.db.models.expressions import ColPairs, RawSQL  # ty: ignore[missing-module-member]
@@ -58,6 +59,21 @@ class NothingField(models.IntegerField):
         return None if value == 2 else value
 
 
+class EmptyField(models.IntegerField):
+    """A field that raises for one value."""
+
+    error: type[Exception] = EmptyResultSet
+
+    def get_db_prep_value(self, value: Any, connection: Any, prepared: bool = False) -> Any:
+        if value == 2:
+            raise self.error
+        return value
+
+
+class FullField(EmptyField):
+    error = FullResultSet
+
+
 def _columns(model: Any, *names: str) -> tuple[Any, list[Any]]:
     return model, [model._meta.get_field(name) for name in names]
 
@@ -78,6 +94,8 @@ COLUMNS: dict[str, Any] = {
     "composite": lambda: _columns(BookEdition, "book", "number"),
     "placeholder": lambda: _custom(PlaceholderField()),
     "prepared-to-none": lambda: _custom(NothingField()),
+    "empty": lambda: _custom(EmptyField()),
+    "full": lambda: _custom(FullField()),
     "unequal": lambda: _custom(UnequalField()),
 }
 EXPRESSIONS: dict[str, Any] = {

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=c874d4fa8726 -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=c9295d9cbddf -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 구문마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 구문이 병렬로 실행된다. `async_atomic`은 async
@@ -23,6 +23,31 @@ async def create_order(payload): ...
 
 블록은 `aq()` / `aobjects`의 읽기, 쓰기(`asave(obj)`, `acreate()`, `aupdate()` 등), 삭제, 커밋 훅을 묶는다. 데이터베이스마다
 독립된 블록을 갖는다. `@async_atomic`은 코루틴 함수만 데코레이트하며(아니면 `TypeError`), 호출할 때마다 별개의 블록이다.
+
+## Django 자체 메서드는 블록에 들어가지 않는다
+
+> **주의.** `obj.asave()`, `obj.adelete()`, 그리고 `objects`의 `a*` 메서드는 Django의 것이다. 스레드에서 Django 자체 연결로
+> 실행되고 따로 커밋되며, `async_atomic` 블록 안에서도 아무 예외를 내지 않는다.
+
+| 블록 안에서 | 블록이 롤백되면 |
+|---|---|
+| `await asave(obj)`, `await Tag.aobjects.acreate(...)` | 행이 사라진다 |
+| `await obj.asave()`, `await Tag.objects.acreate(...)` | **행이 남는다** |
+| `await adelete(obj)`, `await aq(qs).adelete()` | 행이 돌아온다 |
+| `await obj.adelete()`, `await qs.adelete()` | **행이 지워진 채로 남는다** |
+
+- **끝없이 기다릴 수 있다.** 같은 행에 `await asave(obj)`와 `await obj.asave()`를 이어 쓰면 블록 자신이 잡은 락을 기다린다.
+  PostgreSQL에는 기본 제한이 없고, MySQL과 MariaDB는 50초 뒤에 포기한다.
+- **블록이 쓴 것을 보지 못한다.** 블록도 그 결과를 다른 클라이언트가 쓴 것으로만 본다.
+- Django의 연결을 쓰는 다른 코드도 모두 같다. `sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드가 그렇다.
+
+`asave(obj)`와 `obj.asave()`는 헷갈리기 쉽다. Asyncopation으로 옮기는 코드에서는 찾아보라.
+
+```bash
+grep -rnE "\.(asave|adelete|acreate|aupdate|abulk_create|abulk_update|aget_or_create|aupdate_or_create)\(" --include="*.py" .
+```
+
+검색 결과 중 `aq(...)`나 `aobjects`의 호출, `@asave_override`를 붙인 모델의 `asave()`가 아닌 것은 모두 Django의 것이다.
 
 ## 한 번에 한 태스크
 

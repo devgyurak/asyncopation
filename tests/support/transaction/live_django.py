@@ -1,0 +1,70 @@
+"""Django's own `a*` methods inside an `async_atomic` block (docs/guide/transactions.md): they save in a
+thread, on Django's connection, so the block neither contains nor sees them."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from asgiref.sync import sync_to_async
+from django.db import connections
+
+from asyncopation import adelete, aq, asave, async_atomic
+from harness.catalog.models import Publisher
+
+NAME = "in-the-block"
+
+
+class Undo(Exception):
+    """Rolls the block back."""
+
+
+async def _rows() -> int:
+    return await Publisher.aobjects.filter(name=NAME).acount()
+
+
+async def close_django_s_connection() -> None:
+    """In the thread its ``a*`` methods ran in: left open, it would keep the test database from being dropped."""
+    await sync_to_async(connections.close_all)()
+
+
+async def _saved() -> Any:
+    return await Publisher.aobjects.acreate(name=NAME, country="KR")
+
+
+# name -> the write, given a Publisher of that name (saved before the block, for the deletes)
+WRITES: dict[str, Callable[[Any], Awaitable[Any]]] = {
+    "asave(obj)": lambda obj: asave(Publisher(name=NAME, country="KR")),
+    "aobjects.acreate()": lambda obj: Publisher.aobjects.acreate(name=NAME, country="KR"),
+    "adelete(obj)": adelete,
+    "obj.asave()": lambda obj: Publisher(name=NAME, country="KR").asave(),
+    "objects.acreate()": lambda obj: Publisher.objects.acreate(name=NAME, country="KR"),
+    "obj.adelete()": lambda obj: obj.adelete(),
+}
+
+
+async def rows_changed_by_a_rolled_back_block(write: str) -> int:
+    """How many rows more (or fewer) there are after a block that ran ``write`` and was rolled back."""
+    row = await _saved()
+    before = await _rows()
+    with contextlib.suppress(Undo):
+        async with async_atomic():
+            await WRITES[write](row)
+            raise Undo
+    return await _rows() - before
+
+
+async def a_save_of_django_after_ours() -> tuple[bool, str]:
+    """``asave(obj)``, then ``obj.asave()`` of the same row in one block: whether Django's was done while the
+    block was open, and the name the row has in the end."""
+    row = await _saved()
+    async with async_atomic():
+        row.name = "ours"
+        await asave(row)
+        row.name = "django-s"
+        task = asyncio.create_task(row.asave())
+        done, _ = await asyncio.wait({task}, timeout=0.5)
+    await task  # the lock is free now
+    return bool(done), (await aq(Publisher.objects).aget(pk=row.pk)).name

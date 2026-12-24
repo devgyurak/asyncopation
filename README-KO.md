@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=19eecd252996 -->
+<!-- i18n: source=README.md source-sha256=65fe6b869071 -->
 # Asyncopation
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는
@@ -79,6 +79,11 @@ async def rename(request, pk):
 
 고칠 수 없는 모델은 `aq(User.objects.filter(...))`로 쓴다. 로드하지 않은 것은 몰래 쿼리하지 않고 예외를 낸다.
 `book.author`에는 `select_related("author")`나 `await book.afetch("author")`가 필요하다.
+
+> **`await book.asave()`가 아니라 `await asave(book)`을 쓴다.** 앞의 것은 Django의 메서드로, 다른 연결에서 저장하므로 `async_atomic`
+> 안에서도 롤백되지 않는다. `book.adelete()`와 `Book.objects.acreate()`도 같다
+> ([트랜잭션](docs/guide/transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)). Django의 `TestCase`를 Asyncopation과 함께 쓸 수
+> 없는 것도 같은 이유다([테스트](docs/guide/testing-KO.md)).
 
 ## 가이드
 

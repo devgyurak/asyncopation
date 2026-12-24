@@ -8,12 +8,65 @@ Asyncopation has its own connections, so two habits of Django's tests do not car
   Asyncopation does not see them, and rows Asyncopation writes are committed and stay. Use
   `TransactionTestCase` (pytest-django: `@pytest.mark.django_db(transaction=True)`), or data that is
   committed once for the whole run and only read.
+  An example is [below](#a-django-test-case).
 - **The test runner renames the database** after `AppConfig.ready()` has read `DATABASES`. Call `asyncopation.configure()` once the
   test databases exist, for example in a session fixture right after `setup_databases()`. Until then opening
   a driver fails with `ImproperlyConfigured` instead of connecting to your real database.
 
 A pool belongs to the event loop that opened it. When each test has a loop of its own, close the pools at the end of the
 test with `await asyncopation.close()`; the next query opens them again.
+
+### A Django test case
+
+```python
+import contextlib
+
+import asyncopation
+from django.test import TransactionTestCase
+
+
+@contextlib.asynccontextmanager
+async def pools():
+    asyncopation.configure()  # the test database has its name now
+    try:
+        yield
+    finally:
+        await asyncopation.close()  # each async test has an event loop of its own
+
+
+class RenameTests(TransactionTestCase):
+    def setUp(self):  # there is no setUpTestData() here
+        self.book = Book.objects.create(title="old")
+
+    async def test_the_new_title_is_saved(self):
+        async with pools():
+            await rename(self.book.pk, "new")
+            self.assertEqual((await Book.aobjects.aget()).title, "new")
+```
+
+Django empties the tables after each test, which is slower than the rollback of a `TestCase`. A test that only calls code
+of Asyncopation can roll back by itself, in the body of the test:
+
+```python
+import contextlib
+
+from asyncopation import async_atomic
+
+
+class Undo(Exception): ...
+
+
+async def test_the_new_title_is_saved():
+    with contextlib.suppress(Undo):
+        async with async_atomic():
+            await rename(1, "new")
+            assert (await Book.aobjects.aget(pk=1)).title == "new"
+            raise Undo
+```
+
+Not in a fixture or in `asyncSetUp()`: a block belongs to the task that opened it. The code under test then runs in a
+savepoint, so its `on_commit` hooks do not run, `durable=True` raises, and what
+[Django's own methods](transactions.md#djangos-own-methods-are-not-part-of-the-block) write stays.
 
 ## Counting queries
 

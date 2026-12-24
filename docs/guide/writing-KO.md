@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=413c48510373 -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=0244fdd107f6 -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -23,6 +23,9 @@ Django의 `save()`, `create()`, `bulk_create()`, `get_or_create()`, `update_or_c
 `bulk_update()`와 인자, 결과, SQL 문, 에러, `pre_save` / `post_save` 시그널이 같다([ADR-0014](../adr/0014-async-writes.md)). Django가 이미 `obj.asave()`를 정의하고 있어서 `asave`는
 함수로 제공한다. Django의 `obj.asave()`는 스레드에서 Django 자체 연결로 저장한다. Django의
 `QuerySet.acreate()`, `aget_or_create()` 등도 그러므로 `aq(...)`나 `aobjects`를 쓰라.
+
+> **주의.** `async_atomic` 안에서 `obj.asave()`, `obj.adelete()`, `objects.acreate()`는 조용히 트랜잭션을 벗어난다. 블록이 롤백되어도
+> 이들이 쓴 것은 남는다([트랜잭션](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)).
 
 ## `save()`를 오버라이드한 모델
 

@@ -36,7 +36,9 @@ def adelete(
     """Delete the model instance ``obj`` with Django's cascade rules, as ``obj.delete()``: the number
     of deleted rows and the count per model label. ``using`` is the database (the write router's by
     default); ``keep_parents=True`` keeps the parent rows of a multi-table inheritance child.
-    ``pre_delete`` / ``post_delete`` are sent and the pks of the deleted instances become ``None``.
+    ``pre_delete`` / ``post_delete`` are sent and the pks of the deleted instances become ``None``. Not to be
+    confused with Django's ``obj.adelete()``, which deletes on Django's own connection, outside an
+    ``async_atomic`` block.
 
     Checked when called, before the coroutine exists, as ``aq(qs).adelete()``: a model that overrides
     ``delete()`` or ``adelete()`` raises ``NotImplementedError``, because its own method would be

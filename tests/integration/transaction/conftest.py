@@ -87,3 +87,12 @@ async def own_write_env(writable_db: None, lifecycle_configured: None) -> AsyncI
     prepare_registry()
     yield
     await release_drivers()
+
+
+@pytest.fixture
+async def django_beside(own_write_env: None) -> AsyncIterator[None]:
+    """`own_write_env` for tests that also call Django's `a*` methods."""
+    from tests.support.transaction.live_django import close_django_s_connection
+
+    yield
+    await close_django_s_connection()

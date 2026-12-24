@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=dd3fd7939425 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=f29da1f29cbf -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -38,7 +38,9 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 | `CaptureQueriesContext`, `assertNumQueries` | [`capture_queries()`, `assert_num_queries()`](testing-KO.md) |
 
 **`objects`의 메서드는 여전히 스레드에서 실행된다.** `await Book.objects.aget(pk=1)`은 예외를 내지 않지만 Asyncopation을 쓰지도
-않는다. 옮길 때는 `objects`, related manager, 인스턴스의 `a*` 메서드를 찾아 바꾼다.
+않는다. 옮길 때는 `objects`, related manager, 인스턴스의 `a*` 메서드를 찾아 바꾼다. `async_atomic` 블록 안에서는
+느린 호출이 아니라 버그다. 이들이 쓴 것은 롤백되지 않는다(찾는 방법은
+[트랜잭션](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)에 있다).
 
 ## 다르게 동작하는 것
 

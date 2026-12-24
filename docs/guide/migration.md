@@ -39,7 +39,9 @@ one view at a time.
 | `CaptureQueriesContext`, `assertNumQueries` | [`capture_queries()`, `assert_num_queries()`](testing.md) |
 
 **The names on `objects` still run in a thread.** `await Book.objects.aget(pk=1)` raises nothing and does not
-use Asyncopation; look for the `a*` methods on `objects`, related managers and instances when you migrate.
+use Asyncopation; look for the `a*` methods on `objects`, related managers and instances when you migrate. Inside an
+`async_atomic` block this is a bug, not only a slow call: what they write is not rolled back
+([transactions](transactions.md#djangos-own-methods-are-not-part-of-the-block) has a search for them).
 
 ## What behaves differently
 

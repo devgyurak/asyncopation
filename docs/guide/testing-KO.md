@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=b398d8dff301 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=f1af3fba26cd -->
 # 테스트
 
 ## 테스트 데이터베이스와 트랜잭션
@@ -8,12 +8,65 @@ Asyncopation은 자기 연결을 쓰므로 Django 테스트의 습관 두 가지
 - **Django의 `TestCase`**는 테스트마다 Django 연결의 트랜잭션으로 감싼다. 테스트가 거기서 만든 행은 커밋되지 않으므로
   Asyncopation에 보이지 않고, Asyncopation이 쓴 행은 커밋되어 남는다. `TransactionTestCase`(pytest-django에서는
   `@pytest.mark.django_db(transaction=True)`)를 쓰거나, 전체 실행에 한 번 커밋해 두고 읽기만 하는 데이터를 쓴다.
+  예제는 [아래](#django-테스트-케이스)에 있다.
 - **테스트 러너는** `AppConfig.ready()`가 `DATABASES`를 읽은 뒤에 데이터베이스 이름을 바꾼다. 테스트 데이터베이스가 만들어진
   뒤, 예를 들어 `setup_databases()` 직후의 세션 픽스처에서 `asyncopation.configure()`를 한 번 호출한다. 그 전에 드라이버를
   열면 실제 데이터베이스에 연결하는 대신 `ImproperlyConfigured`로 실패한다.
 
 풀은 그것을 연 이벤트 루프에 속한다. 테스트마다 루프가 따로 있으면 테스트 끝에 `await asyncopation.close()`로 풀을 닫는다.
 다음 쿼리가 다시 연다.
+
+### Django 테스트 케이스
+
+```python
+import contextlib
+
+import asyncopation
+from django.test import TransactionTestCase
+
+
+@contextlib.asynccontextmanager
+async def pools():
+    asyncopation.configure()  # the test database has its name now
+    try:
+        yield
+    finally:
+        await asyncopation.close()  # each async test has an event loop of its own
+
+
+class RenameTests(TransactionTestCase):
+    def setUp(self):  # there is no setUpTestData() here
+        self.book = Book.objects.create(title="old")
+
+    async def test_the_new_title_is_saved(self):
+        async with pools():
+            await rename(self.book.pk, "new")
+            self.assertEqual((await Book.aobjects.aget()).title, "new")
+```
+
+Django는 테스트마다 테이블을 비우므로 `TestCase`의 롤백보다 느리다. Asyncopation의 코드만 호출하는 테스트는 테스트 본문에서
+스스로 롤백할 수 있다.
+
+```python
+import contextlib
+
+from asyncopation import async_atomic
+
+
+class Undo(Exception): ...
+
+
+async def test_the_new_title_is_saved():
+    with contextlib.suppress(Undo):
+        async with async_atomic():
+            await rename(1, "new")
+            assert (await Book.aobjects.aget(pk=1)).title == "new"
+            raise Undo
+```
+
+픽스처나 `asyncSetUp()`에서는 안 된다. 블록은 자기를 연 태스크의 것이다. 이때 테스트 대상 코드는 savepoint 안에서 돌기 때문에
+`on_commit` 훅이 실행되지 않고, `durable=True`는 예외를 내며,
+[Django 자체 메서드](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)가 쓴 것은 남는다.
 
 ## 쿼리 수 세기
 

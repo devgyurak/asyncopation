@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import importlib
 import inspect
 import re
 from dataclasses import dataclass
@@ -54,15 +55,35 @@ def run_snippets(snippets: list[str]) -> SnippetRun:
     return SnippetRun(None)
 
 
-def names_imported_from(snippets: list[str], module: str) -> list[str]:
-    """The names the snippets import with ``from <module> import ...``."""
-    return [
-        alias.name
-        for snippet in snippets
-        for node in ast.walk(ast.parse(snippet))
-        if isinstance(node, ast.ImportFrom) and node.module == module
-        for alias in node.names
-    ]
+def unknown_imports(snippets: list[str]) -> list[str]:
+    """The names the snippets import from ``asyncopation`` or a module of it that are not public there."""
+    unknown = []
+    for snippet in snippets:
+        for node in ast.walk(ast.parse(snippet)):
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            if node.module.split(".")[0] != "asyncopation":
+                continue
+            module = importlib.import_module(node.module)
+            public = getattr(module, "__all__", dir(module))
+            unknown += [f"{node.module}.{a.name}" for a in node.names if a.name not in public]
+    return unknown
+
+
+_COMMENT = re.compile(r"[ \t]*(?<!\S)#[ \t].*$", re.MULTILINE)
+
+
+def code_without_comments(name: str) -> list[str]:
+    """Every fenced block of a page with its language: a translation may change the comments only."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return [_COMMENT.sub("", block) for block in re.findall(r"```(.*?)```", text, re.DOTALL)]
+
+
+SOURCE_PAGES = [name for name in PAGE_NAMES if not name.endswith("-KO.md")]
+
+
+def korean(name: str) -> str:
+    return name.replace(".md", "-KO.md")
 
 
 def compile_errors(snippets: list[str]) -> list[str]:
@@ -100,9 +121,14 @@ def broken_links(name: str) -> list[str]:
     return broken
 
 
-def names_missing_from_the_reference(
-    module: Any, name: str = "docs/guide/reference.md"
-) -> list[str]:
-    """The public names of ``module`` the API reference does not mention."""
-    text = (ROOT / name).read_text(encoding="utf-8")
-    return [public for public in module.__all__ if not re.search(rf"\b{public}\b", text)]
+def relative_links(text: str) -> list[str]:
+    """The link targets that lead nowhere without the repository around the page."""
+    targets = re.findall(r"\]\(\s*([^)\s]+)", text)
+    return [target for target in targets if not target.startswith(("https://", "#"))]
+
+
+def names_missing_from_the_reference(module: Any, name: str) -> list[str]:
+    """The public names of ``module`` that no table of the API reference has as code."""
+    rows = re.findall(r"^\|.*$", (ROOT / name).read_text(encoding="utf-8"), re.MULTILINE)
+    code = " ".join(span for row in rows for span in re.findall(r"`[^`]+`", row))
+    return [public for public in module.__all__ if not re.search(rf"\b{public}\b", code)]

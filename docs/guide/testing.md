@@ -27,7 +27,7 @@ from django.test import TransactionTestCase
 
 @contextlib.asynccontextmanager
 async def pools():
-    asyncopation.configure()  # the test database has its name now
+    await asyncopation.setup()
     try:
         yield
     finally:
@@ -36,6 +36,7 @@ async def pools():
 
 class RenameTests(TransactionTestCase):
     def setUp(self):  # there is no setUpTestData() here
+        asyncopation.configure()  # the test database has its name now
         self.book = Book.objects.create(title="old")
 
     async def test_the_new_title_is_saved(self):
@@ -67,6 +68,29 @@ async def test_the_new_title_is_saved():
 Not in a fixture or in `asyncSetUp()`: a block belongs to the task that opened it. The code under test then runs in a
 savepoint, so its `on_commit` hooks do not run, `durable=True` raises, and what
 [Django's own methods](transactions.md#djangos-own-methods-are-not-part-of-the-block) write stays.
+
+### With pytest-django
+
+```python
+# conftest.py
+import asyncopation
+import pytest
+import pytest_asyncio
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(django_db_setup):  # after pytest-django has created the test databases
+    asyncopation.configure()
+
+
+@pytest_asyncio.fixture
+async def pools(transactional_db):  # the tables are emptied after the test
+    await asyncopation.setup()
+    yield
+    await asyncopation.close()
+```
+
+A test takes the `pools` fixture and creates its rows with `aobjects`.
 
 ## Counting queries
 

@@ -23,8 +23,8 @@ These are Django's `save()`, `create()`, `bulk_create()`, `get_or_create()`, `up
 because Django already defines `obj.asave()`, which saves in a thread on Django's own connection. So do
 `QuerySet.acreate()`, `aget_or_create()` and the others: use `aq(...)` or `aobjects`.
 
-> **Warning.** Inside `async_atomic`, `obj.asave()`, `obj.adelete()` and `objects.acreate()` silently leave the transaction: what they
-> write stays when the block rolls back
+> **Warning.** Inside `async_atomic`, `obj.asave()`, `obj.adelete()`, `objects.acreate()` and `book.tags.aadd()` silently leave the
+> transaction: what they write stays when the block rolls back
 > ([transactions](transactions.md#djangos-own-methods-are-not-part-of-the-block)).
 
 ## Models that override `save()`

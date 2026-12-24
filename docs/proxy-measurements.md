@@ -4,7 +4,7 @@ Issue #89. This document records what was **measured** with Asyncopation's
 PostgreSQL driver behind PgBouncer in session and transaction pooling mode, and with its
 MySQL/MariaDB driver behind ProxySQL ([below](#proxysql-mysql-and-mariadb)). It decides nothing: the
 supported modes and the recommended settings are in
-[ADR-0015](adr/0015-connection-proxies.md) and the README. RDS Proxy cannot run locally: see the
+[ADR-0015](adr/0015-connection-proxies.md) and the [user guide](guide/proxies.md). RDS Proxy cannot run locally: see the
 [checklist](#rds-proxy-a-manual-checklist).
 
 Every result in the tables that is not marked *manual* is pinned by a test that asserts the **observed** behaviour, including

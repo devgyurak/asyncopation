@@ -13,6 +13,10 @@ On MySQL and MariaDB Django needs `mysqlclient` as before, see [MySQL and MariaD
 Requirements: Python 3.12+, Django 6.1, asgiref 3.13+, an ASGI server that sends lifespan events (uvicorn,
 hypercorn, granian). The `ENGINE` in `DATABASES` stays Django's own.
 
+Use such a server in development too: `uvicorn mysite.asgi:application --reload`. Django's `manage.py runserver` is WSGI: each
+request runs in an event loop of its own, opens a new pool and leaves it behind. Daphne sends no lifespan events: the pools
+open on first use, with a warning, and are not closed at shutdown.
+
 ## Configure
 
 Add the app, so that `AppConfig.ready()` configures the async drivers from `DATABASES`, and wrap

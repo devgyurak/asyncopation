@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=0244fdd107f6 -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=97fb0f28ac7f -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -11,11 +11,11 @@ book.title = "Dune Messiah"
 await asave(book)  # book.save()
 await asave(book, update_fields=["title"])
 await Book.aobjects.abulk_create([Book(title="a", author=author), Book(title="b", author=author)])
-await aq(author.books).acreate(title="c")  # adds author=author, as author.books.create()
+await aq(author.books).acreate(title="c")  # author.books.create()처럼 author=author를 더한다
 
 tag, created = await Tag.aobjects.aget_or_create(name="scifi")
 book, created = await Book.aobjects.aupdate_or_create({"pages": 412}, title="Dune", author=author)
-await Book.aobjects.filter(author=author).aupdate(price=F("price") * 2)  # the number of rows
+await Book.aobjects.filter(author=author).aupdate(price=F("price") * 2)  # 행의 수
 await Book.aobjects.abulk_update(books, ["price"])
 ```
 
@@ -24,7 +24,7 @@ Django의 `save()`, `create()`, `bulk_create()`, `get_or_create()`, `update_or_c
 함수로 제공한다. Django의 `obj.asave()`는 스레드에서 Django 자체 연결로 저장한다. Django의
 `QuerySet.acreate()`, `aget_or_create()` 등도 그러므로 `aq(...)`나 `aobjects`를 쓰라.
 
-> **주의.** `async_atomic` 안에서 `obj.asave()`, `obj.adelete()`, `objects.acreate()`는 조용히 트랜잭션을 벗어난다. 블록이 롤백되어도
+> **주의.** `async_atomic` 안에서 `obj.asave()`, `obj.adelete()`, `objects.acreate()`, `book.tags.aadd()`는 조용히 트랜잭션을 벗어난다. 블록이 롤백되어도
 > 이들이 쓴 것은 남는다([트랜잭션](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)).
 
 ## `save()`를 오버라이드한 모델
@@ -45,7 +45,7 @@ class Article(models.Model):
     @asave_override
     async def asave(self, *args, **kwargs):
         self.slug = slugify(self.title)
-        await asave_base(self, *args, **kwargs)  # not super().asave(): Django's saves in a thread
+        await asave_base(self, *args, **kwargs)  # super().asave()는 스레드에서 저장한다
 ```
 
 데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
@@ -110,7 +110,7 @@ Django 매니저처럼 `Book.aobjects`나 `aq(Book.objects)` 자체에는 `adele
 ### 삭제의 시그널 리시버
 
 - **동기 리시버**는 Django 자체 연결로 스레드에서 실행되며 삭제의 트랜잭션 밖에 있다. 쓴 것은 함께 롤백되지 않고, Django의
-  `transaction.on_commit`은 거기서 즉시 실행되며, 삭제가 쥔 행 lock을 기다릴 수 있다. `lock_timeout`이나
+  `transaction.on_commit`은 거기서 즉시 실행되며, 삭제가 쥔 행 락을 기다릴 수 있다. `lock_timeout`이나
   `innodb_lock_wait_timeout`을 설정한다.
 - **`async def` 리시버**는 Asyncopation으로 삭제 중인 데이터베이스를 조회하거나 `on_commit`을 호출할 수 없다
   (`ConcurrentQueryError`). 다른 데이터베이스는 쓸 수 있지만, 한 시그널의 리시버는 모두 컨텍스트를 공유하므로 거기서

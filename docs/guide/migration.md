@@ -39,7 +39,7 @@ one view at a time.
 | `CaptureQueriesContext`, `assertNumQueries` | [`capture_queries()`, `assert_num_queries()`](testing.md) |
 
 **The names on `objects` still run in a thread.** `await Book.objects.aget(pk=1)` raises nothing and does not
-use Asyncopation; look for the `a*` methods on `objects`, related managers and instances when you migrate. Inside an
+use Asyncopation; look for the `a*` methods on `objects`, related managers (`aadd()`, `aset()`, ...) and instances when you migrate. Inside an
 `async_atomic` block this is a bug, not only a slow call: what they write is not rolled back
 ([transactions](transactions.md#djangos-own-methods-are-not-part-of-the-block) has a search for them).
 
@@ -56,8 +56,8 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers and i
   transaction.
 - **A block that hides a failure raises.** `async_atomic` raises `TransactionManagementError` where
   Django rolls back silently ([transactions](transactions.md)).
-- **A model that overrides `save()` or `delete()`** is refused until you say what the async version is
-  ([writing](writing.md)).
+- **A model that overrides `save()`** is refused until you say what the async version is (`@asave_override`). One that
+  overrides `delete()` is always refused ([writing](writing.md)).
 - **Tests.** Django's `TestCase` wraps a test in a transaction on Django's connection. Asyncopation does not see
   what the test created there, and what it writes is not rolled back. Use `TransactionTestCase`, or
   committed data ([testing](testing.md)).

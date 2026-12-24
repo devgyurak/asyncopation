@@ -59,7 +59,7 @@ def release_notes(version: str, changelog: str) -> str:
 def pypi_readme(version: str, readme: str) -> str:
     """The README with its relative links pointing at the files of the version's tag: PyPI shows it
     without the repository around it."""
-    return re.sub(r"\]\((?!https?://|#)([^)\s]+)\)", rf"]({_FILES}/v{version}/\1)", readme)
+    return re.sub(r"\]\((?![a-z]+:|#)([^)\s]+)", rf"]({_FILES}/v{version}/\1", readme)
 
 
 def check_dist(version: str, files: list[str]) -> None:

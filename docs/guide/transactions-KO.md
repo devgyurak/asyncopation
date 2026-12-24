@@ -1,7 +1,7 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=c9295d9cbddf -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=ab30b5492c7a -->
 # 동시성과 트랜잭션
 
-트랜잭션 밖에서는 구문마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 구문이 병렬로 실행된다. `async_atomic`은 async
+트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
 버전의 `transaction.atomic`이다([ADR-0011](../adr/0011-async-atomic.md)). 중첩 블록은 savepoint를 쓰고,
 `savepoint=False`와 `durable=True`는 Django와 똑같이 동작하며, 예외가 나면 블록이 롤백된다.
 
@@ -10,14 +10,14 @@ from asyncopation import async_atomic, on_commit
 
 
 async def transfer(request):
-    async with async_atomic():  # BEGIN ... COMMIT, one pinned connection
-        ...  # aq() / aobjects reads see the block's own writes
+    async with async_atomic():  # BEGIN ... COMMIT, 고정된 연결 하나
+        ...  # aq() / aobjects의 읽기는 블록이 쓴 것을 본다
         async with async_atomic():  # SAVEPOINT ... RELEASE SAVEPOINT
             ...
-        await on_commit(notify)  # sync or async callable; must be awaited
+        await on_commit(notify)  # 동기 또는 async callable. 반드시 await한다
 
 
-@async_atomic  # or @async_atomic(using="other", durable=True)
+@async_atomic  # 또는 @async_atomic(using="other", durable=True)
 async def create_order(payload): ...
 ```
 
@@ -26,35 +26,40 @@ async def create_order(payload): ...
 
 ## Django 자체 메서드는 블록에 들어가지 않는다
 
-> **주의.** `obj.asave()`, `obj.adelete()`, 그리고 `objects`의 `a*` 메서드는 Django의 것이다. 스레드에서 Django 자체 연결로
-> 실행되고 따로 커밋되며, `async_atomic` 블록 안에서도 아무 예외를 내지 않는다.
+> **주의.** `obj.asave()`, `obj.adelete()`, 그리고 `objects`와 related manager의 `a*` 메서드(`book.tags.aadd()`, `aset()`,
+> `aremove()`, `aclear()`)는 Django의 것이다. 스레드에서 Django 자체 연결로 실행되고 따로 커밋되며, `async_atomic` 블록
+> 안에서도 아무 예외를 내지 않는다.
 
 | 블록 안에서 | 블록이 롤백되면 |
 |---|---|
 | `await asave(obj)`, `await Tag.aobjects.acreate(...)` | 행이 사라진다 |
-| `await obj.asave()`, `await Tag.objects.acreate(...)` | **행이 남는다** |
+| `await obj.asave()`, `await Tag.objects.acreate(...)`, `await book.tags.aadd(tag)` | **행이 남는다** |
 | `await adelete(obj)`, `await aq(qs).adelete()` | 행이 돌아온다 |
-| `await obj.adelete()`, `await qs.adelete()` | **행이 지워진 채로 남는다** |
+| `await obj.adelete()`, `await qs.adelete()`, `await book.tags.aremove(tag)` | **행이 지워진 채로 남는다** |
 
 - **끝없이 기다릴 수 있다.** 같은 행에 `await asave(obj)`와 `await obj.asave()`를 이어 쓰면 블록 자신이 잡은 락을 기다린다.
   PostgreSQL에는 기본 제한이 없고, MySQL과 MariaDB는 50초 뒤에 포기한다.
 - **블록이 쓴 것을 보지 못한다.** 블록도 그 결과를 다른 클라이언트가 쓴 것으로만 본다.
 - Django의 연결을 쓰는 다른 코드도 모두 같다. `sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드가 그렇다.
+- **다대다 쓰기**는 아직 대신할 것이 없다. 블록 안에서는 `through` 모델의 행을 만들고 지운다.
+  `await aq(Book.tags.through.objects).acreate(book=book, tag=tag)`,
+  `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`.
 
 `asave(obj)`와 `obj.asave()`는 헷갈리기 쉽다. Asyncopation으로 옮기는 코드에서는 찾아보라.
 
 ```bash
-grep -rnE "\.(asave|adelete|acreate|aupdate|abulk_create|abulk_update|aget_or_create|aupdate_or_create)\(" --include="*.py" .
+grep -rnE "\.a(save|delete|create[a-z_]*|update[a-z_]*|bulk_[a-z]+|get_or_create|add|set|remove|clear)\(" --include="*.py" .
 ```
 
-검색 결과 중 `aq(...)`나 `aobjects`의 호출, `@asave_override`를 붙인 모델의 `asave()`가 아닌 것은 모두 Django의 것이다.
+`aq(...)`, `aobjects`, 모듈(`asyncopation.asave(obj)`)에서 부른 것과 `@asave_override`를 붙인 모델의 `asave()`는 Asyncopation의
+것이다. 모델, 매니저, QuerySet에서 부른 나머지는 모두 Django의 것이다.
 
 ## 한 번에 한 태스크
 
 블록은 연결 하나를 자기를 연 태스크에 고정한다. 다음 경우 `asyncopation.ConcurrentQueryError`가 난다.
 
 - 다른 태스크가 쓴다. `gather`나 `TaskGroup`의 자식, 블록 안에서 만든 모든 태스크가 그렇다.
-- 같은 태스크가, 구문이나 stream이 아직 진행 중일 때 쓴다.
+- 같은 태스크가, 문장이나 스트림이 아직 진행 중일 때 쓴다.
 - 블록이 끝난 뒤에 쓴다.
 
 동시에 실행할 작업은 트랜잭션 밖에서 한다. 이 오류는 `DatabaseError`가 아니라 `RuntimeError`라서 재시도 루프가 삼키지 않는다.
@@ -72,7 +77,7 @@ grep -rnE "\.(asave|adelete|acreate|aupdate|abulk_create|abulk_update|aget_or_cr
 
 ## 오류와 취소
 
-- **숨긴 실패는 예외가 된다.** 안쪽 `async_atomic(savepoint=False)`가 실패했는데 그 예외를 잡았거나, 구문이 취소됐는데 계속하는
+- **숨긴 실패는 예외가 된다.** 안쪽 `async_atomic(savepoint=False)`가 실패했는데 그 예외를 잡았거나, 문장이 취소됐는데 계속하는
   경우다. 그러면 트랜잭션은 롤백 대상으로 표시되고 쿼리는 Django와 마찬가지로 `TransactionManagementError`를 낸다. 그런
   블록이 예외 없이 끝나면 롤백한 뒤 `TransactionManagementError`를 낸다. **Django는 이때 조용히 롤백한다.** (표시되지 않은
   블록에서 연결이 끊긴 뒤라면 Django의 COMMIT이 대신 실패하고 블록은 그 `OperationalError`로 끝난다.)

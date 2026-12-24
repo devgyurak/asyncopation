@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=c4f125c634e5 -->
+<!-- i18n: source=README.md source-sha256=44c5ebd8da2c -->
 # Asyncopation
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는
@@ -38,6 +38,9 @@ from django.core.asgi import get_asgi_application
 
 application = LifespanApp(get_asgi_application())
 ```
+
+개발할 때도 ASGI 서버로 실행한다(`uvicorn mysite.asgi:application --reload`). `manage.py runserver`는 WSGI라서 요청마다 새 풀을
+연다([설정](docs/guide/setup-KO.md)).
 
 ```python
 # models.py
@@ -81,7 +84,7 @@ async def rename(request, pk):
 `book.author`에는 `select_related("author")`나 `await book.afetch("author")`가 필요하다.
 
 > **`await book.asave()`가 아니라 `await asave(book)`을 쓴다.** 앞의 것은 Django의 메서드로, 다른 연결에서 저장하므로 `async_atomic`
-> 안에서도 롤백되지 않는다. `book.adelete()`와 `Book.objects.acreate()`도 같다
+> 안에서도 롤백되지 않는다. `book.adelete()`, `Book.objects.acreate()`, `book.tags.aadd()`도 같다
 > ([트랜잭션](docs/guide/transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)). Django의 `TestCase`를 Asyncopation과 함께 쓸 수
 > 없는 것도 같은 이유다([테스트](docs/guide/testing-KO.md)).
 

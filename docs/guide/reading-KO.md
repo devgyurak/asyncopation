@@ -74,7 +74,7 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
 - `async_atomic` 안에는 트랜잭션의 연결 하나뿐이므로 루프 안의 쿼리는 `ConcurrentQueryError`를 낸다.
   그 안에서 `prefetch_related()`를 쓰면 `aiterator()`는 대신 첫 청크 전에 모든 행을 가져와 끝날 때까지
   보관하고(인스턴스는 그래도 청크 단위로 만든다), 루프 안에서 다른 쿼리를 실행할 수 있다.
-  중첩 블록이 끝나면 그 안에서 시작한 stream은 닫힌다. `prefetch_related()` 때문에 가져온 행은 바깥
+  중첩 블록이 끝나면 그 안에서 시작한 스트림은 닫힌다. `prefetch_related()` 때문에 가져온 행은 바깥
   블록에서 계속 읽을 수 있다.
 - `prefetch_related()`와 `afetch()`는 청크 하나 단위로 관계를 로드한다.
 
@@ -137,12 +137,12 @@ class BookAsyncObjects(AsyncObjects):
     async def apublished_by(self, author):
         return await self.filter(author=author, published=True).alist()
 
-    async def aget(self, *args, **kwargs):  # evaluators can be overridden
+    async def aget(self, *args, **kwargs):  # 평가 메서드를 오버라이드할 수 있다
         return await super().aget(*args, **kwargs)
 
 
 class Book(models.Model):
-    aobjects = BookAsyncObjects()  # third-party model: BookAsyncObjects.attach(Book)
+    aobjects = BookAsyncObjects()  # 서드파티 모델이면 BookAsyncObjects.attach(Book)
 ```
 
 서브클래스에 대해 알아 둘 점:
@@ -193,20 +193,20 @@ await asyncopation.aprime_content_types()
 # 또는 모델별로. 이미 캐시된 모델은 쿼리가 없다
 await asyncopation.aprime_content_types(Author, Book)
 
-# 데이터베이스별로: 캐시는 alias별이고, descriptor는 인스턴스를 읽어 온 alias를 읽는다
+# 데이터베이스별로: 캐시는 alias별이고, descriptor는 인스턴스를 읽어 온 별칭을 읽는다
 await asyncopation.aprime_content_types(Author, using="replica")
 comments = await aq(author.comments).alist()  # "replica"에서 읽은 author
 ```
 
-- 인자 없이 부르면(빈 리스트를 풀어 넘긴 `aprime_content_types(*[])`도 같다) alias의 행을 읽지만
+- 인자 없이 부르면(빈 리스트를 풀어 넘긴 `aprime_content_types(*[])`도 같다) 별칭의 행을 읽지만
   **누락된 행은 알리지 않는다**. ContentType 행이 없는 모델은
   generic relation을 읽을 때 여전히 쿼리한다(그리고 `SynchronousOnlyOperation`을 낸다). 누락을
   알리려면 모델을 넘겨라. 행이 없는 모델은 찾은 행을 캐시한 뒤 `ContentType.DoesNotExist`를 낸다.
   헬퍼는 행을 만들지 않는다(Django 자신의 조회는 만든다). `migrate`를 실행하라.
-- 인스턴스를 넘겨도 그 인스턴스를 읽어 온 alias가 채워지지는 않는다. `using=instance._state.db`를
+- 인스턴스를 넘겨도 그 인스턴스를 읽어 온 별칭이 채워지지는 않는다. `using=instance._state.db`를
   넘겨라.
-- `using=None`은 라우터가 ContentType에 고르는 alias를 채운다. generic relation을 거치는
-  조인(`Book.objects.filter(comments__body=...)`)이 Django가 SQL을 만드는 동안 읽는 alias도 이것이며,
+- `using=None`은 라우터가 ContentType에 고르는 별칭을 채운다. generic relation을 거치는
+  조인(`Book.objects.filter(comments__body=...)`)이 Django가 SQL을 만드는 동안 읽는 별칭도 이것이며,
   캐시가 비어 있으면 그 조인은 `CompileOnlyConnectionError`를 낸다.
 - 캐시는 프로세스 전역이고 Django는 `ContentType.objects.clear_cache()`(`flush`,
   `TransactionTestCase`, `remove_stale_contenttypes`)에서 비운다. 그 뒤에는 다시 채워라.

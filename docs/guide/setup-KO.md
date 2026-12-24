@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=8a191ddb2b51 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=8ffb80b5572a -->
 # 설정
 
 ## 설치
@@ -14,6 +14,10 @@ psycopg에는 머신에 설치된 PostgreSQL 클라이언트 라이브러리(lib
 
 요구 사항: Python 3.12+, Django 6.1, asgiref 3.13+, lifespan 이벤트를 보내는 ASGI 서버(uvicorn, hypercorn, granian).
 `DATABASES`의 `ENGINE`은 Django의 것을 그대로 쓴다.
+
+개발할 때도 이런 서버를 쓴다: `uvicorn mysite.asgi:application --reload`. Django의 `manage.py runserver`는 WSGI라서 요청마다 자기
+이벤트 루프에서 실행되어 새 풀을 열고 그대로 버려둔다. Daphne는 lifespan 이벤트를 보내지 않으므로 풀이 처음 쓸 때
+경고와 함께 열리고, 종료할 때 닫히지 않는다.
 
 ## 구성
 
@@ -31,7 +35,7 @@ from django.core.asgi import get_asgi_application
 application = LifespanApp(get_asgi_application())
 ```
 
-스크립트와 테스트는 `await asyncopation.setup()`과 `await asyncopation.close(timeout=10)`을 직접 호출한다. `setup()` 이전에 데이터베이스를 사용하면(쿼리 경로, 예: `alist()`) 풀이 지연 방식으로 한 번 열리며, lifespan 래퍼 사용을 권장하는 경고가 로그에 남는다. `setup()`은 엔진이 지원되는 모든 데이터베이스를 열고 나머지는 건너뛴다.
+스크립트와 테스트는 `await asyncopation.setup()`과 `await asyncopation.close(timeout=10)`을 직접 호출한다. `setup()` 이전에 데이터베이스를 사용하면(쿼리 경로, 예: `alist()`) 풀이 지연 방식으로 한 번 열리며, lifespan 래퍼 사용을 권장하는 경고가 로그에 남는다. `setup()`은 엔진이 지원되는 모든 데이터베이스(`django.db.backends.postgresql`, 그리고 MySQL과 MariaDB를 함께 맡는 `django.db.backends.mysql`)를 열고 나머지는 건너뛴다.
 
 풀을 다른 시작/종료 작업과 함께 사용하려면 앱을 감싸는 대신 직접 작성한 lifespan 핸들러에서 `setup()` / `close()`를 호출한다.
 
@@ -42,7 +46,7 @@ import asyncopation
 
 
 @asynccontextmanager
-async def lifespan(app):  # e.g. Starlette(lifespan=lifespan)
+async def lifespan(app):  # 예: Starlette(lifespan=lifespan)
     await asyncopation.setup()
     try:
         yield

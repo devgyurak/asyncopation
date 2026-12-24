@@ -155,7 +155,8 @@ release pull request turns that heading into `## [X.Y.Z] - <date>` and adds a ne
 
 The tag starts `.github/workflows/release.yml`. It stops unless the tag is a version, its commit is on
 `main` and passed CI there, and the CHANGELOG has a section for it (`tools/release.py`). It then sets the
-version from the tag (`pyproject.toml` keeps `0.0.0`), builds, installs the wheel once, publishes to
+version from the tag (`pyproject.toml` keeps `0.0.0`), points the README's relative links at the files of the tag (PyPI shows it
+without the repository), builds, installs the wheel once, publishes to
 PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pull requests by label
 (`.github/release.yml`).
 

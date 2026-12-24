@@ -60,10 +60,10 @@ DATABASES = {
 
 태스크는 타임아웃, 실패한 `TaskGroup`, 또는 클라이언트 연결이 끊겼을 때 Django의 ASGI 핸들러가 취소한다. 그러면 asyncmy는
 연결을 닫고(재연결 비용이 든다) **서버는 그 문장을 계속 실행한다**. 서버는 다음에 그 연결에 쓸 때에야 끊긴 것을 알아채므로
-쓰기와 행 lock 대기는 끝까지 실행된다.
+쓰기와 행 락 대기는 끝까지 실행된다.
 
-- **행 lock 대기**는 lock을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어진다. MySQL의 메타데이터 lock
-  대기는 `lock_wait_timeout`까지 이어지고, MariaDB는 약 1초 안에 알아챈다. 트랜잭션이 잡은 lock도 그때까지 남는다.
+- **행 락 대기**는 락을 얻거나 `innodb_lock_wait_timeout`(기본 50초)이 지날 때까지 이어진다. MySQL의 메타데이터 락
+  대기는 `lock_wait_timeout`까지 이어지고, MariaDB는 약 1초 안에 알아챈다. 트랜잭션이 잡은 락도 그때까지 남는다.
 - **`SLEEP()`**은 약 5초, `GET_LOCK()`은 약 1초 안에 반환하지만 문장은 계속된다. 행마다 도는 `SLEEP()`은 남은 행마다
   실행된다(MySQL 8.4와 MariaDB 11.8에서 측정).
 - **트랜잭션 밖에서** 취소된 쓰기는 **그대로 커밋될 수 있다**.
@@ -71,28 +71,28 @@ DATABASES = {
 
 **이런 문장을 제한하려면** `OPTIONS["init_command"]`로 서버에 제한을 둔다. MariaDB의 `max_statement_time`(초 단위,
 `SET SESSION max_statement_time = 30`)은 모든 문장에 적용된다. MySQL의 `max_execution_time`(밀리초 단위)은 `SELECT`에만
-적용되므로 쓰기는 lock 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`).
+적용되므로 쓰기는 락 대기로 제한한다(`SET SESSION innodb_lock_wait_timeout = 10, lock_wait_timeout = 10`).
 
-**아예 멈추려면** `"kill_on_cancel": True`를 켠다. 취소된 문장, 버려진 stream, 제때 끝까지 읽지 못한 stream 때문에 연결이
+**아예 멈추려면** `"kill_on_cancel": True`를 켠다. 취소된 문장, 버려진 스트림, 제때 끝까지 읽지 못한 스트림 때문에 연결이
 닫히면 드라이버가 `KILL CONNECTION`으로 서버 세션을 끝낸다. 백그라운드 태스크 하나가 풀과 별도인 자기 연결 하나로 보내며,
 `async_atomic` 안에서는 가장 바깥 블록을 나갈 때 보낸다.
 
-- lock은 서버가 트랜잭션을 롤백하고 나면 풀린다. 취소된 쓰기는 그 전에 끝난 경우에만 커밋된다.
+- 락은 서버가 트랜잭션을 롤백하고 나면 풀린다. 취소된 쓰기는 그 전에 끝난 경우에만 커밋된다.
 - 보내지 못한 KILL은 `asyncopation.drivers.mysql` logger에 WARNING으로 남는다.
 - **프록시나 로드 밸런서 뒤에서는 켜지 않는다.** 드라이버가 먼저 서버의 신원을 비교하고 프록시를 알아채면 옵션을 끄지만, 모든
   프록시를 알아챌 수는 없다.
 - 데이터베이스 사용자에게 추가 권한은 필요 없다. `CONNECTION_ADMIN`이나 `SUPER`는 주지 않는다. 다른 사용자의 세션까지 끝낼
   수 있게 된다.
 
-**`max_connections`의 여유:** 프로세스와 별칭마다 `max_size`에, 초당 취소 수 × 취소된 문장이 더 실행되는 시간(초, 최대 lock
+**`max_connections`의 여유:** 프로세스와 별칭마다 `max_size`에, 초당 취소 수 × 취소된 문장이 더 실행되는 시간(초, 최대 락
 대기 타임아웃)을 더한다. `kill_on_cancel`을 켜면 하나에, 초당 취소 수 × KILL과 롤백에 걸리는 시간(보통 1초 미만, 큰 쓰기는
 더 길다)을 더한다. 측정값은 [ADR-0003](../adr/0003-driver-contract.md)에 있다.
 
-## 일찍 끝나는 stream
+## 일찍 끝나는 스트림
 
 `aiterator()`의 `async for`는 루프를 도는 동안 서버에서 읽는다. MySQL 프로토콜은 결과를 끝까지 읽어야 그 연결로 다른 일을 할
 수 있으므로, 루프를 일찍 나가면 비용이 든다. 요약하면 **루프가 일찍 멈출 수 있으면 쿼리를 제한하고(slicing, `LIMIT`),
-stream을 쥔 generator는 순회하는 태스크에서 닫는다**(`async with contextlib.aclosing(gen()) as rows:`).
+스트림을 쥔 generator는 순회하는 태스크에서 닫는다**(`async with contextlib.aclosing(gen()) as rows:`).
 
 | 루프가 끝나는 방식 | 트랜잭션 밖 | 트랜잭션 안 |
 |---|---|---|
@@ -101,11 +101,11 @@ stream을 쥔 generator는 순회하는 태스크에서 닫는다**(`async with 
 | 루프가 취소됨 | 연결을 바로 바꾼다 | 같다. 그래서 트랜잭션을 잃는다 |
 
 - 남은 결과가 크면 그만큼 오래 걸리고, 5초를 넘으면 `asyncopation.drivers.mysql`에 WARNING을 한 번 남긴다.
-- stream을 연 채 **가장 바깥 블록이 롤백하면** ROLLBACK은 남은 결과를 읽지 않고 연결을 닫는다. 서버는 알아채는 대로
+- 스트림을 연 채 **가장 바깥 블록이 롤백하면** ROLLBACK은 남은 결과를 읽지 않고 연결을 닫는다. 서버는 알아채는 대로
   롤백하고, 다음 쿼리는 새 연결을 연다.
-- **루프 본문의 오류 뒤** 서버가 문장 시간 제한이나 `KILL QUERY`가 아닌 오류(deadlock, lock 대기 시간 초과 등)로 읽기를
+- **루프 본문의 오류 뒤** 서버가 문장 시간 제한이나 `KILL QUERY`가 아닌 오류(deadlock, 락 대기 시간 초과 등)로 읽기를
   끝내면 트랜잭션을 잃는다. 루프의 오류에 note가 붙고, 블록의 다음 문장은 `TransactionManagementError`를 낸다.
-- **태스크가 취소되는 중에** 트랜잭션 안에서 stream을 닫으면 최대 5초만 읽고, 넘으면 트랜잭션을 잃는다
+- **태스크가 취소되는 중에** 트랜잭션 안에서 스트림을 닫으면 최대 5초만 읽고, 넘으면 트랜잭션을 잃는다
   (`OperationalError`). `except asyncio.CancelledError:`나 `finally` 안의 정리 코드, `Task.uncancel()` 없이 취소를 삼킨
   태스크도 해당한다. 그래서 `asyncio.timeout`이 중첩 블록을 끊고 바깥 블록이 계속하면, 남은 결과를 읽는 데 5초가 넘을 때
   바깥 트랜잭션을 잃는다. PostgreSQL은 cursor를 바로 닫으므로 바깥 블록이 커밋된다.
@@ -115,7 +115,7 @@ stream을 쥔 generator는 순회하는 태스크에서 닫는다**(`async with 
 - **느리게 소비하면** 서버의 `net_write_timeout` 때문에 연결을 잃을 수 있다.
 
 **`DISABLE_SERVER_SIDE_CURSORS`**면 쿼리를 실행할 때 결과를 읽으므로 쿼리 하나는 남기는 것이 없다. `CALL`의 뒤쪽 결과는 close
-때 여전히 읽는다. ROLLBACK은 stream을 먼저 닫고, ROLLBACK, COMMIT, savepoint는 다른 태스크가 닫고 있는 stream을 시간
+때 여전히 읽는다. ROLLBACK은 스트림을 먼저 닫고, ROLLBACK, COMMIT, savepoint는 다른 태스크가 닫고 있는 스트림을 시간
 제한 없이 기다린다.
 
 ## 세션 상태

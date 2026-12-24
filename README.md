@@ -39,6 +39,9 @@ from django.core.asgi import get_asgi_application
 application = LifespanApp(get_asgi_application())
 ```
 
+Run it with an ASGI server, in development too (`uvicorn mysite.asgi:application --reload`): `manage.py runserver` is WSGI and
+opens a new pool for every request ([setup](docs/guide/setup.md)).
+
 ```python
 # models.py
 from asyncopation import AsyncFetch, AsyncObjects
@@ -81,7 +84,7 @@ A model you cannot edit works with `aq(User.objects.filter(...))`. What was not 
 behind your back: `book.author` needs `select_related("author")` or `await book.afetch("author")`.
 
 > **Write `await asave(book)`, not `await book.asave()`.** The second one is Django's: it saves on another connection, so inside
-> `async_atomic` it is not rolled back. The same goes for `book.adelete()` and `Book.objects.acreate()`
+> `async_atomic` it is not rolled back. The same goes for `book.adelete()`, `Book.objects.acreate()` and `book.tags.aadd()`
 > ([transactions](docs/guide/transactions.md#djangos-own-methods-are-not-part-of-the-block)). Django's `TestCase` does not work with
 > Asyncopation for the same reason ([testing](docs/guide/testing.md)).
 

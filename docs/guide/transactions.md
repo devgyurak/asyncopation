@@ -27,29 +27,34 @@ coroutine functions only (`TypeError` otherwise), and each call is a block of it
 
 ## Django's own methods are not part of the block
 
-> **Warning.** `obj.asave()`, `obj.adelete()` and the `a*` methods of `objects` are Django's. They run in a thread on
-> Django's own connection, commit on their own, and raise nothing inside an `async_atomic` block.
+> **Warning.** `obj.asave()`, `obj.adelete()` and the `a*` methods of `objects` and of related managers (`book.tags.aadd()`,
+> `aset()`, `aremove()`, `aclear()`) are Django's. They run in a thread on Django's own connection, commit on their
+> own, and raise nothing inside an `async_atomic` block.
 
 | Inside the block | When the block rolls back |
 |---|---|
 | `await asave(obj)`, `await Tag.aobjects.acreate(...)` | the row is gone |
-| `await obj.asave()`, `await Tag.objects.acreate(...)` | **the row stays** |
+| `await obj.asave()`, `await Tag.objects.acreate(...)`, `await book.tags.aadd(tag)` | **the row stays** |
 | `await adelete(obj)`, `await aq(qs).adelete()` | the row is back |
-| `await obj.adelete()`, `await qs.adelete()` | **the row stays deleted** |
+| `await obj.adelete()`, `await qs.adelete()`, `await book.tags.aremove(tag)` | **the row stays deleted** |
 
 - **They can wait for ever.** `await asave(obj)` followed by `await obj.asave()` on the same row waits for the lock the
   block itself holds. PostgreSQL has no limit for that by default, MySQL and MariaDB give up after 50 seconds.
 - **They do not see the block's writes**, and the block sees theirs only as those of another client.
 - The same is true of everything else that uses Django's connection: `sync_to_async` helpers, synchronous signal
   receivers, third-party code.
+- **Many-to-many writes** have no replacement yet. Inside a block create and delete the rows of the `through` model:
+  `await aq(Book.tags.through.objects).acreate(book=book, tag=tag)` and
+  `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`.
 
 `asave(obj)` and `obj.asave()` are easy to mix up. In code you move to Asyncopation, search for them:
 
 ```bash
-grep -rnE "\.(asave|adelete|acreate|aupdate|abulk_create|abulk_update|aget_or_create|aupdate_or_create)\(" --include="*.py" .
+grep -rnE "\.a(save|delete|create[a-z_]*|update[a-z_]*|bulk_[a-z]+|get_or_create|add|set|remove|clear)\(" --include="*.py" .
 ```
 
-Every result that is not on `aq(...)` or `aobjects`, or the `asave()` of a model decorated with `@asave_override`, is Django's.
+A result is Asyncopation's when it is called on `aq(...)`, on `aobjects` or on the module (`asyncopation.asave(obj)`), or when it is
+the `asave()` of a model decorated with `@asave_override`. Every other call on a model, manager or QuerySet is Django's.
 
 ## One task at a time
 

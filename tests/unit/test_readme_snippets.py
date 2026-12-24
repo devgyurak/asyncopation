@@ -8,13 +8,16 @@ import asyncopation.testing
 from tests.support.readme import (
     GUIDE,
     PAGE_NAMES,
+    SOURCE_PAGES,
     broken_links,
+    code_without_comments,
     compile_errors,
-    names_imported_from,
+    korean,
     names_missing_from_the_reference,
     page_snippets,
     run_snippets,
     section_snippets,
+    unknown_imports,
 )
 
 SECTION = "Testing upper layers without a database"
@@ -41,9 +44,17 @@ def test_the_snippets_compile(page):
 @pytest.mark.parametrize("page", PAGE_NAMES)
 def test_the_snippets_import_names_the_package_exports(page):
     # when
-    names = names_imported_from(page_snippets(page), "asyncopation")
+    unknown = unknown_imports(page_snippets(page))
     # then
-    assert set(names) <= set(asyncopation.__all__)
+    assert unknown == []
+
+
+@pytest.mark.parametrize("page", SOURCE_PAGES)
+def test_the_translation_has_the_same_code(page):
+    # when
+    source, translation = code_without_comments(page), code_without_comments(korean(page))
+    # then
+    assert translation == source
 
 
 @pytest.mark.parametrize("page", PAGE_NAMES)
@@ -54,13 +65,14 @@ def test_the_links_lead_somewhere(page):
     assert broken == []
 
 
+@pytest.mark.parametrize("page", ["docs/guide/reference.md", "docs/guide/reference-KO.md"])
 @pytest.mark.parametrize(
     "module",
     [asyncopation, asyncopation.connection, asyncopation.testing],
     ids=lambda module: module.__name__,
 )
-def test_the_reference_names_everything_public(module):
+def test_the_reference_names_everything_public(module, page):
     # when
-    missing = names_missing_from_the_reference(module)
+    missing = names_missing_from_the_reference(module, page)
     # then
     assert missing == []

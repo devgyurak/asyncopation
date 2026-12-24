@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -12,7 +13,8 @@ from asgiref.sync import sync_to_async
 from django.db import connections
 
 from asyncopation import adelete, aq, asave, async_atomic
-from harness.catalog.models import Publisher
+from harness.catalog.models import Author, Book, Publisher, Tag
+from tests.support.live_backend import poll_server, statements_running
 
 NAME = "in-the-block"
 
@@ -56,15 +58,43 @@ async def rows_changed_by_a_rolled_back_block(write: str) -> int:
     return await _rows() - before
 
 
-async def a_save_of_django_after_ours() -> tuple[bool, str]:
+# name -> the write of Django's many-to-many manager, given the book, a tag it has and one it has not
+TAG_WRITES: dict[str, Callable[[Any, Any, Any], Awaitable[Any]]] = {
+    "aadd()": lambda book, old, new: book.tags.aadd(new),
+    "aset()": lambda book, old, new: book.tags.aset([new]),
+    "aremove()": lambda book, old, new: book.tags.aremove(old),
+    "aclear()": lambda book, old, new: book.tags.aclear(),
+}
+
+
+async def tags_after_a_rolled_back_block(write: str) -> set[str]:
+    """The tags of a book that had ``old`` after a block that ran ``write`` and was rolled back."""
+    author = await Author.aobjects.acreate(name=NAME, email="in-the-block@example.com")
+    book = await Book.aobjects.acreate(title=NAME, author=author, price=1, pages=1)
+    old, new = [await Tag.aobjects.acreate(name=name) for name in ("old", "new")]
+    await aq(Book.tags.through.objects).acreate(book=book, tag=old)
+    with contextlib.suppress(Undo):
+        async with async_atomic():
+            await TAG_WRITES[write](book, old, new)
+            raise Undo
+    return {tag.name for tag in await aq(book.tags).alist()}
+
+
+async def a_save_of_django_after_ours() -> tuple[bool, bool]:
     """``asave(obj)``, then ``obj.asave()`` of the same row in one block: whether Django's was done while the
-    block was open, and the name the row has in the end."""
+    block was open, and whether its name is the one the row has in the end."""
+    name = f"django-s-{uuid.uuid4().hex[:8]}"  # other sessions use the server too
+
+    async def running() -> bool:
+        return await statements_running(name) > 0
+
     row = await _saved()
     async with async_atomic():
         row.name = "ours"
         await asave(row)
-        row.name = "django-s"
+        row.name = name
         task = asyncio.create_task(row.asave())
-        done, _ = await asyncio.wait({task}, timeout=0.5)
+        await poll_server(running, within=10.0)  # its UPDATE is at the server, and stays there
+        done = task.done()
     await task  # the lock is free now
-    return bool(done), (await aq(Publisher.objects).aget(pk=row.pk)).name
+    return done, (await aq(Publisher.objects).aget(pk=row.pk)).name == name

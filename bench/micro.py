@@ -234,6 +234,11 @@ def build_cases(
     }
 
 
+def known_suffixes() -> set[str]:
+    """What ``--only`` accepts for the cases of `build_cases`; building them runs no query."""
+    return {name.split(".", 1)[1] for name in build_cases(0, None, None)}
+
+
 async def measure(case: Case, iterations: int, warmup: int) -> dict[str, Any]:
     try:
         for _ in range(warmup):
@@ -344,25 +349,9 @@ def main() -> None:
 
     pg_version = connection.pg_version if connection.vendor == "postgresql" else None  # sync probe
     only = {s for s in args.only.split(",") if s}
-    known = {
-        "aget",
-        "gather3",
-        "list20",
-        "books_with_authors",
-        "books_with_authors_one",
-        "prefetch_nested",
-        "compile_scope",
-        "key_filter1000",
-        "as_sql_scoped",
-        "as_sql_unscoped",
-        "empty_block",
-        "nested_savepoint",
-        "on_commit_x10",
-        "list20_in_block",
-    }
     unknown = sorted(
         only
-        - known
+        - known_suffixes()
         - driver_micro.known_suffixes()
         - driver_micro_mysql.known_suffixes()
         - hooks_micro.known_suffixes()

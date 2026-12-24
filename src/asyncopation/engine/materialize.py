@@ -22,7 +22,8 @@ the code that follows the ``execute_sql`` call in Django's iterables.
 # returns is not added to the peers list: Django's iterable raises TypeError (`weak_ref(None)`) under
 # a mode that tracks peers, ours passes the None through as under one that does not (#15, ADR-0006
 # Decision 4); the populators of a model that overrides from_db() do the same
-# (`_django.query._populate`).
+# (`_django.query._populate`). The instances of a plain model are built without `Model.__init__`
+# (`_django.instances`, ADR-0017).
 
 from __future__ import annotations
 
@@ -70,7 +71,7 @@ def _models(queryset: Any, compiled: CompiledQuery, rows: list[tuple[Any, ...]])
     select_fields = klass_info["select_fields"]
     model_fields_start, model_fields_end = select_fields[0], select_fields[-1] + 1
     init_list = [f[0].target.attname for f in select[model_fields_start:model_fields_end]]
-    from_db = dq.from_db_callable(model_cls, fetch_mode)
+    from_db = dq.from_db_callable(model_cls, fetch_mode, init_list)
     related_populators = dq.related_populators(klass_info, select, db, fetch_mode)
     known_related_objects = [
         (

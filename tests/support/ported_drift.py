@@ -72,6 +72,9 @@ PORTED: Pins = {
     ("db/models/fields/tuple_lookups.py", "TupleIn.process_rhs"): ("79b874005888518a",),
     ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
     ("db/models/expressions.py", "Func.as_sql"): ("0299b5002f7ff835",),
+    # A plain model's instances are built without them (ADR-0017, `_django/instances.py`).
+    ("db/models/base.py", "Model.__init__"): ("7e0d1f2104c82d20",),
+    ("db/models/base.py", "Model.from_db"): ("1a2359023b78e7e5",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
     # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
     # the peers list (#15, PR #85, ADR-0006 Decision 4).
@@ -319,6 +322,8 @@ REUSED: Pins = {
     ("dispatch/dispatcher.py", "_run_parallel"): ("a6479c1ea7bcf23b",),
     # The delete core yields SendSignal only while `has_listeners(model)` (ADR-0013 Decision 5).
     ("dispatch/dispatcher.py", "Signal.has_listeners"): ("174d2a13803c037b",),
+    # A plain model's instance is built without sending (ADR-0017): without a receiver it calls nothing.
+    ("dispatch/dispatcher.py", "Signal.send"): ("fc3b21c229d2e006",),
     ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
     # A declared query (#121, ADR-0020) runs only `process_rhs` again for another value: outside it, the SQL of
     # these lookups reads the value for a boolean column only. The active time zone is read by `get_tzname` and,
@@ -509,6 +514,7 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 PORT_FILES = (
     "_django/prefetch.py",
     "_django/lookups.py",
+    "_django/instances.py",
     "engine/prefetch.py",
     "engine/deferred.py",
     "_django/query.py",

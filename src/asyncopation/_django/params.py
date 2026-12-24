@@ -22,6 +22,8 @@ from django.db.models.functions.datetime import TimezoneMixin
 from django.db.models.lookups import Exact, Lookup
 from django.db.models.sql.query import Query
 
+from asyncopation._django import query as dq
+
 __all__ = [
     "Notes",
     "Param",
@@ -182,7 +184,7 @@ def _outside_the_filters(query: Any) -> Iterator[Any]:
 
 def _prefetches(queryset: Any) -> bool:
     """Whether the QuerySet of a ``Prefetch`` of ``queryset`` has a ``Param``."""
-    inner = [getattr(lookup, "queryset", None) for lookup in queryset._prefetch_related_lookups]
+    inner = [getattr(lookup, "queryset", None) for lookup in dq.prefetch_lookups(queryset)]
     return any(q is not None and (_mentions(q.query) or _prefetches(q)) for q in inner)
 
 

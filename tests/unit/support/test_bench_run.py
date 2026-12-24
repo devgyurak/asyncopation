@@ -3,7 +3,7 @@
 import os
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 
@@ -101,7 +101,7 @@ async def test_the_runner_cools_down_after_each_row(monkeypatch):
     # when
     await main_async(args, (1, 2))
     # then
-    assert [call.args[0] for call in slept.await_args_list] == [cool_down("asgi-core"), 0]
+    assert slept.await_args_list == [call(cool_down("asgi-core")), call(0)]
 
 
 @pytest.mark.parametrize("returncode", [0, 1])

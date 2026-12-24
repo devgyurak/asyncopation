@@ -39,7 +39,8 @@ are refused before any I/O: their code may run queries this module cannot see.
 # `assign_level` runs on the evaluated objects before the assignment, as Django runs it before
 # `prefetch_one_level` assigns. The loop sets the reverse cache of every loaded object, also of one
 # whose instance the assignment then skips (Decision 8): that object is dropped, so its
-# back-pointer reaches nothing. Such an evaluation runs the QuerySet's own `prefetch_related`
+# back-pointer reaches nothing. The filter is `KeyIn`: Django's `TupleIn`, compiled without an
+# expression per key (#117). Such an evaluation runs the QuerySet's own `prefetch_related`
 # lookups before the loop, as Django's does (`evaluated_with_lookups`; the reverse foreign key's
 # too): they load objects of their own. The lookups are then handed to the caller's run as well, as in
 # Django, where they find those objects done, unless a back pointer replaced one. The plain foreign key goes through the same port (its loop does not
@@ -75,7 +76,6 @@ from django.db.models.fields.related_descriptors import (
     ReverseOneToOneDescriptor,
     _filter_prefetch_queryset,  # ty: ignore[missing-module-member] - missing from django-types
 )
-from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-not-found] - missing from django-types
 from django.db.models.query import get_prefetcher, normalize_prefetch_lookups  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
 
@@ -90,6 +90,7 @@ from asyncopation._django.fetch import (
     key_fields,
     refuse_overrides,
 )
+from asyncopation._django.lookups import KeyIn
 from asyncopation._django.query import select_for_update
 
 __all__ = [
@@ -575,7 +576,7 @@ def _forward_prefetch_querysets(self: Any, instances: list[Any], querysets: Any 
         queryset.query.resolve_ref(field.name).target for field in self.field.foreign_related_fields
     ]
     queryset = queryset.filter(
-        TupleIn(
+        KeyIn(
             ColPairs(
                 queryset.model._meta.db_table,
                 related_fields,

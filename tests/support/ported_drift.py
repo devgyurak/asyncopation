@@ -68,6 +68,10 @@ type Pins = dict[tuple[str, str], tuple[str, ...]]
 PORTED: Pins = {
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
+    # `KeyIn` writes the SQL of a one-column key itself (#117, `_django/lookups.py`).
+    ("db/models/fields/tuple_lookups.py", "TupleIn.process_rhs"): ("79b874005888518a",),
+    ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
+    ("db/models/expressions.py", "Func.as_sql"): ("0299b5002f7ff835",),
     # The ASGI handler and its middlewares (ADR-0018, `_django/handler.py`, `_django/middleware.py`).
     ("core/handlers/asgi.py", "ASGIHandler.handle"): ("7176e53b491e48c7",),
     ("http/response.py", "HttpResponseBase.close"): ("374aba0edd3dcfc7",),
@@ -530,6 +534,7 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
     "_django/prefetch.py",
+    "_django/lookups.py",
     "_django/handler.py",
     "_django/middleware.py",
     "engine/prefetch.py",

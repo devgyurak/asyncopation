@@ -29,15 +29,15 @@
 # header, and an [[attribute]] name never accessed in src. tests/unit/django_drift checks every entry against Django.
 #
 #   [[dependency]] a third-party package whose runtime behaviour src/ depends on without importing
-#                 it (asgiref `Local` under `compile_scope`, ADR-0008). Fields: `package`,
+#                 more than its version (asgiref `Local` under `compile_scope`, ADR-0008). Fields: `package`,
 #                 `names` (dotted paths below the package, e.g. "local.Local"), `used_by`,
 #                 `reason`, `verified_against` (an exact release X.Y.Z; one row per package).
-#                 Not an A201/A202 subject (nothing is imported, so nothing can go stale);
+#                 Not an A201/A202 subject (no name of it is imported, so none can go stale);
 #                 tests/unit/django_drift checks that every name still resolves, that the
 #                 `used_by` files exist, that the installed version EQUALS `verified_against`
 #                 (bump the lock -> re-read the behaviour pins, then update it) and that
 #                 pyproject's requirement for the package admits both versions. If src starts
-#                 importing the package, move the row to [[internal]].
+#                 importing names of the package, move the row to [[internal]].
 #
 # Entry template:
 #   [[internal]]

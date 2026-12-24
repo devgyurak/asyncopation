@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest import mock
 
+import asgiref
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 
 from asyncopation._django import threads
@@ -42,7 +43,7 @@ async def test_a_release_of_asgiref_that_was_not_read_means_django_s_own_path():
     # given
     async with ThreadSensitiveContext():
         # when
-        with mock.patch.object(threads, "_KNOWN", new=False):
+        with mock.patch.object(asgiref, "__version__", "3.14.0"):
             has_one = threads.request_has_a_thread()
     # then
     assert has_one
@@ -50,9 +51,9 @@ async def test_a_release_of_asgiref_that_was_not_read_means_django_s_own_path():
 
 def test_the_installed_asgiref_is_one_that_was_read():
     # when: after an upgrade, read `SyncToAsync.__call__` again and change `_READ`
-    known = threads._KNOWN
+    version = asgiref.__version__
     # then
-    assert known
+    assert version.startswith(threads._READ)
 
 
 def test_a_synchronous_chain_gets_the_method_as_it_is():

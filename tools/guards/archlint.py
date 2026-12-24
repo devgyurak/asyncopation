@@ -38,9 +38,9 @@ Codes
           ``asyncopation/_django/`` (ADR-0007 Decision 5); independent of A201
 
 A ledger [[dependency]] row (a third-party package such as asgiref whose run-time behaviour we
-rely on without importing it) is parsed and shape-checked here (exact ``X.Y.Z``
-``verified_against``, one row per package) but is not an A201/A202 subject: nothing is imported,
-so nothing can be stale; the drift test checks names, the installed version (must equal) and the
+rely on without importing more than its version) is parsed and shape-checked here (exact ``X.Y.Z``
+``verified_against``, one row per package) but is not an A201/A202 subject: no name of it is
+imported, so none can be stale; the drift test checks names, the installed version (must equal) and the
 pyproject requirement.
 
 Private Django attributes accessed directly (``qs._fetch_mode``) are not detected by a guard -

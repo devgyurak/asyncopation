@@ -1,4 +1,17 @@
 <!-- i18n: source=docs/design/plan.md source-sha256=ac27e403fb75 -->
+<<<<<<< HEAD
+<!-- i18n: source=docs/design/plan.md source-sha256=ac27e403fb75 -->
+||||||| merged common ancestors
+<<<<<<<<< Temporary merge branch 1
+<!-- i18n: source=docs/design/plan.md source-sha256=70add9e8b13b -->
+||||||||| d146023
+<!-- i18n: source=docs/design/plan.md source-sha256=99e22d9dead6 -->
+=========
+<!-- i18n: source=docs/design/plan.md source-sha256=34d38a407fb4 -->
+>>>>>>>>> Temporary merge branch 2
+=======
+<!-- i18n: source=docs/design/plan.md source-sha256=1705a9801c50 -->
+>>>>>>> origin/add/async-update
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안

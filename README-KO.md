@@ -1,4 +1,17 @@
 <!-- i18n: source=README.md source-sha256=c4f125c634e5 -->
+<<<<<<< HEAD
+<!-- i18n: source=README.md source-sha256=c4f125c634e5 -->
+||||||| merged common ancestors
+<<<<<<<<< Temporary merge branch 1
+<!-- i18n: source=README.md source-sha256=96b5bbd9545d -->
+||||||||| d146023
+<!-- i18n: source=README.md source-sha256=d09059624ed0 -->
+=========
+<!-- i18n: source=README.md source-sha256=c449c465c835 -->
+>>>>>>>>> Temporary merge branch 2
+=======
+<!-- i18n: source=README.md source-sha256=1d357c069c1b -->
+>>>>>>> origin/add/async-update
 # Asyncopation
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는

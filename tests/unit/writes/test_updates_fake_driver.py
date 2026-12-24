@@ -18,11 +18,12 @@ from tests.support.writes.fake import (
     names,
     rows,
     rows_after_an_update,
+    rows_after_an_update_of_a_prefetched_relation,
     run,
     two_loaded_without_name,
     updates,
 )
-from tests.support.writes.models import StampedKey
+from tests.support.writes.models import StampedChild, StampedKey
 
 FOUND = [(1, "n")]
 NOT_FOUND = []
@@ -41,6 +42,15 @@ async def test_rows_read_after_aupdate_on_an_evaluated_queryset_are_new_and_rais
     before, after, mode = await rows_after_an_update(compile_env)
     # then: read again, and no longer in the caller's fetch mode
     assert (before, after, mode) == (["old"], ["new"], FETCH_RAISE_PEERS)
+
+
+async def test_rows_read_after_aupdate_on_a_prefetched_manager_are_new(
+    compile_env, related_managers
+):
+    # when
+    rows_read = await rows_after_an_update_of_a_prefetched_relation(compile_env)
+    # then: all() is a new query again, not the rows of the read before it
+    assert rows_read == [["old"], ["new"], []]
 
 
 # -- abulk_update() -------------------------------------------------------------------------------------
@@ -95,8 +105,7 @@ async def test_a_cancelled_abulk_update_never_commits(compile_env):
     # when
     was_cancelled, statements = await cancelled(compile_env, call, count(1))
     # then
-    assert was_cancelled is True
-    assert "commit" not in statements
+    assert (was_cancelled, statements) == (True, ["begin", "UPDATE", "rollback"])
 
 
 # -- aget_or_create() ------------------------------------------------------------------------------------
@@ -142,11 +151,11 @@ async def test_an_integrity_error_of_another_constraint_is_raised(compile_env):
     assert got.statements == ["SELECT", "begin", "INSERT", "rollback", "SELECT"]
 
 
-async def test_the_results_of_aget_or_create_raise_on_access(compile_env):
+async def test_the_results_of_both_raise_on_access(compile_env):
     # when
     modes = await fetch_modes_of_the_results(compile_env)
     # then
-    assert modes == [FETCH_RAISE_PEERS, FETCH_RAISE_PEERS]
+    assert modes == [FETCH_RAISE_PEERS] * 3
 
 
 # -- aupdate_or_create() ----------------------------------------------------------------------------------
@@ -176,11 +185,20 @@ async def test_the_lookup_of_aupdate_or_create_locks_the_row(compile_env):
     assert sql.endswith(" FOR UPDATE")
 
 
-def test_a_found_object_is_saved_with_the_fields_its_pre_save_sets():
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        # a relation under both its names, never the key
+        pytest.param(StampedKey, {"name", "plain", "plain_id", "changed"}, id="own"),
+        # as in Django, not those of its parent
+        pytest.param(StampedChild, {"name", "seen"}, id="child"),
+    ],
+)
+def test_a_found_object_is_saved_with_the_fields_its_pre_save_sets(model, expected):
     # when
-    fields = update_or_create_fields(StampedKey, {"name": "m"})
-    # then: a relation under both its names, never the key
-    assert fields == {"name", "plain", "plain_id", "changed"}
+    fields = update_or_create_fields(model, {"name": "m"})
+    # then
+    assert fields == expected
 
 
 async def test_the_creation_of_aupdate_or_create_has_its_own_savepoint(compile_env):
@@ -206,8 +224,7 @@ async def test_a_cancelled_aupdate_or_create_never_commits(compile_env):
     # when
     was_cancelled, statements = await cancelled(compile_env, call, FOUND)
     # then
-    assert was_cancelled is True
-    assert "commit" not in statements
+    assert (was_cancelled, statements) == (True, ["begin", "SELECT", "rollback"])
 
 
 async def test_aupdate_or_create_calls_the_asave_of_a_marked_model(compile_env):

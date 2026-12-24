@@ -489,6 +489,27 @@ async def test_acreate_of_a_related_manager_routes_by_its_instance(
     assert (made, still_prefetched) == (calls, False)
 
 
+@pytest.mark.parametrize(
+    ("method", "statements"),
+    [
+        ("aget_or_create", ["fetch_all", "begin", "execute", "commit"]),
+        (
+            "aupdate_or_create",
+            ["begin", "fetch_all", "savepoint", "execute", "release_savepoint", "commit"],
+        ),
+    ],
+)
+async def test_the_other_creators_of_a_related_manager_route_by_its_instance(
+    compile_env, related_managers, method, statements
+):
+    # when
+    made, still_prefetched = await create_related(
+        compile_env, named_owner("other"), "by_code", [], method=method, name="n"
+    )
+    # then: the read too; as in Django, they keep what the owner had prefetched
+    assert (made, still_prefetched) == ([[], statements], True)
+
+
 async def test_acreate_of_a_related_manager_needs_the_key_it_points_to(
     compile_env, related_managers
 ):

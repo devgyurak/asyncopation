@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=dfb548f90b91 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=4fd2193f62f6 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -332,6 +332,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [ ] 첫 릴리스 `0.1.0` (#26): PyPI trusted publisher, GitHub 환경, 태그는 메인테이너의 몫
 - [ ] 첫 PostgreSQL 벤치마크 기준선 (#8), 벤치마크 보고서와 README 비교표 (#24)
 - [x] 관계 로드가 한 컬럼 키의 `IN` 목록을 직접 만든다. SQL은 Django와 같다 (#117)
+- [x] `declare()`와 `Param`: 한 번 컴파일해 다른 값으로 평가하는 쿼리 (#121, [ADR-0020](../adr/0020-declared-queries.md), Proposed)
 - [x] 사용자 문서 (#25), MySQL 설정 안내 (#37): `docs/guide/`의 사용자 가이드(영어와 한국어), 짧은 README, 예제를 컴파일하고 링크와 공개 이름을 확인하는 테스트
 
 ---

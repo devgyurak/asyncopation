@@ -1,0 +1,76 @@
+# ADR-0020: Declared queries, compiled once and evaluated with other values
+
+- Status: Proposed
+- Date: 2026-12-24
+- Deciders: maintainer (@devgyurak) - decided on 2026-12-24 that reusable queries go into 0.1.0 (#121). Acceptance of this
+  text is to be confirmed by the maintainer
+- Architect review: not run; reviewed with the code in the PR
+- Clarifies: [ADR-0002](0002-pipeline-contracts.md) Decision 2 (the statement of a declared query is compiled once for many
+  evaluations, not once for each) and [ADR-0006](0006-public-api-attachment.md) (a third way to evaluate a QuerySet, beside
+  `aq()` and `aobjects`). The marks in those ADRs are added when this one is Accepted.
+
+## Context
+Building a QuerySet and compiling it is most of the CPU time of a small read: for `aget(pk=...)` more than the driver and the
+model instance together. A view runs the same few queries for every request, and only the values differ.
+
+The SQL cannot simply be kept. In Django the text depends on the value: `None` becomes `IS NULL`, a number outside the range of
+the column empties the query, a boolean column drops the comparison. It also depends on things that are no value at all: the
+server version, the active time zone, whether a transaction is open.
+
+## Options
+### Option A - nothing
++ No new API. - The cost stays, on the hottest path of every view.
+
+### Option B - an automatic cache of compiled statements
++ No change in the project. - The key must describe the whole QuerySet, and computing it walks the same tree that compiling walks.
+A key that misses one input returns wrong rows silently.
+
+### Option C - the project declares the query and names its values
++ The structure is fixed by construction, so nothing has to be compared. The values are named, so each can be checked.
+- A second way to write a query, worth it only for the ones that run often.
+
+## Decision
+Option C.
+
+1. **API.** `declare(queryset)` takes a QuerySet, a manager or what `aq()` / `aobjects` give, with `Param("name")` in the place of
+   values in `filter()` / `exclude()`. It returns a `DeclaredQuery` with `await q.alist(**values)`, `q.aget(**values)` and
+   `q.afirst(**values)`, one keyword argument per `Param`. Each gives what the method of the same name gives for the
+   QuerySet with those values. The `DeclaredQuery` is meant for a module or a class attribute and may be used by any number of
+   tasks, threads and event loops at the same time.
+2. **Django writes the SQL.** The first evaluation puts the values in the place of the `Param`s, with the lookup classes Django
+   chose for them, and compiles as every evaluation does. It notes which parameters came from which filter. Later
+   evaluations run the same lookup's `process_rhs()` on the new value: Django's preparation of the value, its range check
+   and its field, not a copy of them. When that gives other SQL than before, or says that the filter matches nothing or
+   everything, the query is compiled as a whole for this value.
+3. **Where a `Param` can be.** Compared with a column (of any joined table) by Django's `exact`, `gt`, `gte`, `lt` or `lte`. The SQL of
+   these reads the value in `process_rhs()` only, except for a boolean column. Everything else raises `NotImplementedError`:
+   when it is declared for the filters, when it is first evaluated for other parts of the query. Not supported are lists (`__in`),
+   patterns (`__contains`), boolean columns, JSON, transforms (`__year`), expressions, aggregates, subqueries and slices.
+4. **Values.** `None` raises `ValueError`, also when the field's own preparation gives it: `= NULL` is never what was meant and
+   `IS NULL` is another query. An expression, a QuerySet or a model instance raises `TypeError` (pass its key). A missing or an
+   unknown name raises `TypeError`.
+5. **When a statement is used again.** For the same alias, the same compile-only wrapper (one per server) and the same answer to
+   "is a transaction open" (`select_for_update()` reads it). The routers run for every evaluation.
+6. **What is compiled every time.** A query is evaluated correctly but gains nothing when its SQL may change without a `Param`
+   changing: an expression with a time zone (the active one is in the SQL), an expression or a lookup that is not Django's, a
+   column whose field writes its own SQL in `select_format()`, and a query with an inner one (a subquery, a union, a filter on
+   a window function), because the expressions in it are not seen.
+7. **No cache of results.** Only the SQL and the state that belongs to it are kept, one statement per alias and transaction state.
+
+## Consequences
++ In-process, on a busy machine: `aget(pk=...)` takes about 0.6 times and a filtered list of 20 rows about 0.5 times the CPU time.
+- The QuerySet is frozen when it is declared. A manager whose `get_queryset()` filters by the current tenant does so once,
+  at import. Such a filter must be a `Param` of its own.
+- A constant in the QuerySet is frozen too: `published_at__lt=timezone.now()` is the time of the declaration. This is Python, and
+  the same as for a QuerySet kept in a module, but easier to run into.
+- An expression of Django's that starts to read something else at compile time would go unnoticed. The lookups, the time-zone mixin
+  and the compiler methods this rests on are pinned by AST and must be read again at every upgrade.
+- One more public API to keep. Support for lists is the first candidate to add.
+
+## Validation
+- `tests/integration/test_declared_differential.py`, on PostgreSQL, MySQL and MariaDB: for some 40 QuerySets and every type of
+  column the rows, the errors, the SQL and the parameters equal those of a QuerySet with the values, and the number of evaluations
+  that used an earlier statement is the expected one.
+- `tests/unit/query/test_declared.py`: what is refused, what is kept for what, the active time zone in every part of a query.
+- `tests/unit/django_drift`: the AST of what Decisions 2, 3 and 6 rest on.
+- `make bench-micro`, cases `declared_aget` and `declared_list20`.

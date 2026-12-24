@@ -332,6 +332,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [ ] First release `0.1.0` (#26): the PyPI trusted publisher, the GitHub environment and the tag are the maintainer's
 - [ ] First PostgreSQL benchmark baseline (#8), benchmark report and README comparison table (#24)
 - [x] Relation loads build the `IN` list of a one-column key directly, with Django's SQL (#117)
+- [x] `declare()` and `Param`: a query compiled once and evaluated with other values (#121, [ADR-0020](../adr/0020-declared-queries.md), Proposed)
 - [x] User documentation (#25), MySQL setup notes (#37): the user guide in `docs/guide/` (English and Korean), a short README, tests that compile the examples and check links and public names
 
 ---

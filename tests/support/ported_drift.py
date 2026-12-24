@@ -320,6 +320,27 @@ REUSED: Pins = {
     # The delete core yields SendSignal only while `has_listeners(model)` (ADR-0013 Decision 5).
     ("dispatch/dispatcher.py", "Signal.has_listeners"): ("174d2a13803c037b",),
     ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
+    # A declared query (#121, ADR-0020) runs only `process_rhs` again for another value: outside it, the SQL of
+    # these lookups reads the value for a boolean column only. `get_tzname` is the one place where an expression
+    # reads the active time zone; `compile` sees every expression but those of an inner query (`get_qualify_sql`).
+    ("db/models/lookups.py", "Lookup.__init__"): ("d873a84d465df0e2",),
+    ("db/models/lookups.py", "Lookup.process_lhs"): ("04a0e2d8a45ec5ff",),
+    ("db/models/lookups.py", "Lookup.process_rhs"): ("ce48bbc52059bd90",),
+    ("db/models/lookups.py", "BuiltinLookup.process_lhs"): ("4e4ed9479c71f554",),
+    ("db/models/lookups.py", "BuiltinLookup.as_sql"): ("97f6b3f47bd6373f",),
+    ("db/models/lookups.py", "BuiltinLookup.get_rhs_op"): ("b0dc2f5aa1a75c14",),
+    ("db/models/lookups.py", "FieldGetDbPrepValueMixin.get_db_prep_lookup"): ("29c5fe94f132720e",),
+    ("db/models/lookups.py", "Exact.get_prep_lookup"): ("afc110107001bbb5",),
+    ("db/models/lookups.py", "Exact.as_sql"): ("c69c3de72c38cf18",),
+    ("db/models/lookups.py", "IntegerFieldOverflow.process_rhs"): ("34c3024487b39c91",),
+    ("db/models/lookups.py", "IntegerFieldFloatRounding.get_prep_lookup"): ("c7bbf06abff6ec17",),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.get_prep_lookup"): (
+        "c0097de386bbf328",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.as_sql"): ("029fab04c75d2ef3",),
+    ("db/models/functions/datetime.py", "TimezoneMixin.get_tzname"): ("5362101306f3cdd5",),
+    ("db/models/sql/compiler.py", "SQLCompiler.compile"): ("87286a65318f7851",),
+    ("db/models/sql/compiler.py", "SQLCompiler.get_qualify_sql"): ("326d2891d10ea622",),
     # Called by `prefetch_related` (#17): the related managers' own QuerySets and the filter of a
     # many-valued prefetch. No I/O once the caller loaded the deferred keys and cached the
     # ContentTypes (`relation_types`); `_filter_prefetch_queryset` compiles a sliced QuerySet's
@@ -408,6 +429,38 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("db/models/lookups.py", "BuiltinLookup.process_lhs"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "BuiltinLookup.as_sql"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "BuiltinLookup.get_rhs_op"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "FieldGetDbPrepValueMixin.get_db_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "IntegerFieldOverflow.process_rhs"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "IntegerFieldFloatRounding.get_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.get_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.as_sql"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
     ("dispatch/dispatcher.py", "_run_parallel"): ("dispatch/dispatcher.py", "Signal.asend"),
     ("dispatch/dispatcher.py", "_restore_context"): ("dispatch/dispatcher.py", "Signal.asend"),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.as_sql"): (

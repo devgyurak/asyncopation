@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=39f6794f108c -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=9e4cd8b3b08a -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -77,6 +77,34 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   중첩 블록이 끝나면 그 안에서 시작한 스트림은 닫힌다. `prefetch_related()` 때문에 가져온 행은 바깥
   블록에서 계속 읽을 수 있다.
 - `prefetch_related()`와 `afetch()`는 청크 하나 단위로 관계를 로드한다.
+
+## 자주 실행하는 쿼리: `declare()`
+
+Django는 평가할 때마다 쿼리를 다시 만들고 컴파일한다. 모든 요청이 실행하는 쿼리라면 한 번만 선언하고, 바뀌는 값마다
+`Param`을 둔다.
+
+```python
+from asyncopation import Param, declare
+
+book_by_pk = declare(Book.objects.select_related("author").filter(pk=Param("pk")))
+recent = declare(
+    Book.objects.filter(author=Param("author"), pages__gte=Param("pages")).order_by("-pk")[:20]
+)
+
+book = await book_by_pk.aget(pk=1)
+books = await recent.alist(author=1, pages=100)
+```
+
+`alist()`, `aget()`, `afirst()`는 그 값을 넣은 QuerySet과 같은 결과를 Django의 SQL로 돌려주며, 이 라이브러리가 쓰는 CPU 시간은
+절반 정도다. `prefetch_related()`, `values()`, `only()`, 슬라이스는 평소처럼 동작한다.
+
+- `Param`은 컬럼과 `=`, `__gt`, `__gte`, `__lt`, `__lte`로 비교할 수 있다. 목록(`__in`), 패턴, boolean이나 JSON 필드,
+  변환(`__year`), 표현식 안에서는 `NotImplementedError`를 낸다.
+- `None`은 `ValueError`를 낸다. `filter(field__isnull=True)`는 다른 쿼리다. 관계에는 객체가 아니라 키를 넘긴다.
+- `Param`이 아닌 것은 모두 `declare()`를 실행할 때 정해진다. 현재 테넌트로 거르는 매니저나 QuerySet 안의 `timezone.now()`는
+  임포트할 때 한 번만 평가되므로 `Param`으로 만든다.
+- 시간대 함수(`TruncDate`, `__date`), 서브쿼리, union, 윈도 함수에 대한 필터, 직접 만든 표현식이 있으면 결과는 맞지만 매번
+  컴파일한다.
 
 ## `ain_bulk()`
 

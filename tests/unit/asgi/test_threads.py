@@ -38,6 +38,23 @@ async def test_an_asgiref_that_does_not_tell_means_django_s_own_path():
     assert has_one
 
 
+async def test_a_release_of_asgiref_that_was_not_read_means_django_s_own_path():
+    # given
+    async with ThreadSensitiveContext():
+        # when
+        with mock.patch.object(threads, "_KNOWN", new=False):
+            has_one = threads.request_has_a_thread()
+    # then
+    assert has_one
+
+
+def test_the_installed_asgiref_is_one_that_was_read():
+    # when: after an upgrade, read `SyncToAsync.__call__` again and change `_READ`
+    known = threads._KNOWN
+    # then
+    assert known
+
+
 def test_a_synchronous_chain_gets_the_method_as_it_is():
     # given
     process_view = CsrfViewMiddleware(mock.Mock()).process_view

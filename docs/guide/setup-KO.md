@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=a6c04462255e -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=114e19bae6eb -->
 # 설정
 
 ## 설치
@@ -45,6 +45,8 @@ Django의 security, common, CSRF, X-Frame-Options, CSP, session, authentication,
   `CSRF_USE_SESSIONS`면 모든 요청)
 - Memcached나 Redis처럼 자기 `close()`가 있는 캐시 백엔드를 사용한 요청, 직접 만든 세션 엔진이나 메시지 저장소
 - 동기이거나 `MiddlewareMixin`만 상속한 다른 미들웨어, 직접 만들었거나 패키지에 있는 `request_started` / `request_finished` 리시버
+
+`asgiref`가 3.13이 아니면 Asyncopation의 릴리스가 지원할 때까지 Django처럼 모든 요청이 스레드를 쓴다.
 
 추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다.
 

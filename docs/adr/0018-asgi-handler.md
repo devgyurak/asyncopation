@@ -65,7 +65,7 @@ Option C.
 
    The sender of both signals is Django's `ASGIHandler`, for receivers that are connected for that class.
 4. **How a call goes to the thread.** Through `BaseHandler.adapt_method_mode()`, the method with which Django's handler
-   wraps every synchronous middleware, in one function (`_django.threads.as_django_runs_it`). What it returns is asgiref's
+   wraps every synchronous middleware, in one function (`_django.threads.as_django_runs_it`), the only one that makes calls. What it returns is asgiref's
    `sync_to_async(function, thread_sensitive=True)`: **this is a thread hop in `src/`, which non-negotiable 1 forbids and
    whose list of exceptions is closed.** The guards A101 and A102 are unchanged, and do not see it, because the import is
    Django's. The reasons to allow it: Django's handler makes the same hop for the same calls, this one only leaves some
@@ -76,8 +76,11 @@ Option C.
    (guard A106). When this ADR is Accepted, `AGENTS.md`, `docs/architecture.md` (Invariants) and
    `.agents/rules/architecture.md` list it with the other exceptions.
 
-   The same module asks whether the request has a thread, by reading what `SyncToAsync.__call__` reads; asgiref's version is
-   pinned by the drift test, and an asgiref without those attributes means Django's path for every request.
+   The same module asks whether the request has a thread, by reading what `SyncToAsync.__call__` reads, from the objects that
+   `adapt_method_mode()` returns for two functions which are never called (a second use of that method, which starts no
+   thread). It does so only with the asgiref series that was read (3.13) and only when the attributes are there. With another
+   asgiref every request runs Django's path: right, but with a thread. The drift test fails when the project's own asgiref
+   changes, so that the new one is read.
 5. **Not covered.** Middlewares of the project or of a package, and Django's others (locale, GZip, cache, ...), run as
    under Django: one of them that is synchronous or a plain `MiddlewareMixin` starts the thread again.
 

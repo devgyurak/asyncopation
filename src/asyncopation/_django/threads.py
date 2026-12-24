@@ -11,11 +11,15 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import asgiref
 from django.core.handlers.base import BaseHandler
 
 __all__ = ["as_django_runs_it", "request_has_a_thread"]
 
 _HANDLER: Any = BaseHandler()
+# The series whose `SyncToAsync.__call__` was read. Another one may look for the thread somewhere else.
+_READ = "3.13."
+_KNOWN = asgiref.__version__.startswith(_READ)
 
 
 def as_django_runs_it(function: Callable[..., Any]) -> Callable[..., Awaitable[Any]]:
@@ -40,7 +44,9 @@ _from_a_thread: Any = _HANDLER.adapt_method_mode(False, _nothing_async, True)
 def request_has_a_thread() -> bool:
     """Whether synchronous code of this request ran in its thread, so that a connection of Django's may be
     open there: as ``SyncToAsync.__call__`` looks for the thread. Also when a host (``async_to_sync``)
-    gave all its requests one thread, and when asgiref does not tell."""
+    gave all its requests one thread, and when asgiref does not tell or is a release we have not read."""
+    if not _KNOWN:
+        return True
     try:
         if getattr(_from_a_thread.executors, "current", None) is not None:
             return True

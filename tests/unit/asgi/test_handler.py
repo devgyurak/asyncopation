@@ -98,11 +98,12 @@ async def test_a_large_body_is_a_file_that_is_closed_in_a_thread():
     assert (in_memory.hops, on_disk.hops) == (0, 1)
 
 
+@pytest.mark.parametrize("request_name", ["plain", "disconnect-later"])
 @pytest.mark.parametrize("receiver", ["started-sync", "finished-sync"])
-async def test_a_receiver_connected_for_django_s_handler_is_called(receiver):
+async def test_a_receiver_connected_for_django_s_handler_is_called(receiver, request_name):
     # when
     with connected(receiver, sender=DjangoHandler):
-        ours, django_s = await answers("plain")
+        ours, django_s = await answers(request_name)
     # then
     assert django_s.seen != []
     assert ours.visible == django_s.visible
@@ -121,7 +122,7 @@ async def test_a_receiver_of_the_project_is_called_for_a_request_that_cannot_be_
 async def test_a_request_that_cannot_be_read_needs_no_thread():
     # when
     ours = await answer("ours", "bad-query-string")
-    # then: one hop is Django's log of the answer
+    # then
     assert ours.messages[0]["status"] == 400
     assert ours.hops == 0
 

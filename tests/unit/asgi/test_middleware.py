@@ -1,7 +1,11 @@
 """Django's middlewares on the event loop: what still goes to a thread, and what the project sees (ADR-0018)."""
 
-import pytest
+from unittest import mock
 
+import pytest
+from django.http import HttpRequest
+
+from asyncopation._django.middleware import SessionMiddleware
 from tests.support.asgi.run import (
     DEFAULT_PROJECT,
     MIDDLEWARES,
@@ -160,3 +164,13 @@ def test_the_middlewares_of_a_new_project_need_no_thread_and_its_security_checks
         "200 True 0 True",
         "['security.W004', 'security.W008', 'security.W009', 'security.W012', 'security.W016']",
     ]
+
+
+def test_a_session_class_without_an_init_is_created_in_the_thread():
+    # given
+    middleware = SessionMiddleware(mock.AsyncMock())
+    # when
+    with mock.patch.object(middleware, "SessionStore", type("Store", (), {})):
+        in_thread = middleware.in_thread_before(HttpRequest())
+    # then
+    assert in_thread

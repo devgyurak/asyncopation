@@ -129,7 +129,7 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
 
     def in_thread_before(self, request: Any) -> bool:
         store: Any = self.SessionStore
-        return not store.__init__.__module__.startswith("django.")
+        return not getattr(store.__init__, "__module__", "").startswith("django.")
 
     def in_thread_after(self, request: Any, response: Any) -> bool:
         return settings.SESSION_SAVE_EVERY_REQUEST or getattr(

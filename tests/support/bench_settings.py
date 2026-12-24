@@ -22,11 +22,11 @@ print(json.dumps({
 """
 
 
-def server_database(config: str, vendor: str, *, pool_size: int) -> dict[str, Any]:
+def server_database(config: str, vendor: str, *, connections: int) -> dict[str, Any]:
     done = subprocess.run(
         [sys.executable, "-c", _SCRIPT],
         cwd=ROOT,
-        env={**server_env(config, pool_size), "ASYNCOPATION_DB": vendor},
+        env={**server_env(config, connections), "ASYNCOPATION_DB": vendor},
         capture_output=True,
         text=True,
         timeout=60,

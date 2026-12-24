@@ -243,10 +243,10 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 ### 5.2 Benchmarks
 
-Compare the same endpoints in three configurations:
+Compare the same endpoints in these configurations:
 
 1. WSGI + sync ORM
-2. ASGI + Django core async ORM (`sync_to_async`)
+2. ASGI + Django core async ORM (`sync_to_async`): a connection per request, and on PostgreSQL also with Django's pool
 3. ASGI + Asyncopation
 
 - Tool: k6 or locust

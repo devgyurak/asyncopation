@@ -115,26 +115,32 @@ pool calls:
 make bench BENCH_ARGS="--configs wsgi,asgi-core,asgi-core-pool,asyncopation --scenarios single,gather,nplus1,write --duration 30s --vus 50"
 ```
 `bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed), starts the server
-(gunicorn for `wsgi`, uvicorn for ASGI configs, same worker count), waits for `/health/`,
-pins the default database account (`ASYNCOPATION_DB_USER=asyncopation`, `bench.db.bench_env`), uses `--lifespan on` for the `asyncopation` config on every backend (its pools are opened at startup by `LifespanApp`, ADR-0004, so the first requests do not pay for the open and the probe) and `--lifespan off` for `asgi-core` (it does not use the registry). A server that fails to start is reported as an `error` row instead of aborting the run. The runner
+(gunicorn for `wsgi`, uvicorn for ASGI configs, same worker count), waits for `/ready/` (no query, so no connection of its own),
+pins the default database account (`ASYNCOPATION_DB_USER=asyncopation`, `bench.db.bench_env`), uses `--lifespan on` for the `asyncopation` config on every backend (its pools are opened at startup by `LifespanApp`, ADR-0004, so the first requests do not pay for the open and the probe) and `--lifespan off` for `asgi-core` and `asgi-core-pool` (they do not use the registry). A server that fails to start is reported as an `error` row instead of aborting the run. The runner
 samples DB connections (`pg_stat_activity`; the processlist from `performance_schema` on MySQL and `information_schema` on MariaDB) and server RSS
 every 250 ms, runs k6 in docker (`docker compose --profile bench run k6`), and writes
 `bench/results/load-<ts>.json` plus a markdown table to stdout.
 
-Each config connects the way [Django's documentation](https://docs.djangoproject.com/en/6.1/ref/databases/)
-recommends for it (`bench.run.server_env`); a comparison is only worth publishing when it does:
+How each config connects (`bench.run.server_env`). [Django's documentation](https://docs.djangoproject.com/en/6.1/ref/databases/)
+says to disable persistent connections under ASGI and to use the backend's pool, or a third-party one, instead:
 
-| Config | Connections |
-|---|---|
-| `wsgi` | persistent (`CONN_MAX_AGE=600`), one per thread |
-| `asgi-core` | a new one per request (`CONN_MAX_AGE=0`). Never set it higher: under ASGI each request has a thread of its own, so a kept connection is not used again and they pile up to the server's limit |
-| `asgi-core-pool` | Django's pool, `--pool-size` per worker (default 10); PostgreSQL only, `unavailable` on MySQL / MariaDB, where Django has none |
-| `asyncopation` | its own pool, the same `--pool-size` |
+| Config | Connections | Limit per worker |
+|---|---|---|
+| `wsgi` | persistent (`CONN_MAX_AGE=600`), one per thread | `--connections` threads |
+| `asgi-core` | a new one per request (`CONN_MAX_AGE=0`, Django's default). Never set it higher: under ASGI each request has a thread of its own, so a kept connection is not used again and they pile up to the server's limit | none |
+| `asgi-core-pool` | Django's pool; PostgreSQL only, `unavailable` on MySQL / MariaDB, where Django has none | `--connections` |
+| `asyncopation` | its own pool | `--connections` |
 
-On PostgreSQL compare `asyncopation` with `asgi-core-pool` first: against `asgi-core` a part of the
-difference is the cost of connecting. A row in which more than 0.1 % of the requests failed has the
-status `errors` instead of `ok` and is left out of `bench.compare`: find the cause and run it again.
-Results from before this split (every config with `CONN_MAX_AGE=600`) are not comparable.
+`--connections` defaults to 10. Say with every published number:
+- **PostgreSQL:** `asgi-core-pool` is Django's recommended set-up, so compare `asyncopation` with it. The
+  difference to `asgi-core` contains the cost of a connection per request.
+- **MySQL / MariaDB:** the only async Django row is `asgi-core`, so its difference to `asyncopation` always contains
+  the cost of a connection per request. `wsgi` is the only Django row without that cost. A third-party
+  pool in front of Django is not measured.
+
+A row in which more than 0.1 % of the requests failed has the status `failed-requests` instead of `ok`: find
+the cause and run it again. Results from before this split (every config with `CONN_MAX_AGE=600`, 4 `wsgi`
+threads, one query more in the `wsgi` dashboard) are not comparable.
 
 The `write` scenario (`POST <prefix>/orders/`) runs, in every variant, a view decorated with
 `@atomic` / `@async_atomic` whose write sits in a savepoint of a shared module-level instance, plus
@@ -147,7 +153,8 @@ Metrics: p50/p95/p99 latency, req/s, error rate, peak/avg DB connections, peak R
 ```bash
 uv run python -m bench.compare bench/baseline/postgresql.json bench/results/load-<ts>.json --threshold 0.10
 ```
-Exit code 1 on a regression beyond the threshold (p95 up or throughput down).
+Exit code 1 on a regression beyond the threshold (p95 up or throughput down), and when a row that was `ok` in the
+base has another status now. A row the new run does not have is listed as `not run`.
 
 ## Updating the baseline
 Only on a quiet machine, on `main`, after a reviewed perf change:

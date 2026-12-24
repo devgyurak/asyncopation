@@ -3,20 +3,24 @@
     uv run python -m bench.run --configs wsgi,asgi-core,asgi-core-pool,asyncopation \
         --scenarios single,gather,nplus1,write --duration 20s --vus 50 --workers 4
 
-Per (config, scenario): start the server, wait for /health/, probe the endpoint (configs that
+Per (config, scenario): start the server, wait for /ready/, probe the endpoint (configs that
 cannot serve it yet are reported as unavailable), run k6 (native binary if on PATH, otherwise
 the docker compose `k6` service) while sampling DB connections and server RSS.
 
 The servers get `bench.db.bench_env()`: the bench database and the default account
-(`ASYNCOPATION_DB_USER=asyncopation`, whatever the shell exports). Each config connects the way
-Django's documentation recommends for it (https://docs.djangoproject.com/en/6.1/ref/databases/):
+(`ASYNCOPATION_DB_USER=asyncopation`, whatever the shell exports). Django's documentation says to
+disable persistent connections under ASGI and to use a pool instead
+(https://docs.djangoproject.com/en/6.1/ref/databases/), so there are two configs of Django's async ORM:
 
 - `wsgi`: persistent connections (`CONN_MAX_AGE=600`), one per thread;
-- `asgi-core`: a new connection per request (`CONN_MAX_AGE=0`, Django's default);
-- `asgi-core-pool`: Django's own connection pool, PostgreSQL only;
-- `asyncopation`: its pool, with the same `--pool-size` as `asgi-core-pool`.
+- `asgi-core`: a new connection per request (`CONN_MAX_AGE=0`, Django's default), without a limit;
+- `asgi-core-pool`: Django's own connection pool, PostgreSQL only (Django has none for MySQL);
+- `asyncopation`: its pool.
 
-A row in which more than 0.1 % of the requests failed is reported as `errors`, not `ok`: a request
+`--connections` is the limit per worker process of the other three: the threads of `wsgi`, the size of the
+two pools.
+
+A row in which more than 0.1 % of the requests failed is reported as `failed-requests`, not `ok`: a request
 that fails early is fast, so its latency says nothing.
 """
 
@@ -60,7 +64,7 @@ _CORE = [
 ]
 CONFIGS = {
     "wsgi": ("/sync", ["gunicorn", "harness.site.wsgi:application", "--workers", "{workers}",
-                       "--worker-class", "gthread", "--threads", "4", "--bind", "{host}:{port}", "--log-level", "warning"]),
+                       "--worker-class", "gthread", "--threads", "{connections}", "--bind", "{host}:{port}", "--log-level", "warning"]),
     "asgi-core": ("/core", _CORE),
     "asgi-core-pool": ("/core", _CORE),
     "asyncopation": ("/aopt", ["uvicorn", "harness.site.asgi:application", "--workers", "{workers}",
@@ -75,12 +79,22 @@ PROBES = {
 }
 
 
-def server_env(config: str, pool_size: int) -> dict[str, str]:
+def server_env(config: str, connections: int) -> dict[str, str]:
     """The environment of one config's server (see the module docstring)."""
     return bench_env(
         conn_max_age=WSGI_CONN_MAX_AGE if config == "wsgi" else 0,
-        pool_size=pool_size if config in POOLED else None,
+        pool_size=connections if config in POOLED else None,
     )
+
+
+def server_command(
+    config: str, *, host: str, port: int, workers: int, connections: int
+) -> list[str]:
+    template = CONFIGS[config][1]
+    return [
+        part.format(host=host, port=port, workers=workers, connections=connections)
+        for part in template
+    ]
 
 
 def unavailable(config: str, vendor: str) -> str | None:
@@ -93,7 +107,7 @@ def unavailable(config: str, vendor: str) -> str | None:
 def outcome(measured: dict[str, float]) -> dict[str, Any]:
     if measured["error_rate"] > MAX_ERROR_RATE:
         reason = f"{measured['error_rate']:.2%} of the requests failed, see the server log"
-        return {"status": "errors", "reason": reason, **measured}
+        return {"status": "failed-requests", "reason": reason, **measured}
     return {"status": "ok", **measured}
 
 
@@ -181,7 +195,7 @@ async def wait_healthy(url: str, proc: asyncio.subprocess.Process, within: float
             if proc.returncode is not None:
                 raise RuntimeError(f"server exited with {proc.returncode}")
             with contextlib.suppress(httpx.TransportError):
-                if (await client.get(f"{url}/health/")).status_code == 200:
+                if (await client.get(f"{url}/ready/")).status_code == 200:
                     return
             await asyncio.sleep(0.2)
 
@@ -226,9 +240,11 @@ async def run_one(
 ) -> dict[str, Any]:
     if reason := unavailable(config, args.vendor):
         return {"config": config, "scenario": scenario, "status": "unavailable", "reason": reason}
-    prefix, template = CONFIGS[config]
+    prefix = CONFIGS[config][0]
     host = "127.0.0.1" if shutil.which("k6") else "0.0.0.0"  # docker k6 must reach the host
-    cmd = [part.format(workers=args.workers, host=host, port=args.port) for part in template]
+    cmd = server_command(
+        config, host=host, port=args.port, workers=args.workers, connections=args.connections
+    )
     base = f"http://127.0.0.1:{args.port}"
     log_path = RESULTS / f"server-{config}-{scenario}-{dt.datetime.now():%H%M%S}.log"
     log = log_path.open("w")
@@ -237,7 +253,7 @@ async def run_one(
         "-m",
         *cmd,
         cwd=ROOT,
-        env=server_env(config, args.pool_size),
+        env=server_env(config, args.connections),
         stdout=log,
         stderr=log,
     )
@@ -295,11 +311,13 @@ def book_pk_range() -> tuple[int, int]:
     import django
 
     django.setup()
+    from django.db import connections
     from django.db.models import Max, Min
 
     from harness.catalog.models import Book
 
     agg = Book.objects.aggregate(lo=Min("pk"), hi=Max("pk"))
+    connections.close_all()  # the sampler counts the connections of the server only
     return int(agg["lo"]), int(agg["hi"])
 
 
@@ -328,6 +346,13 @@ async def main_async(args: argparse.Namespace, pk_range: tuple[int, int]) -> lis
     return rows
 
 
+def positive(text: str) -> int:
+    number = int(text)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{number} is less than 1")
+    return number
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -337,7 +362,12 @@ def main() -> None:
     parser.add_argument("--duration", default="20s")
     parser.add_argument("--vus", type=int, default=50)
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--pool-size", type=int, default=10, help="connections per worker process")
+    parser.add_argument(
+        "--connections",
+        type=positive,
+        default=10,
+        help="limit per worker process: the threads of wsgi, the size of the pools",
+    )
     parser.add_argument("--port", type=int, default=8100)
     parser.add_argument("--skip-seed", action="store_true")
     args = parser.parse_args()
@@ -356,7 +386,7 @@ def main() -> None:
             "duration": args.duration,
             "vus": args.vus,
             "workers": args.workers,
-            "pool_size": args.pool_size,
+            "connections_per_worker": args.connections,
         },
         "results": rows,
     }

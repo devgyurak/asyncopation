@@ -229,7 +229,7 @@ def _check_lookup(lookup: Any) -> None:
 def _is_django_s_choice(lookup: Any) -> bool:
     """Whether ``filter(field__gte=...)`` built ``lookup``: with the column. The one of
     ``filter(GreaterThanOrEqual(F("field"), ...))`` was built with an ``F``, which has no field to prepare a value."""
-    args: Any = lookup._constructor_args[0]
+    _path, args, _kwargs = lookup.deconstruct()
     return bool(args) and isinstance(args[0], Col)
 
 

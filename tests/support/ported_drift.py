@@ -333,7 +333,6 @@ REUSED: Pins = {
     ("db/models/sql/query.py", "Query.build_lookup"): ("2b196c53056d44ec",),
     ("db/models/sql/query.py", "Query.resolve_lookup_value"): ("4ca508fd14a48a06",),
     ("db/models/sql/where.py", "WhereNode.as_sql"): ("9aabf33902709ddb",),
-    ("utils/deconstruct.py", "deconstructible"): ("bcedb158aceee955",),
     ("db/models/expressions.py", "BaseExpression.select_format"): ("cc19d1a0a7ea857e",),
     ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
     ("db/models/lookups.py", "Lookup.get_source_expressions"): ("f352ea122f72430f",),

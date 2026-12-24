@@ -1668,13 +1668,6 @@ reason = "Its SQL names the active time zone: a declared query with one is compi
 verified_against = "6.1.3"
 
 [[attribute]]
-owner = "django.db.models.lookups.Lookup"
-names = ["_constructor_args"]
-used_by = ["src/asyncopation/_django/params.py"]
-reason = "What a lookup was built with (`django.utils.deconstruct.deconstructible`): `Query.build_lookup` passes the resolved column, so its value is prepared by the column's field; a lookup the project writes has an `F` there and sends its value as it is. A `Param` in the latter is refused (ADR-0020 Decision 3). AST of both pinned in `REUSED`"
-verified_against = "6.1.3"
-
-[[attribute]]
 owner = "django.db.models.expressions.BaseExpression"
 names = ["_output_field_or_none"]
 used_by = ["src/asyncopation/_django/params.py"]

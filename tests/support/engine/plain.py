@@ -4,12 +4,14 @@ private app registry, over the harness authors' table. ``SEEN`` records what eac
 from __future__ import annotations
 
 import contextlib
+import sys
 from collections.abc import Callable, Generator
 from typing import Any
 from unittest import mock
 
 from django.apps.registry import Apps
 from django.db import models
+from django.db.models.fields.related_descriptors import ForeignKeyDeferredAttribute  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.query_utils import DeferredAttribute
 from django.db.models.signals import post_init, pre_init
 
@@ -153,7 +155,87 @@ class FromDbAuthor(models.Model):
         return super().from_db(db, field_names, values, fetch_mode=fetch_mode)  # ty: ignore[unknown-argument]
 
 
+class GetattributeAuthor(models.Model):
+    name = models.CharField(max_length=100)
+
+    class Meta(_Meta):
+        pass
+
+    def __getattribute__(self, name: str) -> Any:
+        SEEN.append(("getattribute", name))
+        return super().__getattribute__(name)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class _StateDescriptor:
+    def __get__(self, instance: Any, owner: Any) -> Any:
+        return self if instance is None else instance.__dict__["_state"]
+
+    def __set__(self, instance: Any, value: Any) -> None:
+        SEEN.append(("state", type(value).__name__))
+        instance.__dict__["_state"] = value
+
+
+class StateAuthor(models.Model):
+    name = models.CharField(max_length=100)
+
+    class Meta(_Meta):
+        pass
+
+    def __str__(self) -> str:
+        return self.name
+
+
+StateAuthor._state = _StateDescriptor()  # ty: ignore[invalid-assignment]
+
+
+class DescriptorProxy(DescriptorAuthor):
+    class Meta:
+        app_label = "plain_unit"
+        apps = registry
+        proxy = True
+
+
+class DescriptorChild(DescriptorAuthor):
+    class Meta:
+        app_label = "plain_unit"
+        apps = registry
+        managed = False
+
+
+class _OwnKeyDescriptor(ForeignKeyDeferredAttribute):
+    pass
+
+
+class _OwnKey(models.ForeignKey):
+    descriptor_class = _OwnKeyDescriptor
+
+
+class OwnKeyBook(models.Model):
+    author = _OwnKey(PlainAuthor, null=True, on_delete=models.DO_NOTHING, related_name="+")
+
+    class Meta:
+        app_label = "plain_unit"
+        apps = registry
+        managed = False
+        db_table = Book._meta.db_table
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+# Models whose hook is not on a column of their own, with the columns of a row.
+HOOKED_ELSEWHERE: dict[str, tuple[Any, list[str]]] = {
+    "proxy": (DescriptorProxy, ["id", "name"]),
+    "child": (DescriptorChild, ["id", "name", "descriptorauthor_ptr_id"]),
+    "foreign-key": (OwnKeyBook, ["id", "author_id"]),
+}
+
 HOOKED: dict[str, Any] = {
+    "getattribute": GetattributeAuthor,
+    "state": StateAuthor,
     "init": InitAuthor,
     "base-after-model": BaseAfterModelAuthor,
     "new": NewAuthor,
@@ -198,27 +280,29 @@ AUTHORS = [(1, "ann"), (2, "bob")]
 
 
 def raw_state(obj: Any) -> Any:
-    """``__dict__`` and ``_state.__dict__`` in order, without the weak references of the peers; the
-    related objects cached on it included."""
-    if obj is None:
-        return None
-    state = dict(vars(obj._state))
-    peers = len(state.pop("peers", ()))
-    related = {
-        name: _related_state(value, obj) for name, value in state.pop("fields_cache", {}).items()
-    }
+    """``__dict__`` and ``_state.__dict__`` in order, also those of the related objects cached on it; of
+    the peers, which are weak references, the number."""
+    return _raw(obj, ())
+
+
+def _raw(obj: Any, parents: tuple[Any, ...]) -> Any:
+    if any(obj is parent for parent in parents):
+        # A one-to-one relation caches the parent on the related object: do not follow it back.
+        return "the parent"
+    if not isinstance(obj, models.Model):
+        return type(obj), obj
+    shown = {"peers": len, "fields_cache": lambda cache: _cached(cache, (*parents, obj))}
+    state = [(name, shown.get(name, _same)(value)) for name, value in vars(obj._state).items()]
     values = [(name, type(value), value) for name, value in vars(obj).items() if name != "_state"]
-    return type(obj), next(iter(vars(obj))), values, list(state.items()), peers, related
+    return type(obj), next(iter(vars(obj))), values, state
 
 
-def _related_state(value: Any, parent: Any) -> Any:
-    # A one-to-one relation caches the parent on the related object: do not follow it back.
-    back = (
-        [name for name, cached in value._state.fields_cache.items() if cached is parent]
-        if value
-        else []
-    )
-    return (back, [(k, v) for k, v in vars(value).items() if k != "_state"]) if value else None
+def _cached(cache: dict[str, Any], parents: tuple[Any, ...]) -> list[Any]:
+    return [(name, _raw(value, parents)) for name, value in cache.items()]
+
+
+def _same(value: Any) -> Any:
+    return value
 
 
 def raw_states(name: str, alias: str) -> tuple[list[Any], list[Any]]:
@@ -227,6 +311,24 @@ def raw_states(name: str, alias: str) -> tuple[list[Any], list[Any]]:
     ours = materialized_rows(build(alias), ROWS[name], alias)
     django_s = django_materialized_rows(build(alias), ROWS[name], alias)
     return [raw_state(obj) for obj in ours], [raw_state(obj) for obj in django_s]
+
+
+def inits(build: Callable[[str], Any], rows: list[Any], alias: str) -> int:
+    """How often ``Model.__init__`` ran while the queryset was materialized from ``rows``."""
+    code, calls = models.Model.__init__.__code__, 0
+
+    def profile(frame: Any, event: str, _arg: Any) -> None:
+        nonlocal calls
+        calls += event == "call" and frame.f_code is code
+
+    queryset = build(alias)
+    before = sys.getprofile()
+    sys.setprofile(profile)
+    try:
+        materialized_rows(queryset, rows, alias)
+    finally:
+        sys.setprofile(before)
+    return calls
 
 
 def _observed(build: Any, model: Any, alias: str) -> tuple[list[Any], list[Any]]:
@@ -287,3 +389,12 @@ def _owner_of(model: Any) -> Any:
 
 def is_built_without_init(model: Any, init_list: list[str]) -> bool:
     return plain_from_db(model, FETCH_RAISE_PEERS, init_list) is not None
+
+
+PLAIN_QUERIES: dict[str, tuple[Callable[[str], Any], list[Any]]] = {
+    "root": (lambda alias: PlainAuthor._meta.base_manager.using(alias).all(), AUTHORS),
+    "select-related": (
+        lambda alias: _owner_of(PlainAuthor)._base_manager.using(alias).select_related("author"),
+        [(7, 1, 1, "ann")],
+    ),
+}

@@ -68,6 +68,10 @@ type Pins = dict[tuple[str, str], tuple[str, ...]]
 PORTED: Pins = {
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
+    # `KeyIn` writes the SQL of a one-column key itself (#117, `_django/lookups.py`).
+    ("db/models/fields/tuple_lookups.py", "TupleIn.process_rhs"): ("79b874005888518a",),
+    ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
+    ("db/models/expressions.py", "Func.as_sql"): ("0299b5002f7ff835",),
     # A plain model's instances are built without them (ADR-0017, `_django/instances.py`).
     ("db/models/base.py", "Model.__init__"): ("7e0d1f2104c82d20",),
     ("db/models/base.py", "Model.from_db"): ("1a2359023b78e7e5",),
@@ -318,6 +322,8 @@ REUSED: Pins = {
     ("dispatch/dispatcher.py", "_run_parallel"): ("a6479c1ea7bcf23b",),
     # The delete core yields SendSignal only while `has_listeners(model)` (ADR-0013 Decision 5).
     ("dispatch/dispatcher.py", "Signal.has_listeners"): ("174d2a13803c037b",),
+    # A plain model's instance is built without sending (ADR-0017): without a receiver it calls nothing.
+    ("dispatch/dispatcher.py", "Signal.send"): ("fc3b21c229d2e006",),
     ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
     # Called by `prefetch_related` (#17): the related managers' own QuerySets and the filter of a
     # many-valued prefetch. No I/O once the caller loaded the deferred keys and cached the
@@ -438,6 +444,7 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
     "_django/prefetch.py",
+    "_django/lookups.py",
     "_django/instances.py",
     "engine/prefetch.py",
     "engine/deferred.py",

@@ -6,8 +6,11 @@ import pytest
 from harness.catalog.models import Book
 from tests.support.engine.plain import (
     HOOKED,
+    HOOKED_ELSEWHERE,
     LATE,
+    PLAIN_QUERIES,
     PlainAuthor,
+    inits,
     is_built_without_init,
     observed,
     observed_related,
@@ -19,6 +22,7 @@ INSTANCE_CASES = [
     "book_select_related_author",
     "book_annotated",
     "book_only_title",
+    "book_select_related_only",
     "author_select_related_publisher",
     "author_books",
     "category_select_related_grandparent",
@@ -48,6 +52,26 @@ def test_a_plain_model_with_deferred_fields_is_built_without_init():
     fast = is_built_without_init(Book, ["id", "title"])
     # then
     assert fast is True
+
+
+@pytest.mark.parametrize("name", list(PLAIN_QUERIES))
+def test_the_materializer_does_not_run_init_for_a_plain_model(alias, name):
+    # given
+    build, rows = PLAIN_QUERIES[name]
+    # when
+    calls = inits(build, rows, alias)
+    # then
+    assert calls == 0
+
+
+@pytest.mark.parametrize("name", list(HOOKED_ELSEWHERE))
+def test_a_model_with_a_hook_on_an_inherited_or_a_relation_field_is_built_by_django(name):
+    # given
+    model, names = HOOKED_ELSEWHERE[name]
+    # when
+    fast = is_built_without_init(model, names)
+    # then
+    assert fast is False
 
 
 def test_a_row_with_a_field_the_model_does_not_have_goes_through_django():

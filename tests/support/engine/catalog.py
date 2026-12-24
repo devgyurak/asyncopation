@@ -97,6 +97,9 @@ QUERYSETS: dict[str, Builder] = {
     "book_select_related_author": lambda a: Book.objects.using(a).select_related("author"),
     "book_annotated": lambda a: Book.objects.using(a).annotate(double_pages=F("pages") * 2),
     "book_only_title": lambda a: Book.objects.using(a).only("title"),
+    "book_select_related_only": lambda a: (
+        Book.objects.using(a).select_related("author").only("title", "author__name")
+    ),
     "book_peers": lambda a: Book.objects.using(a).fetch_mode(FETCH_PEERS),
     "book_only_raise": lambda a: Book.objects.using(a).only("title").fetch_mode(FETCH_RAISE),
     "book_raise_peers": lambda a: Book.objects.using(a).fetch_mode(FETCH_RAISE_PEERS),
@@ -213,6 +216,7 @@ ROWS: dict[str, Rows] = {
     "book_select_related_author": _joined(BOOK_ROWS, AUTHOR_COLUMNS),
     "book_annotated": _with_extra(BOOK_ROWS, [240, 0, 1998]),
     "book_only_title": [(1, "alpha"), (2, "beta")],
+    "book_select_related_only": [(1, "alpha", 5, 5, "ann"), (2, "beta", 6, 6, "bob")],
     "book_peers": BOOK_ROWS,
     "book_only_raise": [(1, "alpha"), (2, "beta")],
     "book_raise_peers": BOOK_ROWS,

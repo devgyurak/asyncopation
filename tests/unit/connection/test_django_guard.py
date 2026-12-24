@@ -46,6 +46,8 @@ from tests.support.django_guard import (
         ("select 1", "read"),
         ("TABLE t", "read"),
         ("SHOW CREATE TABLE t", "read"),
+        ("EXPLAIN SELECT created, refreshed FROM t", "read"),
+        ("explain analyze create table u as select 1", "write"),
         ("SELECT refresh, execute FROM t", "read"),
         ("WITH q AS (UPDATE t\nSET n = 1 RETURNING n) SELECT * FROM q", "write"),
         ("EXPLAIN ANALYZE CREATE TABLE u AS SELECT * FROM t", "write"),

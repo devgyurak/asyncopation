@@ -9,14 +9,20 @@ from harness.catalog.models import Author, Book
 from tests.support.compile_scope import make_wrapper
 from tests.support.declared import (
     REFUSED,
+    REFUSED_AS_AN_EXPRESSION,
+    REFUSED_ELSEWHERE,
     REFUSED_LATER,
+    TENANTS,
     ZONED,
     ZONED_WITHOUT_PARAM,
     Label,
     bound,
     compiled_with,
     compilers_left,
+    compilers_left_after_errors,
+    for_tenants,
     in_time_zones,
+    value_is_left,
 )
 
 OLDER = 150000  # another server version, so another wrapper
@@ -28,6 +34,24 @@ def test_a_param_that_is_not_compared_with_a_column_is_refused_when_declared(nam
     queryset = REFUSED[name]()
     # when / then
     with pytest.raises(NotImplementedError, match="Param"):
+        declare(queryset)
+
+
+@pytest.mark.parametrize("name", list(REFUSED_AS_AN_EXPRESSION))
+def test_a_comparison_written_as_an_expression_is_refused(name):
+    # given: Django sends its value as it is, where filter(pages__gte=...) prepares it for the column
+    queryset = REFUSED_AS_AN_EXPRESSION[name]()
+    # when / then
+    with pytest.raises(NotImplementedError, match="write the filter with a keyword"):
+        declare(queryset)
+
+
+@pytest.mark.parametrize("name", list(REFUSED_ELSEWHERE))
+def test_a_param_outside_the_filters_is_refused_when_declared(name):
+    # given
+    queryset = REFUSED_ELSEWHERE[name]()
+    # when / then
+    with pytest.raises(NotImplementedError, match=r"a Param (can only|inside)"):
         declare(queryset)
 
 
@@ -130,6 +154,15 @@ def test_the_active_time_zone_is_the_one_of_each_evaluation(name):
     assert ours[0] != ours[1]
 
 
+@pytest.mark.parametrize("name", list(TENANTS))
+def test_the_code_of_a_project_s_field_runs_for_each_evaluation(name):
+    # when
+    ours, expected = for_tenants(make_wrapper("default"), name, ("one", "two", "one"))
+    # then
+    assert ours == expected
+    assert ours[0] != ours[1]
+
+
 def test_a_value_goes_to_every_place_of_its_filter():
     # when
     params = bound("%s", (0, 2))
@@ -161,6 +194,37 @@ def test_a_statement_that_is_not_kept_needs_no_garbage_collector():
     left = compilers_left(query, {"pk": 1}, {"pk": 2})
     # then
     assert left == 0
+
+
+def test_a_compilation_that_raises_needs_no_garbage_collector():
+    # given
+    query = declare(Book.objects.select_for_update().filter(pk=Param("pk")))
+    # when
+    compilers, left = compilers_left_after_errors(query, {"pk": 1}, 3)
+    # then
+    assert (compilers, left) == (3, 0)
+
+
+def test_the_kept_statement_does_not_hold_the_first_value():
+    # given
+    query = declare(Author.objects.filter(name=Param("name")))
+    # when
+    left = value_is_left(query, "name")
+    # then
+    assert left == (True, False)
+    assert len(query._all._kept) == 1
+
+
+async def test_a_queryset_that_only_alist_evaluates_can_be_declared(compile_env):
+    # given: Django does not reorder a slice
+    compile_env.default.queue([])
+    query = declare(Label.objects.filter(pk__gt=Param("pk")).values("pk")[1:5])
+    # when
+    rows = await query.alist(pk=1)
+    # then
+    assert rows == []
+    with pytest.raises(TypeError, match="once a slice has been taken"):
+        await query.afirst(pk=1)
 
 
 @pytest.mark.parametrize(

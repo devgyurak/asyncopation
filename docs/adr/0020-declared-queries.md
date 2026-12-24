@@ -38,24 +38,32 @@ Option C.
    QuerySet with those values. The `DeclaredQuery` is meant for a module or a class attribute and may be used by any number of
    tasks, threads and event loops at the same time.
 2. **Django writes the SQL.** The first evaluation puts the values in the place of the `Param`s, with the lookup classes Django
-   chose for them, and compiles as every evaluation does. It notes which parameters came from which filter. Later
+   chose for the keywords of `filter()`, and compiles as every evaluation does. It notes which parameters came from which filter. Later
    evaluations run the same lookup's `process_rhs()` on the new value: Django's preparation of the value, its range check
    and its field, not a copy of them. When that gives other SQL than before, or says that the filter matches nothing or
    everything, the query is compiled as a whole for this value.
 3. **Where a `Param` can be.** Compared with a column (of any joined table) by Django's `exact`, `gt`, `gte`, `lt` or `lte`. The SQL of
-   these reads the value in `process_rhs()` only, except for a boolean column. Everything else raises `NotImplementedError`:
-   when it is declared for the filters, when it is first evaluated for other parts of the query. Not supported are lists (`__in`),
-   patterns (`__contains`), boolean columns, JSON, transforms (`__year`), expressions, aggregates, subqueries and slices.
+   these reads the value in `process_rhs()` only, except for a boolean column. Everything else raises `NotImplementedError`, when it
+   is declared (in `extra()` and as a part of a composite key when it is first evaluated). Not supported are lists (`__in`),
+   patterns (`__contains`), boolean columns, JSON, transforms (`__year`), expressions, aggregates, annotations, the ordering,
+   subqueries, any part of a union, the QuerySet of a `Prefetch` and slices. A comparison written as an expression
+   (`filter(GreaterThanOrEqual(F("pages"), Param("pages")))`) is refused too: Django sends its value as it is, where the keyword
+   `pages__gte` prepares it for the column (64.5 becomes 65), and the two cannot be told apart once the value is in.
 4. **Values.** `None` raises `ValueError`, also when the field's own preparation gives it: `= NULL` is never what was meant and
    `IS NULL` is another query. An expression, a QuerySet or a model instance raises `TypeError` (pass its key). A missing or an
    unknown name raises `TypeError`.
 5. **When a statement is used again.** For the same alias, the same compile-only wrapper (one per server) and the same answer to
    "is a transaction open" (`select_for_update()` reads it). The routers run for every evaluation.
 6. **What is compiled every time.** A query is evaluated correctly but gains nothing when its SQL may change without a `Param`
-   changing: an expression with a time zone (the active one is in the SQL), an expression or a lookup that is not Django's, a
-   column whose field writes its own SQL in `select_format()`, and a query with an inner one (a subquery, a union, a filter on
-   a window function), because the expressions in it are not seen.
-7. **No cache of results.** Only the SQL and the state that belongs to it are kept, one statement per alias and transaction state.
+   changing: an expression with a time zone (the active one is in the SQL or in the parameters), an expression or a lookup that is
+   not Django's, a query with an inner one (a subquery, a union, a filter on a window function), because the expressions in it
+   are not seen, and a query that runs code of a project's field while it is compiled: `select_format()` of a selected column,
+   `get_db_prep_value()` of a column that is compared with a constant, or any of the methods Django calls on the output field
+   of an expression (`Value`, `Cast`, a function). That code of the column of a `Param` runs for every value in any case.
+7. **No cache of results.** Only the SQL and the state that belongs to it are kept, one statement per alias and transaction state,
+   without the values it was compiled with.
+8. **Methods.** The QuerySets of `aget()` and `afirst()` are built at their first call: Django refuses `first()` for some that it
+   evaluates (a slice without an ordering).
 
 ## Consequences
 + In-process, on a busy machine: `aget(pk=...)` takes about 0.6 times and a filtered list of 20 rows about 0.5 times the CPU time.
@@ -69,8 +77,9 @@ Option C.
 
 ## Validation
 - `tests/integration/test_declared_differential.py`, on PostgreSQL, MySQL and MariaDB: for some 40 QuerySets and every type of
-  column the rows, the errors, the SQL and the parameters equal those of a QuerySet with the values, and the number of evaluations
+  column a `Param` can be compared with, the rows, the errors, the SQL and the parameters equal those of a QuerySet with the values, and the number of evaluations
   that used an earlier statement is the expected one.
-- `tests/unit/query/test_declared.py`: what is refused, what is kept for what, the active time zone in every part of a query.
+- `tests/unit/query/test_declared.py`: what is refused, what is kept for what, the active time zone in every part of a query, a
+  project's field that reads the context, what is left in memory.
 - `tests/unit/django_drift`: the AST of what Decisions 2, 3 and 6 rest on.
 - `make bench-micro`, cases `declared_aget` and `declared_list20`.

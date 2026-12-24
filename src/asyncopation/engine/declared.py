@@ -72,24 +72,21 @@ class Declared:
     ) -> CompiledQuery:
         query = dq.compile_copy(self.queryset)
         filled = dp.fill(query, values)
-        found: list[Any] = []
-
-        def watch(compiler: Any) -> None:
-            nonlocal found
-            found = dp.note_compiled(compiler)
-
-        compiled = compile_statement(
-            query,
-            alias,
-            wrapper,
-            autocommit=autocommit,
-            kind=ResultKind.MULTI,
-            values_names=names_of(self.queryset, query),
-            watch=watch,
-        )
-        always_the_same = dp.compiled(compiled.compiler, found)
-        sent, slots = dp.slots_of(filled, compiled.params)
-        compiled = replace(compiled, params=sent)
-        if slots is not None and always_the_same:
-            self._kept[alias, autocommit] = _Kept(wrapper, compiled, slots)
-        return compiled
+        notes = dp.Notes()
+        try:
+            compiled = compile_statement(
+                query,
+                alias,
+                wrapper,
+                autocommit=autocommit,
+                kind=ResultKind.MULTI,
+                values_names=names_of(self.queryset, query),
+                watch=notes.watch,
+            )
+            sent, blank, slots = dp.slots_of(filled, compiled.params)
+        finally:
+            notes.end()
+            dp.end_fill(filled)
+        if slots is not None and notes.always_the_same:
+            self._kept[alias, autocommit] = _Kept(wrapper, replace(compiled, params=blank), slots)
+        return replace(compiled, params=sent)

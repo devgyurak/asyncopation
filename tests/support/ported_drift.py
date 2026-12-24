@@ -321,8 +321,24 @@ REUSED: Pins = {
     ("dispatch/dispatcher.py", "Signal.has_listeners"): ("174d2a13803c037b",),
     ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
     # A declared query (#121, ADR-0020) runs only `process_rhs` again for another value: outside it, the SQL of
-    # these lookups reads the value for a boolean column only. `get_tzname` is the one place where an expression
-    # reads the active time zone; `compile` sees every expression but those of an inner query (`get_qualify_sql`).
+    # these lookups reads the value for a boolean column only. The active time zone is read by `get_tzname` and,
+    # for `__year` of a `TimezoneMixin`, by `year_lookup_bounds_for_datetime_field`; `compile` sees every
+    # expression but those of an inner query (`get_qualify_sql`). `build_lookup` passes the resolved column, and
+    # no part of the filter's structure depends on the value of these lookups but None.
+    ("db/models/sql/query.py", "Query.build_lookup"): ("2b196c53056d44ec",),
+    ("db/models/sql/query.py", "Query.resolve_lookup_value"): ("4ca508fd14a48a06",),
+    ("db/models/sql/where.py", "WhereNode.as_sql"): ("9aabf33902709ddb",),
+    ("utils/deconstruct.py", "deconstructible"): ("bcedb158aceee955",),
+    ("db/models/expressions.py", "BaseExpression.select_format"): ("cc19d1a0a7ea857e",),
+    ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
+    ("db/models/lookups.py", "Lookup.get_source_expressions"): ("f352ea122f72430f",),
+    ("db/models/lookups.py", "Lookup.resolve_expression"): ("43d7003421b9feb8",),
+    ("db/models/lookups.py", "YearLookup.as_sql"): ("8b8ca8bd67fcfff7",),
+    ("db/models/lookups.py", "YearLookup.year_lookup_bounds"): ("184967eb0b5790d8",),
+    (
+        "db/backends/base/operations.py",
+        "BaseDatabaseOperations.year_lookup_bounds_for_datetime_field",
+    ): ("22dd5d095d943179",),
     ("db/models/lookups.py", "Lookup.__init__"): ("d873a84d465df0e2",),
     ("db/models/lookups.py", "Lookup.process_lhs"): ("04a0e2d8a45ec5ff",),
     ("db/models/lookups.py", "Lookup.process_rhs"): ("ce48bbc52059bd90",),

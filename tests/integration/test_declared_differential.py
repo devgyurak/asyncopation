@@ -15,6 +15,7 @@ from tests.support.declared import (
     gathered_names,
     locked,
     seeded,
+    statements_of,
     zoo_query,
 )
 
@@ -52,6 +53,7 @@ async def test_the_other_methods_give_the_object_or_the_error_of_django(async_en
     # when
     compared = await compare_declared(query, op)
     # then
+    assert (compared.rows + compared.errors > 0) is (query.rows or op == "aget")
     assert compared.declared == compared.django_s
 
 
@@ -66,6 +68,17 @@ async def test_every_type_of_column_is_prepared_as_by_django(async_env, field):
     assert compared.declared == compared.django_s
     assert compared.statements == compared.django_statements
     assert compared.kept == query.kept
+
+
+@pytest.mark.parametrize("op", ["alist", "aget", "afirst"])
+async def test_the_statements_sent_are_those_of_aq(async_env, op):
+    # given: the second value uses the SQL of the first
+    query = await seeded(QUERIES["pk"])
+    # when
+    ours, theirs = await statements_of(query, op)
+    # then
+    assert ours == theirs
+    assert list(map(len, ours)) == [1, 1, 1]
 
 
 async def test_the_objects_of_a_prefetch_read_nothing_on_attribute_access(async_env, book_pk):

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=9e4cd8b3b08a -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=68f6e68e6842 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -99,11 +99,11 @@ books = await recent.alist(author=1, pages=100)
 절반 정도다. `prefetch_related()`, `values()`, `only()`, 슬라이스는 평소처럼 동작한다.
 
 - `Param`은 컬럼과 `=`, `__gt`, `__gte`, `__lt`, `__lte`로 비교할 수 있다. 목록(`__in`), 패턴, boolean이나 JSON 필드,
-  변환(`__year`), 표현식 안에서는 `NotImplementedError`를 낸다.
+  변환(`__year`), 표현식, union, `Prefetch` 안에서는 `NotImplementedError`를 낸다.
 - `None`은 `ValueError`를 낸다. `filter(field__isnull=True)`는 다른 쿼리다. 관계에는 객체가 아니라 키를 넘긴다.
 - `Param`이 아닌 것은 모두 `declare()`를 실행할 때 정해진다. 현재 테넌트로 거르는 매니저나 QuerySet 안의 `timezone.now()`는
   임포트할 때 한 번만 평가되므로 `Param`으로 만든다.
-- 시간대 함수(`TruncDate`, `__date`), 서브쿼리, union, 윈도 함수에 대한 필터, 직접 만든 표현식이 있으면 결과는 맞지만 매번
+- 시간대 함수(`TruncDate`, `__date`), 서브쿼리, union, 윈도 함수에 대한 필터, 직접 만든 표현식, SQL을 직접 쓰는 필드가 있으면 결과는 맞지만 매번
   컴파일한다.
 
 ## `ain_bulk()`

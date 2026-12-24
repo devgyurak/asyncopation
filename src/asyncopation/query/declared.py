@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from functools import cached_property
 from typing import Any
 
 from asyncopation._django import params as dp
@@ -31,18 +32,23 @@ class DeclaredQuery:
     """What :func:`declare` returns. Every method takes one keyword argument for each ``Param`` and gives what the
     method of the same name gives for the QuerySet with those values; nothing is cached but the SQL."""
 
-    __slots__ = ("_all", "_first", "_get", "_limit", "_model", "_names")
-
     def __init__(self, queryset: Any) -> None:
         dq.iterable_kind(queryset)  # refuse unsupported iterables before any I/O
-        self._names = dp.param_names(queryset.query)
+        self._names = dp.param_names(queryset)
         self._model = queryset.model
         self._all = Declared(queryset)
-        clone = dq.get_clone(queryset, (), {})
+
+    # At the first call: Django refuses `get()` or `first()` of some QuerySets it evaluates.
+    @cached_property
+    def _get(self) -> tuple[Declared, int | None]:
+        clone = dq.get_clone(self._all.queryset, (), {})
         # On a server that cannot limit `SELECT ... FOR UPDATE` (none of ours) Django would leave it out.
-        self._limit = dq.get_limit(clone, supports_limit=True)
-        self._get = Declared(clone)
-        self._first = Declared(dq.first_queryset(queryset)[:1])
+        limit = dq.get_limit(clone, supports_limit=True)
+        return Declared(clone), limit
+
+    @cached_property
+    def _first(self) -> Declared:
+        return Declared(dq.first_queryset(self._all.queryset)[:1])
 
     def __repr__(self) -> str:
         return f"<DeclaredQuery of {self._model._meta.label} with {sorted(self._names)}>"
@@ -53,12 +59,14 @@ class DeclaredQuery:
 
     async def aget(self, /, **values: Any) -> Any:
         """The one object, as ``aget()``, or Django's ``DoesNotExist`` / ``MultipleObjectsReturned``."""
-        rows = await self._get.evaluate(self._checked(values))
-        return dq.get_result(self._model, rows, self._limit)
+        given = self._checked(values)
+        declared, limit = self._get
+        return dq.get_result(self._model, await declared.evaluate(given), limit)
 
     async def afirst(self, /, **values: Any) -> Any:
         """The first object or None, as ``afirst()``."""
-        rows = await self._first.evaluate(self._checked(values))
+        given = self._checked(values)
+        rows = await self._first.evaluate(given)
         return rows[0] if rows else None
 
     def _checked(self, values: dict[str, Any]) -> dict[str, Any]:

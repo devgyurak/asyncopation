@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import gc
 import weakref
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 from unittest import mock
 
 from django.db import connections, models
 from django.db.models import (
+    Case,
     Count,
     Exists,
     F,
@@ -23,16 +26,20 @@ from django.db.models import (
     Q,
     QuerySet,
     Value,
+    When,
     Window,
 )
-from django.db.models.functions import Greatest, Lower, RowNumber, TruncDate
-from django.db.models.lookups import Exact
+from django.db.models.functions import Cast, Greatest, Lower, RowNumber, TruncDate
+from django.db.models.lookups import Exact, GreaterThanOrEqual, LessThan
+from django.db.models.sql.query import Query as SqlQuery
+from django.db.transaction import TransactionManagementError
 from django.utils import timezone
 
 from asyncopation import Param, aq, async_atomic, declare
 from asyncopation._django import params
 from asyncopation.connection import lifecycle
 from asyncopation.engine.compiled import compile_query
+from asyncopation.testing import capture_queries
 from harness.catalog.models import (
     Author,
     Book,
@@ -48,6 +55,7 @@ from tests.support.alist_cases import ALIAS
 from tests.support.compile_wrappers import make_wrapper
 from tests.support.read_api import SYNC_NAMES, Reading, async_reading, sync_reading
 from tests.support.seeded import in_sync
+from tests.support.snapshot import snapshot_result
 
 type Values = dict[str, Any]
 type Build = Callable[[Callable[[str], Any]], QuerySet[Any]]
@@ -337,10 +345,13 @@ class Compared:
     def rows(self) -> int:
         return sum(_has_rows(reading.value) for reading in self.declared)
 
+    @property
+    def errors(self) -> int:
+        return sum(reading.error is not None for reading in self.declared)
+
 
 def _has_rows(value: Any) -> bool:
-    # A list is read as ("list", (its rows,)); one object as (its model, its fields, ...).
-    return value is not None and value[0] != "NoneType" and value != ("list", ())
+    return value not in (None, snapshot_result([]), snapshot_result(None))
 
 
 async def compare_declared(query: Query, op: str = "alist") -> Compared:
@@ -353,6 +364,19 @@ async def compare_declared(query: Query, op: str = "alist") -> Compared:
         )
     statements, django_statements, kept = _compiled(query)
     return Compared(tuple(ours), tuple(theirs), statements, django_statements, kept)
+
+
+async def statements_of(query: Query, op: str) -> tuple[list[Any], list[Any]]:
+    """What is sent for each of the values: by one declared query, and by ``aq()``."""
+    declared, ours, theirs = query.declared(), [], []
+    for values in query.values:
+        with capture_queries(ALIAS, params=True) as sent:
+            await getattr(declared, op)(**values)
+        ours.append([(q.sql, q.params) for q in sent])
+        with capture_queries(ALIAS, params=True) as sent:
+            await getattr(aq(query.plain(values)), op)()
+        theirs.append([(q.sql, q.params) for q in sent])
+    return ours, theirs
 
 
 def _evaluate(queryset: QuerySet[Any], op: str) -> Any:
@@ -397,6 +421,10 @@ ZONED: dict[str, Build] = {
     "filtered-relation": lambda v: Author.objects.annotate(
         found=FilteredRelation("books", condition=Q(books__published_at__date=_DAY))
     ).filter(found__pages__gt=1, pk=v("pk")),
+    # The bounds of a year, without the time zone of the expression in the SQL.
+    "year": lambda v: Book.objects.filter(published_at__year=2026, pk=v("pk")),
+    "iso-year": lambda v: Book.objects.filter(published_at__iso_year__gte=2026, pk=v("pk")),
+    "hour": lambda v: Book.objects.filter(published_at__hour=1, pk=v("pk")),
     "beside-a-window-filter": lambda v: (
         Book.objects.annotate(row=_NUMBERED)
         .filter(row=1, published_at__date=_DAY, pk=v("pk"))
@@ -458,16 +486,48 @@ REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "expression": lambda: Book.objects.filter(pages__gt=Greatest("author", Param("pages"))),
     "function": lambda: Book.objects.filter(title=Lower(Param("title"))),
 }
-# Found only when the query is compiled.
-REFUSED_LATER: dict[str, Callable[[], QuerySet[Any]]] = {
+_PAGES_OF_A_BOOK: Any = F("pages")
+REFUSED_AS_AN_EXPRESSION: dict[str, Callable[[], QuerySet[Any]]] = {
+    "exact": lambda: Book.objects.filter(Exact(_PAGES_OF_A_BOOK, Param("pages"))),
+    "gte": lambda: Book.objects.filter(GreaterThanOrEqual(_PAGES_OF_A_BOOK, Param("pages"))),
+    "keywords": lambda: Book.objects.filter(LessThan(lhs=_PAGES_OF_A_BOOK, rhs=Param("pages"))),
+    "in-a-q": lambda: Book.objects.filter(
+        Q(pk=1) | Q(Exact(_PAGES_OF_A_BOOK, Param("pages"))),
+    ),
+}
+_WHEN = Case(When(pk=Param("pk"), then=1), default=2)
+REFUSED_ELSEWHERE: dict[str, Callable[[], QuerySet[Any]]] = {
     "annotation": lambda: Book.objects.annotate(given=Param("given")),
+    "comparison-as-an-annotation": lambda: Book.objects.annotate(
+        long=Exact(_PAGES_OF_A_BOOK, Param("pages"))
+    ).filter(long=True),
+    "ordering": lambda: Book.objects.order_by(_WHEN),
+    "ordering-by-a-negation": lambda: Book.objects.order_by(
+        Case(When(~Q(pk=Param("pk")), then=1), default=2).desc()
+    ),
     "subquery": lambda: Author.objects.filter(
         Exists(Book.objects.filter(author=OuterRef("pk"), pages__gt=Param("pages")))
     ),
+    "annotation-of-a-subquery": lambda: Author.objects.filter(
+        pk__in=Book.objects.annotate(given=Param("given")).values("given")
+    ),
     "exclude-many": lambda: Author.objects.exclude(books__pages=Param("pages")),
+    "union": lambda: Tag.objects.filter(pk=1).union(Tag.objects.filter(pk=Param("pk"))),
+    "prefetch": lambda: Author.objects.prefetch_related(
+        Prefetch("books", Book.objects.filter(pages=Param("pages")))
+    ),
+    "prefetch-of-a-prefetch": lambda: Author.objects.prefetch_related(
+        "books",
+        Prefetch(
+            "books__tags",
+            Tag.objects.prefetch_related(Prefetch("books", Book.objects.order_by(_WHEN))),
+        ),
+    ),
+}
+# Found only when the query is compiled.
+REFUSED_LATER: dict[str, Callable[[], QuerySet[Any]]] = {
     "a-part-of-a-composite-key": lambda: BookEdition.objects.filter(pk=(1, Param("number"))),
     "extra": lambda: Book.objects.extra(where=["pages > %s"], params=[Param("pages")]),
-    "union": lambda: Tag.objects.filter(pk=1).union(Tag.objects.filter(pk=Param("pk"))),
 }
 
 
@@ -493,6 +553,30 @@ class ReadsConnection(models.CharField):
         return super().get_db_prep_value(value, connection, prepared)
 
 
+TENANT: ContextVar[str] = ContextVar("tenant", default="none")
+
+
+class ForTheTenant(models.CharField):
+    """A field that prepares its values for the tenant of the request."""
+
+    def get_db_prep_value(self, value: Any, connection: Any, prepared: bool = False) -> Any:
+        return f"{TENANT.get()}:{super().get_db_prep_value(value, connection, prepared)}"
+
+
+class WritesForTheTenant(models.CharField):
+    """A field that writes the SQL of what is selected as it for the tenant of the request."""
+
+    def select_format(self, compiler: Any, sql: str, params: Any) -> tuple[str, Any]:
+        return f"decrypt({sql}, %s)", (*params, TENANT.get())
+
+
+class TypeForTheTenant(models.CharField):
+    """A field with another type for each tenant."""
+
+    def cast_db_type(self, connection: Any) -> str:
+        return TENANT.get()
+
+
 class TwoParameters(Exact):
     """A comparison of the project that has the name of one of Django's."""
 
@@ -506,12 +590,86 @@ class Label(models.Model):
     writes_its_column = WritesItsColumn(max_length=10)
     own_comparison = OwnComparison(max_length=10)
     reads_connection = ReadsConnection(max_length=10)
+    for_the_tenant = ForTheTenant(max_length=10, unique=True)
 
     class Meta:
         app_label = "declared_tests"
 
     def __str__(self) -> str:
         return self.writes_its_column
+
+
+class Tagged(models.Model):
+    label = models.ForeignKey(Label, models.CASCADE, to_field="for_the_tenant")
+
+    class Meta:
+        app_label = "declared_tests"
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+# Queries that run code of a project's field while they are compiled.
+TENANTS: dict[str, Build] = {
+    "constant": lambda v: Label.objects.filter(for_the_tenant="k", pk=v("pk")).values("pk"),
+    "constant-in-a-list": lambda v: Label.objects.filter(
+        for_the_tenant__in=["k", "l"], pk=v("pk")
+    ).values("pk"),
+    "constant-of-a-foreign-key": lambda v: Tagged.objects.filter(label="k", pk=v("pk")).values(
+        "pk"
+    ),
+    "value": lambda v: (
+        Label.objects.annotate(x=Value("k", output_field=ForTheTenant()))
+        .filter(pk=v("pk"))
+        .values("x")
+    ),
+    "function": lambda v: (
+        Label.objects.annotate(x=Lower("empty_is_null", output_field=WritesForTheTenant()))
+        .filter(pk=v("pk"))
+        .values("x")
+    ),
+    "cast": lambda v: (
+        Label.objects.annotate(x=Cast("empty_is_null", TypeForTheTenant()))
+        .filter(pk=v("pk"))
+        .values("x")
+    ),
+    "param": lambda v: Label.objects.filter(for_the_tenant=v("pk")).values("pk"),
+}
+
+
+def for_tenants(wrapper: Any, name: str, tenants: tuple[str, ...]) -> tuple[list[Any], list[Any]]:
+    """The SQL and the parameters for each tenant: (one declared query, a new one each time)."""
+    build, ours, expected = TENANTS[name], [], []
+    declared = declare(build(Param))
+    for tenant in tenants:
+        token = TENANT.set(tenant)
+        ours += compiled_with(wrapper, declared, {"pk": 1})
+        expected += compiled_with(wrapper, declare(build(Param)), {"pk": 1})
+        TENANT.reset(token)
+    return [(c.sql, c.params) for c in ours], [(c.sql, c.params) for c in expected]
+
+
+class Text(str):
+    """A text that can be watched."""
+
+    __slots__ = ("__weakref__",)
+
+
+def value_is_left(declared: Any, name: str) -> tuple[bool, bool]:
+    """Whether a value is referenced while its statement is, and after it, with the collector off."""
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        value = Text("secret")
+        watched = weakref.ref(value)
+        statement = compiled_with(make_wrapper(ALIAS), declared, {name: value})
+        del value
+        while_used = watched() is not None
+        del statement
+        return while_used, watched() is not None
+    finally:
+        if enabled:
+            gc.enable()
 
 
 REFUSED["comparison-of-the-project"] = lambda: Label.objects.filter(own_comparison=Param("own"))
@@ -536,6 +694,30 @@ def compilers_left(declared: Any, *values: Values) -> int:
             weakref.ref(c.compiler) for c in compiled_with(make_wrapper(ALIAS), declared, *values)
         ]
         return sum(reference() is not None for reference in left)
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def compilers_left_after_errors(declared: Any, values: Values, times: int) -> tuple[int, int]:
+    """How many compilers there were for compilations that raise, and how many wait for the garbage collector."""
+    seen: list[Any] = []
+    get_compiler = SqlQuery.get_compiler
+
+    def watched(query: Any, *args: Any, **kwargs: Any) -> Any:
+        compiler = get_compiler(query, *args, **kwargs)
+        seen.append(weakref.ref(compiler))
+        return compiler
+
+    enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        with mock.patch.object(SqlQuery, "get_compiler", watched):
+            for _ in range(times):
+                with contextlib.suppress(TransactionManagementError):
+                    compiled_with(make_wrapper(ALIAS), declared, values)
+        return len(seen), sum(reference() is not None for reference in seen)
     finally:
         if enabled:
             gc.enable()

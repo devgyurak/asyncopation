@@ -14,7 +14,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from django.core.exceptions import EmptyResultSet, FullResultSet
+from django.core.exceptions import EmptyResultSet, FieldError, FullResultSet
+from django.db.models import Q
 from django.db.models.expressions import BaseExpression, Col
 from django.db.models.fields import related_lookups
 from django.db.models.functions.datetime import TimezoneMixin
@@ -22,13 +23,13 @@ from django.db.models.lookups import Exact, Lookup
 from django.db.models.sql.query import Query
 
 __all__ = [
+    "Notes",
     "Param",
     "Slot",
     "bind",
     "check_value",
-    "compiled",
+    "end_fill",
     "fill",
-    "note_compiled",
     "param_names",
     "slots_of",
 ]
@@ -37,6 +38,19 @@ _LOOKUPS = frozenset({"exact", "gt", "gte", "lt", "lte"})
 # The modules whose comparisons were read: outside `process_rhs`, their SQL reads the value only for a
 # boolean column.
 _MODULES = frozenset({Exact.__module__, related_lookups.__name__})
+# What compiling calls on the field of an expression, and on the field of a column that is compared with a
+# constant.
+_OF_AN_EXPRESSION = (
+    "select_format",
+    "get_db_prep_value",
+    "get_db_prep_save",
+    "get_placeholder",
+    "get_placeholder_sql",
+    "get_internal_type",
+    "db_type",
+    "cast_db_type",
+)
+_OF_A_CONSTANT = ("get_db_prep_value", "get_internal_type")
 
 
 class Param(BaseExpression):
@@ -141,18 +155,47 @@ def _places(where: Any) -> Iterator[tuple[Any, int]]:
             yield where, index
 
 
-def param_names(query: Any) -> frozenset[str]:
-    """The names of the ``Param``s in the filters of ``query``. ``NotImplementedError`` for one that is not
-    compared with a column (``Param.as_sql`` refuses those in other parts of the query)."""
-    names = set()
+def param_names(queryset: Any) -> frozenset[str]:
+    """The names of the ``Param``s in the filters of ``queryset``. ``NotImplementedError`` for one that is not
+    compared with a column there (``Param.as_sql`` refuses what is not found here)."""
+    query, names = queryset.query, set()
     for where, index in _places(query.where):
         node = where.children[index]
         if _has_param(node):
             _check_lookup(node)
             names.add(node.rhs.name)
-        elif any(isinstance(inner, Param) for inner in _flat(node)):
+        elif _mentions(node):
             raise NotImplementedError(f"a Param inside an expression is not supported: {node!r}")
+    if any(map(_mentions, _outside_the_filters(query))) or _prefetches(queryset):
+        raise NotImplementedError(
+            "a Param can only be compared with a column in a filter() of the declared QuerySet itself: not in"
+            " its annotations, its ordering, a prefetch, a union or an inner query"
+        )
     return frozenset(names)
+
+
+def _outside_the_filters(query: Any) -> Iterator[Any]:
+    yield from query.annotations.values()
+    yield from query.order_by
+    yield from query.combined_queries
+
+
+def _prefetches(queryset: Any) -> bool:
+    """Whether the QuerySet of a ``Prefetch`` of ``queryset`` has a ``Param``."""
+    inner = [getattr(lookup, "queryset", None) for lookup in queryset._prefetch_related_lookups]
+    return any(q is not None and (_mentions(q.query) or _prefetches(q)) for q in inner)
+
+
+def _mentions(node: Any) -> bool:
+    """Whether there is a ``Param`` anywhere in ``node``, inner queries included."""
+    for inner in _flat(node):
+        if isinstance(inner, Param):
+            return True
+        if isinstance(inner, Query):
+            filters = (where.children[index] for where, index in _places(inner.where))
+            if any(map(_mentions, (*filters, *_outside_the_filters(inner)))):
+                return True
+    return False
 
 
 def _has_param(node: Any) -> bool:
@@ -169,11 +212,23 @@ def _check_lookup(lookup: Any) -> None:
             f"{lookup.rhs!r} in {type(lookup).__name__}({lookup.lhs!r}): a Param can only be compared with a"
             " column, with Django's own exact, gt, gte, lt or lte"
         )
+    if not _is_django_s_choice(lookup):
+        raise NotImplementedError(
+            f"{lookup.rhs!r} in {type(lookup).__name__}(...) as an expression: Django does not prepare its value"
+            " as one of the column; write the filter with a keyword, as in filter(field__gte=Param(...))"
+        )
     if lookup.lhs.conditional:
         raise NotImplementedError(
             f"{lookup.rhs!r} for the boolean {lookup.lhs.target.name!r}: its SQL depends on the value;"
             " declare a query for each"
         )
+
+
+def _is_django_s_choice(lookup: Any) -> bool:
+    """Whether ``filter(field__gte=...)`` built ``lookup``: with the column. The one of
+    ``filter(GreaterThanOrEqual(F("field"), ...))`` was built with an ``F``, which has no field to prepare a value."""
+    args: Any = lookup._constructor_args[0]
+    return bool(args) and isinstance(args[0], Col)
 
 
 def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
@@ -202,49 +257,68 @@ def _noting(process_rhs: Any, lookup: Any, slot: int) -> Any:
 
 def slots_of(
     filled: list[tuple[str, Any]], params: tuple[Any, ...]
-) -> tuple[tuple[Any, ...], tuple[Slot, ...] | None]:
-    """The parameters as they are sent, and where the ``Param``s are in them: None when a filter did not
-    compile to exactly one parameter, so that nothing can be reused."""
+) -> tuple[tuple[Any, ...], tuple[Any, ...], tuple[Slot, ...] | None]:
+    """The parameters as they are sent, the same without the values, and where the ``Param``s are in them: None
+    when a filter did not compile to exactly one parameter, so that nothing can be reused."""
     places: list[list[int]] = [[] for _ in filled]
-    sent = list(params)
+    sent, blank = list(params), list(params)
     for position, param in enumerate(params):
         if isinstance(param, _Noted):
             places[param.slot].append(position)
-            sent[position] = param.value
+            sent[position], blank[position] = param.value, None
         elif isinstance(param, Param):  # a part of a value, which Django passed on as it is
             param.as_sql(None, None)
     slots = []
     for (name, lookup), positions in zip(filled, places, strict=True):
-        del lookup.process_rhs  # a reference to the lookup itself
         sql, count = getattr(lookup, "noted", ("", 0))
         if count == 1:  # `positions` is empty when another filter emptied this part of the query
             slots.append(Slot(name, type(lookup), lookup.lhs, sql, tuple(positions)))
-    return tuple(sent), tuple(slots) if len(slots) == len(filled) else None
+    return tuple(sent), tuple(blank), tuple(slots) if len(slots) == len(filled) else None
 
 
-def note_compiled(compiler: Any) -> list[Any]:
-    """The list of what ``compiler`` compiles until :func:`compiled` that another evaluation may compile to
-    other SQL."""
-    found: list[Any] = []
-    compile_ = compiler.compile
-
-    def compile_and_note(node: Any) -> Any:
-        found.extend(expression for expression in _flat(node) if _may_change(expression))
-        return compile_(node)
-
-    compiler.compile = compile_and_note
-    return found
+def end_fill(filled: list[tuple[str, Any]]) -> None:
+    """Empty the lookups of :func:`fill`, which nothing reads after the compilation: they refer to themselves,
+    and the compiler that is kept refers to them and so to the values."""
+    for _name, lookup in filled:
+        vars(lookup).clear()
 
 
-def compiled(compiler: Any, found: list[Any]) -> bool:
-    """The end of :func:`note_compiled`: whether every evaluation compiles the same SQL. A filter on a window
-    function (``qualify``) and a union have inner queries with compilers of their own, whose expressions
-    were not noted."""
-    del compiler.compile  # a reference to the compiler itself
-    return not found and compiler.qualify is None and not compiler.query.combinator
+class Notes:
+    """What one compilation compiled that another evaluation may compile to other SQL."""
+
+    def __init__(self) -> None:
+        self._compiler: Any = None
+        self._found = False
+
+    def watch(self, compiler: Any) -> None:
+        """Note what ``compiler`` compiles from now on."""
+        self._compiler = compiler
+        compile_ = compiler.compile
+
+        def compile_and_note(node: Any) -> Any:
+            self._found = self._found or any(map(_may_change, _flat(node)))
+            return compile_(node)
+
+        compiler.compile = compile_and_note
+
+    def end(self) -> None:
+        if self._compiler is not None:
+            del self._compiler.compile  # a reference to the compiler itself
+
+    @property
+    def always_the_same(self) -> bool:
+        """Whether every evaluation compiles the same SQL. A filter on a window function (``qualify``) and a
+        union have inner queries with compilers of their own, whose expressions were not noted."""
+        compiler = self._compiler
+        return not self._found and compiler.qualify is None and not compiler.query.combinator
 
 
 def _flat(node: Any) -> Iterator[Any]:
+    if isinstance(node, Q):  # of a `When` that is not resolved yet
+        for inner in node.flatten():
+            if inner is not node and not isinstance(inner, Q):
+                yield from _flat(inner)
+        return
     yield node
     sources = getattr(node, "get_source_expressions", None)
     for source in () if sources is None else sources():
@@ -253,11 +327,38 @@ def _flat(node: Any) -> Iterator[Any]:
 
 
 def _may_change(expression: Any) -> bool:
-    """Whether ``expression`` is not Django's (its ``as_sql()`` may read anything), has a time zone (the
-    active one), is a subquery, which has a compiler of its own, or a column whose field writes SQL itself."""
-    if not type(expression).__module__.startswith("django."):
+    """Whether another evaluation may compile ``expression`` to something else: it is not Django's (its
+    ``as_sql()`` may read anything), has a time zone (the active one), is a subquery, which has a compiler of its
+    own, or calls code of a field that is not Django's. The code of the column of a ``Param`` runs for every
+    value anyway."""
+    if not _is_django_s(type(expression)):
         return True
-    if isinstance(expression, Col):
-        select_format: Any = getattr(type(expression.output_field), "select_format", None)
-        return not getattr(select_format, "__module__", "").startswith("django.")
-    return isinstance(expression, (TimezoneMixin, Query))
+    if isinstance(expression, (TimezoneMixin, Query)):
+        return True
+    if isinstance(expression, Lookup):
+        # A filled lookup has its own `process_rhs`.
+        return "process_rhs" not in vars(expression) and _field_writes(
+            expression.lhs, _OF_A_CONSTANT
+        )
+    return _field_writes(
+        expression, ("select_format",) if isinstance(expression, Col) else _OF_AN_EXPRESSION
+    )
+
+
+def _is_django_s(code: Any) -> bool:
+    return getattr(code, "__module__", "").startswith("django.")
+
+
+def _field_writes(expression: Any, names: tuple[str, ...]) -> bool:
+    """Whether the field of ``expression``, or the one its foreign key points to, has a method of ``names`` that is
+    not Django's."""
+    try:
+        field = getattr(expression, "_output_field_or_none", None)
+    except FieldError:  # mixed types: Django may never ask
+        return True
+    return any(
+        not _is_django_s(getattr(type(f), name))
+        for f in (field, getattr(field, "target_field", None))
+        for name in names
+        if hasattr(type(f), name)
+    )

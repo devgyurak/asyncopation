@@ -32,6 +32,9 @@ check in front of every statement of Django's connections (`_django.guard` hooks
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
 lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. It originates no statement
 and reads no `django.db.connections`.
+ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118, Proposed): the materializer builds the
+instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field
+descriptors directly (`_django.instances`); every other model goes through Django's `from_db`.
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.

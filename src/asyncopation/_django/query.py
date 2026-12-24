@@ -42,6 +42,7 @@ from django.db.models.utils import create_namedtuple_class  # ty: ignore[missing
 from django.utils.connection import ConnectionDoesNotExist
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.instances import plain_from_db
 
 __all__ = [
     "MAX_GET_RESULTS",
@@ -229,8 +230,11 @@ def has_extra_select(compiler: Any) -> bool:
     return bool(compiler.has_extra_select)
 
 
-def from_db_callable(model_cls: Any, fetch_mode: Any) -> Any:
+def from_db_callable(model_cls: Any, fetch_mode: Any, init_list: list[str]) -> Any:
     """``model_cls.from_db`` with the fetch mode bound, as ``ModelIterable`` binds it.
+
+    A plain model's instances are built without ``Model.__init__`` (:func:`plain_from_db`, ADR-0017)
+    from rows that hold the fields ``init_list``; the rest is about every other model.
 
     Django binds a ``from_db()`` override that does not accept ``fetch_mode`` (deprecated in 6.1)
     without it, so its instances keep ``ModelState``'s default ``FETCH_ONE``: under ``aq()`` a
@@ -240,6 +244,9 @@ def from_db_callable(model_cls: Any, fetch_mode: Any) -> Any:
     binding (a ``partial``) is returned as it is, including for an override that accepts the mode
     but does not pass it on. Remove with ``RemovedInDjango2028Warning``.
     """
+    plain = plain_from_db(model_cls, fetch_mode, init_list)
+    if plain is not None:
+        return plain
     return _with_fetch_mode(_get_from_db(model_cls, fetch_mode), fetch_mode)
 
 
@@ -253,11 +260,13 @@ def related_populators(klass_info_: Any, select_: Any, db: str, fetch_mode: Any)
 
 
 def _adapt_populators(populators: list[Any], fetch_mode: Any) -> None:
-    """Give each populator, nested ones included, a ``from_db`` that sets ``fetch_mode`` on a
-    deprecated binding's instances and, for a model that overrides ``from_db()``, the ported
+    """Give each populator, nested ones included, the ``from_db`` of a plain model (ADR-0017) or one
+    that sets ``fetch_mode`` on a deprecated binding's instances and, for a model that overrides ``from_db()``, the ported
     ``populate`` that keeps a None out of the peers list."""
     for populator in populators:
-        populator.from_db = _with_fetch_mode(populator.from_db, fetch_mode)
+        populator.from_db = plain_from_db(
+            populator.model_cls, fetch_mode, populator.init_list
+        ) or _with_fetch_mode(populator.from_db, fetch_mode)
         if _overrides_from_db(populator.model_cls):
             # An override (deprecated or not) may return None, which must not become a peer.
             populator.populate = partial(_populate, populator)

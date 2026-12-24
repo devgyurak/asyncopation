@@ -7,7 +7,7 @@ BENCH_ARGS ?=
 PYTEST_ARGS ?=
 PROXY_MODES ?= pgbouncer-session pgbouncer-transaction
 # What `make test-proxy` runs through each proxy (issue #89): the measurements plus the read
-# differentials, driver transactions/streams/cancellation, executors/pins and hook counts. Tests
+# differentials, driver transactions/streams/cancellation, executors/pins, hook counts and `async_atomic`. Tests
 # that cannot hold behind a proxy are excluded by markers in tests/support/backends.py. Every mode
 # runs even when an earlier one failed; one run at a time per machine (the measurements take a lock).
 PROXY_TESTS ?= tests/integration/proxy \
@@ -20,7 +20,28 @@ PROXY_TESTS ?= tests/integration/proxy \
 	tests/integration/drivers/test_postgresql_return_contract.py \
 	tests/integration/connection/test_executor_live.py tests/integration/connection/test_hooks_live.py \
 	tests/integration/connection/test_hooks_intercept_live.py \
-	tests/integration/connection/test_hooks_live_alist.py
+	tests/integration/connection/test_hooks_live_alist.py \
+	tests/integration/test_alist_lifecycle.py tests/integration/test_prefetch_related_differential.py \
+	tests/integration/transaction/test_atomic_differential.py tests/integration/transaction/test_cancellation.py \
+	tests/integration/transaction/test_hooks.py tests/integration/transaction/test_streams.py \
+	tests/integration/transaction/test_tasks.py
+# The same for ProxySQL in front of MySQL and MariaDB (`make test-proxysql`).
+PROXYSQL_DBS ?= mysql mariadb
+PROXYSQL_TESTS ?= tests/integration/proxy \
+	tests/integration/test_read_api_differential.py tests/integration/test_alist_differential.py \
+	tests/integration/test_alist_lifecycle.py \
+	tests/integration/test_values_differential.py tests/integration/test_select_related_differential.py \
+	tests/integration/test_cores_differential.py tests/integration/test_prefetch_level_differential.py \
+	tests/integration/test_prefetch_related_differential.py \
+	tests/integration/test_afetch_differential.py tests/integration/test_fetch_cores_differential.py \
+	tests/integration/mysql/test_transactions.py tests/integration/mysql/test_server_ended_transactions.py \
+	tests/integration/mysql/test_stream.py tests/integration/mysql/test_cancellation.py \
+	tests/integration/connection/test_executor_live.py tests/integration/connection/test_hooks_live.py \
+	tests/integration/connection/test_hooks_intercept_live.py \
+	tests/integration/connection/test_hooks_live_alist.py \
+	tests/integration/transaction/test_atomic_differential.py tests/integration/transaction/test_cancellation.py \
+	tests/integration/transaction/test_hooks.py tests/integration/transaction/test_streams.py \
+	tests/integration/transaction/test_tasks.py
 export ASYNCOPATION_DB
 
 .PHONY: help
@@ -37,12 +58,15 @@ hooks-install: ## Install git pre-commit hooks
 	uvx pre-commit install
 
 # ------------------------------------------------------------------ databases
-.PHONY: db-up db-down db-reset db-psql db-mysql proxy-up
+.PHONY: db-up db-down db-reset db-psql db-mysql proxy-up proxysql-up
 db-up: ## Start test databases (SERVICES="postgres mysql mariadb")
 	docker compose up -d --wait $(SERVICES)
 
 proxy-up: ## Start postgres + PgBouncer in session (25433) and transaction (25434) mode
 	docker compose --profile proxy up -d --wait --build postgres pgbouncer-session pgbouncer-transaction
+
+proxysql-up: ## Start mysql and mariadb with ProxySQL in front of each (23316, 23317)
+	docker compose --profile proxy up -d --wait mysql mariadb proxysql-mysql proxysql-mariadb
 
 db-down: ## Stop test databases and proxies (data is on tmpfs and is discarded)
 	docker compose --profile proxy down
@@ -79,7 +103,7 @@ agents-check: ## Fail if generated agent files drifted from .agents/
 	uv run python -m tools.agentsync --check
 
 # ------------------------------------------------------------------ tests
-.PHONY: test-unit test-int test-int-all test-compose-python test-proxy test-e2e test
+.PHONY: test-unit test-int test-int-all test-compose-python test-proxy test-proxysql test-e2e test
 test-unit: ## Unit tests (no DB)
 	uv run pytest tests/unit $(PYTEST_ARGS)
 
@@ -100,6 +124,12 @@ test-proxy: ## Proxy measurements + suite subset through PgBouncer, both modes (
 	@status=0; for mode in $(PROXY_MODES); do \
 		echo "== ASYNCOPATION_DB_PROXY=$$mode"; \
 		ASYNCOPATION_DB=postgresql ASYNCOPATION_DB_PROXY=$$mode uv run pytest $(PROXY_TESTS) $(PYTEST_ARGS) || status=1; \
+	done; exit $$status
+
+test-proxysql: ## Proxy measurements + suite subset through ProxySQL, MySQL and MariaDB (needs proxysql-up)
+	@status=0; for db in $(PROXYSQL_DBS); do \
+		echo "== ASYNCOPATION_DB=$$db ASYNCOPATION_DB_PROXY=proxysql"; \
+		ASYNCOPATION_DB=$$db ASYNCOPATION_DB_PROXY=proxysql uv run pytest $(PROXYSQL_TESTS) $(PYTEST_ARGS) || status=1; \
 	done; exit $$status
 
 test-e2e: ## End-to-end tests against uvicorn (needs db-up)

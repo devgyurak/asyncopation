@@ -327,6 +327,12 @@ class StampedKey(models.Model):
         return self.name
 
 
+class StampedChild(StampedKey):
+    seen = models.DateField(auto_now=True)
+
+    Meta = _meta()
+
+
 class StampingField(models.CharField):
     """Sets itself and ``note`` without reading them."""
 

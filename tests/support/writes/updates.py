@@ -198,6 +198,12 @@ BULK_UPDATES: dict[str, Build] = {
     "unsaved-related-object": lambda: _bulk(
         Book.objects, [_changed(_book(), author=_with_unsaved_author().author)], ["author"]
     ),
+    "unsaved-related-object-of-another-field": lambda: _bulk(
+        Book.objects,
+        [_changed(_book(), author=_with_unsaved_author().author, pages=3)],
+        ["pages"],
+    ),
+    "empty-pk": lambda: _bulk(Tag.objects, [], ["id"]),
     "sliced": lambda: _bulk(Tag.objects.order_by("name")[:1], [_tag()], ["name"]),
     "duplicate-in-the-second-batch": lambda: _bulk(
         Tag.objects,
@@ -224,6 +230,7 @@ GETS: dict[str, Build] = {
     "unknown-default-found": lambda: _get(Tag.objects, {"nothing": 1}, name="tag-0"),
     "duplicate-pk": lambda: _get(Tag.objects, {"pk": _tag().pk}, name="new"),
     "null-violation": lambda: _get(Book.objects, title="no author"),
+    "too-long": lambda: _get(Publisher.objects, {"country": "x" * 9}, name="new"),
     "sliced": lambda: _get(Tag.objects.order_by("name")[:1], name="new"),
     "foreign-key": lambda: _get(
         Book.objects, {"price": 1, "pages": 1}, title="t", author=_author()
@@ -284,6 +291,7 @@ PUTS: dict[str, Build] = {
     "created-with-create-defaults": lambda: _put(
         Publisher.objects, {"country": "XX"}, name="new", create_defaults={"country": "YY"}
     ),
+    "created-own-save": lambda: _put(Article.objects, {"title": "Own Save"}, slug="given"),
     "created-unknown-default": lambda: _put(Tag.objects, {"nothing": 1}, name="new"),
     "created-duplicate-pk": lambda: _put(Tag.objects, {"pk": _tag().pk}, name="new"),
     "several": lambda: _put(Book.objects, {"pages": 1}, author=_author()),
@@ -332,6 +340,7 @@ UPDATE_UNCHANGED = [
     "bulk-deferred-gone",
     "bulk-duplicate-in-the-second-batch",
     "bulk-empty",
+    "bulk-empty-pk",
     "bulk-many-to-many-field",
     "bulk-no-field",
     "bulk-outside-the-queryset",
@@ -349,6 +358,7 @@ UPDATE_UNCHANGED = [
     "get-reverse-foreign-key-found",
     "get-several",
     "get-sliced",
+    "get-too-long",
     "get-unknown-default",
     "get-unknown-default-found",
     "get-unknown-lookup",
@@ -404,18 +414,19 @@ async def get_or_create_at_once(name: str, tasks: int) -> tuple[int, int, int]:
     return sum(created for _, created in results), len({tag.pk for tag, _ in results}), rows
 
 
-async def update_waits_for_the_lock() -> tuple[bool, str]:
-    """``aupdate_or_create()`` of a row another task has locked: whether it was done before that task's
-    commit, and the country it finally wrote over."""
+async def update_waits_for_the_lock() -> tuple[bool, int, int, int]:
+    """``aupdate_or_create()`` of a row another task has locked and changes in another column: whether it
+    was done before that task's commit, the ``price`` of the object it returned (the locked read has the
+    committed one), and the row's ``price`` and ``pages``."""
     outside = contextvars.copy_context()  # a task started in the block would inherit its connection
     async with async_atomic():
-        locked = await aq(Publisher.objects.select_for_update()).aget(name="publisher-0")
+        locked = await aq(Book.objects.select_for_update()).aget(title="book-0")
         task = asyncio.create_task(
-            aq(Publisher.objects).aupdate_or_create({"country": "ZZ"}, name="publisher-0"),
-            context=outside,
+            aq(Book.objects).aupdate_or_create({"pages": 777}, title="book-0"), context=outside
         )
         done, _ = await asyncio.wait({task}, timeout=0.3)
-        locked.country = "AA"
+        locked.price = 555
         await asave(locked)
-    await task
-    return bool(done), (await aq(Publisher.objects).aget(name="publisher-0")).country
+    returned, _ = await task
+    row = await aq(Book.objects).aget(title="book-0")
+    return bool(done), int(returned.price), int(row.price), row.pages

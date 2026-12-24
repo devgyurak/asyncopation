@@ -38,7 +38,8 @@ SESSIONS_SETTLE_WITHIN = 15.0 if IS_MYSQL_FAMILY else 10.0
 # scenarios that report it alongside other outcomes do not wait the full bound there.
 _COUNT_SETTLE_WITHIN = 1.0 if PROXY == "pgbouncer-transaction" else SESSIONS_SETTLE_WITHIN
 
-_BACKEND_ID = "CONNECTION_ID()" if IS_MYSQL_FAMILY else "pg_backend_pid()"
+# `+ 0`: ProxySQL answers the bare `SELECT CONNECTION_ID()` with an id of its own (issue #89).
+_BACKEND_ID = "CONNECTION_ID() + 0" if IS_MYSQL_FAMILY else "pg_backend_pid()"
 BACKEND_ID_SQL = f"SELECT {_BACKEND_ID}"
 # The session's own transaction state, read on the server. Not `information_schema.innodb_trx`:
 # InnoDB refreshes that cache only when nobody read it for 0.1 s, so with other sessions polling

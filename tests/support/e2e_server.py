@@ -32,6 +32,7 @@ from typing import Any
 import httpx
 
 from harness.settings import VENDOR
+from tests.support.mysql_env import direct_port
 from tests.support.run_users import run_user_name, stale_run_users
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,7 +111,7 @@ def _root_connection() -> Any:
     cfg = connections["default"].settings_dict
     return MySQLdb.connect(
         host=cfg["HOST"],
-        port=int(cfg["PORT"]),
+        port=direct_port(),
         user="root",
         password=os.environ.get("ASYNCOPATION_DB_ROOT_PASSWORD", "asyncopation"),
         autocommit=True,

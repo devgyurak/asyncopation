@@ -10,8 +10,9 @@ paths:
 - `harness/` is shared by integration tests, e2e and benchmarks: `settings.py` (backend via
   `ASYNCOPATION_DB`), `catalog/` models, `seed.py` (deterministic dataset), `site/` (Django
   site with `/sync`, `/core`, `/aopt` variants of each scenario).
-- `ASYNCOPATION_DB_PROXY` (`pgbouncer-session` / `pgbouncer-transaction`, PostgreSQL only, issue
-  #89) moves the `default` alias to a PgBouncer port for `make test-proxy`. e2e tests
+- `ASYNCOPATION_DB_PROXY` (`pgbouncer-session` / `pgbouncer-transaction` with PostgreSQL, `proxysql` with
+  MySQL and MariaDB, issue #89) moves the `default` alias to the proxy's port for `make test-proxy` and
+  `make test-proxysql`. e2e tests
   (`direct_database_only` in `tests/e2e/conftest.py`) and benchmarks (`refuse_proxy` in
   `bench/db.py`) refuse to run with it set: their session and connection counts read the database
   directly.

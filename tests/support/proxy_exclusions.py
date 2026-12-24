@@ -1,6 +1,7 @@
 """The exclusion table of docs/proxy-measurements.md against the markers in the code (issue #89).
 
-`make test-proxy` runs the modules in `PROXY_TESTS` (Makefile); a test of those modules that cannot
+`make test-proxy` runs the modules in `PROXY_TESTS`, `make test-proxysql` those in `PROXYSQL_TESTS`
+(Makefile); a test of those modules that cannot
 hold behind a proxy carries a marker from `tests/support/backends.py`, and the record lists it in
 the row of that marker. Pure file reading (AST and Markdown), no database.
 
@@ -25,6 +26,7 @@ EXCLUSION_MARKERS = (
     "NEEDS_SERVER_SIDE_CURSORS",
     "CLIENT_OWNS_BACKEND",
     "CLIENT_BOUND_TO_BACKEND",
+    "CANCELLED_STATEMENT_RUNS_ON",
     "BACKEND_TERMINATION_DIRECT_ONLY",
 )
 MEASUREMENTS = "tests/integration/proxy"
@@ -34,15 +36,23 @@ type Entry = tuple[str, str]  # (module path relative to the base, test name[par
 
 
 def proxy_test_paths(makefile: Path = ROOT / "Makefile") -> list[str]:
-    """The paths of `PROXY_TESTS ?= ...` in the Makefile (backslash continuations joined)."""
+    """The paths of `PROXY_TESTS ?= ...` and `PROXYSQL_TESTS ?= ...` in the Makefile (backslash
+    continuations joined), each once."""
     text = makefile.read_text().replace("\\\n", " ")
-    line = next(line for line in text.splitlines() if line.startswith("PROXY_TESTS"))
-    return line.split("=", 1)[1].split()
+    lists = [
+        line.split("=", 1)[1].split()
+        for line in text.splitlines()
+        if line.startswith(("PROXY_TESTS", "PROXYSQL_TESTS"))
+    ]
+    return list(dict.fromkeys(path for paths in lists for path in paths))
 
 
 def suite_modules() -> list[Path]:
     """The suite modules of the subset (the measurements themselves are not excluded tests)."""
-    return [ROOT / path for path in proxy_test_paths() if path != MEASUREMENTS]
+    paths = [ROOT / path for path in proxy_test_paths() if path != MEASUREMENTS]
+    return [
+        m for path in paths for m in (sorted(path.glob("test_*.py")) if path.is_dir() else [path])
+    ]
 
 
 def _names_in(node: ast.expr) -> list[ast.Name] | None:

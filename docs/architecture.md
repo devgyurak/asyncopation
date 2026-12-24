@@ -25,6 +25,8 @@ instance is constructed: code in `__init__`, `pre_init` / `post_init` or a `from
 `super().from_db()` returns sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
 mark), and `afetch()` loads forward
 foreign keys / one-to-ones, reverse one-to-ones, generic foreign keys (with the ContentType rows a cold cache misses) and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL and MariaDB.
+ADR-0015 ([connection proxies](adr/0015-connection-proxies.md), #89, Proposed) decides which proxies are
+supported with which settings; the driver detects none.
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.
@@ -667,11 +669,11 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 
 | Path | Purpose |
 |---|---|
-| `harness/settings.py` | Django settings for tests, e2e and benchmarks (`ASYNCOPATION_DB`; `ASYNCOPATION_DB_PROXY` puts PgBouncer in front of PostgreSQL, #89) |
+| `harness/settings.py` | Django settings for tests, e2e and benchmarks (`ASYNCOPATION_DB`; `ASYNCOPATION_DB_PROXY` puts PgBouncer in front of PostgreSQL or ProxySQL in front of MySQL / MariaDB, #89) |
 | `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`, and a one-to-one to a non-pk unique field, `Passport.author` with `to_field="email"`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion; the on_delete coverage models of migration `0006_ondelete_coverage` (#22: `Hub` / `Spoke` / `Rim`, `Guard` PROTECT, `Fallback` SET_NULL / SET_DEFAULT / `SET(value)`, `Loose` DO_NOTHING, the `Artist` / `Album` / `Song` RESTRICT diamond, `GuardNote` / `SongNote` (CASCADE notes on a guard and a song, so Django defers the objects of a `ProtectedError` / `RestrictedError`), `Venue` / `Market` / `Kiosk` (an MTI child reached by CASCADE), `DbHub` / `DbChild` / `DbGrandchild` / `DbNullable` for DB_CASCADE / DB_SET_NULL) |
 | `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`; `DbDefaultChild`, DB_SET_DEFAULT, migration `0002`, #22), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
 | `harness/seed.py` | deterministic dataset |
 | `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; the ASGI app is wrapped in `LifespanApp` on every backend, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them: an `application_name` in `pg_stat_activity` on PostgreSQL, the processlist sessions of a per-server user, `ASYNCOPATION_DB_USER`, on MySQL/MariaDB) |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |
-| `docker/pgbouncer/`, `tests/support/proxy.py`, `tests/integration/proxy/` | connection-proxy measurements (PgBouncer session / transaction mode, `make test-proxy`), recorded in `docs/proxy-measurements.md` |
+| `docker/pgbouncer/`, `docker/proxysql/`, `tests/support/proxy.py`, `tests/support/proxysql.py`, `tests/integration/proxy/` | connection-proxy measurements (PgBouncer session / transaction mode, `make test-proxy`; ProxySQL, `make test-proxysql`), recorded in `docs/proxy-measurements.md` |
 | `bench/` | micro-benchmarks, k6 load orchestrator, comparison |

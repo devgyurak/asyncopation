@@ -24,6 +24,7 @@ async def test_concurrent_calls_create_one_object(write_env):
 
 async def test_aupdate_or_create_waits_for_the_lock_of_its_row(write_env):
     # when
-    done_before_the_commit, country = await update_waits_for_the_lock()
+    done_before_the_commit, returned_price, price, pages = await update_waits_for_the_lock()
     # then
-    assert (done_before_the_commit, country) == (False, "ZZ")
+    assert (done_before_the_commit, returned_price) == (False, 555)
+    assert (price, pages) == (555, 777)

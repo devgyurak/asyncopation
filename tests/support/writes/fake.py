@@ -306,12 +306,13 @@ CREATORS: dict[str, Callable[[], Awaitable[Any]]] = {
 
 
 async def create_related(
-    env: CompileEnv, owner: Any, relation: str, **values: Any
+    env: CompileEnv, owner: Any, relation: str, *before: Any, method: str = "acreate", **values: Any
 ) -> tuple[list[list[str]], bool]:
-    """``acreate()`` through ``owner``'s related manager ``relation``, writes routed by the instance: the
-    calls on ``default`` and on ``other``, and whether the owner still has what it prefetched."""
-    env.default.queue(rows((7,)))
-    env.other.queue(rows((7,)))
+    """``method`` through ``owner``'s related manager ``relation``, writes routed by the instance: the
+    calls on ``default`` and on ``other``, and whether the owner still has what it prefetched. ``before``:
+    the results of the statements before the INSERT."""
+    env.default.queue(*before, rows((7,)))
+    env.other.queue(*before, rows((7,)))
     with (
         isolated_content_type_cache(),
         override_settings(DATABASE_ROUTERS=[routers.WRITE_BY_INSTANCE_PATH]),
@@ -321,8 +322,10 @@ async def create_related(
         name = (
             getattr(manager, "prefetch_cache_name", None) or manager.field.remote_field.cache_name
         )
-        owner._prefetched_objects_cache = {name: manager.model._base_manager.none()}
-        await aq(manager).acreate(**values)
+        prefetched = manager.model._base_manager.all()
+        prefetched._result_cache = []
+        owner._prefetched_objects_cache = {name: prefetched}
+        await getattr(aq(manager), method)(**values)
     return [env.default.kinds(), env.other.kinds()], name in owner._prefetched_objects_cache
 
 
@@ -382,14 +385,15 @@ def two_loaded_without_name() -> list[Any]:
 
 
 async def fetch_modes_of_the_results(env: CompileEnv) -> list[Any]:
-    """The fetch mode of an object ``aget_or_create()`` found and of one it created, through a QuerySet
-    that was wrapped evaluated and keeps its own mode."""
+    """The fetch mode of an object ``aget_or_create()`` found, of one it created and of one
+    ``aupdate_or_create()`` created, through a QuerySet that was wrapped evaluated and keeps its own mode."""
     evaluated = Plain.objects.all()
     evaluated._result_cache = []
-    env.default.queue([(1, "a")], [], rows((2,)))
+    env.default.queue([(1, "a")], [], rows((2,)), [], rows((3,)))
     found, _ = await aq(evaluated).aget_or_create(name="a")
     created, _ = await aq(evaluated).aget_or_create(name="b")
-    return [found._state.fetch_mode, created._state.fetch_mode]
+    put, _ = await aq(evaluated).aupdate_or_create(name="c")
+    return [obj._state.fetch_mode for obj in (found, created, put)]
 
 
 async def lookup_of_an_update_or_create(env: CompileEnv) -> str:
@@ -430,6 +434,23 @@ async def rows_after_an_update(env: CompileEnv) -> tuple[list[str], list[str], A
     await wrapper.aupdate(name="new")
     after = await wrapper.alist()
     return before, names(after), after[0]._state.fetch_mode
+
+
+async def rows_after_an_update_of_a_prefetched_relation(env: CompileEnv) -> list[list[str]]:
+    """The names a prefetched manager's wrapper gives: ``all()`` before ``aupdate()``, then the wrapper itself
+    and its ``all()`` after it, each from a query of its own."""
+    owner = named_owner("n")
+    cached = owner.by_code.all()
+    cached._result_cache = [saved(cached.model(pk=1, name="old"))]
+    owner._prefetched_objects_cache = {owner.by_code.field.remote_field.cache_name: cached}
+    wrapper = aq(owner.by_code)
+    before = names(await wrapper.all().alist())
+    env.default.queue(count(1))
+    await wrapper.aupdate(name="new")
+    columns = len(cached.model._meta.concrete_fields)
+    name = [f.attname for f in cached.model._meta.concrete_fields].index("name")
+    env.default.queue([tuple("new" if n == name else 1 for n in range(columns))], [])
+    return [before, names(await wrapper.alist()), names(await wrapper.all().alist())]
 
 
 async def marked_put(env: CompileEnv) -> dict[str, Any]:

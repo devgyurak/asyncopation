@@ -23,6 +23,7 @@ from django.db import connections
 from harness.settings import VENDOR
 from tests.support.aio import gather_or_stop_all, wait_until
 from tests.support.live_backend import IN_TRANSACTION_SQL
+from tests.support.mysql_env import SERVER_THREAD_SQL
 from tests.support.seeded import in_sync
 
 ALIAS = "default"
@@ -35,8 +36,8 @@ _SLEEP = {
 }
 _BACKEND_PID = {
     "postgresql": "SELECT pg_backend_pid()",
-    "mysql": "SELECT CONNECTION_ID()",
-    "mariadb": "SELECT CONNECTION_ID()",
+    "mysql": SERVER_THREAD_SQL,
+    "mariadb": SERVER_THREAD_SQL,
 }
 SLEEP_SQL = _SLEEP[VENDOR]
 BACKEND_PID_SQL = _BACKEND_PID[VENDOR]

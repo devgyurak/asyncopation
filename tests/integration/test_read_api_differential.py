@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 
 from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, Publisher, Tag
 from tests.support.backends import (
+    CANCELLED_STATEMENT_RUNS_ON,
     CLIENT_BOUND_TO_BACKEND,
     NO_SERVER_SIDE_CANCEL_ONLY,
     POSTGRESQL_ONLY,
@@ -825,6 +826,7 @@ async def test_a_cancelled_read_stops_its_statement_on_the_server(async_env, boo
     assert cancelled.gone_before_it_could_end is True
 
 
+@CANCELLED_STATEMENT_RUNS_ON
 @NO_SERVER_SIDE_CANCEL_ONLY
 @pytest.mark.parametrize("op", ["alist", "acount", "afirst", "aexists", "aget"])
 async def test_a_cancelled_read_leaves_its_statement_running_on_the_server(async_env, book_pk, op):
@@ -835,6 +837,7 @@ async def test_a_cancelled_read_leaves_its_statement_running_on_the_server(async
     assert cancelled.running_right_after == 1
 
 
+@CANCELLED_STATEMENT_RUNS_ON
 @NO_SERVER_SIDE_CANCEL_ONLY
 async def test_a_cancelled_locking_aget_inside_a_pin_leaves_its_statement_running_on_the_server(
     async_env, book_pk

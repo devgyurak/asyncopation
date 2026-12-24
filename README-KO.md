@@ -33,8 +33,8 @@ pip install "django-asyncopation[postgresql]"  # MySQL과 MariaDB는 [mysql]
 INSTALLED_APPS = ["asyncopation", ...]
 
 # asgi.py: 시작할 때 커넥션 풀을 열고 종료할 때 닫는다
+from asyncopation.asgi import get_asgi_application
 from asyncopation.connection.asgi import LifespanApp
-from django.core.asgi import get_asgi_application
 
 application = LifespanApp(get_asgi_application())
 ```

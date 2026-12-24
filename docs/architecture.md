@@ -38,6 +38,10 @@ and reads no `django.db.connections`.
 ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118, Proposed): the materializer builds the
 instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field
 descriptors directly (`_django.instances`); every other model goes through Django's `from_db`.
+ADR-0018 ([an ASGI handler that starts a thread only when a request needs one](adr/0018-asgi-handler.md), #119, Proposed):
+`asyncopation.asgi.get_asgi_application()` returns `_django.handler.ASGIHandler`. It loads eight of Django's middlewares as subclasses
+that run on the event loop (`_django.middleware`) and calls `response.close()` in the request's thread (`_django.threads`, through
+Django's own adapter) only when synchronous code ran there or a foreign receiver, a cache or a closer needs it.
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.
@@ -76,6 +80,7 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 |---|---|---|---|
 | - | `asyncopation.errors` | public exceptions of our own (`ConcurrentQueryError`, `SyncEvaluationError`); imports nothing (an import-linter contract keeps it free of `asyncopation` layers, a subprocess import test of Django and the drivers), so `import asyncopation` stays light; re-exported at the package root | import anything |
 | 9 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
+| 9 | `asyncopation.asgi` | `get_asgi_application()`: Django's ASGI entry point with our handler (entry module: nothing imports it; [ADR-0018](adr/0018-asgi-handler.md)) | - |
 | 8 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | use executors, drivers or monkeypatching to capture |
 | 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)); `query.contenttypes.aprime_content_types` (re-exported lazily by the package root, never imported by `asyncopation.query` itself) plans with `_django.contenttypes`, evaluates with `engine.evaluate.evaluate_list` and fills Django's ContentType cache ([ADR-0012](adr/0012-content-type-cache-priming.md)) | fall through to Django's `sync_to_async` methods |
 | 6 | `asyncopation.deletion` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
@@ -307,7 +312,10 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 
 ## Invariants
 
-1. No thread hops: no `sync_to_async`, threads or executors in `src/`.
+1. No thread hops: no `sync_to_async`, threads or executors in `src/`. There is one exception, allowed by the maintainer
+   on 2026-12-24 (ADR-0018 Decision 4): the ASGI handler sends what may block to the request's thread
+   through Django's `adapt_method_mode`, as Django's handler does. Our queries never use it. Only `_django.handler` and `_django.middleware` may use it
+   (import-linter, A106).
 2. No Django sync connection/transaction machinery in `src/`. There are three exceptions: the
    synchronous `compile_scope` swap of `connections[alias]` in `_django.connections` (ADR-0008; no
    `await` inside), the read-only `configured_databases()` in the same module (ADR-0008 D6, #5a),

@@ -74,6 +74,9 @@ def default_wrapper_packages() -> list[str]:
     return ["asyncopation.compile", "asyncopation._django"]
 
 
+# Imports the models of an app the test settings do not install. Its own import is checked by
+# `tests.support.django_drift.import_problem` and `tests/unit/asgi`.
+NEEDS_AN_APP = frozenset({"asyncopation._django.auth_middleware"})
 DRIVER_LIBRARIES = frozenset({"psycopg", "psycopg2", "MySQLdb"})
 
 
@@ -110,6 +113,8 @@ def import_every_wrapper_module(packages: list[str] | None = None) -> list[str]:
     for name in default_wrapper_packages() if packages is None else packages:
         package = importlib.import_module(name)  # a default package itself needs no driver
         for info in pkgutil.walk_packages(package.__path__, name + ".", onerror=lambda _name: None):
+            if info.name in NEEDS_AN_APP:
+                continue
             try:  # walk_packages yields a sub-package before importing it: this import decides
                 importlib.import_module(info.name)
             except (ImportError, ImproperlyConfigured) as exc:

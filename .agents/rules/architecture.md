@@ -59,7 +59,10 @@ deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)
 - `asgiref.sync` (`sync_to_async`, `async_to_sync`), `threading`, `concurrent.futures`,
-  `multiprocessing` - a thread hop is exactly what this project removes.
+  `multiprocessing` - a thread hop is exactly what this project removes. The one exception (ADR-0018
+  Decision 4, allowed by the maintainer on 2026-12-24): `_django/threads.py` sends what may block in a request to the
+  request's thread through Django's `adapt_method_mode`, for `_django.handler` and `_django.middleware` only (import-linter,
+  A106). Do not use it for anything else.
 - `django.db.connection(s)`, `django.db.transaction`, `django.db.router` sync machinery (the only
   exceptions: the `compile_scope` swap and the read-only `configured_databases()` in
   `_django/connections.py`, ADR-0008, and `from django.db.transaction import
@@ -105,7 +108,7 @@ the drift test. See the `port-django-internals` skill.
 
 ## Public API
 `aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `adelete()` (one instance; ADR-0013), `asave()`, `asave_base()` and `asave_override` (ADR-0014), `AsyncModel` and `arefresh_from_db()` (ADR-0019), `aprime_content_types()` (ADR-0012), `async_atomic` and `on_commit` (ADR-0011), `configure()` / `setup()` /
-`close()`, the ASGI lifespan wrapper, `allow_django_connection()` (ADR-0016), `ConcurrentQueryError`, `SyncEvaluationError`, `TransactionEscapeError` and `TransactionEscapeWarning` (`asyncopation.errors`,
+`close()`, the ASGI lifespan wrapper, `asyncopation.asgi.get_asgi_application()` (ADR-0018), `allow_django_connection()` (ADR-0016), `ConcurrentQueryError`, `SyncEvaluationError`, `TransactionEscapeError` and `TransactionEscapeWarning` (`asyncopation.errors`,
 re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
 `AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`; ADR-0010, #15; the `FETCH_RAISE_PEERS` mode object in
 `_django.fetch_modes` is not public) and

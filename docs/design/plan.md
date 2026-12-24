@@ -334,6 +334,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [ ] First PostgreSQL benchmark baseline (#8), benchmark report and README comparison table (#24)
 - [x] Relation loads build the `IN` list of a one-column key directly, with Django's SQL (#117)
 - [x] Instances of a plain model are built without `Model.__init__` (#118, [ADR-0017](../adr/0017-plain-model-instances.md), Proposed)
+- [x] ASGI handler and Django's middlewares without a thread per request (#119, [ADR-0018](../adr/0018-asgi-handler.md), Proposed)
 - [x] User documentation (#25), MySQL setup notes (#37): the user guide in `docs/guide/` (English and Korean), a short README, tests that compile the examples and check links and public names
 
 ---

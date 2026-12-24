@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=8ffb80b5572a -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=114e19bae6eb -->
 # 설정
 
 ## 설치
@@ -29,11 +29,26 @@ psycopg에는 머신에 설치된 PostgreSQL 클라이언트 라이브러리(lib
 INSTALLED_APPS = ["asyncopation", ...]
 
 # asgi.py
+from asyncopation.asgi import get_asgi_application
 from asyncopation.connection.asgi import LifespanApp
-from django.core.asgi import get_asgi_application
 
 application = LifespanApp(get_asgi_application())
 ```
+
+`asyncopation.asgi.get_asgi_application()`은 `django.core.asgi.get_asgi_application()`의 자리에 쓴다. Django의 것을 써도 동작한다. Django의
+핸들러는 동기 ORM의 연결을 닫기 위해 요청마다 스레드를 시작한다. 이 핸들러는 동기 코드를 실행한 요청에서만 시작하고([ADR-0018](../adr/0018-asgi-handler.md)),
+Django의 security, common, CSRF, X-Frame-Options, CSP, session, authentication, message 미들웨어를 이벤트 루프에서 실행한다. `MIDDLEWARE`는
+그대로 둔다. 다음과 같은 요청에서는 스레드를 다시 쓴다.
+
+- 동기 뷰, 스트리밍이나 파일 응답, 업로드된 파일, `FILE_UPLOAD_MAX_MEMORY_SIZE`보다 큰 본문
+- Django ORM의 쿼리, 저장되는 세션(`SESSION_SAVE_EVERY_REQUEST`면 매번), 메시지, CSRF 검사(POST, PUT, PATCH, DELETE.
+  `CSRF_USE_SESSIONS`면 모든 요청)
+- Memcached나 Redis처럼 자기 `close()`가 있는 캐시 백엔드를 사용한 요청, 직접 만든 세션 엔진이나 메시지 저장소
+- 동기이거나 `MiddlewareMixin`만 상속한 다른 미들웨어, 직접 만들었거나 패키지에 있는 `request_started` / `request_finished` 리시버
+
+`asgiref`가 3.13이 아니면 Asyncopation의 릴리스가 지원할 때까지 Django처럼 모든 요청이 스레드를 쓴다.
+
+추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다.
 
 스크립트와 테스트는 `await asyncopation.setup()`과 `await asyncopation.close(timeout=10)`을 직접 호출한다. `setup()` 이전에 데이터베이스를 사용하면(쿼리 경로, 예: `alist()`) 풀이 지연 방식으로 한 번 열리며, lifespan 래퍼 사용을 권장하는 경고가 로그에 남는다. `setup()`은 엔진이 지원되는 모든 데이터베이스(`django.db.backends.postgresql`, 그리고 MySQL과 MariaDB를 함께 맡는 `django.db.backends.mysql`)를 열고 나머지는 건너뛴다.
 

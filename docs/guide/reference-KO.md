@@ -48,6 +48,7 @@
 
 | 이름 | 하는 일 |
 |---|---|
+| `asyncopation.asgi.get_asgi_application()` | Django의 것과 같되, 필요한 요청에서만 스레드를 시작하는 핸들러를 쓴다([설정](setup-KO.md)) |
 | `asyncopation.connection.asgi.LifespanApp(app)` | 서버가 시작할 때 풀을 열고 종료할 때 닫는다 |
 | `add_observer(fn, *, params=False)`, `remove_observer(fn)` | 프로세스 전체의 옵저버 |
 | `add_interceptor(fn)`, `remove_interceptor(fn)` | 프로세스 전체의 인터셉터 |

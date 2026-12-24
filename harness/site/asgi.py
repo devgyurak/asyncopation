@@ -2,7 +2,7 @@ import asyncio
 import os
 
 from django.conf import settings
-from django.core.asgi import get_asgi_application
+from django.core.asgi import get_asgi_application as get_django_application
 
 from harness.settings import VENDOR
 
@@ -15,7 +15,12 @@ _APP_NAME = os.environ.get("ASYNCOPATION_APP_NAME")
 if _APP_NAME and VENDOR == "postgresql":
     settings.DATABASES["default"].setdefault("OPTIONS", {})["application_name"] = _APP_NAME
 
-_django_application = get_asgi_application()
+if os.environ.get("ASYNCOPATION_ASGI_HANDLER") == "django":
+    _django_application = get_django_application()  # the benchmark's Django configs
+else:
+    from asyncopation.asgi import get_asgi_application
+
+    _django_application = get_asgi_application()
 
 
 async def _pg_session_count() -> int:

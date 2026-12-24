@@ -30,6 +30,13 @@ async def test_book_detail_returns_the_requested_book(http, book_pk, prefix):
     assert response.json()["id"] == book_pk
 
 
+async def test_ready_answers_for_the_benchmark_runner(http):
+    # when
+    response = await http.get("/ready/")
+    # then
+    assert (response.status_code, response.json()) == (200, {"ready": True})
+
+
 @pytest.mark.parametrize("prefix", PREFIXES)
 async def test_dashboard_aggregates_three_queries(http, readonly_db, prefix):
     # when

@@ -4,6 +4,7 @@ from harness.site import deletes, views
 
 urlpatterns = [
     path("health/", views.health),
+    path("ready/", views.ready),
     path("diag/pool", views.diag_pool),
     path("sync/book/<int:pk>/", views.sync_book),
     path("sync/dashboard/", views.sync_dashboard),

@@ -31,10 +31,12 @@ _PREFIX = re.compile(
 )
 # In a statement that starts like a read: a row lock, `SELECT ... INTO`, a write in a CTE or below EXPLAIN.
 _WRITES_OR_LOCKS = re.compile(
-    r"\bINTO\b|\bDELETE\b|\bCREATE\b|\bREFRESH\b|\bEXECUTE\b|\bUPDATE\s.*?\bSET\b"
+    r"\bINTO\b|\bDELETE\b|\bUPDATE\s.*?\bSET\b"
     r"|\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b|\bLOCK\s+IN\s+SHARE\s+MODE\b",
     re.IGNORECASE | re.DOTALL,
 )
+# Below `EXPLAIN ANALYZE` only: `SHOW CREATE TABLE` reads, and a column may be called `refresh`.
+_EXPLAINED_WRITES = re.compile(r"\b(?:CREATE|REFRESH|EXECUTE)\b", re.IGNORECASE)
 # Not `FROM unnest(...)` nor `EXTRACT(YEAR FROM NOW())`: a name before a bracket is a function.
 _TABLE = re.compile(
     r"""(?:\bFROM|\A\s*TABLE)\s+("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""", re.IGNORECASE
@@ -72,6 +74,8 @@ def _kind(statement: str) -> Kind:
     word = first[1].upper() if first is not None else ""
     if word in _CONTROL:
         return "control"
+    if word == "EXPLAIN" and _EXPLAINED_WRITES.search(statement) is not None:
+        return "write"
     return "read" if word in _READS and _WRITES_OR_LOCKS.search(statement) is None else "write"
 
 

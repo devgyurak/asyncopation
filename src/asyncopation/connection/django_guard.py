@@ -13,7 +13,7 @@ import contextvars
 import os
 import warnings
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NoReturn
 
 from asyncopation._django import guard as dg
 from asyncopation.connection.executor import block_open
@@ -24,8 +24,7 @@ __all__ = ["allow_django_connection", "install"]
 
 
 class _Permit:
-    """One use of ``allow_django_connection()``. No decorator: around an ``async def`` it would end before the
-    coroutine runs."""
+    """One use of ``allow_django_connection()``."""
 
     __slots__ = ("used", "valid")
 
@@ -41,6 +40,13 @@ class _Permit:
     def __exit__(self, *exc_info: object) -> None:
         self.valid = False
         _permits.set(_permits.get() - {self})
+
+    def __call__(self, *args: object) -> NoReturn:
+        # Around an `async def` it would end before the coroutine runs.
+        raise TypeError(
+            "allow_django_connection() is a context manager, not a decorator: use"
+            " `with allow_django_connection():` inside the function"
+        )
 
 
 _permits: contextvars.ContextVar[frozenset[_Permit]] = contextvars.ContextVar(

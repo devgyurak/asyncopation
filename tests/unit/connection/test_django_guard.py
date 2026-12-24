@@ -9,6 +9,7 @@ from tests.support.django_guard import (
     READ,
     WRITE,
     django_runs,
+    error_raised_while_allowed,
     open_before_and_after_its_loop_closed,
     permission_as_a_decorator,
     permission_used_twice,
@@ -44,6 +45,8 @@ from tests.support.django_guard import (
         ("SELECT ';'; ", "read"),
         ("select 1", "read"),
         ("TABLE t", "read"),
+        ("SHOW CREATE TABLE t", "read"),
+        ("SELECT refresh, execute FROM t", "read"),
         ("WITH q AS (UPDATE t\nSET n = 1 RETURNING n) SELECT * FROM q", "write"),
         ("EXPLAIN ANALYZE CREATE TABLE u AS SELECT * FROM t", "write"),
         ("EXPLAIN (ANALYZE) REFRESH MATERIALIZED VIEW v", "write"),
@@ -235,7 +238,7 @@ def test_the_error_and_the_warning_are_runtime_ones(raised, parent):
 
 def test_a_permission_is_no_decorator():
     # when / then: around an `async def` it would end before the coroutine runs
-    with pytest.raises(TypeError, match="not callable"):
+    with pytest.raises(TypeError, match="not a decorator"):
         permission_as_a_decorator()
 
 
@@ -243,3 +246,9 @@ def test_a_permission_is_used_once():
     # when / then
     with pytest.raises(RuntimeError, match="again for each"):
         permission_used_twice()
+
+
+def test_a_permission_hides_no_error():
+    # when / then
+    with pytest.raises(ValueError, match="inside"):
+        error_raised_while_allowed()

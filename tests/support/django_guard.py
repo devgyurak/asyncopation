@@ -349,3 +349,8 @@ def permission_as_a_decorator() -> None:
 
     @decorator
     async def write() -> None: ...
+
+
+def error_raised_while_allowed() -> None:
+    with allow_django_connection():
+        raise ValueError("inside")

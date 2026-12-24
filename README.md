@@ -104,6 +104,34 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 | [Testing](docs/guide/testing.md) | counting queries, test databases, tests without one |
 | [API reference](docs/guide/reference.md) | every public name and setting |
 
+## Benchmarks
+
+Requests per second and p95 latency of one Django site, 50 concurrent clients, median of five runs on one machine:
+
+| PostgreSQL | WSGI, sync ORM | ASGI, Django async | ASGI, Django async + its pool | ASGI, Asyncopation |
+|---|---|---|---|---|
+| One row by primary key | 3,261 / 26 ms | 982 / 82 ms | 2,908 / 28 ms | 2,996 / 24 ms |
+| Three queries at the same time (one after the other in WSGI) | 2,260 / 39 ms | 740 / 122 ms | 1,890 / 43 ms | 2,150 / 30 ms |
+| 20 rows and a relation | 2,136 / 52 ms | 851 / 87 ms | 1,883 / 45 ms | 1,730 / 46 ms |
+| Insert in a transaction | 2,125 / 44 ms | 897 / 86 ms | 2,144 / 40 ms | 2,311 / 31 ms |
+| Database connections (peak) | 40 | 46-51 | 40 | 38-40 |
+| Memory, MB | 272-275 | 313-330 | 335-339 | 299-334 |
+
+| MySQL | WSGI, sync ORM | ASGI, Django async | ASGI, Asyncopation |
+|---|---|---|---|
+| One row by primary key | 3,416 / 24 ms | 742 / 100 ms | 4,190 / 25 ms |
+| Three queries at the same time (one after the other in WSGI) | 2,477 / 42 ms | 691 / 87 ms | 2,346 / 88 ms |
+| 20 rows and a relation | 2,267 / 40 ms | 739 / 109 ms | 2,022 / 55 ms |
+| Insert in a transaction | 2,669 / 34 ms | 814 / 83 ms | 2,914 / 33 ms |
+| Database connections (peak) | 39-40 | 43-51 | 39-40 |
+| Memory, MB | 300-319 | 425-449 | 330-335 |
+
+- On PostgreSQL, Asyncopation is about as fast as Django's async ORM with Django's pool. "Django async" without the pool opens a
+  connection per request.
+- Django has no pool for MySQL and MariaDB, so there the difference contains the cost of those connections.
+- It is not faster than WSGI in general: it is for applications that need ASGI.
+- The machine was busy and single runs differ a lot. The ranges, MariaDB and the method are in [docs/benchmarks.md](docs/benchmarks.md).
+
 ## Development
 
 Requirements: [uv](https://docs.astral.sh/uv/), Docker. MySQL differential tests also need the
@@ -146,6 +174,7 @@ The repository is set up for Claude Code, Codex and Pi as first-class citizens. 
 - [docs/architecture.md](docs/architecture.md) - layers and invariants
 - [docs/adr/](docs/adr/) - architecture decision records
 - [docs/proxy-measurements.md](docs/proxy-measurements.md) - measured behaviour behind connection proxies (PgBouncer, ProxySQL; issue #89)
+- [docs/benchmarks.md](docs/benchmarks.md) - load benchmarks: numbers and method
 - [docs/workflow.md](docs/workflow.md) - the agentic development workflow
 - English is the source language; translated documents use a `-<LANG>` suffix (`README-KO.md`),
   see [docs/i18n.toml](docs/i18n.toml).

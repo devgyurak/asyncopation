@@ -112,7 +112,7 @@ pool calls:
 
 ## Load (k6, minutes)
 ```bash
-make bench BENCH_ARGS="--configs wsgi,asgi-core,asgi-core-pool,asyncopation --scenarios single,gather,nplus1,write --duration 30s --vus 50"
+make bench BENCH_ARGS="--configs wsgi,asgi-core,asgi-core-pool,asyncopation --scenarios single,gather,nplus1,write --duration 10s --vus 50"
 ```
 `bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed), starts the server
 (gunicorn for `wsgi`, uvicorn for ASGI configs, same worker count), waits for `/ready/` (no query, so no connection of its own),
@@ -138,6 +138,10 @@ says to disable persistent connections under ASGI and to use the backend's pool,
   the cost of a connection per request. `wsgi` is the only Django row without that cost. A third-party
   pool in front of Django is not measured.
 
+**Ports:** `asgi-core` closes a connection per request, and each keeps its local port for 30 s (macOS) or 60 s
+(Linux). The runner waits that long after each of its rows. Keep its req/s times `--duration` below the number of ports (16384 on
+macOS): 10 s is safe, 20 s was not.
+
 A row in which more than 0.1 % of the requests failed has the status `failed-requests` instead of `ok`: find
 the cause and run it again. Results from before this split (every config with `CONN_MAX_AGE=600`, 4 `wsgi`
 threads, one query more in the `wsgi` dashboard) are not comparable.
@@ -156,10 +160,17 @@ uv run python -m bench.compare bench/baseline/postgresql.json bench/results/load
 Exit code 1 on a regression beyond the threshold (p95 up or throughput down), and when a row that was `ok` in the
 base has another status now. A row the new run does not have is listed as `not run`.
 
+## Several runs
+```bash
+uv run python -m bench.combine <out>.json bench/results/load-A.json bench/results/load-B.json --machine "CPU, RAM, OS, docker"
+```
+The median and range of every number. Give `--configs` in another order in each run, and at least five runs on a machine
+that is not quiet.
+
 ## Updating the baseline
-Only on a quiet machine, on `main`, after a reviewed perf change:
-copy the result to `bench/baseline/<backend>.json`, fill `machine` (CPU, RAM, OS, docker
-resources) and commit with `perf: update <backend> baseline` explaining why.
+Only after a reviewed perf change, on a machine as quiet as you can get it (say so in `--machine` if it is not):
+write a combined result to `bench/baseline/<backend>.json`, update the tables of `docs/benchmarks.md` and of the README (they quote
+the baselines) and commit with `perf: update <backend> baseline` explaining why.
 
 ## Hygiene
 Close other heavy apps; run each config at least twice and discard the warm-up run; never

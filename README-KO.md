@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=a9c7be230ddc -->
+<!-- i18n: source=README.md source-sha256=58b3807763f0 -->
 # Asyncopation
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는
@@ -104,6 +104,34 @@ async def rename(request, pk):
 | [테스트](docs/guide/testing-KO.md) | 쿼리 수 세기, 테스트 데이터베이스, 데이터베이스 없는 테스트 |
 | [API 참조](docs/guide/reference-KO.md) | 공개 이름과 설정 전부 |
 
+## 벤치마크
+
+같은 Django 사이트의 초당 요청 수와 p95 지연 시간이다. 동시 클라이언트 50개, 한 머신에서 다섯 번 잰 값의 중앙값:
+
+| PostgreSQL | WSGI, 동기 ORM | ASGI, Django 비동기 | ASGI, Django 비동기 + 자체 풀 | ASGI, Asyncopation |
+|---|---|---|---|---|
+| 기본 키로 한 행 조회 | 3,261 / 26 ms | 982 / 82 ms | 2,908 / 28 ms | 2,996 / 24 ms |
+| 쿼리 세 개 동시 실행 (WSGI는 차례로) | 2,260 / 39 ms | 740 / 122 ms | 1,890 / 43 ms | 2,150 / 30 ms |
+| 20행과 관계 하나 | 2,136 / 52 ms | 851 / 87 ms | 1,883 / 45 ms | 1,730 / 46 ms |
+| 트랜잭션 안의 insert | 2,125 / 44 ms | 897 / 86 ms | 2,144 / 40 ms | 2,311 / 31 ms |
+| DB 커넥션 (최대) | 40 | 46-51 | 40 | 38-40 |
+| 메모리, MB | 272-275 | 313-330 | 335-339 | 299-334 |
+
+| MySQL | WSGI, 동기 ORM | ASGI, Django 비동기 | ASGI, Asyncopation |
+|---|---|---|---|
+| 기본 키로 한 행 조회 | 3,416 / 24 ms | 742 / 100 ms | 4,190 / 25 ms |
+| 쿼리 세 개 동시 실행 (WSGI는 차례로) | 2,477 / 42 ms | 691 / 87 ms | 2,346 / 88 ms |
+| 20행과 관계 하나 | 2,267 / 40 ms | 739 / 109 ms | 2,022 / 55 ms |
+| 트랜잭션 안의 insert | 2,669 / 34 ms | 814 / 83 ms | 2,914 / 33 ms |
+| DB 커넥션 (최대) | 39-40 | 43-51 | 39-40 |
+| 메모리, MB | 300-319 | 425-449 | 330-335 |
+
+- PostgreSQL에서 Asyncopation은 Django 자체 풀을 쓰는 Django 비동기 ORM과 속도가 비슷하다. 풀이 없는 "Django 비동기"는 요청마다
+  커넥션을 새로 연다.
+- Django에는 MySQL과 MariaDB용 풀이 없으므로, 거기서의 차이에는 그 커넥션 비용이 들어 있다.
+- 일반적으로 WSGI보다 빠르지는 않다. ASGI가 필요한 애플리케이션을 위한 것이다.
+- 측정한 머신이 한가하지 않아 실행마다 차이가 크다. 범위, MariaDB 결과, 측정 방법은 [docs/benchmarks.md](docs/benchmarks.md)에 있다(영어).
+
 ## 개발
 
 필요 도구: [uv](https://docs.astral.sh/uv/), Docker. MySQL 차등 테스트에는 `mysqlclient` 빌드
@@ -146,6 +174,7 @@ ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k
 - [docs/architecture.md](docs/architecture.md) - 레이어와 불변 조건
 - [docs/adr/](docs/adr/) - 아키텍처 결정 기록
 - [docs/proxy-measurements.md](docs/proxy-measurements.md) - 커넥션 프록시 뒤에서 측정한 동작 (PgBouncer, ProxySQL, 이슈 #89)
+- [docs/benchmarks.md](docs/benchmarks.md) - 부하 벤치마크: 수치와 측정 방법
 - [docs/workflow-KO.md](docs/workflow-KO.md) - 에이전트 개발 워크플로
 - 원본 언어는 영어이고, 번역 문서는 `-<LANG>` 접미사를 쓴다(`README-KO.md`).
   [docs/i18n.toml](docs/i18n.toml) 참고.

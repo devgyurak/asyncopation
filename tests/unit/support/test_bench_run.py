@@ -1,10 +1,13 @@
 """How each config of the load benchmark connects, and which rows count as a result (bench/run.py)."""
 
+import os
+from pathlib import Path
+
 import pytest
 
 from bench.compare import compare
-from bench.run import outcome, server_command, unavailable
-from tests.support.bench_settings import server_database
+from bench.run import cool_down, k6_command, outcome, server_command, unavailable
+from tests.support.bench_settings import noio_rows, server_database
 
 ROW = {
     "config": "wsgi",
@@ -67,6 +70,27 @@ def test_a_row_with_failed_requests_is_no_result(error_rate, status):
     assert (row["status"], row["p50_ms"]) == (status, 1.0)
 
 
+@pytest.mark.parametrize("config", ["wsgi", "asgi-core-pool", "asyncopation"])
+def test_a_config_that_keeps_its_connections_needs_no_cool_down(config):
+    # when / then
+    assert cool_down(config) == 0
+
+
+def test_a_connection_per_request_needs_its_ports_back():
+    # when / then: TIME_WAIT lasts 30 s on macOS, 60 s on Linux
+    assert cool_down("asgi-core") > 30
+
+
+def test_k6_writes_its_summary_as_the_user_of_the_runner(monkeypatch):
+    # given: no k6 on the PATH
+    monkeypatch.setattr("bench.run.shutil.which", lambda name: None)
+    # when
+    command = k6_command({}, Path("k6.json"))
+    # then: the user of the image cannot write to a bind mount on Linux
+    assert command[command.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
+    assert command.index("--user") < command.index("k6")
+
+
 def test_wsgi_has_as_many_threads_as_the_pools_have_connections():
     # when
     command = server_command("wsgi", host="h", port=1, workers=2, connections=7)
@@ -93,3 +117,11 @@ def test_a_row_that_is_no_longer_ok_is_a_regression(head, line, regressed):
     )
     # then
     assert (lines[-1], failed) == (line, regressed)
+
+
+@pytest.mark.parametrize("impl", ["getconn", "driver"])
+async def test_the_mysql_driver_runs_on_the_fake_pool_of_its_benchmark(impl):
+    # when
+    rows = await noio_rows(impl)
+    # then
+    assert len(rows) == 1

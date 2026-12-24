@@ -5,7 +5,7 @@ on:
     inputs:
       duration:
         description: k6 duration per scenario
-        default: 30s
+        default: 10s
   schedule:
     - cron: "0 18 * * *"  # nightly
 
@@ -18,7 +18,7 @@ jobs:
       - run: uv sync --locked
       - run: make db-up SERVICES=postgres
       - run: make bench-micro
-      - run: make bench BENCH_ARGS="--duration ${{ inputs.duration || '30s' }} --vus 50"
+      - run: make bench BENCH_ARGS="--duration ${{ inputs.duration || '10s' }} --vus 50"
       - name: compare with baseline (informational on shared runners)
         if: hashFiles('bench/baseline/postgresql.json') != ''
         continue-on-error: true

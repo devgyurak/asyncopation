@@ -20,6 +20,10 @@ disable persistent connections under ASGI and to use a pool instead
 `--connections` is the limit per worker process of the other three: the threads of `wsgi`, the size of the
 two pools.
 
+`asgi-core` uses up the ports of the machine: every closed connection keeps its local port for 30 s on macOS and
+60 s on Linux (TIME_WAIT), and macOS has 16384 of them. So the runner waits that long after each of its rows,
+and its rate times `--duration` has to stay below that number: 10 s is safe on macOS, 20 s was not.
+
 A row in which more than 0.1 % of the requests failed is reported as `failed-requests`, not `ok`: a request
 that fails early is fast, so its latency says nothing.
 """
@@ -47,6 +51,7 @@ from bench.db import BENCH_DB, BENCH_DB_USER, ROOT, bench_env, ensure_bench_db, 
 
 RESULTS = ROOT / "bench/results"
 MAX_ERROR_RATE = 0.001
+TIME_WAIT_S = 32 if sys.platform == "darwin" else 62
 WSGI_CONN_MAX_AGE = 600
 POOLED = {"asgi-core-pool", "asyncopation"}
 _CORE = [
@@ -102,6 +107,11 @@ def unavailable(config: str, vendor: str) -> str | None:
     if config == "asgi-core-pool" and vendor != "postgresql":
         return "Django has no connection pool for MySQL / MariaDB"
     return None
+
+
+def cool_down(config: str) -> int:
+    """Seconds until the ports of the connections this config opened are free again."""
+    return TIME_WAIT_S if config == "asgi-core" else 0
 
 
 def outcome(measured: dict[str, float]) -> dict[str, Any]:
@@ -217,7 +227,9 @@ def k6_command(env: dict[str, str], summary: Path) -> list[str]:
     if shutil.which("k6"):
         return ["k6", *script_args, str(summary), *flags, str(ROOT / "bench/k6/scenarios.js")]
     return [
-        "docker", "compose", "--profile", "bench", "run", "--rm", "k6",
+        "docker", "compose", "--profile", "bench", "run", "--rm",
+        "--user", f"{os.getuid()}:{os.getgid()}",  # on Linux the user of the image cannot write to results/
+        "k6",
         *script_args, f"/results/{summary.name}", *flags, "/scripts/scenarios.js",
     ]  # fmt: skip
 
@@ -257,7 +269,12 @@ async def run_one(
         stdout=log,
         stderr=log,
     )
-    row: dict[str, Any] = {"config": config, "scenario": scenario, "server_log": log_path.name}
+    row: dict[str, Any] = {
+        "config": config,
+        "scenario": scenario,
+        "server_log": log_path.name,
+        "load_before": round(os.getloadavg()[0], 1),
+    }
     try:
         try:
             await wait_healthy(base, proc)
@@ -266,11 +283,14 @@ async def run_one(
         method, path = PROBES[scenario]
         url = base + prefix + path.format(pk=pk_range[0])
         payload = {"book": pk_range[0], "quantity": 1}
-        async with httpx.AsyncClient() as client:
-            status = (await client.request(method, url, json=payload)).status_code
-        if status >= 400:
-            return row | {"status": "unavailable", "reason": f"probe returned HTTP {status}"}
-        await warm_up(method, url, payload)
+        try:
+            async with httpx.AsyncClient() as client:
+                status = (await client.request(method, url, json=payload)).status_code
+            if status >= 400:
+                return row | {"status": "unavailable", "reason": f"probe returned HTTP {status}"}
+            await warm_up(method, url, payload)
+        except httpx.TransportError as exc:
+            return row | {"status": "error", "reason": f"the server did not answer: {exc!r}"}
         summary = RESULTS / f"k6-{config}-{scenario}-{dt.datetime.now():%H%M%S}.json"
         target = base if shutil.which("k6") else f"http://host.docker.internal:{args.port}"
         env = {
@@ -283,8 +303,13 @@ async def run_one(
         await k6.wait()
         stop.set()
         await sampler
-        if k6.returncode not in (0, 99):  # 99 = thresholds crossed, results still valid
-            return row | {"status": "error", "reason": f"k6 exited with {k6.returncode}"}
+        if (
+            k6.returncode not in (0, 99) or not summary.exists()
+        ):  # 99 = thresholds crossed, results still valid
+            return row | {
+                "status": "error",
+                "reason": f"k6 exited with {k6.returncode}, see its output",
+            }
         return row | {
             **outcome(parse_summary(summary)),
             "db_conn_peak": max(samples.connections, default=0),
@@ -343,6 +368,7 @@ async def main_async(args: argparse.Namespace, pk_range: tuple[int, int]) -> lis
         for scenario in args.scenarios.split(","):
             print(f"-> {config} / {scenario}", file=sys.stderr)
             rows.append(await run_one(config, scenario, args, pk_range))
+            await asyncio.sleep(cool_down(config))
     return rows
 
 
@@ -359,7 +385,7 @@ def main() -> None:
     )
     parser.add_argument("--configs", default="wsgi,asgi-core,asgi-core-pool,asyncopation")
     parser.add_argument("--scenarios", default="single,gather,nplus1,write")
-    parser.add_argument("--duration", default="20s")
+    parser.add_argument("--duration", default="10s")
     parser.add_argument("--vus", type=int, default=50)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument(

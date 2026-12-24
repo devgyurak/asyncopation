@@ -9,6 +9,7 @@ import importlib
 import inspect
 import re
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +58,10 @@ def run_snippets(snippets: list[str]) -> SnippetRun:
     return SnippetRun(None)
 
 
+def _is_public(name: str) -> bool:
+    return name in asyncopation.__all__ or find_spec(f"asyncopation.{name}") is not None
+
+
 def unknown_imports(snippets: list[str]) -> list[str]:
     """The names the snippets import from ``asyncopation`` or a module of it, or read as ``asyncopation.<name>``,
     that are not public there."""
@@ -65,7 +70,7 @@ def unknown_imports(snippets: list[str]) -> list[str]:
         for node in ast.walk(ast.parse(snippet)):
             match node:
                 case ast.Attribute(value=ast.Name(id="asyncopation"), attr=name):
-                    unknown += [f"asyncopation.{name}"] if name not in asyncopation.__all__ else []
+                    unknown += [] if _is_public(name) else [f"asyncopation.{name}"]
             if not isinstance(node, ast.ImportFrom) or not node.module:
                 continue
             if node.module.split(".")[0] != "asyncopation":
@@ -104,6 +109,7 @@ def compile_errors(snippets: list[str]) -> list[str]:
 
 
 _LINK = re.compile(r"\]\(\s*([^)\s]+)")
+_SCHEME = re.compile(r"[a-z]+:")
 
 
 def _anchors(page: Path) -> set[str]:
@@ -118,7 +124,7 @@ def broken_links(name: str) -> list[str]:
     page = ROOT / name
     broken = []
     for link in _LINK.findall(page.read_text(encoding="utf-8")):
-        if link.startswith(("http://", "https://")):
+        if _SCHEME.match(link):
             continue
         path, _, anchor = link.partition("#")
         target = (page.parent / path).resolve() if path else page
@@ -129,7 +135,9 @@ def broken_links(name: str) -> list[str]:
 
 def relative_links(text: str) -> list[str]:
     """The link targets that lead nowhere without the repository around the page."""
-    return [link for link in _LINK.findall(text) if not re.match(r"[a-z]+:|#", link)]
+    return [
+        link for link in _LINK.findall(text) if not link.startswith("#") and not _SCHEME.match(link)
+    ]
 
 
 def names_missing_from_the_reference(module: Any, name: str) -> list[str]:

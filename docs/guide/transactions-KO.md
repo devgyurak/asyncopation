@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=5d48f6ef3cf2 -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=275244305b02 -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
@@ -26,25 +26,61 @@ async def create_order(payload): ...
 
 ## Django 자체 메서드는 블록에 들어가지 않는다
 
-> **주의.** `obj.asave()`, `obj.adelete()`, 그리고 `objects`와 related manager의 `a*` 메서드(`book.tags.aadd()`, `aset()`,
-> `aremove()`, `aclear()`)는 Django의 것이다. 스레드에서 Django 자체 연결로 실행되고 따로 커밋되며, `async_atomic` 블록
-> 안에서도 아무 예외를 내지 않는다.
+`obj.asave()`, `obj.adelete()`, 그리고 `objects`와 related manager의 `a*` 메서드(`book.tags.aadd()`, `aset()`, `aremove()`,
+`aclear()`)는 Django의 것이다. 스레드에서 Django 자체 연결로 실행되고 따로 커밋된다. 그대로 두면 블록이 롤백되어도 이들이 쓴
+것은 남고, 블록이 잡은 행을 건드리면 끝없이 기다린다. 그래서 열린 블록 안에서는 같은 데이터베이스에 대한 Django의 연결을
+Asyncopation이 검사한다([ADR-0016](../adr/0016-django-connection-guard.md)).
 
-| 블록 안에서 | 블록이 롤백되면 |
+| 블록 안에서 | |
 |---|---|
-| `await asave(obj)`, `await Tag.aobjects.acreate(...)` | 행이 사라진다 |
-| `await obj.asave()`, `await Tag.objects.acreate(...)`, `await book.tags.aadd(tag)` | **행이 남는다** |
-| `await adelete(obj)`, `await aq(qs).adelete()` | 행이 돌아온다 |
-| `await obj.adelete()`, `await qs.adelete()`, `await book.tags.aremove(tag)` | **행이 지워진 채로 남는다** |
+| `await asave(obj)`, `await Tag.aobjects.acreate(...)`, `await adelete(obj)` | 블록에 들어간다 |
+| `await obj.asave()`, `await Tag.objects.acreate(...)`, `await obj.adelete()`, `await book.tags.aadd(tag)` | `TransactionEscapeError`를 내고 아무것도 쓰지 않는다 |
+| Django가 실행하는 `Book.objects.select_for_update()` | `TransactionEscapeError`를 낸다 |
+| `await Tag.objects.aget(...)`, `await request.auser()` | `TransactionEscapeWarning`과 함께 실행된다. 블록이 쓴 것을 보지 못한다 |
 
-- **끝없이 기다릴 수 있다.** 같은 행에 `await asave(obj)`와 `await obj.asave()`를 이어 쓰면 블록 자신이 잡은 락을 기다린다.
-  PostgreSQL에는 기본 제한이 없고, MySQL과 MariaDB는 50초 뒤에 포기한다.
-- **블록이 쓴 것을 보지 못한다.** 블록도 그 결과를 다른 클라이언트가 쓴 것으로만 본다.
-- Django의 연결을 쓰는 다른 코드도 모두 같다. `sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드가 그렇다.
+- **Django의 연결을 쓰는 것은 모두** 검사한다. `sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드가 그렇다. 블록의 자식
+  태스크에서도 검사하고, 블록이 끝난 뒤에는 검사하지 않는다.
+- **가끔만 쓰는 호출이 있다.** `request.auser()`는 `SECRET_KEY`를 바꾼 뒤 세션을 갱신하고, 데이터베이스 캐시는 읽을 때 만료된
+  항목을 지우며, `ContentType.objects.get_for_model()`은 없는 행을 추가한다. 블록 앞에서 부르거나 허용한다.
+- **Asyncopation의 메서드가 여는 트랜잭션도 해당한다.** `adelete()`, `aget_or_create()`, `aupdate_or_create()`는 트랜잭션을 열기
+  때문에, 동기 리시버가 쓰기를 하면 호출이 실패하고 롤백된다.
 - **다대다 쓰기**는 아직 대신할 것이 없다. 블록 안에서는 `through` 모델의 행을 만들고 지운다.
   `await aq(Book.tags.through.objects).acreate(book=book, tag=tag)`,
   `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`. `aadd()`와 달리 `m2m_changed`를 보내지 않고, 이미
-  있는 쌍이면 `IntegrityError`가 난다.
+  있는 쌍이면 `IntegrityError`가 난다(자동으로 만들어진 `through` 모델일 때).
+
+### 일부러 블록을 벗어나기
+
+감사 기록처럼 블록이 롤백되어도 남아야 하는 것은 그렇다고 적는다.
+
+```python
+from asyncopation import allow_django_connection, asave, async_atomic
+
+
+async def pay(order):
+    async with async_atomic():
+        with allow_django_connection():
+            await AuditEntry.objects.acreate(text="payment started")  # 바로 커밋된다
+        order.paid = True
+        await asave(order)
+```
+
+`with` 블록 안의 코드와 거기서 시작한 스레드, 태스크에 적용되고 `with` 블록이 끝나면 사라진다. 고칠 수 없는 리시버라면 시그널을
+보내는 호출을 감싼다. `with allow_django_connection(): await adelete(obj)`. 검사만 끌 뿐 다른 것은 바뀌지 않는다. 그 호출은 여전히
+블록이 쓴 것을 보지 못하고, 블록이 잡은 행을 건드리면 끝없이 기다린다(MySQL과 MariaDB는 50초 뒤에 포기한다).
+
+### 실행 전에 찾기
+
+쓰기는 그 코드를 실행하는 테스트가 찾아 준다. 읽기까지 찾으려면 테스트에서 경고를 오류로 바꾼다. 그러면 원인이 된 `await`에서
+예외가 난다. 경고 자체는 그 위치를 가리키지 못한다.
+
+```python
+import warnings
+
+import asyncopation
+
+warnings.filterwarnings("error", category=asyncopation.TransactionEscapeWarning)
+```
 
 `asave(obj)`와 `obj.asave()`는 헷갈리기 쉽다. Asyncopation으로 옮기는 코드에서는 찾아보라.
 

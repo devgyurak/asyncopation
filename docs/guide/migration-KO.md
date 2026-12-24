@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=4ac658f27f97 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=51949e2c9d17 -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -39,7 +39,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 
 **`objects`의 메서드는 여전히 스레드에서 실행된다.** `await Book.objects.aget(pk=1)`은 예외를 내지 않지만 Asyncopation을 쓰지도
 않는다. 옮길 때는 `objects`, related manager(`aadd()`, `aset()` 등), 인스턴스의 `a*` 메서드를 찾아 바꾼다. `async_atomic` 블록 안에서는
-느린 호출이 아니라 버그다. 이들이 쓴 것은 롤백되지 않는다(찾는 방법은
+이들의 쓰기가 `TransactionEscapeError`를 내고 읽기는 경고한다(찾는 방법은
 [트랜잭션](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)에 있다).
 
 ## 다르게 동작하는 것
@@ -51,7 +51,8 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
   차례로 실행한다. 풀 크기를 그에 맞춘다([설정](setup-KO.md)).
 - **Django의 연결은 다른 세션이다.** `transaction.atomic()`이 쓰고 커밋하지 않은 것은 Asyncopation에 보이지 않고, 반대도
   마찬가지다. 한 작업 단위에서 둘을 섞지 않는다. `async_atomic` 블록 안의 동기 시그널 리시버, `sync_to_async` 헬퍼, 서드파티
-  코드는 그 트랜잭션 밖에서 동작한다.
+  코드는 그 트랜잭션 밖에서 동작하므로, [허용하지](transactions-KO.md#일부러-블록을-벗어나기) 않으면 거기서의 쓰기는
+  `TransactionEscapeError`를 낸다.
 - **실패를 숨긴 블록은 예외를 낸다.** Django가 조용히 롤백하는 곳에서 `async_atomic`은
   `TransactionManagementError`를 낸다([트랜잭션](transactions-KO.md)).
 - **`save()`를 오버라이드한 모델**은 async 버전이 무엇인지 알려줄 때까지(`@asave_override`) 거부된다. `delete()`를

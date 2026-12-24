@@ -10,17 +10,20 @@ from asgiref.sync import sync_to_async
 from django.db import connections
 from django.db.models import Count, QuerySet
 
+from asyncopation import allow_django_connection
 from harness.catalog.models import Author, Book, BookEdition
 
 EDITION_KEY_COUNT = 6
 
 
 async def in_sync[T](function: Callable[[], T]) -> T:
-    """Run `function` (sync ORM) in a worker thread and release that thread's connection."""
+    """Run `function` (sync ORM) in a worker thread and release that thread's connection. It is another session
+    on purpose, also inside an open block (ADR-0016)."""
 
     def run() -> T:
         try:
-            return function()
+            with allow_django_connection():
+                return function()
         finally:
             connections.close_all()
 

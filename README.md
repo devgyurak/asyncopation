@@ -84,7 +84,7 @@ A model you cannot edit works with `aq(User.objects.filter(...))`. What was not 
 behind your back: `book.author` needs `select_related("author")` or `await book.afetch("author")`.
 
 > **Write `await asave(book)`, not `await book.asave()`.** The second one is Django's: it saves on another connection, so inside
-> `async_atomic` it is not rolled back. The same goes for `book.adelete()`, `Book.objects.acreate()` and `book.tags.aadd()`
+> `async_atomic` it raises `TransactionEscapeError`. The same goes for `book.adelete()`, `Book.objects.acreate()` and `book.tags.aadd()`
 > ([transactions](docs/guide/transactions.md#djangos-own-methods-are-not-part-of-the-block)). Django's `TestCase` does not work with
 > Asyncopation for the same reason ([testing](docs/guide/testing.md)).
 

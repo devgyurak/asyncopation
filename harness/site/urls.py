@@ -20,5 +20,6 @@ urlpatterns = [
     path("aopt/dashboard/", views.aopt_dashboard),
     path("aopt/books-with-authors/", views.aopt_books_with_authors),
     path("aopt/orders/", views.aopt_create_order),
+    path("aopt/orders/with-django/", views.aopt_save_with_django),
     path("aopt/authors/<int:pk>/delete/", deletes.aopt_delete_author),
 ]

@@ -1,5 +1,10 @@
 # MySQL and MariaDB
 
+> **Decide on `kill_on_cancel` first.** It is off by default. When a client disconnects while its request waits for a lock, the
+> request is cancelled but the statement stays at the server, for up to 50 seconds (`innodb_lock_wait_timeout`), together with
+> its session. With `"ASYNCOPATION": {"kill_on_cancel": True}` Asyncopation ends that session at once, over one more
+> connection per process; leave it off behind a proxy. [Cancelled statements](#cancelled-statements) explains both.
+
 ## What is installed and which driver runs what
 
 | Code | Driver | Connections |

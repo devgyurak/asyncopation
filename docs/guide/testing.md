@@ -66,8 +66,8 @@ async def test_the_new_title_is_saved():
 ```
 
 Not in a fixture or in `asyncSetUp()`: a block belongs to the task that opened it. The code under test then runs in a
-savepoint, so its `on_commit` hooks do not run, `durable=True` raises, and what
-[Django's own methods](transactions.md#djangos-own-methods-are-not-part-of-the-block) write stays.
+savepoint, so its `on_commit` hooks do not run, `durable=True` raises, and
+[Django's own methods](transactions.md#djangos-own-methods-are-not-part-of-the-block) raise when they write.
 
 ### With pytest-django
 

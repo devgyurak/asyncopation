@@ -1,5 +1,9 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=99725f68a232 -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=3483e1958c53 -->
 # MySQL과 MariaDB
+
+> **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
+> 문장은 자기 세션과 함께 최대 50초(`innodb_lock_wait_timeout`) 동안 서버에 남는다. `"ASYNCOPATION": {"kill_on_cancel": True}`를
+> 켜면 Asyncopation이 프로세스마다 연결 하나를 더 써서 그 세션을 바로 끝낸다. 프록시 뒤에서는 끈 채로 둔다. 자세한 것은 [취소된 문장](#취소된-문장)에 있다.
 
 ## 무엇이 설치되고 어떤 드라이버가 무엇을 실행하는가
 

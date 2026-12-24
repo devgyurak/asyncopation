@@ -12,10 +12,24 @@ from typing import Any
 
 from django.http import HttpResponse, JsonResponse
 
-from asyncopation import async_atomic, on_commit
+from asyncopation import TransactionEscapeError, async_atomic, on_commit
 from harness.catalog.models import Order
 
 ORDER_BLOCK = async_atomic()
+
+
+async def save_with_django(payload: dict[str, Any]) -> HttpResponse:
+    """An order saved with Django's own ``asave()`` in a block, which is refused (ADR-0016): the error, and whether
+    the row is there."""
+    order = Order(book_id=payload["book"], quantity=payload["quantity"])
+    error = ""
+    try:
+        async with async_atomic():
+            await order.asave()
+    except TransactionEscapeError as refused:
+        error = type(refused).__name__
+    saved = await Order.aobjects.filter(quantity=payload["quantity"]).aexists()
+    return JsonResponse({"error": error, "saved": saved})
 
 
 async def create_order(payload: dict[str, Any]) -> HttpResponse:

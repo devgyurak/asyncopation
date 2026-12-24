@@ -40,7 +40,7 @@ one view at a time.
 
 **The names on `objects` still run in a thread.** `await Book.objects.aget(pk=1)` raises nothing and does not
 use Asyncopation; look for the `a*` methods on `objects`, related managers (`aadd()`, `aset()`, ...) and instances when you migrate. Inside an
-`async_atomic` block this is a bug, not only a slow call: what they write is not rolled back
+`async_atomic` block their writes raise `TransactionEscapeError` and their reads warn
 ([transactions](transactions.md#djangos-own-methods-are-not-part-of-the-block) has a search for them).
 
 ## What behaves differently
@@ -53,7 +53,8 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers (`aad
 - **Django's own connection is another session.** What `transaction.atomic()` wrote and did not commit is invisible to
   Asyncopation, and the other way round. Do not mix both in one unit of work: synchronous signal
   receivers, `sync_to_async` helpers and third-party code inside an `async_atomic` block work outside its
-  transaction.
+  transaction, so a write there raises `TransactionEscapeError` unless you
+  [allow it](transactions.md#leaving-the-block-on-purpose).
 - **A block that hides a failure raises.** `async_atomic` raises `TransactionManagementError` where
   Django rolls back silently ([transactions](transactions.md)).
 - **A model that overrides `save()`** is refused until you say what the async version is (`@asave_override`). One that

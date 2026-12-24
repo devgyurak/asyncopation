@@ -27,26 +27,64 @@ coroutine functions only (`TypeError` otherwise), and each call is a block of it
 
 ## Django's own methods are not part of the block
 
-> **Warning.** `obj.asave()`, `obj.adelete()` and the `a*` methods of `objects` and of related managers (`book.tags.aadd()`,
-> `aset()`, `aremove()`, `aclear()`) are Django's. They run in a thread on Django's own connection, commit on their
-> own, and raise nothing inside an `async_atomic` block.
+`obj.asave()`, `obj.adelete()` and the `a*` methods of `objects` and of related managers (`book.tags.aadd()`, `aset()`,
+`aremove()`, `aclear()`) are Django's. They run in a thread on Django's own connection and commit on their own. A rollback
+of the block would leave what they wrote, and they would wait for ever for a row the block has locked. So
+inside an open block Asyncopation checks Django's connection to the same database
+([ADR-0016](../adr/0016-django-connection-guard.md)):
 
-| Inside the block | When the block rolls back |
+| Inside the block | |
 |---|---|
-| `await asave(obj)`, `await Tag.aobjects.acreate(...)` | the row is gone |
-| `await obj.asave()`, `await Tag.objects.acreate(...)`, `await book.tags.aadd(tag)` | **the row stays** |
-| `await adelete(obj)`, `await aq(qs).adelete()` | the row is back |
-| `await obj.adelete()`, `await qs.adelete()`, `await book.tags.aremove(tag)` | **the row stays deleted** |
+| `await asave(obj)`, `await Tag.aobjects.acreate(...)`, `await adelete(obj)` | part of the block |
+| `await obj.asave()`, `await Tag.objects.acreate(...)`, `await obj.adelete()`, `await book.tags.aadd(tag)` | raises `TransactionEscapeError`, nothing is written |
+| `Book.objects.select_for_update()` run by Django | raises `TransactionEscapeError` |
+| `await Tag.objects.aget(...)`, `await request.auser()` | runs with a `TransactionEscapeWarning`: it does not see what the block wrote |
 
-- **They can wait for ever.** `await asave(obj)` followed by `await obj.asave()` on the same row waits for the lock the
-  block itself holds. PostgreSQL has no limit for that by default, MySQL and MariaDB give up after 50 seconds.
-- **They do not see the block's writes**, and the block sees theirs only as those of another client.
-- The same is true of everything else that uses Django's connection: `sync_to_async` helpers, synchronous signal
-  receivers, third-party code.
+- **Everything that uses Django's connection** is checked: `sync_to_async` helpers, synchronous signal receivers,
+  third-party code. It is checked in child tasks of the block too, and no longer once the block has ended.
+- **Some calls write only at times.** `request.auser()` renews a session after a change of `SECRET_KEY`, a read of the
+  database cache deletes expired entries, `ContentType.objects.get_for_model()` inserts a missing row. Call them
+  before the block, or allow them.
+- **The transactions of Asyncopation's own methods count**: `adelete()`, `aget_or_create()` and `aupdate_or_create()` open one, so a
+  synchronous receiver that writes makes them fail and roll back.
 - **Many-to-many writes** have no replacement yet. Inside a block create and delete the rows of the `through` model:
   `await aq(Book.tags.through.objects).acreate(book=book, tag=tag)` and
   `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`. Unlike `aadd()` this sends no `m2m_changed`, and a
-  pair that exists already raises `IntegrityError`.
+  pair that exists already raises `IntegrityError` (with the automatic `through` model).
+
+### Leaving the block on purpose
+
+What must stay when the block rolls back, such as an audit row, says so:
+
+```python
+from asyncopation import allow_django_connection, asave, async_atomic
+
+
+async def pay(order):
+    async with async_atomic():
+        with allow_django_connection():
+            await AuditEntry.objects.acreate(text="payment started")  # committed at once
+        order.paid = True
+        await asave(order)
+```
+
+It covers the code in its `with` block, with the threads and tasks started there, until it ends. For a receiver you
+cannot edit, wrap the call that sends the signal: `with allow_django_connection(): await adelete(obj)`. It
+lifts the check and nothing else: the call still does not see the block's writes, and still waits for ever
+when it touches a row the block has locked (MySQL and MariaDB give up after 50 seconds).
+
+### Finding them before they run
+
+A test that runs the code finds a write. To find the reads as well, turn the warning into an error in your tests; it is then
+raised at the `await` that caused it, which the warning itself cannot point at:
+
+```python
+import warnings
+
+import asyncopation
+
+warnings.filterwarnings("error", category=asyncopation.TransactionEscapeWarning)
+```
 
 `asave(obj)` and `obj.asave()` are easy to mix up. In code you move to Asyncopation, search for them:
 

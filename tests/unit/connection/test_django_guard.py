@@ -1,0 +1,201 @@
+"""Django's own connection inside an open block: writes raise, reads warn (ADR-0016)."""
+
+import pytest
+from psycopg import sql
+
+from asyncopation import TransactionEscapeError, TransactionEscapeWarning
+from asyncopation.connection.statements import statement_kind, table_read
+from tests.support.django_guard import (
+    READ,
+    WRITE,
+    django_runs,
+    open_before_and_after_its_loop_closed,
+    permissions_left_after_a_use,
+    the_line_that_awaits_a_read,
+    wrappers_after,
+    wrappers_of_a_copy,
+)
+
+
+@pytest.mark.parametrize(
+    ("statement", "kind"),
+    [
+        ('SELECT "t"."id" FROM "t"', "read"),
+        ("  (SELECT 1) UNION (SELECT 2)", "read"),
+        ("WITH q AS (SELECT 1) SELECT * FROM q", "read"),
+        ("EXPLAIN SELECT 1", "read"),
+        ("SHOW TABLES", "read"),
+        ("/* tag */ SELECT 1", "read"),
+        ("-- UPDATE t SET n = 1\nSELECT 1", "read"),
+        ("SELECT 'it''s FOR UPDATE'", "read"),
+        ("SELECT 'it\\'s FOR UPDATE'", "read"),
+        ('SELECT "into", `for update` FROM t', "read"),
+        ("SELECT REPLACE(n, 'a', 'b'), SUBSTRING(n FOR 3) FROM t", "read"),
+        (b"SELECT 1", "read"),
+        ("EXPLAIN ANALYZE SELECT 1", "read"),
+        ("EXPLAIN (ANALYZE true) SELECT 1", "read"),
+        ("ANALYZE SELECT 1", "read"),
+        ("ANALYZE FORMAT=JSON SELECT 1", "read"),
+        ("SET STATEMENT max_statement_time=1 FOR SELECT 1", "read"),
+        ("SET x = 1; SELECT 1", "read"),
+        ("SELECT ';'; ", "read"),
+        (sql.SQL("SELECT {}").format(sql.Identifier("n")), "read"),
+        ('SELECT "t"."id" FROM "t" FOR UPDATE', "write"),
+        ('SELECT "t"."id" FROM "t" LIMIT 1 FOR NO KEY UPDATE OF "t" NOWAIT', "write"),
+        ("select 1 from t for share", "write"),
+        ("SELECT 1 FROM t FOR KEY SHARE", "write"),
+        ("SELECT 1 FROM t LOCK IN SHARE MODE", "write"),
+        ("SELECT * INTO u FROM t", "write"),
+        ("WITH q AS (DELETE FROM t RETURNING n) SELECT * FROM q", "write"),
+        ('WITH q AS (UPDATE "t" SET n = 1 RETURNING n) SELECT * FROM q', "write"),
+        ("EXPLAIN ANALYZE INSERT INTO t VALUES (1)", "write"),
+        ('INSERT INTO "t" ("n") VALUES (%s)', "write"),
+        ("UPDATE t SET n = 1", "write"),
+        ("DELETE FROM t", "write"),
+        ("REPLACE INTO t VALUES (1)", "write"),
+        ("ALTER TABLE t ADD COLUMN m int", "write"),
+        ("LOCK TABLE t", "write"),
+        ("CALL p()", "write"),
+        ("", "write"),
+        (object(), "write"),
+        ("ANALYZE TABLE t", "write"),
+        ("ANALYZE t", "write"),
+        ("ANALYZE SELECT 1 FROM t FOR UPDATE", "write"),
+        ("SET STATEMENT max_statement_time=1 FOR INSERT INTO t VALUES (1)", "write"),
+        ("WITH q AS (SELECT 1) DELETE t FROM t JOIN q", "write"),
+        ("BEGIN; UPDATE t SET n = 1; COMMIT", "write"),
+        ("SELECT 1; DROP TABLE t", "write"),
+        ('SAVEPOINT "s1"', "control"),
+        ('ROLLBACK TO SAVEPOINT "s1"', "control"),
+        ('RELEASE SAVEPOINT "s1"', "control"),
+        ("SET CONSTRAINTS ALL IMMEDIATE", "control"),
+    ],
+)
+def test_a_statement_is_judged_by_what_it_does(statement, kind):
+    # when
+    judged = statement_kind(statement)
+    # then
+    assert judged == kind
+
+
+@pytest.mark.parametrize(
+    ("statement", "table"),
+    [
+        ('SELECT 1 FROM "auth_user" WHERE x', '"auth_user"'),
+        ("SELECT 1 FROM `auth_user`", "`auth_user`"),
+        ("SELECT 1 FROM public.t", "public.t"),
+        ("SELECT VERSION()", ""),
+        ("SELECT oid FROM pg_type", ""),
+        ("SELECT 1 FROM information_schema.tables", ""),
+    ],
+)
+def test_the_table_of_a_read_is_its_first_one(statement, table):
+    # when
+    named = table_read(statement)
+    # then
+    assert named == table
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "in the block",
+        "in a savepoint",
+        "in a child task",
+        "after it was allowed",
+        "after overlapping uses",
+        "after a write-back of the permission",
+        "in a task that outlives the permission",
+    ],
+)
+async def test_a_write_in_an_open_block_raises_and_is_not_sent(django_sqlite, execenv, place):
+    # when
+    ran = await django_runs(WRITE, place)
+    # then
+    assert (ran.error, ran.rows) == (TransactionEscapeError, 0)
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "before a block",
+        "after the block",
+        "in a task that outlives the block",
+        "in a task beside the block",
+        "allowed",
+        "allowed beside a use that ended",
+    ],
+)
+async def test_a_write_anywhere_else_runs(django_sqlite, execenv, place):
+    # when
+    ran = await django_runs(WRITE, place)
+    # then
+    assert (ran.error, ran.warnings, ran.rows) == (None, [], 1)
+
+
+async def test_a_write_to_another_database_runs(django_sqlite, execenv):
+    # when
+    ran = await django_runs(WRITE, "in the block", alias="other")
+    # then
+    assert (ran.error, ran.warnings, ran.rows) == (None, [], 1)
+
+
+async def test_a_read_in_an_open_block_warns_and_runs(django_sqlite, execenv):
+    # when
+    ran = await django_runs(READ, "in the block")
+    # then: the warning names the table and the line of the caller
+    assert (ran.error, len(ran.warnings)) == (None, 1)
+    assert 'read "t" inside an open transaction' in ran.warnings[0]
+    assert ran.file.endswith("tests/support/django_guard.py")
+
+
+@pytest.mark.parametrize("place", ["after the block", "allowed"])
+async def test_a_read_anywhere_else_is_silent(django_sqlite, execenv, place):
+    # when
+    ran = await django_runs(READ, place)
+    # then
+    assert (ran.error, ran.warnings) == (None, [])
+
+
+@pytest.mark.parametrize("statement", ["BEGIN", "SELECT 1"])
+async def test_what_touches_no_table_is_silent_in_an_open_block(django_sqlite, execenv, statement):
+    # when
+    ran = await django_runs(statement, "in the block")
+    # then
+    assert (ran.error, ran.warnings) == (None, [])
+
+
+@pytest.mark.parametrize("steps", ["connect", "reconnect"])
+def test_the_check_is_first_in_the_list_once_and_stays_after_a_user_s_wrapper(django_sqlite, steps):
+    # when: the connection is opened inside an `execute_wrapper()` block, whose exit pops the last entry
+    during, after = wrappers_after(steps)
+    # then
+    assert during == ["_checked", "user_s"]
+    assert after == ["_checked"]
+
+
+def test_a_copy_of_a_connection_is_checked_too(django_sqlite):
+    # when
+    names = wrappers_of_a_copy()
+    # then
+    assert names == ["_checked"]
+
+
+async def test_the_warning_as_an_error_reaches_the_await_that_caused_it(django_sqlite, execenv):
+    # when / then
+    with pytest.raises(TransactionEscapeWarning, match='read "t"'):
+        await the_line_that_awaits_a_read(READ)
+
+
+def test_a_block_whose_loop_was_closed_is_not_open(execenv):
+    # when
+    before, after = open_before_and_after_its_loop_closed()
+    # then
+    assert (before, after) == (True, False)
+
+
+def test_a_permission_leaves_nothing_in_the_context():
+    # when
+    left = permissions_left_after_a_use()
+    # then
+    assert left == 0

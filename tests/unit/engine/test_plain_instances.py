@@ -22,6 +22,8 @@ INSTANCE_CASES = [
     "book_select_related_author",
     "book_annotated",
     "book_only_title",
+    "book_only_author",
+    "book_select_related_raise_peers",
     "book_select_related_only",
     "author_select_related_publisher",
     "author_books",

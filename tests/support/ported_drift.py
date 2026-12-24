@@ -68,6 +68,9 @@ type Pins = dict[tuple[str, str], tuple[str, ...]]
 PORTED: Pins = {
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
+    # A plain model's instances are built without them (ADR-0017, `_django/instances.py`).
+    ("db/models/base.py", "Model.__init__"): ("7e0d1f2104c82d20",),
+    ("db/models/base.py", "Model.from_db"): ("1a2359023b78e7e5",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
     # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
     # the peers list (#15, PR #85, ADR-0006 Decision 4).
@@ -435,6 +438,7 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
     "_django/prefetch.py",
+    "_django/instances.py",
     "engine/prefetch.py",
     "engine/deferred.py",
     "_django/query.py",

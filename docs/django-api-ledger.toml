@@ -791,7 +791,7 @@ verified_against = "6.1.3"
 [[internal]]
 module = "django.db.models.query_utils"
 names = ["DeferredAttribute"]
-used_by = ["src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py"]
+used_by = ["src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/instances.py"]
 reason = "`attribute_name` names the attname (`author_id`, not Django's `field.name`) in the `afetch()` note of a blocked deferred-field load (ADR-0010 Decision 1); `_django.prefetch.is_concrete_field` recognises a concrete field named in a prefetch lookup (the last part raises Django's ValueError without loading its value, an earlier part is loaded for every instance first); `_django.fetch.resolve` recognises a field or attname given to `afetch()` (its subclasses `ForeignKeyDeferredAttribute` and `FileDescriptor` too) and loads it (ADR-0010 Decision 4), unless the subclass overrides `fetch_one`, `fetch_many` or `_check_parent_chain`, which the port replaces (`refuse_overrides` compares them with this class's); `refuse_nested_target` refuses, before any I/O, a nested load whose attname's class attribute is not one (Django would call that descriptor); `__get__` and `__set__` overrides are honoured (`getattr` / `setattr`). The ported methods are the `ported` entry below"
 verified_against = "6.1.3"
 
@@ -1597,4 +1597,27 @@ owner = "django.db.backends.base.base.BaseDatabaseWrapper"
 names = ["execute_wrappers"]
 used_by = ["src/asyncopation/_django/guard.py"]
 reason = "The list behind the public `connection.execute_wrapper()`, whose exit pops the LAST entry and whose first entry is the outermost: the check is inserted at index 0 (ADR-0016 Decision 2). Both facts are pinned with Django's own connection in tests/unit/connection/test_django_guard.py"
+verified_against = "6.1.3"
+
+# -- Instances of a plain model (#118, ADR-0017) -----------------------------------------------------
+[[internal]]
+module = "django.db.models.base"
+names = ["ModelState"]
+used_by = ["src/asyncopation/_django/instances.py"]
+reason = "The `_state` of an instance built without `Model.__init__`, which creates it the same way; `adding`, `db` and `fetch_mode` are set as `Model.from_db` sets them"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.base"
+names = ["Model.__init__", "Model.from_db"]
+used_by = ["src/asyncopation/_django/instances.py"]
+reason = "Ported for an instance built from a row of a model on which nothing can observe the difference (`_is_plain`): `_state`, then the loaded values in field order. Both are also compared by identity to tell an override. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.fields.related_descriptors"
+names = ["ForeignKeyDeferredAttribute"]
+used_by = ["src/asyncopation/_django/instances.py"]
+reason = "With `DeferredAttribute`, the only field descriptors of a plain model: on a new instance, whose relation cache is empty, its `__set__` (AST pinned in `REUSED`) only writes `__dict__`"
 verified_against = "6.1.3"

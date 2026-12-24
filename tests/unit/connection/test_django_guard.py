@@ -10,9 +10,12 @@ from tests.support.django_guard import (
     WRITE,
     django_runs,
     open_before_and_after_its_loop_closed,
+    permission_as_a_decorator,
+    permission_used_twice,
     permissions_left_after_a_use,
     the_line_that_awaits_a_read,
     wrappers_after,
+    wrappers_after_configure,
     wrappers_of_a_copy,
 )
 
@@ -39,6 +42,12 @@ from tests.support.django_guard import (
         ("SET STATEMENT max_statement_time=1 FOR SELECT 1", "read"),
         ("SET x = 1; SELECT 1", "read"),
         ("SELECT ';'; ", "read"),
+        ("select 1", "read"),
+        ("TABLE t", "read"),
+        ("WITH q AS (UPDATE t\nSET n = 1 RETURNING n) SELECT * FROM q", "write"),
+        ("EXPLAIN ANALYZE CREATE TABLE u AS SELECT * FROM t", "write"),
+        ("EXPLAIN (ANALYZE) REFRESH MATERIALIZED VIEW v", "write"),
+        ("EXPLAIN ANALYZE EXECUTE stored_write", "write"),
         (sql.SQL("SELECT {}").format(sql.Identifier("n")), "read"),
         ('SELECT "t"."id" FROM "t" FOR UPDATE', "write"),
         ('SELECT "t"."id" FROM "t" LIMIT 1 FOR NO KEY UPDATE OF "t" NOWAIT', "write"),
@@ -84,6 +93,11 @@ def test_a_statement_is_judged_by_what_it_does(statement, kind):
         ('SELECT 1 FROM "auth_user" WHERE x', '"auth_user"'),
         ("SELECT 1 FROM `auth_user`", "`auth_user`"),
         ("SELECT 1 FROM public.t", "public.t"),
+        ("TABLE t", "t"),
+        ('SELECT 1 FROM "shop_pg_orders"', '"shop_pg_orders"'),
+        ("SELECT EXTRACT(YEAR FROM NOW()) FROM t", "t"),
+        ("SELECT * FROM unnest (%s)", ""),
+        ("SELECT 1 FROM performance_schema.data_locks", ""),
         ("SELECT VERSION()", ""),
         ("SELECT oid FROM pg_type", ""),
         ("SELECT 1 FROM information_schema.tables", ""),
@@ -199,3 +213,33 @@ def test_a_permission_leaves_nothing_in_the_context():
     left = permissions_left_after_a_use()
     # then
     assert left == 0
+
+
+def test_configure_has_django_s_connections_checked(django_sqlite, fake):
+    # when
+    names = wrappers_after_configure()
+    # then
+    assert names == ["_checked"]
+
+
+@pytest.mark.parametrize(
+    ("raised", "parent"),
+    [(TransactionEscapeError, RuntimeError), (TransactionEscapeWarning, RuntimeWarning)],
+)
+def test_the_error_and_the_warning_are_runtime_ones(raised, parent):
+    # when
+    parents = raised.__mro__
+    # then: no DatabaseError, which a retry loop would swallow
+    assert parent in parents
+
+
+def test_a_permission_is_no_decorator():
+    # when / then: around an `async def` it would end before the coroutine runs
+    with pytest.raises(TypeError, match="not callable"):
+        permission_as_a_decorator()
+
+
+def test_a_permission_is_used_once():
+    # when / then
+    with pytest.raises(RuntimeError, match="again for each"):
+        permission_used_twice()

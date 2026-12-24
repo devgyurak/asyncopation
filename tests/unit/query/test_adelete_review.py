@@ -251,3 +251,11 @@ def test_aobjects_adelete_of_a_manager_that_defines_adelete_names_the_manager_s_
         bound.adelete  # noqa: B018
     words = ("OwnAdeleteManager.adelete", "manager's own adelete()")
     assert missing_words(raised.value, words) == []
+
+
+def test_adelete_refusal_of_a_soft_delete_queryset_names_aupdate(no_sql):
+    # given
+    wrapper = aq(soft_delete_queryset())
+    # when / then
+    with pytest.raises(NotImplementedError, match=r"aupdate\(deleted_at="):
+        wrapper.adelete()

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=930f316d121f -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=5a272e140ea0 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -15,7 +15,7 @@
 | `AsyncFetch()` | 모델에 `afetch = AsyncFetch()`를 두면 `await obj.afetch(name)`을 쓸 수 있다. `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing-KO.md) |
 | `await asave_base(obj, ...)` | 모델 자신의 `asave()`가 `super().save()` 대신 부르는 것 |
-| `@asave_override` | 모델의 `async def asave()`를 그 `save()`의 async 버전으로 표시한다 |
+| `@asave_override` | 모델의 `async def asave()`를 그 `save()`의 async 버전으로 표시한다. 없는 모델은 [`manage.py check`](writing-KO.md#save를-오버라이드한-모델)가 `asyncopation.W001`로 알려 준다 |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing-KO.md#삭제하기) |
 | `async_atomic(using=None, savepoint=True, durable=False)` | [`transaction.atomic`](transactions-KO.md). `async with`로 쓰거나 코루틴 함수의 데코레이터로 쓴다 |
 | `await on_commit(func, using=None, robust=False)` | 가장 바깥 블록이 커밋한 뒤 `func`를 실행한다 |

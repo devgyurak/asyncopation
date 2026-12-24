@@ -31,11 +31,14 @@ _PREFIX = re.compile(
 )
 # In a statement that starts like a read: a row lock, `SELECT ... INTO`, a write in a CTE or below EXPLAIN.
 _WRITES_OR_LOCKS = re.compile(
-    r"\bINTO\b|\bDELETE\b|\bUPDATE\s.*?\bSET\b"
+    r"\bINTO\b|\bDELETE\b|\bCREATE\b|\bREFRESH\b|\bEXECUTE\b|\bUPDATE\s.*?\bSET\b"
     r"|\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b|\bLOCK\s+IN\s+SHARE\s+MODE\b",
     re.IGNORECASE | re.DOTALL,
 )
-_TABLE = re.compile(r"""\bFROM\s+("[^"]+"|`[^`]+`|[\w.]+)""", re.IGNORECASE)
+# Not `FROM unnest(...)` nor `EXTRACT(YEAR FROM NOW())`: a name before a bracket is a function.
+_TABLE = re.compile(
+    r"""(?:\bFROM|\A\s*TABLE)\s+("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""", re.IGNORECASE
+)
 # What Django reads about the server when it connects (`contrib.postgres`: the OIDs of hstore and citext).
 _CATALOG = re.compile(r"pg_|information_schema\b|performance_schema\b", re.IGNORECASE)
 

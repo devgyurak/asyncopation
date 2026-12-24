@@ -10,6 +10,7 @@ description: End-to-end tests against a real uvicorn process serving the harness
   `views.SYNC_ORDER_BLOCK`); each variant's view is decorated with `@atomic` / `@async_atomic`,
   writes in a savepoint of that instance and registers a commit hook that sets the
   `X-Order-Hooked: true` response header (`tests/support/transaction/live_orders.py` reads it).
+  `/aopt/orders/with-django/` has no other variant: Django's own `asave()` in a block, refused (ADR-0016).
 - Fixture: `live_server_url` (tests/e2e/conftest.py) starts
   `uvicorn harness.site.asgi:application` on a free port with `ASYNCOPATION_DB_NAME` pointing at
   the pytest test database (seeded and committed), waits for `/health/`, and stops it after the

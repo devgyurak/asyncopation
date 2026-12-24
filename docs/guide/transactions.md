@@ -40,8 +40,11 @@ inside an open block Asyncopation checks Django's connection to the same databas
 | `Book.objects.select_for_update()` run by Django | raises `TransactionEscapeError` |
 | `await Tag.objects.aget(...)`, `await request.auser()` | runs with a `TransactionEscapeWarning`: it does not see what the block wrote |
 
-- **Everything that uses Django's connection** is checked: `sync_to_async` helpers, synchronous signal receivers,
-  third-party code. It is checked in child tasks of the block too, and no longer once the block has ended.
+- **`sync_to_async` helpers, synchronous signal receivers and third-party code** are checked as well, in child tasks of the
+  block too, and no longer once the block has ended.
+- **Not checked**, so still able to leave the block silently: code that does not carry the context (`loop.run_in_executor()`, a
+  `threading.Thread` you start), `cursor.callproc()` and the driver's own cursor, a connection Django opened before
+  `asyncopation`'s app was ready, and another alias of the same database.
 - **Some calls write only at times.** `request.auser()` renews a session after a change of `SECRET_KEY`, a read of the
   database cache deletes expired entries, `ContentType.objects.get_for_model()` inserts a missing row. Call them
   before the block, or allow them.
@@ -68,7 +71,8 @@ async def pay(order):
         await asave(order)
 ```
 
-It covers the code in its `with` block, with the threads and tasks started there, until it ends. For a receiver you
+It is a context manager, not a decorator. It covers the code in its `with` block, the tasks created there and the threads of
+`sync_to_async` and `asyncio.to_thread`, until it ends. For a receiver you
 cannot edit, wrap the call that sends the signal: `with allow_django_connection(): await adelete(obj)`. It
 lifts the check and nothing else: the call still does not see the block's writes, and still waits for ever
 when it touches a row the block has locked (MySQL and MariaDB give up after 50 seconds).

@@ -12,7 +12,7 @@ import contextlib
 import contextvars
 import os
 import warnings
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from typing import Any
 
 from asyncopation._django import guard as dg
@@ -24,12 +24,23 @@ __all__ = ["allow_django_connection", "install"]
 
 
 class _Permit:
-    """One use of ``allow_django_connection()``."""
+    """One use of ``allow_django_connection()``. No decorator: around an ``async def`` it would end before the
+    coroutine runs."""
 
-    __slots__ = ("valid",)
+    __slots__ = ("used", "valid")
 
     def __init__(self) -> None:
-        self.valid = True
+        self.used = self.valid = False
+
+    def __enter__(self) -> None:
+        if self.used:
+            raise RuntimeError("call allow_django_connection() again for each `with` block")
+        self.used = self.valid = True
+        _permits.set(_permits.get() | {self})
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.valid = False
+        _permits.set(_permits.get() - {self})
 
 
 _permits: contextvars.ContextVar[frozenset[_Permit]] = contextvars.ContextVar(
@@ -50,8 +61,7 @@ _ADVICE = (
 )
 
 
-@contextlib.contextmanager
-def allow_django_connection() -> Generator[None]:
+def allow_django_connection() -> contextlib.AbstractContextManager[None]:
     """Let Django's own connection be used inside an open ``async_atomic`` block, for what must not be part of the
     transaction (an audit row that survives a rollback, ``alogin()``)::
 
@@ -59,14 +69,9 @@ def allow_django_connection() -> Generator[None]:
             await AuditEntry.objects.acreate(...)  # committed at once, whatever becomes of the block
 
     It changes nothing about where a statement runs: ``asave(obj)`` and the other methods of Asyncopation stay in the
-    block. It holds for the code it encloses and the threads and tasks started there, until it ends."""
-    permit = _Permit()
-    _permits.set(_permits.get() | {permit})
-    try:
-        yield
-    finally:
-        permit.valid = False
-        _permits.set(_permits.get() - {permit})
+    block. It holds for the code it encloses, the tasks created there and the threads that carry their context
+    (``sync_to_async``, ``asyncio.to_thread``), until it ends."""
+    return _Permit()
 
 
 def install() -> None:

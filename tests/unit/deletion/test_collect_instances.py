@@ -256,6 +256,13 @@ def test_adelete_of_an_instance_refuses(kind, error, words):
     assert words in raised[1]
 
 
+def test_adelete_of_an_instance_with_its_own_delete_names_aupdate():
+    # when: called, not awaited
+    raised = refusal("own-delete")
+    # then
+    assert "aupdate(deleted_at=" in raised[1]
+
+
 def test_an_unsaved_instance_is_refused_with_django_s_message():
     # when
     ours, django = refusal("unsaved"), unsaved_in_django()

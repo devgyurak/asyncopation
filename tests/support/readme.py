@@ -9,7 +9,6 @@ import importlib
 import inspect
 import re
 from dataclasses import dataclass
-from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +58,7 @@ def run_snippets(snippets: list[str]) -> SnippetRun:
 
 
 def _is_public(name: str) -> bool:
-    return name in asyncopation.__all__ or find_spec(f"asyncopation.{name}") is not None
+    return name in asyncopation.__all__
 
 
 def unknown_imports(snippets: list[str]) -> list[str]:

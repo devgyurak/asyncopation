@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=275244305b02 -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=760ad5ba5129 -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
@@ -38,8 +38,11 @@ Asyncopation이 검사한다([ADR-0016](../adr/0016-django-connection-guard.md))
 | Django가 실행하는 `Book.objects.select_for_update()` | `TransactionEscapeError`를 낸다 |
 | `await Tag.objects.aget(...)`, `await request.auser()` | `TransactionEscapeWarning`과 함께 실행된다. 블록이 쓴 것을 보지 못한다 |
 
-- **Django의 연결을 쓰는 것은 모두** 검사한다. `sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드가 그렇다. 블록의 자식
-  태스크에서도 검사하고, 블록이 끝난 뒤에는 검사하지 않는다.
+- **`sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드**도 검사한다. 블록의 자식 태스크에서도 검사하고, 블록이 끝난 뒤에는
+  검사하지 않는다.
+- **검사하지 못해** 여전히 조용히 블록을 벗어날 수 있는 것도 있다. 컨텍스트를 넘기지 않는 코드(`loop.run_in_executor()`, 직접
+  시작한 `threading.Thread`), `cursor.callproc()`와 드라이버 자체의 커서, `asyncopation` 앱이 준비되기 전에 Django가 연 연결,
+  같은 데이터베이스를 가리키는 다른 별칭이 그렇다.
 - **가끔만 쓰는 호출이 있다.** `request.auser()`는 `SECRET_KEY`를 바꾼 뒤 세션을 갱신하고, 데이터베이스 캐시는 읽을 때 만료된
   항목을 지우며, `ContentType.objects.get_for_model()`은 없는 행을 추가한다. 블록 앞에서 부르거나 허용한다.
 - **Asyncopation의 메서드가 여는 트랜잭션도 해당한다.** `adelete()`, `aget_or_create()`, `aupdate_or_create()`는 트랜잭션을 열기
@@ -65,7 +68,8 @@ async def pay(order):
         await asave(order)
 ```
 
-`with` 블록 안의 코드와 거기서 시작한 스레드, 태스크에 적용되고 `with` 블록이 끝나면 사라진다. 고칠 수 없는 리시버라면 시그널을
+데코레이터가 아니라 컨텍스트 매니저다. `with` 블록 안의 코드, 거기서 만든 태스크, `sync_to_async`와 `asyncio.to_thread`의
+스레드에 적용되고 `with` 블록이 끝나면 사라진다. 고칠 수 없는 리시버라면 시그널을
 보내는 호출을 감싼다. `with allow_django_connection(): await adelete(obj)`. 검사만 끌 뿐 다른 것은 바뀌지 않는다. 그 호출은 여전히
 블록이 쓴 것을 보지 못하고, 블록이 잡은 행을 건드리면 끝없이 기다린다(MySQL과 MariaDB는 50초 뒤에 포기한다).
 

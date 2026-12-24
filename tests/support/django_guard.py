@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from asgiref.sync import _restore_context, sync_to_async
+from django.db.backends.signals import connection_created
 from django.db.utils import ConnectionHandler
 
 from asyncopation import (
@@ -21,7 +22,7 @@ from asyncopation import (
     allow_django_connection,
     async_atomic,
 )
-from asyncopation.connection import django_guard, registry
+from asyncopation.connection import configure, django_guard, registry
 from asyncopation.connection.executor import block_open
 
 WRITE = "INSERT INTO t (n) VALUES (1)"
@@ -314,3 +315,37 @@ def open_before_and_after_its_loop_closed() -> tuple[bool, bool]:
     registry.purge_closed_loops()
     registry.take_leaked()  # left open on purpose
     return before, after
+
+
+def wrappers_after_configure() -> list[str]:
+    """The names in the wrapper list of a connection opened after ``configure()``, when nothing hooked the check in
+    before."""
+    uid: Any = django_guard._checked
+    connection_created.disconnect(dispatch_uid=uid)
+    try:
+        configure()
+        handler = ConnectionHandler(
+            {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+        )
+        connection: Any = handler.create_connection("default")
+        connection.ensure_connection()
+        names = [wrapper.__name__ for wrapper in connection.execute_wrappers]
+        _disconnect(connection)
+        return names
+    finally:
+        django_guard.install()
+
+
+def permission_used_twice() -> None:
+    permission = allow_django_connection()
+    with permission:
+        pass
+    with permission:
+        pass
+
+
+def permission_as_a_decorator() -> None:
+    decorator: Any = allow_django_connection()
+
+    @decorator
+    async def write() -> None: ...

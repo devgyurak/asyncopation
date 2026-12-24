@@ -113,8 +113,8 @@ Option B.
   (a query in the `ready()` of an app listed before `asyncopation`); code that does not carry the Context
   (`loop.run_in_executor`, a plain `threading.Thread`, a generator step run by another task); a statement after a Context
   write-back dropped the pin (ADR-0001 Decision 3: only a task can find it again, not a thread); a second alias of
-  the same database; a `SELECT` of a function that writes, which only warns; a string with an escape the reader does not
-  know.
+  the same database; a `SELECT` of a function that writes, which at most warns; a string with an escape the reader does not
+  know; what MySQL runs from a `/*! ... */` comment.
 - The warning cannot point at the caller's line: the read runs in a thread, whose stack has no frame of theirs. As an
   error it is raised at their `await`.
 - With `DEBUG`, a refused statement is in `connection.queries`: Django logs around the wrappers.

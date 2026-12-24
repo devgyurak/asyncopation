@@ -449,6 +449,23 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("db/models/lookups.py", "YearLookup.as_sql"): ("db/models/lookups.py", "Lookup.process_rhs"),
+    ("db/models/lookups.py", "YearLookup.year_lookup_bounds"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    (
+        "db/backends/base/operations.py",
+        "BaseDatabaseOperations.year_lookup_bounds_for_datetime_field",
+    ): ("db/models/lookups.py", "Lookup.process_rhs"),
+    ("db/models/expressions.py", "Value.as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLCompiler.compile",
+    ),
+    ("db/models/sql/where.py", "WhereNode.as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLCompiler.compile",
+    ),
     ("db/models/lookups.py", "BuiltinLookup.process_lhs"): (
         "db/models/lookups.py",
         "Lookup.process_rhs",

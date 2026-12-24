@@ -331,6 +331,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] Release pipeline (#26): tag-driven workflow, version from the tag, versioning policy and CHANGELOG process (`docs/workflow.md` section 8), release-note categories
 - [ ] First release `0.1.0` (#26): the PyPI trusted publisher, the GitHub environment and the tag are the maintainer's
 - [ ] First PostgreSQL benchmark baseline (#8), benchmark report and README comparison table (#24)
+- [x] Relation loads build the `IN` list of a one-column key directly, with Django's SQL (#117)
 - [x] User documentation (#25), MySQL setup notes (#37): the user guide in `docs/guide/` (English and Korean), a short README, tests that compile the examples and check links and public names
 
 ---

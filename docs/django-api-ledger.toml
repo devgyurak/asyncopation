@@ -1012,15 +1012,31 @@ ported = true
 module = "django.db.models.expressions"
 names = ["ColPairs"]
 used_by = ["src/asyncopation/_django/prefetch.py"]
-reason = "Built by the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` for its `TupleIn` filter over the related columns, exactly as Django builds it"
+reason = "Built by the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` for its `KeyIn` (`TupleIn`) filter over the related columns, exactly as Django builds it"
 verified_against = "6.1.3"
 
 [[internal]]
 module = "django.db.models.fields.tuple_lookups"
 names = ["TupleIn"]
-used_by = ["src/asyncopation/_django/prefetch.py"]
-reason = "The filter of the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` (the instances' keys as tuples), exactly as Django builds it"
+used_by = ["src/asyncopation/_django/lookups.py"]
+reason = "Base class of `KeyIn`, the filter of the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` (the instances' keys as tuples): the same SQL and parameters as Django's, compared by tests/unit/compile/test_key_in.py (#117)"
 verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.fields.tuple_lookups"
+names = ["TupleIn.process_rhs"]
+used_by = ["src/asyncopation/_django/lookups.py"]
+reason = "Ported for a key of one column: the SQL is written without a `Tuple` and a `Value` expression per key; every other case calls Django's method. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py (#117)"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.expressions"
+names = ["Value.as_sql", "Func.as_sql"]
+used_by = ["src/asyncopation/_django/lookups.py"]
+reason = "Ported: the text and the parameters of a one-column key, which `KeyIn` writes itself (`(%s)`, or `(NULL)` for a key prepared to None). AST pinned by tests/unit/django_drift/test_ported_functions_drift.py (#117)"
+verified_against = "6.1.3"
+ported = true
 
 [[internal]]
 module = "django.db.models.query"

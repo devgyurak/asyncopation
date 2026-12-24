@@ -1,10 +1,12 @@
-"""``QuerySet.bulk_create`` as two sans-I/O generators (ADR-0014 Decision 7)."""
+"""``QuerySet.bulk_create`` and ``bulk_update``, each as two sans-I/O generators (ADR-0014 Decision 7)."""
 
-# Ported from django/db/models/query.py::QuerySet.bulk_create, QuerySet._handle_order_with_respect_to, QuerySet._batched_insert @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet.bulk_create, QuerySet._handle_order_with_respect_to, QuerySet._batched_insert, QuerySet.bulk_update @ 6.1.3
 # Changes: `prepare_core` (driven by `run_scopeless_core`) is everything before the first INSERT, so the
 # `_order` query runs before the transaction of a mixed call, not in it; `insert_all_core` (driven by
-# `run_core`) runs the INSERTs, and each `transaction.atomic` is an `Atomic` request;
-# deferred fields are loaded right before the stretch that reads them.
+# `run_core`) runs the INSERTs, and each `transaction.atomic` is an `Atomic` request; deferred fields are
+# loaded right before the stretch that reads them. `bulk_update` is cut at its transaction in the same way;
+# the deferred fields it reads are loaded before the statements are built, one query per field instead of
+# one per object.
 
 from __future__ import annotations
 
@@ -13,11 +15,13 @@ from typing import Any
 
 from asyncopation._django import create as dc
 from asyncopation._django import save as ds
+from asyncopation._django import update as dupdate
+from asyncopation.engine.deferred import load_keys_core
 from asyncopation.engine.runner import Atomic, Core, Evaluate, InScope
-from asyncopation.engine.write import insert_core
+from asyncopation.engine.write import insert_core, update_queryset_core
 from asyncopation.writes.deferred import load_core, load_deferred
 
-__all__ = ["insert_all_core", "prepare_core"]
+__all__ = ["insert_all_core", "prepare_core", "prepare_updates_core", "update_all_core"]
 
 
 def prepare_core(
@@ -68,3 +72,30 @@ def _batched_insert(
         query = dc.bulk_insert_query(bulk, batch, with_pk=with_pk)
         inserted_rows.extend((yield from insert_core(query, returning_fields)))
     return inserted_rows
+
+
+type Updates = list[tuple[list[Any], dict[str, Any]]]
+
+
+def prepare_updates_core(bulk: dupdate.BulkUpdate) -> Core[Updates]:
+    """Load the deferred fields that ``bulk_update`` reads and build the arguments of its UPDATEs."""
+    batch_size, requires_casting = yield InScope(
+        bulk.using, lambda wrapper: dupdate.bulk_update_limits(bulk, wrapper)
+    )
+    yield from load_keys_core(
+        bulk.objs, lambda obj: dupdate.bulk_deferred_attname(bulk, obj), "abulk_update"
+    )
+    return dupdate.bulk_updates(bulk, batch_size, requires_casting=requires_casting)
+
+
+def update_all_core(bulk: dupdate.BulkUpdate, updates: Updates) -> Core[int]:
+    """Run the UPDATEs in one transaction: the number of rows they matched."""
+    return (yield Atomic(_update_all(bulk, updates), savepoint=False))
+
+
+def _update_all(bulk: dupdate.BulkUpdate, updates: Updates) -> Generator[Any, Any, int]:
+    rows_updated = 0
+    for pks, update_kwargs in updates:
+        batch = bulk.queryset.filter(pk__in=pks)
+        rows_updated += yield from update_queryset_core(batch, update_kwargs, bulk.using)
+    return rows_updated

@@ -213,6 +213,22 @@ PORTED: Pins = {
     (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.create"): (
         "315108d3c2595f81",
     ),
+    # #21 (ADR-0014 Decision 12)
+    ("db/models/query.py", "QuerySet.get_or_create"): ("5e97a934d530d773",),
+    ("db/models/query.py", "QuerySet.update_or_create"): ("6693eee91f18299e",),
+    ("db/models/query.py", "QuerySet.bulk_update"): ("1dd7b9dd184aab36",),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.get_or_create"): (
+        "c47bf3619909f130",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.update_or_create"): (
+        "8859546fca686929",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.get_or_create"): (
+        "6a343349681a20a8",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.update_or_create"): (
+        "601412b9f0001dad",
+    ),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -364,6 +380,8 @@ REUSED: Pins = {
     ("db/models/base.py", "Model._assign_returned_values"): ("d411abd61c35ab32",),
     ("db/models/query.py", "QuerySet._prepare_for_bulk_create"): ("2ecb7777876ba341",),
     ("db/models/query.py", "QuerySet._check_bulk_create_options"): ("04f59cd065de9882",),
+    ("db/models/query.py", "QuerySet._extract_model_params"): ("25d3493d769e2348",),
+    ("db/models/utils.py", "resolve_callables"): ("35dd1f20100fb669",),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.as_sql"): ("d3e06c27dfd29f92",),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.pre_save_val"): ("1200e0374a8443f3",),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.prepare_value"): ("ad54cbc3634b2155",),

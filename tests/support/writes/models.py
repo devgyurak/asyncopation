@@ -300,8 +300,35 @@ class ScopeNotingField(models.IntegerField):
         return value
 
 
+class NotedKey(models.ForeignKey):
+    """A foreign key with a ``pre_save()`` of its own."""
+
+    def pre_save(self, model_instance: Any, add: bool) -> Any:
+        return super().pre_save(model_instance, add)
+
+
 class Noted(Named):
     count = ScopeNotingField(db_default=3)
+
+    Meta = _meta()
+
+
+class StampedKey(models.Model):
+    """Fields that ``pre_save()`` sets: the key, a relation and a plain one."""
+
+    key = models.DateField(auto_now_add=True, primary_key=True)
+    plain: Any = NotedKey(Plain, models.CASCADE)
+    changed = models.DateField(auto_now=True)
+    name = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class StampedChild(StampedKey):
+    seen = models.DateField(auto_now=True)
 
     Meta = _meta()
 

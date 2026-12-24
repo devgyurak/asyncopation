@@ -17,6 +17,7 @@
 - Amended: 2026-12-22 (#17, PR #102) - Decision 1 (a filled result cache whose `prefetch_related` lookups have not run gets them run) and Decision 2 (a wrapper given as the queryset of a `Prefetch` or in the list of a `GenericPrefetch` is unwrapped); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
 - Amended: 2026-12-22 (#15, PR #103) - Decision 2 (`aiterator`, `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are implemented, `ain_bulk()` with two named differences; the `iterator()` error names `aiterator()`) and Validation (the item "`aq(qs).aiterator()` raises `NotImplementedError` without a thread hop" is lifted: Decision 2 refuses only names not implemented yet, but the item had no declared end, so the approval must name it); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-22 (#20, PR #106) - Decision 1 (the wrapper keeps the manager it was given, for `acreate()` and `abulk_create()`), Decision 2 (both are implemented; an override of them in the wrapped manager or QuerySet class is refused) and Validation (the `acreate` item); decided by [ADR-0014](0014-async-writes.md) Decisions 2 and 3; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
+- Amended: 2026-12-22 (#21, PR #107) - Decision 2 (`aupdate`, `abulk_update`, `aget_or_create` and `aupdate_or_create` are implemented, so no coroutine of Django 6.1's QuerySet is refused; one that a later Django adds still is) and Validation (the `acreate` item); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -82,7 +83,9 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    it (Django loads each lazily); the `iterator()` error names `aiterator()`; the
    unimplemented names are the write methods of #20 and #21.* *Amended 2026-12-22 (#20, PR #106): `acreate` and
    `abulk_create` are implemented. They raise `NotImplementedError` when the wrapped manager or QuerySet
-   class overrides what they port ([ADR-0014](0014-async-writes.md) Decision 2).* *Amended
+   class overrides what they port ([ADR-0014](0014-async-writes.md) Decision 2).* *Amended 2026-12-22 (#21,
+   PR #107): so are `aupdate`, `abulk_update`, `aget_or_create` and `aupdate_or_create`; only a coroutine that
+   a later Django adds is refused.* *Amended
    2026-11-26 (#6, PR #65): the sync evaluators are every name of the `_SYNC_EVALUATORS` table:
    the list above plus `last`, `earliest`, `latest`, `contains`, `update_or_create`,
    `bulk_create`, `bulk_update` and `explain`; `pickle` (`__reduce__`) raises
@@ -321,7 +324,8 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
 - integration: `aq(author.book_set)` after `prefetch_related` issues zero queries.
 - unit: `repr(aq(qs))` issues zero queries; `aq(qs).acreate` raises `NotImplementedError` without a
   thread hop; *(amended 2026-12-22 (#20, PR #106): `acreate` is implemented; the check stays for the
-  methods of #21)* `list(aq(qs))` raises `SyncEvaluationError`.
+  methods of #21)* *(amended 2026-12-22 (#21, PR #107): it stays for a coroutine added to Django's QuerySet
+  that the wrapper does not define)* `list(aq(qs))` raises `SyncEvaluationError`.
 - unit: a model declaring only `aobjects` still has `objects` as its default manager; `aobjects` on
   a model with a custom default manager exposes its QuerySet methods.
 - *Amended 2026-11-25 (#6, PR #65):* differential:

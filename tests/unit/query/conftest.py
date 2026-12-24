@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tests.support.aq_wrapper import forbid_executor_statements
+from tests.support.aq_wrapper import add_django_coroutine, forbid_executor_statements
 
 
 def _forbidden(what: str) -> Callable[..., Any]:
@@ -31,6 +31,12 @@ def no_sql(monkeypatch: pytest.MonkeyPatch) -> None:
 def no_thread_hop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Django's own `sync_to_async` (behind acreate, aget, ...) fails the test when reached."""
     monkeypatch.setattr("django.db.models.query.sync_to_async", _forbidden("sync_to_async"))
+
+
+@pytest.fixture
+def django_adds_anew(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Django's QuerySet has a coroutine method, ``anew()``, that asyncopation does not know."""
+    add_django_coroutine(monkeypatch, "anew", _forbidden("run of Django's coroutine"))
 
 
 @pytest.fixture

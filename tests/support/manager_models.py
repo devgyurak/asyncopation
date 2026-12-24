@@ -319,13 +319,13 @@ class OwnNamesAsyncObjects(AsyncObjects):
 
 
 class DelegatingAsyncObjects(AsyncObjects):
-    """Overrides a proxied name and an evaluator that does not exist yet, reaching both via `super()`."""
+    """Overrides a proxied name and an evaluator that does not exist, reaching both via `super()`."""
 
     def published(self) -> Any:
         return super().__getattr__("published")()
 
-    async def aupdate(self, **kwargs: Any) -> Any:
-        return await super().aupdate(**kwargs)  # ty: ignore[missing-attribute]
+    async def aupsert(self, **kwargs: Any) -> Any:
+        return await super().aupsert(**kwargs)  # ty: ignore[missing-attribute]
 
 
 def define_subclass_with(attribute: str) -> type:
@@ -770,6 +770,10 @@ EVALUATOR_CALLS: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {
     "aexplain": ((), {"format": "json", "analyze": True}),
     "acreate": ((), {"name": "n"}),
     "abulk_create": (([], 10, False, True, ["name"], ["pk"]), {}),
+    "aupdate": ((), {"name": "n"}),
+    "abulk_update": (([], ["name"], 10), {}),
+    "aget_or_create": (({"name": "n"},), {"pk": 1}),
+    "aupdate_or_create": (({"name": "n"}, {"name": "m"}), {"pk": 1}),
 }
 
 

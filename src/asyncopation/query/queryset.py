@@ -12,7 +12,7 @@ from __future__ import annotations
 import copy
 import functools
 import inspect
-from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterable, Mapping
 from typing import Any
 
 from django.db.models import Manager, QuerySet
@@ -245,6 +245,47 @@ class AsyncQuerySet:
             unique_fields=unique_fields,
         )
 
+    def aupdate(self, **kwargs: Any) -> Coroutine[Any, Any, int]:
+        """Update the rows in one statement, as ``update()``, and return how many it matched: neither
+        ``save()`` nor the signals run. Refused when called for a QuerySet or manager class that
+        overrides ``update()``."""
+        return writes.update(self._manager, self._queryset, kwargs, self._after_write)
+
+    def abulk_update(
+        self, objs: Iterable[Any], fields: Iterable[str], batch_size: int | None = None
+    ) -> Coroutine[Any, Any, int]:
+        """Write ``fields`` of ``objs`` with one UPDATE per batch, in one transaction, as
+        ``bulk_update()``: neither ``save()`` nor the signals run."""
+        return writes.bulk_update(self._manager, self._queryset, objs, fields, batch_size)
+
+    def aget_or_create(
+        self, defaults: Mapping[str, Any] | None = None, **kwargs: Any
+    ) -> Coroutine[Any, Any, tuple[Any, bool]]:
+        """The object that matches ``kwargs``, created from them and ``defaults`` when there is none, as
+        ``get_or_create()``: ``(object, created)``. An ``IntegrityError`` of the creation (another task
+        was faster) is followed by a second read. Refuses what :meth:`acreate` refuses."""
+        return writes.get_or_create(
+            self._manager, self._queryset, self._raising_mode(), defaults, kwargs
+        )
+
+    def aupdate_or_create(
+        self,
+        defaults: Mapping[str, Any] | None = None,
+        create_defaults: Mapping[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Coroutine[Any, Any, tuple[Any, bool]]:
+        """Lock and update the object that matches ``kwargs`` with ``defaults``, or create it, as
+        ``update_or_create()``: ``(object, created)``, in one transaction. Refuses what
+        :meth:`acreate` refuses."""
+        return writes.update_or_create(
+            self._manager,
+            self._queryset,
+            self._raising_mode(),
+            defaults,
+            create_defaults,
+            kwargs,
+        )
+
     def _raising_mode(self) -> Any:
         """The fetch mode of the objects this wrapper makes: never one that reads on the event loop."""
         mode = dq.queryset_fetch_mode(self._queryset)
@@ -252,13 +293,16 @@ class AsyncQuerySet:
 
     async def _adelete(self) -> tuple[int, dict[str, int]]:
         result = await delete_queryset(self._queryset)
+        self._after_write()
+        return result
+
+    def _after_write(self) -> None:
         if not is_raising(dq.queryset_fetch_mode(self._queryset)):
             # The QuerySet was wrapped as it is because its cache was filled (an evaluated QuerySet,
-            # a prefetched related manager); the delete emptied that cache, so later reads go
+            # a prefetched related manager); the write emptied that cache, so later reads go
             # through a raising clone instead of the caller's fetch mode.
             self._queryset = _raise_clone(self._queryset)
         self._prefetched = False
-        return result
 
     async def __aiter__(self) -> AsyncIterator[Any]:
         """Iterate the rows: evaluates like :meth:`alist` (filling the result cache) first."""

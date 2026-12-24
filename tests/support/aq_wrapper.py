@@ -9,7 +9,9 @@ import pytest
 from django.db.models import FETCH_RAISE, Manager, QuerySet  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation.query import queryset as wrapper_module
 from asyncopation.query.objects import EVALUATORS
+from asyncopation.query.queryset import _DJANGO_COROUTINES, BLOCKED_NAMES
 from harness.catalog.models import Book
 
 # The modes that raise on access: a Manager's fresh QuerySet already in one may be shared, so `aq()`
@@ -35,6 +37,18 @@ def _is_async_twin(name: str, member: Any) -> bool:
     """`a<name>` is callable and `<name>` is a callable of QuerySet too (not a predicate on the kind
     of function, so coroutines and async generators like `aiterator` are both found)."""
     return name.startswith("a") and callable(member) and callable(getattr(QuerySet, name[1:], None))
+
+
+def add_django_coroutine(monkeypatch: Any, name: str, body: Any) -> None:
+    """A Django release that adds the coroutine method ``name`` to QuerySet, before we implement it."""
+
+    async def method(self: Any, *args: Any, **kwargs: Any) -> Any:
+        return body()
+
+    monkeypatch.setattr(QuerySet, name, method, raising=False)
+    names = frozenset({name})
+    monkeypatch.setattr(wrapper_module, "_DJANGO_COROUTINES", _DJANGO_COROUTINES | names)
+    monkeypatch.setattr("asyncopation.query.objects.BLOCKED_NAMES", BLOCKED_NAMES | names)
 
 
 def async_coroutine_names_of_django() -> list[str]:

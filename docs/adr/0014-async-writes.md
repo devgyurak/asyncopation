@@ -16,6 +16,7 @@
   refusals in Decision 2, receivers in Decision 4, `auto_now_add` in Decision 6)
   2026-12-23, APPROVE WITH CHANGES, 7 changes, all applied, on the revised Decision 6 (nothing is loaded
   without a pk, descriptors that keep their value elsewhere, the list of differences, `abulk_create()`)
+- Amended: 2026-12-22 (#21, PR #107) - Decision 1 (the four methods of #21), Decision 2 (what their overrides refuse), Decision 3 (the related managers' `get_or_create` and `update_or_create`), Decision 8 (`filter()` of the batches of `abulk_update()` runs in the scope), Decision 12 (`aupdate` and `abulk_update` are cores; the alias is resolved once) and Validation (the items of #21); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
 - Amends: [ADR-0002](0002-pipeline-contracts.md) Decisions 2 and 3 (the `RETURNING` kind),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper keeps its manager; the implemented
   names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `Scopeless`, `#21`'s glue),
@@ -91,7 +92,9 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    `asyncopation.asave_override`. Methods of `aq(qs)` and of `Model.aobjects`: `acreate(**kwargs)` and
    `abulk_create(objs, batch_size=None, ignore_conflicts=False, update_conflicts=False,
    update_fields=None, unique_fields=None)`. Arguments, results, errors and statements are Django's.
-   Django's own `Model.asave`, `QuerySet.acreate` and `QuerySet.abulk_create` are not touched (they run
+   *Amended 2026-12-22 (#21, PR #107): and `aupdate(**kwargs)`, `abulk_update(objs, fields, batch_size=None)`,
+   `aget_or_create(defaults=None, **kwargs)`, `aupdate_or_create(defaults=None, create_defaults=None,
+   **kwargs)`.* Django's own `Model.asave`, `QuerySet.acreate` and `QuerySet.abulk_create` are not touched (they run
    the sync ORM in a thread); the README says so.
 2. **Overrides.** Checked when the function or method is called, before its coroutine exists; a refusal is
    a `NotImplementedError` that names the way out:
@@ -112,7 +115,10 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
      the instance, so an override of those is honoured;
    - a QuerySet class that overrides the sync or async method of a name (`create` / `acreate`,
      `bulk_create` / `abulk_create`) or `_insert` / `_batched_insert`, and a manager class that defines
-     either method itself, are refused, as ADR-0013 Decision 1 does for `delete()`.
+     either method itself, are refused, as ADR-0013 Decision 1 does for `delete()`. *Amended 2026-12-22 (#21,
+     PR #107): the same for the pairs of #21, and for the QuerySet methods Django's version calls on `self`:
+     `update` for `abulk_update()`, `get` and `create` for `aget_or_create()`, those two and `get_or_create` for
+     `aupdate_or_create()`. The last two refuse a model as `acreate()` does, also when the row exists.*
 3. **Related managers.** The wrapper keeps the manager `aq()` was given, so `aq(author.books).acreate(...)`
    does what that manager's `create()` does for a reverse foreign key and a generic relation: the relation is
    added to the arguments, the prefetched cache of the relation is dropped, and the alias is the write
@@ -122,7 +128,10 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    module and qualified name (a drift test pins them). A generic relation's manager looks up its ContentType
    when it is created, before `aq()` is called: on a cold cache that needs `aprime_content_types()`
    (ADR-0012). A many-to-many manager is refused: its `create()` also writes the through table with `add()`,
-   which is not ported; the message says to create the object and then the through row.
+   which is not ported; the message says to create the object and then the through row. *Amended 2026-12-22
+   (#21, PR #107): the same managers define `get_or_create()` and `update_or_create()`, ported in the same way,
+   except that Django does not drop the prefetched cache there (and that `defaults` may also be positional
+   here, which Django's related managers refuse); a many-to-many manager is refused for both.*
 4. **`save_core`** (`asyncopation.writes.save`) ports `save_base`, `_save_parents` and `_save_table` as one
    generator driven by `run_core` on the alias: `SendSignal(pre_save)`, `Atomic(savepoint=False)` or
    `MarkForRollbackOnError` around the statements, `SendSignal(post_save)`; a signal without receivers is not
@@ -199,7 +208,9 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    `on_commit` hook: `transaction.atomic()` in a `pre_save()` would otherwise leave it "in a block" for
    everyone. `FileField.pre_save()` writes the uploaded file to its storage synchronously, so it blocks the
    loop for the duration of that I/O; the README says to save the file in a thread first. asyncopation adds no
-   thread hop for it (non-negotiable 1).
+   thread hop for it (non-negotiable 1). *Amended 2026-12-22 (#21, PR #107): `abulk_update()` calls the
+   QuerySet's `filter(pk__in=...)` for each batch inside the scope too, because Django calls it inside the
+   transaction: a user's `filter()` that queries there gets `CompileOnlyConnectionError`.*
 9. **`mark_for_rollback_on_error` stays internal**: no public API needs it.
 10. **Layer.** `asyncopation.writes` sits beside `asyncopation.deletion` (neither imports the other), above
     `fetch` and `engine`, below `query`. #21 adds its cores there.
@@ -210,7 +221,13 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
     outside the scope and possibly the model's `asave()`, a coroutine. No single kind of core serves all four,
     and a request that awaits arbitrary user code inside a core would hide it from the runner. So those
     methods are thin `async def` functions over `async_atomic(savepoint=True)`, `aget` and Decision 2's save,
-    each step of which is a core.
+    each step of which is a core. *Amended 2026-12-22 (#21, PR #107): `aupdate()` and `abulk_update()` run no
+    model code between their statements and are cores: `update_queryset_core`, and one of those per batch in an
+    `Atomic(savepoint=False)`, after a scopeless core that reads the features, loads the deferred fields it
+    writes and builds the `CASE` expressions. The load is one query per field and alias, on the table that has
+    the field; Django runs one per object and field, on the object's model, so for a multi-table object whose
+    own row is gone while its parent's is there Django raises `DoesNotExist` and this load does not. The write
+    router is asked once per call and its answer kept; Django asks it at each step.*
 
 ## Consequences
 + The save path is one inspectable generator, unit-testable without a database.
@@ -220,7 +237,8 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
 - More ported code under drift pins: `Model.save`, `save_base`, `_save_parents`, `_save_table`,
   `_do_update`, `_do_insert`, `AbstractBaseUser.save`, `QuerySet.create`, `bulk_create`,
   `_handle_order_with_respect_to`, `_batched_insert`, `_insert`, `_update`,
-  `SQLInsertCompiler.execute_sql`, `SQLUpdateCompiler.execute_returning_sql`, and the functions that make the
+  `SQLInsertCompiler.execute_sql`, `SQLUpdateCompiler.execute_returning_sql`, *(amended 2026-12-22 (#21,
+  PR #107))* `get_or_create`, `update_or_create`, `bulk_update`, and the functions that make the
   reverse foreign key's and the generic relation's managers.
 - Many-to-many writes (`aadd`, `aset`, `acreate` through a many-to-many manager) stay unsupported.
 
@@ -238,6 +256,10 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
   `Scopeless` outside it, on the connection of the block, closed first when the run is cancelled; a deferred
   field is loaded inside the transaction, and not without a pk; the
   compile-only wrapper refuses transactions and hooks; a cancelled multi-table save is rolled back.
+- *Amended 2026-12-22 (#21, PR #107):* differential: the four methods of #21, also through related managers, with
+  their errors, results, rows, signals and statements in and outside a block; integration: a row another
+  connection adds after the first read is returned, concurrent `aget_or_create()` calls create one row, and
+  `aupdate_or_create()` waits for a lock; unit: their transactions, a cancellation, the refusals.
 - drift: the pins above and the identities of the related manager classes.
 - e2e: the strict xfails of the `orders` scenario pass, without and with concurrent requests.
 - benchmark: the read path does not regress from the new branch in `run_core`; `writes.save_insert`,

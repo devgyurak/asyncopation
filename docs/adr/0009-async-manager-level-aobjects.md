@@ -13,6 +13,7 @@
 - Amended: 2026-11-30 (#7, PR #70) - Validation (the manager-only and `all()`-override differential runs on MySQL and MariaDB now that the asyncmy driver exists); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE (architect review 2026-11-30, round 10 of PR #70)
 - Amended: 2026-12-22 (#15, PR #103) - Decision 3 (the evaluator table gains `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk`, `aexplain`; `aiterator()` is a method of `AsyncObjects` beside it; these names no longer reach the blocking tables of step 4, because step 3 answers first); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-22 (#20, PR #106) - Decision 3 (`acreate` and `abulk_create` join the evaluator table, so `super().acreate()` reaches a default and neither name reaches the blocking tables), Consequences (an async `create_user` can be written) and Validation (the `super().acreate()` item); decided by [ADR-0014](0014-async-writes.md) Decision 3; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
+- Amended: 2026-12-22 (#21, PR #107) - Decision 3 (`aupdate`, `abulk_update`, `aget_or_create` and `aupdate_or_create` join the evaluator table) and Validation (the `super().aupdate()` item); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
 - Partially superseded: 2026-11-30 (#14, PR #77) - Decision 4 in so far as it names the mode object `FETCH_RAISE` that `aq(manager)`, the fresh `all()` / `get_queryset()` result and the re-wrapped user-method results get (it becomes `FETCH_RAISE_PEERS`, a `FetchRaise` subclass that tracks peers; a fresh QuerySet already in either raising mode is cloned, one in neither is switched in place), and the Validation item "a copied QuerySet method returns an `AsyncQuerySet` in `FETCH_RAISE`" are superseded by [ADR-0010](0010-async-fetch-modes-afetch.md); every other Decision, Consequence and Validation item stays Accepted
 - Partially superseded: 2026-12-01 (#22, PR #90) - Decision 3 step 4, question 5 and the Validation item "sync evaluators raise `SyncEvaluationError` and unimplemented `a*` names `NotImplementedError` as on `aq()`", in so far as they cover `delete` and `adelete` (the only blocking-table names Django marks `queryset_only`), are superseded by [ADR-0013](0013-async-collector-and-adelete.md) Decision 1 (such a name, when the bound Django manager's class does not define it, raises `AttributeError` before the blocking tables, as `Model.objects.delete` does); every other name keeps the blocking tables, and every other Decision, Consequences bullet and Validation item stays Accepted; approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review
 - Supersedes in part: [ADR-0006](0006-public-api-attachment.md) Decision 3 (the `aobjects` shape),
@@ -193,7 +194,8 @@ class). The new requirement (async manager methods) does not change any of these
       QuerySet method, `aq(self).filter(...)`), and a name that is in neither place, such as
       `super().acreate(...)` before #20 adds that evaluator, raises a plain `AttributeError`, not
       the blocking table's error. *Amended 2026-12-22 (#20, PR #106): `acreate` and `abulk_create` are
-      evaluators now; `super().aupdate(...)` is such a name until #21.* Overriding a manager-level evaluator does not affect chains:
+      evaluators now; `super().aupdate(...)` is such a name until #21.* *Amended 2026-12-22 (#21, PR #107):
+      every coroutine of Django's QuerySet is an evaluator now.* Overriding a manager-level evaluator does not affect chains:
       `Model.aobjects.filter(...).aget()` and `aq(Model.aobjects).aget()` bypass an `aget` override,
       as overriding `Manager.get` does not change `Model.objects.filter().get()`; an override used
       for access control has to cover the chaining methods too.
@@ -203,6 +205,8 @@ class). The new requirement (async manager methods) does not change any of these
       `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` joined
       the table; `aiterator` is a method beside it, because it returns an async generator and is
       not awaited.* *Amended 2026-12-22 (#20, PR #106): `acreate` and `abulk_create` joined it.*
+      *Amended 2026-12-22 (#21, PR #107): `aupdate`, `abulk_update`, `aget_or_create` and `aupdate_or_create`
+      joined it.*
    4. **The blocking tables** of `asyncopation.query.queryset`, unchanged and still single-sourced
       there: a `_SYNC_EVALUATORS` name (`get`, `count`, `iterator`, ...) raises
       `SyncEvaluationError`, a `_DJANGO_COROUTINES` name (`acreate`, `aiterator`, ...) and `raw`
@@ -210,7 +214,8 @@ class). The new requirement (async manager methods) does not change any of these
       that name.
       *Amended 2026-12-22 (#15, PR #103): `aiterator` and the evaluators step 3 gained are
       still in that scan of Django's methods but no longer reach it.*
-      *Amended 2026-12-22 (#20, PR #106): nor do `acreate` and `abulk_create`.*
+      *Amended 2026-12-22 (#20, PR #106): nor do `acreate` and `abulk_create`.* *Amended 2026-12-22 (#21,
+      PR #107): nor do the methods of #21; what is left is a coroutine a later Django adds.*
       *Superseded in part 2026-12-01 by ADR-0013 (#22, PR #90): a name Django marks
       `queryset_only` (`delete`, `adelete`) that the bound Django manager's class does not define (an `AsyncObjects` subclass's own attribute still wins at step 2; a Django manager that defines `delete` keeps the blocking table) raises `AttributeError` before the
       blocking tables, as on Django's manager.*
@@ -449,7 +454,7 @@ Implemented in the follow-up issue to #69 (PR 2); every item below is a test the
   default through `super().aget()` (same result as the sync ORM), an override of `published`
   reaches the manager's through `super().__getattr__("published")()`, and `super().acreate()`
   raises `AttributeError` (until #20) *(amended 2026-12-22 (#20, PR #106): now checked with
-  `super().aupdate()`, until #21)*; a subclass defining a manager
+  `super().aupdate()`, until #21)* *(amended 2026-12-22 (#21, PR #107): with a name that exists nowhere)*; a subclass defining a manager
   name or a blocking-table name has its own method run (step 2 before steps 4 and 5).
 - unit: `Model.aobjects.db_manager("other")` is an instance of the same subclass whose QuerySets use
   `"other"`; `aq(Model.aobjects)` and `aq(Model.aobjects.db_manager("other"))` are fresh

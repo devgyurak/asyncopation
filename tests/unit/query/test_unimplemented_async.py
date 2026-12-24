@@ -1,5 +1,5 @@
-"""Async methods that are not implemented yet raise NotImplementedError and never fall through
-to Django's `sync_to_async` (which would silently hop to a thread)."""
+"""Every async method of Django's QuerySet is implemented; one that a later Django adds raises
+NotImplementedError and never falls through to Django's `sync_to_async` (which would silently hop to a thread)."""
 
 import pytest
 
@@ -8,25 +8,19 @@ from asyncopation.query.queryset import _DJANGO_COROUTINES
 from tests.support.aq_wrapper import call_named, fresh_books, unimplemented_async_names
 
 
-@pytest.mark.parametrize("name", unimplemented_async_names())
-def test_unimplemented_async_method_raises_not_implemented(no_sql, no_thread_hop, name):
+def test_a_coroutine_that_django_adds_raises_not_implemented(no_sql, django_adds_anew):
     # given
     wrapper = aq(fresh_books())
     # when / then
-    with pytest.raises(NotImplementedError):
-        call_named(wrapper, name)
+    with pytest.raises(NotImplementedError, match=r"anew\(\) is not implemented yet"):
+        call_named(wrapper, "anew")
 
 
-def test_only_the_write_methods_are_unimplemented():
+def test_every_coroutine_of_django_is_implemented():
     # when
     names = unimplemented_async_names()
-    # then: #21
-    assert names == [
-        "abulk_update",
-        "aget_or_create",
-        "aupdate",
-        "aupdate_or_create",
-    ]
+    # then
+    assert names == []
 
 
 def test_the_scan_of_django_s_methods_covers_async_generators():

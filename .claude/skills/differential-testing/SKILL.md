@@ -127,8 +127,9 @@ its type, the rows, the error (type, message, protected / restricted objects), t
 senders only, or connected while the delete runs: `Receivers`) and, with both sides inside a
 block, the statements one by one by verb and table (`statement_shape`;
 `tests/support/deletion/live.py`, `tests/support/engine/live_writes.py`). A save, a create or a bulk
-write is one line in the case tables of `tests/support/writes/live.py`, which every comparison of
-`tests/integration/writes` then runs; new pks differ between the sides and are compared by rank. The collect core is
+write is one line in the case tables of `tests/support/writes/live.py` (updates and
+`*_or_create`: `updates.py` beside it), which every comparison of `tests/integration/writes` then
+runs; new pks differ between the sides and are compared by rank. The collect core is
 compared without a database too: Django's `Collector.collect` and ours run over the same in-memory
 rows (`tests/support/deletion/store.py`, `scripted.py`; test-only models such as proxies, a
 `to_field` FK or PROTECT behind a CASCADE live in `tests/support/deletion/models.py`), and the

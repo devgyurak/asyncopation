@@ -22,6 +22,7 @@ from asyncopation import aq, asave, async_atomic
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation._django.returning import returned_rows
 from asyncopation._django.save import order_attnames
+from asyncopation._django.update import BulkUpdate, bulk_update_limits
 from asyncopation.testing import ExecResult
 from asyncopation.writes.deferred import load_core
 from harness.catalog.models import Book, Member, Place, Publisher, Restaurant
@@ -305,12 +306,13 @@ CREATORS: dict[str, Callable[[], Awaitable[Any]]] = {
 
 
 async def create_related(
-    env: CompileEnv, owner: Any, relation: str, **values: Any
+    env: CompileEnv, owner: Any, relation: str, *before: Any, method: str = "acreate", **values: Any
 ) -> tuple[list[list[str]], bool]:
-    """``acreate()`` through ``owner``'s related manager ``relation``, writes routed by the instance: the
-    calls on ``default`` and on ``other``, and whether the owner still has what it prefetched."""
-    env.default.queue(rows((7,)))
-    env.other.queue(rows((7,)))
+    """``method`` through ``owner``'s related manager ``relation``, writes routed by the instance: the
+    calls on ``default`` and on ``other``, and whether the owner still has what it prefetched. ``before``:
+    the results of the statements before the INSERT."""
+    env.default.queue(*before, rows((7,)))
+    env.other.queue(*before, rows((7,)))
     with (
         isolated_content_type_cache(),
         override_settings(DATABASE_ROUTERS=[routers.WRITE_BY_INSTANCE_PATH]),
@@ -320,8 +322,10 @@ async def create_related(
         name = (
             getattr(manager, "prefetch_cache_name", None) or manager.field.remote_field.cache_name
         )
-        owner._prefetched_objects_cache = {name: manager.model._base_manager.none()}
-        await aq(manager).acreate(**values)
+        prefetched = manager.model._base_manager.all()
+        prefetched._result_cache = []
+        owner._prefetched_objects_cache = {name: prefetched}
+        await getattr(aq(manager), method)(**values)
     return [env.default.kinds(), env.other.kinds()], name in owner._prefetched_objects_cache
 
 
@@ -358,6 +362,102 @@ def bulk_proxies(*names: str) -> Awaitable[Any]:
 
 def plains(*names: str) -> list[Any]:
     return [new_plain(name) for name in names]
+
+
+def updates(method: str, /, *args: Any, **kwargs: Any) -> Awaitable[Any]:
+    """``aq(Plain.objects.all()).<method>(...)``."""
+    return getattr(aq(Plain.objects.all()), method)(*args, **kwargs)
+
+
+def names(objs: list[Any]) -> list[str]:
+    return [obj.name for obj in objs]
+
+
+def duplicate() -> Exception:
+    return IntegrityError("duplicate key")
+
+
+def two_loaded_without_name() -> list[Any]:
+    objs = [saved(Plain(pk=pk, name="n")) for pk in (1, 2)]
+    for obj in objs:
+        del obj.__dict__["name"]
+    return objs
+
+
+async def fetch_modes_of_the_results(env: CompileEnv) -> list[Any]:
+    """The fetch mode of an object ``aget_or_create()`` found, of one it created and of one
+    ``aupdate_or_create()`` created, through a QuerySet that was wrapped evaluated and keeps its own mode."""
+    evaluated = Plain.objects.all()
+    evaluated._result_cache = []
+    env.default.queue([(1, "a")], [], rows((2,)), [], rows((3,)))
+    found, _ = await aq(evaluated).aget_or_create(name="a")
+    created, _ = await aq(evaluated).aget_or_create(name="b")
+    put, _ = await aq(evaluated).aupdate_or_create(name="c")
+    return [obj._state.fetch_mode for obj in (found, created, put)]
+
+
+async def lookup_of_an_update_or_create(env: CompileEnv) -> str:
+    """The SELECT of an ``aupdate_or_create()`` that finds its row."""
+    env.default.queue([(1, "n")], count(1))
+    await updates("aupdate_or_create", {"name": "m"}, name="n")
+    texts = [statement.sql or "" for statement in env.default.statements]
+    return next(sql for sql in texts if sql.startswith("SELECT"))
+
+
+def bulk_update_batch(asked: int | None, allowed: int) -> tuple[int, list[str]]:
+    """The batch size of a ``bulk_update()`` of ``name`` where the backend allows ``allowed`` objects, and
+    the fields the backend was asked about."""
+    asked_about: list[str] = []
+
+    def bulk_batch_size(fields: Any, objs: Any) -> int:
+        asked_about.extend(field.name for field in fields)
+        return allowed
+
+    connection = SimpleNamespace(
+        ops=SimpleNamespace(bulk_batch_size=bulk_batch_size),
+        features=SimpleNamespace(requires_casted_case_in_updates=False),
+    )
+    bulk = BulkUpdate(
+        Plain.objects.all(), "default", tuple(plains("a")), [Plain._meta.get_field("name")], asked
+    )
+    return bulk_update_limits(bulk, connection)[0], asked_about
+
+
+async def rows_after_an_update(env: CompileEnv) -> tuple[list[str], list[str], Any]:
+    """The names an evaluated QuerySet's wrapper gives before and after ``aupdate()`` on it, and the
+    fetch mode of the row read after it."""
+    evaluated = Plain.objects.all()
+    evaluated._result_cache = [saved(Plain(pk=1, name="old"))]
+    wrapper = aq(evaluated)
+    env.default.queue(count(1), [(1, "new")])
+    before = names(await wrapper.alist())
+    await wrapper.aupdate(name="new")
+    after = await wrapper.alist()
+    return before, names(after), after[0]._state.fetch_mode
+
+
+async def rows_after_an_update_of_a_prefetched_relation(env: CompileEnv) -> list[list[str]]:
+    """The names a prefetched manager's wrapper gives: ``all()`` before ``aupdate()``, then the wrapper itself
+    and its ``all()`` after it, each from a query of its own."""
+    owner = named_owner("n")
+    cached = owner.by_code.all()
+    cached._result_cache = [saved(cached.model(pk=1, name="old"))]
+    owner._prefetched_objects_cache = {owner.by_code.field.remote_field.cache_name: cached}
+    wrapper = aq(owner.by_code)
+    before = names(await wrapper.all().alist())
+    env.default.queue(count(1))
+    await wrapper.aupdate(name="new")
+    columns = len(cached.model._meta.concrete_fields)
+    name = [f.attname for f in cached.model._meta.concrete_fields].index("name")
+    env.default.queue([tuple("new" if n == name else 1 for n in range(columns))], [])
+    return [before, names(await wrapper.alist()), names(await wrapper.all().alist())]
+
+
+async def marked_put(env: CompileEnv) -> dict[str, Any]:
+    """``aupdate_or_create()`` that finds a row of a model with its own ``asave()``: what that got."""
+    env.default.queue([(1, "n")], count(1))
+    found, _ = await aq(Marked.objects.all()).aupdate_or_create({"name": "m"}, pk=1)
+    return found.given
 
 
 async def marked_created(env: CompileEnv) -> tuple[str, dict[str, Any]]:
@@ -453,11 +553,18 @@ async def passwords_changed(env: CompileEnv) -> tuple[list[tuple[Any, Any]], Any
 
 
 async def routed_saves(env: CompileEnv) -> tuple[list[str], list[str], str | None]:
-    """A save, an ``acreate()`` and an ``abulk_create()`` under a router that writes to ``other``: the
-    calls on each driver, the alias of the created object."""
-    env.other.queue(rows((1,)), rows((2,)), rows((3,)))
+    """Every kind of write under a router that writes to ``other``: the calls on each driver, the alias
+    of the created object."""
+    env.other.queue(
+        *(rows((1,)), rows((2,)), rows((3,))),
+        *(count(1), count(1), [(1, "n")], [(1, "n")], count(1)),
+    )
     with override_settings(DATABASE_ROUTERS=[routers.WRITE_TO_OTHER_PATH]):
         await asave(new_plain())
         created = await aq(Plain.objects.all()).acreate(name="n")
         await bulk(plains("a"))
+        await updates("aupdate", name="x")
+        await updates("abulk_update", [loaded_plain()], ["name"])
+        await updates("aget_or_create", name="n")
+        await updates("aupdate_or_create", {"name": "m"}, name="n")
     return env.default.kinds(), env.other.kinds(), created._state.db

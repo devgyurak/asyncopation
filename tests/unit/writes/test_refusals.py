@@ -1,5 +1,5 @@
-"""What ``asave()``, ``asave_base()``, ``acreate()`` and ``abulk_create()`` refuse (ADR-0014 Decision 2): code
-of the application they would skip. Refused when called, before a coroutine exists."""
+"""What ``asave()``, ``asave_base()`` and the write methods of ``aq(qs)`` refuse (ADR-0014 Decision 2): code of
+the application they would skip. Refused when called, before a coroutine exists."""
 
 import inspect
 import re
@@ -35,6 +35,29 @@ SKIPPED_SAVES = [
     pytest.param(InheritsOwnSave, "overrides save()", id="inherited-save-override"),
     pytest.param(UnmarkedAsave, "not marked", id="unmarked-asave"),
     pytest.param(NewerSave, "below the class whose asave()", id="save-below-the-asave"),
+]
+
+
+CREATING = ["acreate", "aget_or_create", "aupdate_or_create"]
+ARGUMENTS = {"abulk_update": ([], ["name"])}
+OVERRIDDEN_IN_A_MANAGER = [
+    ("aupdate", "update"),
+    ("aupdate", "aupdate"),
+    ("abulk_update", "bulk_update"),
+    ("abulk_update", "abulk_update"),
+    ("aget_or_create", "get_or_create"),
+    ("aget_or_create", "aget_or_create"),
+    ("aupdate_or_create", "update_or_create"),
+    ("aupdate_or_create", "aupdate_or_create"),
+]
+OVERRIDDEN_IN_A_QUERYSET = [
+    *OVERRIDDEN_IN_A_MANAGER,
+    ("abulk_update", "update"),
+    ("aget_or_create", "get"),
+    ("aget_or_create", "create"),
+    ("aupdate_or_create", "get_or_create"),
+    ("aupdate_or_create", "get"),
+    ("aupdate_or_create", "create"),
 ]
 
 
@@ -179,12 +202,53 @@ def test_acreate_refuses_a_related_manager_whose_manager_class_overrides_it(
         aq(manager).acreate(name="n")
 
 
-def test_acreate_of_a_many_to_many_manager_is_not_supported():
+@pytest.mark.parametrize("method", CREATING)
+def test_a_many_to_many_manager_creates_no_object(method):
     # given
     tags = Book(pk=1).tags
     # when / then
-    with pytest.raises(NotImplementedError, match="many-to-many"):
-        aq(tags).acreate(name="n")
+    with pytest.raises(NotImplementedError, match=rf"^{method}\(\) of a many-to-many"):
+        getattr(aq(tags), method)(name="n")
+
+
+# -- aupdate(), abulk_update(), aget_or_create() and aupdate_or_create() --------------------------------
+@pytest.mark.parametrize("method", CREATING)
+@pytest.mark.parametrize(("model", "problem"), SKIPPED_SAVES)
+def test_a_method_that_creates_refuses_a_model_whose_own_save_would_be_skipped(
+    method, model, problem
+):
+    # given
+    objects = aq(model._base_manager.all())
+    # when / then
+    with pytest.raises(NotImplementedError, match=rf"^{method}\(\) of a .*{re.escape(problem)}"):
+        getattr(objects, method)(name="n")
+
+
+@pytest.mark.parametrize("method", CREATING)
+def test_a_method_that_creates_refuses_a_model_that_overrides_a_step_of_save(method):
+    # given
+    objects = aq(STEP_MODELS["_do_insert"]._base_manager.all())
+    # when / then
+    with pytest.raises(NotImplementedError, match=rf"^{method}\(\).*overrides _do_insert\(\)"):
+        getattr(objects, method)(name="n")
+
+
+@pytest.mark.parametrize(("method", "overridden"), OVERRIDDEN_IN_A_QUERYSET)
+def test_a_write_refuses_a_queryset_class_that_overrides_what_django_runs(method, overridden):
+    # given
+    objects = aq(custom_queryset(overridden))
+    # when / then
+    with pytest.raises(NotImplementedError, match=rf"^{method}\(\).*overrides {overridden}\(\)"):
+        getattr(objects, method)(*ARGUMENTS.get(method, ()))
+
+
+@pytest.mark.parametrize(("method", "overridden"), OVERRIDDEN_IN_A_MANAGER)
+def test_a_write_refuses_a_manager_that_overrides_it(method, overridden):
+    # given
+    objects = aq(custom_manager(overridden))
+    # when / then
+    with pytest.raises(NotImplementedError, match=rf"CustomManager.* overrides {overridden}\(\)"):
+        getattr(objects, method)(*ARGUMENTS.get(method, ()))
 
 
 @pytest.mark.parametrize("entry", [asave, asave_base])

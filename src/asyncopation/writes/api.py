@@ -1,11 +1,11 @@
-"""The entry functions of ``asave(obj)``, ``acreate()`` and ``abulk_create()`` (ADR-0014).
+"""The entry functions of ``asave(obj)`` and of the write methods of ``aq(qs)`` (ADR-0014).
 
 Each checks what it refuses when it is called and returns the coroutine that does the work.
 """
 
-# Ported from django/db/models/query.py::QuerySet.create, QuerySet.bulk_create @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet.create, QuerySet.bulk_create, QuerySet.get_or_create, QuerySet.update_or_create @ 6.1.3
 # Changes: a model's own `asave()` is called for its `save()`; the refusals of ADR-0014 Decision 2; the
-# statements are the cores'.
+# statements are the cores'; `transaction.atomic` is `async_atomic`; the alias is resolved once per call.
 
 from __future__ import annotations
 
@@ -13,13 +13,35 @@ import inspect
 from collections.abc import Callable, Coroutine, Iterable
 from typing import Any
 
+from django.db import IntegrityError
+
 from asyncopation._django import create as dc
+from asyncopation._django import query as dq
 from asyncopation._django import save as ds
+from asyncopation._django import update as dupdate
+from asyncopation.engine.read import evaluate_get
 from asyncopation.engine.runner import run_core, run_scopeless_core
-from asyncopation.writes.bulk import insert_all_core, prepare_core
+from asyncopation.engine.write import update_queryset_core
+from asyncopation.transaction import async_atomic
+from asyncopation.writes.bulk import (
+    insert_all_core,
+    prepare_core,
+    prepare_updates_core,
+    update_all_core,
+)
 from asyncopation.writes.save import save_core
 
-__all__ = ["asave", "asave_base", "asave_override", "bulk_create", "create"]
+__all__ = [
+    "asave",
+    "asave_base",
+    "asave_override",
+    "bulk_create",
+    "bulk_update",
+    "create",
+    "get_or_create",
+    "update",
+    "update_or_create",
+]
 
 
 def asave(
@@ -114,17 +136,29 @@ def create(
     manager: Any, queryset: Any, fetch_mode: Any, kwargs: dict[str, Any]
 ) -> Coroutine[Any, Any, Any]:
     """``queryset.create(**kwargs)``, or the ``create`` of the ``manager`` it came from."""
-    dc.refuse_overrides(manager, queryset, "create")
-    own_asave = ds.own_asave(queryset.model, "acreate()")
-    if not own_asave:
-        ds.refuse_steps(queryset.model, "acreate()")
+    own_asave = _check_create(manager, queryset, "create")
     return _create(manager, queryset, fetch_mode, kwargs, own_asave=own_asave)
+
+
+def _check_create(manager: Any, queryset: Any, name: str) -> bool:
+    """The refusals of a method that creates objects; whether the model has its own ``asave()``."""
+    dc.refuse_overrides(manager, queryset, name)
+    own_asave = ds.own_asave(queryset.model, f"a{name}()")
+    if not own_asave:
+        ds.refuse_steps(queryset.model, f"a{name}()")
+    return own_asave
 
 
 async def _create(
     manager: Any, queryset: Any, fetch_mode: Any, kwargs: dict[str, Any], *, own_asave: bool
 ) -> Any:
-    model, using = dc.create_target(manager, queryset, kwargs)
+    model, using = dc.create_target(manager, queryset, kwargs, drop_prefetched=True)
+    return await _create_on(model, using, fetch_mode, kwargs, own_asave=own_asave)
+
+
+async def _create_on(
+    model: Any, using: str, fetch_mode: Any, kwargs: dict[str, Any], *, own_asave: bool
+) -> Any:
     obj = dc.new_instance(model, kwargs)
     if own_asave:
         await obj.asave(force_insert=True, using=using)
@@ -132,6 +166,141 @@ async def _create(
         await _save(obj, force_insert=True, force_update=False, using=using, update_fields=None)
     obj._state.fetch_mode = fetch_mode
     return obj
+
+
+def get_or_create(
+    manager: Any, queryset: Any, fetch_mode: Any, defaults: Any, kwargs: dict[str, Any]
+) -> Coroutine[Any, Any, tuple[Any, bool]]:
+    """``queryset.get_or_create(defaults, **kwargs)``, or that of the ``manager`` it came from."""
+    own_asave = _check_create(manager, queryset, "get_or_create")
+    return _get_or_create(manager, queryset, fetch_mode, defaults, kwargs, own_asave=own_asave)
+
+
+async def _get_or_create(
+    manager: Any,
+    queryset: Any,
+    fetch_mode: Any,
+    defaults: Any,
+    kwargs: dict[str, Any],
+    *,
+    own_asave: bool,
+) -> tuple[Any, bool]:
+    # The get() needs to be targeted at the write database in order to avoid potential transaction
+    # consistency problems.
+    _, using = dc.create_target(manager, queryset, kwargs, drop_prefetched=False)
+    lookup = queryset.using(using)
+    # Django reads through the QuerySet itself: a pending `_next_is_sticky()` is for its `get()`.
+    dq.copy_filter_sticky(lookup, queryset)
+    return await _get_or_create_on(lookup, using, fetch_mode, defaults, kwargs, own_asave=own_asave)
+
+
+async def _get_or_create_on(
+    queryset: Any,
+    using: str,
+    fetch_mode: Any,
+    defaults: Any,
+    kwargs: dict[str, Any],
+    *,
+    own_asave: bool,
+) -> tuple[Any, bool]:
+    model = queryset.model
+    try:
+        return await evaluate_get(queryset, (), kwargs), False
+    except model.DoesNotExist:
+        params = queryset._extract_model_params(defaults, **kwargs)
+        # Try to create an object using passed params.
+        try:
+            async with async_atomic(using):
+                params = dict(dc.resolve_callables(params))
+                obj = await _create_on(model, using, fetch_mode, params, own_asave=own_asave)
+            return obj, True
+        except IntegrityError:
+            try:
+                return await evaluate_get(queryset, (), kwargs), False
+            except model.DoesNotExist:
+                pass
+            raise
+
+
+def update_or_create(
+    manager: Any,
+    queryset: Any,
+    fetch_mode: Any,
+    defaults: Any,
+    create_defaults: Any,
+    kwargs: dict[str, Any],
+) -> Coroutine[Any, Any, tuple[Any, bool]]:
+    """``queryset.update_or_create(defaults, create_defaults, **kwargs)``, or that of the ``manager`` it
+    came from."""
+    own_asave = _check_create(manager, queryset, "update_or_create")
+    return _update_or_create(
+        manager, queryset, fetch_mode, defaults, create_defaults, kwargs, own_asave=own_asave
+    )
+
+
+async def _update_or_create(
+    manager: Any,
+    queryset: Any,
+    fetch_mode: Any,
+    defaults: Any,
+    create_defaults: Any,
+    kwargs: dict[str, Any],
+    *,
+    own_asave: bool,
+) -> tuple[Any, bool]:
+    update_defaults = defaults or {}
+    if create_defaults is None:
+        create_defaults = update_defaults
+    _, using = dc.create_target(manager, queryset, kwargs, drop_prefetched=False)
+    async with async_atomic(using):
+        # Lock the row so that a concurrent update is blocked until update_or_create() has performed its
+        # save.
+        obj, created = await _get_or_create_on(
+            queryset.using(using).select_for_update(),
+            using,
+            fetch_mode,
+            create_defaults,
+            kwargs,
+            own_asave=own_asave,
+        )
+        if created:
+            return obj, created
+        for name, value in dc.resolve_callables(update_defaults):
+            setattr(obj, name, value)
+        update_fields = dc.update_or_create_fields(queryset.model, update_defaults)
+        await asave(obj, using=using, update_fields=update_fields)
+    return obj, False
+
+
+def update(
+    manager: Any, queryset: Any, values: dict[str, Any], updated: Callable[[], None]
+) -> Coroutine[Any, Any, int]:
+    """``queryset.update(**values)``; ``updated`` is called after it."""
+    dc.refuse_overrides(manager, queryset, "update")
+    return _update(queryset, values, updated)
+
+
+async def _update(queryset: Any, values: dict[str, Any], updated: Callable[[], None]) -> int:
+    using = dupdate.update_alias(queryset)
+    rows = await run_core(update_queryset_core(queryset, values, using), using)
+    updated()
+    return rows
+
+
+def bulk_update(
+    manager: Any, queryset: Any, objs: Any, fields: Any, batch_size: int | None
+) -> Coroutine[Any, Any, int]:
+    """``queryset.bulk_update(objs, fields, batch_size)``."""
+    dc.refuse_overrides(manager, queryset, "bulk_update")
+    return _bulk_update(queryset, objs, fields, batch_size)
+
+
+async def _bulk_update(queryset: Any, objs: Any, fields: Any, batch_size: int | None) -> int:
+    bulk = dupdate.prepare_bulk_update(queryset, objs, fields, batch_size)
+    if bulk is None:
+        return 0
+    updates = await run_scopeless_core(prepare_updates_core(bulk))
+    return await run_core(update_all_core(bulk, updates), bulk.using)
 
 
 def bulk_create(

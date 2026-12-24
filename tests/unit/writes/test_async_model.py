@@ -12,6 +12,7 @@ from harness.catalog.models import Book
 from tests.support.async_model import (
     CALLS,
     FUNCTIONS,
+    AuditBesideSyncOnly,
     BehindMarked,
     BehindUnmarked,
     BothBelowSyncOnly,
@@ -28,6 +29,7 @@ from tests.support.async_model import (
     Plain,
     PlainChild,
     Twins,
+    TwinsWithAudit,
     User,
     UserWithBoth,
     call,
@@ -85,15 +87,27 @@ async def test_the_model_s_own_method_runs_and_ends_in_the_mixin_s(compile_env, 
 
 
 @pytest.mark.parametrize("name", METHODS)
-async def test_a_twin_does_not_pass_a_synchronous_override_behind_it(compile_env, name):
+@pytest.mark.parametrize("model", [BothBelowSyncOnly, AuditBesideSyncOnly])
+async def test_a_twin_does_not_pass_a_synchronous_override_behind_it(compile_env, model, name):
     # given
-    obj = saved(BothBelowSyncOnly)
+    obj = saved(model)
     # when
     ran = await run(compile_env, call(obj, name), ANSWERS[name])
     message = await error_of(getattr(obj, name))
     # then
     assert (ran.error, ran.statements) == ("NotImplementedError", [])
     assert f"WithOwnSync overrides {name[1:]}()" in message
+
+
+@pytest.mark.parametrize("name", METHODS)
+async def test_a_twin_stands_for_an_override_behind_another_mixin(compile_env, name):
+    # given
+    obj = saved(TwinsWithAudit)
+    # when
+    ran = await run(compile_env, call(obj, name), ANSWERS[name])
+    # then
+    assert ran.error is None
+    assert [f"audit {name}"] == CALLS
 
 
 async def test_a_marked_asave_stands_for_every_save(compile_env):
@@ -237,6 +251,7 @@ def test_the_checks_name_the_models_that_are_refused():
         ("asyncopation.W001", "BehindUnmarked"),
         ("asyncopation.W001", "NewerSync"),
         ("asyncopation.W001", "BothBelowSyncOnly"),
+        ("asyncopation.W001", "AuditBesideSyncOnly"),
         ("asyncopation.W001", "InFrontOfUnmarked"),
         ("asyncopation.W002", "OwnSync"),
         ("asyncopation.W002", "OwnSync"),
@@ -246,6 +261,8 @@ def test_the_checks_name_the_models_that_are_refused():
         ("asyncopation.W002", "NewerSync"),
         ("asyncopation.W002", "BothBelowSyncOnly"),
         ("asyncopation.W002", "BothBelowSyncOnly"),
+        ("asyncopation.W002", "AuditBesideSyncOnly"),
+        ("asyncopation.W002", "AuditBesideSyncOnly"),
         ("asyncopation.W002", "MarkedBelowSyncOnly"),
         ("asyncopation.W002", "MarkedBelowSyncOnly"),
         ("asyncopation.W002", "InFrontOfUnmarked"),

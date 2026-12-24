@@ -38,9 +38,10 @@ Option C.
 2. **Order of the bases.** `AsyncModel` after `models.Model` would have no effect. The class statement raises `TypeError`.
 3. **Overrides are never skipped.** The base implementation runs when nothing else has to:
    - each class that overrides `save()`, `delete()` or `refresh_from_db()` needs an `async def` twin of its own, in the same
-     class or below it. One twin stands for one override: `super().save()` goes on to the `save()` of the next class, and
-     `super().asave()` would pass it when that class has no `asave()`. The method raises `NotImplementedError` instead. An
-     override behind Django's own method, which Django does not run either, needs none;
+     class or in one that derives from it (a mixin beside it cannot know of it). One twin stands for one override:
+     `super().save()` goes on to the `save()` of the next class, and `super().asave()` would pass it when that class has no
+     `asave()`. The method raises `NotImplementedError` instead. An override behind Django's own method, which Django does not
+     run either, needs none;
    - a twin in a class that derives from `AsyncModel` ends in `await super().asave(...)`, which is the mixin's, so it needs no
      `@asave_override`. `asave(obj)`, `acreate()` and the others call it;
    - an `asave()` marked with `@asave_override` stands for every `save()` from its class on (ADR-0014 Decision 2): the way out when

@@ -275,6 +275,43 @@ class InFrontOfPlain(Library, Plain):
     Meta = _meta(proxy=True)
 
 
+class Audit(AsyncModel):
+    """A mixin of a project with more to do in the ``async def`` methods, which knows no other class."""
+
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        CALLS.append("audit asave")
+        await super().asave(*args, **kwargs)  # ty: ignore[missing-attribute]
+
+    async def adelete(self, *args: Any, **kwargs: Any) -> Any:
+        CALLS.append("audit adelete")
+        return await super().adelete(*args, **kwargs)  # ty: ignore[missing-attribute]
+
+    async def arefresh_from_db(self, *args: Any, **kwargs: Any) -> None:
+        CALLS.append("audit arefresh_from_db")
+        await super().arefresh_from_db(*args, **kwargs)  # ty: ignore[missing-attribute]
+
+
+class AuditBesideSyncOnly(Audit, SyncOnly):
+    """`super()` of `Audit` passes the synchronous methods of `WithOwnSync`."""
+
+    Meta = _meta()
+
+
+class TwinsWithAudit(Audit, SyncOnly):
+    """The same with methods that stand for those of `WithOwnSync`."""
+
+    Meta = _meta()
+
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        await super().asave(*args, **kwargs)
+
+    async def adelete(self, *args: Any, **kwargs: Any) -> Any:
+        return await super().adelete(*args, **kwargs)
+
+    async def arefresh_from_db(self, *args: Any, **kwargs: Any) -> None:
+        await super().arefresh_from_db(*args, **kwargs)
+
+
 class BothInFrontOfPlain(InFrontOfPlain):
     """Twins that derive from `AsyncModel`, in front of the ones that do not."""
 
@@ -316,6 +353,8 @@ MODELS = [
     OnlyAsync,
     NewerSync,
     BothBelowSyncOnly,
+    AuditBesideSyncOnly,
+    TwinsWithAudit,
     BothOfBoth,
     MarkedBelowSyncOnly,
     DjangoSAgain,

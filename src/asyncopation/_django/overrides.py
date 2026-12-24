@@ -72,8 +72,9 @@ def bypassed(
     is_ported: Callable[[Any], bool] = lambda own: False,
 ) -> Own | None:
     """The nearest override of ``sync()`` that no ``a<sync>()`` stands for: ``super().a<sync>()`` would pass it
-    without a word. An ``async def`` method stands for one override, of its own class or of one behind it."""
-    free = False
+    without a word. An ``async def`` method stands for one override, of its own class or of one that class derives
+    from: a mixin beside the override knows nothing of it."""
+    free: list[type] = []
     for position, klass in enumerate(model.__mro__):
         twin, own = vars(klass).get(f"a{sync}"), vars(klass).get(sync)
         if own is _DJANGO_S[sync]:
@@ -82,11 +83,11 @@ def bypassed(
             if stands_for_all(twin):
                 return None
             if is_async_model(klass):
-                free = True
+                free.append(klass)
         if own is not None and not is_ported(own):
-            if not free:
+            if not any(issubclass(known, klass) for known in free):
                 return Own(position, klass, own)
-            free = False
+            free.clear()
     return None
 
 

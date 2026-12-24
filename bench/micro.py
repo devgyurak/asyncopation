@@ -56,7 +56,8 @@ KEYS = [(key,) for key in range(1000)]
 
 def compile_cases(pg_version: int | None, settings_dict: dict[str, Any] | None) -> dict[str, Case]:
     """`compile_scope` enter/restore cost, and a scoped `as_sql()` against an unscoped one
-    (`get_compiler(connection=wrapper)`, which skips the `connections[...]` lookup).
+    (`get_compiler(connection=wrapper)`, which skips the `connections[...]` lookup); and the filter of
+    a relation load over 1000 keys with Django's `TupleIn` and with `KeyIn` (`key_filter1000`).
 
     PostgreSQL only: the cases are built with the PostgreSQL compile-only wrapper; other backends
     report skipped.

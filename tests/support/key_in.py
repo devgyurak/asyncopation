@@ -6,13 +6,13 @@ from typing import Any
 
 from django.db import models
 from django.db.models import F, Value
-from django.db.models.expressions import ColPairs  # ty: ignore[missing-module-member]
+from django.db.models.expressions import ColPairs, RawSQL  # ty: ignore[missing-module-member]
 from django.db.models.fields import tuple_lookups  # ty: ignore[missing-module-member]
 from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-not-found]
 
 from asyncopation._django.lookups import KeyIn
 from asyncopation.compile.scope import compile_scope
-from harness.catalog.models import Author, BookEdition, FieldZoo, Invoice
+from harness.catalog.models import Author, Book, BookEdition, FieldZoo, Invoice
 from tests.support.compile_wrappers import forget_compile_wrapper, make_wrapper, unique_alias
 from tests.support.mysql_wrappers import VERSIONS, make_mysql_wrapper
 
@@ -22,6 +22,33 @@ class PlaceholderField(models.IntegerField):
 
     def get_placeholder_sql(self, value: Any, compiler: Any, connection: Any) -> Any:
         return "%s::int", (value,)
+
+
+class Unequal:
+    """A prepared value that refuses `==`, as a numpy array's truth value does."""
+
+    def __eq__(self, other: object) -> bool:
+        raise ValueError("no truth value")
+
+    __hash__ = object.__hash__
+
+
+UNEQUAL = Unequal()
+
+
+class UnequalField(models.IntegerField):
+    def get_db_prep_value(self, value: Any, connection: Any, prepared: bool = False) -> Any:
+        return UNEQUAL
+
+
+class CountingField(models.IntegerField):
+    """Prepares every value to NULL and records it."""
+
+    prepared: list[Any]
+
+    def get_db_prep_value(self, value: Any, connection: Any, prepared: bool = False) -> Any:
+        self.prepared.append(value)
+        return None
 
 
 class NothingField(models.IntegerField):
@@ -51,20 +78,31 @@ COLUMNS: dict[str, Any] = {
     "composite": lambda: _columns(BookEdition, "book", "number"),
     "placeholder": lambda: _custom(PlaceholderField()),
     "prepared-to-none": lambda: _custom(NothingField()),
+    "unequal": lambda: _custom(UnequalField()),
 }
-EXPRESSIONS = {"value": [(1,), (Value(2),)], "column": [(F("id"),), (3,)]}
+EXPRESSIONS: dict[str, Any] = {
+    "value": [(1,), (Value(2),)],
+    "sql": [(1,), (RawSQL("%s + 1", [1]),)],
+    "unresolved": [(F("id"),), (3,)],
+}
 
 
 def compiled(lookup_class: Any, columns: str, keys: Any, backend: str) -> tuple[Any, ...]:
     """The SQL, the parameters and their types, or the name of the exception."""
     model, fields = COLUMNS[columns]()
+    return _compiled(lookup_class, model, fields, fields[0], keys, backend)
+
+
+def _compiled(
+    lookup_class: Any, model: Any, fields: Any, output_field: Any, keys: Any, backend: str
+) -> tuple[Any, ...]:
     alias = unique_alias()
     wrapper = (
         make_wrapper(alias)
         if backend == "postgresql"
         else make_mysql_wrapper(alias, VERSIONS[backend])
     )
-    lhs = ColPairs(model._meta.db_table, fields, fields, fields[0])
+    lhs = ColPairs(model._meta.db_table, fields, fields, output_field)
     try:
         with compile_scope(alias, wrapper, autocommit=True):
             query = model._base_manager.filter(lookup_class(lhs, keys)).query
@@ -79,6 +117,27 @@ def compiled(lookup_class: Any, columns: str, keys: Any, backend: str) -> tuple[
 def both(columns: str, keys: Any, backend: str) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
     """What ``KeyIn`` and Django's ``TupleIn`` compile to."""
     return compiled(KeyIn, columns, keys, backend), compiled(TupleIn, columns, keys, backend)
+
+
+def both_with_another_output_field(keys: Any) -> tuple[Any, Any]:
+    """The same over a column with a placeholder whose `ColPairs` has the relation as its output
+    field, as the ported prefetch builds it."""
+    model, fields = COLUMNS["placeholder"]()
+    relation = Book._meta.get_field("author")
+    ours, django_s = (
+        _compiled(lookup, model, fields, relation, keys, "postgresql")
+        for lookup in (KeyIn, TupleIn)
+    )
+    return ours, django_s
+
+
+def prepared_keys(lookup_class: Any, keys: Any) -> list[Any]:
+    """The keys `get_db_prep_value` was called with while the filter compiled."""
+    field: Any = CountingField()
+    field.prepared = []
+    model, fields = _custom(field)
+    _compiled(lookup_class, model, fields, field, keys, "postgresql")
+    return field.prepared
 
 
 def subquery_keys() -> Any:

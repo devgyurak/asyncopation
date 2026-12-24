@@ -5,10 +5,12 @@ Django filters the related rows with a ``TupleIn`` whose right side becomes one 
 key of one column the SQL is always ``((%s), (%s), ...)``, so it is written directly here.
 """
 
-# Ported from django/db/models/fields/tuple_lookups.py::TupleLookupMixin.process_rhs @ 6.1.3
-# Changes: for one column, the text `Tuple.as_sql` and `Value.as_sql` produce is written directly, with
-# the parameters `Value.as_sql` prepares. Everything else goes to Django's method: a composite key, a
-# subquery, a key that is an expression, a field with its own placeholder, a key prepared to None.
+# Ported from django/db/models/fields/tuple_lookups.py::TupleIn.process_rhs @ 6.1.3
+# Ported from django/db/models/expressions.py::Value.as_sql, Func.as_sql @ 6.1.3
+# Changes: for one column, the text that `Tuple` (a `Func`) and `Value` compile to is written directly,
+# with the parameters `Value.as_sql` prepares and its `NULL` for a key prepared to None. Everything
+# else goes to Django's method: a composite key, a subquery, a key that is an expression, a field with
+# its own placeholder, no key at all.
 
 from __future__ import annotations
 
@@ -35,7 +37,6 @@ class KeyIn(TupleIn):
             or any(hasattr(key, "as_sql") for key in keys)
         ):
             return super().process_rhs(compiler, connection)
-        params = [field.get_db_prep_value(key, connection=connection) for key in keys]
-        if None in params:
-            return super().process_rhs(compiler, connection)
-        return f"({', '.join(['(%s)'] * len(params))})", params
+        prepared = [field.get_db_prep_value(key, connection=connection) for key in keys]
+        placeholders = ", ".join(["(NULL)" if value is None else "(%s)" for value in prepared])
+        return f"({placeholders})", tuple(value for value in prepared if value is not None)

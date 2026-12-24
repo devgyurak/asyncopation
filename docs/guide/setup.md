@@ -29,11 +29,29 @@ handle it):
 INSTALLED_APPS = ["asyncopation", ...]
 
 # asgi.py
+from asyncopation.asgi import get_asgi_application
 from asyncopation.connection.asgi import LifespanApp
-from django.core.asgi import get_asgi_application
 
 application = LifespanApp(get_asgi_application())
 ```
+
+`asyncopation.asgi.get_asgi_application()` takes the place of `django.core.asgi.get_asgi_application()`, which works too. Django's
+handler starts a thread for every request, to close the connections of the synchronous ORM. This one does so only for a request
+that ran synchronous code ([ADR-0018](../adr/0018-asgi-handler.md)), and runs Django's own security, common, CSRF, X-Frame-Options, CSP, session,
+authentication and message middlewares on the event loop. `MIDDLEWARE` stays as it is. The thread comes back for a request with
+
+- a synchronous view, a streaming or file response, an uploaded file, or a body larger than `FILE_UPLOAD_MAX_MEMORY_SIZE`;
+- a query of Django's ORM, a session that is saved (every one with `SESSION_SAVE_EVERY_REQUEST`), a message, or a CSRF check
+  (POST, PUT, PATCH, DELETE; every request with `CSRF_USE_SESSIONS`);
+- a cache backend with a `close()` of its own, such as Memcached and Redis, once the cache was used; a session engine or message
+  storage of your own;
+- another middleware that is synchronous or a plain `MiddlewareMixin`, or a receiver of `request_started` or `request_finished`
+  of your own or of a package.
+
+With an `asgiref` other than 3.13 every request gets its thread, as under Django, until a release of Asyncopation supports it.
+
+A package that hooks the loading of middlewares, such as a tracing one, sees `asyncopation._django.middleware.…` instead of
+Django's paths.
 
 Scripts and tests call `await asyncopation.setup()` and `await asyncopation.close(timeout=10)`
 themselves. Using a database before `setup()` (the query path, e.g. `alist()`) opens its pool once, lazily, with a logged

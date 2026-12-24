@@ -51,10 +51,13 @@ from bench.stats import summarize
 
 type Case = Callable[[], Awaitable[Any]]
 
+KEYS = [(key,) for key in range(1000)]
+
 
 def compile_cases(pg_version: int | None, settings_dict: dict[str, Any] | None) -> dict[str, Case]:
     """`compile_scope` enter/restore cost, and a scoped `as_sql()` against an unscoped one
-    (`get_compiler(connection=wrapper)`, which skips the `connections[...]` lookup).
+    (`get_compiler(connection=wrapper)`, which skips the `connections[...]` lookup); and the filter of
+    a relation load over 1000 keys with Django's `TupleIn` and with `KeyIn` (`key_filter1000`).
 
     PostgreSQL only: the cases are built with the PostgreSQL compile-only wrapper; other backends
     report skipped.
@@ -89,7 +92,28 @@ def compile_cases(pg_version: int | None, settings_dict: dict[str, Any] | None) 
         wrapper = prepare()
         return Book.objects.filter(published=True).query.get_compiler(connection=wrapper).as_sql()
 
+    def key_filter(lookup: Any) -> Case:
+        async def compile_the_filter() -> Any:
+            from django.db.models.expressions import ColPairs  # ty: ignore[missing-module-member]
+
+            from asyncopation.compile.scope import compile_scope
+            from harness.catalog.models import Author
+
+            columns = [Author._meta.pk]
+            lhs = ColPairs(Author._meta.db_table, columns, columns, columns[0])
+            with compile_scope("default", prepare(), autocommit=True):
+                query = Author.objects.filter(lookup(lhs, KEYS)).query
+                return query.get_compiler(using="default").as_sql()
+
+        return compile_the_filter
+
+    from django.db.models.fields.tuple_lookups import TupleIn  # ty: ignore[import-not-found]
+
+    from asyncopation._django.lookups import KeyIn
+
     return {
+        "core.key_filter1000": key_filter(TupleIn),
+        "asyncopation.key_filter1000": key_filter(KeyIn),
         "asyncopation.compile_scope": scope_enter_exit,
         "asyncopation.as_sql_scoped": scoped_as_sql,
         "asyncopation.as_sql_unscoped": unscoped_as_sql,
@@ -261,7 +285,7 @@ def main() -> None:
         "--only",
         default="",
         help=(
-            "comma separated case suffixes: aget,gather3,list20,books_with_authors,books_with_authors_one,prefetch_nested,compile_scope,as_sql_scoped,"
+            "comma separated case suffixes: aget,gather3,list20,books_with_authors,books_with_authors_one,prefetch_nested,compile_scope,key_filter1000,as_sql_scoped,"
             "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases "
             "such as pinned_fetch.s0, fetch-mode cases such as alist1000 (both modes) or "
             "alist1000.raise_peers, deletion cases such as cascade_120 (both) or cascade_120.core, "
@@ -312,6 +336,7 @@ def main() -> None:
         "books_with_authors_one",
         "prefetch_nested",
         "compile_scope",
+        "key_filter1000",
         "as_sql_scoped",
         "as_sql_unscoped",
         "empty_block",

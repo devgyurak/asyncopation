@@ -15,7 +15,8 @@ and list evaluation against the seeded DB. Writes `bench/results/micro-<ts>.json
 `prefetch_related` against one `afetch()` for every peer), `books_with_authors_one` the same page with
 one load per book, `prefetch_nested` 20 authors with `prefetch_related("books__tags")` (three
 statements) through Django core and `alist()`. Compile cases
-(`compile_scope`, `as_sql_scoped`, `as_sql_unscoped`; PostgreSQL only) measure the cost of the
+(`compile_scope`, `as_sql_scoped`, `as_sql_unscoped`, and `key_filter1000`, the filter of a relation load over 1000 keys with
+Django's `TupleIn` (`core`) and with `KeyIn`; PostgreSQL only) measure the cost of the
 synchronous `compile_scope` swap and need no database round trip. `transaction.*` cases
 (`empty_block`, `nested_savepoint`, `on_commit_x10`, `list20_in_block`) time `async_atomic`
 (ADR-0011) on the live database; `list20_in_block` against `asyncopation.list20` shows the pinned
@@ -131,6 +132,8 @@ says to disable persistent connections under ASGI and to use the backend's pool,
 | `asgi-core-pool` | Django's pool; PostgreSQL only, `unavailable` on MySQL / MariaDB, where Django has none | `--connections` |
 | `asyncopation` | its own pool | `--connections` |
 
+`asyncopation` is also served by our ASGI handler; the other ASGI configs keep Django's (`ASYNCOPATION_ASGI_HANDLER=django`, ADR-0018).
+
 `--connections` defaults to 10. Say with every published number:
 - **PostgreSQL:** `asgi-core-pool` is Django's recommended set-up, so compare `asyncopation` with it. The
   difference to `asgi-core` contains the cost of a connection per request.
@@ -140,7 +143,7 @@ says to disable persistent connections under ASGI and to use the backend's pool,
 
 **Ports:** `asgi-core` closes a connection per request, and each keeps its local port for 30 s (macOS) or 60 s
 (Linux). The runner waits that long after each of its rows. Keep its req/s times `--duration` below the number of ports (16384 on
-macOS): 10 s is safe, 20 s was not.
+macOS): 10 s is enough for about 1600 req/s, 20 s was too long.
 
 A row in which more than 0.1 % of the requests failed has the status `failed-requests` instead of `ok`: find
 the cause and run it again. Results from before this split (every config with `CONN_MAX_AGE=600`, 4 `wsgi`
@@ -168,7 +171,7 @@ The median and range of every number. Give `--configs` in another order in each 
 that is not quiet.
 
 ## Updating the baseline
-Only after a reviewed perf change, on a machine as quiet as you can get it (say so in `--machine` if it is not):
+The maintainer decides about it (`docs/workflow.md`). Only after a reviewed perf change, on a machine as quiet as you can get it (say so in `--machine` if it is not):
 write a combined result to `bench/baseline/<backend>.json`, update the tables of `docs/benchmarks.md` and of the README (they quote
 the baselines) and commit with `perf: update <backend> baseline` explaining why.
 

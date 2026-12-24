@@ -15,7 +15,8 @@ disable persistent connections under ASGI and to use a pool instead
 - `wsgi`: persistent connections (`CONN_MAX_AGE=600`), one per thread;
 - `asgi-core`: a new connection per request (`CONN_MAX_AGE=0`, Django's default), without a limit;
 - `asgi-core-pool`: Django's own connection pool, PostgreSQL only (Django has none for MySQL);
-- `asyncopation`: its pool.
+- `asyncopation`: its pool, and its ASGI handler (ADR-0018). The other ASGI configs keep Django's
+  (`ASYNCOPATION_ASGI_HANDLER=django`).
 
 `--connections` is the limit per worker process of the other three: the threads of `wsgi`, the size of the
 two pools.
@@ -86,10 +87,12 @@ PROBES = {
 
 def server_env(config: str, connections: int) -> dict[str, str]:
     """The environment of one config's server (see the module docstring)."""
-    return bench_env(
+    env = bench_env(
         conn_max_age=WSGI_CONN_MAX_AGE if config == "wsgi" else 0,
         pool_size=connections if config in POOLED else None,
     )
+    # The Django configs measure Django's ASGI handler too, not ours (ADR-0018).
+    return env | {"ASYNCOPATION_ASGI_HANDLER": "ours" if config == "asyncopation" else "django"}
 
 
 def server_command(

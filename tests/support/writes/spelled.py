@@ -1,0 +1,100 @@
+"""The cases of ``asave(obj)`` and ``adelete(obj)`` through ``AsyncModel``'s methods (ADR-0019)."""
+
+from __future__ import annotations
+
+import functools
+from dataclasses import dataclass
+from typing import Any
+
+from django.apps.registry import Apps
+
+import asyncopation
+from asyncopation import AsyncModel, async_atomic
+from harness.catalog.models import Book, Kiosk, Market, Tag, Venue
+from tests.support.deletion import live as deletion
+from tests.support.seeded import in_sync
+from tests.support.writes import live as writes
+
+_registry = Apps()
+
+
+@functools.cache
+def _with_the_mixin(model: Any) -> Any:
+    """A proxy of ``model`` that has the methods, for the same rows."""
+    meta = type("Meta", (), {"proxy": True, "app_label": "spelled", "apps": _registry})
+    return type(model.__name__, (AsyncModel, model), {"__module__": __name__, "Meta": meta})
+
+
+@dataclass
+class _Saved(writes.Save):
+    async def ours(self) -> Any:
+        return await self.obj.asave(**self.options)
+
+
+def _spelled(build: Any) -> writes.Save:
+    call = build()
+    call.obj.__class__ = _with_the_mixin(type(call.obj))
+    return _Saved(call.obj, call.options)
+
+
+async def compare_save(name: str, *, receivers: bool = False, mode: str = "autocommit") -> Any:
+    """Save case ``name``: ``save()`` beside ``asave()`` of the same class."""
+    build = functools.partial(_spelled, writes.SAVES[name])
+    return await writes.compare_build(build, receivers=receivers, mode=mode)
+
+
+async def compare_delete(name: str, monkeypatch: Any) -> Any:
+    """Deletion case ``name``: ``delete()`` beside ``AsyncModel.adelete()``. The cascade is found through the
+    model's own registry, so the method is called on the model of the case."""
+
+    async def method(obj: Any, **options: Any) -> Any:
+        return await vars(AsyncModel)["adelete"](obj, **options)
+
+    monkeypatch.setattr(asyncopation, "adelete", method, raising=False)
+    return await deletion.compare_instance(name, receivers=True)
+
+
+async def kiosk_s_life() -> list[Any]:
+    """A child of an ``AsyncModel`` created, changed, reloaded and deleted, and the rows after each step."""
+    seen: list[Any] = []
+
+    def rows() -> Any:
+        return [
+            list(Venue.objects.filter(name__startswith="life").values_list("name", flat=True)),
+            Kiosk.objects.filter(name__startswith="life").count(),
+        ]
+
+    market = await in_sync(lambda: Market.objects.create(name="life"))
+    kiosk: Any = Kiosk(name="life-1", market=market)
+    await kiosk.asave()
+    seen.append(await in_sync(rows))
+    kiosk.name = "life-2"
+    await kiosk.asave(update_fields=["name"])
+    kiosk.name = "changed"
+    await kiosk.arefresh_from_db()
+    seen.append((kiosk.name, await in_sync(rows)))
+    await kiosk.adelete()
+    seen.append((kiosk.pk, await in_sync(rows)))
+    return seen
+
+
+async def rolled_back() -> list[str]:
+    """The rows two methods wrote in a block that fails."""
+    try:
+        async with async_atomic():
+            await _with_the_mixin(Tag)(name="rolled-back").asave()
+            await (await in_sync(lambda: _tagged(Book.objects.earliest("pk")))).asave()
+            raise LookupError
+    except LookupError:
+        return await in_sync(
+            lambda: (
+                list(Tag.objects.filter(name="rolled-back").values_list("name", flat=True))
+                + list(Book.objects.filter(title="rolled-back").values_list("title", flat=True))
+            )
+        )
+
+
+def _tagged(book: Any) -> Any:
+    book.__class__ = _with_the_mixin(Book)
+    book.title = "rolled-back"
+    return book

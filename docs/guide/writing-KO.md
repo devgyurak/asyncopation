@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=75e4ad903d86 -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=7e2cd4c4dfdd -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -21,11 +21,61 @@ await Book.aobjects.abulk_update(books, ["price"])
 
 Django의 `save()`, `create()`, `bulk_create()`, `get_or_create()`, `update_or_create()`, `update()`,
 `bulk_update()`와 인자, 결과, SQL 문, 에러, `pre_save` / `post_save` 시그널이 같다([ADR-0014](../adr/0014-async-writes.md)). Django가 이미 `obj.asave()`를 정의하고 있어서 `asave`는
-함수로 제공한다. Django의 `obj.asave()`는 스레드에서 Django 자체 연결로 저장한다. Django의
+함수로 제공한다. Django의 `obj.asave()`는 스레드에서 Django 자체 연결로 저장한다([`AsyncModel`](#asyncmodel-django의-이름-그대로)이 이것을 바꾼다). Django의
 `QuerySet.acreate()`, `aget_or_create()` 등도 그러므로 `aq(...)`나 `aobjects`를 쓰라.
 
 > **주의.** `async_atomic` 안에서 `obj.asave()`, `obj.adelete()`, `objects.acreate()`, `book.tags.aadd()`는 `TransactionEscapeError`를 낸다.
 > 트랜잭션 밖에서 쓰게 되기 때문이다([트랜잭션](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)).
+
+## `AsyncModel`: Django의 이름 그대로
+
+```python
+from asyncopation import AsyncModel
+
+
+class Book(AsyncModel, models.Model):  # AsyncModel을 앞에 둔다
+    title = models.CharField(max_length=200)
+
+
+await book.asave()
+await book.arefresh_from_db(fields=["title"])
+await book.adelete()
+```
+
+이 믹스인은 세 메서드를 Asyncopation의 것으로 바꾼다. 인자는 Django와 같고, Asyncopation의 연결을 쓰므로 직접 연 `async_atomic`
+블록에 들어간다. 필드를 더하지 않아 마이그레이션이 필요 없다. 매니저는 그대로이므로 `aobjects`나 `aq()`를 쓴다
+([ADR-0019](../adr/0019-async-model.md)).
+
+- **`save()`, `delete()`, `refresh_from_db()`를 오버라이드한 모델**에는 같은 클래스에 `async def` 버전도 있어야 한다. 끝에서
+  `super()`를 부르면 되고 데코레이터는 필요 없다. 없으면 메서드가 `NotImplementedError`를 내고, `manage.py check`가 그 모델을 알려
+  준다(`asyncopation.W001`, `asyncopation.W002`).
+- **`obj.asave()`를 부르는 다른 코드**도 연결이 바뀐다. Django의 `transaction.atomic()` 안에서, 따라서 `TestCase` 안에서 이렇게 쓴 것은
+  그 트랜잭션에 들어가지 않는다([테스트](testing-KO.md)).
+- **새 모델의 마이그레이션**에는 `asyncopation.AsyncModel`이 기반 클래스로 적힌다. 패키지를 제거할 때 고쳐야 한다.
+
+```python
+class Article(AsyncModel, models.Model):
+    def save(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        super().save(*args, **kwargs)
+
+    async def asave(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        await super().asave(*args, **kwargs)
+```
+
+## 인스턴스를 다시 읽기
+
+```python
+from asyncopation import arefresh_from_db
+
+await arefresh_from_db(book)  # book.refresh_from_db()
+await arefresh_from_db(book, fields=["price"])
+await arefresh_from_db(book, from_queryset=Book.objects.select_for_update())  # async_atomic 안에서
+```
+
+Django와 같이 지연되지 않은 필드를 모두 다시 읽고 캐시된 관계를 버린다. `refresh_from_db()`나 `arefresh_from_db()`를 오버라이드한
+모델은 거부된다. 모델 자신의 메서드를 부른다.
 
 ## `save()`를 오버라이드한 모델
 
@@ -48,7 +98,7 @@ class Article(models.Model):
         await asave_base(self, *args, **kwargs)  # super().asave()는 스레드에서 저장한다
 ```
 
-`manage.py check`가 `aobjects`가 있으면서 아직 짝이 없는 모델을 알려 준다(`asyncopation.W001`). 데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
+`manage.py check`가 `aobjects`나 `AsyncModel`이 있으면서 아직 짝이 없는 모델을 알려 준다(`asyncopation.W001`). 데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
 정의한 모델도 거부된다. `AbstractBaseUser.save()`는 그대로 지원한다. 내부 단계(`save_base()`,
 `_do_update()`, base manager의 `_update()` 등)를 오버라이드한 클래스와, Django가 실행할 메서드(`create()`,
 `update()`, `get_or_create()` 등)를 오버라이드한 QuerySet이나 매니저 클래스도 거부된다. Django와

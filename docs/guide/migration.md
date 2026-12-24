@@ -28,10 +28,10 @@ one view at a time.
 | `await aprefetch_related_objects(books, "tags")` | `prefetch_related("tags")` on the QuerySet, or `afetch()` for a foreign key or one-to-one |
 | `await Book.objects.acreate(...)` | `await Book.aobjects.acreate(...)` |
 | `abulk_create()`, `abulk_update()`, `aupdate()`, `aget_or_create()`, `aupdate_or_create()` | the same name on `aq(qs)` or `aobjects` |
-| `await book.asave()` | `await asave(book)` |
+| `await book.asave()` | `await asave(book)`, or unchanged on an [`AsyncModel`](writing.md#asyncmodel-djangos-spelling) |
 | `await qs.adelete()` | `await aq(qs).adelete()` |
-| `await book.adelete()` | `await adelete(book)` |
-| `await book.arefresh_from_db(fields=["price"])` | `await Book.aobjects.aget(pk=book.pk)` (a new object) |
+| `await book.adelete()` | `await adelete(book)`, or unchanged on an `AsyncModel` |
+| `await book.arefresh_from_db(fields=["price"])` | `await arefresh_from_db(book, fields=["price"])`, or unchanged on an `AsyncModel` |
 | `await author.books.acreate(...)` | `await aq(author.books).acreate(...)` |
 | `await book.tags.aadd(tag)`, `aset()`, `aremove()`, `aclear()` | not yet: `acreate()` / `adelete()` rows of the `through` model |
 | `sync_to_async` around `transaction.atomic()` | `async with async_atomic():` |
@@ -58,7 +58,7 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers (`aad
 - **A block that hides a failure raises.** `async_atomic` raises `TransactionManagementError` where
   Django rolls back silently ([transactions](transactions.md)).
 - **A model that overrides `save()`** is refused until you say what the async version is (`@asave_override`). One that
-  overrides `delete()` is always refused ([writing](writing.md)).
+  overrides `delete()` is refused, unless it is an `AsyncModel` with an `adelete()` of its own ([writing](writing.md)).
 - **Tests.** Django's `TestCase` wraps a test in a transaction on Django's connection. Asyncopation does not see
   what the test created there, and what it writes is not rolled back. Use `TransactionTestCase`, or
   committed data ([testing](testing.md)).
@@ -74,8 +74,8 @@ Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either:
 - Databases: PostgreSQL, MySQL and MariaDB. SQLite and Oracle are not supported.
 - Django 6.1 only: Asyncopation uses internals of the ORM, so each Django minor needs its own release.
 - ASGI only: a pool belongs to an event loop, and under WSGI every async view runs in a loop of its own.
-- Not implemented: `raw()`, the many-to-many writes (`aadd()`, `aset()`, `aremove()`, `aclear()`), an async
-  `prefetch_related_objects()` and an async `refresh_from_db()`.
+- Not implemented: `raw()`, the many-to-many writes (`aadd()`, `aset()`, `aremove()`, `aclear()`) and an async
+  `prefetch_related_objects()`.
 - Refused with `NotImplementedError`, because the async version would skip your code: overrides of internal save steps,
   QuerySet or manager classes that override the method Django would call, `on_delete=SET(callable)`
   and custom `on_delete` handlers, and relation descriptors of your own.

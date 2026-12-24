@@ -5,7 +5,9 @@ composition and only adds async evaluation (ADR-0006); execution is delegated to
 ``asyncopation.engine``.
 """
 
+from asyncopation.query.model import AsyncModel
 from asyncopation.query.objects import AsyncObjects
 from asyncopation.query.queryset import AsyncQuerySet, aq
+from asyncopation.query.refresh import arefresh_from_db
 
-__all__ = ["AsyncObjects", "AsyncQuerySet", "aq"]
+__all__ = ["AsyncModel", "AsyncObjects", "AsyncQuerySet", "aq", "arefresh_from_db"]

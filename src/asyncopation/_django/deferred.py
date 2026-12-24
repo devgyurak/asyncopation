@@ -24,15 +24,8 @@ back through the class attribute (``getattr(instance, name)``), so ``FileDescrip
 # recorded when the id list is built, and the assignment skips an instance whose attname appeared,
 # or whose pk changed, while the query was awaited (Decision 8). A select-for-update base manager
 # is refused before any I/O.
-# Ported from django/db/models/base.py::Model.refresh_from_db @ 6.1.3
-# Changes: only the `fields=[attname]` call `DeferredAttribute.fetch_one` makes (`using` and
-# `from_queryset` None): the `fields is None` branches, `using` and the unused `deferred_fields` are
-# left out. Split around `db_instance_qs.get()` (the caller's `get_core`): `refresh_queryset` is the
-# part before it (None for the prefetched-objects early return), `write_back` the part after it,
-# which writes nothing when the attname appeared or the pk changed during the await (Decision 8),
-# and returns a `WriteBack` (the relation fields its loop processed) instead of nothing.
-# The write-back's two loops over `related_objects` and `private_fields` clear an entry named like
-# the one field loaded, which only a relation can be: kept for structure, untested.
+# `fetch_one`'s `refresh_from_db(fields=[attname])` is `_django.refresh`'s port; `write_back` writes nothing
+# when the attname appeared or the pk changed during the await (Decision 8), and returns a `WriteBack`.
 
 from __future__ import annotations
 
@@ -40,9 +33,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from django.db.models.constants import LOOKUP_SEP
-
-from asyncopation._django import in_bulk
+from asyncopation._django import in_bulk, refresh
 from asyncopation._django import query as dq
 from asyncopation._django.fetch import FETCH, Fetcher, LoadAttname
 from asyncopation._django.in_bulk import InBulk
@@ -123,28 +114,11 @@ def _refuse_base_manager(queryset: Any, model: Any, attname: str) -> None:
 def refresh_queryset(fetcher: Fetcher, instance: Any) -> Any:
     """``refresh_from_db(fields=[attname])`` up to ``db_instance_qs.get()``: the QuerySet to get, or
     None when the name was in the prefetched-objects cache (deleted there, nothing to query)."""
-    fields: Any = [fetcher.descriptor.field.attname]
-    prefetched_objects_cache: Any = getattr(instance, "_prefetched_objects_cache", ())
-    fields = set(fields)
-    for field in fields.copy():
-        if field in prefetched_objects_cache:
-            del prefetched_objects_cache[field]
-            fields.remove(field)
-    if not fields:
+    db_instance_qs, _fields = refresh.refresh_queryset(
+        instance, fields=[fetcher.descriptor.field.attname]
+    )
+    if db_instance_qs is None:
         return None
-    if any(LOOKUP_SEP in f for f in fields):
-        raise ValueError(
-            f'Found "{LOOKUP_SEP}" in fields argument. Relations and transforms are not allowed in'
-            " fields."
-        )
-
-    hints = {"instance": instance}
-    from_queryset = instance.__class__._base_manager.db_manager(None, hints=hints)
-
-    db_instance_qs = from_queryset.filter(pk=instance.pk)
-
-    # Use provided fields.
-    db_instance_qs = db_instance_qs.only(*fields)
     _refuse_base_manager(db_instance_qs, type(instance), fetcher.descriptor.field.attname)
     return db_instance_qs
 
@@ -177,35 +151,7 @@ def write_back(fetcher: Fetcher, instance: Any, db_instance: Any, key: Any) -> W
     write-back)."""
     if skips_write_back(fetcher, instance, key):
         return None
-    relations: set[str] = set()
-    fields = {fetcher.descriptor.field.attname}
-    non_loaded_fields = db_instance.get_deferred_fields()
-    for field in instance._meta.fields:
-        if field.attname in non_loaded_fields:
-            # This field wasn't refreshed - skip ahead.
-            continue
-        if field.concrete:
-            setattr(instance, field.attname, getattr(db_instance, field.attname))
-        # Clear or copy cached foreign keys.
-        if field.is_relation:
-            relations.add(field.name)
-            if field.is_cached(db_instance):
-                field.set_cached_value(instance, field.get_cached_value(db_instance))
-            elif field.is_cached(instance):
-                field.delete_cached_value(instance)
-
-    # Clear cached relations.
-    for rel in instance._meta.related_objects:
-        if rel.name in fields and rel.is_cached(instance):
-            rel.delete_cached_value(instance)
-
-    # Clear cached private relations.
-    for field in instance._meta.private_fields:
-        if field.name in fields and field.is_relation and field.is_cached(instance):
-            field.delete_cached_value(instance)
-
-    instance._state.db = db_instance._state.db
-    return WriteBack(frozenset(relations))
+    return WriteBack(refresh.write_back(instance, db_instance, {fetcher.descriptor.field.attname}))
 
 
 # -- fetch_many: values_list(attname, flat=True).in_bulk(pks) ---------------------------------

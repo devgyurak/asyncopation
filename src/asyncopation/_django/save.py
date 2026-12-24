@@ -37,13 +37,16 @@ from django.db.models.query_utils import DeferredAttribute
 from django.db.models.sql.subqueries import InsertQuery, UpdateQuery
 
 from asyncopation._django.managers import is_django_copy, manager_definitions
+from asyncopation._django.overrides import Own, is_async_model, nearest
 
 __all__ = [
     "SavePlan",
     "TableWrite",
     "Update",
     "after_save",
+    "asave_behind_the_mixin",
     "deferred_among",
+    "given_options",
     "insert_query",
     "inserted_fields",
     "link_parent",
@@ -66,7 +69,6 @@ __all__ = [
 
 # -- what may not be saved this way (ADR-0014 Decision 2) --------------------------------------------
 _DJANGO_SAVE = vars(Model)["save"]
-_DJANGO_ASAVE = vars(Model)["asave"]
 _DJANGO_STEPS = {
     name: vars(Model)[name]
     for name in ("save_base", "_save_parents", "_save_table", "_do_update", "_do_insert")
@@ -85,36 +87,64 @@ def _is_user_save(value: Any) -> bool:
     return (getattr(value, "__module__", None), getattr(value, "__qualname__", None)) == _USER_SAVE
 
 
-def _nearest(model: Any, name: str) -> tuple[int, Any] | None:
-    """The first class of ``model``'s MRO that defines ``save`` / ``asave`` itself (Django's own ones do
-    not count): its position and what it defines."""
+def _own_save(model: Any) -> Own | None:
+    """The model's own ``save()``. ``AbstractBaseUser``'s is ported (:func:`after_save`), so it does not
+    count, unless another class behind it overrides it too."""
     for position, klass in enumerate(model.__mro__):
-        value = vars(klass).get(name)
-        if value is None or value is _DJANGO_SAVE or value is _DJANGO_ASAVE or _is_user_save(value):
-            continue
-        return position, value
+        value = vars(klass).get("save")
+        if value is not None and value is not _DJANGO_SAVE and not _is_user_save(value):
+            return Own(position, klass, value)
     return None
+
+
+def _is_override(own: Own) -> bool:
+    """Whether an ``asave()`` ends in the base implementation: marked, or of an ``AsyncModel``."""
+    return getattr(own.value, _OVERRIDE, False) or is_async_model(own.klass)
 
 
 def own_asave(model: Any, what: str) -> bool:
     """Whether saving a ``model`` instance is its own ``asave()``'s work. ``NotImplementedError`` when the
     model has code of its own that neither it nor the base implementation would run."""
-    save, asave = _nearest(model, "save"), _nearest(model, "asave")
+    save, asave = _own_save(model), nearest(model, "asave")
     if asave is None:
         if save is None:
             return False
         problem = "overrides save(), which asyncopation cannot run on the event loop"
-    elif not getattr(asave[1], _OVERRIDE, False):
+    elif not _is_override(asave):
         problem = "defines an asave() that is not marked as an override for asyncopation"
-    elif save is not None and save[0] < asave[0]:
+    elif save is not None and save.position < asave.position:
         problem = "overrides save() below the class whose asave() it inherits"
     else:
         return True
+    advice = (
+        "that calls `await super().asave(**kwargs)`"
+        if is_async_model(model)
+        else "decorated with `@asyncopation.asave_override`, that calls"
+        " `await asyncopation.asave_base(self, **kwargs)`"
+    )
     raise NotImplementedError(
         f"{what} of a {model.__name__}: the model {problem}, and asyncopation does not skip it; define"
-        " `async def asave(self, **kwargs)` on the model, decorated with `@asyncopation.asave_override`,"
-        " that calls `await asyncopation.asave_base(self, **kwargs)` for the base implementation"
+        f" `async def asave(self, **kwargs)` on the model, {advice} for the base implementation"
     )
+
+
+def asave_behind_the_mixin(model: Any) -> bool:
+    """Whether ``AsyncModel.asave()`` hands over to an ``asave()`` of a class behind it, which must be a
+    marked override."""
+    behind = nearest(model, "asave", behind_the_mixin=True)
+    if behind is not None and not _is_override(behind):
+        raise NotImplementedError(
+            f"asave() of a {model.__name__}: the asave() of {behind.klass.__name__}, which does not derive"
+            " from AsyncModel, is not marked as an override for asyncopation; decorate it with"
+            " `@asyncopation.asave_override`"
+        )
+    own_asave(model, "asave()")
+    return behind is not None
+
+
+def given_options(options: dict[str, Any]) -> dict[str, Any]:
+    """Only what the caller gave: an override may take fewer arguments."""
+    return {k: v for k, v in options.items() if v is not None and v is not False}
 
 
 def refuse_steps(model: Any, what: str) -> None:

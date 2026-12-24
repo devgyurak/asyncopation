@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=5a272e140ea0 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=c525e62dcb18 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -16,6 +16,8 @@
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing-KO.md) |
 | `await asave_base(obj, ...)` | 모델 자신의 `asave()`가 `super().save()` 대신 부르는 것 |
 | `@asave_override` | 모델의 `async def asave()`를 그 `save()`의 async 버전으로 표시한다. 없는 모델은 [`manage.py check`](writing-KO.md#save를-오버라이드한-모델)가 `asyncopation.W001`로 알려 준다 |
+| `await arefresh_from_db(obj, *, using=None, fields=None, from_queryset=None)` | [`obj.refresh_from_db()`](writing-KO.md#인스턴스를-다시-읽기) |
+| `AsyncModel` | 믹스인. `class Book(AsyncModel, models.Model)`이면 [`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()`](writing-KO.md#asyncmodel-django의-이름-그대로)가 Asyncopation의 연결을 쓴다. `async def` 버전이 없는 오버라이드는 `manage.py check`가 `asyncopation.W001`, `asyncopation.W002`로 알려 준다 |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing-KO.md#삭제하기) |
 | `async_atomic(using=None, savepoint=True, durable=False)` | [`transaction.atomic`](transactions-KO.md). `async with`로 쓰거나 코루틴 함수의 데코레이터로 쓴다 |
 | `await on_commit(func, using=None, robust=False)` | 가장 바깥 블록이 커밋한 뒤 `func`를 실행한다 |

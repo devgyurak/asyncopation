@@ -324,6 +324,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] Async `Collector`: `aq(qs).adelete()` and `adelete(obj)` with every built-in `on_delete` rule, multi-table inheritance, `GenericRelation` and `pre_delete` / `post_delete` (#22, [ADR-0013](../adr/0013-async-collector-and-adelete.md))
 - [x] Django's own writes inside an open block raise, its reads warn, `allow_django_connection()` lets them pass ([ADR-0016](../adr/0016-django-connection-guard.md), Proposed)
 - [x] `asave(obj)`, `acreate()` and `abulk_create()`, with `pre_save` / `post_save` and the async twin of a model's own `save()` (#20, #23, [ADR-0014](../adr/0014-async-writes.md))
+- [x] `AsyncModel` (`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()` on our connection) and `arefresh_from_db(obj)` (#120, [ADR-0019](../adr/0019-async-model.md), Proposed)
 - [x] `aupdate()`, `abulk_update()`, `aget_or_create()` and `aupdate_or_create()` with Django's race handling (#21, [ADR-0014](../adr/0014-async-writes.md) Decision 12)
 
 ### Phase 6 checklist (benchmarks, docs, first release)

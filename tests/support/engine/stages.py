@@ -57,9 +57,11 @@ def compile_case_twice(name: str, alias: str) -> Recompiled:
 
 def materialized(name: str, alias: str) -> list[Any]:
     """What `materialize` builds from the case's fixed rows."""
-    queryset = QUERYSETS[name](alias)
+    return materialized_rows(QUERYSETS[name](alias), ROWS[name], alias)
+
+
+def materialized_rows(queryset: Any, rows: list[tuple[Any, ...]], alias: str) -> list[Any]:
     compiled = compile_query(queryset, make_wrapper(alias), alias=alias, autocommit=True)
-    rows = ROWS[name]
     assert all(len(row) == compiled.col_count for row in rows), "fixed rows do not fit the SELECT"
     return materialize(queryset, compiled, rows)
 
@@ -67,9 +69,10 @@ def materialized(name: str, alias: str) -> list[Any]:
 def django_materialized(name: str, alias: str) -> list[Any]:
     """What Django's own iterable builds from the same rows: `execute_sql` returns them (after the
     `as_sql` it would run), everything after that is Django's code."""
-    queryset = QUERYSETS[name](alias)
-    rows = ROWS[name]
+    return django_materialized_rows(QUERYSETS[name](alias), ROWS[name], alias)
 
+
+def django_materialized_rows(queryset: Any, rows: list[tuple[Any, ...]], alias: str) -> list[Any]:
     def execute_sql(self: SQLCompiler, *args: Any, **kwargs: Any) -> list[Any]:
         self.as_sql()
         return [rows]

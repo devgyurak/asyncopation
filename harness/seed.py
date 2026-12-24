@@ -431,7 +431,7 @@ def _field_zoo_rows() -> list[FieldZoo]:
                 "datetime": dt.datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=dt.UTC),
                 "time": dt.time(23, 59, 59, 999999), "duration": dt.timedelta(days=999_999),
                 "json": {"nested": {"list": [1, 2.5, None, True, "s"]}}, "binary": bytes(range(256)),
-                "ip": "2001:db8::1", "nullable_char": "set",
+                "ip": "2001:db8::1", "nullable_char": "set", "file": "zoo/max.txt",
             },
         ),
         FieldZoo(

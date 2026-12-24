@@ -196,6 +196,8 @@ class FieldZoo(models.Model):
     slug = models.SlugField()
     ip = models.GenericIPAddressField()
     nullable_char = models.CharField(max_length=10, null=True)
+    # Its descriptor converts what is assigned: instances are built by Django (ADR-0017).
+    file = models.FileField(upload_to="zoo", blank=True)
 
     class Meta:
         ordering = ["pk"]

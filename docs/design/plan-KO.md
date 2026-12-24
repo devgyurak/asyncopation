@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=b8c7f66257ba -->
+<!-- i18n: source=docs/design/plan.md source-sha256=ac27e403fb75 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -243,10 +243,10 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 ### 5.2 벤치마크
 
-같은 엔드포인트를 세 가지 구성으로 비교한다.
+같은 엔드포인트를 다음 구성으로 비교한다.
 
 1. WSGI + sync ORM
-2. ASGI + Django 코어 async ORM (`sync_to_async`)
+2. ASGI + Django 코어 async ORM (`sync_to_async`): 요청마다 새 연결, PostgreSQL에서는 Django의 풀을 쓰는 구성도 함께
 3. ASGI + Asyncopation
 
 - 도구: k6 또는 locust

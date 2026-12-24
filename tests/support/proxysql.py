@@ -305,6 +305,12 @@ async def _stops_answering(client: Any, *, within: float) -> bool:
     return False
 
 
+async def _client_ids() -> set[int]:
+    """Every client of the proxy: ours, Django's own connection and those of other programs."""
+    found = await admin_console("SELECT SessionID FROM stats_mysql_processlist")
+    return {int(row[0]) for row in found}
+
+
 async def _kill(killer: Any, number: int) -> str:
     error = await raised_by(rows(killer, f"KILL CONNECTION {number}"))
     return "ok" if error is None else type(error).__name__
@@ -315,7 +321,10 @@ async def kill_through_the_proxy(by: str) -> Killed:
     async with proxy_client() as target, proxy_client() as killer:
         await target.begin()
         thread = await thread_of(target)
-        if thread in (target.thread_id(), killer.thread_id()):  # the KILL would find a client
+        clients = await _client_ids()
+        if not {target.thread_id(), killer.thread_id()} <= clients:
+            raise RuntimeError(f"the proxy does not list its clients: {sorted(clients)}")
+        if thread in clients:  # the KILL would find a client
             raise RuntimeError(f"thread {thread} has the number of a client: run the test again")
         error = await _kill(killer, thread if by == "thread" else target.thread_id())
         return Killed(error, not await _stops_answering(target, within=2))

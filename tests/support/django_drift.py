@@ -29,6 +29,8 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
+from tests.support.lifecycle_scripts import run_isolated
+
 CLASSIFIER_PREFIX = "Framework :: Django :: "
 _MAX_MINOR_SPAN = 50
 _LOWER = frozenset({">=", ">", "~=", "=="})
@@ -256,8 +258,29 @@ def _requirement_named(dependency: str, package: str) -> Requirement | None:
     return None
 
 
+# Modules that import models of an app the test settings do not install.
+_NEEDS_APPS = {
+    "django.contrib.auth.middleware": ["django.contrib.contenttypes", "django.contrib.auth"]
+}
+
+
+def _import_problem_with_apps(module: str, name: str) -> str | None:
+    """:func:`import_problem` in a process of its own, with the apps installed."""
+    ran = run_isolated(
+        "import django\n"
+        "from django.conf import settings\n"
+        f"settings.configure(INSTALLED_APPS={_NEEDS_APPS[module]!r})\n"
+        "django.setup()\n"
+        f"import {module} as target\n"
+        f"print(hasattr(target, {name!r}))"
+    )
+    return None if ran.stdout == "True" else f"{module}.{name}: {ran.stdout or ran.stderr}"
+
+
 def import_problem(module: str, name: str) -> str | None:
     """Why ``module.name`` cannot be imported, or None. Name ``*`` checks the module only."""
+    if module in _NEEDS_APPS:
+        return _import_problem_with_apps(module, name)
     try:
         target = importlib.import_module(module)
     except Exception as exc:

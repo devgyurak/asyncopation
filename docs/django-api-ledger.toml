@@ -29,15 +29,15 @@
 # header, and an [[attribute]] name never accessed in src. tests/unit/django_drift checks every entry against Django.
 #
 #   [[dependency]] a third-party package whose runtime behaviour src/ depends on without importing
-#                 it (asgiref `Local` under `compile_scope`, ADR-0008). Fields: `package`,
+#                 more than its version (asgiref `Local` under `compile_scope`, ADR-0008). Fields: `package`,
 #                 `names` (dotted paths below the package, e.g. "local.Local"), `used_by`,
 #                 `reason`, `verified_against` (an exact release X.Y.Z; one row per package).
-#                 Not an A201/A202 subject (nothing is imported, so nothing can go stale);
+#                 Not an A201/A202 subject (no name of it is imported, so none can go stale);
 #                 tests/unit/django_drift checks that every name still resolves, that the
 #                 `used_by` files exist, that the installed version EQUALS `verified_against`
 #                 (bump the lock -> re-read the behaviour pins, then update it) and that
 #                 pyproject's requirement for the package admits both versions. If src starts
-#                 importing the package, move the row to [[internal]].
+#                 importing names of the package, move the row to [[internal]].
 #
 # Entry template:
 #   [[internal]]
@@ -212,7 +212,7 @@ used_by = ["src/asyncopation/_django/connections.py"]
 reason = """The handler's `Local(thread_critical=True)`; `getattr(connections._connections, \
 alias, default)` peeks the current context's wrapper without creating a real one. Its per-context \
 semantics are what `compile_scope` relies on; they are recorded in the asgiref [[dependency]] row \
-(asgiref is not imported by src, so it has no [[internal]] row) and pinned by \
+(src imports only asgiref's version, so it has no [[internal]] row) and pinned by \
 tests/unit/django_drift."""
 verified_against = "6.1.3"
 
@@ -1156,13 +1156,14 @@ signatures = { resolve_ref = "(self, name, allow_joins=True, reuse=None, summari
 # --------------------------------------------------------------------------- Runtime dependencies (#49)
 [[dependency]]
 package = "asgiref"
-names = ["local.Local", "sync.SyncToAsync"]
-used_by = ["src/asyncopation/_django/connections.py", "src/asyncopation/connection/executor.py"]
+names = ["local.Local", "sync.SyncToAsync", "sync.SyncToAsync.thread_sensitive_context", "sync.SyncToAsync.context_to_thread_executor", "sync.AsyncToSync.executors"]
+used_by = ["src/asyncopation/_django/connections.py", "src/asyncopation/connection/executor.py", "src/asyncopation/_django/threads.py"]
 reason = """`compile_scope` swaps a wrapper into Django's `ConnectionHandler._connections`, an \
 `asgiref.local.Local(thread_critical=True)`. In sync code it is a plain thread-local; inside a \
 running loop it is backed by a contextvar, so the swap is visible to awaited code and to tasks \
 created afterwards but not to the parent, siblings or any other thread (`asyncio.to_thread`, \
-`sync_to_async` either way, plain threads). src never imports asgiref; the dependency is runtime \
+`sync_to_async` either way, plain threads). src imports nothing from asgiref but its version (ADR-0018); the \
+dependency is runtime \
 behaviour, pinned by tests/unit/django_drift/test_asgiref_local_drift.py and \
 test_connection_handler_drift.py. The installed version must EQUAL `verified_against`. \
 Threads: a thread-critical `Local` keeps one contextvar per thread, so a context a thread \
@@ -1174,7 +1175,11 @@ the calling Context and writes the copy back when the sync call returns (`SyncTo
 `_restore_context`), which can overwrite the `pin()` mapping of a coroutine sharing that Context \
 (the async receivers of one `Signal.asend`); `connection/executor.py` keeps the owner's open pins \
 in `_live_pins` for that reason, pinned by tests/unit/connection/test_executor_shared_context.py \
-and test_executor_owner_pins.py (the `sync_to_async` writer)"""
+and test_executor_owner_pins.py (the `sync_to_async` writer). \
+ADR-0018: `_django/threads.py` reads which thread a `SyncToAsync` call would use, and whether it exists \
+(`AsyncToSync.executors`, `thread_sensitive_context`, `context_to_thread_executor`), from the two objects \
+Django's `adapt_method_mode` returns; pinned by the hop counts of tests/unit/asgi. Only with the series in its `_READ`: \
+read `SyncToAsync.__call__` again before changing it"""
 verified_against = "3.13.0"
 
 # -- #22 engine write primitives (ADR-0013 Decisions 7 and 8) ------------------------------------
@@ -1636,4 +1641,169 @@ module = "django.db.models.fields.related_descriptors"
 names = ["ForeignKeyDeferredAttribute"]
 used_by = ["src/asyncopation/_django/instances.py"]
 reason = "With `DeferredAttribute`, the only field descriptors of a plain model: on a new instance, whose relation cache is empty, its `__set__` (AST pinned in `REUSED`) writes `__dict__` and, for a value that is not None, creates the empty `_state.fields_cache` by asking it"
+verified_against = "6.1.3"
+
+# -- ASGI handler and middlewares (#119, ADR-0018) ---------------------------------------------------
+[[internal]]
+module = "django.core.handlers.asgi"
+names = ["ASGIHandler", "get_script_prefix"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "Base class of our handler, and the helper the ported `handle` calls"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.handlers.asgi"
+names = ["ASGIHandler.handle"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "Ported: `request_started`, `request_finished` and `response.close()` start a thread only when a connection of Django, another receiver, a cache or something to close needs it. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.http.response"
+names = ["HttpResponseBase"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "`close` by identity: an overridden or replaced one runs in the thread"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.http.response"
+names = ["HttpResponseBase.close"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "Ported without its signal (`_close_here`), whose receivers have nothing to do then. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[attribute]]
+owner = "django.http.response.HttpResponseBase"
+names = ["_resource_closers", "_handler_class"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "What `close()` closes (`request.close` only, otherwise the thread) and the sender of `request_finished`, both set by `BaseHandler`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.http.request.HttpRequest"
+names = ["_files"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "Set once a form was parsed: `HttpRequest.close()` closes the uploaded files in it, which may be temporary files, so a request with one is closed in the thread"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.dispatch.dispatcher.Signal"
+names = ["_live_receivers"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.signals"
+names = ["*"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "`request_started` / `request_finished`, documented signals of a module that is not"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.cache"
+names = ["caches"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "`caches.all(initialized_only=True)`: the caches of the request, whose `close()` runs at its end"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.cache.backends.base"
+names = ["BaseCache"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "`close` by identity: a backend that overrides it is closed in the thread"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.urls"
+names = ["set_script_prefix", "set_urlconf"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "What `handle` and the `reset_urlconf` receiver call"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.handlers.base"
+names = ["BaseHandler"]
+used_by = ["src/asyncopation/_django/threads.py"]
+reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's, called with `settings.MIDDLEWARE` replaced for the call"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.utils.deprecation"
+names = ["MiddlewareMixin.__acall__"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Ported: `process_request` and `process_response` run on the event loop unless the class says that they may block. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.middleware.security"
+names = ["SecurityMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: headers only (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.middleware.common"
+names = ["CommonMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: headers and the URLconf (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.middleware.csrf"
+names = ["CsrfViewMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: cookies; the check of an unsafe method runs in the thread (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.middleware.clickjacking"
+names = ["XFrameOptionsMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: a header (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.middleware.csp"
+names = ["ContentSecurityPolicyMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: headers (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.sessions.middleware"
+names = ["SessionMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.messages.middleware"
+names = ["MessageMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: creates the storage without reading it; storing runs in the thread (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.http.request.HttpRequest"
+names = ["_stream"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "The body, which `ASGIRequest.close()` closes: a `SpooledTemporaryFile` whose `_rolled` says that it is a file on disk, as `ASGIHandler.read_body` reads it; then it is closed in the thread"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.contrib.messages.storage.base.BaseStorage"
+names = ["used", "added_new"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Whether `update()` has something to store; a storage that is not Django's always runs in the thread"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.auth.middleware"
+names = ["AuthenticationMiddleware"]
+used_by = ["src/asyncopation/_django/auth_middleware.py"]
+reason = "Base class of ours: `request.user` and `request.auser` are prepared, not loaded (AST pinned in `REUSED`)"
 verified_against = "6.1.3"

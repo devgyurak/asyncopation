@@ -75,6 +75,10 @@ PORTED: Pins = {
     # A plain model's instances are built without them (ADR-0017, `_django/instances.py`).
     ("db/models/base.py", "Model.__init__"): ("7e0d1f2104c82d20",),
     ("db/models/base.py", "Model.from_db"): ("1a2359023b78e7e5",),
+    # The ASGI handler and its middlewares (ADR-0018, `_django/handler.py`, `_django/middleware.py`).
+    ("core/handlers/asgi.py", "ASGIHandler.handle"): ("7176e53b491e48c7",),
+    ("http/response.py", "HttpResponseBase.close"): ("374aba0edd3dcfc7",),
+    ("utils/deprecation.py", "MiddlewareMixin.__acall__"): ("186e808d973874ba",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
     # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
     # the peers list (#15, PR #85, ADR-0006 Decision 4).
@@ -245,6 +249,56 @@ GET_VARIANT_DIGESTS = {False: "e13b6e92a927a3fb", True: "7b00a12b8649a03f"}
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
 REUSED: Pins = {
+    # Called on the event loop by the ASGI handler, except where `_django/middleware.py` uses the
+    # thread (ADR-0018 Decision 2): they read and write headers, cookies and attributes.
+    ("http/request.py", "HttpRequest.close"): ("519d86e1f61fff02",),
+    ("middleware/security.py", "SecurityMiddleware.process_request"): ("89b45c5cbb88fc50",),
+    ("middleware/security.py", "SecurityMiddleware.process_response"): ("c671cebea8abf381",),
+    ("middleware/common.py", "CommonMiddleware.process_request"): ("777884fa5e844fdc",),
+    ("middleware/common.py", "CommonMiddleware.process_response"): ("956321dd04968196",),
+    ("middleware/clickjacking.py", "XFrameOptionsMiddleware.process_response"): (
+        "84a7d536f3aeabf8",
+    ),
+    ("middleware/csp.py", "ContentSecurityPolicyMiddleware.process_request"): ("578c979261f2d39a",),
+    ("middleware/csp.py", "ContentSecurityPolicyMiddleware.process_response"): (
+        "27c610c25b863199",
+    ),
+    ("middleware/csrf.py", "CsrfViewMiddleware.process_request"): ("78c4b65f7ed579aa",),
+    ("middleware/csrf.py", "CsrfViewMiddleware.process_view"): ("46164be9049b38ba",),
+    ("middleware/csrf.py", "CsrfViewMiddleware.process_response"): ("3fff28a8bed0cc28",),
+    ("contrib/sessions/middleware.py", "SessionMiddleware.process_request"): ("8d3cd3cb79611eaa",),
+    ("contrib/sessions/middleware.py", "SessionMiddleware.process_response"): ("c0e04d2ef912bad2",),
+    ("contrib/messages/middleware.py", "MessageMiddleware.process_request"): ("39890a4dad29c973",),
+    ("contrib/messages/middleware.py", "MessageMiddleware.process_response"): ("a25da5d5985833dd",),
+    ("contrib/messages/storage/base.py", "BaseStorage.update"): ("bc6ee5df49d5b1b7",),
+    ("contrib/auth/middleware.py", "AuthenticationMiddleware.process_request"): (
+        "07dc686ce2f14109",
+    ),
+    # The receivers the handler does not call when they have nothing to do, and what runs on the loop
+    # below the methods above.
+    ("db/__init__.py", "reset_queries"): ("24277d2299c72fbf",),
+    ("db/__init__.py", "close_old_connections"): ("6310ab4256fd92c7",),
+    ("core/cache/__init__.py", "close_caches"): ("48bbbf01cc6ec555",),
+    ("core/cache/backends/base.py", "BaseCache.close"): ("c09a03269beacbe5",),
+    ("core/handlers/base.py", "reset_urlconf"): ("930fef080fb219c3",),
+    ("core/handlers/asgi.py", "ASGIHandler.run_get_response"): ("71445b6680540711",),
+    ("core/handlers/asgi.py", "ASGIRequest.close"): ("51a0bf50e1b422d6",),
+    ("middleware/csrf.py", "CsrfViewMiddleware._accept"): ("2785bb065ed6b300",),
+    ("middleware/csrf.py", "CsrfViewMiddleware._get_secret"): ("09b9f79cfde266a8",),
+    ("middleware/csrf.py", "CsrfViewMiddleware._set_csrf_cookie"): ("95603b8682f63705",),
+    ("contrib/sessions/backends/base.py", "SessionBase.__init__"): ("dfb052b2837a048b",),
+    ("contrib/sessions/backends/base.py", "SessionBase.is_empty"): ("1c2d43ba8b39a620",),
+    ("contrib/sessions/backends/cache.py", "SessionStore.__init__"): ("2a8e282e5ce42b3e",),
+    ("contrib/sessions/backends/cached_db.py", "SessionStore.__init__"): ("2a8e282e5ce42b3e",),
+    ("contrib/sessions/backends/file.py", "SessionStore.__init__"): ("89100974c833c6fa",),
+    ("contrib/sessions/backends/db.py", "SessionStore.__init__"): ("bef1a5d194fa2546",),
+    ("contrib/messages/storage/base.py", "BaseStorage.__init__"): ("192423f063683775",),
+    ("contrib/messages/storage/cookie.py", "CookieStorage.__init__"): ("9081c44af84ae965",),
+    ("contrib/messages/storage/fallback.py", "FallbackStorage.__init__"): ("c279e733d2ece194",),
+    ("contrib/messages/storage/session.py", "SessionStorage.__init__"): ("b6dac869161029e4",),
+    # What the handler leaves to Django: loading the middlewares, and the thread of the request.
+    ("core/handlers/base.py", "BaseHandler.load_middleware"): ("5bd3dcfc4e050707",),
+    ("core/handlers/base.py", "BaseHandler.adapt_method_mode"): ("9078530bbc693758",),
     ("db/models/query.py", "get_prefetcher"): (
         "7ecec15d124d64cc",
         # Django main, reviewed 2026-11-30 (main at 7028aa69a231): 816ea69cb8d2 "Refs #30949 --
@@ -439,6 +493,47 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
         "db/models/sql/compiler.py",
         "SQLUpdateCompiler.execute_returning_sql",
     ),
+    ("db/__init__.py", "reset_queries"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("db/__init__.py", "close_old_connections"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("core/cache/__init__.py", "close_caches"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("core/handlers/base.py", "reset_urlconf"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("core/handlers/asgi.py", "ASGIRequest.close"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("contrib/sessions/backends/base.py", "SessionBase.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/cache.py", "SessionStore.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/cached_db.py", "SessionStore.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/file.py", "SessionStore.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.__init__"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.is_empty"): (
+        "contrib/sessions/middleware.py",
+        "SessionMiddleware",
+    ),
+    ("contrib/messages/storage/cookie.py", "CookieStorage.__init__"): (
+        "contrib/messages/middleware.py",
+        "MessageMiddleware",
+    ),
+    ("contrib/messages/storage/fallback.py", "FallbackStorage.__init__"): (
+        "contrib/messages/middleware.py",
+        "MessageMiddleware",
+    ),
+    ("contrib/messages/storage/session.py", "SessionStorage.__init__"): (
+        "contrib/messages/middleware.py",
+        "MessageMiddleware",
+    ),
 }
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
@@ -446,6 +541,8 @@ PORT_FILES = (
     "_django/prefetch.py",
     "_django/lookups.py",
     "_django/instances.py",
+    "_django/handler.py",
+    "_django/middleware.py",
     "engine/prefetch.py",
     "engine/deferred.py",
     "_django/query.py",

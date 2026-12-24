@@ -20,7 +20,7 @@ read from `ASYNCOPATION_DB_ROOT_PASSWORD` when set.
 `ASYNCOPATION_DB_NAME` (the e2e/bench servers point at the test database),
 `ASYNCOPATION_DB_USER` (default `asyncopation`; the e2e lifespan server on MySQL/MariaDB logs in as
 its own `e2e_<epoch>_<hex>` user so its processlist sessions are countable),
-`ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` (the pool's `max_size`; on PostgreSQL it turns on
+`ASYNCOPATION_ASGI_HANDLER` (`django`: the site runs on Django's ASGI handler, not ours), `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` (the pool's `max_size`; on PostgreSQL it turns on
 Django's pool too) and `ASYNCOPATION_LOG_LEVEL` (the root logger level, default `WARNING`).
 
 ```bash

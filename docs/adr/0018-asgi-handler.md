@@ -3,8 +3,8 @@
 - Status: Proposed
 - Date: 2026-12-24
 - Deciders: maintainer (@devgyurak) - decided on 2026-12-24 that the handler and the middlewares go into 0.1.0 (#119).
-  Acceptance of this text, and of Decision 4 in particular (a call goes to a thread through Django's own adapter), is
-  to be confirmed by the maintainer
+  On the same day the maintainer allowed the thread hop of Decision 4 as an exception to non-negotiable 1. Acceptance of
+  the rest of this text is to be confirmed by the maintainer
 - Architect review: not run; reviewed with the code in the PR
 - Clarifies: [ADR-0004](0004-lifecycle-and-registry.md) Decision 7 (`LifespanApp` wraps this handler as it wraps Django's)
   and [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 4 (no async copies of Django's functions: here
@@ -65,15 +65,14 @@ Option C.
 
    The sender of both signals is Django's `ASGIHandler`, for receivers that are connected for that class.
 4. **How a call goes to the thread.** Through `BaseHandler.adapt_method_mode()`, the method with which Django's handler
-   wraps every synchronous middleware, in one function (`_django.threads.as_django_runs_it`), the only one that makes calls. What it returns is asgiref's
-   `sync_to_async(function, thread_sensitive=True)`: **this is a thread hop in `src/`, which non-negotiable 1 forbids and
-   whose list of exceptions is closed.** The guards A101 and A102 are unchanged, and do not see it, because the import is
-   Django's. The reasons to allow it: Django's handler makes the same hop for the same calls, this one only leaves some
+   wraps every synchronous middleware, in one function (`_django.threads.as_django_runs_it`), the only one that makes
+   calls. What it returns is asgiref's `sync_to_async(function, thread_sensitive=True)`: **this is a thread hop in `src/`,
+   which non-negotiable 1 forbids. The maintainer allowed it on 2026-12-24 as an exception; the list stays closed for
+   others.** The guards A101 and A102 are unchanged, and do not see it, because the import is Django's. The reasons to allow it: Django's handler makes the same hop for the same calls, this one only leaves some
    of them out; none of our queries goes through it; without it a synchronous part would have to run on the event loop,
-   or every request would have to keep its thread. The alternative is to publish the handler as a package of its own.
-   **Whether it is allowed is the maintainer's decision.** Until then it is confined: only `_django.handler` and
-   `_django.middleware` may import `_django.threads` (import-linter), and no other file may name `adapt_method_mode`
-   (guard A106). When this ADR is Accepted, `AGENTS.md`, `docs/architecture.md` (Invariants) and
+   or every request would have to keep its thread. The alternative was to publish the handler as a package of its own.
+   It is confined: only `_django.handler` and `_django.middleware` may import `_django.threads` (import-linter), and no
+   other file may name `adapt_method_mode` (guard A106). `AGENTS.md`, `docs/architecture.md` (Invariants) and
    `.agents/rules/architecture.md` list it with the other exceptions.
 
    The same module asks whether the request has a thread, by reading what `SyncToAsync.__call__` reads, from the objects that

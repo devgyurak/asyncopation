@@ -306,9 +306,9 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 
 ## Invariants
 
-1. No thread hops: no `sync_to_async`, threads or executors in `src/`. ADR-0018 (Proposed) asks the maintainer for one
-   exception, which is in the code but not accepted yet: the ASGI handler sends what may block to the request's thread
-   through Django's `adapt_method_mode`, as Django's handler does. Only `_django.handler` and `_django.middleware` may use it
+1. No thread hops: no `sync_to_async`, threads or executors in `src/`. There is one exception, allowed by the maintainer
+   on 2026-12-24 (ADR-0018 Decision 4): the ASGI handler sends what may block to the request's thread
+   through Django's `adapt_method_mode`, as Django's handler does. Our queries never use it. Only `_django.handler` and `_django.middleware` may use it
    (import-linter, A106).
 2. No Django sync connection/transaction machinery in `src/`. There are three exceptions: the
    synchronous `compile_scope` swap of `connections[alias]` in `_django.connections` (ADR-0008; no

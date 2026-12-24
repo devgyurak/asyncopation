@@ -1,7 +1,7 @@
 """Load benchmark orchestrator: WSGI+sync vs ASGI+core async vs ASGI+Asyncopation.
 
     uv run python -m bench.run --configs wsgi,asgi-core,asgi-core-pool,asyncopation \
-        --scenarios single,gather,nplus1,write --duration 20s --vus 50 --workers 4
+        --scenarios single,gather,nplus1,write --duration 10s --vus 50 --workers 4
 
 Per (config, scenario): start the server, wait for /ready/, probe the endpoint (configs that
 cannot serve it yet are reported as unavailable), run k6 (native binary if on PATH, otherwise
@@ -22,7 +22,8 @@ two pools.
 
 `asgi-core` uses up the ports of the machine: every closed connection keeps its local port for 30 s on macOS and
 60 s on Linux (TIME_WAIT), and macOS has 16384 of them. So the runner waits that long after each of its rows,
-and its rate times `--duration` has to stay below that number: 10 s is safe on macOS, 20 s was not.
+and its rate times `--duration` has to stay below that number: with 10 s up to about 1600 requests per second on macOS.
+Above it requests fail, and the row says so.
 
 A row in which more than 0.1 % of the requests failed is reported as `failed-requests`, not `ok`: a request
 that fails early is fast, so its latency says nothing.
@@ -51,7 +52,6 @@ from bench.db import BENCH_DB, BENCH_DB_USER, ROOT, bench_env, ensure_bench_db, 
 
 RESULTS = ROOT / "bench/results"
 MAX_ERROR_RATE = 0.001
-TIME_WAIT_S = 32 if sys.platform == "darwin" else 62
 WSGI_CONN_MAX_AGE = 600
 POOLED = {"asgi-core-pool", "asyncopation"}
 _CORE = [
@@ -109,9 +109,18 @@ def unavailable(config: str, vendor: str) -> str | None:
     return None
 
 
-def cool_down(config: str) -> int:
+def cool_down(config: str, platform: str = sys.platform) -> int:
     """Seconds until the ports of the connections this config opened are free again."""
-    return TIME_WAIT_S if config == "asgi-core" else 0
+    if config != "asgi-core":
+        return 0
+    return 32 if platform == "darwin" else 62
+
+
+def k6_result(returncode: int | None, summary: Path) -> dict[str, Any]:
+    """The status and the numbers of a finished k6 run."""
+    if returncode not in (0, 99) or not summary.exists():  # 99 = thresholds crossed, still valid
+        return {"status": "error", "reason": f"k6 exited with {returncode}, see its output"}
+    return outcome(parse_summary(summary))
 
 
 def outcome(measured: dict[str, float]) -> dict[str, Any]:
@@ -303,15 +312,11 @@ async def run_one(
         await k6.wait()
         stop.set()
         await sampler
-        if (
-            k6.returncode not in (0, 99) or not summary.exists()
-        ):  # 99 = thresholds crossed, results still valid
-            return row | {
-                "status": "error",
-                "reason": f"k6 exited with {k6.returncode}, see its output",
-            }
+        result = k6_result(k6.returncode, summary)
+        if result["status"] == "error":
+            return row | result
         return row | {
-            **outcome(parse_summary(summary)),
+            **result,
             "db_conn_peak": max(samples.connections, default=0),
             "db_conn_avg": statistics.fmean(samples.connections) if samples.connections else 0,
             "rss_peak_mb": max(samples.rss_mb, default=0.0),

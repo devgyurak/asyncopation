@@ -12,9 +12,10 @@ configs with each other on one machine; they do not say how fast your applicatio
   for these databases, so this contains the cost of a new connection per request.
 - **Against WSGI with the synchronous ORM:** no general gain. WSGI was often as fast or faster, most clearly for `nplus1` on
   every database. Asynchronous code is for requests that wait (other services, long-lived connections, many clients);
-  these requests are short, and the database is on the same machine.
-- **`gather` on MySQL and MariaDB has a long tail:** p95 is higher than with WSGI in most runs. When every connection is in use,
-  the asyncmy pool can hand a free one to a new request before one that is already waiting (#115).
+  these requests are short, and the database is on the same machine. On a GitHub runner with 4 CPUs (one run, PostgreSQL) WSGI had
+  1.3-1.6 times the throughput of Asyncopation; the comparison with Django's pool looked the same as here.
+- **`gather` and `nplus1` on MySQL and MariaDB have a long tail:** p95 is higher than with WSGI in 8 and in 10 of 10 runs. The
+  probable cause is that the asyncmy pool can hand a free connection to a new request before one that is already waiting (#115).
 
 ## Configs
 
@@ -28,19 +29,21 @@ configs with each other on one machine; they do not say how fast your applicatio
 | Scenario | Request |
 |---|---|
 | `single` | one row by primary key |
-| `gather` | three independent queries: at the same time in the ASGI configs, one after the other in `wsgi` |
+| `gather` | three independent queries: `asyncio.gather()` in the ASGI configs. Only Asyncopation runs them at the same time: Django's async ORM and `wsgi` run them one after the other |
 | `nplus1` | 20 books and their authors in two queries (`prefetch_related()`, or `afetch()` on the first book) |
 | `write` | an insert in a savepoint in a transaction, with a commit hook |
 
 ## Method
 
-- k6 with 50 virtual users and no pause between requests, 10 s per row after a warm-up of 200 requests.
+- k6 1.8.3 in Docker with 50 virtual users and no pause between requests, 10 s per row after a warm-up of 200 requests.
+  `asgi-core` rows are followed by a pause of 32 s, until their ports are free again.
 - Five runs, each with the configs in another order. A number is the **median of the five runs**, and the range is
   the lowest and highest run. No request failed.
 - Machine: Apple M5 Pro (15 cores), 24 GiB RAM, macOS 27.3.1. The servers, k6 and the databases (PostgreSQL 17, MySQL 8.4,
-  MariaDB 11.8 in Docker, their data in memory) shared it.
+  MariaDB 11.8 in Docker) shared it. The databases keep their data in memory and do not wait for the disk (`fsync` off), so `write` is
+  faster than on a real server. Do not compare the databases with each other.
 - Python 3.13, Django 6.1.3, psycopg 3.3.9, asyncmy 0.2.18, mysqlclient 2.3.2, uvicorn 0.54 (uvloop, httptools), gunicorn 27.0.
-- **The machine was not quiet.** Other software used about 3 cores all the time, and the load changed between runs. That is why
+- **The machine was not quiet.** Other software was running, and the load average before a row was between 10 and 94 on 15 cores. That is why
   the ranges are wide: do not read anything into a difference that is smaller than they are.
 - Not measured: a database across a network, more than one machine, third-party pools in front of Django.
 
@@ -109,8 +112,14 @@ interleaved rounds (two runs per database):
 
 | Driver | Against | CPU time |
 |---|---|---|
-| PostgreSQL | psycopg and its pool | 0.92-1.08 times |
-| MySQL, MariaDB | asyncmy and its pool | mostly 1.1-1.45 times; about 5.5 µs per query without a server |
+| PostgreSQL | `pool.connection()` of psycopg's pool | 0.92-1.08 times |
+| PostgreSQL | `pool.getconn()`, without the context manager | 0.95-1.14 times |
+| MySQL, MariaDB | asyncmy and its pool | mostly 1.1-1.45 times |
+
+Without a server (the statement answers at once), the MySQL driver takes about 3.5 µs per query and the direct call 0.3 µs.
+Of the 3.2 µs between them, about 2 µs are two `asyncio.timeout()` blocks, one around taking a connection and one around
+its reset when it goes back; the rest is the reset itself, formatting and encoding the statement, and the context manager.
+On a busy machine the same measurement gave 5.5 µs. The PostgreSQL driver adds 0.6-0.8 µs in the same way.
 
 With one client and no HTTP, `adelete()` of an author with 120 dependent rows takes 1.26-1.29 times the CPU of Django's.
 

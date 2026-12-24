@@ -1,12 +1,22 @@
 """How each config of the load benchmark connects, and which rows count as a result (bench/run.py)."""
 
 import os
+from argparse import Namespace
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
 from bench.compare import compare
-from bench.run import cool_down, k6_command, outcome, server_command, unavailable
+from bench.run import (
+    cool_down,
+    k6_command,
+    k6_result,
+    main_async,
+    outcome,
+    server_command,
+    unavailable,
+)
 from tests.support.bench_settings import noio_rows, server_database
 
 ROW = {
@@ -76,9 +86,30 @@ def test_a_config_that_keeps_its_connections_needs_no_cool_down(config):
     assert cool_down(config) == 0
 
 
-def test_a_connection_per_request_needs_its_ports_back():
-    # when / then: TIME_WAIT lasts 30 s on macOS, 60 s on Linux
-    assert cool_down("asgi-core") > 30
+@pytest.mark.parametrize(("platform", "time_wait"), [("darwin", 30), ("linux", 60)])
+def test_a_connection_per_request_needs_its_ports_back(platform, time_wait):
+    # when / then
+    assert cool_down("asgi-core", platform) > time_wait
+
+
+async def test_the_runner_cools_down_after_each_row(monkeypatch):
+    # given
+    slept = AsyncMock()
+    monkeypatch.setattr("bench.run.asyncio.sleep", slept)
+    monkeypatch.setattr("bench.run.run_one", AsyncMock(return_value={}))
+    args = Namespace(configs="asgi-core,wsgi", scenarios="single")
+    # when
+    await main_async(args, (1, 2))
+    # then
+    assert [call.args[0] for call in slept.await_args_list] == [cool_down("asgi-core"), 0]
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_a_k6_run_without_a_result_is_an_error_row(tmp_path, returncode):
+    # when
+    row = k6_result(returncode, tmp_path / "not-written.json")
+    # then
+    assert row["status"] == "error"
 
 
 def test_k6_writes_its_summary_as_the_user_of_the_runner(monkeypatch):

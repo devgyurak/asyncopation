@@ -111,7 +111,7 @@ Requests per second and p95 latency of one Django site, 50 concurrent clients, m
 | PostgreSQL | WSGI, sync ORM | ASGI, Django async | ASGI, Django async + its pool | ASGI, Asyncopation |
 |---|---|---|---|---|
 | One row by primary key | 3,261 / 26 ms | 982 / 82 ms | 2,908 / 28 ms | 2,996 / 24 ms |
-| Three queries at the same time (one after the other in WSGI) | 2,260 / 39 ms | 740 / 122 ms | 1,890 / 43 ms | 2,150 / 30 ms |
+| Three independent queries (only Asyncopation runs them at the same time) | 2,260 / 39 ms | 740 / 122 ms | 1,890 / 43 ms | 2,150 / 30 ms |
 | 20 rows and a relation | 2,136 / 52 ms | 851 / 87 ms | 1,883 / 45 ms | 1,730 / 46 ms |
 | Insert in a transaction | 2,125 / 44 ms | 897 / 86 ms | 2,144 / 40 ms | 2,311 / 31 ms |
 | Database connections (peak) | 40 | 46-51 | 40 | 38-40 |
@@ -120,7 +120,7 @@ Requests per second and p95 latency of one Django site, 50 concurrent clients, m
 | MySQL | WSGI, sync ORM | ASGI, Django async | ASGI, Asyncopation |
 |---|---|---|---|
 | One row by primary key | 3,416 / 24 ms | 742 / 100 ms | 4,190 / 25 ms |
-| Three queries at the same time (one after the other in WSGI) | 2,477 / 42 ms | 691 / 87 ms | 2,346 / 88 ms |
+| Three independent queries (only Asyncopation runs them at the same time) | 2,477 / 42 ms | 691 / 87 ms | 2,346 / 88 ms |
 | 20 rows and a relation | 2,267 / 40 ms | 739 / 109 ms | 2,022 / 55 ms |
 | Insert in a transaction | 2,669 / 34 ms | 814 / 83 ms | 2,914 / 33 ms |
 | Database connections (peak) | 39-40 | 43-51 | 39-40 |

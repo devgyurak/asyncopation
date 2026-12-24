@@ -1,4 +1,5 @@
-"""One result out of several runs of ``bench.run``: the median of every number, and the range of the runs.
+"""One result out of several runs of ``bench.run``: the median of every number (the highest error rate), and the
+range of the runs.
 
 Usage:
     uv run python -m bench.combine bench/baseline/postgresql.json bench/results/load-A.json bench/results/load-B.json ...
@@ -25,6 +26,8 @@ def combine(runs: list[dict[str, Any]], machine: str | None = None) -> dict[str,
     """The rows in the order of the first run. A row that is not ``ok`` in every run is no result: the first
     one that is not is kept."""
     metas = [run["meta"] for run in runs]
+    if any("timestamp" not in meta for meta in metas):
+        raise ValueError("a combined result cannot be combined again")
     if any(meta.get(key) != metas[0].get(key) for meta in metas for key in SAME):
         raise ValueError(f"the runs differ in one of {', '.join(SAME)}")
     tables = [{(r["config"], r["scenario"]): r for r in run["results"]} for run in runs]
@@ -46,7 +49,10 @@ def _row(rows: list[dict[str, Any]]) -> dict[str, Any]:
     for key, value in rows[0].items():
         if isinstance(value, (int, float)):
             combined[key] = statistics.median(row[key] for row in rows)
+    combined["error_rate"] = max(row["error_rate"] for row in rows)
     for key in RANGES:
+        if any(key not in row for row in rows):
+            raise ValueError(f"a run without {key}: it is from an older bench.run")
         combined[f"{key}_range"] = [min(r[key] for r in rows), max(r[key] for r in rows)]
     return combined
 

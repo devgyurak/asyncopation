@@ -19,10 +19,7 @@ jobs:
       - run: make db-up SERVICES=postgres
       - run: make bench-micro
       - run: make bench BENCH_ARGS="--duration ${{ inputs.duration || '10s' }} --vus 50"
-      - name: compare with baseline (informational on shared runners)
-        if: hashFiles('bench/baseline/postgresql.json') != ''
-        continue-on-error: true
-        run: uv run python -m bench.compare bench/baseline/postgresql.json "$(ls -t bench/results/load-*.json | head -1)"
+      # No comparison with bench/baseline/: those numbers are from another machine.
       - uses: actions/upload-artifact@v4
         with:
           name: bench-results

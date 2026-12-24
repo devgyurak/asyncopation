@@ -140,7 +140,7 @@ says to disable persistent connections under ASGI and to use the backend's pool,
 
 **Ports:** `asgi-core` closes a connection per request, and each keeps its local port for 30 s (macOS) or 60 s
 (Linux). The runner waits that long after each of its rows. Keep its req/s times `--duration` below the number of ports (16384 on
-macOS): 10 s is safe, 20 s was not.
+macOS): 10 s is enough for about 1600 req/s, 20 s was too long.
 
 A row in which more than 0.1 % of the requests failed has the status `failed-requests` instead of `ok`: find
 the cause and run it again. Results from before this split (every config with `CONN_MAX_AGE=600`, 4 `wsgi`
@@ -168,7 +168,7 @@ The median and range of every number. Give `--configs` in another order in each 
 that is not quiet.
 
 ## Updating the baseline
-Only after a reviewed perf change, on a machine as quiet as you can get it (say so in `--machine` if it is not):
+The maintainer decides about it (`docs/workflow.md`). Only after a reviewed perf change, on a machine as quiet as you can get it (say so in `--machine` if it is not):
 write a combined result to `bench/baseline/<backend>.json`, update the tables of `docs/benchmarks.md` and of the README (they quote
 the baselines) and commit with `perf: update <backend> baseline` explaining why.
 

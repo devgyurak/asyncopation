@@ -2,7 +2,8 @@
 
 `<backend>.json` (e.g. `postgresql.json`) holds the reference result for `bench.compare`.
 Baselines are machine-specific: record the machine in `meta.machine` and only replace a
-baseline from the same machine class, on `main`, following the `perf-bench` skill.
+baseline from the same machine class, after a reviewed perf change, following the `perf-bench` skill. The maintainer
+decides about an update (`docs/workflow.md`).
 
 The committed files are the median of five runs (`bench.combine`), and [`docs/benchmarks.md`](../../docs/benchmarks.md) and the
 README quote them: update them together. They are from a machine that was not quiet: `rps_range`, `p95_ms_range` and

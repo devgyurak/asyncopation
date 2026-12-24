@@ -66,6 +66,41 @@ def load_run(**changes: Any) -> dict[str, Any]:
     return {"kind": "load", "meta": meta | in_meta, "results": [row | in_row]}
 
 
+def _baseline(backend: str) -> list[dict[str, Any]]:
+    data = json.loads((ROOT / f"bench/baseline/{backend}.json").read_text())
+    return [row for row in data["results"] if row["status"] == "ok"]
+
+
+def report_rows(backend: str) -> list[str]:
+    """The table rows of ``docs/benchmarks.md`` that the baseline of ``backend`` gives."""
+    lines = []
+    for r in _baseline(backend):
+        (low, high), (fast, slow) = r["rps_range"], r["p95_ms_range"]
+        lines.append(
+            f"| `{r['scenario']}` | `{r['config']}` | {r['rps']:.0f} | {low:.0f}-{high:.0f} "
+            f"| {r['p50_ms']:.0f} | {r['p95_ms']:.0f} | {fast:.0f}-{slow:.0f} | {r['p99_ms']:.0f} "
+            f"| {r['db_conn_peak']:.0f} | {r['rss_peak_mb']:.0f} |"
+        )
+    return lines
+
+
+def readme_cells(backend: str) -> list[str]:
+    """The number columns of the README table of ``backend``, one string per scenario."""
+    rows = _baseline(backend)
+    scenarios = dict.fromkeys(r["scenario"] for r in rows)
+    return [
+        " | ".join(
+            f"{r['rps']:,.0f} / {r['p95_ms']:.0f} ms" for r in rows if r["scenario"] == scenario
+        )
+        for scenario in scenarios
+    ]
+
+
+def missing_lines(expected: list[str], document: str) -> list[str]:
+    text = (ROOT / document).read_text()
+    return [line for line in expected if line not in text]
+
+
 async def noio_rows(impl: str) -> Any:
     """What one operation of the ``mysqldriver.noio`` benchmark reads from its fake pool."""
     from asyncopation.drivers.mysql.settings import build_config

@@ -111,7 +111,7 @@ async def rename(request, pk):
 | PostgreSQL | WSGI, 동기 ORM | ASGI, Django 비동기 | ASGI, Django 비동기 + 자체 풀 | ASGI, Asyncopation |
 |---|---|---|---|---|
 | 기본 키로 한 행 조회 | 3,261 / 26 ms | 982 / 82 ms | 2,908 / 28 ms | 2,996 / 24 ms |
-| 쿼리 세 개 동시 실행 (WSGI는 차례로) | 2,260 / 39 ms | 740 / 122 ms | 1,890 / 43 ms | 2,150 / 30 ms |
+| 독립된 쿼리 세 개 (Asyncopation만 동시에 실행) | 2,260 / 39 ms | 740 / 122 ms | 1,890 / 43 ms | 2,150 / 30 ms |
 | 20행과 관계 하나 | 2,136 / 52 ms | 851 / 87 ms | 1,883 / 45 ms | 1,730 / 46 ms |
 | 트랜잭션 안의 insert | 2,125 / 44 ms | 897 / 86 ms | 2,144 / 40 ms | 2,311 / 31 ms |
 | DB 커넥션 (최대) | 40 | 46-51 | 40 | 38-40 |
@@ -120,7 +120,7 @@ async def rename(request, pk):
 | MySQL | WSGI, 동기 ORM | ASGI, Django 비동기 | ASGI, Asyncopation |
 |---|---|---|---|
 | 기본 키로 한 행 조회 | 3,416 / 24 ms | 742 / 100 ms | 4,190 / 25 ms |
-| 쿼리 세 개 동시 실행 (WSGI는 차례로) | 2,477 / 42 ms | 691 / 87 ms | 2,346 / 88 ms |
+| 독립된 쿼리 세 개 (Asyncopation만 동시에 실행) | 2,477 / 42 ms | 691 / 87 ms | 2,346 / 88 ms |
 | 20행과 관계 하나 | 2,267 / 40 ms | 739 / 109 ms | 2,022 / 55 ms |
 | 트랜잭션 안의 insert | 2,669 / 34 ms | 814 / 83 ms | 2,914 / 33 ms |
 | DB 커넥션 (최대) | 39-40 | 43-51 | 39-40 |

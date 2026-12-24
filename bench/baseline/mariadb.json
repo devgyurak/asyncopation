@@ -2,7 +2,7 @@
   "kind": "load",
   "meta": {
     "backend": "mariadb",
-    "machine": "Apple M5 Pro (15 cores), 24 GiB RAM, macOS 27.3.1; Docker Desktop 29.8.0 with 15 CPUs and 15.6 GiB; databases, k6 and servers on the same machine; not quiet: other software used about 3 cores all the time (see load_before)",
+    "machine": "Apple M5 Pro (15 cores), 24 GiB RAM, macOS 27.3.1; Docker Desktop 29.8.0 with 15 CPUs and 15.6 GiB; databases, k6 and servers on the same machine; not quiet: other software was running (see load_before_range)",
     "duration": "10s",
     "vus": 50,
     "workers": 4,

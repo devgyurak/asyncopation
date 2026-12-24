@@ -20,7 +20,7 @@ from asyncopation.drivers.mysql import driver as driver_module
 from asyncopation.drivers.mysql import kill
 from tests.support.aio import wait_until
 from tests.support.mysql_driver_drift import offline_my_driver
-from tests.support.mysql_fakes import FakePool, asyncmy_error, lost_connection
+from tests.support.mysql_fakes import FakePool, asyncmy_error, lost_connection, use_pool
 
 LOGGER = "asyncopation.drivers.mysql"
 REQUEST_VARIABLE: contextvars.ContextVar[str] = contextvars.ContextVar("request", default="none")
@@ -148,7 +148,8 @@ class KillEnv:
         return self.driver._killer
 
     def serve(self, *raws: Any) -> FakePool:
-        pool = self.driver._pool = FakePool(list(raws))
+        pool = FakePool(list(raws))
+        use_pool(self.driver, pool)
         return pool
 
     async def drop(self, *raws: Any) -> list[bool]:
@@ -370,7 +371,7 @@ async def close_with_a_queued_kill(outcome: Any = None) -> Closed:
             worker = killer._worker
             await env.drop(FakeSession(7))
             killer._sessions[late] = kill.Session(8, "a", STARTED)
-            env.driver._pool = _ClosablePool()
+            use_pool(env.driver, _ClosablePool())
             started = time.monotonic()
             await env.driver.close()
             elapsed = time.monotonic() - started
@@ -399,7 +400,7 @@ async def close_while_borrowed() -> tuple[list[str], bool]:
     async with kill_env(FakeSession(99)) as env:
         pool: Any = asyncmy.pool.Pool(0, 3, pool_recycle=-1)
         pool._free.append(raw)
-        env.driver._pool = pool
+        use_pool(env.driver, pool)
         borrowed, stop = asyncio.Event(), asyncio.Event()
 
         async def borrow() -> None:

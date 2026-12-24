@@ -9,6 +9,7 @@ from tests.support.mysql_contract_failures import (
     release_and_cancel_waiter_together,
 )
 from tests.support.mysql_env import MYSQL_FAMILY, build_my_driver, open_my_driver, settled_stats
+from tests.support.mysql_pool_order import borrows_that_overtook_a_waiting_one, order_served
 from tests.support.mysql_scenarios import (
     acquire_while_saturated,
     borrow_after_idle_thread_killed,
@@ -72,6 +73,20 @@ async def test_the_waiter_is_served_when_the_connection_is_released(single_drive
     # then
     assert outcome.error is None
     assert outcome.after == PoolStats(in_use=0, idle=1, waiting=0)
+
+
+async def test_a_later_borrow_does_not_overtake_a_waiting_one(single_driver):
+    # when
+    overtaken = await borrows_that_overtook_a_waiting_one(single_driver)
+    # then
+    assert overtaken == 0
+
+
+async def test_waiting_borrows_are_served_in_the_order_they_came(single_driver):
+    # when
+    served = await order_served(single_driver)
+    # then
+    assert served == [0, 1, 2, 3, 4]
 
 
 async def test_second_open_is_a_no_op(counted_driver):

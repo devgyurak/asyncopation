@@ -400,8 +400,10 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   checks, formats and encodes the whole batch before the first statement, so a client error
   applies nothing (mysqlclient's per-row loop applies the rows before it). The intended
   differences from Django's sync path are listed in ADR-0003 Decision 5. asyncmy's pool has no
-  acquire timeout or waiter count, so `driver.py` wraps `acquire()` in `asyncio.timeout`
-  (`OperationalError`), counts acquires in progress as `waiting` and bounds `close()`
+  acquire timeout or waiter count and does not serve waiting tasks in order, so `driver.py` wraps
+  `acquire()` in `asyncio.timeout` (`OperationalError`), puts a first-come-first-served
+  `asyncio.Semaphore(max_size)` in front of it (ADR-0001 Decision 8), counts acquires in progress as
+  `waiting` and bounds `close()`
   (`wait_closed()`, then `terminate()`). Streams use an unbuffered `SSCursor` (a buffered cursor
   with `DISABLE_SERVER_SIDE_CURSORS`, which reads its result set when it runs; its close reads
   only a call's further results, under the same bounds, and is never discarded at once: past

@@ -1598,3 +1598,161 @@ names = ["execute_wrappers"]
 used_by = ["src/asyncopation/_django/guard.py"]
 reason = "The list behind the public `connection.execute_wrapper()`, whose exit pops the LAST entry and whose first entry is the outermost: the check is inserted at index 0 (ADR-0016 Decision 2). Both facts are pinned with Django's own connection in tests/unit/connection/test_django_guard.py"
 verified_against = "6.1.3"
+
+# -- ASGI handler and middlewares (#119, ADR-0018) ---------------------------------------------------
+[[internal]]
+module = "django.core.handlers.asgi"
+names = ["ASGIHandler", "get_script_prefix"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "Base class of our handler, and the helper the ported `handle` calls"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.handlers.asgi"
+names = ["ASGIHandler.handle"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "Ported: `request_started`, `request_finished` and `response.close()` start a thread only when a connection of Django, another receiver, a cache or something to close needs it. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.http.response"
+names = ["HttpResponseBase"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "`close` by identity: an overridden or replaced one runs in the thread"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.http.response"
+names = ["HttpResponseBase.close"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "Ported without its signal (`_close_here`), whose receivers have nothing to do then. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[attribute]]
+owner = "django.http.response.HttpResponseBase"
+names = ["_resource_closers", "_handler_class"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "What `close()` closes (`request.close` only, otherwise the thread) and the sender of `request_finished`, both set by `BaseHandler`"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.http.request.HttpRequest"
+names = ["_files"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "Set once a form was parsed: `HttpRequest.close()` closes the uploaded files in it, which may be temporary files, so a request with one is closed in the thread"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.dispatch.dispatcher.Signal"
+names = ["_live_receivers"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself makes Django's own path run"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.signals"
+names = ["*"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "`request_started` / `request_finished`, documented signals of a module that is not"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.cache"
+names = ["caches"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "`caches.all(initialized_only=True)`: the caches of the request, whose `close()` runs at its end"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.cache.backends.base"
+names = ["BaseCache"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "`close` by identity: a backend that overrides it is closed in the thread"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.urls"
+names = ["set_script_prefix", "set_urlconf"]
+used_by = ["src/asyncopation/_django/handler.py"]
+reason = "What `handle` and the `reset_urlconf` receiver call"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.core.handlers.base"
+names = ["BaseHandler"]
+used_by = ["src/asyncopation/_django/threads.py"]
+reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's, called with `settings.MIDDLEWARE` replaced for the call"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.utils.deprecation"
+names = ["MiddlewareMixin.__acall__"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Ported: `process_request` and `process_response` run on the event loop unless the class says that they may block. AST pinned"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.middleware.security"
+names = ["SecurityMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: headers only (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.middleware.common"
+names = ["CommonMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: headers and the URLconf (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.middleware.csrf"
+names = ["CsrfViewMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: cookies; the check of an unsafe method runs in the thread (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.middleware.clickjacking"
+names = ["XFrameOptionsMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: a header (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.middleware.csp"
+names = ["ContentSecurityPolicyMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: headers (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.sessions.middleware"
+names = ["SessionMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.messages.middleware"
+names = ["MessageMiddleware"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Base class of ours, whose methods run on the event loop: creates the storage without reading it; storing runs in the thread (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.messages.storage.base"
+names = ["BaseStorage"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "`update` by identity: a storage with its own runs in the thread; `used` and `added_new` tell whether there is something to store"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.contrib.auth.middleware"
+names = ["AuthenticationMiddleware"]
+used_by = ["src/asyncopation/_django/auth_middleware.py"]
+reason = "Base class of ours: `request.user` and `request.auser` are prepared, not loaded (AST pinned in `REUSED`)"
+verified_against = "6.1.3"

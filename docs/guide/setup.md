@@ -29,11 +29,21 @@ handle it):
 INSTALLED_APPS = ["asyncopation", ...]
 
 # asgi.py
+from asyncopation.asgi import get_asgi_application
 from asyncopation.connection.asgi import LifespanApp
-from django.core.asgi import get_asgi_application
 
 application = LifespanApp(get_asgi_application())
 ```
+
+`asyncopation.asgi.get_asgi_application()` takes the place of `django.core.asgi.get_asgi_application()`, which works too. Django's
+handler starts a thread for every request, to close the connections of the synchronous ORM. This one does so only for a request
+that used one ([ADR-0018](../adr/0018-asgi-handler.md)), and runs Django's own security, common, CSRF, X-Frame-Options, CSP, session,
+authentication and message middlewares on the event loop. `MIDDLEWARE` stays as it is. The thread comes back for a request with
+
+- a synchronous view, a streaming or file response, or an uploaded file;
+- a query of Django's ORM, a session that is saved, a message, or a CSRF check (POST, PUT, PATCH, DELETE);
+- another middleware that is synchronous or a plain `MiddlewareMixin`, or a receiver of `request_started` or `request_finished`
+  of your own or of a package.
 
 Scripts and tests call `await asyncopation.setup()` and `await asyncopation.close(timeout=10)`
 themselves. Using a database before `setup()` (the query path, e.g. `alist()`) opens its pool once, lazily, with a logged

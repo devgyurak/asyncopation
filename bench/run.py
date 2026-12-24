@@ -81,10 +81,12 @@ PROBES = {
 
 def server_env(config: str, connections: int) -> dict[str, str]:
     """The environment of one config's server (see the module docstring)."""
-    return bench_env(
+    env = bench_env(
         conn_max_age=WSGI_CONN_MAX_AGE if config == "wsgi" else 0,
         pool_size=connections if config in POOLED else None,
     )
+    # The Django configs measure Django's ASGI handler too, not ours (ADR-0018).
+    return env | {"ASYNCOPATION_ASGI_HANDLER": "ours" if config == "asyncopation" else "django"}
 
 
 def server_command(

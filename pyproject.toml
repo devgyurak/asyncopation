@@ -127,7 +127,7 @@ root_package = "asyncopation"
 name = "asyncopation layers"
 type = "layers"
 layers = [
-    "asyncopation.apps",
+    "asyncopation.apps | asyncopation.asgi",
     "asyncopation.testing",
     "asyncopation.query",
     "asyncopation.deletion | asyncopation.writes",

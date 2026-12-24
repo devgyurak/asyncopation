@@ -68,6 +68,10 @@ type Pins = dict[tuple[str, str], tuple[str, ...]]
 PORTED: Pins = {
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
+    # The ASGI handler and its middlewares (ADR-0018, `_django/handler.py`, `_django/middleware.py`).
+    ("core/handlers/asgi.py", "ASGIHandler.handle"): ("7176e53b491e48c7",),
+    ("http/response.py", "HttpResponseBase.close"): ("374aba0edd3dcfc7",),
+    ("utils/deprecation.py", "MiddlewareMixin.__acall__"): ("186e808d973874ba",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
     # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
     # the peers list (#15, PR #85, ADR-0006 Decision 4).
@@ -238,6 +242,34 @@ GET_VARIANT_DIGESTS = {False: "e13b6e92a927a3fb", True: "7b00a12b8649a03f"}
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
 REUSED: Pins = {
+    # Called on the event loop by the ASGI handler, except where `_django/middleware.py` uses the
+    # thread (ADR-0018 Decision 2): they read and write headers, cookies and attributes.
+    ("http/request.py", "HttpRequest.close"): ("519d86e1f61fff02",),
+    ("middleware/security.py", "SecurityMiddleware.process_request"): ("89b45c5cbb88fc50",),
+    ("middleware/security.py", "SecurityMiddleware.process_response"): ("c671cebea8abf381",),
+    ("middleware/common.py", "CommonMiddleware.process_request"): ("777884fa5e844fdc",),
+    ("middleware/common.py", "CommonMiddleware.process_response"): ("956321dd04968196",),
+    ("middleware/clickjacking.py", "XFrameOptionsMiddleware.process_response"): (
+        "84a7d536f3aeabf8",
+    ),
+    ("middleware/csp.py", "ContentSecurityPolicyMiddleware.process_request"): ("578c979261f2d39a",),
+    ("middleware/csp.py", "ContentSecurityPolicyMiddleware.process_response"): (
+        "27c610c25b863199",
+    ),
+    ("middleware/csrf.py", "CsrfViewMiddleware.process_request"): ("78c4b65f7ed579aa",),
+    ("middleware/csrf.py", "CsrfViewMiddleware.process_view"): ("46164be9049b38ba",),
+    ("middleware/csrf.py", "CsrfViewMiddleware.process_response"): ("3fff28a8bed0cc28",),
+    ("contrib/sessions/middleware.py", "SessionMiddleware.process_request"): ("8d3cd3cb79611eaa",),
+    ("contrib/sessions/middleware.py", "SessionMiddleware.process_response"): ("c0e04d2ef912bad2",),
+    ("contrib/messages/middleware.py", "MessageMiddleware.process_request"): ("39890a4dad29c973",),
+    ("contrib/messages/middleware.py", "MessageMiddleware.process_response"): ("a25da5d5985833dd",),
+    ("contrib/messages/storage/base.py", "BaseStorage.update"): ("bc6ee5df49d5b1b7",),
+    ("contrib/auth/middleware.py", "AuthenticationMiddleware.process_request"): (
+        "07dc686ce2f14109",
+    ),
+    # What the handler leaves to Django: loading the middlewares, and the thread of the request.
+    ("core/handlers/base.py", "BaseHandler.load_middleware"): ("5bd3dcfc4e050707",),
+    ("core/handlers/base.py", "BaseHandler.adapt_method_mode"): ("9078530bbc693758",),
     ("db/models/query.py", "get_prefetcher"): (
         "7ecec15d124d64cc",
         # Django main, reviewed 2026-11-30 (main at 7028aa69a231): 816ea69cb8d2 "Refs #30949 --
@@ -435,6 +467,8 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
     "_django/prefetch.py",
+    "_django/handler.py",
+    "_django/middleware.py",
     "engine/prefetch.py",
     "engine/deferred.py",
     "_django/query.py",

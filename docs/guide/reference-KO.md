@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=d4991ca4f338 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=2fe0e21e91de -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.

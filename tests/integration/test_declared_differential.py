@@ -14,25 +14,31 @@ from tests.support.declared import (
     compare_declared,
     gathered_names,
     locked,
+    seeded,
     zoo_query,
 )
 
 
 @pytest.mark.parametrize("name", list(QUERIES))
 async def test_the_rows_are_those_of_django(async_env, name):
+    # given
+    query = await seeded(QUERIES[name])
     # when
-    compared = await compare_declared(QUERIES[name])
+    compared = await compare_declared(query)
     # then
+    assert (compared.rows > 0) is query.rows
     assert compared.declared == compared.django_s
 
 
 @pytest.mark.parametrize("name", list(QUERIES))
 async def test_the_sql_is_django_s_and_is_kept_when_it_can_be(async_env, name):
+    # given
+    query = await seeded(QUERIES[name])
     # when
-    compared = await compare_declared(QUERIES[name])
+    compared = await compare_declared(query)
     # then
     assert compared.statements == compared.django_statements
-    assert compared.kept == QUERIES[name].kept
+    assert compared.kept == query.kept
 
 
 @pytest.mark.parametrize("op", ["aget", "afirst"])
@@ -41,8 +47,10 @@ async def test_the_sql_is_django_s_and_is_kept_when_it_can_be(async_env, name):
     ["pk", "no-such-row", "foreign-key", "above-every-number", "slice", "values", "prefetch"],
 )
 async def test_the_other_methods_give_the_object_or_the_error_of_django(async_env, op, name):
+    # given
+    query = await seeded(QUERIES[name])
     # when
-    compared = await compare_declared(QUERIES[name], op)
+    compared = await compare_declared(query, op)
     # then
     assert compared.declared == compared.django_s
 
@@ -60,14 +68,14 @@ async def test_every_type_of_column_is_prepared_as_by_django(async_env, field):
     assert compared.kept == query.kept
 
 
-async def test_the_objects_of_a_prefetch_read_nothing_on_attribute_access(async_env):
+async def test_the_objects_of_a_prefetch_read_nothing_on_attribute_access(async_env, book_pk):
     # given
     query = declare(
         Author.objects.prefetch_related(
             Prefetch("books", Book.objects.only("title"), "found")
         ).filter(books__pk=Param("pk"))
     )
-    author = await query.aget(pk=1)
+    author = await query.aget(pk=book_pk)
     # when / then
     with pytest.raises(FieldFetchBlocked):
         _ = author.found[0].pages

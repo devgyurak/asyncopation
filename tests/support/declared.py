@@ -7,7 +7,7 @@ import datetime as dt
 import gc
 import weakref
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 from unittest import mock
 
@@ -58,11 +58,13 @@ HUGE = 10**30
 @dataclass(frozen=True)
 class Query:
     """``build(v)`` is the QuerySet with ``v(name)`` in the place of each value; ``values`` are evaluated in
-    turn; ``kept`` is how many of them use the SQL of an earlier one."""
+    turn; ``kept`` is how many of them use the SQL of an earlier one; ``rows`` is whether any gives a row (a
+    comparison of nothing with nothing proves nothing)."""
 
     build: Build
     values: tuple[Values, ...]
     kept: int
+    rows: bool = True
 
     def declared(self) -> Any:
         return declare(self.build(Param))
@@ -79,24 +81,59 @@ class OwnFunction(Func):
     output_field = models.CharField()
 
 
-def _by_pk(*, kept: int = 2, **more: Any) -> tuple[tuple[Values, ...], int]:
-    return tuple({"pk": pk, **more} for pk in (1, 2, 3)), kept
+@dataclass(frozen=True)
+class Key:
+    """The primary key, or another field, of a seeded row: a key differs from run to run. Read by
+    :func:`seeded`."""
+
+    model: Any
+    index: int
+    as_text: bool = False
+    field: str = "pk"
+
+    def read(self) -> Any:
+        key = self.model.objects.order_by("pk").values_list(self.field, flat=True)[self.index]
+        return str(key) if self.as_text else key
+
+
+async def seeded(query: Query) -> Query:
+    """``query`` with the keys that are in the database."""
+
+    def read() -> tuple[Values, ...]:
+        return tuple(
+            {name: v.read() if isinstance(v, Key) else v for name, v in values.items()}
+            for values in query.values
+        )
+
+    return replace(query, values=await in_sync(read))
+
+
+def _by_pk(model: Any = Book, *, kept: int = 2, **more: Any) -> tuple[tuple[Values, ...], int]:
+    return tuple({"pk": Key(model, index), **more} for index in (0, 1, 2)), kept
+
+
+_FIRST, _SECOND = Key(Book, 0, field="pages"), Key(Book, 1, field="pages")
+_PAGES = tuple({"pages": pages} for pages in (0, 1, 2))
 
 
 QUERIES: dict[str, Query] = {
     "pk": Query(lambda v: Book.objects.filter(pk=v("pk")), *_by_pk()),
     "pk-given-as-text": Query(
-        lambda v: Book.objects.filter(pk=v("pk")), ({"pk": 1}, {"pk": "2"}), 1
+        lambda v: Book.objects.filter(pk=v("pk")),
+        ({"pk": Key(Book, 0)}, {"pk": Key(Book, 1, as_text=True)}),
+        1,
     ),
-    "no-such-row": Query(lambda v: Book.objects.filter(pk=v("pk")), ({"pk": -5}, {"pk": 0}), 1),
+    "no-such-row": Query(
+        lambda v: Book.objects.filter(pk=v("pk")), ({"pk": -5}, {"pk": 0}), 1, rows=False
+    ),
     "outside-the-range-between": Query(
         lambda v: Book.objects.filter(pages=v("pages")),
-        ({"pages": 100}, {"pages": HUGE}, {"pages": -HUGE}, {"pages": 101}),
+        ({"pages": _FIRST}, {"pages": HUGE}, {"pages": -HUGE}, {"pages": _SECOND}),
         1,
     ),
     "outside-the-range-first": Query(
         lambda v: Book.objects.filter(pages=v("pages")),
-        ({"pages": HUGE}, {"pages": 100}, {"pages": 101}),
+        ({"pages": HUGE}, {"pages": _FIRST}, {"pages": _SECOND}),
         1,
     ),
     "above-every-number": Query(
@@ -111,7 +148,7 @@ QUERIES: dict[str, Query] = {
     ),
     "exclude": Query(lambda v: Book.objects.exclude(pk=v("pk")), *_by_pk()),
     "exclude-a-nullable-column": Query(
-        lambda v: Restaurant.objects.exclude(owner=v("pk")), *_by_pk()
+        lambda v: Restaurant.objects.exclude(owner=v("pk")), *_by_pk(Author)
     ),
     "or": Query(
         lambda v: Book.objects.filter(Q(pk=v("pk")) | ~Q(pages__lte=v("pages"))),
@@ -121,8 +158,10 @@ QUERIES: dict[str, Query] = {
         lambda v: Book.objects.filter(Q(pk=v("pk")) | Q(author=v("pk"))),
         *_by_pk(),
     ),
-    "foreign-key": Query(lambda v: Book.objects.filter(author=v("pk")), *_by_pk()),
-    "foreign-key-column": Query(lambda v: Book.objects.filter(author_id__gt=v("pk")), *_by_pk()),
+    "foreign-key": Query(lambda v: Book.objects.filter(author=v("pk")), *_by_pk(Author)),
+    "foreign-key-column": Query(
+        lambda v: Book.objects.filter(author_id__gt=v("pk")), *_by_pk(Author)
+    ),
     "foreign-key-to-a-field": Query(
         lambda v: Passport.objects.filter(author=v("email")),
         ({"email": "author-0@example.com"}, {"email": "author-1@example.com"}, {"email": ""}),
@@ -143,49 +182,55 @@ QUERIES: dict[str, Query] = {
         ({"pages": 0}, {"pages": 200}),
         1,
     ),
-    "parent-table": Query(lambda v: Restaurant.objects.filter(pk__lte=v("pk")), *_by_pk()),
+    "parent-table": Query(
+        lambda v: Restaurant.objects.filter(pk__lte=v("pk")), *_by_pk(Restaurant)
+    ),
     "select-related": Query(
         lambda v: Category.objects.select_related("parent__parent").filter(pk__gte=v("pk")),
-        *_by_pk(),
+        *_by_pk(Category),
     ),
     "prefetch": Query(
-        lambda v: Author.objects.prefetch_related("books__tags").filter(pk=v("pk")), *_by_pk()
+        lambda v: Author.objects.prefetch_related("books__tags").filter(pk=v("pk")), *_by_pk(Author)
     ),
     "only": Query(lambda v: Book.objects.only("title").filter(pk=v("pk")), *_by_pk()),
     "values": Query(
-        lambda v: Book.objects.filter(author=v("pk")).values("title", "author__name"), *_by_pk()
+        lambda v: Book.objects.filter(author=v("pk")).values("title", "author__name"),
+        *_by_pk(Author),
     ),
     "values-list": Query(
-        lambda v: Book.objects.filter(author=v("pk")).values_list("pk", "title"), *_by_pk()
+        lambda v: Book.objects.filter(author=v("pk")).values_list("pk", "title"), *_by_pk(Author)
     ),
     "named": Query(
         lambda v: Book.objects.filter(author=v("pk")).values_list("pk", "title", named=True),
-        *_by_pk(),
+        *_by_pk(Author),
     ),
     "flat": Query(
-        lambda v: Book.objects.filter(author=v("pk")).values_list("title", flat=True), *_by_pk()
+        lambda v: Book.objects.filter(author=v("pk")).values_list("title", flat=True),
+        *_by_pk(Author),
     ),
     "slice": Query(lambda v: Book.objects.filter(pk__gt=v("pk")).order_by("-pk")[1:4], *_by_pk()),
     "distinct": Query(
-        lambda v: Book.objects.filter(pages__gt=v("pk")).values("author").distinct(), *_by_pk()
+        lambda v: Book.objects.filter(pages__gt=v("pages")).values("author").distinct(), _PAGES, 2
     ),
     "other-parameters": Query(
         lambda v: (
             Book.objects.annotate(one=Value("a%s"), shown=Lower("title"))
-            .filter(pages__gt=10, pk__gt=v("pk"), title__contains="%")
+            .exclude(title__contains="%")
+            .filter(pages__gt=10, pk__gt=v("pk"))
             .filter(pages__lt=10_000)
         ),
         *_by_pk(),
     ),
     "group-by": Query(
         lambda v: (
-            Book.objects.filter(pages__gt=v("pk"))
+            Book.objects.filter(pages__gt=v("pages"))
             .values("author")
             .annotate(n=Count("pk"))
             .filter(n__gt=1)
             .order_by("author")
         ),
-        *_by_pk(),
+        _PAGES,
+        2,
     ),
     "window": Query(
         lambda v: Book.objects.filter(pk__gt=v("pk")).annotate(
@@ -194,7 +239,7 @@ QUERIES: dict[str, Query] = {
         *_by_pk(),
     ),
     "f-expression": Query(
-        lambda v: Book.objects.filter(pk__gt=v("pk"), pages__gt=F("author")).order_by(
+        lambda v: Book.objects.filter(pk__gt=v("pk"), pages__gt=F("pages") - 1).order_by(
             F("price").desc(), "pk"
         ),
         *_by_pk(),
@@ -203,10 +248,10 @@ QUERIES: dict[str, Query] = {
         lambda v: Author.objects.prefetch_related(
             Prefetch("books", Book.objects.order_by("-title"), to_attr="titles")
         ).filter(pk=v("pk")),
-        *_by_pk(),
+        *_by_pk(Author),
     ),
     "empty-for-every-value": Query(
-        lambda v: Book.objects.filter(pk=v("pk"), pk__in=[]), *_by_pk(kept=0)
+        lambda v: Book.objects.filter(pk=v("pk"), pk__in=[]), *_by_pk(kept=0), rows=False
     ),
     "a-part-empty-for-every-value": Query(
         lambda v: Book.objects.filter(Q(pk=v("pk"), pk__in=[]) | Q(pk__lt=v("pk"))), *_by_pk()
@@ -224,7 +269,7 @@ QUERIES: dict[str, Query] = {
         lambda v: Author.objects.filter(
             Exists(Book.objects.filter(author=OuterRef("pk"))), pk=v("pk")
         ),
-        *_by_pk(kept=0),
+        *_by_pk(Author, kept=0),
     ),
     "time-zone": Query(
         lambda v: Book.objects.filter(pk=v("pk")).annotate(day=TruncDate("published_at")),
@@ -270,10 +315,10 @@ async def zoo_query(field: str) -> Query:
     found = await in_sync(values)
     return Query(
         lambda v: (
-            FieldZoo.objects.filter(**{field: v("same")}).filter(**{f"{field}__gte": v("low")})
-            | FieldZoo.objects.filter(**{f"{field}__gt": v("low")}).exclude(
-                **{f"{field}__lte": v("low")}
-            )
+            FieldZoo.objects.filter(**{field: v("same")})
+            | FieldZoo.objects.filter(
+                **{f"{field}__gt": v("low"), f"{field}__gte": v("low")}
+            ).exclude(**{f"{field}__lte": v("low")})
         ),
         tuple({"same": value, "low": found[0]} for value in found),
         len(found) - 1,
@@ -290,7 +335,12 @@ class Compared:
 
     @property
     def rows(self) -> int:
-        return sum(reading.value is not None and reading.value != () for reading in self.declared)
+        return sum(_has_rows(reading.value) for reading in self.declared)
+
+
+def _has_rows(value: Any) -> bool:
+    # A list is read as ("list", (its rows,)); one object as (its model, its fields, ...).
+    return value is not None and value[0] != "NoneType" and value != ("list", ())
 
 
 async def compare_declared(query: Query, op: str = "alist") -> Compared:

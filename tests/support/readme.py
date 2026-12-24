@@ -63,9 +63,9 @@ def unknown_imports(snippets: list[str]) -> list[str]:
     unknown = []
     for snippet in snippets:
         for node in ast.walk(ast.parse(snippet)):
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                if node.value.id == "asyncopation" and node.attr not in asyncopation.__all__:
-                    unknown.append(f"asyncopation.{node.attr}")
+            match node:
+                case ast.Attribute(value=ast.Name(id="asyncopation"), attr=name):
+                    unknown += [f"asyncopation.{name}"] if name not in asyncopation.__all__ else []
             if not isinstance(node, ast.ImportFrom) or not node.module:
                 continue
             if node.module.split(".")[0] != "asyncopation":

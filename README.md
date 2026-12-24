@@ -903,7 +903,7 @@ make help                   # everything else
 ```
 
 `harness/settings.py` reads `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
-`ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE` and `ASYNCOPATION_LOG_LEVEL`. On MySQL/MariaDB the
+`ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` and `ASYNCOPATION_LOG_LEVEL`. On MySQL/MariaDB the
 e2e lifespan tests log the server in, and the `kill_on_cancel` tests the driver, as a user of its own, created through the container's root
 account (`ASYNCOPATION_DB_ROOT_PASSWORD`, default `asyncopation`; see the `test-db` skill).
 

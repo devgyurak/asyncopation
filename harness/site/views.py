@@ -5,7 +5,7 @@ Each scenario is implemented three times (docs/design/plan.md §5.2):
     /core/...  ASGI + Django core async ORM (sync_to_async wrappers)
     /aopt/...  ASGI + Asyncopation          (works from Phase 1; until then 500 -> e2e xfail)
 
-Scenarios
+Scenarios (every variant runs the same number of queries, tests/integration/test_site_queries.py)
     book/<pk>/          single-row lookup
     dashboard/          three independent queries (async variants use asyncio.gather)
     books-with-authors/ N+1 candidate (sync/core: prefetch_related, aopt: afetch peers)
@@ -46,6 +46,12 @@ async def health(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"db": "ok", "books": await Book.objects.acount()})
 
 
+async def ready(request: HttpRequest) -> JsonResponse:
+    """The process answers. No query: `health` would open Django's pool in the Asyncopation server too,
+    and the benchmark counts the connections."""
+    return JsonResponse({"ready": True})
+
+
 async def diag_pool(request: HttpRequest) -> JsonResponse:
     """Registry state of this server process (e2e lifecycle tests, ADR-0004 validation)."""
     from asyncopation.connection import registry
@@ -66,7 +72,7 @@ def sync_book(request: HttpRequest, pk: int) -> JsonResponse:
 
 
 def sync_dashboard(request: HttpRequest) -> JsonResponse:
-    author = Author.objects.get(pk=Author.objects.order_by("pk").values_list("pk", flat=True)[0])
+    author = Author.objects.order_by("pk")[:1].get()
     return JsonResponse(
         {
             "author": author.name,

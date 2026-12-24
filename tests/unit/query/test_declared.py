@@ -1,10 +1,12 @@
 """``declare()`` and ``Param`` before any I/O: what is accepted, refused and kept (ADR-0020)."""
 
 import pytest
+from django.db.models import F
 
 from asyncopation import Param, aq, declare
 from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.params import Notes
 from harness.catalog.models import Author, Book
 from tests.support.compile_scope import make_wrapper
 from tests.support.declared import (
@@ -194,6 +196,24 @@ def test_a_statement_that_is_not_kept_needs_no_garbage_collector():
     left = compilers_left(query, {"pk": 1}, {"pk": 2})
     # then
     assert left == 0
+
+
+def test_a_compilation_that_never_got_a_compiler_can_be_ended():
+    # given
+    notes = Notes()
+    # when
+    ended = notes.end()
+    # then
+    assert ended is None
+
+
+def test_an_expression_without_a_type_is_django_s_to_refuse():
+    # given: a text and a number, which Django only refuses where it needs the type
+    query = declare(Book.objects.filter(pages=F("title") + F("pages"), pk=Param("pk")))
+    # when
+    first, second = compiled_with(make_wrapper("default"), query, {"pk": 1}, {"pk": 2})
+    # then
+    assert second.compiler is first.compiler
 
 
 def test_a_compilation_that_raises_needs_no_garbage_collector():

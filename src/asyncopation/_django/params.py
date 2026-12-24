@@ -316,7 +316,7 @@ class Notes:
 def _flat(node: Any) -> Iterator[Any]:
     if isinstance(node, Q):  # of a `When` that is not resolved yet
         for inner in node.flatten():
-            if inner is not node and not isinstance(inner, Q):
+            if not isinstance(inner, Q):
                 yield from _flat(inner)
         return
     yield node
@@ -354,8 +354,8 @@ def _field_writes(expression: Any, names: tuple[str, ...]) -> bool:
     not Django's."""
     try:
         field = getattr(expression, "_output_field_or_none", None)
-    except FieldError:  # mixed types: Django may never ask
-        return True
+    except FieldError:  # mixed types: Django has not asked for it either, or it would raise
+        return False
     return any(
         not _is_django_s(getattr(type(f), name))
         for f in (field, getattr(field, "target_field", None))

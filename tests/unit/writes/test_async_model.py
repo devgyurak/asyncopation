@@ -14,8 +14,14 @@ from tests.support.async_model import (
     FUNCTIONS,
     BehindMarked,
     BehindUnmarked,
+    BothBelowSyncOnly,
+    BothInFrontOfPlain,
     BothInOneClass,
+    BothOfBoth,
+    DjangoSAgain,
     InFrontOfPlain,
+    InFrontOfUnmarked,
+    MarkedBelowSyncOnly,
     NewerSync,
     OnlyAsync,
     OwnSync,
@@ -23,6 +29,7 @@ from tests.support.async_model import (
     PlainChild,
     Twins,
     User,
+    UserWithBoth,
     call,
     define_with_the_mixin_last,
     error_of,
@@ -51,7 +58,9 @@ def test_a_method_has_django_s_signature(name):
 
 
 @pytest.mark.parametrize("name", METHODS)
-@pytest.mark.parametrize("model", [Plain, PlainChild], ids=["model", "inherited"])
+@pytest.mark.parametrize(
+    "model", [Plain, PlainChild, DjangoSAgain], ids=["model", "inherited", "django-s-again"]
+)
 async def test_a_method_runs_on_our_driver(compile_env, model, name):
     # given
     obj = saved(model)
@@ -63,7 +72,7 @@ async def test_a_method_runs_on_our_driver(compile_env, model, name):
 
 
 @pytest.mark.parametrize("name", METHODS)
-@pytest.mark.parametrize("model", [Twins, BothInOneClass, OnlyAsync])
+@pytest.mark.parametrize("model", [Twins, BothInOneClass, OnlyAsync, BothOfBoth])
 async def test_the_model_s_own_method_runs_and_ends_in_the_mixin_s(compile_env, model, name):
     # given
     obj = saved(model)
@@ -73,6 +82,28 @@ async def test_the_model_s_own_method_runs_and_ends_in_the_mixin_s(compile_env, 
     assert ran.error is None
     assert [f"own {name}"] == CALLS
     assert STATEMENT[name] in " ".join(ran.statements)
+
+
+@pytest.mark.parametrize("name", METHODS)
+async def test_a_twin_does_not_pass_a_synchronous_override_behind_it(compile_env, name):
+    # given
+    obj = saved(BothBelowSyncOnly)
+    # when
+    ran = await run(compile_env, call(obj, name), ANSWERS[name])
+    message = await error_of(getattr(obj, name))
+    # then
+    assert (ran.error, ran.statements) == ("NotImplementedError", [])
+    assert f"WithOwnSync overrides {name[1:]}()" in message
+
+
+async def test_a_marked_asave_stands_for_every_save(compile_env):
+    # given
+    obj = saved(MarkedBelowSyncOnly)
+    # when
+    ran = await run(compile_env, call(obj, "asave"), count(1))
+    # then
+    assert ran.error is None
+    assert CALLS == ["marked"]
 
 
 async def test_a_marked_asave_behind_the_mixin_runs_with_the_arguments_given(compile_env):
@@ -96,9 +127,10 @@ async def test_the_functions_run_the_model_s_own_asave(compile_env, model):
     assert len(CALLS) == 1
 
 
-async def test_a_user_model_saves_with_the_ported_save_of_django_s_base_class(compile_env):
+@pytest.mark.parametrize("model", [User, UserWithBoth])
+async def test_a_user_model_saves_with_the_ported_save_of_django_s_base_class(compile_env, model):
     # given
-    user = saved(User)
+    user = saved(model)
     user.set_password("secret")
     # when
     ran = await run(compile_env, user.asave(), count(1))
@@ -120,15 +152,28 @@ async def test_a_method_refuses_to_skip_the_model_s_synchronous_one(model, name)
 
 
 @pytest.mark.parametrize("name", METHODS)
-async def test_a_method_refuses_a_twin_behind_the_mixin_that_ends_in_django_s(name):
+@pytest.mark.parametrize("model", [BehindUnmarked, InFrontOfUnmarked])
+async def test_a_method_refuses_a_twin_behind_the_mixin_that_ends_in_django_s(model, name):
     # given
-    obj = saved(BehindUnmarked)
+    obj = saved(model)
     # when
     message = await error_of(getattr(obj, name))
     # then
-    assert message.startswith(f"{name}() of a BehindUnmarked: ")
+    assert message.startswith(f"{name}() of a {model.__name__}: ")
     assert "Unmarked" in message
     assert "does not derive from AsyncModel" in message
+
+
+async def test_a_twin_stands_for_the_override_of_a_class_that_does_not_derive_from_the_mixin(
+    compile_env,
+):
+    # given
+    obj = saved(BothInFrontOfPlain)
+    # when
+    ran = await run(compile_env, call(obj, "adelete"), count(1))
+    # then
+    assert ran.error is None
+    assert CALLS == ["own adelete"]
 
 
 async def test_a_twin_in_front_that_does_not_derive_from_the_mixin_does_not_count():
@@ -137,13 +182,22 @@ async def test_a_twin_in_front_that_does_not_derive_from_the_mixin_does_not_coun
     # when
     message = await error_of(obj.adelete)
     # then
-    assert "overrides delete()" in message
+    assert "derive Library from AsyncModel" in message
 
 
 async def test_acreate_refuses_what_asave_refuses():
     # when / then
     with pytest.raises(NotImplementedError, match=r"await super\(\).asave"):
         aq(rows_of(OwnSync)).acreate(name="n")
+
+
+@pytest.mark.parametrize("name", ["adelete", "arefresh_from_db"])
+def test_a_function_takes_a_model_with_django_s_methods_again(name):
+    # when
+    coroutine = FUNCTIONS[name](saved(DjangoSAgain))
+    coroutine.close()
+    # then
+    assert coroutine is not None
 
 
 @pytest.mark.parametrize("name", ["adelete", "arefresh_from_db"])
@@ -182,12 +236,20 @@ def test_the_checks_name_the_models_that_are_refused():
         ("asyncopation.W001", "OwnSync"),
         ("asyncopation.W001", "BehindUnmarked"),
         ("asyncopation.W001", "NewerSync"),
+        ("asyncopation.W001", "BothBelowSyncOnly"),
+        ("asyncopation.W001", "InFrontOfUnmarked"),
         ("asyncopation.W002", "OwnSync"),
         ("asyncopation.W002", "OwnSync"),
         ("asyncopation.W002", "BehindUnmarked"),
         ("asyncopation.W002", "BehindUnmarked"),
         ("asyncopation.W002", "NewerSync"),
         ("asyncopation.W002", "NewerSync"),
+        ("asyncopation.W002", "BothBelowSyncOnly"),
+        ("asyncopation.W002", "BothBelowSyncOnly"),
+        ("asyncopation.W002", "MarkedBelowSyncOnly"),
+        ("asyncopation.W002", "MarkedBelowSyncOnly"),
+        ("asyncopation.W002", "InFrontOfUnmarked"),
+        ("asyncopation.W002", "InFrontOfUnmarked"),
     ]
 
 
@@ -223,5 +285,7 @@ def test_a_migration_names_the_public_class():
 
 def test_the_functions_refuse_what_is_not_a_model_instance():
     # when / then
-    with pytest.raises(TypeError, match="arefresh_from_db"):
+    with pytest.raises(
+        TypeError, match=r"^arefresh_from_db\(\) takes one model instance, not a QuerySet"
+    ):
         FUNCTIONS["arefresh_from_db"](rows_of(Plain))

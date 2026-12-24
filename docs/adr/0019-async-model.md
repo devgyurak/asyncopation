@@ -37,17 +37,24 @@ Option C.
    (ADR-0009).
 2. **Order of the bases.** `AsyncModel` after `models.Model` would have no effect. The class statement raises `TypeError`.
 3. **Overrides are never skipped.** The base implementation runs when nothing else has to:
-   - the model overrides `save()`, `delete()` or `refresh_from_db()`: it needs an `async def` twin in the same class or below it.
-     Without one the method raises `NotImplementedError`;
-   - a twin in a class that derives from `AsyncModel` ends in `await super().asave(...)`, which is the mixin's. It needs no
-     `@asave_override`: that mark says that a method does not end in Django's thread hop, and here it cannot. `asave(obj)`,
-     `acreate()` and the others call it;
+   - each class that overrides `save()`, `delete()` or `refresh_from_db()` needs an `async def` twin of its own, in the same
+     class or below it. One twin stands for one override: `super().save()` goes on to the `save()` of the next class, and
+     `super().asave()` would pass it when that class has no `asave()`. The method raises `NotImplementedError` instead. An
+     override behind Django's own method, which Django does not run either, needs none;
+   - a twin in a class that derives from `AsyncModel` ends in `await super().asave(...)`, which is the mixin's, so it needs no
+     `@asave_override`. `asave(obj)`, `acreate()` and the others call it;
+   - an `asave()` marked with `@asave_override` stands for every `save()` from its class on (ADR-0014 Decision 2): the way out when
+     a class of another package has a `save()` only. There is no such mark for the other two methods; a twin that does the
+     work itself, with `aq(...)` in place of `super()`, never reaches the check;
    - an `asave()` marked with `@asave_override` in a class behind the mixin is called, with the arguments that were given;
    - any other twin in a class behind the mixin is refused: it would end in Django's method.
+
+   The check is made in the mixin's methods and by the system checks, so what a twin does before `super()` has happened when
+   it raises.
 4. **The functions stay strict.** `adelete(obj)` and `arefresh_from_db(obj)` refuse a model with a method of its own, as
    before: the caller calls that method. The mixin's own methods do not count as such.
 5. **`arefresh_from_db(obj, *, using, fields, from_queryset)`** is a function too. It is Django's method around one `get()`;
-   `from_queryset` may be an `aq()` QuerySet. What a refresh writes is not checked against changes other tasks made while
+   `from_queryset` may be an `aq()` QuerySet or an `aobjects`. What a refresh writes is not checked against changes other tasks made while
    the query ran, as in Django; ADR-0010 Decision 8 is about loads nobody asked for by name.
 6. **System checks.** `asyncopation.W001` also covers `AsyncModel`s; `asyncopation.W002` names those whose `adelete()` or
    `arefresh_from_db()` is refused.

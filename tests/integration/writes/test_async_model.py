@@ -8,6 +8,7 @@ from tests.support.writes.live import SAVES
 from tests.support.writes.spelled import (
     compare_delete,
     compare_save,
+    error_of_an_unknown_alias,
     kiosk_s_life,
     rolled_back,
 )
@@ -49,6 +50,14 @@ async def test_a_child_of_an_async_model_has_the_methods(write_env):
     assert created == [["life-1"], 1]
     assert changed == ("life-2", [["life-2"], 1])
     assert deleted == (None, [[], 0])
+
+
+@pytest.mark.parametrize("name", ["asave", "adelete"])
+async def test_a_method_writes_to_the_alias_asked_for(write_env, name):
+    # when
+    message = await error_of_an_unknown_alias(name)
+    # then
+    assert "nowhere" in message
 
 
 async def test_the_methods_take_part_in_the_block(write_env):

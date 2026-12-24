@@ -21,7 +21,8 @@ def arefresh_from_db(
     from_queryset: Any = None,
 ) -> Coroutine[Any, Any, None]:
     """Reload the model instance ``obj``, as ``obj.refresh_from_db()`` with the same arguments: all fields
-    that are not deferred, or ``fields``; ``from_queryset`` may also be an ``aq()`` QuerySet. Not to be
+    that are not deferred, or ``fields``; ``from_queryset`` may also be an ``aq()`` QuerySet or an
+    ``aobjects``. Not to be
     confused with Django's ``obj.arefresh_from_db()``, which reads on Django's own connection.
 
     A model that overrides ``refresh_from_db()`` or ``arefresh_from_db()`` raises ``NotImplementedError``
@@ -37,8 +38,8 @@ async def refresh_base(
     obj: Any, using: str | None, fields: Iterable[str] | None, from_queryset: Any
 ) -> None:
     """``Model.refresh_from_db`` of Django."""
-    if isinstance(from_queryset, AsyncQuerySet):
-        from_queryset = from_queryset.queryset
     queryset, left = refresh.refresh_queryset(obj, using, fields, from_queryset)
+    if isinstance(queryset, AsyncQuerySet):  # of an `aq()` QuerySet or an `aobjects`
+        queryset = queryset.queryset
     if queryset is not None:
         refresh.write_back(obj, await evaluate_get(queryset, (), {}), left)

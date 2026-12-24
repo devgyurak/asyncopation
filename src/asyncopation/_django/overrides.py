@@ -7,12 +7,21 @@ ADR-0013 Decision 1, ADR-0019).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from django.db.models import Model
 
-__all__ = ["ASYNC_MODEL", "Own", "is_async_model", "nearest", "refuse_bypassed", "refuse_own"]
+__all__ = [
+    "ASYNC_MODEL",
+    "Own",
+    "bypassed",
+    "is_async_model",
+    "nearest",
+    "refuse_bypassed",
+    "refuse_own",
+]
 
 ASYNC_MODEL = "_asyncopation_async_model"
 _DJANGO_S = {
@@ -41,16 +50,43 @@ def _is_the_mixin(klass: type) -> bool:
 
 
 def nearest(model: Any, name: str, *, behind_the_mixin: bool = False) -> Own | None:
-    """The first class of ``model``'s MRO (of the part after ``AsyncModel``) that defines ``name`` itself:
-    Django's own method and ``AsyncModel``'s do not count."""
+    """The first class of ``model``'s MRO (of the part after ``AsyncModel``) that defines ``name`` itself.
+    ``AsyncModel``'s method does not count; behind Django's own nothing runs."""
     behind = not behind_the_mixin
     for position, klass in enumerate(model.__mro__):
         if _is_the_mixin(klass):
             behind = True
             continue
         value = vars(klass).get(name)
-        if behind and value is not None and value is not _DJANGO_S[name]:
-            return Own(position, klass, value)
+        if not behind or value is None:
+            continue
+        return None if value is _DJANGO_S[name] else Own(position, klass, value)
+    return None
+
+
+def bypassed(
+    model: Any,
+    sync: str,
+    *,
+    stands_for_all: Callable[[Any], bool] = lambda twin: False,
+    is_ported: Callable[[Any], bool] = lambda own: False,
+) -> Own | None:
+    """The nearest override of ``sync()`` that no ``a<sync>()`` stands for: ``super().a<sync>()`` would pass it
+    without a word. An ``async def`` method stands for one override, of its own class or of one behind it."""
+    free = False
+    for position, klass in enumerate(model.__mro__):
+        twin, own = vars(klass).get(f"a{sync}"), vars(klass).get(sync)
+        if own is _DJANGO_S[sync]:
+            return None
+        if twin is not None and not _is_the_mixin(klass):
+            if stands_for_all(twin):
+                return None
+            if is_async_model(klass):
+                free = True
+        if own is not None and not is_ported(own):
+            if not free:
+                return Own(position, klass, own)
+            free = False
     return None
 
 
@@ -66,8 +102,8 @@ def refuse_own(model: Any, sync: str, advice: str) -> None:
 
 
 def refuse_bypassed(model: Any, sync: str) -> None:
-    """``NotImplementedError`` when ``AsyncModel.a<sync>()`` would leave out code of the model: its own
-    ``sync()`` without an ``a<sync>()`` at least as near, or an ``a<sync>()`` of a class behind the mixin."""
+    """``NotImplementedError`` when ``AsyncModel.a<sync>()`` would leave out code of the model: a
+    ``sync()`` without an ``a<sync>()`` that stands for it, or an ``a<sync>()`` of a class behind the mixin."""
     twin = f"a{sync}"
     behind = nearest(model, twin, behind_the_mixin=True)
     if behind is not None:
@@ -75,12 +111,18 @@ def refuse_bypassed(model: Any, sync: str) -> None:
             f"{twin}() of a {model.__name__}: {behind.klass.__name__}, which does not derive from"
             f" AsyncModel, overrides {twin}(), and asyncopation does not skip it; derive it from AsyncModel"
         )
-    own, own_twin = nearest(model, sync), nearest(model, twin)
+    own = bypassed(model, sync)
     if own is None:
         return
-    if own_twin is None or own.position < own_twin.position or not is_async_model(own_twin.klass):
-        raise NotImplementedError(
-            f"{twin}() of a {model.__name__}: the model overrides {sync}(), which asyncopation cannot run"
-            f" on the event loop, and asyncopation does not skip it; define `async def {twin}(self, ...)` in"
-            f" {own.klass.__name__}, which calls `await super().{twin}(...)` for the base implementation"
+    name = own.klass.__name__
+    if twin in vars(own.klass):
+        advice = f"derive {name} from AsyncModel, so that its {twin}() counts"
+    else:
+        advice = (
+            f"define `async def {twin}(self, ...)` in {name}, which calls `await super().{twin}(...)` for the"
+            " base implementation"
         )
+    raise NotImplementedError(
+        f"{twin}() of a {model.__name__}: {name} overrides {sync}(), which asyncopation cannot run on the event"
+        f" loop, and asyncopation does not skip it; {advice}"
+    )

@@ -50,9 +50,10 @@ def refresh_queryset(
     db_instance_qs = from_queryset.filter(pk=instance.pk)
 
     # Use provided fields, if not set then reload all non-deferred fields.
+    deferred_fields = instance.get_deferred_fields()
     if fields is not None:
         db_instance_qs = db_instance_qs.only(*fields)
-    elif deferred_fields := instance.get_deferred_fields():
+    elif deferred_fields:
         db_instance_qs = db_instance_qs.only(
             *{f.attname for f in instance._meta.concrete_fields if f.attname not in deferred_fields}
         )

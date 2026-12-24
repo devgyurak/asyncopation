@@ -169,6 +169,94 @@ class NewerSync(Twins):
     refresh_from_db = WithOwnSync.refresh_from_db
 
 
+class SyncOnly(AsyncModel, WithOwnSync):
+    """A base class that overrides the synchronous methods only, for others to derive from."""
+
+    Meta = _meta(abstract=True)
+
+
+class BothBelowSyncOnly(SyncOnly):
+    """Both spellings: `super().save()` runs the one of `WithOwnSync`, `super().asave()` does not."""
+
+    Meta = _meta()
+
+    save = WithOwnSync.save
+    delete = WithOwnSync.delete
+    refresh_from_db = WithOwnSync.refresh_from_db
+
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        CALLS.append("own asave")
+        await super().asave(*args, **kwargs)
+
+    async def adelete(self, *args: Any, **kwargs: Any) -> Any:
+        CALLS.append("own adelete")
+        return await super().adelete(*args, **kwargs)
+
+    async def arefresh_from_db(self, *args: Any, **kwargs: Any) -> None:
+        CALLS.append("own arefresh_from_db")
+        await super().arefresh_from_db(*args, **kwargs)
+
+
+class BothOfBoth(Twins):
+    """Both spellings below a class that has both."""
+
+    Meta = _meta(proxy=True)
+
+    save = WithOwnSync.save
+    delete = WithOwnSync.delete
+    refresh_from_db = WithOwnSync.refresh_from_db
+
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        await super().asave(*args, **kwargs)
+
+    async def adelete(self, *args: Any, **kwargs: Any) -> Any:
+        return await super().adelete(*args, **kwargs)
+
+    async def arefresh_from_db(self, *args: Any, **kwargs: Any) -> None:
+        await super().arefresh_from_db(*args, **kwargs)
+
+
+class MarkedBelowSyncOnly(SyncOnly):
+    """Its `asave()` says that it does the work of every `save()`."""
+
+    Meta = _meta()
+
+    save = WithOwnSync.save
+
+    @asave_override
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        CALLS.append("marked")
+        await super().asave(*args, **kwargs)
+
+
+class DjangoSAgain(OwnSync):
+    """Django's methods again: nothing behind them runs in Django either."""
+
+    Meta = _meta(proxy=True)
+
+    save = models.Model.save
+    delete = models.Model.delete
+    refresh_from_db = models.Model.refresh_from_db
+
+
+class InFrontOfUnmarked(AsyncModel, Unmarked):
+    """Its `super().asave()` would reach `Unmarked`'s, and Django's thread."""
+
+    Meta = _meta()
+
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        CALLS.append("own asave")
+        await super().asave(*args, **kwargs)
+
+    async def adelete(self, *args: Any, **kwargs: Any) -> Any:
+        CALLS.append("own adelete")
+        return await super().adelete(*args, **kwargs)
+
+    async def arefresh_from_db(self, *args: Any, **kwargs: Any) -> None:
+        CALLS.append("own arefresh_from_db")
+        await super().arefresh_from_db(*args, **kwargs)
+
+
 class LateMixin(WithOwnSync):
     Meta = _meta()
 
@@ -187,12 +275,34 @@ class InFrontOfPlain(Library, Plain):
     Meta = _meta(proxy=True)
 
 
+class BothInFrontOfPlain(InFrontOfPlain):
+    """Twins that derive from `AsyncModel`, in front of the ones that do not."""
+
+    Meta = _meta(proxy=True)
+
+    async def adelete(self, *args: Any, **kwargs: Any) -> Any:
+        CALLS.append("own adelete")
+        return await super().adelete(*args, **kwargs)
+
+
 class User(AsyncModel, AbstractBaseUser):
     name = models.CharField(max_length=20)
 
     USERNAME_FIELD = "name"
 
     Meta = _meta()
+
+
+class UserWithBoth(User):
+    """Both spellings in front of `AbstractBaseUser.save()`, whose work the port does."""
+
+    Meta = _meta(proxy=True)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        super().save(*args, **kwargs)
+
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        await super().asave(*args, **kwargs)
 
 
 MODELS = [
@@ -205,6 +315,11 @@ MODELS = [
     BothInOneClass,
     OnlyAsync,
     NewerSync,
+    BothBelowSyncOnly,
+    BothOfBoth,
+    MarkedBelowSyncOnly,
+    DjangoSAgain,
+    InFrontOfUnmarked,
     LateMixin,
     User,
 ]

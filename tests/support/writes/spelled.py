@@ -78,6 +78,16 @@ async def kiosk_s_life() -> list[Any]:
     return seen
 
 
+async def error_of_an_unknown_alias(name: str) -> str:
+    """The message of ``asave()`` or ``adelete()`` with an alias that is not configured."""
+    venue: Any = await in_sync(lambda: Venue(pk=-1, name="nowhere"))
+    try:
+        await getattr(venue, name)(using="nowhere")
+    except Exception as raised:
+        return str(raised)
+    return "no error"
+
+
 async def rolled_back() -> list[str]:
     """The rows two methods wrote in a block that fails."""
     try:

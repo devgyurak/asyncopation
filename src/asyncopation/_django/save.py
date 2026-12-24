@@ -37,7 +37,7 @@ from django.db.models.query_utils import DeferredAttribute
 from django.db.models.sql.subqueries import InsertQuery, UpdateQuery
 
 from asyncopation._django.managers import is_django_copy, manager_definitions
-from asyncopation._django.overrides import Own, is_async_model, nearest
+from asyncopation._django.overrides import Own, bypassed, is_async_model, nearest
 
 __all__ = [
     "SavePlan",
@@ -92,14 +92,20 @@ def _own_save(model: Any) -> Own | None:
     count, unless another class behind it overrides it too."""
     for position, klass in enumerate(model.__mro__):
         value = vars(klass).get("save")
-        if value is not None and value is not _DJANGO_SAVE and not _is_user_save(value):
+        if value is _DJANGO_SAVE:
+            return None
+        if value is not None and not _is_user_save(value):
             return Own(position, klass, value)
     return None
 
 
+def _is_marked(asave: Any) -> bool:
+    return getattr(asave, _OVERRIDE, False)
+
+
 def _is_override(own: Own) -> bool:
     """Whether an ``asave()`` ends in the base implementation: marked, or of an ``AsyncModel``."""
-    return getattr(own.value, _OVERRIDE, False) or is_async_model(own.klass)
+    return _is_marked(own.value) or is_async_model(own.klass)
 
 
 def own_asave(model: Any, what: str) -> bool:
@@ -114,6 +120,12 @@ def own_asave(model: Any, what: str) -> bool:
         problem = "defines an asave() that is not marked as an override for asyncopation"
     elif save is not None and save.position < asave.position:
         problem = "overrides save() below the class whose asave() it inherits"
+    elif passed := bypassed(model, "save", stands_for_all=_is_marked, is_ported=_is_user_save):
+        raise NotImplementedError(
+            f"{what} of a {model.__name__}: {passed.klass.__name__} overrides save(), and no asave() stands for"
+            " it: `super().asave()` would skip it; define `async def asave(self, **kwargs)` there, or do its work"
+            " in the model's asave() and decorate that with `@asyncopation.asave_override`"
+        )
     else:
         return True
     advice = (
@@ -201,7 +213,7 @@ def _step_error(what: str, model: Any, problem: str) -> NotImplementedError:
 
 def refuse_not_a_model(obj: Any, what: str) -> None:
     if not isinstance(obj, Model):
-        raise TypeError(f"{what} saves one model instance, not a {type(obj).__name__}")
+        raise TypeError(f"{what} takes one model instance, not a {type(obj).__name__}")
 
 
 def after_save(obj: Any) -> None:

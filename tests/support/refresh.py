@@ -215,6 +215,32 @@ async def from_an_aq_queryset() -> tuple[str, Any]:
     return book.title, book.author._state.fetch_mode is FETCH_RAISE_PEERS
 
 
+async def from_the_async_manager() -> str:
+    """The title after a refresh through ``Book.aobjects``."""
+    book = await in_sync(lambda: _book(title="changed"))
+    await arefresh_from_db(book, from_queryset=Book.aobjects)
+    return book.title
+
+
+async def error_of_an_unknown_alias(how: str) -> tuple[Any, Any]:
+    """Django's error and ours of a refresh from an alias that is not configured."""
+    book = await in_sync(_book)
+
+    def django_s() -> Any:
+        try:
+            book.refresh_from_db(using="nowhere")
+        except Exception as raised:
+            return type(raised), str(raised)
+        return None
+
+    expected = await in_sync(django_s)
+    try:
+        await OURS[how](book, using="nowhere")
+    except Exception as raised:
+        return expected, (type(raised), str(raised))
+    return expected, None
+
+
 async def locking_in_a_block() -> tuple[str, bool]:
     """The title after a refresh that locks the row, and whether the statement says so."""
     book = await in_sync(lambda: _book(title="changed"))

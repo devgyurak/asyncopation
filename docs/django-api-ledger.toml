@@ -520,7 +520,7 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.fields.mixins.FieldCacheMixin"
 names = ["is_cached", "get_cached_value", "set_cached_value", "delete_cached_value", "cache_name"]
-used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/refresh.py", "src/asyncopation/_django/generic.py"]
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/refresh.py", "src/asyncopation/_django/generic.py"]
 reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do; the ported `refresh_from_db` write-back copies or deletes them as Django's does; `_django.fetch.detach_copy` deletes the entry the requester's own key write-back copied, when that write-back covered the relation's field (`WriteBack.covers`) (ADR-0010 Decision 2's nested load) and `restore_copy` sets it back on an error exit. `get_cached_value`, `is_cached`, `set_cached_value` and `delete_cached_value` are AST pinned in `REUSED`; `get_cached_value` has no `signatures` entry because its default is a sentinel object whose repr differs per process: its AST pin covers the signature"
 verified_against = "6.1.3"
 signatures = { is_cached = "(self, instance)", set_cached_value = "(self, instance, value)", delete_cached_value = "(self, instance)" }
@@ -807,8 +807,8 @@ verified_against = "6.1.3"
 [[internal]]
 module = "django.db.models.constants"
 names = ["LOOKUP_SEP"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py"]
-reason = "Splits a prefetch lookup into its levels, as `prefetch_related_objects` does and tells whether a level is the last one; the ported `refresh_from_db` subset refuses a field name containing it, as Django does"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/refresh.py"]
+reason = "Splits a prefetch lookup into its levels, as `prefetch_related_objects` does and tells whether a level is the last one; the ported `refresh_from_db` refuses a field name containing it, as Django does"
 verified_against = "6.1.3"
 
 [[internal]]
@@ -1058,7 +1058,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.base.Model"
 names = ["_prefetched_objects_cache"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/refresh.py"]
-reason = "Set to `{}` on every instance the prefetch prepares, as Django's `prefetch_related_objects` does (`prepare_objects`, which `afetch()` also runs before a missing peer's nested key load, ADR-0010 Decision 2); filled with the QuerySet of a many-valued relation by `assign_level`; read, and the entry named like the field deleted, by the ported `refresh_from_db(fields=[attname])` subset (its prefetched-objects early return, `_django.deferred.refresh_queryset`)"
+reason = "Set to `{}` on every instance the prefetch prepares, as Django's `prefetch_related_objects` does (`prepare_objects`, which `afetch()` also runs before a missing peer's nested key load, ADR-0010 Decision 2); filled with the QuerySet of a many-valued relation by `assign_level`; by the ported `refresh_from_db` (`_django.refresh.refresh_queryset`) set to `{}` when every field is reloaded, else read, and the entries named in `fields` deleted"
 verified_against = "6.1.3"
 
 [[attribute]]

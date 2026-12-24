@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=7e2cd4c4dfdd -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=27bc26cd568b -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -47,8 +47,12 @@ await book.adelete()
 ([ADR-0019](../adr/0019-async-model.md)).
 
 - **`save()`, `delete()`, `refresh_from_db()`를 오버라이드한 모델**에는 같은 클래스에 `async def` 버전도 있어야 한다. 끝에서
-  `super()`를 부르면 되고 데코레이터는 필요 없다. 없으면 메서드가 `NotImplementedError`를 내고, `manage.py check`가 그 모델을 알려
-  준다(`asyncopation.W001`, `asyncopation.W002`).
+  `super()`를 부른다. `asave(self)`를 부르면 자기 자신을 다시 호출하게 된다. 데코레이터는 필요 없다. 기반 클래스까지 포함해,
+  오버라이드한 클래스마다 하나씩 필요하다. 빠진 것이 있으면 메서드가 `NotImplementedError`를 내고, `manage.py check`가 그 모델을
+  알려 준다(`asyncopation.W001`, `asyncopation.W002`).
+- **고칠 수 없는 기반 클래스**가 `save()`만 오버라이드했다면, 그 일을 직접 만든 `asave()`에서 하고 `@asave_override`를 붙인다.
+  `delete()`라면 직접 만든 `adelete()`에서 `super()` 대신 `aq()`로 처리한다. 이때도 `manage.py check`는
+  그 모델을 계속 알려 준다.
 - **`obj.asave()`를 부르는 다른 코드**도 연결이 바뀐다. Django의 `transaction.atomic()` 안에서, 따라서 `TestCase` 안에서 이렇게 쓴 것은
   그 트랜잭션에 들어가지 않는다([테스트](testing-KO.md)).
 - **새 모델의 마이그레이션**에는 `asyncopation.AsyncModel`이 기반 클래스로 적힌다. 패키지를 제거할 때 고쳐야 한다.

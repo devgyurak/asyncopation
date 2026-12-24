@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=a9c7be230ddc -->
+<!-- i18n: source=README.md source-sha256=ec603f8c3c6e -->
 # Asyncopation
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는
@@ -33,8 +33,8 @@ pip install "django-asyncopation[postgresql]"  # MySQL과 MariaDB는 [mysql]
 INSTALLED_APPS = ["asyncopation", ...]
 
 # asgi.py: 시작할 때 커넥션 풀을 열고 종료할 때 닫는다
+from asyncopation.asgi import get_asgi_application
 from asyncopation.connection.asgi import LifespanApp
-from django.core.asgi import get_asgi_application
 
 application = LifespanApp(get_asgi_application())
 ```

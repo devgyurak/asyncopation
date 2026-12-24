@@ -50,6 +50,7 @@ methods) is Django's, and a QuerySet it returns is wrapped again.
 
 | Name | What it does |
 |---|---|
+| `asyncopation.asgi.get_asgi_application()` | Django's, with a handler that starts a thread only for a request that needs one ([setup](setup.md)) |
 | `asyncopation.connection.asgi.LifespanApp(app)` | opens the pools at the server's startup and closes them at its shutdown |
 | `add_observer(fn, *, params=False)`, `remove_observer(fn)` | observers for the whole process |
 | `add_interceptor(fn)`, `remove_interceptor(fn)` | interceptors for the whole process |

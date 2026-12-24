@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import asyncopation
+
 ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "README.md"
 GUIDE = ROOT / "docs" / "guide"
@@ -56,10 +58,14 @@ def run_snippets(snippets: list[str]) -> SnippetRun:
 
 
 def unknown_imports(snippets: list[str]) -> list[str]:
-    """The names the snippets import from ``asyncopation`` or a module of it that are not public there."""
+    """The names the snippets import from ``asyncopation`` or a module of it, or read as ``asyncopation.<name>``,
+    that are not public there."""
     unknown = []
     for snippet in snippets:
         for node in ast.walk(ast.parse(snippet)):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id == "asyncopation" and node.attr not in asyncopation.__all__:
+                    unknown.append(f"asyncopation.{node.attr}")
             if not isinstance(node, ast.ImportFrom) or not node.module:
                 continue
             if node.module.split(".")[0] != "asyncopation":
@@ -97,7 +103,7 @@ def compile_errors(snippets: list[str]) -> list[str]:
     return errors
 
 
-_LINK = re.compile(r"\]\(([^)\s]+)\)")
+_LINK = re.compile(r"\]\(\s*([^)\s]+)")
 
 
 def _anchors(page: Path) -> set[str]:
@@ -123,8 +129,7 @@ def broken_links(name: str) -> list[str]:
 
 def relative_links(text: str) -> list[str]:
     """The link targets that lead nowhere without the repository around the page."""
-    targets = re.findall(r"\]\(\s*([^)\s]+)", text)
-    return [target for target in targets if not target.startswith(("https://", "#"))]
+    return [link for link in _LINK.findall(text) if not re.match(r"[a-z]+:|#", link)]
 
 
 def names_missing_from_the_reference(module: Any, name: str) -> list[str]:

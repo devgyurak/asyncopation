@@ -90,7 +90,7 @@ async def pools(transactional_db):  # the tables are emptied after the test
     await asyncopation.close()
 ```
 
-A test takes the `pools` fixture and creates its rows with `aobjects`.
+An async test (`@pytest.mark.asyncio`, or `asyncio_mode = auto`) takes the `pools` fixture and creates its rows with `aobjects`.
 
 ## Counting queries
 

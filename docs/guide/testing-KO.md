@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=3344b136145a -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=972ccd6375df -->
 # 테스트
 
 ## 테스트 데이터베이스와 트랜잭션
@@ -90,7 +90,7 @@ async def pools(transactional_db):  # 테스트가 끝나면 테이블을 비운
     await asyncopation.close()
 ```
 
-테스트는 `pools` 픽스처를 받고 행은 `aobjects`로 만든다.
+async 테스트(`@pytest.mark.asyncio`나 `asyncio_mode = auto`)는 `pools` 픽스처를 받고 행은 `aobjects`로 만든다.
 
 ## 쿼리 수 세기
 

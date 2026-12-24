@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=ab30b5492c7a -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=5d48f6ef3cf2 -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
@@ -43,7 +43,8 @@ async def create_order(payload): ...
 - Django의 연결을 쓰는 다른 코드도 모두 같다. `sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드가 그렇다.
 - **다대다 쓰기**는 아직 대신할 것이 없다. 블록 안에서는 `through` 모델의 행을 만들고 지운다.
   `await aq(Book.tags.through.objects).acreate(book=book, tag=tag)`,
-  `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`.
+  `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`. `aadd()`와 달리 `m2m_changed`를 보내지 않고, 이미
+  있는 쌍이면 `IntegrityError`가 난다.
 
 `asave(obj)`와 `obj.asave()`는 헷갈리기 쉽다. Asyncopation으로 옮기는 코드에서는 찾아보라.
 

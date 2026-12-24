@@ -45,7 +45,8 @@ coroutine functions only (`TypeError` otherwise), and each call is a block of it
   receivers, third-party code.
 - **Many-to-many writes** have no replacement yet. Inside a block create and delete the rows of the `through` model:
   `await aq(Book.tags.through.objects).acreate(book=book, tag=tag)` and
-  `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`.
+  `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`. Unlike `aadd()` this sends no `m2m_changed`, and a
+  pair that exists already raises `IntegrityError`.
 
 `asave(obj)` and `obj.asave()` are easy to mix up. In code you move to Asyncopation, search for them:
 

@@ -1,5 +1,4 @@
 <!-- i18n: source=docs/design/plan.md source-sha256=ac27e403fb75 -->
-<!-- i18n: source=docs/design/plan.md source-sha256=ac27e403fb75 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안

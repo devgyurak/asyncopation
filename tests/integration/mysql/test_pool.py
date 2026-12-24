@@ -9,7 +9,11 @@ from tests.support.mysql_contract_failures import (
     release_and_cancel_waiter_together,
 )
 from tests.support.mysql_env import MYSQL_FAMILY, build_my_driver, open_my_driver, settled_stats
-from tests.support.mysql_pool_order import borrows_that_overtook_a_waiting_one, order_served
+from tests.support.mysql_pool_order import (
+    borrows_that_overtook_a_waiting_one,
+    close_while_borrows_wait,
+    order_served,
+)
 from tests.support.mysql_scenarios import (
     acquire_while_saturated,
     borrow_after_idle_thread_killed,
@@ -243,6 +247,14 @@ async def test_close_with_a_leaked_borrow_leaves_zero_pool_stats(leaked_close):
     stats = leaked_close.stats
     # then
     assert stats == PoolStats(in_use=0, idle=0, waiting=0)
+
+
+async def test_close_ends_the_waiting_borrows_before_the_borrowed_connection_is_back(single_driver):
+    # when
+    outcome = await close_while_borrows_wait(single_driver)
+    # then
+    assert list(map(type, outcome.errors)) == [OperationalError, OperationalError]
+    assert outcome.before_close_returned is True
 
 
 async def test_concurrent_borrowers_get_distinct_connections(driver):

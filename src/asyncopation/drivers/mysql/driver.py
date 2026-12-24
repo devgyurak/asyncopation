@@ -83,7 +83,8 @@ class MySQLDriver:
         self._pool = pool
         # One turn per connection the pool may have, in the order of the requests. asyncmy's pool gives a returned
         # connection to whoever asks next, even when others have waited longer (#115). With a turn a borrow never
-        # waits there for a returned connection: one is free, or there is room to open one.
+        # waits there for a returned connection: one is free, or there is room to open one. It can wait there while
+        # another borrow opens a connection.
         self._turns = asyncio.Semaphore(config.pool_kwargs["maxsize"])
         if config.kill_on_cancel:
             self._killer = Killer(config, is_mariadb=data.is_mariadb)
@@ -113,7 +114,8 @@ class MySQLDriver:
             return
         try:
             pool.close()
-            # Waiting borrows raise "the pool is closed" now, as with psycopg_pool: each passes the turn on.
+            # Borrows waiting for a turn raise "the pool is closed" now, as with psycopg_pool: each passes this one
+            # on. It is one turn too many, which is safe because the pool lends nothing any more.
             turns.release()
             try:
                 async with asyncio.timeout(_CLOSE_TIMEOUT):

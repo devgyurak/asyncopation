@@ -404,7 +404,7 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   `acquire()` in `asyncio.timeout` (`OperationalError`), puts a first-come-first-served
   `asyncio.Semaphore(max_size)` in front of it (ADR-0001 Decision 8), counts acquires in progress as
   `waiting` and bounds `close()`
-  (`wait_closed()`, then `terminate()`). Streams use an unbuffered `SSCursor` (a buffered cursor
+  (it ends the waiting borrows, then `wait_closed()`, then `terminate()`). Streams use an unbuffered `SSCursor` (a buffered cursor
   with `DISABLE_SERVER_SIDE_CURSORS`, which reads its result set when it runs; its close reads
   only a call's further results, under the same bounds, and is never discarded at once: past
   its bound it is abandoned too). An early exit drains

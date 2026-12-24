@@ -54,7 +54,7 @@ def driver_with_fake_pool(pool: FakePool, *, health_checks: bool) -> Any:
     return driver
 
 
-def use_pool(driver: Any, pool: Any, *, max_size: int = 10) -> None:
+def use_pool(driver: Any, pool: Any, *, max_size: int = 1) -> None:
     """What ``open()`` leaves on the driver for its borrows."""
     driver._pool = pool
     driver._turns = asyncio.Semaphore(max_size)

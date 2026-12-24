@@ -400,7 +400,7 @@ async def close_while_borrowed() -> tuple[list[str], bool]:
     async with kill_env(FakeSession(99)) as env:
         pool: Any = asyncmy.pool.Pool(0, 3, pool_recycle=-1)
         pool._free.append(raw)
-        use_pool(env.driver, pool)
+        use_pool(env.driver, pool, max_size=3)
         borrowed, stop = asyncio.Event(), asyncio.Event()
 
         async def borrow() -> None:

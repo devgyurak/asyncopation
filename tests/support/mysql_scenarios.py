@@ -39,6 +39,7 @@ from tests.support.mysql_env import (
     timed,
     tracked_pool_threads,
 )
+from tests.support.mysql_pool_order import borrows_at_the_same_time
 
 SERIES_ROWS = 500
 SERIES_SQL = (
@@ -200,6 +201,7 @@ class LeakOutcome:
     finished: int
     timed_out: int
     unexpected: int
+    borrowed_at_once: int  # of the pool's 3, after the race
 
 
 async def _stress_task(driver: Any, deadline: float) -> str:
@@ -240,8 +242,15 @@ async def stress_pool_with_timeouts(
             results = Counter(await asyncio.gather(*(_stress_task(driver, d) for d in deadlines)))
             stats = await settled_stats(driver, within=10.0)
             threads = await live_threads_settle_to(opened, stats.idle)
+            at_once = await borrows_at_the_same_time(driver, 3)
     return LeakOutcome(
-        stats, stats.idle, threads, results["finished"], results["timed_out"], results["unexpected"]
+        stats,
+        stats.idle,
+        threads,
+        results["finished"],
+        results["timed_out"],
+        results["unexpected"],
+        at_once,
     )
 
 

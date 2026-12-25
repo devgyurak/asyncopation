@@ -329,7 +329,8 @@ async def run_one(
             "rss_peak_mb": max(samples.rss_mb, default=0.0),
         }
     finally:
-        proc.terminate()
+        with contextlib.suppress(ProcessLookupError):  # it may have ended by itself
+            proc.terminate()
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(proc.wait(), timeout=10)
         if proc.returncode is None:

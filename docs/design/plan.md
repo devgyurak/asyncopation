@@ -334,7 +334,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 
 - [x] Release pipeline (#26): tag-driven workflow, version from the tag, versioning policy and CHANGELOG process (`docs/workflow.md` section 8), release-note categories
 - [ ] First release `0.1.0` (#26): the PyPI trusted publisher, the GitHub environment and the tag are the maintainer's
-- [x] First PostgreSQL benchmark baseline (#8), benchmark report (`docs/benchmarks.md`) and README comparison table (#24)
+- [x] First PostgreSQL benchmark baseline (#8; from a busy machine, a quiet one is still missing), benchmark report (`docs/benchmarks.md`) and README comparison table (#24)
 - [x] Relation loads build the `IN` list of a one-column key directly, with Django's SQL (#117)
 - [x] Instances of a plain model are built without `Model.__init__` (#118, [ADR-0017](../adr/0017-plain-model-instances.md), Proposed)
 - [x] ASGI handler and Django's middlewares without a thread per request (#119, [ADR-0018](../adr/0018-asgi-handler.md), Proposed)

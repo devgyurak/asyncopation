@@ -23,8 +23,8 @@ Throughput of Asyncopation as a multiple of the other configs: the lowest and hi
   (one run on PostgreSQL, before we had the handler) WSGI had 1.4-1.6 times *our* throughput. On MySQL the p95 of WSGI was lower for every scenario but `single` (before #115).
   Asynchronous code is for requests that wait: for other services, for long-lived connections, for many clients. These requests are short, and the database is on the same machine.
 - **MySQL and MariaDB, waiting for a connection:** a request that waits for the pool is no longer overtaken by later ones (#115). Measured on its own, with only `asyncopation`, that took the
-  median p95 of `gather` from about 40 to 24 ms on MySQL and from 32 to 20 ms on MariaDB, and of `nplus1` from 44 to 32 and from 44 to 27 ms (six runs per side on MySQL, ten before and five after on MariaDB).
-  In pairs of runs with `write` alone it went from 19 to 14 ms (ten pairs) and from 22 to 18 ms (twelve). In the runs with all four scenarios the p95 of `write` went up on MySQL and down on MariaDB: its runs differ too much
+  median p95 of `gather` from 39 to 25 ms on MySQL and from 33 to 20 ms on MariaDB, and of `nplus1` from 44 to 32 and from 44 to 27 ms (six runs per side on MySQL, ten before and five after on MariaDB).
+  In pairs of runs with `write` alone it went from 19 to 15 ms (ten pairs) and from 23 to 17 ms (twelve). In the runs with all four scenarios the p95 of `write` went up on MySQL and down on MariaDB: its runs differ too much
   to say. Throughput did not change clearly.
 
 ## Configs
@@ -173,7 +173,7 @@ machine and before #115:
 | PostgreSQL | `pool.getconn()`, without the context manager | 0.91-1.22 times |
 | MySQL, MariaDB | asyncmy and its pool | 0.93-1.61 times, mostly 1.1-1.45 |
 
-Without a server (the statement answers at once), the MySQL driver took 4-6 µs per query (the lowest and highest run) and the direct call 0.4 µs.
+Without a server (the statement answers at once), the MySQL driver took 4-6 µs per query (the lowest and highest run) and the direct call 0.4-0.6 µs.
 In the lowest run 3.6 µs lie between them. About 2 µs of that are two `asyncio.timeout()` blocks, one around taking a connection and one around
 its reset when it goes back; the rest is the reset itself, formatting and encoding the statement, and the context manager.
 Serving waiting requests in order (#115) came later and adds about 0.3 µs. The PostgreSQL driver adds 0.7-0.8 µs in all.

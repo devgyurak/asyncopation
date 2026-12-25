@@ -1,7 +1,6 @@
 """How each config of the load benchmark connects, and which rows count as a result (bench/run.py)."""
 
 import os
-import re
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call
@@ -159,9 +158,33 @@ async def test_a_server_that_does_not_answer_is_an_error_row(monkeypatch, tmp_pa
     assert (row["status"], row["reason"].split(":")[0]) == ("error", "the server did not answer")
 
 
-def test_a_result_says_which_commit_was_measured():
+async def test_a_server_that_exits_is_an_error_row(monkeypatch, tmp_path):
+    # given
+    monkeypatch.setattr("bench.run.RESULTS", tmp_path)
+    monkeypatch.setattr("bench.run.server_command", lambda *args, **kwargs: ["no_such_module"])
+    args = Namespace(vendor="mysql", port=1, workers=1, connections=1)
+    # when
+    row = await run_one("wsgi", "single", args, (1, 2))
+    # then
+    assert (row["status"], row["reason"]) == (
+        "error",
+        "server did not start: server exited with 1",
+    )
+
+
+def test_a_result_says_which_commit_was_measured(monkeypatch):
+    # given
+    git = Mock(return_value=Mock(stdout="0123456789+\n"))
+    monkeypatch.setattr("bench.run.subprocess", Mock(run=git))
     # when / then
-    assert commit() is None or re.fullmatch(r"[0-9a-f]{10,}\+?", str(commit()))
+    assert commit() == "0123456789+"
+
+
+def test_without_git_a_result_names_no_commit(monkeypatch):
+    # given
+    monkeypatch.setattr("bench.run.subprocess", Mock(run=Mock(return_value=Mock(stdout=""))))
+    # when / then
+    assert commit() is None
 
 
 def test_k6_writes_its_summary_as_the_user_of_the_runner(monkeypatch):

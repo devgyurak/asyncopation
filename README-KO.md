@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=ebfc5d29ca46 -->
+<!-- i18n: source=README.md source-sha256=85d880287b24 -->
 <div align="center">
 
 <p>
@@ -172,7 +172,7 @@ async def rename(request, pk):
   핸들러의 몫인데, 동기 미들웨어가 없을 때만 그렇다. 이 사이트에는 미들웨어가 없다. 풀이 없는 "Django 비동기"는 요청마다 커넥션을 새로 연다.
 - Django에는 MySQL과 MariaDB용 풀이 없으므로, 거기서의 차이에는 그 커넥션 비용이 들어 있다. MySQL 표는 커넥션을 기다리는 요청의
   p95를 줄인 변경 이전에 잰 값이다.
-- 이 측정에서는 WSGI보다 빠르지만, 그것이 ASGI로 옮길 이유는 아니다. 동기 미들웨어가 없는 사이트여야 하고, CPU가 4개인 머신에서 핸들러를 만들기 전에 쟀을
+- 이 측정에서는 대체로 WSGI보다 처리량이 많지만(MySQL의 insert는 예외이고, MySQL에서는 p95도 더 높은 편이다), 그것이 ASGI로 옮길 이유는 아니다. 동기 미들웨어가 없는 사이트여야 하고, CPU가 4개인 머신에서 핸들러를 만들기 전에 쟀을
   때는 WSGI가 더 빨랐다. Asyncopation은 ASGI가 필요한 애플리케이션을 위한 것이다.
 - 데이터베이스는 같은 머신에서 메모리에만 저장하며 디스크를 기다리지 않게 돌렸으므로, 쓰기는 실제 서버보다 빠르게 나온다.
 - 측정한 머신이 한가하지 않아 실행마다 차이가 크다. 범위, MariaDB 결과, 측정 방법은 [docs/benchmarks.md](docs/benchmarks.md)에 있다(영어).

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=5d1d369a96d2 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=21111f04e805 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -334,7 +334,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 - [x] 릴리스 파이프라인 (#26): 태그로 시작하는 워크플로, 태그에서 정하는 버전, 버전 정책과 CHANGELOG 절차(`docs/workflow.md` 8절), 릴리스 노트 분류
 - [ ] 첫 릴리스 `0.1.0` (#26): PyPI trusted publisher, GitHub 환경, 태그는 메인테이너의 몫
-- [x] 첫 PostgreSQL 벤치마크 기준선 (#8), 벤치마크 보고서(`docs/benchmarks.md`)와 README 비교표 (#24)
+- [x] 첫 PostgreSQL 벤치마크 기준선 (#8; 한가하지 않은 머신에서 측정했고, 조용한 머신에서의 측정은 남아 있다), 벤치마크 보고서(`docs/benchmarks.md`)와 README 비교표 (#24)
 - [x] 관계 로드가 한 컬럼 키의 `IN` 목록을 직접 만든다. SQL은 Django와 같다 (#117)
 - [x] 평범한 모델의 인스턴스는 `Model.__init__` 없이 만든다 (#118, [ADR-0017](../adr/0017-plain-model-instances.md), Proposed)
 - [x] 요청마다 스레드를 만들지 않는 ASGI 핸들러와 Django 미들웨어 (#119, [ADR-0018](../adr/0018-asgi-handler.md), Proposed)

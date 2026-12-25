@@ -13,15 +13,12 @@ INSTALLED_APPS = [
     "django.contrib.auth",
     "rest_framework",  # adrf
     "dmr",  # django-modern-rest
-    "django_bolt",
     "library",
 ]
 
 TEMPLATES = [  # the documentation page of django-ninja, /ninja/docs
     {"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True},
 ]
-
-BOLT_API = ["library.bolt_api:api"]
 
 REST_FRAMEWORK = {
     # The defaults, session and basic authentication, read the user with Django's ORM.

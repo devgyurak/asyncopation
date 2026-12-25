@@ -13,7 +13,7 @@ uv run uvicorn library.asgi:application --reload
 ```
 
 django-bolt has its own server, with `/bolt/books`:
-`uv run python -m django runbolt --settings library.settings --port 8001`.
+`uv run python -m django runbolt --settings library.bolt_settings --host 127.0.0.1 --port 8001`.
 
 Add a user and an API key in `uv run python -m django shell --settings library.settings`:
 

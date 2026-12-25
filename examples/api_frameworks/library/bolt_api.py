@@ -64,5 +64,5 @@ async def get_book(book_id: int) -> BookOut:
 
 
 @api.post("/books", status_code=201)
-async def create_book(data: BookIn, user=Depends(current_user)) -> BookOut:
+async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  # the key first
     return BookOut.of(await add_book(data.title, data.author, user))

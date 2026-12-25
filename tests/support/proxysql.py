@@ -435,13 +435,13 @@ class PoolMapping:
 
 
 async def _threads_in_use() -> int:
-    """The least of a few readings: the proxy pings a connection that was free for 10 s
-    (`mysql-ping_interval_server_msec`), and counts it as used meanwhile, for some ms."""
+    """The least of five readings within about 100 ms. The proxy still counts the connections of a client
+    that closed a few ms ago, and for some ms those it pings after a time without use."""
     readings = []
     for _ in range(5):
+        await asyncio.sleep(0.02)
         used = await admin_console("SELECT SUM(ConnUsed) FROM stats_mysql_connection_pool")
         readings.append(int(used[0][0]))
-        await asyncio.sleep(0.02)
     return min(readings)
 
 

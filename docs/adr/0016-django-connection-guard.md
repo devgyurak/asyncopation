@@ -1,18 +1,17 @@
 # ADR-0016: Django's own connection inside an open block
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Deciders: maintainer (@devgyurak) - direction decided on 2026-12-24: refuse Django's own writes inside an open
-  `async_atomic` block before 0.1.0, warn about reads, offer an explicit way out; acceptance of this text is to be
-  confirmed by the maintainer
+  `async_atomic` block before 0.1.0, warn about reads, offer an explicit way out; acceptance of this text was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-24); the changes are in this text and in the code
-- Amended: 2026-12-25 (#129, PR #134) - Consequences (many-to-many writes exist); decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
+- Amended: 2026-12-25 (#129, PR #134) - Consequences (many-to-many writes exist); decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
 - Clarifies: [ADR-0013](0013-async-collector-and-adelete.md) Decision 10 and
   [ADR-0014](0014-async-writes.md) Decision 4 (what a synchronous receiver does on Django's connection inside a
   transaction of ours is refused or warned about now, no longer only documented),
   [ADR-0001](0001-connection-ownership.md) Decision 9 (which calls this a documented limitation) and
   [ADR-0008](0008-compile-only-wrapper-reachability.md) Decision 6 (what "any other use of a sync connection" means, see
-  Decision 1). The marks in those ADRs are added when this one is Accepted.
+  Decision 1). The marks in those ADRs were added when this one was accepted (2026-12-25).
 
 ## Context
 `async_atomic` pins a connection of our pool. Django's own `obj.asave()`, `obj.adelete()`, `objects.acreate()`,
@@ -70,7 +69,7 @@ Option B.
    `src/`. The operations it names make a sync connection do our work. This one does not: Asyncopation originates no
    statement, opens nothing and changes no transaction there. It reads `alias`, inserts into the list, and passes a
    statement of the caller on or refuses it; who never uses Django's connection never runs it. So the three exceptions to
-   non-negotiable 1 stay three. This reading is limited to those two accesses, and it is the maintainer's to confirm.
+   non-negotiable 1 stay three. This reading is limited to those two accesses; the maintainer confirmed it on 2026-12-25.
 2. **First in the list.** So it is the outermost, and the `pop()` of an `execute_wrapper()` block in which the connection is
    first opened removes the user's wrapper and not ours. A reconnect finds it in place and adds nothing.
 3. **Only an open block counts, of the same alias.** The pin of the Context must be there and its block not have ended

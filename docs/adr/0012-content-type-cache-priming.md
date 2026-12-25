@@ -8,7 +8,7 @@
 - Architect review: APPROVE WITH CHANGES (2026-11-30, two rounds: the first on the draft design,
   the second after ADR-0010 was accepted; every change is incorporated below)
 - Amended: 2026-12-22 (#15, PR #100) - Decision 7 (names of the by-id half and of the core's
-  module); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES
+  module); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES
   (2026-12-22)
 
 ## Context

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=19a9f1d607f0 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=34a247b245fa -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -388,8 +388,9 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
 - **워커 스레드마다 이벤트 루프가 따로 있어서 풀도 따로 생긴다**: 연결 수는 `max_size` × `--workers` × `--processes`로 잡는다. 풀은 워커의 첫 쿼리에서 열리고
   Asyncopation이 이를 경고로 남긴다. bolt의 `lifespan`에서 `asyncopation.setup()`을 불러도 소용없다. 다른 이벤트 루프에서 돌기 때문이다. bolt에는 풀을 닫을 곳도
   없다. 프로세스가 마지막 요청을 마치고 끝날 때 연결도 함께 끝난다.
-- **CPU를 더 쓰려면 `--processes`를 늘린다.** GIL이 있으면 `--workers`를 늘려도 동시에 계산하지 않는다. free-threaded Python에서는 bolt가 기본으로 CPU마다 워커를 띄운다.
-  뷰가 Python 계산을 많이 하지 않으면 거기서도 `--workers 1`을 주고 프로세스를 늘린다. [측정](../free-threading.md)에서는 워커 4개가 1개보다 목록 요청을 적게 처리했다.
+- **CPU를 더 쓰려면 `--processes`를 늘린다.** GIL이 있으면 `--workers`를 늘려도 동시에 계산하지 않는다. free-threaded Python에서는 동시에 계산하며, bolt가
+  기본으로 CPU마다 워커를 띄운다. 하지만 뷰에서 QuerySet을 만들면 모든 워커가 서로를 기다린다. [선언한 쿼리](reading-KO.md#자주-실행하는-쿼리-declare)를 쓰거나 `--workers 1`을 주고 프로세스를 늘린다
+  ([측정](../free-threading.md)).
 - **`BookOut.of()`처럼 응답을 직접 만들거나 관계를 모두 로드한다.** 응답 타입이 bolt의 `Serializer`이거나 다른 `Struct`를 품은 `Struct`이면, 로드하지 않은 관계를 bolt가
   스레드에서 Django ORM으로 읽는다. `Serializer`는 행마다 한 번씩 읽는다. 응답만 봐서는 알 수 없다. 페이지네이션 어댑터는 `Serializer`가 읽는 것을 미리
   로드하고(bolt 자체와 마찬가지로 `only()`, `defer()`, `union()`과는 함께 쓸 수 없다), 중첩된 `Struct`에는 `FieldFetchBlocked`를 낸다.

@@ -178,6 +178,11 @@ Only on a quiet machine, after a reviewed perf change, and the maintainer decide
 Write a combined result to `bench/baseline/<backend>.json`, update the tables of `docs/benchmarks.md` and of the README (they quote
 the baselines) and commit with `UPT: update the <backend> baseline` explaining why.
 
+## Threads and processes without the GIL
+`make bench-free-threading` (`bench/free_threading/`, PostgreSQL, in a container with Python 3.14 and 3.14t) runs
+`correctness.py`, `stages.py` and `throughput.py`. Copy the tables by hand into `docs/free-threading.md`, with the
+ranges. Read the factors of the stages against the plain-loop row of the same run.
+
 ## Hygiene
 Close other heavy apps; run each config at least twice and discard the warm-up run; never
 compare numbers from different machines or backends. Benchmarks connect to the database

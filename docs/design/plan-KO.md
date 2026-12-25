@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=5f3996339ce2 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=cad27f147ec9 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -298,7 +298,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] asyncmy로 같은 흐름 재현 (#7a); 인수 조건(#7): 서버 정보 프로브는 드라이버의 `MySQLServerData`(Django의 `mysql_server_data`가 실행하는 정확한 `SELECT`의 행을 `_django.mysql.mysql_server_data_from_row`로 매핑한 값)에서 `MySQLServerInfo`를 키워드로 만든다 (ADR-0008 결정 5, 2026-11-26 개정; 소스 drift 테스트가 행 인덱스와 필드 순서를 고정한다)
 - [x] MySQL/MariaDB 테스트와 하네스 동등성 (#7b, PR #96): executor, 옵저버, 인터셉터 통합 테스트가 모든 백엔드에서 돈다(`tests/integration/connection/test_executor_live.py`, `test_hooks_live.py`, `test_hooks_intercept_live.py`, 공통 헬퍼 `tests/support/live_backend.py`; ADR-0001, ADR-0004 Validation 개정); PostgreSQL 전용 드라이버·라이프사이클 테스트를 모두 MySQL/MariaDB 짝 있음, PostgreSQL 전용, 빠짐으로 분류하고 빠진 것을 포팅했다(분류표는 PR에 있다)(`tests/integration/mysql/`, `test_lifecycle_mysql.py`); 하네스 사이트는 모든 백엔드에서 `LifespanApp`으로 감싸고, e2e lifespan 테스트(MySQL/MariaDB 세션은 서버 전용 DB 사용자로 센다)와 CI e2e job이 PostgreSQL, MySQL, MariaDB에서 돈다; k6 `asyncopation` 구성은 MySQL/MariaDB에서 더 이상 unavailable로 보고되지 않는다(`--lifespan on`으로 서비스)
 - [ ] MySQL/MariaDB 후속 작업 (#7b): 조용한 머신에서의 `mysqldriver.*` 성능 재측정(측정했지만 머신이 한가하지 않았다: `docs/benchmarks.md`); 취소된 문장의 한계(메인테이너 결정 2026-11-30): asyncmy 드라이버는 취소된 문장을 서버에서 멈추지 않으며(`KILL` 없음), 7a에서는 이를 문서화된 한계로 받아들인다(ADR-0003 Decision 7); opt-in `kill_on_cancel`(PR #109)은 서버의 신원을 비교한 뒤 드라이버의 백그라운드 태스크가 자기 연결로 `KILL CONNECTION`을 보내 문장을 멈추고(프록시 뒤는 #89), 취소가 서버에 남기는 세션 수는 ADR-0003에 적었다; `aiterator`가 stream을 공개하기 전(#15)의 stream 항목은 #7b PR 2a(PR #99, 2026-12-01, 2026-12-05, 2026-12-06 메인테이너 결정)에서 정하고 구현했다: unbuffered stream이 열린 채 가장 바깥 ROLLBACK을 하면 drain하지 않고 연결을 폐기한다(PostgreSQL처럼 ROLLBACK 이벤트 하나), 트랜잭션 안의 drain은 task가 취소되는 중이 아니면 총량 제한이 없다(취소 중이면 5초), 가장 바깥 ROLLBACK은 다른 task의 stream close를 기다리지 않고 COMMIT이나 savepoint는 guard를 두고 기다린다(취소 중이면 최대 5초), 모든 백엔드에서 깨진 pinned 트랜잭션을 busy보다 먼저 알리고, 본문 오류 뒤에는 문장 시간 제한이나 `KILL QUERY`로 끝난 drain만 연결을 유지한다(그 밖의 오류는 cursor 종류와 관계없이 `begin()` 트랜잭션을 잃는다)(ADR-0001 Decision 7, 10b, ADR-0003 Decision 2, 5, 7, ADR-0005 Decision 1, 7, ADR-0011 Decision 3, 4, 7, 8, 11, 12 개정); 드라이버 오류 변환이 만들던 순환 참조(메인테이너 결정 2026-12-08)는 #7b PR 2b(PR #101)에서 고쳤고, 모든 백엔드와 Python 3.12, 3.14에서 cyclic GC를 끈 live 테스트를 둔다(ADR-0003 Decision 4 개정)
-- [x] 커넥션 프록시와 풀러 검증, 지원 모드 결정 (#89): PgBouncer session / transaction 모드 측정 - compose 서비스(`proxy` 프로필, 버전을 고정한 `docker/pgbouncer/`), `ASYNCOPATION_DB_PROXY`, `make proxy-up` / `make test-proxy`, `tests/integration/proxy/`의 측정과 그 기록 [`docs/proxy-measurements.md`](../proxy-measurements.md), 프로세스마다 무작위 토큰을 붙인 스트림 커서 이름 (PR 1); MySQL과 MariaDB 앞의 ProxySQL을 같은 방식으로 측정, `async_atomic` 케이스 포함(이제 PgBouncer 뒤에서도 돈다): `make proxysql-up` / `make test-proxysql`, 드라이버 변경 불필요 (PR 2); 지원 모드와 설정([ADR-0015](../adr/0015-connection-proxies.md), Proposed), README 표, CI 잡 `proxy` (PR 2); RDS Proxy는 테스트하지 않았고 무엇을 확인할지 수동 체크리스트로 적었다
+- [x] 커넥션 프록시와 풀러 검증, 지원 모드 결정 (#89): PgBouncer session / transaction 모드 측정 - compose 서비스(`proxy` 프로필, 버전을 고정한 `docker/pgbouncer/`), `ASYNCOPATION_DB_PROXY`, `make proxy-up` / `make test-proxy`, `tests/integration/proxy/`의 측정과 그 기록 [`docs/proxy-measurements.md`](../proxy-measurements.md), 프로세스마다 무작위 토큰을 붙인 스트림 커서 이름 (PR 1); MySQL과 MariaDB 앞의 ProxySQL을 같은 방식으로 측정, `async_atomic` 케이스 포함(이제 PgBouncer 뒤에서도 돈다): `make proxysql-up` / `make test-proxysql`, 드라이버 변경 불필요 (PR 2); 지원 모드와 설정([ADR-0015](../adr/0015-connection-proxies.md)), README 표, CI 잡 `proxy` (PR 2); RDS Proxy는 테스트하지 않았고 무엇을 확인할지 수동 체크리스트로 적었다
 
 ### Phase 2 체크리스트 (select_related와 values)
 
@@ -317,19 +317,19 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] `prefetch_related` async 포팅 (`Prefetch` 객체, `to_attr`, 중첩 lookup, 모든 관계, `_django.contenttypes`의 ContentType 캐시 절반을 쓰는 GenericForeignKey), 모든 평가에서 실행 (#17)
 - [x] related manager의 `aq()`가 PostgreSQL, MySQL, MariaDB에서 sync manager와 일치: 역방향 FK, 양방향 다대다, composite pk 역방향 FK, 빈 manager와 generic relation, 모든 평가 메서드와 필터 체이닝, 저장 안 된 인스턴스, prefetch된 다대다·generic 캐시는 SQL 없이 읽음; `aprime_content_types()`가 우리 실행기로 Django의 ContentType 캐시를 채우고, 캐시가 비었을 때의 한계를 테스트로 고정 (#18, [ADR-0012](../adr/0012-content-type-cache-priming.md))
 - [x] 이미 로드된 객체에 쓰는 `aprefetch_related_objects()` (#131)
-- [x] `raw()`: `alist()`, `async for`, `prefetch_related()`, `using()`을 가진 `AsyncRawQuerySet` (#130, [ADR-0022](../adr/0022-raw-queries.md), Proposed)
+- [x] `raw()`: `alist()`, `async for`, `prefetch_related()`, `using()`을 가진 `AsyncRawQuerySet` (#130, [ADR-0022](../adr/0022-raw-queries.md))
 - [x] 나머지 읽기 API: `aiterator`(스트리밍, 청크마다 peers 리스트와 prefetch), `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk`, `aexplain` (PR #103)
 
 ### Phase 5 체크리스트 (쓰기와 트랜잭션)
 
 - [x] `async_atomic` (중첩 savepoint, `durable`, 롤백 표시)과 await하는 `on_commit` (sync / async 콜백, pin이 연결을 반환한 뒤 실행), 취소 시 롤백하고 연결 반환 (#19, [ADR-0011](../adr/0011-async-atomic.md), Accepted; MySQL / MariaDB는 #7, PR #70에서 검증(통합 테스트가 마커 없이 돈다); 트랜잭션 없는 raw `pin()` 안에서 취소된 문장의 MySQL/MariaDB 동작은 문서화된 한계다. ADR-0001 Decision 6c, #7, PR #70에서 개정: 고정된 asyncmy 연결이 닫혀 이후 문장은 `InterfaceError`를 내고 이후 `begin()`은 executor를 broken으로 만든다; #19는 `pin()`을 내부 API로 둔 채 들어왔으므로, 재검토 조건은 트랜잭션 밖에서 pin하는 이후의 공개 API로 넘어간다)
 - [x] async `Collector`: `aq(qs).adelete()`와 `adelete(obj)`. 내장 `on_delete` 규칙 전부, 다중 테이블 상속, `GenericRelation`, `pre_delete` / `post_delete` 포함 (#22, [ADR-0013](../adr/0013-async-collector-and-adelete.md))
-- [x] 열린 블록 안에서 Django 자체의 쓰기는 예외, 읽기는 경고, `allow_django_connection()`으로 허용 ([ADR-0016](../adr/0016-django-connection-guard.md), Proposed)
+- [x] 열린 블록 안에서 Django 자체의 쓰기는 예외, 읽기는 경고, `allow_django_connection()`으로 허용 ([ADR-0016](../adr/0016-django-connection-guard.md))
 - [x] `asave(obj)`, `acreate()`, `abulk_create()`. `pre_save` / `post_save`와 모델 자체 `save()`의 async 짝 포함 (#20, #23, [ADR-0014](../adr/0014-async-writes.md))
-- [x] `AsyncModel`(`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()`를 우리 연결로 실행)과 `arefresh_from_db(obj)` (#120, [ADR-0019](../adr/0019-async-model.md), Proposed)
+- [x] `AsyncModel`(`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()`를 우리 연결로 실행)과 `arefresh_from_db(obj)` (#120, [ADR-0019](../adr/0019-async-model.md))
 - [x] `aupdate()`, `abulk_update()`, `aget_or_create()`, `aupdate_or_create()`. Django의 경쟁 상황 처리 포함 (#21, [ADR-0014](../adr/0014-async-writes.md) Decision 12)
-- [x] related manager의 `aadd()`, `aremove()`, `aclear()`, `aset()`와 다대다 매니저를 거친 `acreate()` 계열. `m2m_changed` 포함 (#129, [ADR-0021](../adr/0021-related-manager-writes.md), Proposed)
-- [x] 프로젝트가 직접 정의한 `save()`, `delete()`, QuerySet과 매니저 메서드, `SET(함수)`, `on_delete` 핸들러의 async 버전 선언 (#132, [ADR-0023](../adr/0023-declared-async-overrides.md), Proposed)
+- [x] related manager의 `aadd()`, `aremove()`, `aclear()`, `aset()`와 다대다 매니저를 거친 `acreate()` 계열. `m2m_changed` 포함 (#129, [ADR-0021](../adr/0021-related-manager-writes.md))
+- [x] 프로젝트가 직접 정의한 `save()`, `delete()`, QuerySet과 매니저 메서드, `SET(함수)`, `on_delete` 핸들러의 async 버전 선언 (#132, [ADR-0023](../adr/0023-declared-async-overrides.md))
 
 ### Phase 6 체크리스트 (벤치마크, 문서, 첫 릴리스)
 
@@ -337,9 +337,9 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [ ] 첫 릴리스 `0.1.0` (#26): PyPI trusted publisher, GitHub 환경, 태그는 메인테이너의 몫
 - [x] 첫 PostgreSQL 벤치마크 기준선 (#8; 한가하지 않은 머신에서 측정했고, 조용한 머신에서의 측정은 남아 있다), 벤치마크 보고서(`docs/benchmarks.md`)와 README 비교표 (#24)
 - [x] 관계 로드가 한 컬럼 키의 `IN` 목록을 직접 만든다. SQL은 Django와 같다 (#117)
-- [x] 평범한 모델의 인스턴스는 `Model.__init__` 없이 만든다 (#118, [ADR-0017](../adr/0017-plain-model-instances.md), Proposed)
-- [x] 요청마다 스레드를 만들지 않는 ASGI 핸들러와 Django 미들웨어 (#119, [ADR-0018](../adr/0018-asgi-handler.md), Proposed)
-- [x] `declare()`와 `Param`: 한 번 컴파일해 다른 값으로 평가하는 쿼리 (#121, [ADR-0020](../adr/0020-declared-queries.md), Proposed)
+- [x] 평범한 모델의 인스턴스는 `Model.__init__` 없이 만든다 (#118, [ADR-0017](../adr/0017-plain-model-instances.md))
+- [x] 요청마다 스레드를 만들지 않는 ASGI 핸들러와 Django 미들웨어 (#119, [ADR-0018](../adr/0018-asgi-handler.md))
+- [x] `declare()`와 `Param`: 한 번 컴파일해 다른 값으로 평가하는 쿼리 (#121, [ADR-0020](../adr/0020-declared-queries.md))
 - [x] MySQL/MariaDB: 풀의 연결을 요청한 순서대로 준다 (#115, ADR-0001 Decision 8)
 - [x] django-modern-rest, django-ninja, django-bolt, adrf 연동 예제와 어댑터: `examples/api_frameworks`, `docs/guide/api-frameworks-KO.md`. JWT 인증은 아직 남아 있다(#127)
 - [x] free-threaded Python 측정 (`docs/free-threading.md`). 아직 지원 버전은 아니다

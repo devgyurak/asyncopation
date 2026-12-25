@@ -58,8 +58,11 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 0006 public API attachment, 0007 sans-I/O ports and `_django`, 0008 compile-only wrapper and
 `compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`,
 0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming, 0013 async
-`Collector`, `aq(qs).adelete()` and the engine write requests (`docs/adr/`). Proposed: 0014 async
-writes (`asave(obj)` and the write methods of `aq(qs)`), implemented, acceptance to be confirmed. ADR-0021 (Proposed): the writes of related managers, implemented, acceptance to be confirmed. Code must follow them;
+`Collector`, `aq(qs).adelete()` and the engine write requests, 0014 async writes (`asave(obj)` and
+the write methods of `aq(qs)`), 0015 supported proxies, 0016 the check of Django's own connection
+in an open block, 0017 plain model instances, 0018 ASGI handler, 0019 `AsyncModel`, 0020 declared
+queries, 0021 writes of related managers, 0022 `raw()`, 0023 declared async versions
+(`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)

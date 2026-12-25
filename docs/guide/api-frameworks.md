@@ -386,8 +386,9 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
 - **Every worker thread has an event loop and so a pool of its own**: count `max_size` × `--workers` × `--processes` connections. The pool opens with the first
   query of the worker, which Asyncopation logs as a warning. `asyncopation.setup()` in bolt's `lifespan` does not help: that runs in another event loop. Bolt has no hook to close
   the pools either; at the end of the process, after its last requests, their connections end with it.
-- **Use `--processes` for more CPUs.** With the GIL, more `--workers` do not compute at the same time. On free-threaded Python bolt starts a worker per CPU by default: pass
-  `--workers 1` with more processes there too, unless your views compute a lot in Python. In our [measurements](../free-threading.md) four workers answered fewer list requests than one.
+- **Use `--processes` for more CPUs.** With the GIL, more `--workers` do not compute at the same time. Free-threaded Python can, and bolt
+  starts a worker per CPU there by default. But a QuerySet that a view builds makes all workers wait for each other: use [declared queries](reading.md#queries-that-run-often-declare), or
+  `--workers 1` and more processes ([measurements](../free-threading.md)).
 - **Build the response yourself, as `BookOut.of()` does, or load every relation.** When a response type is a `Serializer` of bolt or a `Struct` with a nested one, bolt loads
   a relation that is missing with Django's ORM in a thread, for a `Serializer` once per row. The response does not show it. The pagination adapter loads what a `Serializer`
   reads (as in bolt itself, not together with `only()`, `defer()` or `union()`); for a nested `Struct` it raises `FieldFetchBlocked`.

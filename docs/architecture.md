@@ -716,4 +716,4 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 | `examples/api_frameworks/`, `tests/support/api_frameworks/` | the API of `docs/guide/api-frameworks.md` with four frameworks and the adapters for them, served by `tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` from its own database |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |
 | `docker/pgbouncer/`, `docker/proxysql/`, `tests/support/proxy.py`, `tests/support/proxysql.py`, `tests/integration/proxy/` | connection-proxy measurements (PgBouncer session / transaction mode, `make test-proxy`; ProxySQL, `make test-proxysql`), recorded in `docs/proxy-measurements.md` |
-| `bench/` | micro-benchmarks, k6 load orchestrator, comparison |
+| `bench/` | micro-benchmarks, k6 load orchestrator, connections while requests wait (`external_wait.py`), comparison |

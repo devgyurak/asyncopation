@@ -16,6 +16,7 @@ and it is natively async. Never make `as_sql()` or any expression/lookup method 
 apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
+relations      the writes of related managers (aadd, aremove, aclear, aset; #129), composed of the two below
 deletion | writes   sans-I/O cores of the Collector; of save, create and bulk_create (neither imports the other)
 fetch          afetch() and its cores (#15); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
 engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
@@ -54,7 +55,7 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 `compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`,
 0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming, 0013 async
 `Collector`, `aq(qs).adelete()` and the engine write requests (`docs/adr/`). Proposed: 0014 async
-writes (`asave(obj)` and the write methods of `aq(qs)`), implemented, acceptance to be confirmed. Code must follow them;
+writes (`asave(obj)` and the write methods of `aq(qs)`), implemented, acceptance to be confirmed. ADR-0021 (Proposed): the writes of related managers, implemented, acceptance to be confirmed. Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)

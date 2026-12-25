@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=a26846dd3fbe -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=838427c7b09e -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
@@ -47,10 +47,8 @@ Asyncopation이 검사한다([ADR-0016](../adr/0016-django-connection-guard.md))
   항목을 지우며, `ContentType.objects.get_for_model()`은 없는 행을 추가한다. 블록 앞에서 부르거나 허용한다.
 - **Asyncopation의 메서드가 여는 트랜잭션도 해당한다.** `adelete()`, `aget_or_create()`, `aupdate_or_create()`는 트랜잭션을 열기
   때문에, 동기 리시버가 쓰기를 하면 호출이 실패하고 롤백된다.
-- **다대다 쓰기**는 아직 대신할 것이 없다. 블록 안에서는 `through` 모델의 행을 만들고 지운다.
-  `await aq(Book.tags.through.objects).acreate(book=book, tag=tag)`,
-  `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`. `aadd()`와 달리 `m2m_changed`를 보내지 않고, 이미
-  있는 쌍이면 `IntegrityError`가 난다(자동으로 만들어진 `through` 모델일 때).
+- **다대다 쓰기**는 `aq()`를 거치면 블록에 속한다. `await aq(book.tags).aadd(tag)`
+  ([관계에 넣고 빼기](writing-KO.md#관계에-넣고-빼기)).
 
 ### 일부러 블록을 벗어나기
 

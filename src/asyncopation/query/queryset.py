@@ -37,6 +37,8 @@ from asyncopation.engine.read import (
     evaluate_latest,
 )
 from asyncopation.errors import SyncEvaluationError
+from asyncopation.relations.api import related_writes, relation_method
+from asyncopation.relations.common import Write
 from asyncopation.writes import api as writes
 
 __all__ = [
@@ -93,6 +95,10 @@ _SYNC_EVALUATORS = {
 
 # Evaluators whose async twin is not a coroutine.
 _ITERATION_ADVICE = {"iterator": "use `async for` over aiterator() instead"}
+
+
+# The writes only a related manager has (ADR-0021).
+_RELATION_WRITES = frozenset({"add", "remove", "clear", "set"})
 
 
 def _evaluation_error(name: str, hint: str | None = None) -> SyncEvaluationError:
@@ -216,11 +222,17 @@ class AsyncQuerySet:
     def acreate(self, **kwargs: Any) -> Coroutine[Any, Any, Any]:
         """Create an object, save it with an INSERT and return it, as ``create()`` (ADR-0014). Through
         the manager of a reverse foreign key or a generic relation (``aq(author.books)``) the relation
-        is set.
+        is set; through a many-to-many manager the object is added to it, with ``through_defaults`` for the
+        other fields of the through row.
 
         Checked when called: a model that overrides ``save()`` needs an async twin, ``asave()``, which is
         then called (see ``asyncopation.asave``); a manager or QuerySet class that overrides ``create()``
-        and a many-to-many manager raise ``NotImplementedError``."""
+        raises ``NotImplementedError``."""
+        related = related_writes(self._manager)
+        if related is not None:
+            return self._relation_written(
+                related.acreate(self._manager, self._queryset, self._raising_mode(), kwargs)
+            )
         return writes.create(self._manager, self._queryset, self._raising_mode(), kwargs)
 
     def abulk_create(
@@ -263,7 +275,15 @@ class AsyncQuerySet:
     ) -> Coroutine[Any, Any, tuple[Any, bool]]:
         """The object that matches ``kwargs``, created from them and ``defaults`` when there is none, as
         ``get_or_create()``: ``(object, created)``. An ``IntegrityError`` of the creation (another task
-        was faster) is followed by a second read. Refuses what :meth:`acreate` refuses."""
+        was faster) is followed by a second read. Refuses what :meth:`acreate` refuses, and takes
+        ``through_defaults`` as it does."""
+        related = related_writes(self._manager)
+        if related is not None:
+            return self._relation_written(
+                related.aget_or_create(
+                    self._manager, self._queryset, self._raising_mode(), defaults, kwargs
+                )
+            )
         return writes.get_or_create(
             self._manager, self._queryset, self._raising_mode(), defaults, kwargs
         )
@@ -276,7 +296,19 @@ class AsyncQuerySet:
     ) -> Coroutine[Any, Any, tuple[Any, bool]]:
         """Lock and update the object that matches ``kwargs`` with ``defaults``, or create it, as
         ``update_or_create()``: ``(object, created)``, in one transaction. Refuses what
-        :meth:`acreate` refuses."""
+        :meth:`acreate` refuses, and takes ``through_defaults`` as it does."""
+        related = related_writes(self._manager)
+        if related is not None:
+            return self._relation_written(
+                related.aupdate_or_create(
+                    self._manager,
+                    self._queryset,
+                    self._raising_mode(),
+                    defaults,
+                    create_defaults,
+                    kwargs,
+                )
+            )
         return writes.update_or_create(
             self._manager,
             self._queryset,
@@ -285,6 +317,47 @@ class AsyncQuerySet:
             create_defaults,
             kwargs,
         )
+
+    # -- the relation of a related manager (ADR-0021) -----------------------------------------
+    def aadd(self, *objs: Any, **options: Any) -> Coroutine[Any, Any, None]:
+        """Add ``objs`` to the relation of a related manager, as ``add()``: ``aq(book.tags).aadd(tag)``.
+        A many-to-many manager also takes keys, and ``through_defaults=`` for the other fields of the
+        through row; the managers of a reverse foreign key and a generic relation take ``bulk=``
+        (``bulk=False`` saves each object)."""
+        return self._write_relation("aadd", objs, options)
+
+    def aremove(self, *objs: Any, **options: Any) -> Coroutine[Any, Any, None]:
+        """Remove ``objs`` from the relation, as ``remove()``: the through rows are deleted, a nullable
+        reverse foreign key becomes NULL (``AttributeError`` for one that is not nullable), and the
+        objects of a generic relation are deleted. ``bulk=`` as for :meth:`aadd`."""
+        return self._write_relation("aremove", objs, options)
+
+    def aclear(self, **options: Any) -> Coroutine[Any, Any, None]:
+        """Remove every object from the relation, as ``clear()``; see :meth:`aremove`."""
+        return self._write_relation("aclear", (), options)
+
+    def aset(self, objs: Any, **options: Any) -> Coroutine[Any, Any, None]:
+        """Make ``objs`` the objects of the relation, as ``set()``: what is missing is added, the rest
+        removed, in one transaction; ``clear=True`` removes everything first. ``objs`` may be a QuerySet,
+        which is read asynchronously. ``through_defaults=`` and ``bulk=`` as for :meth:`aadd`."""
+        return self._write_relation("aset", (_unwrap(objs),), options)
+
+    def _write_relation(
+        self, name: str, args: tuple[Any, ...], options: dict[str, Any]
+    ) -> Coroutine[Any, Any, Any]:
+        method = relation_method(self._manager, self._queryset, name)
+        if method is None:  # a method of the user's own QuerySet class, or AttributeError
+            return self.__getattr__(name)(*args, **options)
+        return self._relation_written(method(self._manager, *args, **options))
+
+    async def _relation_written[T](self, write: Write[T]) -> T:
+        """Run ``write``; the wrapper then reads the relation anew, as the manager it wraps does, also after
+        an error."""
+        try:
+            return await write()
+        finally:
+            fresh = manager_queryset(self._manager.get_queryset(), manager=self._manager)
+            self._queryset, self._prefetched = fresh._queryset, fresh._prefetched
 
     def _raising_mode(self) -> Any:
         """The fetch mode of the objects this wrapper makes: never one that reads on the event loop."""
@@ -415,6 +488,12 @@ class AsyncQuerySet:
             # must not recurse into the QuerySet.
             raise AttributeError(name)
         refuse_blocked(name)
+        if (
+            name in _RELATION_WRITES
+            and related_writes(self._manager) is not None
+            and not hasattr(self._queryset, name)
+        ):
+            raise _evaluation_error(f"{name}() of a related manager", f"a{name}")
         attribute = getattr(self._queryset, name)
         if callable(attribute) and not isinstance(attribute, type):
             return _proxy(attribute, self)

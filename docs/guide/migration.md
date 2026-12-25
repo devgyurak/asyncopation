@@ -33,7 +33,7 @@ one view at a time.
 | `await book.adelete()` | `await adelete(book)`, or unchanged on an `AsyncModel` |
 | `await book.arefresh_from_db(fields=["price"])` | `await arefresh_from_db(book, fields=["price"])`, or unchanged on an `AsyncModel` |
 | `await author.books.acreate(...)` | `await aq(author.books).acreate(...)` |
-| `await book.tags.aadd(tag)`, `aset()`, `aremove()`, `aclear()` | not yet: `acreate()` / `adelete()` rows of the `through` model |
+| `await book.tags.aadd(tag)`, `aset()`, `aremove()`, `aclear()` | the same names on `aq(book.tags)` |
 | `sync_to_async` around `transaction.atomic()` | `async with async_atomic():` |
 | `transaction.on_commit(fn)` | `await on_commit(fn)` |
 | `CaptureQueriesContext`, `assertNumQueries` | [`capture_queries()`, `assert_num_queries()`](testing.md) |
@@ -74,8 +74,7 @@ Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either:
 - Databases: PostgreSQL, MySQL and MariaDB. SQLite and Oracle are not supported.
 - Django 6.1 only: Asyncopation uses internals of the ORM, so each Django minor needs its own release.
 - ASGI only: a pool belongs to an event loop, and under WSGI every async view runs in a loop of its own.
-- Not implemented: `raw()`, the many-to-many writes (`aadd()`, `aset()`, `aremove()`, `aclear()`) and an async
-  `prefetch_related_objects()`.
+- Not implemented: `raw()` and an async `prefetch_related_objects()`.
 - Refused with `NotImplementedError`, because the async version would skip your code: overrides of internal save steps,
   QuerySet or manager classes that override the method Django would call, `on_delete=SET(callable)`
   and custom `on_delete` handlers, and relation descriptors of your own.

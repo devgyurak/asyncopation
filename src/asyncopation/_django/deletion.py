@@ -85,6 +85,7 @@ __all__ = [
     "protect_error",
     "raw_delete_query",
     "read_fields",
+    "refuse_own_delete",
     "reset_pks",
     "write_alias",
 ]
@@ -163,14 +164,19 @@ def check_deletable(obj: Any) -> None:
             f"adelete() deletes one model instance, not a {type(obj).__name__}; delete the rows of"
             " a QuerySet with aq(qs).adelete()"
         )
+    refuse_own_delete(type(obj))
+    _check_pk(obj)
+
+
+def refuse_own_delete(model: Any) -> None:
+    """``NotImplementedError`` when the class ``model`` overrides ``delete()`` or ``adelete()``."""
     refuse_own(
-        type(obj),
+        model,
         "delete",
         "call the model's own method instead (inside it,"
         " aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
         " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)",
     )
-    _check_pk(obj)
 
 
 def check_deletable_base(obj: Any) -> None:

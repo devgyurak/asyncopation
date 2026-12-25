@@ -45,6 +45,7 @@ import hashlib
 import re
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import django
@@ -240,6 +241,76 @@ PORTED: Pins = {
     (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.update_or_create"): (
         "601412b9f0001dad",
     ),
+    # The writes of the related managers (#129, ADR-0021)
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager._clear"): (
+        "1ce8aaeb53389970",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.add"): (
+        "3c0198005d6d61d2",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.clear"): (
+        "796db10a14d286ca",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.remove"): (
+        "8d0e9122f5d9da3c",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.set"): (
+        "cfc0a78e4483b5c8",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._add_base"): (
+        "d6823b671881907d",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._add_items"): (
+        "a974abade54195cb",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._clear_base"): (
+        "424043eb6fe837ca",
+    ),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager._get_missing_target_ids",
+    ): ("70ecdab1d5b4a285",),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._remove_base"): (
+        "6344ce7d8647b243",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._remove_items"): (
+        "1634f61ffcdc5a12",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.add"): (
+        "e3c681108db80417",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.clear"): (
+        "5ac3c624704e0f93",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.create"): (
+        "952c3f46ead05986",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.get_or_create"): (
+        "9ce296bf5a35ba9a",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.remove"): (
+        "fbe13ca0590af760",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.set"): (
+        "28616eb3f6b907f2",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.set_base"): (
+        "c6e3e5299ba5e480",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.update_or_create"): (
+        "160f7bcff196825c",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager._clear"): (
+        "5b9c1cdb4f8a61f7",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.add"): ("e4bef7380959eece",),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.clear"): (
+        "b020649594a0598c",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.remove"): (
+        "8a14dbd265a90891",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.set"): ("9acf8e2c0c8ed5fa",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -462,6 +533,20 @@ REUSED: Pins = {
         _GENERIC,
         "create_generic_related_manager.GenericRelatedObjectManager._remove_prefetched_objects",
     ): ("5d020558444cc8fc",),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager._build_remove_filters",
+    ): ("237e072f4397450f",),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager._remove_prefetched_objects",
+    ): ("651785116b29669b",),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._get_target_ids"): (
+        "c8b18f2c9da765d3",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._get_add_plan"): (
+        "5275e4acc1472fac",
+    ),
 }
 
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
@@ -572,6 +657,9 @@ PORT_FILES = (
     "writes/save.py",
     "writes/bulk.py",
     "writes/api.py",
+    "_django/relations.py",
+    "relations/many.py",
+    "relations/reverse.py",
 )
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
@@ -580,13 +668,18 @@ _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ",
 def _find(module: ast.Module, qualname: str) -> ast.AST:
     node: ast.AST = module
     for part in qualname.split("."):
-        node = next(
-            child
-            for child in ast.iter_child_nodes(node)
-            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-            and child.name == part
-        )
+        node = next(child for child in _definitions(node) if child.name == part)
     return node
+
+
+def _definitions(node: ast.AST) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """The functions and classes defined in the body of ``node``, those inside an ``if`` included (a related
+    manager has ``remove()`` only for a nullable foreign key)."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield child
+        elif isinstance(child, ast.If):
+            yield from _definitions(child)
 
 
 def function_digest(path: str, qualname: str, root: Path | None = None) -> str:

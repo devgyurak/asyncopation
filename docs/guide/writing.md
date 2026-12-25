@@ -110,6 +110,37 @@ class that overrides the method Django would run (`create()`, `update()`, `get_o
 refused too. As in Django, `aupdate()`, `abulk_create()` and `abulk_update()` call no `save()` and send no
 signals.
 
+## Adding to a relation
+
+`aq()` of a related manager has the async forms of Django's `add()`, `remove()`, `clear()` and `set()`
+([ADR-0021](../adr/0021-related-manager-writes.md)):
+
+```python
+tags = aq(book.tags)
+await tags.aadd(tag, 7)  # objects or primary keys
+await tags.aremove(tag)
+await tags.aset(Tag.objects.filter(name__startswith="sf"))  # a QuerySet is read asynchronously
+await tags.aclear()
+await tags.acreate(name="classic")  # creates the tag and adds it
+
+# through_defaults: the other fields of the through model
+await aq(person.clubs).aadd(club, through_defaults={"role": "member"})
+await aq(author.books).aadd(book)  # a reverse foreign key: one UPDATE; bulk=False saves each book
+```
+
+They run Django's statements in Django's transactions, send `m2m_changed`, and work inside `async_atomic`. What differs:
+
+- `aremove()` and `aclear()` of a reverse foreign key need a nullable key, as in Django (`AttributeError`). On a generic relation they delete
+  the objects.
+- **`m2m_changed` receivers always run inside a transaction**, also when you opened none. A synchronous receiver that writes with Django's ORM raises
+  `TransactionEscapeError`, an `async def` one that queries raises `ConcurrentQueryError`, and the write is rolled back.
+- **`acreate()` and `aget_or_create()` through a many-to-many manager are two transactions**, as in Django: the object, then its relation. A cancellation in between leaves the
+  object without its relation. Put `async_atomic` around the call when that matters.
+- Callables in `through_defaults` run on the event loop: they must not query.
+- Refused with `NotImplementedError`: a `through` model whose default manager overrides `bulk_create()` or `delete()`, a related model whose manager
+  overrides `update()` or `delete()`, and `bulk=False` for a model that `asave()` or `adelete()` refuses.
+- Keys of the given objects that are deferred are loaded in one query, and the write router is asked once per call.
+
 ## What to know about writes
 
 - **Signals.** Inside your own `async_atomic` block no `post_save` receiver can use the block's
@@ -134,8 +165,6 @@ signals.
   `READ COMMITTED`) that read may not see the other task's row, and the `IntegrityError` is raised.
 - **`aupdate_or_create()`** locks the row it finds until the end of its transaction, or of your
   `async_atomic` block.
-- **Many-to-many** managers have no `acreate()`, `aget_or_create()` or `aupdate_or_create()` yet, nor
-  `aadd()` / `aset()`: create the object, then the row of the `through` model.
 - The objects these methods return raise on lazy access, like the ones `aq()` loads.
 
 ## Deleting

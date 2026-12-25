@@ -10,7 +10,8 @@ awaits and no I/O.
 # Ported from django/db/models/fields/related_descriptors.py::create_reverse_many_to_one_manager.RelatedManager.create, create_reverse_many_to_one_manager.RelatedManager.get_or_create, create_reverse_many_to_one_manager.RelatedManager.update_or_create @ 6.1.3
 # Ported from django/contrib/contenttypes/fields.py::create_generic_related_manager.GenericRelatedObjectManager.create, create_generic_related_manager.GenericRelatedObjectManager.get_or_create, create_generic_related_manager.GenericRelatedObjectManager.update_or_create @ 6.1.3
 # Changes: `create` stops before `obj.save()`; the related managers' methods stop before `super()`'s and
-# answer the model or QuerySet and the alias; of `update_or_create` only the choice of `update_fields` is
+# answer the model or QuerySet and the alias (a many-to-many manager adds nothing to the arguments; the row of
+# its through table is `asyncopation.relations`' work); of `update_or_create` only the choice of `update_fields` is
 # here (the rest is in `asyncopation.writes.api`); `bulk_create` is cut at the `_order` query and at each INSERT,
 # its `connections[self.db]` is the compile-only wrapper, and its options are checked against the write
 # alias (Django reads the features before it sets `_for_write`); `_insert` returns the query.
@@ -31,6 +32,9 @@ from django.db.models.utils import resolve_callables  # ty: ignore[missing-modul
 from asyncopation._django.managers import is_django_copy, manager_definitions
 
 __all__ = [
+    "GENERIC",
+    "MANY",
+    "REVERSE",
     "BulkCreate",
     "Orders",
     "assign_orders",
@@ -41,6 +45,7 @@ __all__ = [
     "check_bulk_create",
     "create_target",
     "insert_fields",
+    "manager_kind",
     "new_instance",
     "next_orders",
     "prepare_bulk_create",
@@ -62,56 +67,53 @@ _DJANGO_RUNS = {
         "bulk_update": ("update",),
         "get_or_create": ("get", "create"),
         "update_or_create": ("get_or_create", "get", "create"),
+        "delete": ("_raw_delete",),
     }.items()
 }
 # What a related manager defines itself: it adds its relation to the arguments.
 _RELATED = frozenset({"create", "get_or_create", "update_or_create"})
 # The classes Django generates for a related manager, as (module, qualified name).
-_REVERSE = (
+REVERSE = (
     "django.db.models.fields.related_descriptors",
     "create_reverse_many_to_one_manager.<locals>.RelatedManager",
 )
-_MANY = (
+MANY = (
     "django.db.models.fields.related_descriptors",
     "create_forward_many_to_many_manager.<locals>.ManyRelatedManager",
 )
-_GENERIC = (
+GENERIC = (
     "django.contrib.contenttypes.fields",
     "create_generic_related_manager.<locals>.GenericRelatedObjectManager",
 )
 
 
-def _kind(manager: Any) -> tuple[str, str]:
+def manager_kind(manager: Any) -> tuple[str, str]:
     return type(manager).__module__, type(manager).__qualname__
 
 
-def refuse_overrides(manager: Any, queryset: Any, name: str) -> None:
+def refuse_overrides(manager: Any, queryset: Any, name: str, *, caller: str = "") -> None:
     """``NotImplementedError`` for ``a<name>()`` when the QuerySet class, or the class of the
-    ``manager`` that ``aq()`` wrapped (None: a QuerySet), overrides what Django runs for ``name``, and
-    for the names a many-to-many manager extends with a row of its through table."""
+    ``manager`` that ``aq()`` wrapped (None: a QuerySet), overrides what Django runs for ``name``.
+    ``caller`` is the method the application called when it is another one."""
     queryset_class = type(queryset)
     for method, django_s in _DJANGO_RUNS[name].items():
         if getattr(queryset_class, method) is not django_s:
-            raise _override_error(queryset_class, method, name)
+            raise _override_error(queryset_class, method, name, caller)
     if manager is None:
         return
-    kind = _kind(manager)
-    if name in _RELATED and kind == _MANY:
-        raise NotImplementedError(
-            f"a{name}() of a many-to-many manager is not supported: it also adds the row of the through"
-            " table; create the object, then the row of the relation's through model"
-        )
+    kind = manager_kind(manager)
     for method in (name, f"a{name}"):
         definitions = manager_definitions(manager, method)
-        if name in _RELATED and kind in (_REVERSE, _GENERIC):
+        if name in _RELATED and kind in (REVERSE, GENERIC, MANY):
             definitions = definitions[1:]  # the related manager's own, which `create_target` ports
         if definitions and not is_django_copy(definitions[0], method):
-            raise _override_error(type(manager), method, name)
+            raise _override_error(type(manager), method, name, caller)
 
 
-def _override_error(owner: type, method: str, name: str) -> NotImplementedError:
+def _override_error(owner: type, method: str, name: str, caller: str) -> NotImplementedError:
+    runs = f"{caller} runs " if caller else ""
     return NotImplementedError(
-        f"a{name}() of a {owner.__qualname__}: the class overrides {method}(), which asyncopation's port"
+        f"{runs}a{name}() of a {owner.__qualname__}: the class overrides {method}(), which asyncopation's port"
         f" of Django's {name}() would bypass"
     )
 
@@ -129,21 +131,27 @@ def create_target(
     """The model and the alias of ``create(**kwargs)``, ``get_or_create`` or ``update_or_create``; the
     relation a related ``manager`` stands for is added to ``kwargs``. Only ``create`` drops the relation's
     prefetched cache (``drop_prefetched``)."""
-    kind = None if manager is None else _kind(manager)
-    if kind == _REVERSE:
+    kind = None if manager is None else manager_kind(manager)
+    if kind == REVERSE:
         manager._check_fk_val()
         if drop_prefetched:
             manager._remove_prefetched_objects()
         kwargs[manager.field.name] = manager.instance
-    elif kind == _GENERIC:
+    elif kind == GENERIC:
         if drop_prefetched:
             manager._remove_prefetched_objects()
         kwargs[manager.content_type_field_name] = manager.content_type
         kwargs[manager.object_id_field_name] = manager.pk_val
+    elif kind == MANY:
+        # The row of the through table is `asyncopation.relations`' work, after this.
+        routed: Any = QuerySet(model=type(manager.instance), hints={"instance": manager.instance})
+        return queryset.model, write_alias(
+            manager.db_manager(write_alias(routed)).get_queryset()._clone()
+        )
     else:
         return queryset.model, write_alias(queryset)
     # `router.db_for_write(self.model, instance=self.instance)`
-    routed: Any = QuerySet(model=manager.model, hints={"instance": manager.instance})
+    routed = QuerySet(model=manager.model, hints={"instance": manager.instance})
     return queryset.model, write_alias(routed)
 
 

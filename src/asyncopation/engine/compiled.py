@@ -8,6 +8,7 @@ with the ``CompiledQuery`` so the materializer reads that same state.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -24,6 +25,7 @@ __all__ = [
     "compile_query",
     "compile_returning",
     "compile_statement",
+    "names_of",
 ]
 
 
@@ -78,10 +80,15 @@ def compile_query(queryset: Any, wrapper: Any, *, alias: str, autocommit: bool) 
     # Compiled on a copy: as_sql() mutates its Query and two evaluations of one QuerySet may overlap.
     # Names are read before as_sql(): compiling a combined query adds `__orderbycol<N>` annotations
     # (ADR-0002).
-    names = tuple(dq.values_names(query)) if dq.iterable_kind(queryset) in _NAMED_KINDS else ()
+    names = names_of(queryset, query)
     return compile_statement(
         query, alias, wrapper, autocommit=autocommit, kind=ResultKind.MULTI, values_names=names
     )
+
+
+def names_of(queryset: Any, query: Any) -> tuple[str, ...]:
+    """The key names of the rows of ``queryset``, read from its copy ``query`` before it is compiled."""
+    return tuple(dq.values_names(query)) if dq.iterable_kind(queryset) in _NAMED_KINDS else ()
 
 
 def compile_statement(
@@ -93,6 +100,7 @@ def compile_statement(
     kind: ResultKind,
     elide_empty: bool = True,
     values_names: tuple[str, ...] = (),
+    watch: Callable[[Any], object] | None = None,
 ) -> CompiledQuery:
     """Compile ``query`` (a Django ``Query``) for ``alias``; ``kind`` is MULTI, SINGLE or ROWCOUNT.
 
@@ -101,9 +109,12 @@ def compile_statement(
     is ``not executor.pinned``; ``elide_empty`` is what ``get_compiler`` takes (aggregations). A
     ROWCOUNT statement (a ``DeleteQuery`` or ``UpdateQuery``) does not read ``col_count`` /
     ``has_extra_select``: the write compilers do not reliably set them (ADR-0013 Decision 7).
+    ``watch`` gets the compiler before ``as_sql()`` (a declared query, ADR-0020).
     """
     with compile_scope(alias, wrapper, autocommit=autocommit):
         compiler = query.get_compiler(using=alias, elide_empty=elide_empty)
+        if watch is not None:
+            watch(compiler)
         try:
             sql, params = compiler.as_sql()
             if not sql:

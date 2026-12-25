@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=b38a44eb5317 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=f9e73ef85bf3 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -10,12 +10,18 @@
 | `aq(queryset_or_manager)` | QuerySet, 매니저, related manager를 감싼 [`AsyncQuerySet`](reading-KO.md) |
 | `AsyncObjects()` | 모델의 [`aobjects = AsyncObjects()`](reading-KO.md#aobjects-매니저-수준). 고칠 수 없는 모델은 `AsyncObjects.attach(Model)`. 직접 만드는 async 매니저 메서드는 서브클래스에 둔다 |
 | `AsyncQuerySet` | `aq()`가 돌려주는 타입. 직접 만들지 않는다 |
+| `declare(queryset)` | [한 번 컴파일해](reading-KO.md#자주-실행하는-쿼리-declare) 다른 값으로 평가하는 쿼리 |
+| `Param(name)` | 그 안에서 값이 들어갈 자리 |
+| `DeclaredQuery` | `declare()`가 돌려주는 것. `await q.alist(**values)`, `q.aget(**values)`, `q.afirst(**values)` |
 | `await afetch(instance, name, *, mode=AFETCH_PEERS)` | [관계나 지연 필드](relations-KO.md)를 로드해 돌려준다 |
+| `await aprefetch_related_objects(instances, *lookups)` | 이미 로드된 객체에 쓰는 [`prefetch_related()`](reading-KO.md#prefetch_related) |
 | `AFETCH_PEERS`, `AFETCH_ONE` | 같은 쿼리가 로드한 모든 객체에 대해 로드하거나, 이 객체만 로드한다 |
 | `AsyncFetch()` | 모델에 `afetch = AsyncFetch()`를 두면 `await obj.afetch(name)`을 쓸 수 있다. `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing-KO.md) |
 | `await asave_base(obj, ...)` | 모델 자신의 `asave()`가 `super().save()` 대신 부르는 것 |
 | `@asave_override` | 모델의 `async def asave()`를 그 `save()`의 async 버전으로 표시한다. 없는 모델은 [`manage.py check`](writing-KO.md#save를-오버라이드한-모델)가 `asyncopation.W001`로 알려 준다 |
+| `await arefresh_from_db(obj, *, using=None, fields=None, from_queryset=None)` | [`obj.refresh_from_db()`](writing-KO.md#인스턴스를-다시-읽기) |
+| `AsyncModel` | 믹스인. `class Book(AsyncModel, models.Model)`이면 [`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()`](writing-KO.md#asyncmodel-django의-이름-그대로)가 Asyncopation의 연결을 쓴다. `async def` 버전이 없는 오버라이드는 `manage.py check`가 `asyncopation.W001`, `asyncopation.W002`로 알려 준다 |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing-KO.md#삭제하기) |
 | `async_atomic(using=None, savepoint=True, durable=False)` | [`transaction.atomic`](transactions-KO.md). `async with`로 쓰거나 코루틴 함수의 데코레이터로 쓴다 |
 | `await on_commit(func, using=None, robust=False)` | 가장 바깥 블록이 커밋한 뒤 `func`를 실행한다 |
@@ -27,7 +33,7 @@
 | `intercept(fn)` | `with intercept(fn):`이 모든 문장을 async 함수로 감싼다 |
 | `allow_django_connection()` | `with allow_django_connection():` 안에서는 열린 블록에서도 [Django 자체 연결](transactions-KO.md#일부러-블록을-벗어나기)로 쓸 수 있다 |
 | `ConcurrentQueryError` | 한 태스크에 속한 연결을 다른 태스크가 쓰거나, 사용 중에 다시 썼다 |
-| `SyncEvaluationError` | `aq()` QuerySet을 동기로 평가했다(`list()`, `len()`, `get()`) |
+| `SyncEvaluationError` | `aq()` QuerySet을 동기로 평가했거나(`list()`, `len()`, `get()`), `aprefetch_related_objects()`에 QuerySet을 넘겼다 |
 | `TransactionEscapeError` | Django 자체 연결이 [열린 블록 안에서 쓰려고](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다) 했다 |
 | `TransactionEscapeWarning` | 거기서 읽었다. `RuntimeWarning`이다 |
 

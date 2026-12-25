@@ -70,8 +70,7 @@ def asave(
             "using": using,
             "update_fields": update_fields,
         }
-        # Only what the caller gave: an override may take fewer arguments.
-        return obj.asave(**{k: v for k, v in given.items() if v is not None and v is not False})
+        return obj.asave(**ds.given_options(given))
     ds.refuse_steps(type(obj), "asave()")
     return _save(
         obj,

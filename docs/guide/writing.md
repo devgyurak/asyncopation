@@ -20,12 +20,67 @@ await Book.aobjects.abulk_update(books, ["price"])
 
 These are Django's `save()`, `create()`, `bulk_create()`, `get_or_create()`, `update_or_create()`,
 `update()` and `bulk_update()` with the same arguments, results, statements, errors and `pre_save` / `post_save` signals ([ADR-0014](../adr/0014-async-writes.md)). `asave` is a function
-because Django already defines `obj.asave()`, which saves in a thread on Django's own connection. So do
+because Django already defines `obj.asave()`, which saves in a thread on Django's own connection ([`AsyncModel`](#asyncmodel-djangos-spelling) replaces it). So do
 `QuerySet.acreate()`, `aget_or_create()` and the others: use `aq(...)` or `aobjects`.
 
 > **Warning.** Inside `async_atomic`, `obj.asave()`, `obj.adelete()`, `objects.acreate()` and `book.tags.aadd()` raise
 > `TransactionEscapeError`: they would write outside the transaction
 > ([transactions](transactions.md#djangos-own-methods-are-not-part-of-the-block)).
+
+## `AsyncModel`: Django's spelling
+
+```python
+from asyncopation import AsyncModel
+
+
+class Book(AsyncModel, models.Model):  # AsyncModel comes first
+    title = models.CharField(max_length=200)
+
+
+await book.asave()
+await book.arefresh_from_db(fields=["title"])
+await book.adelete()
+```
+
+The mixin replaces these three methods with Asyncopation's, with Django's arguments, so they use its connection and take part in
+your `async_atomic` block. It adds no field and needs no migration. Managers stay as they are: use `aobjects` or `aq()`
+([ADR-0019](../adr/0019-async-model.md)).
+
+- **A model that overrides `save()`, `delete()` or `refresh_from_db()`** needs the `async def` version as well, in the same class or in
+  one that derives from it. End it in `super()`, not in `asave(self)`, which would call it again; no decorator is needed. Every class that overrides one needs its own
+  version, base classes too. Otherwise, and for a method that is switched off
+  (`delete = None`), the method raises `NotImplementedError`, and `manage.py check` names the model
+  (`asyncopation.W001`, `asyncopation.W002`).
+- **A base class you cannot change** that overrides `save()` only: do its work in your `asave()` and decorate that with
+  `@asave_override`. For `delete()`, do the work in your `adelete()` with `aq()` instead of `super()`; the check goes on naming
+  the model.
+- **Other code that calls `obj.asave()`** changes connection too. Inside Django's `transaction.atomic()`, and so in a `TestCase`, such a
+  write is not part of that transaction ([testing](testing.md)).
+- **A new model's migration** names `asyncopation.AsyncModel` as a base class. Edit it when you remove the package.
+
+```python
+class Article(AsyncModel, models.Model):
+    def save(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        super().save(*args, **kwargs)
+
+    async def asave(self, *args, **kwargs):
+        self.slug = slugify(self.title)
+        await super().asave(*args, **kwargs)
+```
+
+## Reloading an instance
+
+```python
+from asyncopation import arefresh_from_db
+
+await arefresh_from_db(book)  # book.refresh_from_db()
+await arefresh_from_db(book, fields=["price"])
+await arefresh_from_db(book, from_queryset=Book.objects.select_for_update())  # inside async_atomic
+```
+
+As in Django it reloads every field that is not deferred and drops the cached relations. A model that overrides
+`refresh_from_db()` or `arefresh_from_db()` is refused: call its own method.
 
 ## Models that override `save()`
 
@@ -48,7 +103,7 @@ class Article(models.Model):
         await asave_base(self, *args, **kwargs)  # not super().asave(): Django's saves in a thread
 ```
 
-`manage.py check` names the models with `aobjects` that still need one (`asyncopation.W001`). An `asave()` without the decorator is refused, and so is a `save()` defined below the class whose
+`manage.py check` names the models with `aobjects` or `AsyncModel` that still need one (`asyncopation.W001`). An `asave()` without the decorator is refused, and so is a `save()` defined below the class whose
 `asave()` it inherits. `AbstractBaseUser.save()` is supported as it is. A class that overrides an
 internal step (`save_base()`, `_do_update()`, a base manager's `_update()`, ...), or a QuerySet or manager
 class that overrides the method Django would run (`create()`, `update()`, `get_or_create()`, ...), is

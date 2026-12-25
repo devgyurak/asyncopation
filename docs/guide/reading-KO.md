@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=39f6794f108c -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=184f81f2f031 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -78,6 +78,35 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   블록에서 계속 읽을 수 있다.
 - `prefetch_related()`와 `afetch()`는 청크 하나 단위로 관계를 로드한다.
 
+## 자주 실행하는 쿼리: `declare()`
+
+Django는 평가할 때마다 쿼리를 다시 만들고 컴파일한다. 모든 요청이 실행하는 쿼리라면 한 번만 선언하고, 바뀌는 값마다
+`Param`을 둔다.
+
+```python
+from asyncopation import Param, declare
+
+book_by_pk = declare(Book.objects.select_related("author").filter(pk=Param("pk")))
+recent = declare(
+    Book.objects.filter(author=Param("author"), pages__gte=Param("pages")).order_by("-pk")[:20]
+)
+
+book = await book_by_pk.aget(pk=1)
+books = await recent.alist(author=1, pages=100)
+```
+
+`alist()`, `aget()`, `afirst()`는 그 값을 넣은 QuerySet과 같은 결과를 Django의 SQL로 돌려주며, 이 라이브러리가 쓰는 CPU 시간은
+절반 정도다. `prefetch_related()`, `values()`, `only()`, 슬라이스는 평소처럼 동작한다.
+
+- `Param`은 컬럼과 `=`, `__gt`, `__gte`, `__lt`, `__lte`로 비교할 수 있다. 목록(`__in`), 패턴, boolean이나 JSON 필드,
+  변환(`__year`), 표현식, union, `Prefetch` 안에서는 `NotImplementedError`를 낸다.
+- `None`은 `ValueError`를 낸다. `filter(field__isnull=True)`는 다른 쿼리다. 관계에는 객체가 아니라 키를 넘긴다.
+- `Param`이 아닌 것은 모두 `declare()`를 실행할 때 정해진다. 현재 테넌트로 거르는 매니저나 QuerySet 안의 `timezone.now()`는
+  임포트할 때 한 번만 평가되므로 `Param`으로 만든다.
+- 시간대 함수(`TruncDate`, `__date`), 서브쿼리, union, 윈도 함수에 대한 필터, 직접 만든 표현식·관계·쿼리 클래스가 있거나, 직접 만든 필드
+  클래스를 상수나 표현식에 쓰면 결과는 맞지만 매번 컴파일한다. 그런 필드를 조회하거나 정렬에 쓰거나 `Param`과 비교하는 것은 괜찮다. 다만
+  `select_format()`이 있으면 조회만 해도 매번 컴파일한다.
+
 ## `ain_bulk()`
 
 `ain_bulk(field_name=...)`는 `defer()` / `only()`가 뺀 `field_name`을 행과 함께 가져온다. Django는
@@ -103,7 +132,23 @@ authors = await Author.aobjects.prefetch_related(
 로드하는 다른 객체처럼 지연 접근 시 예외를 낸다(`await obj.afetch(...)`를 쓰라). prefetch가 실패하거나
 취소되면 다음 `alist()`는 QuerySet 전체를 다시 실행한다. 직접 만든 prefetcher(`get_prefetch_querysets`
 메서드를 가진 속성)와, 매니저를 만드는 부분을 재정의한 Django 관계 디스크립터의 서브클래스는
-`NotImplementedError`를 낸다. 평가 밖에서 쓰는 async 함수(`prefetch_related_objects()`)는 아직 없다.
+`NotImplementedError`를 낸다.
+
+이미 가지고 있는 객체에는 `aprefetch_related_objects()`를 쓴다. 같은 lookup을 받고, Django의 `prefetch_related_objects()`에 해당한다.
+
+```python
+from asyncopation import aprefetch_related_objects
+
+await aprefetch_related_objects(authors, "books__tags")
+```
+
+객체는 `aq()`로 읽었든 Django ORM으로 읽었든 상관없지만 한 모델의 객체여야 한다. 이미 로드된 관계는 다시 로드하지 않고, 새로 로드한
+객체는 지연 접근 시 예외를 낸다. Django와 다른 점이 두 가지 있다.
+
+- `alist()`가 돌려준 리스트처럼 이미 로드된 객체를 넘겨야 한다. QuerySet을 넘기면 `SyncEvaluationError`가 난다. 이미 평가된
+  Django QuerySet만 예외다.
+- 넘긴 객체의 fetch mode는 그대로다. lookup 경로에서 로드되지 않은 것을 읽으면 Django는 쿼리를 실행하지만 여기서는 예외가 난다. 직접 만든
+  프로퍼티가 관계를 읽는 경우, generic foreign key의 대상은 로드돼 있지만 그 뒤에 키가 바뀐 경우가 그렇다.
 
 ## `aobjects`: 매니저 수준
 

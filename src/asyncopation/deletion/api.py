@@ -27,7 +27,7 @@ from asyncopation.deletion.delete import delete_core
 from asyncopation.deletion.plan import DeletionPlan
 from asyncopation.engine.runner import Core, run_core, run_scopeless_core
 
-__all__ = ["adelete", "delete_queryset", "refuse_own_delete"]
+__all__ = ["adelete", "delete_base", "delete_queryset", "refuse_own_delete"]
 
 refuse_own_delete = dd.refuse_own_delete
 
@@ -46,6 +46,14 @@ def adelete(
     ``delete()`` or ``adelete()`` raises ``NotImplementedError``, because its own method would be
     bypassed; an instance without a pk raises ``ValueError``."""
     dd.check_deletable(obj)
+    return _delete_instance(obj, using, keep_parents)
+
+
+def delete_base(
+    obj: Any, using: str | None, keep_parents: bool
+) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
+    """``AsyncModel.adelete()`` (ADR-0019): the base implementation for a model's own ``adelete()``."""
+    dd.check_deletable_base(obj)
     return _delete_instance(obj, using, keep_parents)
 
 

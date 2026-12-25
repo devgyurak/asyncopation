@@ -62,6 +62,7 @@ from django.db.models.sql.subqueries import DeleteQuery
 from asyncopation._django import contenttypes
 from asyncopation._django.apps import is_installed
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.overrides import refuse_bypassed, refuse_own
 from asyncopation._django.query import does_not_exist, set_fetch_mode
 
 __all__ = [
@@ -70,6 +71,7 @@ __all__ = [
     "can_defer_constraint_checks",
     "candidate_relations",
     "check_deletable",
+    "check_deletable_base",
     "classify_on_delete",
     "content_type_of",
     "delete_query",
@@ -152,9 +154,6 @@ def delete_query_of(queryset: Any) -> Any:
 
 
 # -- Model.delete --------------------------------------------------------------------------------
-_DJANGO_MODEL_DELETES = {name: vars(Model)[name] for name in ("delete", "adelete")}
-
-
 def check_deletable(obj: Any) -> None:
     """What ``obj.delete()`` checks before it collects (``ValueError`` without a pk), after the
     refusals of ``adelete(obj)`` (ADR-0013 Decision 1): ``TypeError`` for anything but a model
@@ -166,6 +165,16 @@ def check_deletable(obj: Any) -> None:
             " a QuerySet with aq(qs).adelete()"
         )
     refuse_own_delete(type(obj), "adelete()")
+    _check_pk(obj)
+
+
+def check_deletable_base(obj: Any) -> None:
+    """The same for ``AsyncModel.adelete()`` (ADR-0019), which the model's own ``adelete()`` may call."""
+    refuse_bypassed(type(obj), "delete")
+    _check_pk(obj)
+
+
+def _check_pk(obj: Any) -> None:
     if not obj._is_pk_set():
         raise ValueError(
             f"{obj._meta.object_name} object can't be deleted because its"
@@ -175,14 +184,14 @@ def check_deletable(obj: Any) -> None:
 
 def refuse_own_delete(model: Any, what: str) -> None:
     """``NotImplementedError`` for ``what`` when the class ``model`` overrides ``delete()`` or ``adelete()``."""
-    for name, django_s in _DJANGO_MODEL_DELETES.items():
-        if getattr(model, name) is not django_s:
-            raise NotImplementedError(
-                f"{what} of a {model.__name__}: the model overrides {name}(), which"
-                f" asyncopation's port of Django's Model.delete would bypass; call that {name}()"
-                " instead (inside it, aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
-                " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)"
-            )
+    refuse_own(
+        model,
+        "delete",
+        "call the model's own method instead (inside it,"
+        " aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
+        " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)",
+        what=what,
+    )
 
 
 def write_alias(obj: Any, using: str | None) -> str:

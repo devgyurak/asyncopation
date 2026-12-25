@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=6f961b4bc6ff -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=838427c7b09e -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
@@ -27,7 +27,7 @@ async def create_order(payload): ...
 ## Django 자체 메서드는 블록에 들어가지 않는다
 
 `obj.asave()`, `obj.adelete()`, 그리고 `objects`와 related manager의 `a*` 메서드(`book.tags.aadd()`, `aset()`, `aremove()`,
-`aclear()`)는 Django의 것이다. 스레드에서 Django 자체 연결로 실행되고 따로 커밋된다. 그대로 두면 블록이 롤백되어도 이들이 쓴
+`aclear()`)는 Django의 것이다(앞의 둘은 [`AsyncModel`](writing-KO.md#asyncmodel-django의-이름-그대로)이면 예외). 스레드에서 Django 자체 연결로 실행되고 따로 커밋된다. 그대로 두면 블록이 롤백되어도 이들이 쓴
 것은 남고, 블록이 잡은 행을 건드리면 끝없이 기다린다. 그래서 열린 블록 안에서는 같은 데이터베이스에 대한 Django의 연결을
 Asyncopation이 검사한다([ADR-0016](../adr/0016-django-connection-guard.md)).
 
@@ -90,8 +90,8 @@ warnings.filterwarnings("error", category=asyncopation.TransactionEscapeWarning)
 grep -rnE "\.a(save|delete|create[a-z_]*|update[a-z_]*|bulk_[a-z]+|get_or_create|add|set|remove|clear)\(" --include="*.py" .
 ```
 
-`aq(...)`, `aobjects`, 모듈(`asyncopation.asave(obj)`)에서 부른 것과 `@asave_override`를 붙인 모델의 `asave()`는 Asyncopation의
-것이다. 모델, 매니저, QuerySet에서 부른 나머지는 모두 Django의 것이다.
+`aq(...)`, `aobjects`, 모듈(`asyncopation.asave(obj)`)에서 부른 것과 `@asave_override`를 붙인 모델의 `asave()`, `AsyncModel`의 메서드는
+Asyncopation의 것이다. 모델, 매니저, QuerySet에서 부른 나머지는 모두 Django의 것이다.
 
 ## 한 번에 한 태스크
 

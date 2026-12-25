@@ -14,13 +14,18 @@ __all__ = ["evaluate_raw"]
 
 
 async def evaluate_raw(queryset: Any) -> list[Any]:
-    """The instances of ``queryset``; fills its result cache, as ``evaluate_list`` does and with the same
-    rules for a filled cache, a concurrent call and a failed prefetch."""
-    cached = dq.cached_result(queryset)
-    if cached is not None:
-        if dq.pending_prefetch(queryset):
-            await prefetch_pending(queryset, cached)
-        return list(cached)
+    """The instances of ``queryset``; fills its result cache. As in ``RawQuerySet._fetch_all`` the rows are kept
+    before their ``prefetch_related`` lookups run: the statement may be a write, and a call after a failed prefetch
+    runs the lookups alone."""
+    rows = dq.cached_result(queryset)
+    if rows is None:
+        rows = await _run(queryset)
+    if dq.pending_prefetch(queryset):
+        await prefetch_pending(queryset, rows)
+    return list(rows)
+
+
+async def _run(queryset: Any) -> list[Any]:
     alias = require_alias(raw.raw_alias(queryset))
     await lifecycle.ensure_driver(alias)
     wrapper = lifecycle.compile_wrapper(alias)
@@ -28,7 +33,7 @@ async def evaluate_raw(queryset: Any) -> list[Any]:
     answer = await current_executor(alias).execute(sql, params)
     cached = dq.cached_result(queryset)
     if cached is not None:  # a concurrent call finished first: share its objects
-        return list(cached)
+        return cached
     if answer.rows is None:
         raise TypeError("raw() needs a statement that returns rows, such as SELECT")
     if answer.columns is None:  # an interceptor's or a test driver's answer
@@ -36,10 +41,5 @@ async def evaluate_raw(queryset: Any) -> list[Any]:
             "raw() needs the names of the columns: set ExecResult.columns beside its rows"
         )
     result = raw.instances(queryset, wrapper, alias, answer.columns, answer.rows)
-    if dq.pending_prefetch(queryset):
-        await prefetch_pending(queryset, result)
-        cached = dq.cached_result(queryset)
-        if cached is not None:
-            return list(cached)
     dq.set_cached_result(queryset, result)
-    return list(result)
+    return result

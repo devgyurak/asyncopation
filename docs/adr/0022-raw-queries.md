@@ -53,7 +53,8 @@ Option A.
    - A subclass of `RawQuerySet` or of its `RawQuery` is refused with `NotImplementedError`: what it overrides would be bypassed.
 2. **The driver answers the column names**: `ExecResult.columns`, a tuple of names beside `rows`, `None` for a statement without a result set. A raw query is
    the one read that goes through `execute()`, not `fetch_all()`.
-3. **The pipeline.** `engine.raw.evaluate_raw` follows `evaluate_list`: the same rules for a filled cache, concurrent calls and a failed prefetch. `_django/raw.py` ports the
+3. **The pipeline.** `engine.raw.evaluate_raw` follows `evaluate_list` for a filled cache and concurrent calls. A failed or cancelled prefetch is different: the rows are kept before their lookups run, as
+   Django's `RawQuerySet._fetch_all` does, because the statement may be a write; the next call runs the lookups alone. `_django/raw.py` ports the
    adaptation of the parameters and `RawModelIterable`. No compile scope is needed: nothing is compiled, and neither our code nor Django's reads `connections`. An
    application's `from_db_value()` that uses `django.db.connection` can, as with `alist()`, whose rows are built outside the scope too.
 4. **The instances are those of any `aq()` query**: `FETCH_RAISE_PEERS`, peers of one another, built without `Model.__init__` for a plain model (ADR-0017). A column the
@@ -66,8 +67,7 @@ Option A.
 - **`execute` no longer means a write.** An interceptor (ADR-0005) that tells reads from writes by `context["method"]` has to look at the SQL too. One that answers a raw query
   itself, and a `RecordingDriver`, have to give `rows` and `columns`; without the names the query raises a `TypeError` that says so.
 - Not streamed: `async for` loads every row first, where Django's `iterator()` reads them in chunks. `aiterator()` of a normal query does.
-- The rules of `evaluate_list` mean more for a statement that writes (`UPDATE ... RETURNING`): two calls at the same time run it twice, and so does a call after a prefetch
-  that failed. Django has the second case too. The guide says so.
+- Two `alist()` calls at the same time run the statement twice, also one that writes (`UPDATE ... RETURNING`). The guide says so.
 - A statement without rows has run when the `TypeError` comes, and outside a block it is committed. Django's does the same.
 - A driver written by someone else has to fill `columns` for raw queries. The field has a default, so nothing else changes for it.
 
@@ -75,7 +75,8 @@ Option A.
 - Differential (`tests/integration/test_raw_differential.py`, PostgreSQL, MySQL, MariaDB), rows, errors and statements: all columns, some, reordered, repeated, annotations, a join, translations,
   every kind of parameters (also dates and decimals), percent signs, every field type, a composite key, a child model, prefetches, no rows, a missing key, invalid SQL, a statement without rows. Also every
   way to a raw query, a block, `using()`, peers, deferred columns, a second and a concurrent evaluation.
-- Unit (`tests/unit/query/test_raw.py`): the refusals, a raw query in a lookup, subclasses, wrapping twice, the given `RawQuerySet` untouched, missing names, an interceptor, a failed prefetch, a cancelled call, a
+- Unit (`tests/unit/query/test_raw.py`): the refusals, a raw query in a lookup, subclasses, wrapping twice, the given `RawQuerySet` untouched, missing names, an interceptor, a failed prefetch, a cancelled call, rows that are
+  there already with and without their lookups, two calls at once, `from_db()` overrides, an unknown alias, a `Prefetch`, a
   second task in a block, a manager with a `raw()` of its own.
 - Drivers: `tests/integration/drivers/test_postgresql_execute.py`, `tests/integration/mysql/test_execute.py` (`columns`).
 - Drift: the ported functions have pinned ASTs (`tests/support/ported_drift.py`).

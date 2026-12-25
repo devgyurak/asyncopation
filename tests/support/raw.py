@@ -332,12 +332,14 @@ async def intercepted(env: Any, name: str) -> list[str]:
         return [book.title for book in await _two().alist()]
 
 
-async def after_a_failed_prefetch(env: Any) -> tuple[bool, list[str]]:
-    """Whether the prefetch failed, and the titles of the next call."""
+async def after_a_failed_prefetch(env: Any) -> tuple[bool, list[str], int]:
+    """Whether the prefetch failed, the titles of the next call, and how often the statement ran."""
     books = _two().prefetch_related("editions")
-    env.default.queue(TWO, RuntimeError("the prefetch"), TWO, [])
+    env.default.queue(TWO, RuntimeError("the prefetch"), [])
     failed = await _failure(books.alist())
-    return failed == "RuntimeError", [book.title for book in await books.alist()]
+    titles = [book.title for book in await books.alist()]
+    ran = [one for one in env.default.statements if one.sql == books.raw_query]
+    return failed == "RuntimeError", titles, len(ran)
 
 
 async def after_a_cancellation(env: Any) -> tuple[bool, bool, list[str]]:
@@ -371,11 +373,13 @@ async def of_a_filled_queryset(env: Any) -> tuple[bool, bool, int]:
     env.default.queue(TWO)
     filled = _two()
     first = await filled.alist()
+    kept = list(first)
+    first.clear()
     again = await aq(filled.queryset).alist()
     again.pop()
     return (
-        again[0] is first[0],
-        len(await filled.alist()) == len(first),
+        again[0] is kept[0],
+        len(await filled.alist()) == len(kept),
         len(env.default.statements),
     )
 

@@ -107,9 +107,9 @@ async def test_an_interceptor_passes_or_answers_a_raw_query(compile_env, name):
     assert await intercepted(compile_env, name) == ["a", "b"]
 
 
-async def test_a_failed_prefetch_leaves_the_query_unevaluated(compile_env, related_managers):
+async def test_after_a_failed_prefetch_only_the_lookups_run_again(compile_env, related_managers):
     # when / then
-    assert await after_a_failed_prefetch(compile_env) == (True, ["a", "b"])
+    assert await after_a_failed_prefetch(compile_env) == (True, ["a", "b"], 1)
 
 
 async def test_a_cancelled_call_leaves_no_rows(compile_env):

@@ -469,6 +469,10 @@ REUSED: Pins = {
         _GENERIC,
         "create_generic_related_manager.GenericRelatedObjectManager._remove_prefetched_objects",
     ): ("5d020558444cc8fc",),
+    # raw() (#130, ADR-0022): `evaluate_raw` keeps the rows where it does, and `Prefetch` refuses the wrapper
+    # by its `_iterable_class`
+    ("db/models/query.py", "RawQuerySet._fetch_all"): ("915d3c16c8eeef80",),
+    ("db/models/query.py", "Prefetch.__init__"): ("e3400d2ce1086aa2",),
 }
 
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are

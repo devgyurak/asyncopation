@@ -123,8 +123,8 @@ statement leaves out raises when you read it, until `afetch()` loads it. `prefet
 - All rows are loaded at once, also by `async for`. For a large result use [`aiterator()`](#reading-many-rows-aiterator) of a normal query.
 - In a lookup, pass the rows: `filter(author__in=await authors.alist())`. The raw query itself raises `SyncEvaluationError` there.
 - A statement that returns no rows runs, and then raises `TypeError`.
-- A statement that writes and returns rows (`UPDATE ... RETURNING`) runs once per `alist()` until one has succeeded: do not call `alist()` twice at the same time, and after a
-  failed `prefetch_related()` a second call writes again.
+- A statement that writes and returns rows (`UPDATE ... RETURNING`) runs twice when two `alist()` calls run at the same time. A second call after the first has its
+  rows, also after a failed `prefetch_related()`, does not write again.
 - A subclass of `RawQuerySet` raises `NotImplementedError`.
 
 ## `aobjects`: the manager level

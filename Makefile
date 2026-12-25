@@ -89,8 +89,8 @@ lint: ## ruff format --check + ruff check
 	uv run ruff format --check .
 	uv run ruff check .
 
-typecheck: ## ty
-	uv run ty check
+typecheck: ## ty (with the frameworks that the example tests import)
+	uv run --group examples ty check
 
 guard: ## Architecture/test/language guards (import-linter + tools/guards)
 	uv run lint-imports

@@ -6,6 +6,7 @@ import pytest
 from asyncopation import SyncEvaluationError
 from tests.support.relations.fake import (
     ACCEPTED,
+    DROPS,
     MISSING,
     OWN_METHOD,
     REFUSED,
@@ -19,6 +20,8 @@ from tests.support.relations.fake import (
     cancelled_while_adding_what_was_created,
     clear_the_relation_of_a_class_with_its_own_aclear,
     error_of_a_write_whose_owner_lost_its_key,
+    prefetched_after,
+    read_after_a_failed_write,
     read_around_a_creation,
     read_around_a_write,
     remove_comments_one_by_one,
@@ -146,6 +149,19 @@ def test_the_synchronous_name_says_which_one_to_await(compile_env, name):
     # when / then
     with pytest.raises(SyncEvaluationError, match=rf"await a{name.partition('-')[0]}\(\) instead"):
         SYNCHRONOUS[name]()
+
+
+@pytest.mark.parametrize("name", list(DROPS))
+async def test_a_write_drops_the_prefetched_objects(compile_env, name):
+    # when
+    kept, statements = await prefetched_after(compile_env, name)
+    # then: the next read is a query
+    assert (kept, statements) == (False, 1)
+
+
+async def test_the_wrapper_reads_the_relation_again_after_a_write_that_failed(compile_env):
+    # when / then
+    assert await read_after_a_failed_write(compile_env) == [7]
 
 
 @pytest.mark.parametrize("relation", ["books", "comments"])

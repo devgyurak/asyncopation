@@ -29,6 +29,7 @@ class MySQLDriver:
     def __init__(self, config: MySQLConfig) -> None:
         self._config = config
         self._pool: Any = None
+        self._turns: Any = None  # an asyncio.Semaphore while open, see open()
         self._capabilities: Capabilities | None = None
         self._server_data: MySQLServerData | None = None
         self._waiting = 0
@@ -80,6 +81,11 @@ class MySQLDriver:
         except Exception as exc:
             raise_translated(exc)
         self._pool = pool
+        # One turn per connection the pool may have, in the order of the requests. asyncmy's pool gives a returned
+        # connection to whoever asks next, even when others have waited longer (#115). With a turn a borrow never
+        # waits there for a returned connection: one is free, or there is room to open one. It can wait there while
+        # another borrow opens a connection.
+        self._turns = asyncio.Semaphore(config.pool_kwargs["maxsize"])
         if config.kill_on_cancel:
             self._killer = Killer(config, is_mariadb=data.is_mariadb)
             self._killer.start()
@@ -101,12 +107,16 @@ class MySQLDriver:
 
     async def close(self) -> None:
         pool, self._pool = self._pool, None
+        turns, self._turns = self._turns, None
         self._capabilities = None  # known only while open
         self._server_data = None
         if pool is None:
             return
         try:
             pool.close()
+            # Borrows waiting for a turn raise "the pool is closed" now, as with psycopg_pool: each passes this one
+            # on. It is one turn too many, which is safe because the pool lends nothing any more.
+            turns.release()
             try:
                 async with asyncio.timeout(_CLOSE_TIMEOUT):
                     await pool.wait_closed()  # waits for every borrowed connection
@@ -175,7 +185,7 @@ class _Borrow:
     """``async with driver.connection()``: a class (not a generator context manager) because this
     is the hot path."""
 
-    __slots__ = ("_connection", "_driver", "_pool", "_raw")
+    __slots__ = ("_connection", "_driver", "_pool", "_raw", "_turns")
 
     def __init__(self, driver: MySQLDriver) -> None:
         self._driver = driver
@@ -184,6 +194,7 @@ class _Borrow:
         driver = self._driver
         config = driver._config
         pool = driver._pool
+        turns = driver._turns
         if pool is None:
             raise RuntimeError("MySQLDriver is not open")
         if config.max_waiting and driver._waiting >= config.max_waiting:
@@ -198,8 +209,14 @@ class _Borrow:
             # between taking a connection and returning it, so a timeout or cancel can never land
             # after a connection was checked out (ADR-0001 Decision 8); the health check and
             # `kill_on_cancel` await after it and hand the connection back when they are interrupted.
+            # The semaphore takes a turn back itself when the wait for it is interrupted.
             async with deadline:
-                raw = await self._acquire(pool, config.health_checks, driver._killer)
+                await turns.acquire()
+                try:
+                    raw = await self._acquire(pool, config.health_checks, driver._killer)
+                except BaseException:
+                    turns.release()
+                    raise
         except TimeoutError as exc:
             if deadline.expired():
                 raise OperationalError(
@@ -213,6 +230,7 @@ class _Borrow:
             driver._waiting -= 1
         self._raw = raw
         self._pool = pool
+        self._turns = turns
         self._connection = MySQLConnection(raw, server_side_cursors=config.server_side_cursors)
         return self._connection
 
@@ -246,10 +264,13 @@ class _Borrow:
         try:
             await connection.reset()
         finally:
-            connection.release()
-            if not raw.connected:
-                self._driver._dropped(raw)
-            await self._pool.release(raw)
+            try:
+                connection.release()
+                if not raw.connected:
+                    self._driver._dropped(raw)
+                await self._pool.release(raw)
+            finally:
+                self._turns.release()  # after the pool has the connection back
 
 
 def _raise_acquire_error(exc: Exception, alias: str) -> NoReturn:

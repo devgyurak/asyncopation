@@ -1,48 +1,46 @@
-"""The measuring part of bench/external_wait.py, against the benchmark database."""
-
-import os
+"""The measuring part of bench/external_wait.py: processes of their own that read the test database."""
 
 import pytest
+from django.db import connection
 
-from bench.db import ensure_bench_db
 from bench.external_wait import measure
-from harness.settings import VENDOR
+from harness.settings import PROXY, VENDOR
 
 pytestmark = [
-    pytest.mark.skipif(VENDOR != "postgresql", reason="Django has a pool on PostgreSQL only"),
-    pytest.mark.skipif("ASYNCOPATION_DB_PROXY" in os.environ, reason="reads the database port"),
+    pytest.mark.skipif(VENDOR != "postgresql", reason="the script is for PostgreSQL only"),
+    pytest.mark.skipif(PROXY is not None, reason="the script reads the port of the database"),
 ]
 
 
-@pytest.fixture(scope="module", autouse=True)
-def bench_database():
-    ensure_bench_db()
+@pytest.fixture
+def database(readonly_db):
+    return connection.settings_dict["NAME"]
 
 
-@pytest.mark.parametrize(
-    ("config", "peak"),
-    [
-        pytest.param("asgi-core", 4, id="a-connection-per-request"),
-        pytest.param("asgi-core-pool", 2, id="as-many-as-django-s-pool-has"),
-    ],
-)
-def test_django_keeps_a_connection_while_a_request_waits(config, peak):
+def test_django_opens_a_connection_per_request(database):
     # when
-    measured = measure(config, requests=4, wait=0.5, bursts=1, connections=2)
+    measured = measure(
+        "asgi-core", requests=4, wait=0.5, bursts=1, connections=2, database=database
+    )
     # then
-    assert measured["connections"] == peak
+    assert measured["connections"] == 4
 
 
-def test_django_s_pool_makes_the_other_requests_wait():
-    # when: two rounds of two requests
-    measured = measure("asgi-core-pool", requests=4, wait=0.5, bursts=1, connections=2)
+def test_requests_wait_for_the_connections_of_django_s_pool(database):
+    # when: four requests for two connections, so two rounds
+    measured = measure(
+        "asgi-core-pool", requests=4, wait=0.5, bursts=1, connections=2, database=database
+    )
     # then
+    assert measured["connections"] == 2
     assert measured["seconds"] >= 1.0
 
 
-def test_asyncopation_gives_the_connection_back_before_the_wait():
-    # when: requests that kept their connection would need two rounds of two seconds
-    measured = measure("asyncopation", requests=4, wait=2, bursts=1, connections=2)
+def test_asyncopation_gives_the_connection_back_before_the_wait(database):
+    # when: requests that kept the only connection would need four rounds of two seconds
+    measured = measure(
+        "asyncopation", requests=4, wait=2, bursts=1, connections=1, database=database
+    )
     # then
-    assert measured["connections"] <= 2
-    assert 2 <= measured["seconds"] < 4
+    assert measured["connections"] == 1
+    assert 2 <= measured["seconds"] < 8

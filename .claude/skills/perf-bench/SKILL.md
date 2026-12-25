@@ -163,7 +163,7 @@ Metrics: p50/p95/p99 latency, req/s, error rate, peak/avg DB connections, peak R
 ```bash
 make bench-external-wait               # BENCH_ARGS="--requests 50 --wait 1 --bursts 3 --connections 10 --runs 3"
 ```
-`bench/external_wait.py`: `--requests` at once, each a query, a wait and a query, `--bursts` times in one process (a pool grows over the bursts, with the defaults to its limit: one burst on a new pool
+`bench/external_wait.py`: `--requests` at once, each a query, a wait and a query, `--bursts` times in one process (a pool grows over the bursts, with the defaults to 9-10 of its 10 connections: one burst on a new pool
 shows too few connections); prints the peak of the database connections and
 the seconds per burst, for `asgi-core`, `asgi-core-pool` and `asyncopation`. Every measurement is a process of its own that calls the ASGI
 application directly (no k6, no server). It shows how long a request keeps its connection, not throughput: do not quote it as a speed-up.

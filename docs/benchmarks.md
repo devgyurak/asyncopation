@@ -140,7 +140,8 @@ against the second.
 
 The scenarios above only talk to the database. Many asynchronous views also wait for another service, so this measures what becomes of the connections
 meanwhile: 50 requests at once, each with one query, one second of `asyncio.sleep()` in the place of the other service, and one more query; three times in
-one process. `make bench-external-wait`, measured on 2026-12-26 on PostgreSQL; median and range of three runs, the seconds of a run being the median of its three times:
+one process. `make bench-external-wait`, measured on 2026-12-26 on PostgreSQL; median and range of three runs, the seconds of a run being the median of its three times.
+The row with 50 is from a second call with `--connections 50`, in which `asgi-core` took 1.10 s and `asyncopation` 1.04 s:
 
 | Config | DB connections (peak) | Seconds for 50 requests |
 |---|---|---|
@@ -152,9 +153,9 @@ one process. `make bench-external-wait`, measured on 2026-12-26 on PostgreSQL; m
 - **Django keeps a request's connection until the request ends**, also while the view waits. Without a pool that is a connection per request. With a
   pool of 10, ten requests hold all of them for a second and the other forty wait: five rounds of one second. With a pool of 50 nobody waits, and it holds 50.
 - **Asyncopation borrows a connection for each query** and gives it back before the wait, so 10 connections serve 50 requests without those rounds.
-- **It uses its whole pool too.** It had opened 5-6 connections after the first 50 requests and 9-10 after the third 50: a pool grows while queries wait for it,
-  and closes connections only after minutes without use. Plan the database for `max_size` ([setup](guide/setup.md#connection-pools)).
-- **This is not a speed-up over Django with enough connections.** Without a pool, or with one of 50, Django takes 0.03-0.06 s longer. In that are also our ASGI handler and
+- **Its pool grows towards its limit too.** It had opened 5-6 connections after the first 50 requests and 9-10 after the third 50 (10 also with a limit of 50): a pool grows while
+  queries wait for it, and closes connections only after minutes without use. Plan the database for `max_size` ([setup](guide/setup.md#connection-pools)).
+- **This is not a speed-up over Django with enough connections.** Without a pool, or with one of 50, Django took 0.02-0.06 s longer in the same call. In that are also our ASGI handler and
   Django's opening and closing of connections; the parts were not measured. The difference is the number of connections.
 - **This is the best case for Asyncopation:** short queries, a long wait and no transaction. Without the wait, expect a difference like that of the tables above, and an
   `async_atomic` block around the wait keeps its connection too.

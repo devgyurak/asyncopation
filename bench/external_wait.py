@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from bench.db import ROOT, ensure_bench_db, refuse_proxy
+from bench.db import BENCH_DB, ROOT, ensure_bench_db, refuse_proxy
 from bench.run import server_env
 
 if TYPE_CHECKING:
@@ -141,11 +141,17 @@ def _child(config: str, requests: int, wait: float, bursts: int) -> None:
 
 # ------------------------------------------------------------------ all of them
 def measure(
-    config: str, *, requests: int, wait: float, bursts: int, connections: int
+    config: str,
+    *,
+    requests: int,
+    wait: float,
+    bursts: int,
+    connections: int,
+    database: str = BENCH_DB,
 ) -> dict[str, Any]:
     command = [sys.executable, "-m", "bench.external_wait", "--child", config]
     command += ["--requests", str(requests), "--wait", str(wait), "--bursts", str(bursts)]
-    env = server_env(config, connections)
+    env = server_env(config, connections) | {"ASYNCOPATION_DB_NAME": database}
     done = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True, check=True)
     return json.loads(done.stdout.splitlines()[-1])
 
@@ -200,7 +206,8 @@ def main() -> None:
             )
             results[config].append(result)
             print(
-                f"run {run + 1} {config}: {result['peaks']} connections at most so far, after each burst, {result['seconds']:.2f} s"
+                f"run {run + 1} {config}: {result['peaks']} connections at most so far, "
+                f"after each burst, {result['seconds']:.2f} s"
             )
     print(
         f"\n{args.requests} requests at once, {args.wait:g} s between two queries, {args.bursts} times, ",

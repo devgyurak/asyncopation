@@ -325,6 +325,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] Django's own writes inside an open block raise, its reads warn, `allow_django_connection()` lets them pass ([ADR-0016](../adr/0016-django-connection-guard.md), Proposed)
 - [x] `asave(obj)`, `acreate()` and `abulk_create()`, with `pre_save` / `post_save` and the async twin of a model's own `save()` (#20, #23, [ADR-0014](../adr/0014-async-writes.md))
 - [x] `aupdate()`, `abulk_update()`, `aget_or_create()` and `aupdate_or_create()` with Django's race handling (#21, [ADR-0014](../adr/0014-async-writes.md) Decision 12)
+- [x] `aadd()`, `aremove()`, `aclear()` and `aset()` of related managers, and `acreate()` and its relatives through a many-to-many manager, with `m2m_changed` (#129, [ADR-0021](../adr/0021-related-manager-writes.md), Proposed)
 
 ### Phase 6 checklist (benchmarks, docs, first release)
 

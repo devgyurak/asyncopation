@@ -50,10 +50,8 @@ inside an open block Asyncopation checks Django's connection to the same databas
   before the block, or allow them.
 - **The transactions of Asyncopation's own methods count**: `adelete()`, `aget_or_create()` and `aupdate_or_create()` open one, so a
   synchronous receiver that writes makes them fail and roll back.
-- **Many-to-many writes** have no replacement yet. Inside a block create and delete the rows of the `through` model:
-  `await aq(Book.tags.through.objects).acreate(book=book, tag=tag)` and
-  `await aq(Book.tags.through.objects.filter(book=book, tag=tag)).adelete()`. Unlike `aadd()` this sends no `m2m_changed`, and a
-  pair that exists already raises `IntegrityError` (with the automatic `through` model).
+- **Many-to-many writes** belong to the block through `aq()`: `await aq(book.tags).aadd(tag)`
+  ([adding to a relation](writing.md#adding-to-a-relation)).
 
 ### Leaving the block on purpose
 

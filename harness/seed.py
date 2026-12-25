@@ -98,6 +98,11 @@ EXPECTED_COUNTS = {
     "Stall": 0,
     "Article": 0,
     "Member": 0,
+    # relation writes (#129): the same
+    "Club": 0,
+    "Person": 0,
+    "Admiration": 0,
+    "Membership": 0,
 }
 PG_EXPECTED_COUNTS = {"PgFieldZoo": 4, "DbDefaultChild": 2}  # harness.pgcatalog, PostgreSQL only
 
@@ -519,7 +524,17 @@ def reset() -> None:
 
 def _reset_writes() -> None:
     """Delete the write coverage rows; the seed has none."""
-    from harness.catalog.models import Article, Cabin, Invoice, Member, Meter, Stall, Vessel
+    from harness.catalog.models import (
+        Article,
+        Cabin,
+        Club,
+        Invoice,
+        Member,
+        Meter,
+        Person,
+        Stall,
+        Vessel,
+    )
 
     Invoice.objects.all().delete()  # cascades to the lines
     Meter.objects.all().delete()
@@ -528,6 +543,8 @@ def _reset_writes() -> None:
     Stall.objects.all().delete()
     Article.objects.all().delete()
     Member.objects.all().delete()
+    Person.objects.all().delete()  # cascades to the through rows
+    models.QuerySet(Club).delete()  # the default manager hides the closed ones
 
 
 def _reset_ondelete() -> None:

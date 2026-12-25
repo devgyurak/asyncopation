@@ -51,11 +51,12 @@ e2e = ["uvicorn[standard]>=0.54", "gunicorn>=27.0", "httpx>=0.28", "psutil>=7.2"
 #   macOS: brew install mysql-client pkg-config   /   Ubuntu: apt install libmysqlclient-dev
 mysql-sync = ["mysqlclient>=2.3"]
 # The API frameworks of `examples/api_frameworks`, whose code is in docs/guide/api-frameworks.md. Only its e2e
-# tests need them (`make test-e2e` installs the group). Pinned to a minor version: django-modern-rest is below 1.0.
+# tests need them (`make test-e2e` installs the group). django-modern-rest and adrf
+# are below 1.0, so each minor version is taken by hand.
 examples = [
     "adrf>=0.1.14,<0.2",
     "django-ninja>=1.8,<2",
-    "django-modern-rest>=0.17,<0.18",
+    "django-modern-rest[pydantic]>=0.17,<0.18",
 ]
 
 [tool.uv]

@@ -1,25 +1,28 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=070e09009831 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=68d3015e782e -->
 # API 프레임워크
 
-[django-ninja](https://django-ninja.dev), [django-modern-rest](https://django-modern-rest.readthedocs.io),
-[adrf](https://github.com/em1208/adrf)(비동기 Django REST framework)에는 별도 어댑터가 필요 없다. 이 프레임워크들의 async 뷰는 코드를 이벤트 루프에서
-await하므로 `aobjects`와 `aq()`가 보통의 async 뷰에서처럼 동작한다. 이 쪽에서는 같은 작은 API를 셋으로 각각 만든다: 책 목록, 책 하나 읽기,
-API 키로 책 추가하기.
+[django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
+[adrf](https://github.com/em1208/adrf)(비동기 Django REST framework)의 async 뷰는 코드를 이벤트 루프에서 await한다. 그래서 `aobjects`와 `aq()`가 보통의
+async 뷰에서처럼 동작한다. 프레임워크가 스스로 하는 일(페이지네이션, 제네릭 뷰, 시리얼라이저 저장)은 스레드에서 Django ORM을 쓰거나 `aq()` QuerySet을 받으면
+실패한다. 이 페이지에는 그럴 때 복사해 쓸 작은 어댑터가 있다.
 
-코드는 [`examples/api_frameworks`](../../examples/api_frameworks/README.md) 프로젝트에 있다. django-ninja 1.8, django-modern-rest 0.17, adrf 0.1.14로
-PostgreSQL, MySQL, MariaDB에서 테스트한다.
+같은 작은 API를 셋으로 각각 만든다: 책 목록, 책 하나 읽기, API 키로 책 추가하기. 코드는
+[`examples/api_frameworks`](../../examples/api_frameworks/README.md) 프로젝트에 있고 django-modern-rest 0.17, django-ninja 1.8, adrf 0.1.14(Django REST framework
+3.18)로 PostgreSQL, MySQL, MariaDB에서 테스트한다.
 
-| | async 뷰와 인증 | 이 쪽의 성공한 요청이 스레드로 가는 횟수 |
-|---|---|---|
-| django-ninja | 이벤트 루프에서 | 없음 |
-| django-modern-rest | 이벤트 루프에서 | 없음 |
-| adrf | 뷰는 이벤트 루프에서. 인증, 권한, throttle은 스레드에서 시작하고 async인 것은 루프로 돌아온다 | 3번: 뷰의 시작, 렌더링, 응답 닫기 |
+| | 뷰에서 `await ....alist()` | 프레임워크의 자동 기능 | 이 페이지의 요청이 스레드로 가는 횟수 |
+|---|---|---|---|
+| django-modern-rest | 됨 | 커서 페이지네이션이 `aobjects`로 그대로 동작 | 없음 |
+| django-ninja | 됨 | 아래 어댑터를 쓴 `@paginate` | 없음 |
+| adrf | 됨 | 아래 어댑터를 쓴 제네릭 뷰와 viewset | 3번: 인증, 권한, throttle을 포함한 뷰의 시작(async인 것은 루프로 돌아온다), 렌더링, 응답 닫기. viewset에서는 1~2번 더 |
 
-어떤 요청도 Django의 연결을 열지 않는다. 횟수는 [설정](setup-KO.md#구성)의 ASGI 핸들러와 asgiref 3.13 기준이다.
+이 페이지의 어떤 요청도 Django의 연결을 열지 않으며 테스트가 이를 확인한다. 횟수는 [설정](setup-KO.md#구성)의 ASGI 핸들러와 asgiref 3.13에서 성공한 요청
+기준이다. 4xx 응답은 Django가 로그를 남기느라 한 번 더 간다.
 
 ## 공통 부분
 
-`settings.py`와 `asgi.py`는 [설정](setup-KO.md#구성)에 나온 그대로이고, `INSTALLED_APPS`에 `"rest_framework"`(adrf)와 `"dmr"`(django-modern-rest)만 더한다. 모델에는 `aobjects`가 있다:
+`settings.py`와 `asgi.py`는 [설정](setup-KO.md#구성)에 나온 것에 `INSTALLED_APPS`의 `"dmr"`(django-modern-rest)와 `"rest_framework"`(adrf)를 더한 것이다. 모델에는
+`aobjects`가 있다:
 
 ```python
 from django.conf import settings
@@ -77,59 +80,12 @@ async def add_book(title, author, user):
 셋 모두에 해당하는 규칙 네 가지:
 
 - **응답이 읽는 것을 미리 로드한다.** 스키마와 시리얼라이저는 `book.author.name` 같은 속성을 읽는다. `select_related("author")`가 없으면
-  책마다 쿼리하는 대신 `FieldFetchBlocked`가 난다.
-- **QuerySet이 아니라 행을 반환한다.** `await ....alist()`로 끝낸다. 프레임워크는 받은 것을 동기로 순회하는데 `aq()` QuerySet은 이를 거부한다.
+  책마다 쿼리하는 대신 `FieldFetchBlocked`가 난다. django-ninja에서는 이 에러가 pydantic `ValidationError`에 감싸여 나오므로 메시지에서
+  `FieldFetchBlocked`를 찾는다.
+- 어댑터가 받는 경우가 아니면 **QuerySet이 아니라 행을 반환한다**: `await ....alist()`로 끝낸다.
 - **`aget_object_or_404(Book, pk=...)`가 아니라 `aget_object_or_404(Book.aobjects, pk=...)`**: 앞의 것은 스레드에서 Django ORM으로 쿼리한다.
-- **프레임워크가 스스로 쿼리하는 도우미는 Django ORM을 쓴다**: 스레드에서, Django의 연결로 돌기 때문에 `async_atomic` 바깥이다. 자주 쓰는 것은 각 절에
-  적었다.
-
-## django-ninja
-
-```python
-from django.shortcuts import aget_object_or_404
-from ninja import Field, NinjaAPI, Schema, Status
-from ninja.security import HttpBearer
-
-from library.models import Book
-from library.services import add_book, user_of
-
-api = NinjaAPI(title="Library")
-
-
-class ApiKeyAuth(HttpBearer):
-    async def authenticate(self, request, token):
-        return await user_of(token)  # becomes request.auth; None answers 401
-
-
-class BookIn(Schema):
-    title: str
-    author: str
-
-
-class BookOut(Schema):
-    id: int
-    title: str
-    author: str = Field(alias="author.name")  # loaded by select_related()
-
-
-@api.get("/books", response=list[BookOut])
-async def list_books(request):
-    return await Book.aobjects.select_related("author").order_by("-id")[:20].alist()
-
-
-@api.get("/books/{book_id}", response=BookOut)
-async def get_book(request, book_id: int):
-    return await aget_object_or_404(Book.aobjects.select_related("author"), pk=book_id)
-
-
-@api.post("/books", response={201: BookOut}, auth=ApiKeyAuth())
-async def create_book(request, data: BookIn):
-    return Status(201, await add_book(data.title, data.author, request.auth))
-```
-
-- 인증은 `async def`여야 한다. 동기 인증은 ninja가 스레드에서 실행한다. throttle은 캐시를 조회하는 것까지 이벤트 루프에서 실행한다.
-- `@paginate`는 Django의 QuerySet에만 동작하고 우리 것에는 `SyncEvaluationError`를 낸다. `limit`과 `offset`을 파라미터로 받아
-  `await books[offset : offset + limit].alist()`로 자르고, 전체 개수는 `await books.acount()`로 구한다.
+- **프레임워크가 스스로 쿼리하는 기능은 Django ORM을 쓴다.** Django의 연결로 돌고, 응답만 봐서는 알 수 없다. `async_atomic` 안에서 이런 쓰기를 하면
+  `TransactionEscapeError`가 난다. 자주 쓰는 것은 각 절에 적었다.
 
 ## django-modern-rest
 
@@ -138,8 +94,10 @@ from http import HTTPStatus
 
 import pydantic
 from django.urls import path
-from dmr import APIError, Body, Controller, Path, ResponseSpec, modify
+from dmr import APIError, Body, Controller, Path, Query, ResponseSpec, modify
 from dmr.openapi.objects import SecurityScheme
+from dmr.pagination import CursorPaginator
+from dmr.pagination.cursor import InvalidCursorError
 from dmr.plugins.pydantic import PydanticSerializer
 from dmr.routing import Router
 from dmr.security import AsyncAuth
@@ -196,6 +154,29 @@ class BooksController(Controller[PydanticSerializer]):
         return BookOut.of(book)
 
 
+class PageQuery(pydantic.BaseModel):
+    cursor: str | None = None
+
+
+class BookPage(pydantic.BaseModel):
+    items: list[BookOut]
+    next_cursor: str | None
+
+
+class BookPageController(Controller[PydanticSerializer]):
+    responses = [ResponseSpec(Controller.error_model, status_code=HTTPStatus.BAD_REQUEST)]
+
+    async def get(self, parsed_query: Query[PageQuery]) -> BookPage:
+        books = Book.aobjects.select_related("author").order_by("-id")
+        try:
+            page = await CursorPaginator(books, per_page=20).apage(parsed_query.cursor)
+        except (InvalidCursorError, ValueError):
+            error = self.format_error("Invalid cursor")
+            raise APIError(error, status_code=HTTPStatus.BAD_REQUEST) from None
+        items = [BookOut.of(book) for book in page.objects_list]
+        return BookPage(items=items, next_cursor=page.next_cursor)
+
+
 class BookController(Controller[PydanticSerializer]):
     responses = [ResponseSpec(Controller.error_model, status_code=HTTPStatus.NOT_FOUND)]
 
@@ -211,18 +192,161 @@ router = Router(
     "modern/",
     [
         path("books", BooksController.as_view()),
+        path("books/page", BookPageController.as_view()),
         path("books/<int:book_id>", BookController.as_view()),
     ],
 )
 ```
 
+- pydantic용 코드에는 extra가 필요하다: `django-modern-rest[pydantic]`.
+- `CursorPaginator`에는 어댑터가 필요 없다. `aobjects`나 `aq()`를 넘긴다. `Book.objects`를 넘기면 스레드에서 쿼리한다.
 - 내장 JWT 인증과 토큰 인증은 Django ORM으로 사용자를 읽는다. async JWT 인증을 상속해 `get_user()`를 재정의하고, 차단 목록을 쓰면 `check_auth()`도
   재정의한다.
 
-## adrf
+## django-ninja
+
+어댑터(`ninja_adapter.py`)는 기본 페이지네이션을 대신한다. 기본 페이지네이션은 `aq()` QuerySet을 받으면 실패하고, Django의 QuerySet은 스레드에서 쿼리한다:
 
 ```python
+from ninja.pagination import LimitOffsetPagination
+
+from asyncopation import aq
+
+
+class NativePagination(LimitOffsetPagination):
+    """`@paginate(NativePagination)`: for `aobjects`, `aq()` and Django's own QuerySets."""
+
+    async def apaginate_queryset(self, queryset, pagination, request, **params):
+        queryset = aq(queryset)
+        end = pagination.offset + min(pagination.limit, self.max_limit)
+        # One after the other, not with gather(): a transaction has one connection.
+        rows = await queryset[pagination.offset : end].alist()
+        return {self.items_attribute: rows, "count": await queryset.acount()}
+```
+
+API:
+
+```python
+from django.shortcuts import aget_object_or_404
+from ninja import Field, NinjaAPI, Schema, Status
+from ninja.pagination import paginate
+from ninja.security import HttpBearer
+
+from library.models import Book
+from library.ninja_adapter import NativePagination
+from library.services import add_book, user_of
+
+api = NinjaAPI(title="Library")
+
+
+class ApiKeyAuth(HttpBearer):
+    async def authenticate(self, request, token):
+        return await user_of(token)  # becomes request.auth; None answers 401
+
+
+class BookIn(Schema):
+    title: str
+    author: str
+
+
+class BookOut(Schema):
+    id: int
+    title: str
+    author: str = Field(alias="author.name")  # loaded by select_related()
+
+
+@api.get("/books", response=list[BookOut])
+async def list_books(request):
+    return await Book.aobjects.select_related("author").order_by("-id")[:20].alist()
+
+
+@api.get("/books/page", response=list[BookOut])
+@paginate(NativePagination)
+async def page_of_books(request):  # ?limit=20&offset=40
+    return Book.aobjects.select_related("author").order_by("-id")
+
+
+@api.get("/books/{book_id}", response=BookOut)
+async def get_book(request, book_id: int):
+    return await aget_object_or_404(Book.aobjects.select_related("author"), pk=book_id)
+
+
+@api.post("/books", response={201: BookOut}, auth=ApiKeyAuth())
+async def create_book(request, data: BookIn):
+    return Status(201, await add_book(data.title, data.author, request.auth))
+```
+
+- 인증은 `async def`여야 한다. 동기 인증은 ninja가 스레드에서 실행한다. throttle은 캐시를 조회하는 것까지 이벤트 루프에서 실행한다.
+
+## adrf
+
+어댑터(`adrf_adapter.py`)에는 제네릭 뷰와 viewset용 mixin, 그 페이지네이션, Asyncopation으로 저장하는 `ModelSerializer`가 있다:
+
+```python
+from adrf.serializers import ModelSerializer
+from rest_framework.pagination import LimitOffsetPagination
+from rest_framework.response import Response
+
+from asyncopation import adelete, aq, asave
+
+
+class NativePagination(LimitOffsetPagination):
+    default_limit = 20
+    max_limit = 100
+
+    async def paginate_queryset(self, queryset, request, view=None):
+        queryset = aq(queryset)
+        self.request = request
+        self.limit, self.offset = self.get_limit(request), self.get_offset(request)
+        self.count = await queryset.acount()
+        return await queryset[self.offset : self.offset + self.limit].alist()
+
+
+class NativeQueries:
+    """Goes before a generic view or viewset of adrf: `class Books(NativeQueries, ModelViewSet)`."""
+
+    pagination_class = NativePagination  # or None
+
+    async def afilter_queryset(self, queryset):  # the filter backends still get Django's QuerySet
+        return aq(await super().afilter_queryset(queryset))
+
+    async def apaginate_queryset(self, queryset):
+        if self.paginator is None:
+            return await queryset.alist()
+        return await super().apaginate_queryset(queryset)
+
+    async def get_apaginated_response(self, data):
+        if self.paginator is None:
+            return Response(data)
+        return await super().get_apaginated_response(data)
+
+    async def perform_adestroy(self, instance):
+        await adelete(instance)
+
+
+class NativeModelSerializer(ModelSerializer):
+    """Saves with Asyncopation. Many-to-many fields are not covered: they raise a TypeError."""
+
+    async def acreate(self, validated_data):
+        return await aq(self.Meta.model._default_manager).acreate(**validated_data)
+
+    async def aupdate(self, instance, validated_data):
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        await asave(instance)
+        return instance
+
+    async def ato_representation(self, instance):
+        return self.to_representation(instance)  # the row is loaded: no thread per field
+```
+
+API. 책은 직접 쓴 뷰로, 저자는 viewset으로 만든다:
+
+```python
+from adrf.routers import SimpleRouter
 from adrf.views import APIView
+from adrf.viewsets import ModelViewSet
+from django.db import IntegrityError
 from django.shortcuts import aget_object_or_404
 from django.urls import path
 from rest_framework import exceptions, serializers
@@ -230,7 +354,9 @@ from rest_framework.authentication import BaseAuthentication, get_authorization_
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 
-from library.models import Book
+from asyncopation import async_atomic
+from library.adrf_adapter import NativeModelSerializer, NativeQueries
+from library.models import Author, Book
 from library.services import add_book, user_of
 
 
@@ -276,15 +402,41 @@ class BookView(APIView):
         return Response(BookSerializer(book).data)
 
 
+class AuthorSerializer(NativeModelSerializer):
+    class Meta:
+        model = Author
+        fields = ["id", "name"]
+        extra_kwargs = {"name": {"validators": []}}  # its unique check would query in a thread
+
+    async def asave(self, **kwargs):
+        try:
+            async with async_atomic():
+                return await super().asave(**kwargs)
+        except IntegrityError:
+            raise serializers.ValidationError({"name": ["This name is taken."]}) from None
+
+
+class AuthorViewSet(NativeQueries, ModelViewSet):
+    authentication_classes = [ApiKeyAuthentication]
+    permission_classes = [IsAuthenticatedOrReadOnly]
+    queryset = Author.objects.order_by("name")
+    serializer_class = AuthorSerializer
+
+
+router = SimpleRouter(trailing_slash=False)
+router.register("authors", AuthorViewSet)
+
 urlpatterns = [
+    *router.urls,
     path("books", BooksView.as_view()),
     path("books/<int:book_id>", BookView.as_view()),
 ]
 ```
 
-- **REST framework 자체의 시리얼라이저를 쓴다.** 행을 이미 로드했으므로 `.data`는 아무것도 쿼리하지 않는다. adrf 시리얼라이저의 `adata`는 결과가
-  같지만 행마다, 필드마다 스레드로 두 번 간다.
-- adrf의 `ModelSerializer`가 가진 `asave()`와 제네릭 뷰, viewset은 Django ORM을 쓴다. 위처럼 뷰를 직접 쓰거나 쿼리하는 메서드를
-  재정의한다.
-- `ModelSerializer`가 unique 필드마다 넣는 `UniqueValidator`는 `is_valid()`에서 쿼리하므로 async 뷰에서 `SynchronousOnlyOperation`을 낸다.
-  이를 빼고(`extra_kwargs = {"name": {"validators": []}}`) INSERT의 `IntegrityError`를 처리한다. 동시 요청 때문에 어차피 필요한 처리다.
+- **직접 쓴 뷰에서는 REST framework의 시리얼라이저를 쓴다.** 행을 이미 로드했으므로 `.data`는 아무것도 쿼리하지 않는다. adrf 시리얼라이저의 `adata`는
+  결과가 같지만 행마다, 필드마다 스레드로 두 번 간다.
+- **쿼리하는 검증은 어댑터가 다루지 않는다.** `ModelSerializer`가 unique 필드마다 넣는 `UniqueValidator`와 관련 객체를 받는 필드는 `is_valid()`에서 쿼리한다.
+  제네릭 뷰에서는 Django의 연결로 돌고, 직접 쓴 뷰에서는 `SynchronousOnlyOperation`이 난다. `AuthorSerializer`처럼 검증기를 빼고 INSERT의 `IntegrityError`를
+  처리한다. 동시 요청 때문에 어차피 필요한 처리다.
+- REST framework의 기본 인증 클래스(세션, basic)는 Django ORM으로 사용자를 읽는다. 예제는 `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`에서
+  이를 껐다.

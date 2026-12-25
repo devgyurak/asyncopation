@@ -1,24 +1,27 @@
 # API frameworks
 
-Asyncopation needs no adapter for [django-ninja](https://django-ninja.dev), [django-modern-rest](https://django-modern-rest.readthedocs.io)
-or [adrf](https://github.com/em1208/adrf) (async Django REST framework): their async views await your code on the event loop, so `aobjects`
-and `aq()` work in them as in any async view. This page builds the same small API with each: list books, read one, and add one
-with an API key.
+The async views of [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev) and
+[adrf](https://github.com/em1208/adrf) (async Django REST framework) await your code on the event loop, so `aobjects` and `aq()` work in them as in any
+async view. What the frameworks do on their own (pagination, generic views, saving a serializer) uses Django's ORM, in a thread, or fails with an
+`aq()` QuerySet; for that this page has small adapters to copy.
 
-The code is the project in [`examples/api_frameworks`](../../examples/api_frameworks/README.md). It is tested with django-ninja 1.8,
-django-modern-rest 0.17 and adrf 0.1.14 on PostgreSQL, MySQL and MariaDB.
+It builds the same small API with each: list books, read one, and add one with an API key. The code is the project in
+[`examples/api_frameworks`](../../examples/api_frameworks/README.md), tested with django-modern-rest 0.17, django-ninja 1.8 and adrf 0.1.14 (Django REST
+framework 3.18) on PostgreSQL, MySQL and MariaDB.
 
-| | Async view and authentication | A successful request of this page goes to a thread |
-|---|---|---|
-| django-ninja | on the event loop | never |
-| django-modern-rest | on the event loop | never |
-| adrf | the view on the event loop; authentication, permissions and throttles start in a thread, async ones come back to the loop | 3 times: the start of the view, the rendering, closing the response |
+| | `await ....alist()` in your view | Its automatic features | A request of this page goes to a thread |
+|---|---|---|---|
+| django-modern-rest | works | the cursor pagination works with `aobjects` as it is | never |
+| django-ninja | works | `@paginate` with the adapter below | never |
+| adrf | works | generic views and viewsets with the adapter below | 3 times: the start of the view with authentication, permissions and throttles (async ones come back to the loop), the rendering, closing the response; 1 or 2 more in a viewset |
 
-No request opens a connection of Django's. The numbers are for the ASGI handler of the [setup](setup.md#configure) and asgiref 3.13.
+No request of this page opens a connection of Django's; the tests check that. The numbers are for successful requests with the ASGI handler of the
+[setup](setup.md#configure) and asgiref 3.13. Django logs a 4xx response in one more.
 
 ## What they share
 
-`settings.py` and `asgi.py` are those of the [setup](setup.md#configure), with `"rest_framework"` (for adrf) and `"dmr"` (django-modern-rest) in `INSTALLED_APPS`. The models have `aobjects`:
+`settings.py` and `asgi.py` are those of the [setup](setup.md#configure), with `"dmr"` (django-modern-rest) and `"rest_framework"` (for adrf) in `INSTALLED_APPS`. The
+models have `aobjects`:
 
 ```python
 from django.conf import settings
@@ -76,59 +79,12 @@ async def add_book(title, author, user):
 Four rules hold for all of them:
 
 - **Load what the response reads.** A schema or serializer reads attributes such as `book.author.name`. Without `select_related("author")` that
-  raises `FieldFetchBlocked` instead of querying once per book.
-- **Return rows, not a QuerySet.** End with `await ....alist()`. The frameworks iterate what they get synchronously, which an `aq()` QuerySet refuses.
+  raises `FieldFetchBlocked` instead of querying once per book. django-ninja shows it inside a pydantic `ValidationError`: look for
+  `FieldFetchBlocked` in its text.
+- **Return rows, not a QuerySet**, unless an adapter takes it: end with `await ....alist()`.
 - **`aget_object_or_404(Book.aobjects, pk=...)`**, not `aget_object_or_404(Book, pk=...)`: the second one queries through Django's ORM, in a thread.
-- **Helpers of a framework that query on their own use Django's ORM**: in a thread and on Django's connection, so outside `async_atomic`. Each section names
-  the usual ones.
-
-## django-ninja
-
-```python
-from django.shortcuts import aget_object_or_404
-from ninja import Field, NinjaAPI, Schema, Status
-from ninja.security import HttpBearer
-
-from library.models import Book
-from library.services import add_book, user_of
-
-api = NinjaAPI(title="Library")
-
-
-class ApiKeyAuth(HttpBearer):
-    async def authenticate(self, request, token):
-        return await user_of(token)  # becomes request.auth; None answers 401
-
-
-class BookIn(Schema):
-    title: str
-    author: str
-
-
-class BookOut(Schema):
-    id: int
-    title: str
-    author: str = Field(alias="author.name")  # loaded by select_related()
-
-
-@api.get("/books", response=list[BookOut])
-async def list_books(request):
-    return await Book.aobjects.select_related("author").order_by("-id")[:20].alist()
-
-
-@api.get("/books/{book_id}", response=BookOut)
-async def get_book(request, book_id: int):
-    return await aget_object_or_404(Book.aobjects.select_related("author"), pk=book_id)
-
-
-@api.post("/books", response={201: BookOut}, auth=ApiKeyAuth())
-async def create_book(request, data: BookIn):
-    return Status(201, await add_book(data.title, data.author, request.auth))
-```
-
-- Authentication must be an `async def`; ninja runs a synchronous one in a thread. It runs throttles on the event loop, also those that ask the cache.
-- `@paginate` works with Django's QuerySets only, and raises `SyncEvaluationError` for ours. Take `limit` and `offset` as parameters and
-  slice: `await books[offset : offset + limit].alist()`, with `await books.acount()` for the total.
+- **Features of a framework that query on their own use Django's ORM**, on Django's connection. Nothing in the response shows it; inside
+  `async_atomic` a write of that kind raises `TransactionEscapeError`. Each section names the usual ones.
 
 ## django-modern-rest
 
@@ -137,8 +93,10 @@ from http import HTTPStatus
 
 import pydantic
 from django.urls import path
-from dmr import APIError, Body, Controller, Path, ResponseSpec, modify
+from dmr import APIError, Body, Controller, Path, Query, ResponseSpec, modify
 from dmr.openapi.objects import SecurityScheme
+from dmr.pagination import CursorPaginator
+from dmr.pagination.cursor import InvalidCursorError
 from dmr.plugins.pydantic import PydanticSerializer
 from dmr.routing import Router
 from dmr.security import AsyncAuth
@@ -195,6 +153,29 @@ class BooksController(Controller[PydanticSerializer]):
         return BookOut.of(book)
 
 
+class PageQuery(pydantic.BaseModel):
+    cursor: str | None = None
+
+
+class BookPage(pydantic.BaseModel):
+    items: list[BookOut]
+    next_cursor: str | None
+
+
+class BookPageController(Controller[PydanticSerializer]):
+    responses = [ResponseSpec(Controller.error_model, status_code=HTTPStatus.BAD_REQUEST)]
+
+    async def get(self, parsed_query: Query[PageQuery]) -> BookPage:
+        books = Book.aobjects.select_related("author").order_by("-id")
+        try:
+            page = await CursorPaginator(books, per_page=20).apage(parsed_query.cursor)
+        except (InvalidCursorError, ValueError):
+            error = self.format_error("Invalid cursor")
+            raise APIError(error, status_code=HTTPStatus.BAD_REQUEST) from None
+        items = [BookOut.of(book) for book in page.objects_list]
+        return BookPage(items=items, next_cursor=page.next_cursor)
+
+
 class BookController(Controller[PydanticSerializer]):
     responses = [ResponseSpec(Controller.error_model, status_code=HTTPStatus.NOT_FOUND)]
 
@@ -210,18 +191,161 @@ router = Router(
     "modern/",
     [
         path("books", BooksController.as_view()),
+        path("books/page", BookPageController.as_view()),
         path("books/<int:book_id>", BookController.as_view()),
     ],
 )
 ```
 
+- Its code for pydantic needs the extra: `django-modern-rest[pydantic]`.
+- `CursorPaginator` needs no adapter: give it `aobjects` or `aq()`. With `Book.objects` it queries in a thread.
 - Its JWT and token authentication read the user with Django's ORM. In a subclass of the async JWT authentication, override `get_user()`, and `check_auth()` when you use
   the blocklist.
 
-## adrf
+## django-ninja
+
+The adapter (`ninja_adapter.py`) replaces the default pagination, which fails with an `aq()` QuerySet and queries Django's in a thread:
 
 ```python
+from ninja.pagination import LimitOffsetPagination
+
+from asyncopation import aq
+
+
+class NativePagination(LimitOffsetPagination):
+    """`@paginate(NativePagination)`: for `aobjects`, `aq()` and Django's own QuerySets."""
+
+    async def apaginate_queryset(self, queryset, pagination, request, **params):
+        queryset = aq(queryset)
+        end = pagination.offset + min(pagination.limit, self.max_limit)
+        # One after the other, not with gather(): a transaction has one connection.
+        rows = await queryset[pagination.offset : end].alist()
+        return {self.items_attribute: rows, "count": await queryset.acount()}
+```
+
+The API:
+
+```python
+from django.shortcuts import aget_object_or_404
+from ninja import Field, NinjaAPI, Schema, Status
+from ninja.pagination import paginate
+from ninja.security import HttpBearer
+
+from library.models import Book
+from library.ninja_adapter import NativePagination
+from library.services import add_book, user_of
+
+api = NinjaAPI(title="Library")
+
+
+class ApiKeyAuth(HttpBearer):
+    async def authenticate(self, request, token):
+        return await user_of(token)  # becomes request.auth; None answers 401
+
+
+class BookIn(Schema):
+    title: str
+    author: str
+
+
+class BookOut(Schema):
+    id: int
+    title: str
+    author: str = Field(alias="author.name")  # loaded by select_related()
+
+
+@api.get("/books", response=list[BookOut])
+async def list_books(request):
+    return await Book.aobjects.select_related("author").order_by("-id")[:20].alist()
+
+
+@api.get("/books/page", response=list[BookOut])
+@paginate(NativePagination)
+async def page_of_books(request):  # ?limit=20&offset=40
+    return Book.aobjects.select_related("author").order_by("-id")
+
+
+@api.get("/books/{book_id}", response=BookOut)
+async def get_book(request, book_id: int):
+    return await aget_object_or_404(Book.aobjects.select_related("author"), pk=book_id)
+
+
+@api.post("/books", response={201: BookOut}, auth=ApiKeyAuth())
+async def create_book(request, data: BookIn):
+    return Status(201, await add_book(data.title, data.author, request.auth))
+```
+
+- Authentication must be an `async def`; ninja runs a synchronous one in a thread. It runs throttles on the event loop, also those that ask the cache.
+
+## adrf
+
+The adapter (`adrf_adapter.py`) has a mixin for generic views and viewsets, their pagination, and a `ModelSerializer` that saves with Asyncopation:
+
+```python
+from adrf.serializers import ModelSerializer
+from rest_framework.pagination import LimitOffsetPagination
+from rest_framework.response import Response
+
+from asyncopation import adelete, aq, asave
+
+
+class NativePagination(LimitOffsetPagination):
+    default_limit = 20
+    max_limit = 100
+
+    async def paginate_queryset(self, queryset, request, view=None):
+        queryset = aq(queryset)
+        self.request = request
+        self.limit, self.offset = self.get_limit(request), self.get_offset(request)
+        self.count = await queryset.acount()
+        return await queryset[self.offset : self.offset + self.limit].alist()
+
+
+class NativeQueries:
+    """Goes before a generic view or viewset of adrf: `class Books(NativeQueries, ModelViewSet)`."""
+
+    pagination_class = NativePagination  # or None
+
+    async def afilter_queryset(self, queryset):  # the filter backends still get Django's QuerySet
+        return aq(await super().afilter_queryset(queryset))
+
+    async def apaginate_queryset(self, queryset):
+        if self.paginator is None:
+            return await queryset.alist()
+        return await super().apaginate_queryset(queryset)
+
+    async def get_apaginated_response(self, data):
+        if self.paginator is None:
+            return Response(data)
+        return await super().get_apaginated_response(data)
+
+    async def perform_adestroy(self, instance):
+        await adelete(instance)
+
+
+class NativeModelSerializer(ModelSerializer):
+    """Saves with Asyncopation. Many-to-many fields are not covered: they raise a TypeError."""
+
+    async def acreate(self, validated_data):
+        return await aq(self.Meta.model._default_manager).acreate(**validated_data)
+
+    async def aupdate(self, instance, validated_data):
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        await asave(instance)
+        return instance
+
+    async def ato_representation(self, instance):
+        return self.to_representation(instance)  # the row is loaded: no thread per field
+```
+
+The API, with views written by hand for the books and a viewset for the authors:
+
+```python
+from adrf.routers import SimpleRouter
 from adrf.views import APIView
+from adrf.viewsets import ModelViewSet
+from django.db import IntegrityError
 from django.shortcuts import aget_object_or_404
 from django.urls import path
 from rest_framework import exceptions, serializers
@@ -229,7 +353,9 @@ from rest_framework.authentication import BaseAuthentication, get_authorization_
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 
-from library.models import Book
+from asyncopation import async_atomic
+from library.adrf_adapter import NativeModelSerializer, NativeQueries
+from library.models import Author, Book
 from library.services import add_book, user_of
 
 
@@ -275,15 +401,41 @@ class BookView(APIView):
         return Response(BookSerializer(book).data)
 
 
+class AuthorSerializer(NativeModelSerializer):
+    class Meta:
+        model = Author
+        fields = ["id", "name"]
+        extra_kwargs = {"name": {"validators": []}}  # its unique check would query in a thread
+
+    async def asave(self, **kwargs):
+        try:
+            async with async_atomic():
+                return await super().asave(**kwargs)
+        except IntegrityError:
+            raise serializers.ValidationError({"name": ["This name is taken."]}) from None
+
+
+class AuthorViewSet(NativeQueries, ModelViewSet):
+    authentication_classes = [ApiKeyAuthentication]
+    permission_classes = [IsAuthenticatedOrReadOnly]
+    queryset = Author.objects.order_by("name")
+    serializer_class = AuthorSerializer
+
+
+router = SimpleRouter(trailing_slash=False)
+router.register("authors", AuthorViewSet)
+
 urlpatterns = [
+    *router.urls,
     path("books", BooksView.as_view()),
     path("books/<int:book_id>", BookView.as_view()),
 ]
 ```
 
-- **Use REST framework's own serializers.** The rows are loaded, so `.data` queries nothing. `adata` of adrf's serializers gives the same
-  result, but goes to a thread twice for every field of every row.
-- `asave()` of adrf's `ModelSerializer` and its generic views and viewsets use Django's ORM. Write the view as above, or override
-  the methods that query.
-- A `UniqueValidator`, which a `ModelSerializer` adds for every unique field, queries in `is_valid()` and raises `SynchronousOnlyOperation` in an async view.
-  Remove it (`extra_kwargs = {"name": {"validators": []}}`) and handle the `IntegrityError` of the insert, which you need for concurrent requests anyway.
+- **In a view of your own, use REST framework's serializers.** The rows are loaded, so `.data` queries nothing. `adata` of adrf's serializers gives
+  the same result, but goes to a thread twice for every field of every row.
+- **Checks that query are not covered by the adapter.** A `UniqueValidator`, which a `ModelSerializer` adds for every unique field, and a field for a related
+  object query in `is_valid()`: on Django's connection in a generic view, and with a `SynchronousOnlyOperation` in a view of your own. Remove the validator and handle the
+  `IntegrityError` of the insert, as `AuthorSerializer` does; you need that for concurrent requests anyway.
+- REST framework's default authentication classes, session and basic, read the user with Django's ORM. The example turns them off in
+  `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`.

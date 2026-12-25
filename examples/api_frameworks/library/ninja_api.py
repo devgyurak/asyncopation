@@ -1,8 +1,10 @@
 from django.shortcuts import aget_object_or_404
 from ninja import Field, NinjaAPI, Schema, Status
+from ninja.pagination import paginate
 from ninja.security import HttpBearer
 
 from library.models import Book
+from library.ninja_adapter import NativePagination
 from library.services import add_book, user_of
 
 api = NinjaAPI(title="Library")
@@ -27,6 +29,12 @@ class BookOut(Schema):
 @api.get("/books", response=list[BookOut])
 async def list_books(request):
     return await Book.aobjects.select_related("author").order_by("-id")[:20].alist()
+
+
+@api.get("/books/page", response=list[BookOut])
+@paginate(NativePagination)
+async def page_of_books(request):  # ?limit=20&offset=40
+    return Book.aobjects.select_related("author").order_by("-id")
 
 
 @api.get("/books/{book_id}", response=BookOut)

@@ -1,7 +1,7 @@
-# The same API with django-ninja, django-modern-rest and adrf
+# The same API with django-modern-rest, django-ninja and adrf
 
 The project behind [docs/guide/api-frameworks.md](../../docs/guide/api-frameworks.md), which explains the code. The API is served
-three times: `/ninja/books`, `/modern/books` and `/adrf/books`.
+three times: `/modern/books`, `/ninja/books` (documentation at `/ninja/docs`) and `/adrf/books`.
 
 From the root of the repository, with its PostgreSQL (`make db-up`) or your own (`library/settings.py`):
 
@@ -29,6 +29,7 @@ print(key)  # shown once: only its digest is stored
 ```
 
 ```bash
+KEY=<the printed key>
 curl -X POST localhost:8000/ninja/books -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"title": "Notes", "author": "Ada Lovelace"}'
 curl localhost:8000/adrf/books

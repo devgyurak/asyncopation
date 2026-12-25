@@ -7,10 +7,19 @@ from collections.abc import AsyncIterator, Iterator
 import httpx
 import pytest
 
-from tests.support.api_frameworks.server import KEY, example_server, what_left_the_loop
+from tests.support.api_frameworks.server import (
+    KEY,
+    add_books,
+    example_server,
+    first_pages,
+    ids_of,
+    titles_of,
+    unique,
+    what_left_the_loop,
+)
 from tests.support.e2e_server import ServerProcess
 
-FRAMEWORKS = ["ninja", "modern", "adrf"]
+FRAMEWORKS = ["modern", "ninja", "adrf"]
 
 
 @pytest.fixture(scope="module")
@@ -28,14 +37,15 @@ async def http(example: ServerProcess) -> AsyncIterator[httpx.AsyncClient]:
 @pytest.mark.parametrize("framework", FRAMEWORKS)
 async def test_a_book_is_added_and_read_back(http, framework):
     # given
-    new = {"title": f"Notes on {framework}", "author": "Ada Lovelace"}
+    new = {"title": unique("Notes"), "author": unique("Ada")}
     # when
     added = await http.post(f"/{framework}/books", json=new, headers=KEY)
     one = await http.get(f"/{framework}/books/{added.json()['id']}")
-    newest = (await http.get(f"/{framework}/books")).json()[0]
+    newest = await http.get(f"/{framework}/books")
     # then
-    assert (added.status_code, one.status_code) == (201, 200)
-    assert added.json() == one.json() == newest == {"id": added.json()["id"], **new}
+    assert (added.status_code, one.status_code, newest.status_code) == (201, 200, 200)
+    assert added.json() == one.json() == {"id": added.json()["id"], **new}
+    assert added.json() in newest.json()
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
@@ -49,13 +59,12 @@ async def test_a_book_is_added_and_read_back(http, framework):
 )
 async def test_without_a_known_key_nothing_is_added(http, framework, headers):
     # given
-    new = {"title": "T", "author": "A"}
-    before = (await http.get(f"/{framework}/books")).json()
+    new = {"title": unique("Refused"), "author": "A"}
     # when
     refused = await http.post(f"/{framework}/books", json=new, headers=headers)
     # then
     assert refused.status_code == 401
-    assert (await http.get(f"/{framework}/books")).json() == before
+    assert new["title"] not in titles_of((await http.get(f"/{framework}/books")).json())
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
@@ -67,7 +76,7 @@ async def test_a_book_that_is_not_there_is_a_404(http, framework):
 
 
 @pytest.mark.parametrize(
-    ("framework", "status"), [("ninja", 422), ("modern", 400), ("adrf", 400)], ids=FRAMEWORKS
+    ("framework", "status"), [("modern", 400), ("ninja", 422), ("adrf", 400)], ids=FRAMEWORKS
 )
 async def test_an_incomplete_book_is_refused(http, framework, status):
     # when
@@ -76,18 +85,124 @@ async def test_an_incomplete_book_is_refused(http, framework, status):
     assert refused.status_code == status
 
 
+async def test_the_cursor_pages_of_django_modern_rest_hold_every_book_once(http):
+    # given
+    titles = await add_books(http, 41)
+    # when
+    books = await first_pages(http, "/modern/books/page", 3)
+    # then
+    assert set(titles) <= set(titles_of(books))
+    assert ids_of(books) == sorted(set(ids_of(books)), reverse=True)
+
+
+@pytest.mark.parametrize("cursor", ["zzz", "YWJj"], ids=["not-base64", "not-a-number"])
+async def test_a_wrong_cursor_is_refused(http, cursor):
+    # when
+    refused = await http.get("/modern/books/page", params={"cursor": cursor})
+    # then
+    assert refused.status_code == 400
+
+
+async def test_the_pagination_of_django_ninja_slices_and_counts(http):
+    # given
+    await add_books(http, 3)
+    # when
+    whole = (await http.get("/ninja/books/page", params={"limit": 3})).json()
+    part = (await http.get("/ninja/books/page", params={"limit": 1, "offset": 1})).json()
+    after = await http.get("/ninja/books/page", params={"offset": whole["count"] + 1000})
+    # then
+    assert (len(whole["items"]), len(part["items"])) == (3, 1)
+    assert whole["count"] >= 3
+    assert after.json()["items"] == []
+
+
+async def test_the_viewset_of_adrf_creates_renames_and_deletes(http):
+    # given
+    name, other = unique("Grace"), unique("Hopper")
+    # when
+    added = await http.post("/adrf/authors", json={"name": name}, headers=KEY)
+    url = f"/adrf/authors/{added.json()['id']}"
+    renamed = await http.patch(url, json={"name": other}, headers=KEY)
+    one = await http.get(url)
+    deleted = await http.delete(url, headers=KEY)
+    gone = await http.get(url)
+    # then
+    assert added.json()["name"] == name
+    assert renamed.json() == one.json() == {"id": added.json()["id"], "name": other}
+    assert [added.status_code, renamed.status_code, one.status_code] == [201, 200, 200]
+    assert [deleted.status_code, gone.status_code] == [204, 404]
+
+
+async def test_the_viewset_of_adrf_refuses_a_name_that_is_taken(http):
+    # given
+    author = {"name": unique("Taken")}
+    await http.post("/adrf/authors", json=author, headers=KEY)
+    # when
+    second = await http.post("/adrf/authors", json=author, headers=KEY)
+    # then
+    assert (second.status_code, second.json()) == (400, {"name": ["This name is taken."]})
+
+
+async def test_the_viewset_of_adrf_lists_in_pages(http):
+    # given
+    await http.post("/adrf/authors", json={"name": unique("Listed")}, headers=KEY)
+    # when
+    page = (await http.get("/adrf/authors", params={"limit": 1})).json()
+    # then
+    assert len(page["results"]) == 1
+    assert page["count"] >= 1
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
+async def test_the_documentation_or_the_api_answers_a_browser(http, framework):
+    # given
+    url = {"ninja": "/ninja/docs"}.get(framework, f"/{framework}/books")
+    # when
+    answer = await http.get(url, headers={"Accept": "text/html,*/*;q=0.8"})
+    # then
+    assert answer.status_code == 200
+
+
 @pytest.mark.parametrize(
-    ("framework", "hops"), [("ninja", 0), ("modern", 0), ("adrf", 3)], ids=FRAMEWORKS
+    ("framework", "hops"), [("modern", 0), ("ninja", 0), ("adrf", 3)], ids=FRAMEWORKS
 )
 async def test_what_leaves_the_event_loop(http, framework, hops):
     # given
     books = f"/{framework}/books"
-    new = {"title": "T", "author": "A"}
+    new = {"title": unique("T"), "author": "A"}
+    known = (await http.post(books, json=new, headers=KEY)).json()["id"]
     # when
     left = await what_left_the_loop(
         http,
         {"method": "GET", "url": books},
+        {"method": "GET", "url": f"{books}/{known}"},
         {"method": "POST", "url": books, "json": new, "headers": KEY},
     )
     # then: adrf runs the start of a view, the rendering and `close()` in a thread
-    assert left == {"thread_hops": 2 * hops, "django_connections": 0}
+    assert left == {"thread_hops": 3 * hops, "django_connections": 0}
+
+
+@pytest.mark.parametrize(
+    ("url", "hops"),
+    [("/modern/books/page", 0), ("/ninja/books/page", 0), ("/adrf/authors", 4)],
+    ids=FRAMEWORKS,
+)
+async def test_the_automatic_pages_run_on_the_event_loop(http, url, hops):
+    # when
+    left = await what_left_the_loop(http, {"method": "GET", "url": url})
+    # then: one more for adrf, which wraps the page in a thread
+    assert left == {"thread_hops": hops, "django_connections": 0}
+
+
+async def test_the_writes_of_the_viewset_open_no_connection_of_django(http):
+    # given
+    name = unique("Edith")
+    author = (await http.post("/adrf/authors", json={"name": name}, headers=KEY)).json()["id"]
+    # when
+    left = await what_left_the_loop(
+        http,
+        {"method": "PUT", "url": f"/adrf/authors/{author}", "json": {"name": name}, "headers": KEY},
+        {"method": "DELETE", "url": f"/adrf/authors/{author}", "headers": KEY},
+    )
+    # then
+    assert left["django_connections"] == 0

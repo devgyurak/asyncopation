@@ -16,6 +16,16 @@ INSTALLED_APPS = [
     "library",
 ]
 
+TEMPLATES = [  # the documentation page of django-ninja, /ninja/docs
+    {"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True},
+]
+
+REST_FRAMEWORK = {
+    # The defaults, session and basic authentication, read the user with Django's ORM.
+    "DEFAULT_AUTHENTICATION_CLASSES": [],
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+}
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",

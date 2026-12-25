@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,10 +13,10 @@ from typing import Any
 
 import httpx
 
+from tests.support.api_frameworks import DATABASE
 from tests.support.api_frameworks.database import API_KEY
 from tests.support.e2e_server import ROOT, ServerIdentity, ServerProcess, start_server
 
-DATABASE = "test_asyncopation_examples"
 KEY = {"Authorization": f"Bearer {API_KEY}"}
 _ENV = {
     "DJANGO_SETTINGS_MODULE": "tests.support.api_frameworks.settings",
@@ -42,9 +43,45 @@ def example_server(log_dir: Path) -> Generator[ServerProcess]:
 
 
 async def what_left_the_loop(http: httpx.AsyncClient, *requests: dict[str, Any]) -> dict[str, int]:
-    """The thread hops and connections of Django that the requests, all successful, added."""
+    """The thread hops the requests, all successful, added, and the connections of Django since the server
+    started: a later query on an open one would not count again."""
     before = (await http.get("/diag/")).json()
     for request in requests:
         (await http.request(**request)).raise_for_status()
     after = (await http.get("/diag/")).json()
-    return {name: after[name] - before[name] for name in after}
+    return {
+        "thread_hops": after["thread_hops"] - before["thread_hops"],
+        "django_connections": after["django_connections"],
+    }
+
+
+def unique(name: str) -> str:
+    """The database is kept and another run may use it at the same time."""
+    return f"{name} {uuid.uuid4().hex}"
+
+
+async def first_pages(http: httpx.AsyncClient, url: str, number: int) -> list[dict[str, Any]]:
+    """The books on the first pages of a cursor pagination."""
+    books, params = [], {}
+    for _ in range(number):
+        page = (await http.get(url, params=params)).raise_for_status().json()
+        books += page["items"]
+        params = {"cursor": page["next_cursor"]}
+    return books
+
+
+async def add_books(http: httpx.AsyncClient, number: int) -> list[str]:
+    """Adds books and returns their titles."""
+    titles = [unique("Book") for _ in range(number)]
+    for title in titles:
+        book = {"title": title, "author": "Ada Lovelace"}
+        (await http.post("/ninja/books", json=book, headers=KEY)).raise_for_status()
+    return titles
+
+
+def ids_of(books: list[dict[str, Any]]) -> list[int]:
+    return [book["id"] for book in books]
+
+
+def titles_of(books: list[dict[str, Any]]) -> list[str]:
+    return [book["title"] for book in books]

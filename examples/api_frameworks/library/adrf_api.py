@@ -1,4 +1,7 @@
+from adrf.routers import SimpleRouter
 from adrf.views import APIView
+from adrf.viewsets import ModelViewSet
+from django.db import IntegrityError
 from django.shortcuts import aget_object_or_404
 from django.urls import path
 from rest_framework import exceptions, serializers
@@ -6,7 +9,9 @@ from rest_framework.authentication import BaseAuthentication, get_authorization_
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 
-from library.models import Book
+from asyncopation import async_atomic
+from library.adrf_adapter import NativeModelSerializer, NativeQueries
+from library.models import Author, Book
 from library.services import add_book, user_of
 
 
@@ -52,7 +57,32 @@ class BookView(APIView):
         return Response(BookSerializer(book).data)
 
 
+class AuthorSerializer(NativeModelSerializer):
+    class Meta:
+        model = Author
+        fields = ["id", "name"]
+        extra_kwargs = {"name": {"validators": []}}  # its unique check would query in a thread
+
+    async def asave(self, **kwargs):
+        try:
+            async with async_atomic():
+                return await super().asave(**kwargs)
+        except IntegrityError:
+            raise serializers.ValidationError({"name": ["This name is taken."]}) from None
+
+
+class AuthorViewSet(NativeQueries, ModelViewSet):
+    authentication_classes = [ApiKeyAuthentication]
+    permission_classes = [IsAuthenticatedOrReadOnly]
+    queryset = Author.objects.order_by("name")
+    serializer_class = AuthorSerializer
+
+
+router = SimpleRouter(trailing_slash=False)
+router.register("authors", AuthorViewSet)
+
 urlpatterns = [
+    *router.urls,
     path("books", BooksView.as_view()),
     path("books/<int:book_id>", BookView.as_view()),
 ]

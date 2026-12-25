@@ -282,7 +282,7 @@ async def create_book(request, data: BookIn):
 ## django-bolt
 
 Bolt serves its API with a Rust server of its own (`python -m django runbolt`), not through ASGI. Its settings (`bolt_settings.py`) are those above with `"django_bolt"` in
-`INSTALLED_APPS` and `BOLT_API = ["library.bolt_api:api"]`; a module of their own, because the app also changes which thread `sync_to_async()` uses under ASGI. The adapter (`bolt_adapter.py`) is for the pagination, which fails with an `aq()` QuerySet and queries Django's in a thread:
+`INSTALLED_APPS` and `BOLT_API = ["library.bolt_api:api"]`; a module of their own, because the app also changes which threads `sync_to_async()` uses outside a request, in the ASGI server too. The adapter (`bolt_adapter.py`) is for the pagination, which fails with an `aq()` QuerySet and queries Django's in a thread:
 
 ```python
 from django_bolt.pagination import LimitOffsetPagination
@@ -390,7 +390,7 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
   `--workers 1` with more processes there too, unless your views compute a lot in Python. In our [measurements](../free-threading.md) four workers answered fewer list requests than one.
 - **Build the response yourself, as `BookOut.of()` does, or load every relation.** When a response type is a `Serializer` of bolt or a `Struct` with a nested one, bolt loads
   a relation that is missing with Django's ORM in a thread, for a `Serializer` once per row. The response does not show it. The pagination adapter loads what a `Serializer`
-  reads; for a nested `Struct` it raises `FieldFetchBlocked`.
+  reads (as in bolt itself, not together with `only()`, `defer()` or `union()`); for a nested `Struct` it raises `FieldFetchBlocked`.
 - `APIKeyAuthentication` takes a fixed set of keys, so the example has a dependency that asks the database. `JWTAuthentication` checks the token without a query, but
   `request.user` and `await request.auser()` read the user with Django's ORM; for `auser()`, override `get_user()` in a subclass.
 

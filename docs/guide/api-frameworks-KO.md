@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=a1f8dbe09d45 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=19a9f1d607f0 -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -283,7 +283,7 @@ async def create_book(request, data: BookIn):
 ## django-bolt
 
 bolt는 ASGI가 아니라 자체 Rust 서버(`python -m django runbolt`)로 API를 제공한다. 설정(`bolt_settings.py`)은 위의 설정에
-`INSTALLED_APPS`의 `"django_bolt"`와 `BOLT_API = ["library.bolt_api:api"]`를 더한 것이다. 이 앱은 ASGI에서 `sync_to_async()`가 쓰는 스레드도 바꾸므로 모듈을 따로 둔다. 어댑터(`bolt_adapter.py`)는 페이지네이션용이다. 기본 페이지네이션은 `aq()` QuerySet을 받으면 실패하고, Django의
+`INSTALLED_APPS`의 `"django_bolt"`와 `BOLT_API = ["library.bolt_api:api"]`를 더한 것이다. 이 앱은 요청 밖에서 `sync_to_async()`가 쓰는 스레드도 바꾸고 이는 ASGI 서버에도 적용되므로 모듈을 따로 둔다. 어댑터(`bolt_adapter.py`)는 페이지네이션용이다. 기본 페이지네이션은 `aq()` QuerySet을 받으면 실패하고, Django의
 QuerySet은 스레드에서 쿼리한다:
 
 ```python
@@ -392,7 +392,7 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
   뷰가 Python 계산을 많이 하지 않으면 거기서도 `--workers 1`을 주고 프로세스를 늘린다. [측정](../free-threading.md)에서는 워커 4개가 1개보다 목록 요청을 적게 처리했다.
 - **`BookOut.of()`처럼 응답을 직접 만들거나 관계를 모두 로드한다.** 응답 타입이 bolt의 `Serializer`이거나 다른 `Struct`를 품은 `Struct`이면, 로드하지 않은 관계를 bolt가
   스레드에서 Django ORM으로 읽는다. `Serializer`는 행마다 한 번씩 읽는다. 응답만 봐서는 알 수 없다. 페이지네이션 어댑터는 `Serializer`가 읽는 것을 미리
-  로드하고, 중첩된 `Struct`에는 `FieldFetchBlocked`를 낸다.
+  로드하고(bolt 자체와 마찬가지로 `only()`, `defer()`, `union()`과는 함께 쓸 수 없다), 중첩된 `Struct`에는 `FieldFetchBlocked`를 낸다.
 - `APIKeyAuthentication`은 정해진 키 집합만 받으므로 예제는 데이터베이스에 묻는 dependency를 쓴다. `JWTAuthentication`은 쿼리 없이 토큰을 확인하지만
   `request.user`와 `await request.auser()`는 Django ORM으로 사용자를 읽는다. `auser()`는 상속한 클래스에서 `get_user()`를 재정의하면 된다.
 

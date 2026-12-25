@@ -51,6 +51,8 @@ QuerySet (Django, lazy)
 *Amended 2026-11-25 (#6, PR #65): the `CompiledQuery` box also holds `alias` and `values_names`
 (Decision 2).*
 *Amended 2026-11-25 (#6, PR #67): the `CompiledQuery` box also holds `requested` (Decision 2).*
+*Clarified 2026-12-25 by [ADR-0017](0017-plain-model-instances.md) (#118, PR #124): for a plain model the last step does not end in
+`Model.from_db` (Decision 4).*
 
 1. **Layers.** A new layer `asyncopation.engine` (above `transaction`, below `fetch`) defines
    `CompiledQuery`, builds it from a QuerySet using the compile-only wrapper (`compile` provides
@@ -63,7 +65,8 @@ QuerySet (Django, lazy)
    `col_count` when `has_extra_select`; SINGLE trimmed to `col_count`. `as_sql()` is called exactly
    once per compiler (it mutates compiler state), and `CompiledQuery` carries that same compiler.
    *Clarified 2026-12-25 by [ADR-0020](0020-declared-queries.md) (#121, PR #126): the statement of a declared query (`declare()`) is
-   compiled once for many evaluations, and only the preparation of its `Param` values runs again.*
+   compiled once per alias and transaction state for many evaluations, and only the preparation of its `Param` values runs again; a query
+   whose SQL may change for another reason is compiled every time (ADR-0020 Decision 6).*
    *Amended 2026-11-25 (#6, PR #65): `CompiledQuery` also carries `alias` and `values_names`. The
    alias is read once per evaluation (`queryset.db` runs the database routers, and a stateful
    router must not answer differently for the compile and the materialize stage), by
@@ -116,6 +119,7 @@ QuerySet (Django, lazy)
    `Model.from_db` and `Model.__init__`, with the same state.*
 5. Rows handed to `results_iter` are already normalized by the driver (ADR-0003). `CompiledQuery`
    is not cached across evaluations in v1; caching is a later, benchmarked change.
+   *Clarified 2026-12-25 by [ADR-0020](0020-declared-queries.md) (#121, PR #126): `declare()` is that change, for the queries that ask for it.*
 
 ## Consequences
 + Differential correctness of converters comes for free. + `fetch`, `prefetch`, `deletion` reuse

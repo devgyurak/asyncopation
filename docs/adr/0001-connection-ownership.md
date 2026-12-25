@@ -218,12 +218,12 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
       rolled back (psycopg) - never returned in an unknown state.
    c. Inside `async_atomic`, a cancelled statement marks the transaction broken: later statements
       raise and exit discards the connection.
-      *Clarified 2026-12-25 by [ADR-0015](0015-connection-proxies.md) (#89, PR #111): behind PgBouncer the first statement
-      after a killed server connection can raise `InternalError`; that error does not mark the executor broken.*
       *Amended 2026-11-25 (#5, PR #61) - implementation note (D2):* the executor tracks an open
       transaction from the `begin()` passthrough. Any statement, stream open/read/close or
       transaction-control call (including `BEGIN` and `COMMIT`) cancelled while one is open, and a
       lost connection (`driver.is_disconnect`) while one is open, mark the pinned executor `broken`.
+      *Clarified 2026-12-25 by [ADR-0015](0015-connection-proxies.md) (#89, PR #111): behind PgBouncer the first statement
+      after a killed server connection can raise `InternalError`; that error does not mark the executor broken.*
       Every later statement and every transaction-control call except `rollback()` raises
       `django.db.transaction.TransactionManagementError` (the exact type Django's sync `atomic`
       raises for a broken transaction; it is re-exported by `asyncopation._django.transaction`, the

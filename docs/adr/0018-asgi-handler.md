@@ -8,7 +8,8 @@
 - Architect review: not run; reviewed with the code in the PR
 - Clarifies: [ADR-0004](0004-lifecycle-and-registry.md) Decision 7 (`LifespanApp` wraps this handler as it wraps Django's)
   and [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 4 (no async copies of Django's functions: here
-  Django's synchronous methods are called, not copied). The marks in those ADRs were added when this one was accepted (2026-12-25).
+  the synchronous methods of Django's middlewares are called, not copied; ported are `ASGIHandler.handle`, `MiddlewareMixin.__acall__` and
+  `HttpResponseBase.close` without its signal). The marks in those ADRs were added when this one was accepted (2026-12-25).
 
 ## Context
 Our queries need no thread, but the request around them does. Django's `ASGIHandler` gives every request a thread of its

@@ -5,7 +5,7 @@
 - Deciders: maintainer (@devgyurak) - written under the maintainer's standing instruction of 2026-12-22 to
   finish the roadmap with the recommended options; acceptance of this ADR was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-23; 13 required changes applied)
-- Clarifies: [ADR-0003](0003-driver-contract.md) Decision 2 (`server_side_cursors`: "false under poolers" means
+- Clarifies: [ADR-0003](0003-driver-contract.md), the protocol of the Decision (`Capabilities.server_side_cursors`: "false under poolers" means
   that the user sets `DISABLE_SERVER_SIDE_CURSORS`; no pooler is detected) and Validation ("a killed
   connection raises `OperationalError`" holds on a direct connection; behind PgBouncer the two cases of
   Decision 3 below raise `InternalError`, and the connection is discarded all the same);

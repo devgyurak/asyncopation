@@ -176,13 +176,14 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    Django evaluates those rows and updates them with `UpdateQuery.update_batch`, never with
    `update()`.* The instance form has the same hazard when the model class overrides `Model.delete()`
    (Django's `Model.adelete` calls the override); whether `adelete(obj)` refuses it the same way is
-   decided in #22's last PR. *Clarified 2026-12-25 by [ADR-0019](0019-async-model.md) (#120, PR #125): the `adelete()` of the mixin
-   `AsyncModel` is not such an override.* *Amended 2026-12-22 (#22, PR #104): it does: a model whose `delete` or
+   decided in #22's last PR. *Amended 2026-12-22 (#22, PR #104): it does: a model whose `delete` or
    `adelete` is not Django's own function object (its own override, or one inherited from an
    abstract base, a mixin or an MTI parent) is refused with `NotImplementedError` when
    `adelete(obj)` is called, before it returns its coroutine; the caller calls the model's own
    method. Inside such a method, `aq(Model.objects.filter(pk=self.pk)).adelete()` deletes the row
    (Django's `QuerySet.delete` does not call `Model.delete` either).*
+   *Clarified 2026-12-25 by [ADR-0019](0019-async-model.md) (#120, PR #125): the `adelete()` of the mixin
+   `AsyncModel` is not such an override.*
    *Amended 2026-12-25 (#132, PR #137): each of these overrides may have a declared async version, which is then called; `adelete_base(self)` and
    `aq_base(self).adelete()` are what Django's `super().delete()` is. Without one the refusals stand, and a `_raw_delete()` that a cascade reaches has no way out ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4, 8, 9).*
    Instances reached by cascade are deleted without calling

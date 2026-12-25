@@ -11,7 +11,8 @@ last request of a burst was finished (Django closes or returns its connection as
 The configs are those of ``bench.run``: ``asgi-core`` (Django's async ORM, a connection per request), ``asgi-core-pool``
 (with Django's own pool) and ``asyncopation``. Both pools have at most ``--connections`` connections. Every
 measurement runs in a process of its own, which calls the ASGI application directly: no server and no network
-between the client and Django. ``asyncopation`` runs with its own ASGI handler, the others with Django's. PostgreSQL only, because Django has a pool for no other of our databases.
+between the client and Django. ``asyncopation`` runs with its own ASGI handler, the others with Django's. PostgreSQL
+only, because Django has a pool for no other of our databases.
 
 This is the case Asyncopation is made for: short queries, a long wait and no transaction around it. An ``async_atomic``
 block keeps its connection during the wait, as Django does.
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
 CONFIGS = {"asgi-core": "/core/", "asgi-core-pool": "/core/", "asyncopation": "/aopt/"}
 APP_NAME = "asyncopation-external-wait"
 SAMPLE_EVERY = 0.02
-SETTLE = 0.1  # a pool may still be opening a connection when the last request is finished
+SETTLE = 0.1  # a connection may still be opening or closing when the last request is finished
 
 
 # ------------------------------------------------------------------ the site
@@ -98,6 +99,7 @@ async def _measure(
     ):  # fmt: skip
         # Opens the pool of the configs that have one, so that no config pays for it below.
         (await client.get(path, params={"wait": 0})).raise_for_status()
+        await asyncio.sleep(SETTLE)
         sampler = asyncio.create_task(_sample(observer, db["OPTIONS"]["application_name"], counts))
         for _ in range(bursts):
             started = time.perf_counter()
@@ -108,6 +110,8 @@ async def _measure(
             for response in responses:
                 response.raise_for_status()
             await asyncio.sleep(SETTLE)
+            if sampler.done():
+                sampler.result()  # its error, not that of an empty list
             peaks.append(max(counts))
         sampler.cancel()
         await asyncio.wait([sampler])

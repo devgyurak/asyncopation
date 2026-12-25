@@ -57,7 +57,8 @@ the server (`admin_query`, the scratch-database DDL; `direct_connection_params` 
 (`test_server_side_helpers_connect_to_the_database_port_behind_a_proxy` in
 `tests/unit/support/test_proxy_support.py`). Benchmarks refuse to run with `ASYNCOPATION_DB_PROXY`
 set (`refuse_proxy` in `bench/db.py`, `test_benchmarks_refuse_to_run_through_a_proxy`; code: the
-calls in `bench/micro.py` and `bench/run.py`, no test).
+calls in `bench/micro.py` and `bench/run.py`, no test; the one in `bench/external_wait.py`,
+`test_it_refuses_what_it_cannot_measure`).
 
 *Manual:* Django creates and migrates the test database through either mode, including
 `CREATE EXTENSION` for hstore and citext (the database was dropped and re-created by a run through

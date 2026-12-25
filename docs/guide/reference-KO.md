@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=92ae9353b169 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=b2f6c07ab69b -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -10,6 +10,9 @@
 | `aq(queryset_or_manager)` | QuerySet, 매니저, related manager를 감싼 [`AsyncQuerySet`](reading-KO.md) |
 | `AsyncObjects()` | 모델의 [`aobjects = AsyncObjects()`](reading-KO.md#aobjects-매니저-수준). 고칠 수 없는 모델은 `AsyncObjects.attach(Model)`. 직접 만드는 async 매니저 메서드는 서브클래스에 둔다 |
 | `AsyncQuerySet` | `aq()`가 돌려주는 타입. 직접 만들지 않는다 |
+| `declare(queryset)` | [한 번 컴파일해](reading-KO.md#자주-실행하는-쿼리-declare) 다른 값으로 평가하는 쿼리 |
+| `Param(name)` | 그 안에서 값이 들어갈 자리 |
+| `DeclaredQuery` | `declare()`가 돌려주는 것. `await q.alist(**values)`, `q.aget(**values)`, `q.afirst(**values)` |
 | `await afetch(instance, name, *, mode=AFETCH_PEERS)` | [관계나 지연 필드](relations-KO.md)를 로드해 돌려준다 |
 | `AFETCH_PEERS`, `AFETCH_ONE` | 같은 쿼리가 로드한 모든 객체에 대해 로드하거나, 이 객체만 로드한다 |
 | `AsyncFetch()` | 모델에 `afetch = AsyncFetch()`를 두면 `await obj.afetch(name)`을 쓸 수 있다. `AsyncFetch.attach(Model)` |

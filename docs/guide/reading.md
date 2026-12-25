@@ -79,6 +79,35 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   it; the rows fetched for `prefetch_related()` can still be read in the outer block.
 - `prefetch_related()` and `afetch()` load relations for one chunk at a time.
 
+## Queries that run often: `declare()`
+
+Django builds and compiles a query again for every evaluation. For one that every request runs, declare it once, with
+a `Param` for each value that changes:
+
+```python
+from asyncopation import Param, declare
+
+book_by_pk = declare(Book.objects.select_related("author").filter(pk=Param("pk")))
+recent = declare(
+    Book.objects.filter(author=Param("author"), pages__gte=Param("pages")).order_by("-pk")[:20]
+)
+
+book = await book_by_pk.aget(pk=1)
+books = await recent.alist(author=1, pages=100)
+```
+
+`alist()`, `aget()` and `afirst()` give what they give for the QuerySet with those values, with Django's SQL, and take
+about half the CPU time in this library. `prefetch_related()`, `values()`, `only()` and slices work as usual.
+
+- A `Param` can be compared with a column by `=`, `__gt`, `__gte`, `__lt` and `__lte`. In a list (`__in`), a pattern, a boolean or JSON
+  field, a transform (`__year`), an expression, a union or a `Prefetch` it raises `NotImplementedError`.
+- `None` raises `ValueError`: `filter(field__isnull=True)` is another query. For a relation, pass the key and not the object.
+- Everything but the `Param`s is fixed when `declare()` runs. A manager that filters by the current tenant or a
+  `timezone.now()` in the QuerySet is evaluated once, at import: make it a `Param`.
+- With a time-zone function (`TruncDate`, `__date`), a subquery, a union, a filter on a window function, an expression, relation or
+  query class of your own, or a field class of your own in a constant or an expression, the result is right but the query is
+  compiled every time. Such a field that is only selected, ordered by or compared with a `Param` does not matter unless it has a `select_format()`.
+
 ## `ain_bulk()`
 
 `ain_bulk(field_name=...)` selects a `field_name` that `defer()` / `only()` left out together with the

@@ -1,4 +1,9 @@
-# Asyncopation
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/devgyurak/asyncopation/develop/branding/logo/asyncopation-horizontal-on-dark.svg">
+    <img alt="Asyncopation" src="https://raw.githubusercontent.com/devgyurak/asyncopation/develop/branding/logo/asyncopation-horizontal-color.svg" width="440">
+  </picture>
+</h1>
 
 Truly asynchronous execution for the Django ORM. Django still builds the SQL; Asyncopation runs it on native async
 drivers (psycopg 3 for PostgreSQL, asyncmy for MySQL and MariaDB) instead of a thread with `sync_to_async`.
@@ -147,5 +152,6 @@ The repository is set up for Claude Code, Codex and Pi as first-class citizens. 
 - [docs/adr/](docs/adr/) - architecture decision records
 - [docs/proxy-measurements.md](docs/proxy-measurements.md) - measured behaviour behind connection proxies (PgBouncer, ProxySQL; issue #89)
 - [docs/workflow.md](docs/workflow.md) - the agentic development workflow
+- [branding/](branding/README.md) - the logo: files, colours and how to use them
 - English is the source language; translated documents use a `-<LANG>` suffix (`README-KO.md`),
   see [docs/i18n.toml](docs/i18n.toml).

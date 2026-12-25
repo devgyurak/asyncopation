@@ -1,5 +1,10 @@
-<!-- i18n: source=README.md source-sha256=ec603f8c3c6e -->
-# Asyncopation
+<!-- i18n: source=README.md source-sha256=c5dcbae0926e -->
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/devgyurak/asyncopation/develop/branding/logo/asyncopation-horizontal-on-dark.svg">
+    <img alt="Asyncopation" src="https://raw.githubusercontent.com/devgyurak/asyncopation/develop/branding/logo/asyncopation-horizontal-color.svg" width="440">
+  </picture>
+</h1>
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는
 대신 네이티브 async 드라이버(PostgreSQL은 psycopg 3, MySQL과 MariaDB는 asyncmy)로 실행한다.
@@ -147,5 +152,6 @@ ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k
 - [docs/adr/](docs/adr/) - 아키텍처 결정 기록
 - [docs/proxy-measurements.md](docs/proxy-measurements.md) - 커넥션 프록시 뒤에서 측정한 동작 (PgBouncer, ProxySQL, 이슈 #89)
 - [docs/workflow-KO.md](docs/workflow-KO.md) - 에이전트 개발 워크플로
+- [branding/](branding/README.md) - 로고 파일, 색상, 사용법 (영어)
 - 원본 언어는 영어이고, 번역 문서는 `-<LANG>` 접미사를 쓴다(`README-KO.md`).
   [docs/i18n.toml](docs/i18n.toml) 참고.

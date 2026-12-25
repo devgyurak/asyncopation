@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import copy
 import itertools
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -267,7 +267,7 @@ class GenericLevel:
 # -- the lookup loop ---------------------------------------------------------------------------
 
 
-def prepare_objects(obj_list: Sequence[Any]) -> bool:
+def prepare_objects(obj_list: Collection[Any]) -> bool:
     """The preparation loop of ``prefetch_related_objects``: an empty ``_prefetched_objects_cache``
     on every instance that has none; False when ``prefetch_related_objects`` quits (no model
     instances). ``afetch()`` runs it before a peer's nested key load too (ADR-0010 Decision 2), where
@@ -286,7 +286,7 @@ def prepare_objects(obj_list: Sequence[Any]) -> bool:
     return True
 
 
-def related_values(obj_list: Sequence[Any], through_attr: str) -> list[Any]:
+def related_values(obj_list: Collection[Any], through_attr: str) -> list[Any]:
     """The descent of ``prefetch_related_objects`` through a level that needs no query: the values
     of ``through_attr`` on every object, prefetched lists flattened, empty and missing ones left
     out."""
@@ -529,10 +529,10 @@ def prepare_level(
     )
 
 
-def cached_names(instances: Sequence[Any], through_attr: str) -> dict[int, frozenset[str]]:
+def cached_names(instances: Collection[Any], through_attr: str) -> dict[int, frozenset[str]]:
     """The many-valued relations each instance (by ``id``) has cached now; empty when ``through_attr``
     is not one."""
-    if not is_many_valued(getattr(type(instances[0]), through_attr, None)):
+    if not is_many_valued(getattr(type(next(iter(instances))), through_attr, None)):
         return {}
     return {id(obj): frozenset(obj._prefetched_objects_cache) for obj in instances}
 

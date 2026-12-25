@@ -14,7 +14,7 @@ Django would load each one synchronously through its instance's fetch mode. Both
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 from asyncopation._django import deferred, fetch
@@ -35,7 +35,7 @@ def fetch_many_core(fetcher: fetch.Fetcher, instances: Sequence[Any]) -> Core[No
 
 
 def load_keys_core(
-    instances: Sequence[Any], deferred_of: Callable[[Any], str | None], name: str
+    instances: Collection[Any], deferred_of: Callable[[Any], str | None], name: str
 ) -> Core[None]:
     """Load every attname ``deferred_of`` names on ``instances`` (None: nothing deferred there), one
     query per field and alias, until it names none. A vanished row raises the ``DoesNotExist`` Django

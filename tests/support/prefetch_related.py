@@ -7,6 +7,7 @@ Every case starts from a cold ContentType cache, so the statements a generic rel
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -14,10 +15,18 @@ from typing import Any
 import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.contenttypes.prefetch import GenericPrefetch  # ty: ignore[import-not-found] - missing from django-types
-from django.db.models import FETCH_PEERS, Count, F, Model, Prefetch, Q  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models import (
+    FETCH_PEERS,  # ty: ignore[missing-module-member] - missing from django-types
+    Count,
+    F,
+    Model,
+    Prefetch,
+    Q,
+    prefetch_related_objects,
+)
 from hypothesis import strategies as st
 
-from asyncopation import afetch, aq
+from asyncopation import afetch, aprefetch_related_objects, aq, async_atomic
 from harness.catalog.models import (
     Author,
     AuthorProfile,
@@ -553,3 +562,110 @@ async def fetched(name: str) -> tuple[Side, Side]:
     with _async_statements() as log:
         await afetch(rows[0], attribute)
     return django, Side([snapshot_row(row) for row in rows], None, log)
+
+
+# -- aprefetch_related_objects() --------------------------------------------------------------
+
+
+def _split(build: Build) -> tuple[Any, tuple[Any, ...]]:
+    """The QuerySet of a case without its lookups, and the lookups."""
+    queryset = build()
+    return queryset.prefetch_related(None), queryset._prefetch_related_lookups
+
+
+def _django_objects(build: Build) -> Side:
+    queryset, lookups = _split(build)
+    rows = list(queryset)
+    with _sync_statements() as log:
+        try:
+            prefetch_related_objects(rows, *lookups)
+        except Exception as exc:
+            return Side(None, _error(exc), log)
+    return Side([snapshot_row(row) for row in rows], None, log)
+
+
+async def objects_compared(build: Build, loaded_by: str) -> Compared:
+    """``prefetch_related_objects()`` and ``aprefetch_related_objects()`` with the lookups of ``build()``, on rows
+    that Django (``"django"``) or ``alist()`` (``"aq"``) loaded; ``modes`` are those of the objects it added."""
+    with isolated_content_type_cache():
+        django = await in_sync(lambda: _django_objects(build))
+    with isolated_content_type_cache():
+        queryset, lookups = _split(build)
+        if loaded_by == "aq":
+            rows = await aq(queryset).alist()
+        else:
+            rows = await in_sync(lambda: list(queryset))
+        before = {id(obj) for obj in loaded_objects(rows)}
+        with _async_statements() as log:
+            try:
+                await aprefetch_related_objects(rows, *lookups)
+            except Exception as exc:
+                return Compared(django, Side(None, _error(exc), log), frozenset())
+    modes = frozenset(
+        type(obj._state.fetch_mode).__name__
+        for obj in loaded_objects(rows)
+        if id(obj) not in before
+    )
+    return Compared(django, Side([snapshot_row(row) for row in rows], None, log), modes)
+
+
+async def objects_twice() -> tuple[int, int]:
+    """The statements of the same call on the same rows, the first and the second time."""
+    counts = []
+    rows = await aq(authors()).alist()
+    for _ in range(2):
+        with _async_statements() as log:
+            await aprefetch_related_objects(rows, "books__tags", "profile")
+        counts.append(len(log))
+    return counts[0], counts[1]
+
+
+async def objects_of(instances: Any) -> tuple[Any, int]:
+    """What the call returns for ``instances`` and how many statements it runs."""
+    with _async_statements() as log:
+        result = await aprefetch_related_objects(instances, "books")
+    return result, len(log)
+
+
+async def objects_in_a_block() -> tuple[list[str], list[str]]:
+    """The titles of an author's books, prefetched after an update that is not committed and after its rollback."""
+    author = await aq(Author.objects.filter(books__isnull=False).order_by("pk")).afirst()
+    inside = outside = None
+    with contextlib.suppress(_RollBack):
+        async with async_atomic():
+            await aq(Book.objects.filter(author=author)).aupdate(title="changed")
+            inside = await _titles(author.pk)
+            raise _RollBack
+    outside = await _titles(author.pk)
+    return inside or [], outside
+
+
+class _RollBack(Exception):
+    pass
+
+
+async def _titles(pk: int) -> list[str]:
+    author = await aq(Author.objects).aget(pk=pk)
+    await aprefetch_related_objects([author], "books")
+    return sorted({book.title for book in author.books.all()})
+
+
+async def partly_prefetched() -> tuple[Any, Any]:
+    """Rows and statements of ours and of Django's when only the first two rows have the relation already."""
+
+    def rows() -> list[Any]:
+        found = list(authors())
+        prefetch_related_objects(found[:2], "books")
+        return found
+
+    def django() -> tuple[Any, Any]:
+        found = rows()
+        with _sync_statements() as log:
+            prefetch_related_objects(found, "books__tags")
+        return [snapshot_row(row) for row in found], log
+
+    theirs = await in_sync(django)
+    found = await in_sync(rows)
+    with _async_statements() as log:
+        await aprefetch_related_objects(found, "books__tags")
+    return ([snapshot_row(row) for row in found], log), theirs

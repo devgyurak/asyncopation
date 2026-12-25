@@ -45,6 +45,7 @@ import hashlib
 import re
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import django
@@ -240,6 +241,76 @@ PORTED: Pins = {
     (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.update_or_create"): (
         "601412b9f0001dad",
     ),
+    # The writes of the related managers (#129, ADR-0021)
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager._clear"): (
+        "1ce8aaeb53389970",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.add"): (
+        "3c0198005d6d61d2",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.clear"): (
+        "796db10a14d286ca",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.remove"): (
+        "8d0e9122f5d9da3c",
+    ),
+    (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.set"): (
+        "cfc0a78e4483b5c8",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._add_base"): (
+        "d6823b671881907d",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._add_items"): (
+        "a974abade54195cb",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._clear_base"): (
+        "424043eb6fe837ca",
+    ),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager._get_missing_target_ids",
+    ): ("70ecdab1d5b4a285",),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._remove_base"): (
+        "6344ce7d8647b243",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._remove_items"): (
+        "1634f61ffcdc5a12",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.add"): (
+        "e3c681108db80417",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.clear"): (
+        "5ac3c624704e0f93",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.create"): (
+        "952c3f46ead05986",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.get_or_create"): (
+        "9ce296bf5a35ba9a",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.remove"): (
+        "fbe13ca0590af760",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.set"): (
+        "28616eb3f6b907f2",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.set_base"): (
+        "c6e3e5299ba5e480",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager.update_or_create"): (
+        "160f7bcff196825c",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager._clear"): (
+        "5b9c1cdb4f8a61f7",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.add"): ("e4bef7380959eece",),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.clear"): (
+        "b020649594a0598c",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.remove"): (
+        "8a14dbd265a90891",
+    ),
+    (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.set"): ("9acf8e2c0c8ed5fa",),
     # raw() (#130, ADR-0022)
     ("db/models/query.py", "RawModelIterable.__iter__"): ("5e935b7086a98487",),
     ("db/models/query.py", "RawQuerySet.columns"): ("28f1321d8134167c",),
@@ -386,6 +457,48 @@ REUSED: Pins = {
     # A plain model's instance is built without sending (ADR-0017): without a receiver it calls nothing.
     ("dispatch/dispatcher.py", "Signal.send"): ("fc3b21c229d2e006",),
     ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
+    # A declared query (#121, ADR-0020) runs only `process_rhs` again for another value: outside it, the SQL of
+    # these lookups reads the value for a boolean column only. The active time zone is read by `get_tzname` and,
+    # for `__year` of a `TimezoneMixin`, by `year_lookup_bounds_for_datetime_field`; `compile` sees every
+    # expression but those of an inner query (`get_qualify_sql`). `build_lookup` passes the resolved column, and
+    # no part of the filter's structure depends on the value of these lookups but None.
+    ("db/models/sql/query.py", "Query.build_lookup"): ("2b196c53056d44ec",),
+    ("db/models/sql/query.py", "Query.resolve_lookup_value"): ("4ca508fd14a48a06",),
+    ("db/models/sql/where.py", "WhereNode.as_sql"): ("9aabf33902709ddb",),
+    ("db/models/expressions.py", "BaseExpression.select_format"): ("cc19d1a0a7ea857e",),
+    ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
+    ("db/models/expressions.py", "OrderBy.as_sql"): ("3ff0546e30d070fd",),
+    ("db/models/lookups.py", "Lookup.get_source_expressions"): ("f352ea122f72430f",),
+    ("db/models/lookups.py", "Lookup.resolve_expression"): ("43d7003421b9feb8",),
+    ("db/models/lookups.py", "YearLookup.as_sql"): ("8b8ca8bd67fcfff7",),
+    ("db/models/lookups.py", "YearLookup.year_lookup_bounds"): ("184967eb0b5790d8",),
+    (
+        "db/backends/base/operations.py",
+        "BaseDatabaseOperations.year_lookup_bounds_for_datetime_field",
+    ): ("22dd5d095d943179",),
+    ("db/models/lookups.py", "Lookup.__init__"): ("d873a84d465df0e2",),
+    ("db/models/lookups.py", "Lookup.process_lhs"): ("04a0e2d8a45ec5ff",),
+    ("db/models/lookups.py", "Lookup.process_rhs"): ("ce48bbc52059bd90",),
+    ("db/models/lookups.py", "BuiltinLookup.process_lhs"): ("4e4ed9479c71f554",),
+    ("db/models/lookups.py", "BuiltinLookup.as_sql"): ("97f6b3f47bd6373f",),
+    ("db/models/lookups.py", "BuiltinLookup.get_rhs_op"): ("b0dc2f5aa1a75c14",),
+    ("db/models/lookups.py", "FieldGetDbPrepValueMixin.get_db_prep_lookup"): ("29c5fe94f132720e",),
+    ("db/models/lookups.py", "Exact.get_prep_lookup"): ("afc110107001bbb5",),
+    ("db/models/lookups.py", "Exact.as_sql"): ("c69c3de72c38cf18",),
+    ("db/models/lookups.py", "IntegerFieldOverflow.process_rhs"): ("34c3024487b39c91",),
+    ("db/models/lookups.py", "IntegerFieldFloatRounding.get_prep_lookup"): ("c7bbf06abff6ec17",),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.get_prep_lookup"): (
+        "c0097de386bbf328",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.as_sql"): ("029fab04c75d2ef3",),
+    ("db/models/functions/datetime.py", "TimezoneMixin.get_tzname"): ("5362101306f3cdd5",),
+    # A join runs `get_extra_restriction` of its relation, and reads the types of the two columns.
+    ("db/models/sql/datastructures.py", "Join.as_sql"): ("093506cec27b31bb",),
+    ("db/models/fields/reverse_related.py", "ForeignObjectRel.get_extra_restriction"): (
+        "a4503191e1e9ebdd",
+    ),
+    ("db/models/sql/compiler.py", "SQLCompiler.compile"): ("87286a65318f7851",),
+    ("db/models/sql/compiler.py", "SQLCompiler.get_qualify_sql"): ("326d2891d10ea622",),
     # Called by `prefetch_related` (#17): the related managers' own QuerySets and the filter of a
     # many-valued prefetch. No I/O once the caller loaded the deferred keys and cached the
     # ContentTypes (`relation_types`); `_filter_prefetch_queryset` compiles a sliced QuerySet's
@@ -451,6 +564,7 @@ REUSED: Pins = {
     ("db/models/query.py", "QuerySet._prepare_for_bulk_create"): ("2ecb7777876ba341",),
     ("db/models/query.py", "QuerySet._check_bulk_create_options"): ("04f59cd065de9882",),
     ("db/models/query.py", "QuerySet._extract_model_params"): ("25d3493d769e2348",),
+    ("db/models/query.py", "QuerySet._has_filters"): ("d576ddd3000b671f",),
     ("db/models/utils.py", "resolve_callables"): ("35dd1f20100fb669",),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.as_sql"): ("d3e06c27dfd29f92",),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.pre_save_val"): ("1200e0374a8443f3",),
@@ -469,6 +583,20 @@ REUSED: Pins = {
         _GENERIC,
         "create_generic_related_manager.GenericRelatedObjectManager._remove_prefetched_objects",
     ): ("5d020558444cc8fc",),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager._build_remove_filters",
+    ): ("237e072f4397450f",),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager._remove_prefetched_objects",
+    ): ("651785116b29669b",),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._get_target_ids"): (
+        "c8b18f2c9da765d3",
+    ),
+    (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._get_add_plan"): (
+        "5275e4acc1472fac",
+    ),
     # raw() (#130, ADR-0022): `evaluate_raw` keeps the rows where it does, and `Prefetch` refuses the wrapper
     # by its `_iterable_class`
     ("db/models/query.py", "RawQuerySet._fetch_all"): ("915d3c16c8eeef80",),
@@ -478,6 +606,55 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("db/models/lookups.py", "YearLookup.as_sql"): ("db/models/lookups.py", "Lookup.process_rhs"),
+    ("db/models/lookups.py", "YearLookup.year_lookup_bounds"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    (
+        "db/backends/base/operations.py",
+        "BaseDatabaseOperations.year_lookup_bounds_for_datetime_field",
+    ): ("db/models/lookups.py", "Lookup.process_rhs"),
+    ("db/models/expressions.py", "Value.as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLCompiler.compile",
+    ),
+    ("db/models/sql/where.py", "WhereNode.as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLCompiler.compile",
+    ),
+    ("db/models/lookups.py", "BuiltinLookup.process_lhs"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "BuiltinLookup.as_sql"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "BuiltinLookup.get_rhs_op"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "FieldGetDbPrepValueMixin.get_db_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "IntegerFieldOverflow.process_rhs"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "IntegerFieldFloatRounding.get_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.get_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.as_sql"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
     ("dispatch/dispatcher.py", "_run_parallel"): ("dispatch/dispatcher.py", "Signal.asend"),
     ("dispatch/dispatcher.py", "_restore_context"): ("dispatch/dispatcher.py", "Signal.asend"),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.as_sql"): (
@@ -569,6 +746,7 @@ PORT_FILES = (
     "deletion/api.py",
     "_django/fetch.py",
     "_django/deferred.py",
+    "_django/refresh.py",
     "_django/generic.py",
     "_django/contenttypes.py",
     "fetch/generic.py",
@@ -582,6 +760,9 @@ PORT_FILES = (
     "writes/save.py",
     "writes/bulk.py",
     "writes/api.py",
+    "_django/relations.py",
+    "relations/many.py",
+    "relations/reverse.py",
     "_django/raw.py",
 )
 
@@ -591,13 +772,18 @@ _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ",
 def _find(module: ast.Module, qualname: str) -> ast.AST:
     node: ast.AST = module
     for part in qualname.split("."):
-        node = next(
-            child
-            for child in ast.iter_child_nodes(node)
-            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-            and child.name == part
-        )
+        node = next(child for child in _definitions(node) if child.name == part)
     return node
+
+
+def _definitions(node: ast.AST) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """The functions and classes defined in the body of ``node``, those inside an ``if`` included (a related
+    manager has ``remove()`` only for a nullable foreign key)."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield child
+        elif isinstance(child, ast.If):
+            yield from _definitions(child)
 
 
 def function_digest(path: str, qualname: str, root: Path | None = None) -> str:

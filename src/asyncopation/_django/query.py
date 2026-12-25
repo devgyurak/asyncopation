@@ -25,12 +25,13 @@ from typing import Any
 from weakref import ref as weak_ref
 
 from django.db import NotSupportedError
-from django.db.models import Model
+from django.db.models import Model, QuerySet
 from django.db.models.query import (
     MAX_GET_RESULTS,  # ty: ignore[missing-module-member] - missing from django-types
     FlatValuesListIterable,
     ModelIterable,
     NamedValuesListIterable,
+    RawQuerySet,
     ValuesIterable,
     ValuesListIterable,
     _get_from_db,  # ty: ignore[missing-module-member] - missing from django-types
@@ -75,6 +76,7 @@ __all__ = [
     "queryset_fields",
     "raise_on_fetch",
     "related_populators",
+    "runs_a_query",
     "select",
     "select_for_update",
     "set_cached_result",
@@ -127,6 +129,14 @@ def set_cached_result(queryset: Any, result: list[Any]) -> None:
 def pending_prefetch(queryset: Any) -> tuple[Any, ...]:
     """The ``prefetch_related`` lookups ``QuerySet._fetch_all`` still has to run, if any."""
     return () if queryset._prefetch_done else queryset._prefetch_related_lookups
+
+
+def runs_a_query(value: Any) -> bool:
+    """Whether iterating ``value`` is a synchronous query: a QuerySet or RawQuerySet without its rows, or
+    with ``prefetch_related`` lookups that have not run."""
+    if not isinstance(value, (QuerySet, RawQuerySet)):
+        return False
+    return cached_result(value) is None or bool(pending_prefetch(value))
 
 
 def prefetch_lookups(queryset: Any) -> tuple[Any, ...]:

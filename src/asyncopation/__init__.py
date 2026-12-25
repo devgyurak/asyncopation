@@ -5,7 +5,7 @@ re-implemented on top of native async drivers (psycopg3, asyncmy). See docs/arch
 
 ``setup`` / ``close`` / ``configure`` import ``asyncopation.connection`` when called, and ``observe``
 / ``intercept`` (ADR-0005), ``async_atomic`` / ``on_commit`` (ADR-0011), the query facade,
-``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``allow_django_connection`` (ADR-0016), ``asave`` / ``asave_base`` / ``asave_override`` (ADR-0014) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
+``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``allow_django_connection`` (ADR-0016), ``asave`` / ``asave_base`` / ``asave_override`` (ADR-0014) and the fetch API (``afetch``, ``aprefetch_related_objects``, ``AsyncFetch``, ``AFETCH_ONE``,
 ``AFETCH_PEERS``; ADR-0010) load on first access, so that ``import asyncopation`` (which Django does
 before the app registry is ready) imports neither Django nor a database driver.
 """
@@ -28,8 +28,24 @@ if TYPE_CHECKING:
     from asyncopation.connection.django_guard import allow_django_connection
     from asyncopation.connection.hooks import intercept, observe
     from asyncopation.deletion import adelete
-    from asyncopation.fetch import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
-    from asyncopation.query import AsyncObjects, AsyncQuerySet, AsyncRawQuerySet, aq
+    from asyncopation.fetch import (
+        AFETCH_ONE,
+        AFETCH_PEERS,
+        AsyncFetch,
+        afetch,
+        aprefetch_related_objects,
+    )
+    from asyncopation.query import (
+        AsyncModel,
+        AsyncObjects,
+        AsyncQuerySet,
+        AsyncRawQuerySet,
+        DeclaredQuery,
+        Param,
+        aq,
+        arefresh_from_db,
+        declare,
+    )
     from asyncopation.query.contenttypes import aprime_content_types
     from asyncopation.transaction import async_atomic, on_commit
     from asyncopation.writes import asave, asave_base, asave_override
@@ -38,24 +54,30 @@ __all__ = [
     "AFETCH_ONE",
     "AFETCH_PEERS",
     "AsyncFetch",
+    "AsyncModel",
     "AsyncObjects",
     "AsyncQuerySet",
     "AsyncRawQuerySet",
     "ConcurrentQueryError",
+    "DeclaredQuery",
+    "Param",
     "SyncEvaluationError",
     "TransactionEscapeError",
     "TransactionEscapeWarning",
     "adelete",
     "afetch",
     "allow_django_connection",
+    "aprefetch_related_objects",
     "aprime_content_types",
     "aq",
+    "arefresh_from_db",
     "asave",
     "asave_base",
     "asave_override",
     "async_atomic",
     "close",
     "configure",
+    "declare",
     "intercept",
     "observe",
     "on_commit",
@@ -67,7 +89,17 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
 
     def __getattr__(name: str) -> Any:
         """Load the Django-facing facade only when it is used (PEP 562)."""
-        if name in ("aq", "AsyncObjects", "AsyncQuerySet", "AsyncRawQuerySet"):
+        if name in (
+            "aq",
+            "AsyncModel",
+            "AsyncObjects",
+            "AsyncQuerySet",
+            "AsyncRawQuerySet",
+            "DeclaredQuery",
+            "Param",
+            "arefresh_from_db",
+            "declare",
+        ):
             from asyncopation import query
 
             return getattr(query, name)
@@ -75,7 +107,13 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
             from asyncopation.query import contenttypes
 
             return contenttypes.aprime_content_types
-        if name in ("afetch", "AsyncFetch", "AFETCH_ONE", "AFETCH_PEERS"):
+        if name in (
+            "afetch",
+            "aprefetch_related_objects",
+            "AsyncFetch",
+            "AFETCH_ONE",
+            "AFETCH_PEERS",
+        ):
             from asyncopation import fetch
 
             return getattr(fetch, name)

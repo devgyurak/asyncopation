@@ -4,7 +4,8 @@
 string lookups and ``Prefetch`` objects, nested ones, ``to_attr``, custom QuerySets, every relation
 Django defines, and the lookups the related managers add. ``engine.evaluate.evaluate_list`` runs it
 for the lookups of a QuerySet, so every evaluation (``alist()``, ``aget()``, an ``Evaluate`` request)
-prefetches, and ``afetch()``'s many-path runs it for one relation, as ``fetch_many`` does.
+prefetches, ``afetch()``'s many-path runs it for one relation, as ``fetch_many`` does, and
+``aprefetch_related_objects()`` for instances the caller has.
 
 It is driven by ``engine.runner.run_scopeless_core``, so its synchronous stretches (user managers,
 routers, the related managers' code) see Django's real connection registry. It yields one
@@ -21,8 +22,8 @@ loaded, as after an error in Django. The ``_prefetched_objects_cache = {}`` of t
 may remain.
 
 The loaded objects get the fetch mode Django gives them (the first instance's for a single-valued
-relation, the QuerySet's own for a many-valued one) unless the caller passes ``mode``: ``alist()``
-and ``afetch()`` pass ``FETCH_RAISE_PEERS`` (Decisions 1 and 3), which is set on each level's QuerySet
+relation, the QuerySet's own for a many-valued one) unless the caller passes ``mode``: ``alist()``,
+``afetch()`` and ``aprefetch_related_objects()`` pass ``FETCH_RAISE_PEERS`` (Decisions 1 and 3), which is set on each level's QuerySet
 before its evaluation, so the objects of a level share one peers list.
 """
 
@@ -33,7 +34,8 @@ before its evaluation, so the objects of a level share one peers list.
 # of a lookup raises Django's ValueError without being loaded first. The last level of a lookup
 # whose relation every instance has already is left at once: Django reads the relation of every
 # instance there and drops the result. An optional `mode` replaces the fetch mode of the loaded
-# objects.
+# objects. The ContentTypes of targets that a generic foreign key has cached are loaded before Django's
+# code reads it on the way down.
 # Ported from django/contrib/contenttypes/fields.py::GenericForeignKeyDescriptor.get_prefetch_querysets @ 6.1.3
 # Changes: each `get_content_type` is `content_type_core` (one `Evaluate` on a cache miss, where
 # Django queries) and `ret_val.extend(queryset)` an `Evaluate` per content type; the content types
@@ -42,7 +44,7 @@ before its evaluation, so the objects of a level share one peers list.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from functools import partial
 from typing import Any
 
@@ -57,7 +59,7 @@ __all__ = ["prefetch_core"]
 
 
 def prefetch_core(
-    model_instances: Sequence[Any],
+    model_instances: Collection[Any],
     *related_lookups: Any,
     mode: Any = None,
     refuse_select_for_update: bool = False,
@@ -162,12 +164,30 @@ def prefetch_core(
                 # Either a singly related object that has already been fetched (e.g. via
                 # select_related), or hopefully some other property that doesn't support prefetching
                 # but needs to be traversed.
+                yield from _cached_target_types(first_obj, through_attr, obj_list)
                 obj_list = prefetch.related_values(obj_list, through_attr)
     return done_queries
 
 
+def _cached_target_types(
+    first_obj: Any, through_attr: str, obj_list: Collection[Any]
+) -> Core[None]:
+    """Cache the ContentTypes of the targets a generic foreign key has cached: reading it compares each
+    target's type with the key, and looks that ContentType up (``DoesNotExist`` for a missing row)."""
+    descriptor: Any = getattr(type(first_obj), through_attr, None)
+    if not is_generic_foreign_key(descriptor):
+        return
+    field = descriptor.field
+    for obj in obj_list:
+        target = field.get_cached_value(obj, default=None)
+        if target is not None:
+            yield from content_type_core(
+                contenttypes.for_model(target._state.db, type(target), field.for_concrete_model)
+            )
+
+
 def _before_get_prefetcher(
-    obj_list: Sequence[Any],
+    obj_list: Collection[Any],
     first_obj: Any,
     through_attr: str,
     to_attr: str,

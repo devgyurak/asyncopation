@@ -1,7 +1,8 @@
 """Requests per second of `app.py` on django-bolt, with processes or threads, with and without the GIL.
 
 `/venv/3.14/bin/python -m bench.free_threading.throughput` in the container of the Dockerfile. Five rounds; every
-second one runs the configurations backwards. Prints the median, the range, the p99 and the memory.
+second one runs the configurations backwards. Prints the median, the factor over one thread without the GIL in the
+same round (median and range), which other programs on the machine disturb less, and the memory.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ CONFIGS = (
     ("3.14t", "--workers", 8),
     ("3.14t", "--processes", 4),
 )
+REFERENCE = ("3.14t", "--workers", 1)
 URL = "http://127.0.0.1:8000"
 
 
@@ -45,11 +47,6 @@ def found(pattern: str, text: str) -> str:
     return match.group(1)
 
 
-def milliseconds(text: str) -> float:
-    number, unit = found(r"^([\d.]+)", text), found(r"([a-z]+)$", text)
-    return float(number) * {"us": 0.001, "ms": 1, "s": 1000}[unit]
-
-
 def memory(root: int) -> float:
     """The proportional set size of the server and its children in MiB (shared pages count once)."""
     children = defaultdict(list)
@@ -65,20 +62,11 @@ def memory(root: int) -> float:
     return total / 1024
 
 
-def measure(python: str, option: str, number: int) -> dict[str, tuple[float, float]]:
-    command = [
-        f"/venv/{python}/bin/python",
-        "-m",
-        "django",
-        "runbolt",
-        "--no-admin",
-        "--host",
-        "127.0.0.1",
-    ]
+def measure(python: str, option: str, number: int) -> dict[str, float]:
+    command = [f"/venv/{python}/bin/python", "-m", "django", "runbolt", "--no-admin"]
     threads = [] if option == "--workers" else ["--workers", "1"]
     server = subprocess.Popen(
-        [*command, option, str(number), *threads],
-        stdout=subprocess.DEVNULL,
+        [*command, "--host", "127.0.0.1", option, str(number), *threads], stdout=subprocess.DEVNULL
     )
     deadline = time.monotonic() + DEADLINE
     try:
@@ -90,36 +78,31 @@ def measure(python: str, option: str, number: int) -> dict[str, tuple[float, flo
         measured = {}
         for path in PATHS:
             wrk(path, WARM_UP)
-            text = wrk(path, SECONDS)
-            rate = float(found(r"Requests/sec:\s+([\d.]+)", text))
-            p99 = milliseconds(found(r"^ +99% +(\S+)$", text))
-            measured[path] = (rate, p99)
-        measured["memory"] = (memory(server.pid), 0)
+            measured[path] = float(found(r"^Requests/sec: +([\d.]+)", wrk(path, SECONDS)))
+        measured["memory"] = round(memory(server.pid))
         return measured
     finally:
         server.terminate()
-        server.wait(timeout=30)
+        server.wait(timeout=DEADLINE)  # bolt's own threads can take long to end on a busy machine
 
 
 def main() -> None:
-    results = defaultdict(list)
+    rounds: list[dict[tuple[str, str, int], dict[str, float]]] = []
     for turn in range(ROUNDS):
+        rounds.append({})
         for config in CONFIGS[:: -1 if turn % 2 else 1]:
-            measured = measure(*config)
-            print(turn + 1, *config, {k: round(v) for k, (v, _) in measured.items()}, flush=True)
-            for key, value in measured.items():
-                results[config, key].append(value)
+            rounds[-1][config] = measure(*config)
+            print(turn + 1, *config, rounds[-1][config], flush=True)
     for config in CONFIGS:
-        cells = []
+        cells = [config[0], f"{config[1][2:]} {config[2]}"]
         for path in PATHS:
-            rates, p99 = zip(*results[config, path], strict=True)
+            rate = statistics.median(one[config][path] for one in rounds)
+            factors = [one[config][path] / one[REFERENCE][path] for one in rounds]
             cells.append(
-                f"{statistics.median(rates):,.0f} ({min(rates):,.0f}-{max(rates):,.0f}), p99 {statistics.median(p99):.0f} ms"
+                f"{rate:,.0f}, {statistics.median(factors):.1f}x ({min(factors):.1f}-{max(factors):.1f})"
             )
-        used = statistics.median(value for value, _ in results[config, "memory"])
-        print(
-            f"| {config[0]} | {config[1][2:]} {config[2]} | {' | '.join(cells)} | {used:.0f} MiB |"
-        )
+        cells.append(f"{statistics.median(one[config]['memory'] for one in rounds):.0f} MiB")
+        print(f"| {' | '.join(cells)} |")
 
 
 if __name__ == "__main__":

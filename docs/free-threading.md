@@ -8,29 +8,31 @@ PostgreSQL). The numbers compare rows with each other on one machine and say not
 
 - **It works.** Asyncopation runs on Python 3.14t with the GIL off, one pool per event loop. 960 runs of transactions, rollbacks and races
   from eight threads gave no wrong result and no error.
-- **Views that compute in Python gain from threads.** A query and a loop of 40,000 multiplications were answered 2.3 times as often with four threads as with one (1.5-3.4 in the single rounds).
-- **QuerySets that are built per request lose.** The list of 20 books was answered half as often with four threads as with one, and a third as often with eight. Django changes
+- **Views that compute in Python gain from threads.** A query and a loop of 40,000 multiplications were answered 2.6 times as often with four threads as with one (2.0-4.1 in the single rounds).
+- **[Declared queries](guide/reading.md#queries-that-run-often-declare) gain as much.** A list of 20 books was answered 2.6 times as often with four threads as with one (1.8-2.8). That is most of what four processes gave
+  (2.9 times), with less than half the memory: 143 MiB against 321 MiB.
+- **QuerySets that are built per request lose.** The same list, built in the view, was answered half as often with four threads as with one, and a fifth as often with eight. Django changes
   the class of an object whenever it copies a query, and CPython stops all threads for that ([below](#what-holds-the-threads-up)).
-- **[Declared queries](guide/reading.md#queries-that-run-often-declare) do not have that problem.** The same list was answered 1.4 times as often with four threads as with one (0.4-1.9), and not more often with eight.
-- **More processes gave more in every column**, with either Python, and need more memory: 344 MiB for four processes against 140 MiB for four threads on 3.14t.
+- **They slow the declared queries of the same process too**, even afterwards: a server with eight threads that had answered requests with QuerySets gave 8,334 instead of 18,390 declared lists per second.
 
-**Recommendation:** run more processes. Threads are for views that compute a lot, or when memory is short, and then with declared queries. Measure again when Django or Python changes.
+**Recommendation:** run more processes. Threads are for a process whose requests build no QuerySets, or hardly any. Measure again when Django or Python changes.
 
 ## Throughput
 
 The API of `bench/free_threading/app.py` on django-bolt 0.14, whose worker threads have an event loop each; 64 connections. Requests per second (median of five rounds), and the factor over one thread
 on 3.14t in the same round (median and range). Memory is the proportional set size of all processes of the server.
 
-| Python | Server | 20 books, `aobjects` | 20 books, declared | 20 books, Django's async ORM | A count and a Python loop | Memory |
-|---|---|---|---|---|---|---|
-| 3.14 | 1 process | 3,214, 1.1x (0.9-2.6) | 6,524, 1.1x (0.9-2.3) | 2,735, 1.7x (1.1-2.0) | 1,123, 1.1x (0.9-2.0) | 100 MiB |
-| 3.14 | 4 processes | 11,719, 3.6x (3.0-8.5) | 15,699, 2.4x (2.2-6.3) | 6,500, 3.7x (3.4-6.4) | 3,547, 4.2x (3.3-6.6) | 289 MiB |
-| 3.14t | 1 thread | 2,717, 1.0x (1.0-1.0) | 6,283, 1.0x (1.0-1.0) | 1,779, 1.0x (1.0-1.0) | 991, 1.0x (1.0-1.0) | 135 MiB |
-| 3.14t | 4 threads | 1,399, 0.5x (0.2-0.5) | 9,106, 1.4x (0.4-1.9) | 1,396, 0.8x (0.1-1.0) | 2,497, 2.3x (1.5-3.4) | 140 MiB |
-| 3.14t | 8 threads | 777, 0.3x (0.2-0.5) | 6,838, 1.1x (1.0-2.1) | 1,277, 0.8x (0.5-0.9) | 2,264, 2.1x (1.8-3.3) | 148 MiB |
-| 3.14t | 4 processes | 8,272, 3.3x (1.4-3.7) | 13,945, 2.6x (0.9-2.9) | 4,839, 2.8x (1.2-3.0) | 3,286, 3.2x (2.1-4.0) | 344 MiB |
+| Python | Server | `aobjects` | Declared | Declared, after `aobjects` | Django's async ORM | A count and a Python loop | Memory |
+|---|---|---|---|---|---|---|---|
+| 3.14 | 1 process | 2,066, 0.8x (0.3-1.1) | 4,673, 0.9x (0.4-1.4) | 5,162, 1.0x (0.4-1.1) | 2,180, 1.3x (0.5-1.5) | 938, 0.9x (0.7-1.3) | 99 MiB |
+| 3.14 | 4 processes | 10,921, 3.6x (2.9-3.9) | 17,650, 2.9x (2.3-5.2) | 16,650, 3.1x (2.8-4.5) | 6,702, 3.9x (3.0-4.7) | 3,867, 3.4x (3.2-5.6) | 285 MiB |
+| 3.14t | 1 thread | 3,200, 1.0x (1.0-1.0) | 6,848, 1.0x (1.0-1.0) | 6,022, 1.0x (1.0-1.0) | 1,741, 1.0x (1.0-1.0) | 1,164, 1.0x (1.0-1.0) | 140 MiB |
+| 3.14t | 4 threads | 1,433, 0.5x (0.4-0.5) | 16,622, 2.6x (1.8-2.8) | 12,273, 1.9x (1.4-2.2) | 1,491, 0.8x (0.7-0.9) | 2,446, 2.6x (2.0-4.1) | 143 MiB |
+| 3.14t | 8 threads | 746, 0.2x (0.2-0.4) | 18,390, 2.6x (2.4-6.7) | 8,334, 1.2x (1.1-2.6) | 1,317, 0.7x (0.6-1.3) | 2,468, 2.3x (1.9-4.6) | 150 MiB |
+| 3.14t | 4 processes | 10,856, 3.3x (2.1-5.4) | 19,831, 2.9x (2.5-8.0) | 18,277, 3.3x (2.5-4.4) | 4,914, 2.7x (2.2-4.8) | 3,682, 3.2x (3.1-6.5) | 321 MiB |
 
-- One round was slow for the rows on 3.14t while other programs were busy; the lowest factors are from it. A range on both sides of 1.0x shows no direction.
+- The first four columns are the same list of 20 books. "After `aobjects`" is the declared list on a server that answered the `aobjects` list for four seconds before. We did not examine why the threads stay slower.
+- Other programs used the machine too. In round 1 the reference had about half its usual rate for the declared list, which gave the highest factors of that column. A range on both sides of 1.0x shows no direction.
 - Django's async ORM works in the threads of django-bolt here, not in the event loop, and with Django's own pool.
 
 ## What holds the threads up
@@ -58,7 +60,7 @@ number of CPUs that four threads kept busy: near 4 they work, below 1 they mostl
 - **Declared queries** are built and compiled once, so they do neither.
 - **Something else remains.** Without the two lines, building and compiling still gains nothing from threads, and creating instances and reading `Model._meta` get slower although the threads keep their CPUs
   busy. That fits the reference counts of objects that all threads share; we did not examine it.
-- **The driver does not hold threads up.** Part of its gain is waiting for PostgreSQL at the same time, which it also has with the GIL.
+- **The driver does not hold threads up.** Part of its gain is waiting for PostgreSQL at the same time.
 
 With the GIL on, no stage without I/O was above 1.15x.
 
@@ -74,10 +76,11 @@ A C extension that does not declare support switches the GIL back on for the pro
 
 ## Method and limits
 
-- `make db-up && make bench-free-threading` (about 15 minutes) builds a Debian container with Python 3.14.3 and 3.14.3t and the versions of `uv.lock`, creates the database
+- `make db-up && make bench-free-threading` (about 20 minutes) builds a Debian container with Python 3.14.3 and 3.14.3t and the versions of `uv.lock`, creates the database
   `asyncopation_free_threading` on the `postgres` service, and runs `correctness.py`, `stages.py` and `throughput.py`. The models are those of `examples/api_frameworks`.
-- Throughput: `wrk` for 3 s per cell after 1 s of warm-up. Every second round runs the rows backwards. `OPTIONS["pool"]` is 10 connections: Asyncopation has a pool of that size per event loop, and Django one
+- Throughput: `wrk` for 3 s per cell after 1 s of warm-up. The lists of Asyncopation share a server (declared, `aobjects`, declared again); Django's list and the loop have one of their own. A cell is measured
+  again when the clock of the container was corrected during it. Every second round runs the rows backwards. `OPTIONS["pool"]` is 10 connections: Asyncopation has a pool of that size per event loop, and Django one
   per process.
-- The table of the stages is from a second run of `stages.py` directly after the first: the script had added up the rates of threads that did not start at the same moment, which is corrected.
-- Machine: Apple M5 Pro, macOS 27.3.1, Docker with 15 CPUs. `wrk`, the server and PostgreSQL share them with other programs; the load average was between 7 and 25.
+- The three scripts ran one after another between 01:43 and 02:31, with corrections to the scripts in between, not in one call of `make`.
+- Machine: Apple M5 Pro, macOS 27.3.1, Docker with 15 CPUs. `wrk`, the server and PostgreSQL share them with other programs; the load average at the start and end of the scripts was between 7 and 18.
 - `correctness.py` checks rows, rollbacks, a row that every run changes, exceptions and races. It shows that these runs were right, not that no race exists. CI does not run on 3.14t, and it is not a supported version.

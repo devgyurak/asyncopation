@@ -7,7 +7,9 @@ same round (median and range), which other programs on the machine disturb less,
 
 from __future__ import annotations
 
+import os
 import re
+import signal
 import statistics
 import subprocess
 import time
@@ -15,7 +17,18 @@ from collections import defaultdict
 from pathlib import Path
 
 ROUNDS, WARM_UP, SECONDS, CONNECTIONS, DEADLINE = 5, 1, 3, 64, 60
-PATHS = ("/list/asyncopation", "/list/declared", "/list/django", "/compute/asyncopation")
+# Each group has a server of its own, because what a server did before changes its rates: with threads, declared
+# queries stay slower after requests that build QuerySets. That is the last cell of the first group.
+SERVERS = (
+    (
+        ("declared", "/list/declared"),
+        ("aobjects", "/list/asyncopation"),
+        ("declared after aobjects", "/list/declared"),
+    ),
+    (("django", "/list/django"),),
+    (("compute", "/compute/asyncopation"),),
+)
+CELLS = ("aobjects", "declared", "declared after aobjects", "django", "compute")
 CONFIGS = (
     ("3.14", "--processes", 1),
     ("3.14", "--processes", 4),
@@ -65,34 +78,38 @@ def memory(root: int) -> float:
     return total / 1024
 
 
+def stop(server: subprocess.Popen[bytes]) -> None:
+    server.terminate()
+    try:
+        server.wait(timeout=30)
+    except subprocess.TimeoutExpired:  # bolt's own threads can take long to end on a busy machine
+        print("killed a server that did not end", flush=True)
+        os.killpg(server.pid, signal.SIGKILL)  # with its processes, which would keep the port
+        server.wait()
+
+
 def measure(python: str, option: str, number: int) -> dict[str, float]:
     command = [f"/venv/{python}/bin/python", "-m", "django", "runbolt", "--no-admin"]
     threads = [] if option == "--workers" else ["--workers", "1"]
-    server = subprocess.Popen(
-        [*command, "--host", "127.0.0.1", option, str(number), *threads], stdout=subprocess.DEVNULL
-    )
-    deadline = time.monotonic() + DEADLINE
-    try:
-        while subprocess.run(["curl", "-sf", "-o", "/dev/null", URL + "/ready"]).returncode:
-            if server.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"no server: {command}")
-            time.sleep(0.2)
-        wrk(PATHS[0], WARM_UP)  # opens the pools
-        measured = {}
-        for path in PATHS:
-            wrk(path, WARM_UP)
-            measured[path] = wrk(path, SECONDS)
-        measured["memory"] = round(memory(server.pid))
-        return measured
-    finally:
-        server.terminate()
+    command += ["--host", "127.0.0.1", option, str(number), *threads]
+    measured: dict[str, float] = {}
+    for cells in SERVERS:
+        server = subprocess.Popen(command, stdout=subprocess.DEVNULL, start_new_session=True)
         try:
-            server.wait(timeout=30)
-        except (
-            subprocess.TimeoutExpired
-        ):  # bolt's own threads can take long to end on a busy machine
-            server.kill()
-            server.wait()
+            deadline = time.monotonic() + DEADLINE
+            while subprocess.run(["curl", "-sf", "-o", "/dev/null", URL + "/ready"]).returncode:
+                if server.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError(f"no server: {command}")
+                time.sleep(0.2)
+            for name, path in cells:
+                wrk(path, WARM_UP)  # the first one opens the pools
+                measured[name] = wrk(path, SECONDS)
+            if server.poll() is not None:
+                raise RuntimeError(f"the server ended: {command}")
+            measured.setdefault("memory", round(memory(server.pid)))
+        finally:
+            stop(server)
+    return measured
 
 
 def main() -> None:
@@ -108,9 +125,9 @@ def main() -> None:
             config[0],
             f"{config[2]} {unit}{'' if config[2] == 1 else 'es' if unit == 'process' else 's'}",
         ]
-        for path in PATHS:
-            rate = statistics.median(one[config][path] for one in rounds)
-            factors = [one[config][path] / one[REFERENCE][path] for one in rounds]
+        for name in CELLS:
+            rate = statistics.median(one[config][name] for one in rounds)
+            factors = [one[config][name] / one[REFERENCE][name] for one in rounds]
             cells.append(
                 f"{rate:,.0f}, {statistics.median(factors):.1f}x ({min(factors):.1f}-{max(factors):.1f})"
             )

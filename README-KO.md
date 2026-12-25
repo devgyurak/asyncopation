@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=e85a47bb3c83 -->
+<!-- i18n: source=README.md source-sha256=d2373c29ee0e -->
 <div align="center">
 
 <p>
@@ -227,6 +227,7 @@ ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k
 - [docs/adr/](docs/adr/) - 아키텍처 결정 기록
 - [docs/proxy-measurements.md](docs/proxy-measurements.md) - 커넥션 프록시 뒤에서 측정한 동작 (PgBouncer, ProxySQL, 이슈 #89)
 - [docs/benchmarks.md](docs/benchmarks.md) - 부하 벤치마크: 수치와 측정 방법
+- [docs/free-threading.md](docs/free-threading.md) - GIL 없는 Python에서 스레드와 프로세스를 비교한 측정
 - [docs/workflow-KO.md](docs/workflow-KO.md) - 에이전트 개발 워크플로
 - [branding/](branding/README.md) - 로고 파일, 색상, 사용법 (영어)
 - 원본 언어는 영어이고, 번역 문서는 `-<LANG>` 접미사를 쓴다(`README-KO.md`).

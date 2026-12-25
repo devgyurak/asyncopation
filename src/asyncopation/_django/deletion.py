@@ -12,6 +12,7 @@ and ``delete_query_of`` is the preamble of ``QuerySet.delete``. No request, no `
 # Ported from django/db/models/sql/subqueries.py::DeleteQuery.delete_batch, DeleteQuery.do_query @ 6.1.3
 # Ported from django/db/models/deletion.py::Collector, CASCADE, PROTECT, SET @ 6.1.3
 # Ported from django/db/models/base.py::Model.delete @ 6.1.3
+# Ported from django/db/models/fields/related.py::ForeignKey.get_default @ 6.1.3
 # Ported from django/contrib/contenttypes/fields.py::GenericRelation.bulk_related_objects @ 6.1.3
 # Changes: `execute_sql(ROW_COUNT)` is the core's `Compile` + `Execute`; `delete_batch`'s chunk loop
 # and the sum of the row counts live in the core (`engine/write.py`). `QuerySet.delete` stops at
@@ -48,6 +49,7 @@ from django.db.models import (
     RESTRICT,
     SET_DEFAULT,
     SET_NULL,
+    ForeignKey,
     Model,
     ProtectedError,
     Q,
@@ -89,6 +91,7 @@ __all__ = [
     "protect_error",
     "raw_delete_query",
     "read_fields",
+    "refuse_own_get_default",
     "reset_pks",
     "write_alias",
 ]
@@ -700,6 +703,15 @@ def _as_given(objs: Any) -> Any:
 def default_function(field: Any) -> Any:
     """The function a ``SET_DEFAULT`` field calls for its default; None for a plain value."""
     return field.default if field.has_default() and callable(field.default) else None
+
+
+def refuse_own_get_default(field: Any) -> None:
+    """:func:`default_value` stands in for ``ForeignKey.get_default()``, and for no other."""
+    if type(field).get_default is not ForeignKey.get_default:
+        raise NotImplementedError(
+            f"adelete() sets the default of {field}, whose class {type(field).__name__} overrides get_default(),"
+            " and asyncopation does not skip it; a default with an async version needs a plain ForeignKey"
+        )
 
 
 def default_value(field: Any, default: Any) -> Any:

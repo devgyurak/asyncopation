@@ -46,6 +46,7 @@ from asyncopation import (
     AsyncModel,
     AsyncObjects,
     adelete_base,
+    aq,
     aq_base,
     asave_base,
     async_override,
@@ -792,7 +793,7 @@ class SoftQuerySet(models.QuerySet):
 
     @async_override
     async def adelete(self) -> Any:
-        rows = await aq_base(self).aupdate(removed=True)
+        rows = await aq(self).aupdate(removed=True)
         return rows, {self.model._meta.label: rows}
 
 

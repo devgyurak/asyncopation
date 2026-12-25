@@ -5,9 +5,12 @@ QuerySet class or a manager class (:func:`async_override`), and functions that `
 
 from __future__ import annotations
 
+import functools
 import inspect
 from collections.abc import Callable, Coroutine, Iterator
-from typing import Any
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any, cast
 
 from django.core.exceptions import (
     FieldFetchBlocked,  # ty: ignore[missing-module-member] - missing from django-types
@@ -19,8 +22,10 @@ __all__ = [
     "async_version",
     "async_version_of",
     "call_own",
+    "goes_on",
     "has_version",
     "is_marked",
+    "next_version",
     "refuse_unversioned",
 ]
 
@@ -40,6 +45,19 @@ _NAMES = frozenset(
 type _Async = Callable[..., Coroutine[Any, Any, Any]]
 
 
+@dataclass(frozen=True, slots=True)
+class _Running:
+    """A marked version while it runs, and the one it runs inside of."""
+
+    method: Any
+    name: str
+    outer: _Running | None
+
+
+_RUNNING: ContextVar[_Running | None] = ContextVar("asyncopation_running_version", default=None)
+"""Tells the base functions which class calls them, as the class body tells ``super()``."""
+
+
 # -- methods -----------------------------------------------------------------------------------------------
 def async_override[F: _Async](method: F) -> F:
     """Mark an ``async def a<name>()`` of a model, a QuerySet class or a manager class as the async version of
@@ -57,8 +75,8 @@ def async_override[F: _Async](method: F) -> F:
 
     Asyncopation calls it where Django calls ``<name>()``. Where that one calls ``super().<name>()``, the async
     version calls ``asave_base(self)``, ``adelete_base(self)`` or, in a QuerySet or manager class,
-    ``aq_base(self).a<name>()``. It must not call ``super().a<name>()`` unless that is another marked version:
-    Django's own runs in a thread, on Django's own connection."""
+    ``aq_base(self).a<name>()``: the marked version of the next class that has one, or else Asyncopation's
+    implementation. ``super().a<name>()`` ends in Django's own, which runs in a thread, on Django's own connection."""
     if not inspect.iscoroutinefunction(method):
         raise TypeError("async_override decorates an `async def` method")
     name = getattr(method, "__name__", None)
@@ -66,8 +84,17 @@ def async_override[F: _Async](method: F) -> F:
         raise TypeError(
             f"async_override does not know {name}(); it marks {', '.join(sorted(_NAMES))}"
         )
-    setattr(method, _MARK, True)
-    return method
+
+    @functools.wraps(method)
+    async def version(self: Any, /, *args: Any, **kwargs: Any) -> Any:
+        token = _RUNNING.set(_Running(version, name, _RUNNING.get()))
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            _RUNNING.reset(token)
+
+    setattr(version, _MARK, True)
+    return cast("F", version)
 
 
 def is_marked(method: Any) -> bool:
@@ -135,6 +162,65 @@ def refuse_unversioned(classes: tuple[type, ...], name: str, stop: _Stop) -> Non
                     " without the base implementation"
                 )
             free = left
+
+
+def _caller(classes: tuple[type, ...]) -> int | None:
+    """The position of the class among ``classes`` whose marked version runs, the innermost one."""
+    running = _RUNNING.get()
+    while running is not None:
+        for position, klass in enumerate(classes):
+            if vars(klass).get(running.name) is running.method:
+                return position
+        running = running.outer
+    return None
+
+
+def goes_on(klass: Any, obj: Any) -> Any:
+    """``super()`` of ``klass``, which :func:`next_version` answered, for ``obj``."""
+    parent: Any = super
+    return parent(klass, obj)
+
+
+def next_version(
+    classes: tuple[type, ...],
+    name: str,
+    stop: _Stop,
+    what: str,
+    *,
+    ignored: Callable[[type], bool] = lambda klass: False,
+) -> type | None:
+    """Where ``what``, a base function, goes on in the MRO ``classes``: ``super()`` of the class that is returned
+    has the next marked ``a<name>()``. None: no other version is left, the base implementation follows.
+
+    The class that calls is the one whose version runs. Outside of every version there is none: the one version
+    the classes have is left out then, and with several ``NotImplementedError`` says that it is not known which."""
+    versions = [
+        position for position, klass, _ in _own(classes, f"a{name}", stop) if not ignored(klass)
+    ]
+    caller = _caller(classes)
+    if caller is None:
+        if len(versions) > 1:
+            named = " and ".join(classes[position].__qualname__ for position in versions)
+            raise NotImplementedError(
+                f"{what} of a {classes[0].__qualname__}: {named} each have an a{name}(), and it is not known which"
+                f" of them calls; call it in a method marked with `@asyncopation.async_override`, or, in a class"
+                f" that derives from AsyncModel, call `super().a{name}()`"
+            )
+        return None
+    # The same function in two classes runs once: `super()` in it means the class it was written in.
+    calling = vars(classes[caller]).get(f"a{name}")
+    for position in versions:
+        version = vars(classes[position])[f"a{name}"]
+        if position <= caller or version is calling:
+            continue
+        if not is_marked(version):
+            raise NotImplementedError(
+                f"{what} of a {classes[0].__qualname__}: it would skip the a{name}() of"
+                f" {classes[position].__qualname__}, which is not marked with `@asyncopation.async_override`; mark"
+                f" it, or, in a class that derives from AsyncModel, call `super().a{name}()`"
+            )
+        return classes[position - 1]
+    return None
 
 
 # -- functions ---------------------------------------------------------------------------------------------

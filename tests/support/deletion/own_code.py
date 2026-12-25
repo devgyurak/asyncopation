@@ -11,7 +11,7 @@ from django.db import models
 from django.db.models import CASCADE, PROTECT, RESTRICT, SET, SET_DEFAULT, SET_NULL
 from django.utils.asyncio import async_unsafe
 
-from asyncopation import adelete, async_version_of
+from asyncopation import adelete, aq_base, async_override, async_version_of
 from asyncopation.drivers.base import ExecResult
 from tests.support.afetch_unit import saved
 from tests.support.deletion.models import _Labelled
@@ -81,6 +81,24 @@ def collect_and_protect(collector: Any, field: Any, sub_objs: Any, using: str) -
     PROTECT(collector, field, sub_objs, using)
 
 
+def two_updates(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    """The later update of a row wins, so their order matters."""
+    collector.add_field_update(field, 2, sub_objs)
+    collector.add_field_update(field, None, sub_objs)
+
+
+def change_the_list(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    rows = list(sub_objs)
+    collector.collect(rows, field.remote_field.model, True)
+    rows.clear()
+
+
+def collect_and_fail(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    """The rows are protected themselves: in Django the handler does not get to its own error."""
+    collector.collect(sub_objs, field.remote_field.model, True)
+    raise ValueError("the handler failed")
+
+
 SetCallableTarget, SetCallable = _pair("OwnSetCallable", SET(sentinel))
 DefaultKeyTarget, DefaultKey = _pair("OwnDefaultKey", SET_DEFAULT, default=default_key)
 DefaultObjectTarget, DefaultObject = _pair("OwnDefaultObject", SET_DEFAULT, default=default_object)
@@ -90,6 +108,14 @@ RestrictTarget, Restrict = _pair("OwnRestrict", restrict)
 SplitTarget, Split = _pair("OwnSplit", split)
 LazyTarget, Lazy = _pair("OwnLazy", set_null_lazily)
 CollectProtectTarget, CollectProtect = _pair("OwnCollectProtect", collect_and_protect)
+TwoUpdatesTarget, TwoUpdates = _pair("OwnTwoUpdates", two_updates)
+ChangedListTarget, ChangedList = _pair("OwnChangedList", change_the_list)
+CollectFailTarget, CollectFail = _pair("OwnCollectFail", collect_and_fail)
+
+
+class Protecting(_Labelled):
+    parent = models.ForeignKey(CollectFail, on_delete=PROTECT, related_name="protecting")
+
 
 PAIRS: dict[str, tuple[Any, Any]] = {
     "own-set-callable": (SetCallableTarget, SetCallable),
@@ -101,8 +127,11 @@ PAIRS: dict[str, tuple[Any, Any]] = {
     "own-split": (SplitTarget, Split),
     "own-lazy": (LazyTarget, Lazy),
     "own-collect-protect": (CollectProtectTarget, CollectProtect),
+    "own-two-updates": (TwoUpdatesTarget, TwoUpdates),
+    "own-changed-list": (ChangedListTarget, ChangedList),
+    "own-collect-fail": (CollectFailTarget, CollectFail),
 }
-RAISING = ["own-collect-protect", "own-protect", "own-restrict"]
+RAISING = ["own-collect-fail", "own-collect-protect", "own-protect", "own-restrict"]
 """The cases that end in Django's ``ProtectedError`` or ``RestrictedError``."""
 
 
@@ -115,7 +144,7 @@ def rows() -> list[Any]:
             referrer(pk=pk, target_id=owner, note=note)
             for pk, owner, note in zip(ROWS, (1, 1, 2), "bac", strict=True)
         ]
-    return found
+    return [*found, Protecting(pk=1, parent_id=1)]
 
 
 # -- declared async versions ---------------------------------------------------------------------------------
@@ -125,6 +154,10 @@ CALLS: list[Any] = []
 
 def blocking() -> int:
     """Stands for a function that queries: it must not be called when its async version is declared."""
+    raise AssertionError("the synchronous function was called")
+
+
+def blocking_object() -> Any:
     raise AssertionError("the synchronous function was called")
 
 
@@ -138,9 +171,16 @@ async def ablocking() -> int:
     return 2
 
 
+@async_version_of(blocking_object)
+async def ablocking_object() -> Any:
+    CALLS.append("ablocking_object")
+    return VersionedObjectTarget(pk=2)
+
+
 @async_version_of(blocking_handler)
 async def ablocking_handler(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
     CALLS.append(("ablocking_handler", field.name, [row.pk for row in sub_objs], using))
+    CALLS.append([sorted(row.get_deferred_fields()) for row in sub_objs])
     collector.add_field_update(field, 2, sub_objs)
 
 
@@ -148,10 +188,14 @@ VersionedSetTarget, VersionedSet = _pair("OwnVersionedSet", SET(blocking))
 VersionedDefaultTarget, VersionedDefault = _pair(
     "OwnVersionedDefault", SET_DEFAULT, default=blocking
 )
+VersionedObjectTarget, VersionedObject = _pair(
+    "OwnVersionedObject", SET_DEFAULT, default=blocking_object
+)
 VersionedHandlerTarget, VersionedHandler = _pair("OwnVersionedHandler", blocking_handler)
 VERSIONED: dict[str, tuple[Any, Any]] = {
     "set": (VersionedSetTarget, VersionedSet),
     "default": (VersionedDefaultTarget, VersionedDefault),
+    "default-object": (VersionedObjectTarget, VersionedObject),
     "handler": (VersionedHandlerTarget, VersionedHandler),
 }
 
@@ -192,6 +236,65 @@ async def delete_first(env: CompileEnv, target: Any, *queued: Any) -> Deletion:
 
 def row_of(pk: int = 1, target: int = 1) -> tuple[Any, ...]:
     return (pk, target, "a")
+
+
+# -- a QuerySet class with a version of update() ---------------------------------------------------------------
+class VersionedUpdates(models.QuerySet):
+    def update(self, **kwargs: Any) -> int:
+        raise AssertionError("the synchronous method was called")
+
+    @async_override
+    async def aupdate(self, **kwargs: Any) -> int:
+        CALLS.append(("aupdate", kwargs))
+        return await aq_base(self).aupdate(**kwargs, note="set null")
+
+
+class UpdatedTarget(_Labelled):
+    pass
+
+
+class Updated(_Labelled):
+    target = models.ForeignKey(UpdatedTarget, on_delete=SET_NULL, null=True)
+    note = models.CharField(max_length=10)
+    objects = VersionedUpdates.as_manager()
+
+    class Meta(_Labelled.Meta):
+        abstract = False
+        base_manager_name = "objects"
+
+
+class UnversionedUpdates(models.QuerySet):
+    def update(self, **kwargs: Any) -> int:
+        raise AssertionError("the synchronous method was called")
+
+
+class NotUpdatedTarget(_Labelled):
+    pass
+
+
+class NotUpdated(_Labelled):
+    target = models.ForeignKey(NotUpdatedTarget, on_delete=set_null_lazily, null=True)
+    note = models.CharField(max_length=10)
+    objects = UnversionedUpdates.as_manager()
+
+    class Meta(_Labelled.Meta):
+        abstract = False
+        base_manager_name = "objects"
+
+
+# -- a default of a field class of the project -----------------------------------------------------------------
+class OwnDefaultForeignKey(models.ForeignKey):
+    def get_default(self) -> Any:
+        return super().get_default()
+
+
+class OwnFieldTarget(_Labelled):
+    pass
+
+
+class OwnField(_Labelled):
+    target = OwnDefaultForeignKey(OwnFieldTarget, on_delete=SET_DEFAULT, default=blocking)
+    note = models.CharField(max_length=10)
 
 
 # -- code that cannot run on the event loop ------------------------------------------------------------------
@@ -261,6 +364,12 @@ REFUSED: dict[str, tuple[Any, list[Any], str]] = {
         "coroutine_handler answered an awaitable",
     ),
     "data-after-a-call": (ReadsDataTarget, [[row_of()]], "collector.data was read after a call"),
+    "update-of-a-queryset": (NotUpdatedTarget, [], "UnversionedUpdates overrides update()"),
+    "own-get-default": (
+        OwnFieldTarget,
+        [[row_of()]],
+        "OwnDefaultForeignKey overrides get_default()",
+    ),
     "another-attribute": (UsesSortTarget, [[row_of()]], "collector.sort is not available"),
 }
 

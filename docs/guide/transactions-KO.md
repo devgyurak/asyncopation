@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=6180dc425b59 -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=718684166efe -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
@@ -90,7 +90,7 @@ warnings.filterwarnings("error", category=asyncopation.TransactionEscapeWarning)
 grep -rnE "\.a(save|delete|create[a-z_]*|update[a-z_]*|bulk_[a-z]+|get_or_create|add|set|remove|clear)\(" --include="*.py" .
 ```
 
-`aq(...)`, `aobjects`, 모듈(`asyncopation.asave(obj)`)에서 부른 것과 `@async_override`를 붙인 모델의 `asave()`와 `adelete()`, `AsyncModel`의 메서드는
+`aq(...)`, `aobjects`, 모듈(`asyncopation.asave(obj)`)에서 부른 것과 `@async_override`를 붙인 모델·QuerySet·매니저 클래스의 메서드, `AsyncModel`의 메서드는
 Asyncopation의 것이다. 모델, 매니저, QuerySet에서 부른 나머지는 모두 Django의 것이다.
 
 ## 한 번에 한 태스크

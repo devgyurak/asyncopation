@@ -61,7 +61,7 @@ class AsyncModel:
             if ds.asave_behind_the_mixin(type(self)):
                 await super().asave(**ds.given_options(given))
             else:
-                await writes.asave_base(self, **given)
+                await writes.api.asave_port(self, **given)
 
         asave.alters_data = True  # templates do not call it
 
@@ -72,7 +72,7 @@ class AsyncModel:
             if overrides.marked_behind_the_mixin(type(self), "delete"):
                 given = {"using": using, "keep_parents": keep_parents}
                 return await super().adelete(**ds.given_options(given))
-            return await deletion.adelete_base(self, using=using, keep_parents=keep_parents)
+            return await deletion.api.adelete_port(self, using=using, keep_parents=keep_parents)
 
         adelete.alters_data = True
 

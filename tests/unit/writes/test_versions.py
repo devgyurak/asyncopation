@@ -4,8 +4,10 @@ one runs, in which order, with which arguments, and what is refused because it w
 import pytest
 
 from asyncopation import aq_base, async_override
+from tests.support.version_chains import CHAINS, LOG, UNKNOWN, Managed, run_chain
 from tests.support.versions import (
     ENTRIES,
+    WRITES,
     BelowTheVersion,
     BesideAnother,
     InFrontOfAnother,
@@ -13,8 +15,10 @@ from tests.support.versions import (
     OnQuerySet,
     Unmarked,
     VersionOfItsOwn,
+    aliases_of,
     query,
     ran,
+    read_after_a_version,
 )
 from tests.support.writes.fake import rows
 
@@ -43,6 +47,27 @@ async def test_a_many_to_many_creation_adds_the_through_row_once(compile_env):
         "INSERT relation_refusals_shelf_linked",
         "commit",
     ]
+
+
+@pytest.mark.parametrize(
+    ("entry", "aliases"),
+    [
+        ("reverse-of-a-queryset-class", ["default"]),
+        ("reverse-of-both", ["default", "default"]),
+        ("manager-class", [None]),
+    ],
+)
+async def test_a_related_manager_binds_the_version_to_the_alias_of_the_write(
+    compile_env, entry, aliases
+):
+    # when / then
+    assert await aliases_of(compile_env, entry) == aliases
+
+
+@pytest.mark.parametrize("write", list(WRITES))
+async def test_the_rows_of_an_evaluated_queryset_are_read_again_after_a_version(compile_env, write):
+    # when / then
+    assert await read_after_a_version(compile_env, write) == (True, [7], True)
 
 
 @pytest.mark.parametrize(
@@ -82,6 +107,34 @@ async def test_the_base_implementation_refuses_to_skip_a_class_that_has_no_versi
     # when / then
     with pytest.raises(NotImplementedError, match=r"would skip the create\(\) of _AnotherOverride"):
         await query(InFrontOfAnother).acreate(name="n")
+
+
+@pytest.mark.parametrize("name", list(CHAINS))
+async def test_a_base_function_goes_on_with_the_version_of_the_next_class(compile_env, name):
+    # given
+    call, expected = CHAINS[name]
+    # when
+    seen = await run_chain(compile_env, call)
+    # then
+    assert seen == expected
+
+
+@pytest.mark.parametrize("name", list(UNKNOWN))
+async def test_a_base_function_that_would_leave_a_version_out_is_refused(compile_env, name):
+    # given
+    call, message = UNKNOWN[name]
+    LOG.clear()
+    # when / then
+    with pytest.raises(NotImplementedError, match=message):
+        await call()
+    assert LOG == []
+    assert compile_env.default.statements == []
+
+
+def test_the_base_of_a_manager_has_no_adelete(compile_env):
+    # when / then
+    with pytest.raises(AttributeError, match=r"has no adelete\(\)"):
+        aq_base(Managed.objects).adelete()
 
 
 def test_aq_base_takes_a_queryset_or_a_manager():

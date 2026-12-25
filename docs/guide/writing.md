@@ -105,7 +105,8 @@ class Article(models.Model):
 `manage.py check` names the models with `aobjects` or `AsyncModel` that still need one (`asyncopation.W001`). An `asave()` without the decorator is refused, and so is a `save()` defined below the class whose
 `asave()` it inherits. `AbstractBaseUser.save()` is supported as it is. A class that overrides an
 internal step (`save_base()`, `_do_update()`, a base manager's `_update()`, ...) is
-refused too. `delete()` works the same way: decorate an `async def adelete()` that calls `adelete_base(self)`, and `adelete(obj)` calls it. As in Django, `aupdate()`, `abulk_create()` and `abulk_update()` call no `save()` and send no
+refused too. `delete()` works the same way: decorate an `async def adelete()` that calls `adelete_base(self)`, and `adelete(obj)` calls it. Both base functions are `super()`: when a class behind yours has a decorated
+method too, they call that one. As in Django, `aupdate()`, `abulk_create()` and `abulk_update()` call no `save()` and send no
 signals.
 
 ## QuerySet and manager classes with their own methods
@@ -115,7 +116,7 @@ The same decorator marks the async version of a QuerySet's or manager's own `cre
 ([ADR-0023](../adr/0023-declared-async-overrides.md)):
 
 ```python
-from asyncopation import aq_base, async_override
+from asyncopation import aq, async_override
 
 
 class SoftDeleteQuerySet(models.QuerySet):
@@ -124,15 +125,17 @@ class SoftDeleteQuerySet(models.QuerySet):
 
     @async_override
     async def adelete(self):
-        return await aq_base(self).aupdate(deleted_at=now())
+        return await aq(self).aupdate(deleted_at=now())
 ```
 
 `aq(qs).adelete()` calls it. So does every write that runs the method inside: `aclear()` of a generic relation, `aget_or_create()` for `create()`, a deletion that sets
 a foreign key for `update()`. As in Django, a cascade does not call `delete()` of the QuerySets it reaches.
 
-- **`aq_base(self)`** is `super()`: its write methods run Django's own version. `aq(self).adelete()` inside `adelete()` calls itself without end, and
-  `super().adelete()` runs Django's in a thread.
-- For a manager, `aq_base(self)` goes on with the manager's QuerySet class, as `super().create()` does.
+- **`aq(self)`** is `self`, and **`aq_base(self)`** is `super()`: where the synchronous method calls `super().create(...)`, call `await aq_base(self).acreate(...)`. It runs the version of
+  the next class that has one, and Django's behaviour when none is left. `aq(self).adelete()` inside `adelete()` calls itself without end, and `super().adelete()` ends in Django's, in a thread.
+- For a manager, `aq_base(self)` then goes on with the manager's QuerySet class, as `super().create()` does.
+- Outside a decorated method, a base function leaves out the one version there is (`await aq_base(qs).adelete()` really deletes the rows of the class above). With several versions it
+  raises `NotImplementedError`, because it is not known which one to leave out.
 - Only the write itself skips your version: `aq_base(self).filter(...)` is a normal `aq()` again.
 - An override without a version is refused with `NotImplementedError` before anything is written, and so is a version in a base class of the one that overrides.
 

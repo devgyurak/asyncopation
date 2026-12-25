@@ -7,6 +7,7 @@ from tests.support.engine.awaiting import (
     Seen,
     awaiting,
     cancelled_while_awaiting,
+    cancelled_without_a_connection,
     failing,
     what_the_code_sees,
 )
@@ -47,3 +48,13 @@ async def test_a_cancellation_in_the_code_closes_the_core_and_rolls_the_block_ba
     # then
     assert statements == ["begin", "rollback"]
     assert log == ["closed", True]
+
+
+async def test_a_cancellation_closes_the_core_that_holds_no_connection(compile_env):
+    # given
+    log = []
+    # when
+    await cancelled_without_a_connection(log)
+    # then
+    assert log == ["closed", True]
+    assert compile_env.default.kinds() == []

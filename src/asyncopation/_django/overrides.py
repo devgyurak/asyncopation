@@ -13,7 +13,7 @@ from typing import Any
 
 from django.db.models import Model
 
-from asyncopation._django.versions import is_marked
+from asyncopation._django.versions import is_marked, next_version
 
 __all__ = [
     "ASYNC_MODEL",
@@ -22,6 +22,7 @@ __all__ = [
     "is_async_model",
     "marked_behind_the_mixin",
     "nearest",
+    "next_twin",
     "own_twin",
     "refuse_bypassed",
     "refuse_own",
@@ -134,6 +135,18 @@ def marked_behind_the_mixin(model: Any, sync: str) -> bool:
     """Whether a class behind ``AsyncModel`` has a marked ``a<sync>()``, to which the mixin hands over."""
     behind = nearest(model, f"a{sync}", behind_the_mixin=True)
     return behind is not None and is_marked(behind.value)
+
+
+def next_twin(model: Any, sync: str) -> type | None:
+    """The class whose ``super().a<sync>()`` is the version that ``a<sync>_base()`` goes on with; None: it is the
+    base implementation's turn (see :func:`asyncopation._django.versions.next_version`)."""
+    return next_version(
+        model.__mro__,
+        sync,
+        lambda value, name: value is _DJANGO_S[name],
+        f"a{sync}_base()",
+        ignored=_is_the_mixin,
+    )
 
 
 def refuse_bypassed(model: Any, sync: str) -> None:

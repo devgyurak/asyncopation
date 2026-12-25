@@ -12,6 +12,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import models
 
 from asyncopation import AsyncObjects, aq, aq_base, async_override
+from asyncopation._django.fetch_modes import is_raising
 from tests.support.afetch_unit import saved
 from tests.support.engine.evaluate import CompileEnv
 from tests.support.related_managers import cache_content_type, isolated_content_type_cache
@@ -21,6 +22,8 @@ from tests.support.writes.fake import count, rows
 
 CALLS: list[tuple[str, str, list[str]]] = []
 """``(layer, method, names of the keyword arguments)`` of every version that ran, in order."""
+ALIASES: list[str | None] = []
+"""The alias each of them was bound to; None: the router is still to be asked."""
 NAMES = (
     "create", "bulk_create", "update", "bulk_update", "get_or_create", "update_or_create", "delete",
 )  # fmt: skip
@@ -44,6 +47,7 @@ def _synchronous(name: str) -> Any:
 def _version(layer: str, name: str) -> Any:
     async def method(self: Any, *args: Any, **kwargs: Any) -> Any:
         CALLS.append((layer, name, sorted(kwargs)))
+        ALIASES.append(self._db)
         return await getattr(aq_base(self), f"a{name}")(*args, **kwargs)
 
     method.__name__ = f"a{name}"
@@ -125,6 +129,33 @@ async def ran(env: CompileEnv, call: Callable[[], Awaitable[Any]], *queued: Any)
     return Ran(list(CALLS), said(env), result)
 
 
+async def aliases_of(env: CompileEnv, entry: str) -> list[str | None]:
+    call, answers, _ = ENTRIES[entry]
+    ALIASES.clear()
+    await ran(env, call, *answers)
+    return list(ALIASES)
+
+
+WRITES: dict[str, Callable[[Any], Awaitable[Any]]] = {
+    "update": lambda wrapper: wrapper.aupdate(name="x"),
+    "delete": lambda wrapper: wrapper.adelete(),
+}
+
+
+async def read_after_a_version(env: CompileEnv, write: str) -> tuple[bool, list[Any], bool]:
+    """Whether an evaluated QuerySet has lost its rows after a version ran, what the wrapper reads then, and
+    whether those objects refuse to load a field on the event loop."""
+    queryset = OnQuerySet.objects.all()
+    queryset._result_cache = [_row(OnQuerySet)]
+    wrapper = aq(queryset)
+    env.default.queue(count(1))
+    await WRITES[write](wrapper)
+    dropped = queryset._result_cache is None
+    env.default.queue([(7, "new", None)])
+    found = await wrapper.alist()
+    return dropped, [obj.pk for obj in found], is_raising(found[0]._state.fetch_mode)
+
+
 def shelf() -> Any:
     return saved(Shelf(pk=1, name="s"))
 
@@ -188,10 +219,21 @@ ENTRIES = {
     "generic": (
         lambda: aq(shelf().noted).acreate(name="n"),
         [rows((1,))],
+        # Django's manager calls `super().using(db).create()`: the manager class has no part in it
+        [("queryset", "create", ["content_type", "name", "object_id"])],
+    ),
+    "generic-get-or-create": (
+        lambda: aq(shelf().noted).aget_or_create(name="n"),
+        [[], rows((1,))],
         [
-            ("manager", "create", ["content_type", "name", "object_id"]),
+            ("queryset", "get_or_create", ["content_type", "name", "object_id"]),
             ("queryset", "create", ["content_type", "name", "object_id"]),
         ],
+    ),
+    "generic-bulk-create": (
+        lambda: aq(shelf().noted).abulk_create([Noted(name="n", object_id=1, content_type_id=1)]),
+        [rows((1,))],
+        [("manager", "bulk_create", []), ("queryset", "bulk_create", [])],
     ),
     "many-to-many": (
         lambda: aq(shelf().linked).acreate(name="n"),

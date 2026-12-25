@@ -18,6 +18,8 @@ from asyncopation._django import create as dc
 from asyncopation._django import query as dq
 from asyncopation._django import save as ds
 from asyncopation._django import update as dupdate
+from asyncopation._django.overrides import next_twin
+from asyncopation._django.versions import goes_on
 from asyncopation.engine.read import evaluate_get
 from asyncopation.engine.runner import run_core, run_scopeless_core
 from asyncopation.engine.write import update_queryset_core
@@ -33,6 +35,7 @@ from asyncopation.writes.save import save_core
 __all__ = [
     "asave",
     "asave_base",
+    "asave_port",
     "bulk_create",
     "bulk_update",
     "check_create",
@@ -88,8 +91,26 @@ def asave_base(
     update_fields: Iterable[str] | None = None,
 ) -> Coroutine[Any, Any, None]:
     """The base implementation of :func:`asave`, for a model's own ``asave()`` to call where its
-    ``save()`` calls ``super().save()``. Everyone else calls ``asave(obj)``, which runs the override."""
+    ``save()`` calls ``super().save()``: the ``asave()`` of the next class that has a marked one, or else
+    Asyncopation's. Everyone else calls ``asave(obj)``, which runs the override."""
     ds.refuse_not_a_model(obj, "asave_base()")
+    ds.own_asave(type(obj), "asave_base()")
+    given = {
+        "force_insert": force_insert,
+        "force_update": force_update,
+        "using": using,
+        "update_fields": update_fields,
+    }
+    behind = next_twin(type(obj), "save")
+    if behind is not None:
+        return goes_on(behind, obj).asave(**ds.given_options(given))
+    return asave_port(obj, **given)
+
+
+def asave_port(
+    obj: Any, *, force_insert: Any, force_update: bool, using: str | None, update_fields: Any
+) -> Coroutine[Any, Any, None]:
+    """The port of ``Model.save``, behind every ``asave()`` of the model: ``AsyncModel.asave()`` ends here."""
     ds.own_asave(type(obj), "asave_base()")
     ds.refuse_steps(type(obj), "asave_base()")
     return _save(
@@ -119,7 +140,7 @@ async def _save(
 async def _call_version(
     manager: Any,
     queryset: Any,
-    layer: dc.Layer,
+    version: dc.Version,
     name: str,
     args: tuple[Any, ...] = (),
     kwargs: dict[str, Any] | None = None,
@@ -131,7 +152,7 @@ async def _call_version(
     using = None
     if manager is not None and dc.adds_relation(manager, name):
         _, using = dc.create_target(manager, queryset, kwargs, drop_prefetched=name == "create")
-    target = dc.version_target(manager, queryset, layer, using)
+    target = dc.version_target(manager, queryset, version, using)
     return await getattr(target, f"a{name}")(*args, **ds.given_options(options or {}), **kwargs)
 
 
@@ -139,19 +160,19 @@ def create(
     manager: Any, queryset: Any, fetch_mode: Any, kwargs: dict[str, Any], base: Any = None
 ) -> Coroutine[Any, Any, Any]:
     """``queryset.create(**kwargs)``, or the ``create`` of the ``manager`` it came from."""
-    layer, own_asave = check_create(manager, queryset, "create", base)
-    if layer is not None:
-        return _call_version(manager, queryset, layer, "create", kwargs=kwargs)
+    version, own_asave = check_create(manager, queryset, "create", base)
+    if version is not None:
+        return _call_version(manager, queryset, version, "create", kwargs=kwargs)
     return _create(manager, queryset, fetch_mode, kwargs, own_asave=own_asave)
 
 
 def check_create(
     manager: Any, queryset: Any, name: str, base: Any = None
-) -> tuple[dc.Layer | None, bool]:
+) -> tuple[dc.Version | None, bool]:
     """The refusals of a method that creates objects: whose version of it runs, and, when none does, whether
     the model has its own ``asave()``."""
-    layer = dc.version_layer(manager, queryset, name, base=base)
-    return layer, layer is None and refuse_model(queryset.model, f"a{name}()")
+    version = dc.version_layer(manager, queryset, name, base=base)
+    return version, version is None and refuse_model(queryset.model, f"a{name}()")
 
 
 def refuse_model(model: Any, what: str) -> bool:
@@ -191,11 +212,11 @@ def get_or_create(
     base: Any = None,
 ) -> Coroutine[Any, Any, tuple[Any, bool]]:
     """``queryset.get_or_create(defaults, **kwargs)``, or that of the ``manager`` it came from."""
-    layer, own_asave = check_create(manager, queryset, "get_or_create", base)
-    if layer is not None:
+    version, own_asave = check_create(manager, queryset, "get_or_create", base)
+    if version is not None:
         options = {"defaults": defaults}
         return _call_version(
-            manager, queryset, layer, "get_or_create", kwargs=kwargs, options=options
+            manager, queryset, version, "get_or_create", kwargs=kwargs, options=options
         )
     return _get_or_create(manager, queryset, fetch_mode, defaults, kwargs, own_asave=own_asave)
 
@@ -260,11 +281,11 @@ def update_or_create(
 ) -> Coroutine[Any, Any, tuple[Any, bool]]:
     """``queryset.update_or_create(defaults, create_defaults, **kwargs)``, or that of the ``manager`` it
     came from."""
-    layer, own_asave = check_create(manager, queryset, "update_or_create", base)
-    if layer is not None:
+    version, own_asave = check_create(manager, queryset, "update_or_create", base)
+    if version is not None:
         options = {"defaults": defaults, "create_defaults": create_defaults}
         return _call_version(
-            manager, queryset, layer, "update_or_create", kwargs=kwargs, options=options
+            manager, queryset, version, "update_or_create", kwargs=kwargs, options=options
         )
     return _update_or_create(
         manager, queryset, fetch_mode, defaults, create_defaults, kwargs, own_asave=own_asave
@@ -312,20 +333,20 @@ def update(
     base: Any = None,
 ) -> Coroutine[Any, Any, int]:
     """``queryset.update(**values)``; ``updated`` is called after it."""
-    layer = dc.version_layer(manager, queryset, "update", base=base)
-    if layer is not None:
-        return _update_with(manager, queryset, layer, values, updated)
+    version = dc.version_layer(manager, queryset, "update", base=base)
+    if version is not None:
+        return _update_with(manager, queryset, version, values, updated)
     return _update(queryset, values, updated)
 
 
 async def _update_with(
     manager: Any,
     queryset: Any,
-    layer: dc.Layer,
+    version: dc.Version,
     values: dict[str, Any],
     updated: Callable[[], None],
 ) -> Any:
-    rows = await dc.version_target(manager, queryset, layer, None).aupdate(**values)
+    rows = await dc.version_target(manager, queryset, version, None).aupdate(**values)
     dupdate.clear_result_cache(queryset)  # the version may have worked on a clone
     updated()
     return rows
@@ -342,11 +363,11 @@ def bulk_update(
     manager: Any, queryset: Any, objs: Any, fields: Any, batch_size: int | None, base: Any = None
 ) -> Coroutine[Any, Any, int]:
     """``queryset.bulk_update(objs, fields, batch_size)``."""
-    layer = dc.version_layer(manager, queryset, "bulk_update", base=base)
-    if layer is not None:
+    version = dc.version_layer(manager, queryset, "bulk_update", base=base)
+    if version is not None:
         options = {"batch_size": batch_size}
         return _call_version(
-            manager, queryset, layer, "bulk_update", (objs, fields), options=options
+            manager, queryset, version, "bulk_update", (objs, fields), options=options
         )
     return _bulk_update(queryset, objs, fields, batch_size)
 
@@ -372,8 +393,8 @@ def bulk_create(
     base: Any = None,
 ) -> Coroutine[Any, Any, Any]:
     """``queryset.bulk_create(objs, ...)``."""
-    layer = dc.version_layer(manager, queryset, "bulk_create", base=base)
-    if layer is not None:
+    version = dc.version_layer(manager, queryset, "bulk_create", base=base)
+    if version is not None:
         options = {
             "batch_size": batch_size,
             "ignore_conflicts": ignore_conflicts,
@@ -381,7 +402,7 @@ def bulk_create(
             "update_fields": update_fields,
             "unique_fields": unique_fields,
         }
-        return _call_version(manager, queryset, layer, "bulk_create", (objs,), options=options)
+        return _call_version(manager, queryset, version, "bulk_create", (objs,), options=options)
     return _bulk_create(
         queryset, objs, batch_size, ignore_conflicts, update_conflicts, update_fields, unique_fields
     )

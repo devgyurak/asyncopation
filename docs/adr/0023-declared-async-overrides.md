@@ -9,7 +9,7 @@
   another class; the contract of `Await`; `bulk=False`; the marks below
 - Amends: [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (four more public names, one of them instead of `asave_override`),
   [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decisions 1 and 3 and Consequences (the request `Await`; `SET(function)` and custom handlers run),
-  [ADR-0008](0008-compile-only-wrapper-and-scope.md) Decision 2 (functions and handlers of a deletion run outside the scope),
+  [ADR-0008](0008-compile-only-wrapper-reachability.md) Decision 2 (functions and handlers of a deletion run outside the scope),
   [ADR-0013](0013-async-collector-and-adelete.md) Decisions 1, 4, 5, 6, 7 and 10 (what is refused while deleting, and where code of the project runs),
   [ADR-0014](0014-async-writes.md) Decisions 1, 2, 3 and 12 (`async_override` for every write; versions of QuerySet and manager classes; a core can await code of the project),
   [ADR-0019](0019-async-model.md) Decisions 3, 4 and 6 (`adelete(obj)` calls a model's own `adelete()`),
@@ -53,7 +53,7 @@ Option A.
 
        @async_override
        async def adelete(self):
-           return await aq_base(self).aupdate(deleted_at=now())
+           return await aq(self).aupdate(deleted_at=now())
    ```
 
    - It replaces `@asave_override`, which was never released. It takes the names Asyncopation calls and no other (`TypeError`): `asave`, `adelete` of a model; `acreate`, `abulk_create`, `aupdate`, `abulk_update`,
@@ -63,29 +63,36 @@ Option A.
    - The version is called with the arguments that were given, and its result is returned as it is.
 2. **Layers.** A write goes through the layers in Django's order, and each has a version of its own or none:
    1. the related manager Django generates: Asyncopation's port, which resolves the alias and adds the relation to the arguments (ADR-0014 Decision 3, ADR-0021);
-   2. the manager class of the project. The methods Django copies from a QuerySet class onto a manager are not its own. The version gets, as `self`, the manager (a related one on the write alias);
+   2. the manager class of the project. The methods Django copies from a QuerySet class onto a manager are not its own. The version gets, as `self`, the manager (a related one on the write alias). The
+      manager of a generic relation passes it by for `create()`, `get_or_create()` and `update_or_create()`, because Django's calls `super().using(db).create()`, which is the QuerySet's;
    3. the QuerySet class;
    4. the port of Django's method.
 
    `aq(queryset)` starts at the third. `Model.adelete()` and `Model.asave()` have one layer, the model.
-3. **The base implementation**, where the synchronous method calls `super().<name>()`:
-   - `asave_base(obj, ...)`, and new `adelete_base(obj, *, using=None, keep_parents=False)`;
-   - `aq_base(manager)` goes on at the QuerySet class of `manager.get_queryset()`, never at the relation again; `aq_base(queryset)` runs the port. Only the write that is called skips its version: `filter()` and the like return a normal `aq()`, and the writes
-     that a port runs inside are Decision 4's;
-   - all of them raise `NotImplementedError` when a class of that layer overrides `<name>()` and no version stands for it. A version stands for one override: that of its own class, or of the nearest class it derives from.
-     `super().a<name>()` therefore goes on to the version of a parent class. At the end of the chain it is Django's own, which runs in a thread: call the base function there;
-   - in an `AsyncModel`, `super().asave()` and `super().adelete()` are the base implementation (ADR-0019).
-   - A version that calls `aq(self).a<name>()` or `adelete(self)` calls itself.
+3. **The base functions are `super()`**, for the place where the synchronous method calls `super().<name>()`:
+   - `asave_base(obj, ...)`, and new `adelete_base(obj, *, using=None, keep_parents=False)`, for a model; `aq_base(queryset_or_manager)` for the other classes. `aq(self)` is `self`;
+   - they go on **behind the class that calls**: the next class of the layer with a marked `a<name>()` runs, and the port when none is left. `aq_base(manager)` then goes on at the QuerySet class of `manager.get_queryset()` (which is therefore called again),
+     never at the relation again. A marked method notes itself in a `ContextVar` while it runs, and the innermost one whose class is among the classes of the object is the caller, whatever its name: in `adelete()`, `aq_base(self).aupdate()` is
+     `super().update()`. One function that two classes share runs once;
+   - outside of every marked method of the object's classes the caller is not known. The one version there is is left out then: a method `apurge()` can call `aq_base(self).adelete()`. With several versions the call is refused;
+   - all of them raise `NotImplementedError` when a class of that layer overrides `<name>()` and no version stands for it. A version stands for one override: that of its own class, or of the nearest class it derives from. **`asave()` is the exception**: a marked
+     one stands for every `save()` behind it that has no version (ADR-0014 Decision 2, ADR-0019 Decision 3), because a `save()` of another package has no other way out. `asave_base()` still goes on to a marked `asave()` behind it;
+   - an unmarked `a<name>()` behind the caller is refused. In an `AsyncModel`, `super().asave()` and `super().adelete()` are the base implementation (ADR-0019), and an unmarked method of such a class is reached with them alone. In every other class
+     `super().a<name>()` ends in Django's own, which runs in a thread;
+   - only the write that is called goes on behind the caller: `filter()` and the like return a normal `aq()`, and the writes that a port runs inside are Decision 4's;
+   - `aq_base(manager)` has no `adelete()`, as `aq(manager)` has none;
+   - a version that calls `aq(self).a<name>()` or `adelete(self)` calls itself.
 4. **Inner calls.** Django's `get_or_create()` calls `self.create()`, `update_or_create()` calls `self.get_or_create()`, and `bulk_update()` calls `self.update()` per batch, all of the QuerySet class. The ports call the
    declared versions there, and refuse an override without one before the first statement. `get()` stays Asyncopation's: a QuerySet class that overrides it is refused by the two methods that call it.
 5. **Custom handlers** are called on the event loop in the collect phase, with `(collector, field, sub_objs, using)`.
    - `sub_objs` is loaded already, with every field, unless the handler has `lazy_sub_objs`.
    - `collector` is a recorder. `collect()`, `add_field_update()`, `add_restricted_objects()` and `add_dependency()` have Django's signatures, and are carried out in their order when the handler is done, also when it raised:
-     Django has collected by then too. The objects are taken as they are at the call. Reading `data` is allowed until the first call and raises afterwards, because Django's would have changed. `using` and `origin` can be read. Everything else raises
+     Django has collected by then too. The objects are taken as they are at the call (a generator too, for which Django raises `TypeError`). Reading `data` is allowed until the first call and raises afterwards, because Django's would have changed. `using` and `origin` can be read. Everything else raises
      `NotImplementedError`, and so does the recorder (`RuntimeError`) once the handler returned.
    - Consequences to know: queries of a recorded call run after the handler, and a handler cannot catch the `ProtectedError` that Django's `CASCADE` of its rows would raise.
    - Django's own handlers work with it, so a handler can end in `CASCADE(collector, field, sub_objs, using)`. `CASCADE` reads one constant of `connections[using].features`; nothing connects.
 6. **Functions**: that of `SET(function)`, called as often as Django calls it (once per batch that has rows), and that of the `default` of a `SET_DEFAULT` field, whose result goes through `ForeignKey.get_default()`'s rule: an object becomes its key.
+   (A field class with a `get_default()` of its own is refused when the function has a version.)
    All code of this and the previous decision runs outside `compile_scope`.
 7. **`@async_version_of(function)`** declares the async version of a function or a handler, which is then awaited in its place:
 
@@ -120,10 +127,14 @@ version wrote (a sentinel row) stays, unless the caller opened a block, as with 
 It is **not loud** in four cases: the function catches `Exception` itself; it queries in a thread of its own; it answers from a cache that is warm by chance (`ContentType`, a loaded relation); `DJANGO_ALLOW_ASYNC_UNSAFE` is set, when Django queries on its own
 connection (ADR-0016 still refuses its writes in a block).
 
+## Rejected: base functions that do not know their caller
+The first version of this change ran the port from every base function. Two classes with a version each (`Audited(Soft)`) then lost the second one without a word: a soft delete became a `DELETE`. Refusing every such chain would leave
+`super().adelete()` as the only spelling, which ends in Django's thread at the end of the chain.
+
 ## Consequences
 - `on_delete=SET(get_sentinel_user)`, Django's documented idiom, needs five lines; `SET(function)` without a query needs none.
 - A synchronous function of the project runs on the event loop and blocks it as long as it computes; ADR-0014 accepts the same for `pre_save()` and `full_clean()`.
-- An override that ADR-0013 and ADR-0014 refused now has a way out that is checked: whatever would be skipped is still refused.
+- An override that ADR-0013 and ADR-0014 refused now has a way out that is checked: whatever would be skipped is still refused, except a `save()` behind a marked `asave()` (Decision 3).
 - The handler API is a subset: a handler that inspects what it collected must be written differently, and says so when it runs.
 - Two public names for the declaration (`async_version_of`, `async_override`), because a method is found by its name and a function is not.
 
@@ -132,6 +143,6 @@ connection (ADR-0016 still refuses its writes in a block).
   function defaults: requests, plan and errors.
 - Differential, live (`tests/integration/deletion/test_own_code.py`; PostgreSQL, MySQL, MariaDB), beside Django's synchronous `delete()`: `SET(function)` that reads, creates or fails; a function default that answers an object; handlers with and without a version;
   an own `update()` reached by `SET_NULL`; soft-delete QuerySets and models, through a cascade and through relation writes: rows, results, errors, signals, statements. What a version wrote stays, or is rolled back with the caller's block.
-- Unit: the layers for each entry and each method (`tests/unit/writes/test_versions.py`); declarations, awaitables, notes and the recorder (`tests/unit/deletion/test_own_code.py`); `Await` on both runners, with an error and a cancellation
+- Unit: the layers for each entry and each method, and classes with a version each, one behind the other (`tests/unit/writes/test_versions.py`); declarations, awaitables, notes and the recorder (`tests/unit/deletion/test_own_code.py`); `Await` on both runners, with an error and a cancellation
   (`tests/unit/engine/test_await_request.py`).
 - Drift: the signatures of the four `Collector` methods, `lazy_sub_objs`, and the pins of the ported functions.

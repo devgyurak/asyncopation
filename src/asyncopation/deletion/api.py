@@ -21,15 +21,17 @@ from typing import Any
 
 from asyncopation._django import deletion as dd
 from asyncopation._django import update as dupdate
-from asyncopation._django.create import version_layer
+from asyncopation._django.create import Version, version_layer, version_target
+from asyncopation._django.overrides import next_twin
 from asyncopation._django.save import given_options
+from asyncopation._django.versions import goes_on
 from asyncopation.connection import lifecycle
 from asyncopation.deletion.collect import collect_core, collect_instance_core
 from asyncopation.deletion.delete import delete_core
 from asyncopation.deletion.plan import DeletionPlan
 from asyncopation.engine.runner import Core, run_core, run_scopeless_core
 
-__all__ = ["adelete", "adelete_base", "delete_queryset", "own_adelete"]
+__all__ = ["adelete", "adelete_base", "adelete_port", "delete_queryset", "own_adelete"]
 
 own_adelete = dd.own_adelete
 
@@ -59,10 +61,24 @@ def adelete_base(
     obj: Any, *, using: str | None = None, keep_parents: bool = False
 ) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
     """The base implementation of :func:`adelete`, for a model's own ``adelete()`` to call where its
-    ``delete()`` calls ``super().delete()``. Everyone else calls ``adelete(obj)``, which runs the override.
-    It raises ``NotImplementedError`` when another class of the model overrides ``delete()`` and has no async
-    version, because that one would be skipped."""
+    ``delete()`` calls ``super().delete()``: the ``adelete()`` of the next class that has a marked one, or else
+    Asyncopation's. Everyone else calls ``adelete(obj)``, which runs the override. It raises
+    ``NotImplementedError`` when another class of the model overrides ``delete()`` and has no async version,
+    because that one would be skipped."""
     dd.check_instance(obj)
+    dd.check_deletable_base(obj)
+    behind = next_twin(type(obj), "delete")
+    if behind is not None:
+        given = {"using": using, "keep_parents": keep_parents}
+        return goes_on(behind, obj).adelete(**given_options(given))
+    return _delete_instance(obj, using, keep_parents)
+
+
+def adelete_port(
+    obj: Any, *, using: str | None, keep_parents: bool
+) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
+    """The port of ``Model.delete``, behind every ``adelete()`` of the model: ``AsyncModel.adelete()`` ends
+    here."""
     dd.check_deletable_base(obj)
     return _delete_instance(obj, using, keep_parents)
 
@@ -85,13 +101,14 @@ def delete_queryset(
     """``queryset.delete()``: the number of deleted rows and the count per model label; ``deleted`` is called
     after it. The declared ``adelete()`` of its class runs instead (ADR-0023), unless it is the ``base`` that
     ``aq_base()`` was given."""
-    if version_layer(None, queryset, "delete", base=base) is not None:
-        return _delete_with_version(queryset, deleted)
+    version = version_layer(None, queryset, "delete", base=base)
+    if version is not None:
+        return _delete_with_version(queryset, version, deleted)
     return _delete_rows(queryset, deleted)
 
 
-async def _delete_with_version(queryset: Any, deleted: Callable[[], None]) -> Any:
-    result = await queryset.adelete()
+async def _delete_with_version(queryset: Any, version: Version, deleted: Callable[[], None]) -> Any:
+    result = await version_target(None, queryset, version, None).adelete()
     dupdate.clear_result_cache(queryset)  # the version may have worked on a clone
     deleted()
     return result

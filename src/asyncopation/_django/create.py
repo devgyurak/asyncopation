@@ -33,7 +33,7 @@ from django.db.models.utils import resolve_callables  # ty: ignore[missing-modul
 
 from asyncopation._django.managers import is_django_copy
 from asyncopation._django.query import copy_filter_sticky
-from asyncopation._django.versions import has_version, refuse_unversioned
+from asyncopation._django.versions import goes_on, has_version, next_version, refuse_unversioned
 
 __all__ = [
     "GENERIC",
@@ -42,6 +42,7 @@ __all__ = [
     "BulkCreate",
     "Layer",
     "Orders",
+    "Version",
     "adds_relation",
     "assign_orders",
     "assign_returned",
@@ -109,22 +110,42 @@ class Layer(Enum):
     QUERYSET = "queryset"
 
 
+@dataclass(frozen=True, slots=True)
+class Version:
+    """A declared version that runs: its layer and, when a version of a class behind goes on with it, the
+    ``super()`` that has it."""
+
+    layer: Layer
+    parent: Any = None
+
+
 def version_layer(
     manager: Any, queryset: Any, name: str, *, base: Any = None, caller: str = ""
-) -> Layer | None:
+) -> Version | None:
     """Whose version of ``a<name>()`` runs, as Django goes from the manager class to the QuerySet class
     (ADR-0023 Decision 2); None: the port. ``manager`` is what ``aq()`` wrapped (None: a QuerySet), ``base`` what
-    ``aq_base()`` did, whose own layer is left out; ``caller`` is the method the application called when it is
-    another one. ``NotImplementedError`` for code of the project that would be skipped."""
+    ``aq_base()`` did, in whose layer only the classes behind the calling one are left; ``caller`` is the method
+    the application called when it is another one. ``NotImplementedError`` for code of the project that would be
+    skipped."""
     what = f"{caller} runs a{name}()" if caller else f"a{name}()"
     if isinstance(base, BaseManager):
-        refuse_unversioned(_manager_classes(base), name, is_django_copy)
-    elif manager is not None and has_version(_manager_classes(manager), name, is_django_copy, what):
-        return Layer.MANAGER
+        classes = _manager_classes(base, name)
+        refuse_unversioned(classes, name, is_django_copy)
+        behind = next_version(classes, name, is_django_copy, f"aq_base(...).a{name}()")
+        if behind is not None:
+            return Version(Layer.MANAGER, goes_on(behind, base))
+    elif manager is not None and has_version(
+        _manager_classes(manager, name), name, is_django_copy, what
+    ):
+        return Version(Layer.MANAGER)
     if isinstance(base, QuerySet):
-        refuse_unversioned(type(queryset).__mro__, name, _is_django_s)
+        classes = type(queryset).__mro__
+        refuse_unversioned(classes, name, _is_django_s)
+        behind = next_version(classes, name, _is_django_s, f"aq_base(...).a{name}()")
+        if behind is not None:
+            return Version(Layer.QUERYSET, goes_on(behind, queryset))
     elif queryset_version(queryset, name, what):
-        return Layer.QUERYSET
+        return Version(Layer.QUERYSET)
     for step in _STEPS[name]:
         if getattr(type(queryset), step) is not vars(QuerySet)[step]:
             raise NotImplementedError(
@@ -147,19 +168,27 @@ def queryset_version(queryset: Any, name: str, what: str = "") -> bool:
     return has_version(type(queryset).__mro__, name, _is_django_s, what or f"a{name}()")
 
 
-def _manager_classes(manager: Any) -> tuple[type, ...]:
-    """The classes of the project: without the one Django generates for a related manager."""
+def _manager_classes(manager: Any, name: str) -> tuple[type, ...]:
+    """The classes of the project whose ``name`` Django calls: without the one it generates for a related manager.
+    That of a generic relation calls ``super().using(db).<name>()`` for what it defines, so never the manager
+    class's."""
     classes = type(manager).__mro__
-    return classes[1:] if manager_kind(manager) in (REVERSE, GENERIC, MANY) else classes
+    kind = manager_kind(manager)
+    if kind == GENERIC and name in _RELATED:
+        return ()
+    return classes[1:] if kind in (REVERSE, GENERIC, MANY) else classes
 
 
 def _is_django_s(value: Any, name: str) -> bool:
     return value is vars(QuerySet)[name]
 
 
-def version_target(manager: Any, queryset: Any, layer: Layer, using: str | None) -> Any:
+def version_target(manager: Any, queryset: Any, version: Version, using: str | None) -> Any:
     """The object whose ``a<name>()`` is the version. ``using`` is the alias a related manager resolved for it
     (its relation is in the arguments then); None: the manager or QuerySet itself."""
+    layer = version.layer
+    if version.parent is not None:
+        return version.parent
     if using is None:
         return manager if layer is Layer.MANAGER else queryset
     if layer is Layer.QUERYSET:

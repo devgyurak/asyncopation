@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=df76729702c1 -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=9338e0ead945 -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -104,7 +104,8 @@ class Article(models.Model):
 `manage.py check`가 `aobjects`나 `AsyncModel`이 있으면서 아직 짝이 없는 모델을 알려 준다(`asyncopation.W001`). 데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
 정의한 모델도 거부된다. `AbstractBaseUser.save()`는 그대로 지원한다. 내부 단계(`save_base()`,
 `_do_update()`, base manager의 `_update()` 등)를 오버라이드한 클래스도 거부된다. `delete()`도 방식이 같다.
-`adelete_base(self)`를 부르는 `async def adelete()`에 데코레이터를 붙이면 `adelete(obj)`가 그것을 호출한다. Django와
+`adelete_base(self)`를 부르는 `async def adelete()`에 데코레이터를 붙이면 `adelete(obj)`가 그것을 호출한다. 두 base 함수는
+`super()`에 해당한다. 뒤쪽 클래스에도 데코레이터를 붙인 메서드가 있으면 그것을 호출한다. Django와
 마찬가지로 `aupdate()`, `abulk_create()`, `abulk_update()`는 `save()`를 호출하지 않고 시그널도 보내지
 않는다.
 
@@ -114,7 +115,7 @@ class Article(models.Model):
 `update_or_create()`와 QuerySet의 `delete()`에도 async 버전을 표시한다([ADR-0023](../adr/0023-declared-async-overrides.md)).
 
 ```python
-from asyncopation import aq_base, async_override
+from asyncopation import aq, async_override
 
 
 class SoftDeleteQuerySet(models.QuerySet):
@@ -123,15 +124,17 @@ class SoftDeleteQuerySet(models.QuerySet):
 
     @async_override
     async def adelete(self):
-        return await aq_base(self).aupdate(deleted_at=now())
+        return await aq(self).aupdate(deleted_at=now())
 ```
 
 `aq(qs).adelete()`가 이것을 호출한다. 그 메서드를 안에서 실행하는 쓰기도 마찬가지다. generic relation의 `aclear()`, `create()`를 부르는 `aget_or_create()`,
 외래 키를 바꾸며 `update()`를 부르는 삭제가 그렇다. Django에서처럼 cascade는 닿는 QuerySet의 `delete()`를 호출하지 않는다.
 
-- **`aq_base(self)`**가 `super()`에 해당한다. 그 쓰기 메서드는 Django 본래의 동작을 실행한다. `adelete()` 안에서 `aq(self).adelete()`를 부르면 자기 자신을
-  끝없이 호출하고, `super().adelete()`는 Django의 것을 스레드에서 실행한다.
-- 매니저에서 `aq_base(self)`는 `super().create()`처럼 그 매니저의 QuerySet 클래스로 이어진다.
+- **`aq(self)`**는 `self`, **`aq_base(self)`**는 `super()`에 해당한다. 동기 메서드가 `super().create(...)`를 부르는 자리에서 `await aq_base(self).acreate(...)`를 부른다. 버전이 있는
+  다음 클래스의 것을 실행하고, 남은 버전이 없으면 Django 본래의 동작을 실행한다. `adelete()` 안에서 `aq(self).adelete()`를 부르면 자기 자신을 끝없이 호출하고, `super().adelete()`는 결국 Django의 것을 스레드에서 실행한다.
+- 매니저에서 `aq_base(self)`는 `super().create()`처럼 그다음에 매니저의 QuerySet 클래스로 이어진다.
+- 데코레이터를 붙인 메서드 밖에서 base 함수를 부르면 하나뿐인 버전을 건너뛴다(위 클래스라면 `await aq_base(qs).adelete()`는 행을 실제로 삭제한다). 버전이 여럿이면 무엇을 건너뛸지 알 수 없으므로
+  `NotImplementedError`가 난다.
 - 직접 만든 버전을 건너뛰는 것은 그 쓰기뿐이다. `aq_base(self).filter(...)`는 다시 보통의 `aq()`다.
 - 버전이 없는 오버라이드는 아무것도 쓰기 전에 `NotImplementedError`로 거부된다. 오버라이드한 클래스보다 위의 기반 클래스에만 버전이 있어도 그렇다.
 

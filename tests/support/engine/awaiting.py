@@ -74,5 +74,23 @@ async def cancelled_while_awaiting(env: CompileEnv, log: list[Any]) -> list[str]
     return env.default.kinds()
 
 
+async def cancelled_without_a_connection(log: list[Any]) -> None:
+    """The same in the phase that holds no connection (``run_scopeless_core``)."""
+    reached = asyncio.Event()
+
+    async def wait() -> None:
+        reached.set()
+        await asyncio.Event().wait()
+
+    async def run() -> Any:
+        return await run_scopeless_core(awaiting(wait, log))
+
+    task = asyncio.create_task(run())
+    await reached.wait()
+    task.cancel()
+    await asyncio.wait([task])
+    log.append(task.cancelled())
+
+
 async def _run(core: Generator[Any, Any, Any]) -> Any:
     return await run_core(core, "default")

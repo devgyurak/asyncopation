@@ -12,6 +12,7 @@ from tests.support.deletion.own_code import (
     LOUD,
     REFUSED,
     VERSIONED,
+    UpdatedTarget,
     ablocking,
     blocking,
     call_a_kept_collector,
@@ -25,7 +26,9 @@ from tests.support.deletion.own_code import (
     [
         ("set", ["ablocking"]),
         ("default", ["ablocking"]),
-        ("handler", [("ablocking_handler", "target", [1], "default")]),
+        ("default-object", ["ablocking_object"]),
+        # the rows are loaded with every field
+        ("handler", [("ablocking_handler", "target", [1], "default"), [[]]]),
     ],
 )
 async def test_the_async_version_is_awaited_in_place_of_the_function(compile_env, name, calls):
@@ -37,6 +40,20 @@ async def test_the_async_version_is_awaited_in_place_of_the_function(compile_env
     assert (deleted.error, deleted.calls) == (None, calls)
     assert deleted.parameters[-2][0] == 2
     assert deleted.statements[-4:-1] == ["begin", *deleted.statements[-3:-1]]
+
+
+async def test_a_declared_update_of_a_related_queryset_class_runs_inside_the_delete(compile_env):
+    # when
+    deleted = await delete_first(compile_env, UpdatedTarget, ExecResult(1), ExecResult(1))
+    # then
+    assert (deleted.error, deleted.calls) == (None, [("aupdate", {"target": None})])
+    assert deleted.parameters[0][:2] == (None, "set null")
+    assert deleted.statements == [
+        "begin",
+        "UPDATE deletion_unit_updated",
+        "DELETE deletion_unit_updatedtarget",
+        "commit",
+    ]
 
 
 async def test_a_function_is_not_called_when_no_row_refers_to_the_object(compile_env):

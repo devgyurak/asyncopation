@@ -342,6 +342,7 @@ def _default(field: Any) -> Core[Any]:
     function = dd.default_function(field)
     version = async_version(function)
     if version is not None:
+        dd.refuse_own_get_default(field)
         return dd.default_value(field, (yield Await(version)))
     return call_own(field.get_default, name=function) if function else field.get_default()
 

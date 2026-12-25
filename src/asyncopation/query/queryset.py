@@ -205,7 +205,7 @@ class AsyncQuerySet:
         (``all()`` first; ``Model.aobjects`` has no ``adelete`` either). A QuerySet whose class overrides
         ``delete()`` (a soft delete) needs an ``adelete()`` marked with ``@asyncopation.async_override``, which
         is then called; without one, or with a ``_raw_delete()`` of its own, it raises ``NotImplementedError``."""
-        if self._manager is not None:
+        if self._manager is not None or isinstance(self._base, BaseManager):
             raise AttributeError(
                 "'AsyncQuerySet' of a manager has no adelete(): QuerySet.delete() is "
                 "queryset-only, as Manager.delete does not exist; use aq(manager.all()).adelete()"
@@ -649,10 +649,11 @@ def aq_base(obj: Any) -> AsyncQuerySet:
             async def acreate(self, **kwargs):
                 return await aq_base(self).acreate(slug=slugify(kwargs["title"]), **kwargs)
 
-    It runs Asyncopation's implementation instead of the class's own
-    ``acreate()``; from a manager's method it goes on to the QuerySet class, as ``super()`` does. Everything
-    else, and what a chained method such as ``filter()`` returns, is as with :func:`aq`. A write raises
-    ``NotImplementedError`` when it would skip the override of another class, which has no async version."""
+    ``acreate()`` is that of the next class that has a marked one, as with ``super()``; from a manager's method it
+    then goes on to the QuerySet class; at the end stands Asyncopation's implementation. Outside of a marked method
+    the one version there is is left out. Everything else, and what a chained method such as ``filter()`` returns,
+    is as with :func:`aq`. A write raises ``NotImplementedError`` when it would skip the override of a class that
+    has no async version, or when it is not known which of several versions calls."""
     if isinstance(obj, BaseManager):
         wrapper = aq(obj.get_queryset())
     elif isinstance(obj, QuerySet):

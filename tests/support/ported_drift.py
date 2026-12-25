@@ -311,6 +311,8 @@ PORTED: Pins = {
         "8a14dbd265a90891",
     ),
     (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.set"): ("9acf8e2c0c8ed5fa",),
+    # a default with a declared async version (#132, ADR-0023)
+    ("db/models/fields/related.py", "ForeignKey.get_default"): ("a89efb9c3e7133b0",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows

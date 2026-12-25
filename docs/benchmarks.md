@@ -136,6 +136,32 @@ handler, so it separates them. PostgreSQL, another five runs, each with the thre
 The last two columns are the median and range of the ratios inside each run: the second config against the first, and the third
 against the second.
 
+## Requests that wait for something else
+
+The scenarios above only talk to the database. Many asynchronous views also wait for another service, so this measures what becomes of the connections
+meanwhile: 50 requests at once, each with one query, one second of `asyncio.sleep()` in the place of the other service, and one more query; three times in
+one process. `make bench-external-wait`, measured on 2026-12-25 on PostgreSQL; median and range of three runs, the seconds of a run being the median of its three times:
+
+| Config | DB connections (peak) | Seconds for 50 requests |
+|---|---|---|
+| `asgi-core` | 50 (50-50) | 1.18 (1.17-1.30) |
+| `asgi-core-pool`, at most 10 | 10 (10-10) | 5.11 (5.11-5.22) |
+| `asyncopation`, at most 10 | 10 (10-10) | 1.05 (1.05-1.06) |
+
+- **Django keeps a request's connection until the request ends**, also while the view waits. Without a pool that is a connection per request. With a
+  pool of 10, ten requests hold all of them for a second and the other forty wait: five rounds of one second.
+- **Asyncopation borrows a connection for each query** and gives it back before the wait, so 10 connections serve 50 requests without those rounds.
+- **It uses its whole pool too.** The first 50 requests on a new pool needed 5-6 connections, the third 50 all 10: a pool grows while queries wait for it,
+  and keeps what it opened. Plan the database for `max_size` ([setup](guide/setup.md#connection-pools)).
+- **This is not a speed-up over Django without a pool**, which takes about 0.1 s longer, with 50 connections. In that 0.1 s are also our ASGI handler and
+  Django's opening and closing of connections; the parts were not measured.
+- **This is the best case for Asyncopation:** short queries, a long wait and no transaction. Without the wait, expect a difference like that of the tables above, and an
+  `async_atomic` block around the wait keeps its connection too.
+- Not measured: a larger pool for Django (with 50 connections nobody waits), closing Django's connection by hand before the wait, and PgBouncer in
+  transaction mode, which shares the server's connections between the waiting requests as well.
+- One process on the machine [above](#method), also busy (load average about 40), without a server or a network between client and Django. `wsgi` is not in it: there a waiting
+  request keeps a thread.
+
 ## Pool size
 
 The default `max_size` is 10 per worker process and database. This is `make bench BENCH_ARGS="--configs asyncopation --connections N"` with three sizes
@@ -186,7 +212,8 @@ With one client and no HTTP, `adelete()` of an author with 120 dependent rows ta
 make db-up
 ASYNCOPATION_DB=postgresql make bench   # or mysql, mariadb; writes bench/results/load-<time>.json
 uv run python -m bench.combine combined.json bench/results/load-A.json bench/results/load-B.json
+make bench-external-wait                # PostgreSQL, one minute; prints the table
 ```
 
 The data behind the three main tables is in [`bench/baseline/`](../bench/baseline/README.md), and that of the handler and the pool size in
-[`bench/report/`](../bench/report/) (medians and ranges). The single runs, the driver costs, the figures for #115 and the run on the GitHub runner are not in the repository.
+[`bench/report/`](../bench/report/) (medians and ranges). The single runs, the driver costs, the requests that wait, the figures for #115 and the run on the GitHub runner are not in the repository.

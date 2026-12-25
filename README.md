@@ -193,6 +193,7 @@ make proxysql-up && make test-proxysql  # the same for ProxySQL in front of MySQ
 make test-e2e               # boots uvicorn on the harness site (ASYNCOPATION_DB as above)
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation
+make bench-external-wait    # connections while requests wait for another service (PostgreSQL)
 make help                   # everything else
 ```
 

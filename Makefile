@@ -144,12 +144,15 @@ check: lint typecheck guard agents-check test-unit ## Fast gate (no DB)
 check-all: check test-int test-e2e ## Full gate (needs db-up)
 
 # ------------------------------------------------------------------ benchmarks
-.PHONY: bench-micro bench bench-compare
+.PHONY: bench-micro bench bench-external-wait bench-compare
 bench-micro: ## In-process micro-benchmarks (needs db-up)
 	uv run python -m bench.micro $(BENCH_ARGS)
 
 bench: ## k6 load benchmark: WSGI vs ASGI core vs Asyncopation (needs db-up + docker)
 	uv run python -m bench.run $(BENCH_ARGS)
+
+bench-external-wait: ## DB connections while requests wait for another service (PostgreSQL, needs db-up, 1 min)
+	uv run python -m bench.external_wait $(BENCH_ARGS)
 
 bench-compare: ## Compare BASE=<json> HEAD=<json>
 	uv run python -m bench.compare $(BASE) $(HEAD)

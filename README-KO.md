@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=85d880287b24 -->
+<!-- i18n: source=README.md source-sha256=9630f2c5fab8 -->
 <div align="center">
 
 <p>
@@ -192,6 +192,7 @@ make proxysql-up && make test-proxysql  # MySQL과 MariaDB 앞의 ProxySQL에 �
 make test-e2e               # 하네스 사이트를 uvicorn으로 띄워 테스트 (ASYNCOPATION_DB는 위와 같다)
 make bench-micro            # 프로세스 내 마이크로 벤치마크
 make bench                  # k6 부하 테스트: WSGI vs ASGI 코어 vs Asyncopation
+make bench-external-wait    # 요청이 외부 서비스를 기다리는 동안의 커넥션 수 (PostgreSQL)
 make help                   # 나머지 전부
 ```
 

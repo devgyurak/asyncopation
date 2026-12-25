@@ -159,6 +159,15 @@ before that shape (one plain `atomic()` block, no savepoint) are not comparable.
 
 Metrics: p50/p95/p99 latency, req/s, error rate, peak/avg DB connections, peak RSS.
 
+## Requests that wait (one minute, PostgreSQL)
+```bash
+make bench-external-wait               # BENCH_ARGS="--requests 50 --wait 1 --bursts 3 --connections 10 --runs 3"
+```
+`bench/external_wait.py`: `--requests` at once, each a query, a wait and a query, `--bursts` times in one process (a pool grows to its limit over the bursts: one burst on a new pool
+shows too few connections); prints the peak of the database connections and
+the seconds per burst, for `asgi-core`, `asgi-core-pool` and `asyncopation`. Every measurement is a process of its own that calls the ASGI
+application directly (no k6, no server). It shows how long a request keeps its connection, not throughput: do not quote it as a speed-up.
+
 ## Comparing
 ```bash
 uv run python -m bench.compare bench/baseline/postgresql.json bench/results/load-<ts>.json --threshold 0.10

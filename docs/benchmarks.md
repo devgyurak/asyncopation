@@ -73,6 +73,9 @@ configs with each other on one machine; they do not say how fast your applicatio
 
 ## MySQL
 
+From before the pool served waiting requests in order (#115): the p95 and p99 of `asyncopation` are higher here than they are now
+([Summary](#summary)). The same goes for MariaDB. The machine was too busy to measure both again.
+
 | Scenario | Config | req/s | range | p50 ms | p95 ms | range | p99 ms | DB connections (peak) | Memory MB |
 |---|---|---|---|---|---|---|---|---|---|
 | `single` | `wsgi` | 4158 | 3586-4657 | 11 | 25 | 20-28 | 30 | 40 | 320 |
@@ -89,6 +92,8 @@ configs with each other on one machine; they do not say how fast your applicatio
 | `write` | `asyncopation` | 3065 | 1784-5687 | 12 | 39 | 14-62 | 57 | 36 | 288 |
 
 ## MariaDB
+
+From before #115, as the table for MySQL.
 
 | Scenario | Config | req/s | range | p50 ms | p95 ms | range | p99 ms | DB connections (peak) | Memory MB |
 |---|---|---|---|---|---|---|---|---|---|

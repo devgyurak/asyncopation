@@ -431,7 +431,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    from an `asyncio.Semaphore(max_size)`, and gives it back after the pool has its connection back, or when it fails
    or is cancelled. Turns are given in the order of the requests, as `psycopg_pool` serves its queue. With a turn
    there is always a free connection or room to open one, so nobody waits in asyncmy's queue for a returned
-   connection, and once the pool has `max_size` connections they too go out in that order. While one is being
+   connection, and once the pool has `max_size` connections they too are taken in that order (a health check runs
+   after that, so a later borrow whose check is faster can start its query first). While one is being
    opened (asyncmy opens one at a time, under its lock), a borrow with a turn can wait for that lock and a later
    one can take a returned connection first; the earlier one then opens its own, so this overtaking is bounded.
    The semaphore belongs to one `open()`: a borrow that outlives `close()` has no turn of the next pool.

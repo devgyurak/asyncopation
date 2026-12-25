@@ -64,9 +64,11 @@ async def test_a_cancelled_borrow_leaves_its_turn_to_the_next(as_its_turn_comes)
     served, stats = await order_served_without_a_cancelled_one(
         driver, as_its_turn_comes=as_its_turn_comes
     )
-    # then
+    overtook = await borrows_that_overtook_a_waiting_one(driver)
+    # then: one turn, not two, or a later borrow would overtake
     assert served == [1, 2]
     assert stats == PoolStats(in_use=0, idle=1, waiting=0)
+    assert overtook == 0
 
 
 async def test_a_borrow_that_timed_out_does_not_hold_up_the_next():
@@ -74,10 +76,12 @@ async def test_a_borrow_that_timed_out_does_not_hold_up_the_next():
     driver = await open_driver(wait=0.4)
     # when
     error, served = await order_served_after_a_timeout(driver)
+    overtook = await borrows_that_overtook_a_waiting_one(driver)
     # then
     assert type(error) is OperationalError
     assert "timed out after 0.4s" in str(error)
     assert served == ["second"]
+    assert overtook == 0
 
 
 @pytest.mark.parametrize(

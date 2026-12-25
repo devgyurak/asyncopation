@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=58646e85c877 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=02ea5e7102e5 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -28,7 +28,7 @@
 | `intercept(fn)` | `with intercept(fn):`이 모든 문장을 async 함수로 감싼다 |
 | `allow_django_connection()` | `with allow_django_connection():` 안에서는 열린 블록에서도 [Django 자체 연결](transactions-KO.md#일부러-블록을-벗어나기)로 쓸 수 있다 |
 | `ConcurrentQueryError` | 한 태스크에 속한 연결을 다른 태스크가 쓰거나, 사용 중에 다시 썼다 |
-| `SyncEvaluationError` | `aq()` QuerySet을 동기로 평가했다(`list()`, `len()`, `get()`) |
+| `SyncEvaluationError` | `aq()` QuerySet을 동기로 평가했거나(`list()`, `len()`, `get()`), `aprefetch_related_objects()`에 QuerySet을 넘겼다 |
 | `TransactionEscapeError` | Django 자체 연결이 [열린 블록 안에서 쓰려고](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다) 했다 |
 | `TransactionEscapeWarning` | 거기서 읽었다. `RuntimeWarning`이다 |
 

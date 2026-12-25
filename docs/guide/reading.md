@@ -116,7 +116,13 @@ await aprefetch_related_objects(authors, "books__tags")
 ```
 
 The objects can come from `aq()` or from Django's own ORM, and must be of one model. What is loaded already is not
-loaded again, and what it loads raises on lazy access.
+loaded again, and what it loads raises on lazy access. Two differences from Django:
+
+- Pass loaded objects, such as the list `alist()` returned. A QuerySet raises `SyncEvaluationError`, unless it is one of
+  Django's that has its rows already.
+- Your own objects keep their fetch mode. What is read from them on the way of a lookup raises when it is not loaded, where
+  Django runs a query: a relation that a property of yours reads, or a generic foreign key whose object is loaded but whose key
+  has changed since.
 
 ## `aobjects`: the manager level
 

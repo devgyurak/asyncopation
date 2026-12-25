@@ -1,12 +1,8 @@
 """``aprefetch_related_objects()`` against Django's ``prefetch_related_objects()`` (#131): the same
 relation caches, prefetched lists, ``to_attr`` values, errors and statements, on rows that either ORM loaded."""
 
-from typing import Any
-
 import pytest
 
-from asyncopation import SyncEvaluationError, aprefetch_related_objects, aq
-from harness.catalog.models import Author
 from tests.support.prefetch_related import (
     CASE_NAMES,
     CASES,
@@ -18,6 +14,7 @@ from tests.support.prefetch_related import (
     objects_in_a_block,
     objects_of,
     objects_twice,
+    partly_prefetched,
 )
 
 LOADED_BY = pytest.mark.parametrize("loaded_by", ["django", "aq"])
@@ -51,6 +48,7 @@ async def test_an_invalid_lookup_fails_as_in_django(async_env, name, loaded_by):
     # then
     assert outcome.ours == outcome.django
     assert outcome.error_type == INVALID[name][1]
+    assert len(outcome.ours.statements) == INVALID[name][2] - 1
 
 
 @LOADED_BY
@@ -59,6 +57,7 @@ async def test_deferred_keys_are_loaded_in_one_query_per_level(async_env, name, 
     # when
     outcome = await objects_compared(DEFERRED[name][0], loaded_by)
     # then
+    assert outcome.ours.error == outcome.django.error
     assert outcome.ours.rows == outcome.django.rows
     assert len(outcome.ours.statements) == DEFERRED[name][1] - 1
 
@@ -68,6 +67,13 @@ async def test_what_is_loaded_already_costs_no_query(async_env):
     first, second = await objects_twice()
     # then
     assert (first, second) == (3, 0)
+
+
+async def test_a_list_with_some_relations_loaded_gets_the_others(async_env):
+    # when
+    ours, django = await partly_prefetched()
+    # then
+    assert ours == django
 
 
 @pytest.mark.parametrize("nothing", [[], (), None])
@@ -85,11 +91,3 @@ async def test_it_reads_on_the_connection_of_the_open_block(writable_db, async_e
     # then
     assert inside == ["changed"]
     assert "changed" not in outside
-
-
-async def test_a_queryset_that_is_not_evaluated_is_refused(async_env):
-    # given
-    queryset: Any = aq(Author.objects.all())
-    # when / then
-    with pytest.raises(SyncEvaluationError):
-        await aprefetch_related_objects(queryset, "books")

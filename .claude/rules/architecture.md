@@ -20,7 +20,7 @@ apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
 deletion | writes   sans-I/O cores of the Collector; of save, create and bulk_create (neither imports the other)
-fetch          afetch() and its cores (#15); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
+fetch          afetch() and its cores (#15); aprefetch_related_objects() (#131); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
 engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
                the prefetch_related core (prefetch) and the deferred-attname loads (deferred), get_core (QuerySet.get as a scopeless core),
                aiterator() (iterate), the ContentType loads of generic foreign keys (content_types),
@@ -113,7 +113,7 @@ the drift test. See the `port-django-internals` skill.
 `aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `adelete()` (one instance; ADR-0013), `asave()`, `asave_base()` and `asave_override` (ADR-0014), `aprime_content_types()` (ADR-0012), `async_atomic` and `on_commit` (ADR-0011), `configure()` / `setup()` /
 `close()`, the ASGI lifespan wrapper, `asyncopation.asgi.get_asgi_application()` (ADR-0018), `allow_django_connection()` (ADR-0016), `ConcurrentQueryError`, `SyncEvaluationError`, `TransactionEscapeError` and `TransactionEscapeWarning` (`asyncopation.errors`,
 re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
-`AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`; ADR-0010, #15; the `FETCH_RAISE_PEERS` mode object in
+`AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`, `aprefetch_related_objects()`; ADR-0010, #15, #131; the `FETCH_RAISE_PEERS` mode object in
 `_django.fetch_modes` is not public) and
 `asyncopation.testing` (`__all__`: `capture_queries`, `assert_num_queries`, `QueryCapture`,
 `CapturedQuery`, `RecordingDriver`, `RecordingConnection`, `Statement`, `NoQueuedResult`,

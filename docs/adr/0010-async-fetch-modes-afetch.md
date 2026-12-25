@@ -115,7 +115,7 @@
   applied); after the merge review of 2026-12-22 the text on a level's own lookups (Decisions 2, 6 and
   8) was corrected and the descent of Decision 8 added
 - Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
-- Amended: 2026-12-25 (#131) - Decision 3 (the mode of what `aprefetch_related_objects()` loads) and Decision 6 (the public function); approved by: to be confirmed in the PR review (the maintainer asked for the function on 2026-12-25)
+- Amended: 2026-12-25 (#131, PR #133) - Decision 3 (the mode of what `aprefetch_related_objects()` loads), Decision 6 (the public function, what it refuses, what it reads of the caller's instances), Decision 7 (one more by-model ContentType lookup), Consequences (the divergences) and new Validation items; approved by: to be confirmed in the PR review (the maintainer asked for the function on 2026-12-25); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, 8 required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -510,6 +510,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `afirst()` / `afetch()` is `FETCH_RAISE_PEERS` too, whatever mode the user's `Prefetch` QuerySet
    asks for, as `aq()` does with the QuerySet itself. The mode is set on each level's own QuerySet
    before its evaluation, so the objects of one level are peers of each other.*
+   *Amended 2026-12-25 (#131, PR #133): what `aprefetch_related_objects()` loads is `FETCH_RAISE_PEERS` too, whatever
+   the mode of the instances it is given; those keep theirs.*
 4. **Deferred fields** (direction 5) are in #15: `afetch("title")` ports `DeferredAttribute.__get__`,
    `fetch_one` (the `refresh_from_db(fields=[attname])` subset: queryset, `only()`, `get` shape,
    write-back loop, cache copy/clear, `_state.db`) and `fetch_many` (the flat `in_bulk` branch,
@@ -617,10 +619,20 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `GenericRelation`, and the lookups the related QuerySets add. A `_base_manager` with its own
    `prefetch_related` lookups is no longer refused: the "until #17" above has ended (Decision 2's
    mark).*
-   *Amended 2026-12-25 (#131): `asyncopation.aprefetch_related_objects(instances, *lookups)` (`fetch.related`) runs the core
+   *Amended 2026-12-25 (#131, PR #133): `asyncopation.aprefetch_related_objects(instances, *lookups)` (`fetch.related`) runs the core
    for instances the caller has, from `aq()` or from Django's own ORM. What it loads is always `FETCH_RAISE_PEERS` (Decision 3), as for
    `afetch()`: Django copies the mode of the first instance for a single-valued relation, which for rows of the sync ORM would leave
-   objects that query implicitly on the event loop.*
+   objects that query implicitly on the event loop. A QuerySet that selects for update is treated as in `prefetch_related`, not
+   refused as in `afetch()`. After an error or a cancellation the finished levels stay on the caller's instances, and a second
+   call goes on from there.*
+   - *Refused with `SyncEvaluationError`, before any I/O: a QuerySet or `RawQuerySet` whose reading would run a query (no
+     rows yet, or `prefetch_related` lookups still pending), and an `aq()` QuerySet, evaluated or not. Django evaluates it.*
+   - *What Django reads of the instances on the way of a lookup without loading it, it reads in their own mode, and so does the
+     core: user code (a property, a `to_attr` that names a relation), and a generic foreign key whose cached target no longer
+     matches its key or whose key attname is deferred. That raises `FieldFetchBlocked` for instances of `aq()`, and
+     `SynchronousOnlyOperation` for those of the sync ORM in `FETCH_ONE` (with `DJANGO_ALLOW_ASYNC_UNSAFE`: a blocking query, Decision 1's
+     mark), where Django queries. On the last level of a lookup the core does not read the relation at all, so there a
+     stale target stays, which Django's read replaces.*
    - *The lookups a level's QuerySet has of its own run where Django runs them. A foreign key, a
      many-to-many and a `GenericRelation` hand them to the caller's run (`prefetch_one_level` returns
      them). A reverse foreign key and a one-to-one (both ways) run them inside the level's evaluation,
@@ -683,6 +695,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
      instances of a `GenericRelation` and the type of each `GenericPrefetch` QuerySet's model. A
      missing row raises `ContentType.DoesNotExist` there too, where Django's `get_or_create` writes
      it.*
+   - *Amended 2026-12-25 (#131, PR #133): and a third: before a lookup descends through a generic foreign key that is cached
+     already, the type of each cached target, which Django's `__get__` looks up for its match check. A missing row raises
+     `ContentType.DoesNotExist`, as in `afetch()`'s match check.*
    - *With one database, caching the targets' types costs no statement of its own unless the cache
      was cleared meanwhile or the key names a proxy model while `for_concrete_model` is true
      (Django's `__set__` stores the concrete model's type, so such a key was written by hand or
@@ -1016,6 +1031,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
   define and a descriptor subclass that overrides a ported method are refused.
 - *Amended 2026-12-22 (#17, PR #102): the refusals of a base manager with its own `prefetch_related`
   lookups in the PR #95 item above are lifted, on both paths.*
+- *Added 2026-12-25 (#131, PR #133):* deliberate divergences of `aprefetch_related_objects()` besides those of
+  `prefetch_related` above: a QuerySet that would be read synchronously is refused; what Django would load implicitly from the
+  given instances on the way raises (Decision 6's mark); a missing ContentType row of a cached target raises instead of being
+  created.
 - *Added 2026-12-01 (#15, PR #95):* user code that runs during the construction of an instance
   `aq()`, `aobjects` or `afetch` builds (`__init__`, `pre_init` / `post_init` handlers, a `from_db()`
   override before `super().from_db()` returns) sees `FETCH_ONE`; a lazy load there raises
@@ -1276,3 +1295,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   `tests/unit/engine/test_prefetch_edges.py`: Decision 8's re-checks for a many-valued relation, a
   `to_attr` and a many-to-many whose alias opens in between, two models and two aliases in one level,
   and keys that are deferred where Django reads them early.
+- *Added 2026-12-25 (#131, PR #133):* differential (`tests/integration/test_aprefetch_related_objects.py`, PostgreSQL, MySQL,
+  MariaDB): `aprefetch_related_objects()` against `prefetch_related_objects()` with the lookups of the `prefetch_related` cases,
+  on rows loaded by either ORM: rows, errors, statements and the mode of what it loads; a list that is partly prefetched; a second
+  call without a statement; inside an `async_atomic` block. Unit (recording driver,
+  `tests/unit/fetch/test_aprefetch_related_objects.py`): every container Django iterates, the refused QuerySets, and the descent through a
+  cached generic target on a cold ContentType cache, with a missing row, a stale target and a deferred key.

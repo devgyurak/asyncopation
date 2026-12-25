@@ -648,3 +648,24 @@ async def _titles(pk: int) -> list[str]:
     author = await aq(Author.objects).aget(pk=pk)
     await aprefetch_related_objects([author], "books")
     return sorted({book.title for book in author.books.all()})
+
+
+async def partly_prefetched() -> tuple[Any, Any]:
+    """Rows and statements of ours and of Django's when only the first two rows have the relation already."""
+
+    def rows() -> list[Any]:
+        found = list(authors())
+        prefetch_related_objects(found[:2], "books")
+        return found
+
+    def django() -> tuple[Any, Any]:
+        found = rows()
+        with _sync_statements() as log:
+            prefetch_related_objects(found, "books__tags")
+        return [snapshot_row(row) for row in found], log
+
+    theirs = await in_sync(django)
+    found = await in_sync(rows)
+    with _async_statements() as log:
+        await aprefetch_related_objects(found, "books__tags")
+    return ([snapshot_row(row) for row in found], log), theirs

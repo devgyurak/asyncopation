@@ -28,7 +28,7 @@ with an underscore, is internal and may change without notice.
 | `intercept(fn)` | `with intercept(fn):` wraps every statement in an async function |
 | `allow_django_connection()` | `with allow_django_connection():` lets [Django's own connection](transactions.md#leaving-the-block-on-purpose) write inside an open block |
 | `ConcurrentQueryError` | a connection that belongs to one task was used by another, or while busy |
-| `SyncEvaluationError` | a synchronous evaluation (`list()`, `len()`, `get()`) of an `aq()` QuerySet |
+| `SyncEvaluationError` | a synchronous evaluation (`list()`, `len()`, `get()`) of an `aq()` QuerySet, or a QuerySet given to `aprefetch_related_objects()` |
 | `TransactionEscapeError` | Django's own connection was about to [write inside an open block](transactions.md#djangos-own-methods-are-not-part-of-the-block) |
 | `TransactionEscapeWarning` | it read there; a `RuntimeWarning` |
 

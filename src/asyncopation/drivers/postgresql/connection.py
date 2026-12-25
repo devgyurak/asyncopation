@@ -110,8 +110,11 @@ class PostgresConnection:
         try:
             async with self._raw.cursor() as cursor:
                 await _execute(cursor, sql, params)
-                rows = await cursor.fetchall() if _has_result(cursor) else None
-                return ExecResult(rowcount=cursor.rowcount, rows=rows)
+                if not _has_result(cursor):
+                    return ExecResult(rowcount=cursor.rowcount)
+                columns = tuple(column.name for column in cursor.description or ())
+                rows = await cursor.fetchall()
+                return ExecResult(rowcount=cursor.rowcount, rows=rows, columns=columns)
         except asyncio.CancelledError:
             await self._recover_from_cancel()
             raise

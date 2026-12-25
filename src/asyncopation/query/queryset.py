@@ -15,7 +15,7 @@ import functools
 import inspect
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.db.models import Manager, QuerySet
 
@@ -23,6 +23,7 @@ from asyncopation._django import query as dq
 from asyncopation._django.create import Base
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
 from asyncopation._django.managers import BaseManager
+from asyncopation._django.raw import RawQuerySet
 from asyncopation._django.versions import Caller
 from asyncopation.deletion.api import delete_queryset
 from asyncopation.engine.evaluate import evaluate_list
@@ -41,6 +42,7 @@ from asyncopation.engine.read import (
     evaluate_latest,
 )
 from asyncopation.errors import SyncEvaluationError
+from asyncopation.query.raw import AsyncRawQuerySet
 from asyncopation.relations.api import related_writes, relation_method, writes_relation
 from asyncopation.relations.common import Write
 from asyncopation.writes import api as writes
@@ -69,10 +71,6 @@ _DJANGO_COROUTINES = frozenset(
     for name, value in vars(QuerySet).items()
     if inspect.iscoroutinefunction(value) or inspect.isasyncgenfunction(value)
 )
-
-# Methods that exist on Django's QuerySet, are not evaluators with an async twin and would hand
-# back an object that bypasses the wrapper (`raw()` returns an unwrapped RawQuerySet).
-_UNSUPPORTED = frozenset({"raw"})
 
 # Synchronous evaluators (ADR-0006 Decision 2) -> the coroutine to await instead.
 _SYNC_EVALUATORS = {
@@ -489,6 +487,16 @@ class AsyncQuerySet:
         return f"<AsyncQuerySet of {self._queryset.model._meta.label} using {self._queryset.db!r}>"
 
     # -- proxying -----------------------------------------------------------------------------
+    if TYPE_CHECKING:  # `__getattr__` runs it: a QuerySet class may have a `raw()` of its own
+
+        def raw(
+            self,
+            raw_query: str,
+            params: Any = (),
+            translations: dict[str, str] | None = None,
+            using: str | None = None,
+        ) -> AsyncRawQuerySet: ...
+
     def __getattr__(self, name: str) -> Any:
         if name == "_queryset" or (name.startswith("__") and name.endswith("__")):
             # Not proxied: protocol lookups (copy, pickle) and an instance without its slot yet
@@ -505,8 +513,7 @@ class AsyncQuerySet:
 
 def refuse_blocked(name: str) -> None:
     """Raise for a name of the blocking tables (ADR-0006 Decision 2), also used by ``aobjects``
-    (ADR-0009 Decision 3): sync evaluators, Django's coroutines that are not implemented and
-    ``raw``."""
+    (ADR-0009 Decision 3): sync evaluators and Django's coroutines that are not implemented."""
     if name in _ITERATION_ADVICE:
         raise SyncEvaluationError(
             f"QuerySet.{name}() would run a blocking database query on the event loop; "
@@ -514,18 +521,12 @@ def refuse_blocked(name: str) -> None:
         )
     if name in _SYNC_EVALUATORS:
         raise _evaluation_error(f"QuerySet.{name}()", _SYNC_EVALUATORS[name])
-    if name in _UNSUPPORTED:
-        raise NotImplementedError(
-            f"AsyncQuerySet.{name}() is not supported: it returns an unwrapped RawQuerySet"
-        )
     if name in _DJANGO_COROUTINES:
         raise NotImplementedError(f"AsyncQuerySet.{name}() is not implemented yet")
 
 
 # Every name `refuse_blocked` raises for: `aobjects` refuses them before reading the manager.
-BLOCKED_NAMES = frozenset().union(
-    _ITERATION_ADVICE, _SYNC_EVALUATORS, _UNSUPPORTED, _DJANGO_COROUTINES
-)
+BLOCKED_NAMES = frozenset().union(_ITERATION_ADVICE, _SYNC_EVALUATORS, _DJANGO_COROUTINES)
 
 
 # The functions Django defines on QuerySet: a method (a bound method's function, or the class
@@ -569,6 +570,7 @@ def call_on_manager_queryset(manager: Any, name: str, args: Any, kwargs: dict[st
 
 
 def _unwrap(value: Any) -> Any:
+    # Not an `AsyncRawQuerySet`: Django's `__in` lookup iterates a RawQuerySet, which would run it synchronously.
     return value._queryset if isinstance(value, AsyncQuerySet) else value
 
 
@@ -586,6 +588,8 @@ def _wrap(value: Any, *operands: Any, own_method: bool = True) -> Any:
     QuerySet a user method returns): Django returns that same QuerySet and evaluating it makes no
     statement (``cached | none() is cached``), so the result shares it; ``alist()`` only reads that
     cache. The result is an ordinary wrapper, so its own ``all()`` re-queries as Django's does."""
+    if isinstance(value, RawQuerySet):
+        return AsyncRawQuerySet(value)
     if not isinstance(value, QuerySet):
         return value
     operands_held = [operand for operand in operands if value is _unwrap(operand)]
@@ -621,10 +625,15 @@ def aq(obj: Any) -> AsyncQuerySet:
     Everything else (a QuerySet you pass, or what a duck-typed ``get_queryset()`` returns) may be
     shared, so it is cloned and never touched; the clone keeps the sticky state. The one exception
     is a QuerySet whose result cache is filled (a related manager after ``prefetch_related``): it is
-    wrapped as it is, because ``alist()`` only reads that cache.
+    wrapped as it is, because ``alist()`` only reads that cache. A ``RawQuerySet`` gets an
+    :class:`AsyncRawQuerySet`; the annotation does not say so, because an overload for it would cost every argument
+    of type ``Any`` its return type (``aq(qs).raw(...)`` is typed).
     """
     if isinstance(obj, AsyncQuerySet):
         return obj
+    if isinstance(obj, (RawQuerySet, AsyncRawQuerySet)):
+        wrapped: Any = obj if isinstance(obj, AsyncRawQuerySet) else AsyncRawQuerySet(obj)
+        return wrapped
     if isinstance(obj, Manager):
         return manager_queryset(obj.get_queryset(), manager=obj)
     # The manager-level `aobjects` object (ADR-0009 Decision 7), found on its type: its instance

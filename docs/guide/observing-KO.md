@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/observing.md source-sha256=b30c808dabd3 -->
+<!-- i18n: source=docs/guide/observing.md source-sha256=9e6b6c5590d1 -->
 # 쿼리 관찰하기
 
 ## 옵저버
@@ -57,7 +57,7 @@ from asyncopation.testing import ExecResult
 
 
 async def no_writes(execute, sql, params, many, context):
-    if context["method"] == "fetch_all":
+    if context["method"] == "fetch_all" or sql.lstrip().upper().startswith("SELECT"):
         return await execute(sql, params, many, context)
     return ExecResult(rowcount=0)  # 모든 쓰기가 아무 행도 바꾸지 않은 척한다
 
@@ -67,7 +67,7 @@ with asyncopation.intercept(no_writes):
 ```
 
 `context`는 `{"alias", "method", "pinned"}`이다. 대체한 쿼리는 `fetch_all`이면 행의 리스트를, `execute`와
-`execute_many`면 `ExecResult`를 돌려준다. 프로세스 전체에는 `asyncopation.connection.add_interceptor(fn)`과
+`execute_many`면 `ExecResult`를 돌려준다. [`raw()`](reading-KO.md#직접-쓴-sql-raw) 쿼리는 `execute`로 실행되며, 대체하려면 결과의 `rows`와 `columns`를 채운다. 프로세스 전체에는 `asyncopation.connection.add_interceptor(fn)`과
 `remove_interceptor(fn)`을 쓴다.
 
 - 스트림과 트랜잭션 제어는 가로채지 않는다. 대체된 쿼리도 옵저버에는 원래 SQL로 보인다.

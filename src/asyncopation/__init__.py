@@ -5,7 +5,7 @@ re-implemented on top of native async drivers (psycopg3, asyncmy). See docs/arch
 
 ``setup`` / ``close`` / ``configure`` import ``asyncopation.connection`` when called, and ``observe``
 / ``intercept`` (ADR-0005), ``async_atomic`` / ``on_commit`` (ADR-0011), the query facade,
-``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``allow_django_connection`` (ADR-0016), ``asave`` / ``asave_base`` (ADR-0014), ``async_override`` / ``async_version_of`` / ``adelete_base`` / ``aq_base`` (ADR-0023) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
+``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``allow_django_connection`` (ADR-0016), ``asave`` / ``asave_base`` (ADR-0014), ``async_override`` / ``async_version_of`` / ``adelete_base`` / ``aq_base`` (ADR-0023) and the fetch API (``afetch``, ``aprefetch_related_objects``, ``AsyncFetch``, ``AFETCH_ONE``,
 ``AFETCH_PEERS``; ADR-0010) load on first access, so that ``import asyncopation`` (which Django does
 before the app registry is ready) imports neither Django nor a database driver.
 """
@@ -29,14 +29,24 @@ if TYPE_CHECKING:
     from asyncopation.connection.django_guard import allow_django_connection
     from asyncopation.connection.hooks import intercept, observe
     from asyncopation.deletion import adelete, adelete_base
-    from asyncopation.fetch import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
+    from asyncopation.fetch import (
+        AFETCH_ONE,
+        AFETCH_PEERS,
+        AsyncFetch,
+        afetch,
+        aprefetch_related_objects,
+    )
     from asyncopation.query import (
         AsyncModel,
         AsyncObjects,
         AsyncQuerySet,
+        AsyncRawQuerySet,
+        DeclaredQuery,
+        Param,
         aq,
         aq_base,
         arefresh_from_db,
+        declare,
     )
     from asyncopation.query.contenttypes import aprime_content_types
     from asyncopation.transaction import async_atomic, on_commit
@@ -49,7 +59,10 @@ __all__ = [
     "AsyncModel",
     "AsyncObjects",
     "AsyncQuerySet",
+    "AsyncRawQuerySet",
     "ConcurrentQueryError",
+    "DeclaredQuery",
+    "Param",
     "SyncEvaluationError",
     "TransactionEscapeError",
     "TransactionEscapeWarning",
@@ -57,6 +70,7 @@ __all__ = [
     "adelete_base",
     "afetch",
     "allow_django_connection",
+    "aprefetch_related_objects",
     "aprime_content_types",
     "aq",
     "aq_base",
@@ -68,6 +82,7 @@ __all__ = [
     "async_version_of",
     "close",
     "configure",
+    "declare",
     "intercept",
     "observe",
     "on_commit",
@@ -85,7 +100,11 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
             "AsyncModel",
             "AsyncObjects",
             "AsyncQuerySet",
+            "AsyncRawQuerySet",
+            "DeclaredQuery",
+            "Param",
             "arefresh_from_db",
+            "declare",
         ):
             from asyncopation import query
 
@@ -94,7 +113,13 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
             from asyncopation.query import contenttypes
 
             return contenttypes.aprime_content_types
-        if name in ("afetch", "AsyncFetch", "AFETCH_ONE", "AFETCH_PEERS"):
+        if name in (
+            "afetch",
+            "aprefetch_related_objects",
+            "AsyncFetch",
+            "AFETCH_ONE",
+            "AFETCH_PEERS",
+        ):
             from asyncopation import fetch
 
             return getattr(fetch, name)

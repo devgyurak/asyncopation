@@ -25,13 +25,14 @@ one view at a time.
 | `await Book.objects.aget(pk=1)` | `await Book.aobjects.aget(pk=1)` |
 | `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()` | the same name on `aq(qs)` or `aobjects` |
 | `await sync_to_async(lambda: book.author)()` | `await afetch(book, "author")` |
-| `await aprefetch_related_objects(books, "tags")` | `prefetch_related("tags")` on the QuerySet, or `afetch()` for a foreign key or one-to-one |
+| `await aprefetch_related_objects(books, "tags")` | the same with `from asyncopation import aprefetch_related_objects`; pass a list, not a QuerySet |
 | `await Book.objects.acreate(...)` | `await Book.aobjects.acreate(...)` |
 | `abulk_create()`, `abulk_update()`, `aupdate()`, `aget_or_create()`, `aupdate_or_create()` | the same name on `aq(qs)` or `aobjects` |
 | `await book.asave()` | `await asave(book)`, or unchanged on an [`AsyncModel`](writing.md#asyncmodel-djangos-spelling) |
 | `await qs.adelete()` | `await aq(qs).adelete()` |
 | `await book.adelete()` | `await adelete(book)`, or unchanged on an `AsyncModel` |
 | `await book.arefresh_from_db(fields=["price"])` | `await arefresh_from_db(book, fields=["price"])`, or unchanged on an `AsyncModel` |
+| `async for book in Book.objects.raw(sql)` | `async for book in aq(Book.objects).raw(sql)` |
 | `await author.books.acreate(...)` | `await aq(author.books).acreate(...)` |
 | `await book.tags.aadd(tag)`, `aset()`, `aremove()`, `aclear()` | the same names on `aq(book.tags)` |
 | `sync_to_async` around `transaction.atomic()` | `async with async_atomic():` |
@@ -74,7 +75,6 @@ Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either:
 - Databases: PostgreSQL, MySQL and MariaDB. SQLite and Oracle are not supported.
 - Django 6.1 only: Asyncopation uses internals of the ORM, so each Django minor needs its own release.
 - ASGI only: a pool belongs to an event loop, and under WSGI every async view runs in a loop of its own.
-- Not implemented: `raw()` and an async `prefetch_related_objects()`.
 - Refused with `NotImplementedError`, because the async version would skip your code: overrides of `save()`, `delete()` and of QuerySet or manager
   methods without a [declared async version](writing.md#queryset-and-manager-classes-with-their-own-methods), overrides of internal steps, and relation
   descriptors of your own.

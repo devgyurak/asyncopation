@@ -23,8 +23,7 @@ The methods are `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alat
   afterwards with [`afetch()`](relations.md).
 - **A synchronous evaluation** (`list(aq(qs))`, `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, a slice with a step such
   as `aq(qs)[::2]`) raises `asyncopation.SyncEvaluationError`.
-- **`raw()`** raises `NotImplementedError`, and so would an `a*` method that a later Django adds, until Asyncopation
-  has it.
+- **An `a*` method that a later Django adds** raises `NotImplementedError` until Asyncopation has it.
 
 ## How `aq()` treats your QuerySet
 
@@ -79,6 +78,35 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   it; the rows fetched for `prefetch_related()` can still be read in the outer block.
 - `prefetch_related()` and `afetch()` load relations for one chunk at a time.
 
+## Queries that run often: `declare()`
+
+Django builds and compiles a query again for every evaluation. For one that every request runs, declare it once, with
+a `Param` for each value that changes:
+
+```python
+from asyncopation import Param, declare
+
+book_by_pk = declare(Book.objects.select_related("author").filter(pk=Param("pk")))
+recent = declare(
+    Book.objects.filter(author=Param("author"), pages__gte=Param("pages")).order_by("-pk")[:20]
+)
+
+book = await book_by_pk.aget(pk=1)
+books = await recent.alist(author=1, pages=100)
+```
+
+`alist()`, `aget()` and `afirst()` give what they give for the QuerySet with those values, with Django's SQL, and take
+about half the CPU time in this library. `prefetch_related()`, `values()`, `only()` and slices work as usual.
+
+- A `Param` can be compared with a column by `=`, `__gt`, `__gte`, `__lt` and `__lte`. In a list (`__in`), a pattern, a boolean or JSON
+  field, a transform (`__year`), an expression, a union or a `Prefetch` it raises `NotImplementedError`.
+- `None` raises `ValueError`: `filter(field__isnull=True)` is another query. For a relation, pass the key and not the object.
+- Everything but the `Param`s is fixed when `declare()` runs. A manager that filters by the current tenant or a
+  `timezone.now()` in the QuerySet is evaluated once, at import: make it a `Param`.
+- With a time-zone function (`TruncDate`, `__date`), a subquery, a union, a filter on a window function, an expression, relation or
+  query class of your own, or a field class of your own in a constant or an expression, the result is right but the query is
+  compiled every time. Such a field that is only selected, ordered by or compared with a `Param` does not matter unless it has a `select_format()`.
+
 ## `ain_bulk()`
 
 `ain_bulk(field_name=...)` selects a `field_name` that `defer()` / `only()` left out together with the
@@ -106,7 +134,43 @@ Asyncopation loads (`await obj.afetch(...)`), whatever `fetch_mode()` the `Prefe
 for; and when the prefetch fails or is cancelled, the next `alist()` runs the whole QuerySet again. A
 prefetcher of your own (an attribute with a `get_prefetch_querysets` method) and a subclass of
 Django's related descriptors that overrides what builds its manager raise `NotImplementedError`.
-Outside an evaluation (`prefetch_related_objects()`) there is no async function yet.
+
+For objects you have already, `aprefetch_related_objects()` takes the same lookups. It is Django's `prefetch_related_objects()`:
+
+```python
+from asyncopation import aprefetch_related_objects
+
+await aprefetch_related_objects(authors, "books__tags")
+```
+
+The objects can come from `aq()` or from Django's own ORM, and must be of one model. What is loaded already is not
+loaded again, and what it loads raises on lazy access. Two differences from Django:
+
+- Pass loaded objects, such as the list `alist()` returned. A QuerySet raises `SyncEvaluationError`, unless it is one of
+  Django's that has its rows already.
+- Your own objects keep their fetch mode. What is read from them on the way of a lookup raises when it is not loaded, where
+  Django runs a query: a relation that a property of yours reads, or a generic foreign key whose object is loaded but whose key
+  has changed since.
+
+## Raw SQL: `raw()`
+
+```python
+books = await aq(Book.objects).raw("SELECT * FROM catalog_book WHERE pages > %s", [300]).alist()
+
+async for book in Book.aobjects.raw("SELECT id, title, pages * 2 AS twice FROM catalog_book"):
+    print(book.title, book.twice)
+```
+
+It takes the arguments of Django's `raw()` and answers the same objects ([ADR-0022](../adr/0022-raw-queries.md)). A column that is no field becomes an attribute. A field the
+statement leaves out raises when you read it, until `afetch()` loads it. `prefetch_related()` and `using()` work, and `aq()` also takes a
+`RawQuerySet` that you have. As in Django, pass values as parameters, never in the SQL text.
+
+- All rows are loaded at once, also by `async for`. For a large result use [`aiterator()`](#reading-many-rows-aiterator) of a normal query.
+- In a lookup, pass the rows: `filter(author__in=await authors.alist())`. The raw query itself raises `SyncEvaluationError` there.
+- A statement that returns no rows runs, and then raises `TypeError`.
+- A statement that writes and returns rows (`UPDATE ... RETURNING`) runs twice when two `alist()` calls run at the same time. A second call after the first has its
+  rows, also after a failed `prefetch_related()`, does not write again.
+- A subclass of `RawQuerySet` raises `NotImplementedError`.
 
 ## `aobjects`: the manager level
 

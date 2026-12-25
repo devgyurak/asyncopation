@@ -39,6 +39,9 @@ NO_DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
 MYSQL_FAMILY_ONLY = pytest.mark.skipif(VENDOR == "postgresql", reason="MySQL/MariaDB-specific SQL")
 MYSQL_ONLY = pytest.mark.skipif(VENDOR != "mysql", reason="MySQL-specific SQL")
 MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific SQL")
+DELETE_RETURNING_ONLY = pytest.mark.skipif(
+    VENDOR == "mysql", reason="MySQL has no DELETE ... RETURNING"
+)
 # MySQL cannot select from the table it updates (`update_can_self_select`): Django runs the
 # sub-select of an UPDATE through a join while compiling, which needs a connection.
 SELF_SELECT_UPDATE_ONLY = pytest.mark.skipif(

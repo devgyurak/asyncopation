@@ -127,8 +127,11 @@ def _noop_hook() -> None:
 def build_cases(
     pk: int, pg_version: int | None = None, settings_dict: dict[str, Any] | None = None
 ) -> dict[str, Case]:
-    from asyncopation import AFETCH_ONE, async_atomic, on_commit
+    from asyncopation import AFETCH_ONE, Param, async_atomic, declare, on_commit
     from harness.catalog.models import Author, Book, Tag
+
+    book_by_pk = declare(Book.objects.filter(pk=Param("pk")))
+    books_after = declare(Book.objects.filter(pk__gt=Param("pk"))[:20])
 
     async def core_aget() -> Any:
         return await Book.objects.aget(pk=pk)
@@ -153,6 +156,16 @@ def build_cases(
 
     async def aopt_list20() -> Any:
         return await Book.aobjects.all()[:20].alist()
+
+    # The same two reads with a filter, declared once (ADR-0020) and built for every call.
+    async def declared_aget() -> Any:
+        return await book_by_pk.aget(pk=pk)
+
+    async def declared_list20() -> Any:
+        return await books_after.alist(pk=0)
+
+    async def built_list20() -> Any:
+        return await Book.aobjects.filter(pk__gt=0)[:20].alist()
 
     # The N+1 page of the site (#16): 20 books and their authors, as Django core prefetches them, as
     # one `afetch()` loads them for every peer, and as 20 single loads.
@@ -204,6 +217,9 @@ def build_cases(
         "asyncopation.aget": aopt_aget,
         "asyncopation.gather3": aopt_gather3,
         "asyncopation.list20": aopt_list20,
+        "asyncopation.declared_aget": declared_aget,
+        "asyncopation.declared_list20": declared_list20,
+        "asyncopation.filtered_list20": built_list20,
         "core.books_with_authors": core_books_with_authors,
         "asyncopation.books_with_authors": aopt_books_with_authors,
         "asyncopation.books_with_authors_one": aopt_books_with_authors_one,
@@ -216,6 +232,11 @@ def build_cases(
         **write_micro.cases(pk),
         **compile_cases(pg_version, settings_dict),
     }
+
+
+def known_suffixes() -> set[str]:
+    """What ``--only`` accepts for the cases of `build_cases`; building them runs no query."""
+    return {name.split(".", 1)[1] for name in build_cases(0, None, None)}
 
 
 async def measure(case: Case, iterations: int, warmup: int) -> dict[str, Any]:
@@ -285,7 +306,7 @@ def main() -> None:
         "--only",
         default="",
         help=(
-            "comma separated case suffixes: aget,gather3,list20,books_with_authors,books_with_authors_one,prefetch_nested,compile_scope,key_filter1000,as_sql_scoped,"
+            "comma separated case suffixes: aget,gather3,list20,declared_aget,declared_list20,filtered_list20,books_with_authors,books_with_authors_one,prefetch_nested,compile_scope,key_filter1000,as_sql_scoped,"
             "as_sql_unscoped,empty_block,nested_savepoint,on_commit_x10,list20_in_block, hooks cases "
             "such as pinned_fetch.s0, fetch-mode cases such as alist1000 (both modes) or "
             "alist1000.raise_peers, deletion cases such as cascade_120 (both) or cascade_120.core, "
@@ -328,25 +349,9 @@ def main() -> None:
 
     pg_version = connection.pg_version if connection.vendor == "postgresql" else None  # sync probe
     only = {s for s in args.only.split(",") if s}
-    known = {
-        "aget",
-        "gather3",
-        "list20",
-        "books_with_authors",
-        "books_with_authors_one",
-        "prefetch_nested",
-        "compile_scope",
-        "key_filter1000",
-        "as_sql_scoped",
-        "as_sql_unscoped",
-        "empty_block",
-        "nested_savepoint",
-        "on_commit_x10",
-        "list20_in_block",
-    }
     unknown = sorted(
         only
-        - known
+        - known_suffixes()
         - driver_micro.known_suffixes()
         - driver_micro_mysql.known_suffixes()
         - hooks_micro.known_suffixes()

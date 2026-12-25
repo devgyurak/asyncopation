@@ -311,6 +311,13 @@ PORTED: Pins = {
         "8a14dbd265a90891",
     ),
     (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.set"): ("9acf8e2c0c8ed5fa",),
+    # raw() (#130, ADR-0022)
+    ("db/models/query.py", "RawModelIterable.__iter__"): ("5e935b7086a98487",),
+    ("db/models/query.py", "RawQuerySet.columns"): ("28f1321d8134167c",),
+    ("db/models/query.py", "RawQuerySet.model_fields"): ("433e7a2efcc5bd3c",),
+    ("db/models/query.py", "RawQuerySet.resolve_model_init_order"): ("dcd11508713566d5",),
+    ("db/models/sql/query.py", "RawQuery._execute_query"): ("41990cb99de202ff",),
+    ("db/models/sql/query.py", "RawQuery.get_columns"): ("7e10eaa9a3c71ffd",),
     # a default with a declared async version (#132, ADR-0023)
     ("db/models/fields/related.py", "ForeignKey.get_default"): ("a89efb9c3e7133b0",),
 }
@@ -452,6 +459,48 @@ REUSED: Pins = {
     # A plain model's instance is built without sending (ADR-0017): without a receiver it calls nothing.
     ("dispatch/dispatcher.py", "Signal.send"): ("fc3b21c229d2e006",),
     ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
+    # A declared query (#121, ADR-0020) runs only `process_rhs` again for another value: outside it, the SQL of
+    # these lookups reads the value for a boolean column only. The active time zone is read by `get_tzname` and,
+    # for `__year` of a `TimezoneMixin`, by `year_lookup_bounds_for_datetime_field`; `compile` sees every
+    # expression but those of an inner query (`get_qualify_sql`). `build_lookup` passes the resolved column, and
+    # no part of the filter's structure depends on the value of these lookups but None.
+    ("db/models/sql/query.py", "Query.build_lookup"): ("2b196c53056d44ec",),
+    ("db/models/sql/query.py", "Query.resolve_lookup_value"): ("4ca508fd14a48a06",),
+    ("db/models/sql/where.py", "WhereNode.as_sql"): ("9aabf33902709ddb",),
+    ("db/models/expressions.py", "BaseExpression.select_format"): ("cc19d1a0a7ea857e",),
+    ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
+    ("db/models/expressions.py", "OrderBy.as_sql"): ("3ff0546e30d070fd",),
+    ("db/models/lookups.py", "Lookup.get_source_expressions"): ("f352ea122f72430f",),
+    ("db/models/lookups.py", "Lookup.resolve_expression"): ("43d7003421b9feb8",),
+    ("db/models/lookups.py", "YearLookup.as_sql"): ("8b8ca8bd67fcfff7",),
+    ("db/models/lookups.py", "YearLookup.year_lookup_bounds"): ("184967eb0b5790d8",),
+    (
+        "db/backends/base/operations.py",
+        "BaseDatabaseOperations.year_lookup_bounds_for_datetime_field",
+    ): ("22dd5d095d943179",),
+    ("db/models/lookups.py", "Lookup.__init__"): ("d873a84d465df0e2",),
+    ("db/models/lookups.py", "Lookup.process_lhs"): ("04a0e2d8a45ec5ff",),
+    ("db/models/lookups.py", "Lookup.process_rhs"): ("ce48bbc52059bd90",),
+    ("db/models/lookups.py", "BuiltinLookup.process_lhs"): ("4e4ed9479c71f554",),
+    ("db/models/lookups.py", "BuiltinLookup.as_sql"): ("97f6b3f47bd6373f",),
+    ("db/models/lookups.py", "BuiltinLookup.get_rhs_op"): ("b0dc2f5aa1a75c14",),
+    ("db/models/lookups.py", "FieldGetDbPrepValueMixin.get_db_prep_lookup"): ("29c5fe94f132720e",),
+    ("db/models/lookups.py", "Exact.get_prep_lookup"): ("afc110107001bbb5",),
+    ("db/models/lookups.py", "Exact.as_sql"): ("c69c3de72c38cf18",),
+    ("db/models/lookups.py", "IntegerFieldOverflow.process_rhs"): ("34c3024487b39c91",),
+    ("db/models/lookups.py", "IntegerFieldFloatRounding.get_prep_lookup"): ("c7bbf06abff6ec17",),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.get_prep_lookup"): (
+        "c0097de386bbf328",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.as_sql"): ("029fab04c75d2ef3",),
+    ("db/models/functions/datetime.py", "TimezoneMixin.get_tzname"): ("5362101306f3cdd5",),
+    # A join runs `get_extra_restriction` of its relation, and reads the types of the two columns.
+    ("db/models/sql/datastructures.py", "Join.as_sql"): ("093506cec27b31bb",),
+    ("db/models/fields/reverse_related.py", "ForeignObjectRel.get_extra_restriction"): (
+        "a4503191e1e9ebdd",
+    ),
+    ("db/models/sql/compiler.py", "SQLCompiler.compile"): ("87286a65318f7851",),
+    ("db/models/sql/compiler.py", "SQLCompiler.get_qualify_sql"): ("326d2891d10ea622",),
     # Called by `prefetch_related` (#17): the related managers' own QuerySets and the filter of a
     # many-valued prefetch. No I/O once the caller loaded the deferred keys and cached the
     # ContentTypes (`relation_types`); `_filter_prefetch_queryset` compiles a sliced QuerySet's
@@ -550,11 +599,64 @@ REUSED: Pins = {
     (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._get_add_plan"): (
         "5275e4acc1472fac",
     ),
+    # raw() (#130, ADR-0022): `evaluate_raw` keeps the rows where it does, and `Prefetch` refuses the wrapper
+    # by its `_iterable_class`
+    ("db/models/query.py", "RawQuerySet._fetch_all"): ("915d3c16c8eeef80",),
+    ("db/models/query.py", "Prefetch.__init__"): ("e3400d2ce1086aa2",),
 }
 
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("db/models/lookups.py", "YearLookup.as_sql"): ("db/models/lookups.py", "Lookup.process_rhs"),
+    ("db/models/lookups.py", "YearLookup.year_lookup_bounds"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    (
+        "db/backends/base/operations.py",
+        "BaseDatabaseOperations.year_lookup_bounds_for_datetime_field",
+    ): ("db/models/lookups.py", "Lookup.process_rhs"),
+    ("db/models/expressions.py", "Value.as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLCompiler.compile",
+    ),
+    ("db/models/sql/where.py", "WhereNode.as_sql"): (
+        "db/models/sql/compiler.py",
+        "SQLCompiler.compile",
+    ),
+    ("db/models/lookups.py", "BuiltinLookup.process_lhs"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "BuiltinLookup.as_sql"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "BuiltinLookup.get_rhs_op"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "FieldGetDbPrepValueMixin.get_db_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "IntegerFieldOverflow.process_rhs"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/lookups.py", "IntegerFieldFloatRounding.get_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.get_prep_lookup"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
+    ("db/models/fields/related_lookups.py", "RelatedLookupMixin.as_sql"): (
+        "db/models/lookups.py",
+        "Lookup.process_rhs",
+    ),
     ("dispatch/dispatcher.py", "_run_parallel"): ("dispatch/dispatcher.py", "Signal.asend"),
     ("dispatch/dispatcher.py", "_restore_context"): ("dispatch/dispatcher.py", "Signal.asend"),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.as_sql"): (
@@ -663,6 +765,7 @@ PORT_FILES = (
     "_django/relations.py",
     "relations/many.py",
     "relations/reverse.py",
+    "_django/raw.py",
 )
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)

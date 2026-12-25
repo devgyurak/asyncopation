@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=e23134e3091e -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=8795285f66e8 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -10,7 +10,12 @@
 | `aq(queryset_or_manager)` | QuerySet, 매니저, related manager를 감싼 [`AsyncQuerySet`](reading-KO.md) |
 | `AsyncObjects()` | 모델의 [`aobjects = AsyncObjects()`](reading-KO.md#aobjects-매니저-수준). 고칠 수 없는 모델은 `AsyncObjects.attach(Model)`. 직접 만드는 async 매니저 메서드는 서브클래스에 둔다 |
 | `AsyncQuerySet` | `aq()`가 돌려주는 타입. 직접 만들지 않는다 |
+| `declare(queryset)` | [한 번 컴파일해](reading-KO.md#자주-실행하는-쿼리-declare) 다른 값으로 평가하는 쿼리 |
+| `Param(name)` | 그 안에서 값이 들어갈 자리 |
+| `DeclaredQuery` | `declare()`가 돌려주는 것. `await q.alist(**values)`, `q.aget(**values)`, `q.afirst(**values)` |
+| `AsyncRawQuerySet` | [`raw()`](reading-KO.md#직접-쓴-sql-raw)가 돌려주는 타입. `RawQuerySet`을 받은 `aq()`도 이것을 돌려준다 |
 | `await afetch(instance, name, *, mode=AFETCH_PEERS)` | [관계나 지연 필드](relations-KO.md)를 로드해 돌려준다 |
+| `await aprefetch_related_objects(instances, *lookups)` | 이미 로드된 객체에 쓰는 [`prefetch_related()`](reading-KO.md#prefetch_related) |
 | `AFETCH_PEERS`, `AFETCH_ONE` | 같은 쿼리가 로드한 모든 객체에 대해 로드하거나, 이 객체만 로드한다 |
 | `AsyncFetch()` | 모델에 `afetch = AsyncFetch()`를 두면 `await obj.afetch(name)`을 쓸 수 있다. `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing-KO.md) |
@@ -32,7 +37,7 @@
 | `intercept(fn)` | `with intercept(fn):`이 모든 문장을 async 함수로 감싼다 |
 | `allow_django_connection()` | `with allow_django_connection():` 안에서는 열린 블록에서도 [Django 자체 연결](transactions-KO.md#일부러-블록을-벗어나기)로 쓸 수 있다 |
 | `ConcurrentQueryError` | 한 태스크에 속한 연결을 다른 태스크가 쓰거나, 사용 중에 다시 썼다 |
-| `SyncEvaluationError` | `aq()` QuerySet을 동기로 평가했다(`list()`, `len()`, `get()`) |
+| `SyncEvaluationError` | `aq()` QuerySet을 동기로 평가했거나(`list()`, `len()`, `get()`), `aprefetch_related_objects()`에 QuerySet을 넘겼다 |
 | `TransactionEscapeError` | Django 자체 연결이 [열린 블록 안에서 쓰려고](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다) 했다 |
 | `TransactionEscapeWarning` | 거기서 읽었다. `RuntimeWarning`이다 |
 
@@ -41,6 +46,7 @@
 | | 메서드 |
 |---|---|
 | 읽기 | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
+| 직접 쓴 SQL | [`raw()`](reading-KO.md#직접-쓴-sql-raw). `alist()`, `async for`, `prefetch_related()`, `using()`을 가진 `AsyncRawQuerySet` |
 | 쓰기 | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
 | related manager만 | `aq(book.tags)`의 [`aadd()`, `aremove()`, `aclear()`, `aset()`](writing-KO.md#관계에-넣고-빼기) |
 | `AsyncQuerySet`만 | `adelete()`, `async for`, 슬라이싱, `\|`, `&`, `^`, `.queryset`(안에 든 Django QuerySet) |

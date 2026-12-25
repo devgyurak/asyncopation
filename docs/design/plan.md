@@ -316,6 +316,8 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 
 - [x] Async port of `prefetch_related` (`Prefetch` objects, `to_attr`, nested lookups, every relation, GenericForeignKey through the ContentType cache halves of `_django.contenttypes`), run by every evaluation (#17)
 - [x] `aq()` of related managers matches the sync managers on PostgreSQL, MySQL and MariaDB: reverse FK, many-to-many both ways, composite-pk reverse FK, empty and generic relations, every evaluator and filter chaining, unsaved instances, prefetched M2M and generic caches read without a statement; `aprime_content_types()` fills Django's ContentType cache on our executor, the cold-cache limits pinned (#18, [ADR-0012](../adr/0012-content-type-cache-priming.md))
+- [x] `aprefetch_related_objects()` for objects that are loaded already (#131)
+- [x] `raw()`: an `AsyncRawQuerySet` with `alist()`, `async for`, `prefetch_related()` and `using()` (#130, [ADR-0022](../adr/0022-raw-queries.md), Proposed)
 - [x] The rest of the read API: `aiterator` (streamed, a peers list and a prefetch per chunk), `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk`, `aexplain` (PR #103)
 
 ### Phase 5 checklist (writes and transactions)
@@ -337,6 +339,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] Relation loads build the `IN` list of a one-column key directly, with Django's SQL (#117)
 - [x] Instances of a plain model are built without `Model.__init__` (#118, [ADR-0017](../adr/0017-plain-model-instances.md), Proposed)
 - [x] ASGI handler and Django's middlewares without a thread per request (#119, [ADR-0018](../adr/0018-asgi-handler.md), Proposed)
+- [x] `declare()` and `Param`: a query compiled once and evaluated with other values (#121, [ADR-0020](../adr/0020-declared-queries.md), Proposed)
 - [x] MySQL/MariaDB: borrows get a pooled connection in the order they asked (#115, ADR-0001 Decision 8)
 - [x] User documentation (#25), MySQL setup notes (#37): the user guide in `docs/guide/` (English and Korean), a short README, tests that compile the examples and check links and public names
 

@@ -387,8 +387,8 @@ names = [
     "add_ordering",
     "explain_info",
 ]
-used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/in_bulk.py", "src/asyncopation/engine/cores.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py"]
-reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `delete_query_of` clears the delete query's deferred loading, ADR-0013 Decision 1; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does; the ported `in_bulk` (`_django.in_bulk`) reads `is_sliced` as Django does and takes its `field_name` out of `deferred_loading`, the ported `_earliest` (`_django.reads`) replaces the ordering, `explain_info` is set for `aexplain()` and read back by `engine.cores.explain_core`, and the deferred-field loads refuse a base manager whose QuerySet has `select_for_update` set (ADR-0010 Decision 2)"
+used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/in_bulk.py", "src/asyncopation/engine/cores.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/_django/params.py"]
+reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `delete_query_of` clears the delete query's deferred loading, ADR-0013 Decision 1; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does; the ported `in_bulk` (`_django.in_bulk`) reads `is_sliced` as Django does and takes its `field_name` out of `deferred_loading`, the ported `_earliest` (`_django.reads`) replaces the ordering, `explain_info` is set for `aexplain()` and read back by `engine.cores.explain_core`, and the deferred-field loads refuse a base manager whose QuerySet has `select_for_update` set (ADR-0010 Decision 2); `annotations`, `combinator` and `where` are read to find every `Param` of a declared query (ADR-0020 Decision 3)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -401,8 +401,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["get_converters", "apply_converters", "has_composite_fields", "composite_fields_to_tuples"]
-used_by = ["src/asyncopation/_django/aggregation.py"]
-reason = "The conversion of the aggregation row after execution, as get_aggregation does it (converters / composite fields; no I/O)"
+used_by = ["src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/raw.py"]
+reason = "The conversion of the aggregation row after execution, as get_aggregation does it, and of the rows of a raw query, as RawModelIterable does it (converters / composite fields; no I/O)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1247,8 +1247,8 @@ verified_against = "6.1.3"
 [[internal]]
 module = "django.db.models.sql.query"
 names = ["Query"]
-used_by = ["src/asyncopation/_django/update.py"]
-reason = "`query.chain(klass=Query)`: the pk SELECT of the ported pre_sql_setup is a plain Query"
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/params.py"]
+reason = "`query.chain(klass=Query)`: the pk SELECT of the ported pre_sql_setup is a plain Query; a declared query recognizes the queries inside its expressions by the class (ADR-0020)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1267,8 +1267,8 @@ names = [
     "order_by",
     "get_meta",
 ]
-used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py"]
-reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`)"
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/params.py"]
+reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1297,6 +1297,20 @@ owner = "django.db.models.options.Options"
 names = ["get_path_to_parent", "is_composite_pk"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "The ported pre_sql_setup: which ancestor pks the pk SELECT reads (the pk chain to each related update's model) and whether a row is the pk itself (composite pk)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.sql.datastructures.Join"
+names = ["join_field"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.fields.reverse_related.ForeignObjectRel"
+names = ["path_infos"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The last step's `target_fields` hold the key that prepares a constant compared with the relation, here from the other side (`RelatedLookupMixin.get_prep_lookup`, pinned); `ForeignObject` has the same attribute for its own side: its class decides whether a declared query is kept (ADR-0020)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1822,4 +1836,90 @@ module = "django.contrib.auth.middleware"
 names = ["AuthenticationMiddleware"]
 used_by = ["src/asyncopation/_django/auth_middleware.py"]
 reason = "Base class of ours: `request.user` and `request.auser` are prepared, not loaded (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+# -- Declared queries (#121, ADR-0020) ---------------------------------------------------------------
+[[internal]]
+module = "django.db.models.expressions"
+names = ["BaseExpression", "Col", "OrderBy"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "An `OrderBy` has the type of what it orders by and runs none of its field's code. `Param` is an expression, so that `filter()` keeps it; a `Param` is only compared with a `Col`. The SQL of Django's own expressions depends on the expression, the server and nothing else, but for `TimezoneMixin` and queries with a compiler of their own"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.lookups"
+names = ["Exact", "Lookup"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The comparisons a `Param` can be in are the ones of this module: their SQL reads the value in `process_rhs`, which is run for every value, and otherwise only for a boolean column, which is refused (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.fields.related_lookups"
+names = ["*"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The comparisons of a foreign key, as above (AST pinned in `REUSED`)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.sql.datastructures"
+names = ["Join"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "A join calls `get_extra_restriction()` of its relation when it is compiled: a declared query that joins along a relation class of the project is compiled at every evaluation"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.functions.datetime"
+names = ["TimezoneMixin"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "Its SQL names the active time zone: a declared query with one is compiled at every evaluation"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.expressions.BaseExpression"
+names = ["_output_field_or_none"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The field whose methods compiling the expression calls: a query that runs those of a project's field is compiled at every evaluation (ADR-0020 Decision 6)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.sql.query.Query"
+names = ["combined_queries"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The arms of a union, read to find every `Param` when a query is declared (ADR-0020 Decision 3)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.sql.compiler.SQLCompiler"
+names = ["compile", "qualify"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "`compile` is replaced on one compiler during its `as_sql()`, to see every expression it compiles; those of an inner query go through another compiler, so a query with a filter on a window function (`qualify`) or a `combinator` is compiled at every evaluation (ADR-0020 Decision 6). AST of `compile` and `get_qualify_sql` pinned in `REUSED`"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.query"
+names = ["RawQuerySet"]
+used_by = ["src/asyncopation/_django/raw.py", "src/asyncopation/_django/query.py"]
+reason = "`aq()` recognises and clones the object `raw()` returns (`_clone()`, the fetch mode set in place on the clone, ADR-0022); `runs_a_query` recognises one among the objects given to `aprefetch_related_objects()`: iterating it would run its query synchronously (ADR-0010 Decision 6)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.query"
+names = ["RawModelIterable"]
+used_by = ["src/asyncopation/_django/raw.py"]
+reason = "`RawModelIterable.__iter__`, `RawQuerySet.resolve_model_init_order`, `RawQuerySet.columns` and `RawQuerySet.model_fields` are ported in `instances`, around the driver's rows and column names (ADR-0022)"
+ported = true
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.sql.query"
+names = ["RawQuery"]
+used_by = ["src/asyncopation/_django/raw.py"]
+reason = "`RawQuery._execute_query` (the adaptation of the parameters) and `RawQuery.get_columns` are ported in `statement` and `instances`; the class is imported to refuse a subclass, and the object never executes (ADR-0022)"
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.query.RawQuerySet"
+names = ["_result_cache", "_prefetch_done", "_prefetch_related_lookups", "_fetch_mode", "_clone"]
+used_by = ["src/asyncopation/_django/raw.py", "src/asyncopation/_django/query.py"]
+reason = "Read and written as those of a QuerySet: the rows, the lookups that still have to run, the mode of the instances (ADR-0022); `_clone()` drops the mode, so it is set on the clone; `runs_a_query` reads them as `RawQuerySet._fetch_all` does"
 verified_against = "6.1.3"

@@ -80,7 +80,7 @@ async def add_book(title, author, user):
 Four rules hold for all of them:
 
 - **Load what the response reads.** A schema or serializer reads attributes such as `book.author.name`. Without `select_related("author")` that
-  raises `FieldFetchBlocked` instead of querying once per book. The same goes for what a permission reads from the object. django-ninja shows it inside a pydantic `ValidationError`: look for
+  raises `FieldFetchBlocked` instead of querying once per book ([django-bolt](#django-bolt) has exceptions). The same goes for what a permission reads from the object. django-ninja shows it inside a pydantic `ValidationError`: look for
   `FieldFetchBlocked` in its text.
 - **Return rows, not a QuerySet**, unless an adapter takes it: end with `await ....alist()`.
 - **`aget_object_or_404(Book.aobjects, pk=...)`**, not `aget_object_or_404(Book, pk=...)`: the second one queries through Django's ORM, in a thread.
@@ -281,8 +281,8 @@ async def create_book(request, data: BookIn):
 
 ## django-bolt
 
-Bolt serves its API with a Rust server of its own (`python -m django runbolt`), not through ASGI. Add `"django_bolt"` to `INSTALLED_APPS` and
-`BOLT_API = ["library.bolt_api:api"]`. The adapter (`bolt_adapter.py`) is for the pagination, which fails with an `aq()` QuerySet and queries Django's in a thread:
+Bolt serves its API with a Rust server of its own (`python -m django runbolt`), not through ASGI. Its settings (`bolt_settings.py`) are those above with `"django_bolt"` in
+`INSTALLED_APPS` and `BOLT_API = ["library.bolt_api:api"]`; a module of their own, because the app also changes which thread `sync_to_async()` uses under ASGI. The adapter (`bolt_adapter.py`) is for the pagination, which fails with an `aq()` QuerySet and queries Django's in a thread:
 
 ```python
 from django_bolt.pagination import LimitOffsetPagination
@@ -291,16 +291,23 @@ from asyncopation import aq
 
 
 class NativePagination(LimitOffsetPagination):
-    """`@paginate(NativePagination)`: for `aobjects`, `aq()` and Django's own QuerySets."""
+    """`@paginate(NativePagination)`: for QuerySets of `aobjects`, `aq()` and Django."""
 
     page_size = 20
     max_page_size = 100
 
+    async def paginate_queryset(self, queryset, request, **params):
+        return await super().paginate_queryset(aq(queryset).all(), request, **params)
+
+    # The next two are private methods of django-bolt 0.14.
     async def _get_queryset_count(self, queryset):
-        return await aq(queryset).acount()
+        return await queryset.acount()
 
     async def _evaluate_queryset_slice(self, queryset):
-        return await aq(queryset).alist()
+        prepare = getattr(self.serializer_class, "_prepare_queryset", None)
+        if prepare is not None:  # a Serializer of bolt: load what it reads, or bolt does it per row
+            queryset = prepare(queryset)
+        return await queryset.alist()
 ```
 
 The API:
@@ -372,17 +379,20 @@ async def get_book(book_id: int) -> BookOut:
 
 
 @api.post("/books", status_code=201)
-async def create_book(data: BookIn, user=Depends(current_user)) -> BookOut:
+async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  # the key first
     return BookOut.of(await add_book(data.title, data.author, user))
 ```
 
 - **Every worker thread has an event loop and so a pool of its own**: count `max_size` × `--workers` × `--processes` connections. The pool opens with the first
-  query of the worker, which Asyncopation logs as a warning. `asyncopation.setup()` in bolt's `lifespan` does not help: that runs in another event loop.
-- **Use more `--processes`, not more `--workers`**, also on free-threaded Python, where bolt starts a worker per CPU by default. The threads
-  get in each other's way in objects that Django shares, such as `Model._meta`: with Python 3.14t, four workers answered fewer list requests than one. More workers help only when your views compute a lot in Python
-  ([measurements](../free-threading.md)).
-- `APIKeyAuthentication` knows only the keys in the settings, so the example has a dependency that asks the database. `JWTAuthentication` reads the user with Django's
-  ORM.
+  query of the worker, which Asyncopation logs as a warning. `asyncopation.setup()` in bolt's `lifespan` does not help: that runs in another event loop. Bolt has no hook to close
+  the pools either; at the end of the process, after its last requests, their connections end with it.
+- **Use `--processes` for more CPUs.** With the GIL, more `--workers` do not compute at the same time. On free-threaded Python bolt starts a worker per CPU by default: pass
+  `--workers 1` with more processes there too, unless your views compute a lot in Python. In our [measurements](../free-threading.md) four workers answered fewer list requests than one.
+- **Build the response yourself, as `BookOut.of()` does, or load every relation.** When a response type is a `Serializer` of bolt or a `Struct` with a nested one, bolt loads
+  a relation that is missing with Django's ORM in a thread, for a `Serializer` once per row. The response does not show it. The pagination adapter loads what a `Serializer`
+  reads; for a nested `Struct` it raises `FieldFetchBlocked`.
+- `APIKeyAuthentication` takes a fixed set of keys, so the example has a dependency that asks the database. `JWTAuthentication` checks the token without a query, but
+  `request.user` and `await request.auser()` read the user with Django's ORM; for `auser()`, override `get_user()` in a subclass.
 
 ## adrf
 

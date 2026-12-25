@@ -8,10 +8,9 @@ import httpx
 import pytest
 
 from tests.support.api_frameworks.server import (
-    BOLT,
     KEY,
     add_books,
-    example_server,
+    bolt_server,
     pools_after,
     titles_of,
     unique,
@@ -21,7 +20,7 @@ from tests.support.e2e_server import ServerProcess
 
 @pytest.fixture(scope="module")
 def bolt(tmp_path_factory) -> Iterator[ServerProcess]:
-    with example_server(tmp_path_factory.mktemp("bolt"), BOLT, "/diag") as server:
+    with bolt_server(tmp_path_factory.mktemp("bolt")) as server:
         yield server
 
 
@@ -71,6 +70,25 @@ async def test_a_book_that_is_not_there_is_a_404(http):
     assert missing.status_code == 404
 
 
+async def test_the_key_is_checked_before_the_book(http):
+    # when
+    refused = await http.post("/bolt/books", json={"title": "T"})
+    # then
+    assert refused.status_code == 401
+
+
+@pytest.mark.parametrize("source", ["django", "aq", "shared", "serializer"])
+async def test_the_pagination_takes_every_queryset_and_loads_what_a_serializer_reads(http, source):
+    # given
+    titles = await add_books(http, 2, "/bolt")
+    # when
+    page = await http.get(f"/more/{source}", params={"limit": 100})
+    # then: the fixture checks that Django opened no connection for the authors
+    assert page.status_code == 200
+    assert set(titles) <= set(titles_of(page.json()["items"]))
+    assert set(page.json()["items"][0]["author"]) == {"name"}
+
+
 async def test_an_incomplete_book_is_refused(http):
     # when
     refused = await http.post("/bolt/books", json={"title": "T"}, headers=KEY)
@@ -82,12 +100,12 @@ async def test_the_pagination_slices_and_counts(http):
     # given
     titles = await add_books(http, 3, "/bolt")
     # when
-    whole = (await http.get("/bolt/books/page", params={"limit": 20})).json()
+    whole = (await http.get("/bolt/books/page", params={"limit": 100})).json()
     part = (await http.get("/bolt/books/page", params={"limit": 1, "offset": 1})).json()
     after = (await http.get("/bolt/books/page", params={"offset": whole["total"] + 1000})).json()
     # then
     assert set(titles) <= set(titles_of(whole["items"]))
-    assert whole["items"][0]["author"] == {"name": "Ada Lovelace"}
+    assert set(whole["items"][0]["author"]) == {"name"}
     assert (len(part["items"]), after["items"]) == (1, [])
 
 

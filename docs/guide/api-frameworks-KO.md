@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=2595c6b32de5 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=a1f8dbe09d45 -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -81,7 +81,7 @@ async def add_book(title, author, user):
 모두에 해당하는 규칙 네 가지:
 
 - **응답이 읽는 것을 미리 로드한다.** 스키마와 시리얼라이저는 `book.author.name` 같은 속성을 읽는다. `select_related("author")`가 없으면
-  책마다 쿼리하는 대신 `FieldFetchBlocked`가 난다. 권한 클래스가 객체에서 읽는 것도 마찬가지다. django-ninja에서는 이 에러가 pydantic `ValidationError`에 감싸여 나오므로 메시지에서
+  책마다 쿼리하는 대신 `FieldFetchBlocked`가 난다([django-bolt](#django-bolt)에는 예외가 있다). 권한 클래스가 객체에서 읽는 것도 마찬가지다. django-ninja에서는 이 에러가 pydantic `ValidationError`에 감싸여 나오므로 메시지에서
   `FieldFetchBlocked`를 찾는다.
 - 어댑터가 받는 경우가 아니면 **QuerySet이 아니라 행을 반환한다**: `await ....alist()`로 끝낸다.
 - **`aget_object_or_404(Book, pk=...)`가 아니라 `aget_object_or_404(Book.aobjects, pk=...)`**: 앞의 것은 스레드에서 Django ORM으로 쿼리한다.
@@ -282,8 +282,8 @@ async def create_book(request, data: BookIn):
 
 ## django-bolt
 
-bolt는 ASGI가 아니라 자체 Rust 서버(`python -m django runbolt`)로 API를 제공한다. `INSTALLED_APPS`에 `"django_bolt"`를, 설정에
-`BOLT_API = ["library.bolt_api:api"]`를 더한다. 어댑터(`bolt_adapter.py`)는 페이지네이션용이다. 기본 페이지네이션은 `aq()` QuerySet을 받으면 실패하고, Django의
+bolt는 ASGI가 아니라 자체 Rust 서버(`python -m django runbolt`)로 API를 제공한다. 설정(`bolt_settings.py`)은 위의 설정에
+`INSTALLED_APPS`의 `"django_bolt"`와 `BOLT_API = ["library.bolt_api:api"]`를 더한 것이다. 이 앱은 ASGI에서 `sync_to_async()`가 쓰는 스레드도 바꾸므로 모듈을 따로 둔다. 어댑터(`bolt_adapter.py`)는 페이지네이션용이다. 기본 페이지네이션은 `aq()` QuerySet을 받으면 실패하고, Django의
 QuerySet은 스레드에서 쿼리한다:
 
 ```python
@@ -293,16 +293,23 @@ from asyncopation import aq
 
 
 class NativePagination(LimitOffsetPagination):
-    """`@paginate(NativePagination)`: for `aobjects`, `aq()` and Django's own QuerySets."""
+    """`@paginate(NativePagination)`: for QuerySets of `aobjects`, `aq()` and Django."""
 
     page_size = 20
     max_page_size = 100
 
+    async def paginate_queryset(self, queryset, request, **params):
+        return await super().paginate_queryset(aq(queryset).all(), request, **params)
+
+    # The next two are private methods of django-bolt 0.14.
     async def _get_queryset_count(self, queryset):
-        return await aq(queryset).acount()
+        return await queryset.acount()
 
     async def _evaluate_queryset_slice(self, queryset):
-        return await aq(queryset).alist()
+        prepare = getattr(self.serializer_class, "_prepare_queryset", None)
+        if prepare is not None:  # a Serializer of bolt: load what it reads, or bolt does it per row
+            queryset = prepare(queryset)
+        return await queryset.alist()
 ```
 
 API:
@@ -374,17 +381,20 @@ async def get_book(book_id: int) -> BookOut:
 
 
 @api.post("/books", status_code=201)
-async def create_book(data: BookIn, user=Depends(current_user)) -> BookOut:
+async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  # the key first
     return BookOut.of(await add_book(data.title, data.author, user))
 ```
 
-- **worker 스레드마다 이벤트 루프가 따로 있어서 풀도 따로 생긴다**: 커넥션 수는 `max_size` × `--workers` × `--processes`로 잡는다. 풀은 worker의 첫 쿼리에서 열리고
-  Asyncopation이 이를 경고로 남긴다. bolt의 `lifespan`에서 `asyncopation.setup()`을 불러도 소용없다. 다른 이벤트 루프에서 돌기 때문이다.
-- **`--workers`가 아니라 `--processes`를 늘린다.** bolt가 기본으로 CPU마다 worker를 띄우는 free-threaded Python에서도 그렇다. `Model._meta`처럼 Django가 공유하는
-  객체에서 스레드가 서로를 막는다: Python 3.14t로 재 보니 worker 4개가 1개보다 목록 요청을 적게 처리했다. worker를 늘리는 것은
-  뷰가 Python 계산을 많이 할 때만 도움이 된다([측정 결과](../free-threading.md)).
-- `APIKeyAuthentication`은 설정에 적은 키만 알기 때문에 예제는 데이터베이스에 묻는 dependency를 쓴다. `JWTAuthentication`은 Django ORM으로 사용자를
-  읽는다.
+- **워커 스레드마다 이벤트 루프가 따로 있어서 풀도 따로 생긴다**: 연결 수는 `max_size` × `--workers` × `--processes`로 잡는다. 풀은 워커의 첫 쿼리에서 열리고
+  Asyncopation이 이를 경고로 남긴다. bolt의 `lifespan`에서 `asyncopation.setup()`을 불러도 소용없다. 다른 이벤트 루프에서 돌기 때문이다. bolt에는 풀을 닫을 곳도
+  없다. 프로세스가 마지막 요청을 마치고 끝날 때 연결도 함께 끝난다.
+- **CPU를 더 쓰려면 `--processes`를 늘린다.** GIL이 있으면 `--workers`를 늘려도 동시에 계산하지 않는다. free-threaded Python에서는 bolt가 기본으로 CPU마다 워커를 띄운다.
+  뷰가 Python 계산을 많이 하지 않으면 거기서도 `--workers 1`을 주고 프로세스를 늘린다. [측정](../free-threading.md)에서는 워커 4개가 1개보다 목록 요청을 적게 처리했다.
+- **`BookOut.of()`처럼 응답을 직접 만들거나 관계를 모두 로드한다.** 응답 타입이 bolt의 `Serializer`이거나 다른 `Struct`를 품은 `Struct`이면, 로드하지 않은 관계를 bolt가
+  스레드에서 Django ORM으로 읽는다. `Serializer`는 행마다 한 번씩 읽는다. 응답만 봐서는 알 수 없다. 페이지네이션 어댑터는 `Serializer`가 읽는 것을 미리
+  로드하고, 중첩된 `Struct`에는 `FieldFetchBlocked`를 낸다.
+- `APIKeyAuthentication`은 정해진 키 집합만 받으므로 예제는 데이터베이스에 묻는 dependency를 쓴다. `JWTAuthentication`은 쿼리 없이 토큰을 확인하지만
+  `request.user`와 `await request.auser()`는 Django ORM으로 사용자를 읽는다. `auser()`는 상속한 클래스에서 `get_user()`를 재정의하면 된다.
 
 ## adrf
 

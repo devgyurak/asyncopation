@@ -209,7 +209,7 @@ def _wait_healthy(server: ServerProcess, timeout: float, health: str = "/health/
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if server.proc.poll() is not None:
-            raise RuntimeError(f"uvicorn exited early:\n{server.log()}")
+            raise RuntimeError(f"the server exited early:\n{server.log()}")
         try:
             if httpx.get(f"{server.url}{health}", timeout=1).status_code == 200:
                 return
@@ -218,7 +218,7 @@ def _wait_healthy(server: ServerProcess, timeout: float, health: str = "/health/
         time.sleep(0.1)
     server.proc.kill()
     server.proc.wait(timeout=5)  # reap it: no zombie, and the log is complete
-    raise RuntimeError(f"uvicorn not healthy after {timeout}s:\n{server.log()}")
+    raise RuntimeError(f"the server is not healthy after {timeout}s:\n{server.log()}")
 
 
 class RecordingProc:

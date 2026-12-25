@@ -7,7 +7,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +28,10 @@ _ENV = {
 
 @contextmanager
 def example_server(
-    log_dir: Path, command: Sequence[str] = (), health: str = "/diag/"
+    log_dir: Path,
+    command: Sequence[str] = (),
+    health: str = "/diag/",
+    settings: str = "tests.support.api_frameworks.settings",
 ) -> Generator[ServerProcess]:
     prepare = [sys.executable, "-m", "tests.support.api_frameworks.database"]
     subprocess.run(prepare, cwd=ROOT, env=os.environ | _ENV, check=True, timeout=60)
@@ -39,12 +42,17 @@ def example_server(
         app="tests.support.api_frameworks.asgi:application",
         command=command,
         health=health,
-        env=_ENV,
+        env={**_ENV, "DJANGO_SETTINGS_MODULE": settings},
     )
     try:
         yield server
     finally:
         server.stop()
+
+
+def bolt_server(log_dir: Path) -> AbstractContextManager[ServerProcess]:
+    settings = "tests.support.api_frameworks.bolt_settings"
+    return example_server(log_dir, BOLT, "/diag", settings)
 
 
 async def what_left_the_loop(http: httpx.AsyncClient, *requests: dict[str, Any]) -> dict[str, int]:

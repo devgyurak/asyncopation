@@ -52,7 +52,7 @@ e2e = ["uvicorn[standard]>=0.54", "gunicorn>=27.0", "httpx>=0.28", "psutil>=7.2"
 mysql-sync = ["mysqlclient>=2.3"]
 # The API frameworks of `examples/api_frameworks`, whose code is in docs/guide/api-frameworks.md. Only its e2e
 # tests and the type check need them (`make test-e2e` and `make typecheck` install the group).
-# django-modern-rest and adrf are below 1.0, so each minor version is taken by hand.
+# django-modern-rest, django-bolt and adrf are below 1.0, so each minor version is taken by hand.
 examples = [
     "adrf>=0.1.14,<0.2",
     "django-ninja>=1.8,<2",

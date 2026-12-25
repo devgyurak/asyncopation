@@ -11,7 +11,7 @@ psycopg needs the PostgreSQL client library (libpq) on the machine; `pip install
 On MySQL and MariaDB Django needs `mysqlclient` as before, see [MySQL and MariaDB](mysql.md).
 
 Requirements: Python 3.12+, Django 6.1, asgiref 3.13+, an ASGI server that sends lifespan events (uvicorn,
-hypercorn, granian). The `ENGINE` in `DATABASES` stays Django's own.
+hypercorn, granian) or [django-bolt](api-frameworks.md#django-bolt). The `ENGINE` in `DATABASES` stays Django's own.
 
 Use such a server in development too: `uvicorn mysite.asgi:application --reload`. Django's `manage.py runserver` is WSGI: each
 request runs in an event loop of its own, opens a new pool and leaves it behind. Daphne sends no lifespan events: the pools
@@ -83,7 +83,7 @@ connecting to the original database.
 
 ## Connection pools
 
-Asyncopation keeps one pool per database and event loop, so one per worker process. Every statement outside a
+Asyncopation keeps one pool per database and event loop, so one per worker process (django-bolt: per worker thread). Every statement outside a
 transaction borrows a connection for its own duration; an `async_atomic` block holds one until it ends.
 
 On PostgreSQL the pool is configured where Django has it, `OPTIONS["pool"]`, with the options of

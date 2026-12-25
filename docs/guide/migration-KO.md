@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=1c54dc347b24 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=366e0145f4bb -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -71,7 +71,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 
 - 데이터베이스: PostgreSQL, MySQL, MariaDB. SQLite와 Oracle은 지원하지 않는다.
 - Django 6.1만 지원한다. ORM 내부를 쓰므로 Django 마이너 버전마다 새 릴리스가 필요하다.
-- ASGI만 지원한다. 풀은 이벤트 루프에 속하는데, WSGI에서는 async 뷰마다 자기 루프에서 실행된다.
+- ASGI(또는 [django-bolt](api-frameworks-KO.md#django-bolt)의 서버)만 지원한다. 풀은 이벤트 루프에 속하는데, WSGI에서는 async 뷰마다 자기 루프에서 실행된다.
 - async 버전이 사용자의 코드를 건너뛰게 되므로 `NotImplementedError`로 거부하는 것:
   [async 버전을 선언](writing-KO.md#메서드를-오버라이드한-queryset과-매니저-클래스)하지 않은 `save()`, `delete()`, QuerySet과 매니저 메서드의 오버라이드, 내부 단계의
   오버라이드, 직접 만든 관계 디스크립터.

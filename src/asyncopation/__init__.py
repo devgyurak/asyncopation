@@ -5,7 +5,7 @@ re-implemented on top of native async drivers (psycopg3, asyncmy). See docs/arch
 
 ``setup`` / ``close`` / ``configure`` import ``asyncopation.connection`` when called, and ``observe``
 / ``intercept`` (ADR-0005), ``async_atomic`` / ``on_commit`` (ADR-0011), the query facade,
-``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``allow_django_connection`` (ADR-0016), ``asave`` / ``asave_base`` / ``asave_override`` (ADR-0014) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
+``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``allow_django_connection`` (ADR-0016), ``asave`` / ``asave_base`` / ``asave_override`` (ADR-0014) and the fetch API (``afetch``, ``aprefetch_related_objects``, ``AsyncFetch``, ``AFETCH_ONE``,
 ``AFETCH_PEERS``; ADR-0010) load on first access, so that ``import asyncopation`` (which Django does
 before the app registry is ready) imports neither Django nor a database driver.
 """
@@ -28,7 +28,13 @@ if TYPE_CHECKING:
     from asyncopation.connection.django_guard import allow_django_connection
     from asyncopation.connection.hooks import intercept, observe
     from asyncopation.deletion import adelete
-    from asyncopation.fetch import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
+    from asyncopation.fetch import (
+        AFETCH_ONE,
+        AFETCH_PEERS,
+        AsyncFetch,
+        afetch,
+        aprefetch_related_objects,
+    )
     from asyncopation.query import (
         AsyncModel,
         AsyncObjects,
@@ -59,6 +65,7 @@ __all__ = [
     "adelete",
     "afetch",
     "allow_django_connection",
+    "aprefetch_related_objects",
     "aprime_content_types",
     "aq",
     "arefresh_from_db",
@@ -97,7 +104,13 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
             from asyncopation.query import contenttypes
 
             return contenttypes.aprime_content_types
-        if name in ("afetch", "AsyncFetch", "AFETCH_ONE", "AFETCH_PEERS"):
+        if name in (
+            "afetch",
+            "aprefetch_related_objects",
+            "AsyncFetch",
+            "AFETCH_ONE",
+            "AFETCH_PEERS",
+        ):
             from asyncopation import fetch
 
             return getattr(fetch, name)

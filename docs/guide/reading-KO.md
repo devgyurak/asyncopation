@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=29989db6a418 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=184f81f2f031 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -132,7 +132,23 @@ authors = await Author.aobjects.prefetch_related(
 로드하는 다른 객체처럼 지연 접근 시 예외를 낸다(`await obj.afetch(...)`를 쓰라). prefetch가 실패하거나
 취소되면 다음 `alist()`는 QuerySet 전체를 다시 실행한다. 직접 만든 prefetcher(`get_prefetch_querysets`
 메서드를 가진 속성)와, 매니저를 만드는 부분을 재정의한 Django 관계 디스크립터의 서브클래스는
-`NotImplementedError`를 낸다. 평가 밖에서 쓰는 async 함수(`prefetch_related_objects()`)는 아직 없다.
+`NotImplementedError`를 낸다.
+
+이미 가지고 있는 객체에는 `aprefetch_related_objects()`를 쓴다. 같은 lookup을 받고, Django의 `prefetch_related_objects()`에 해당한다.
+
+```python
+from asyncopation import aprefetch_related_objects
+
+await aprefetch_related_objects(authors, "books__tags")
+```
+
+객체는 `aq()`로 읽었든 Django ORM으로 읽었든 상관없지만 한 모델의 객체여야 한다. 이미 로드된 관계는 다시 로드하지 않고, 새로 로드한
+객체는 지연 접근 시 예외를 낸다. Django와 다른 점이 두 가지 있다.
+
+- `alist()`가 돌려준 리스트처럼 이미 로드된 객체를 넘겨야 한다. QuerySet을 넘기면 `SyncEvaluationError`가 난다. 이미 평가된
+  Django QuerySet만 예외다.
+- 넘긴 객체의 fetch mode는 그대로다. lookup 경로에서 로드되지 않은 것을 읽으면 Django는 쿼리를 실행하지만 여기서는 예외가 난다. 직접 만든
+  프로퍼티가 관계를 읽는 경우, generic foreign key의 대상은 로드돼 있지만 그 뒤에 키가 바뀐 경우가 그렇다.
 
 ## `aobjects`: 매니저 수준
 

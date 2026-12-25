@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=8a23e1ec3c32 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=c8dd6bea8c36 -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -24,7 +24,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 | `await Book.objects.aget(pk=1)` | `await Book.aobjects.aget(pk=1)` |
 | `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()` | `aq(qs)`나 `aobjects`의 같은 이름 |
 | `await sync_to_async(lambda: book.author)()` | `await afetch(book, "author")` |
-| `await aprefetch_related_objects(books, "tags")` | QuerySet의 `prefetch_related("tags")`. 외래 키나 일대일 관계는 `afetch()` |
+| `await aprefetch_related_objects(books, "tags")` | 그대로. `from asyncopation import aprefetch_related_objects`로 가져온다. QuerySet이 아니라 리스트를 넘긴다 |
 | `await Book.objects.acreate(...)` | `await Book.aobjects.acreate(...)` |
 | `abulk_create()`, `abulk_update()`, `aupdate()`, `aget_or_create()`, `aupdate_or_create()` | `aq(qs)`나 `aobjects`의 같은 이름 |
 | `await book.asave()` | `await asave(book)`. [`AsyncModel`](writing-KO.md#asyncmodel-django의-이름-그대로)이면 그대로 |
@@ -71,7 +71,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 - 데이터베이스: PostgreSQL, MySQL, MariaDB. SQLite와 Oracle은 지원하지 않는다.
 - Django 6.1만 지원한다. ORM 내부를 쓰므로 Django 마이너 버전마다 새 릴리스가 필요하다.
 - ASGI만 지원한다. 풀은 이벤트 루프에 속하는데, WSGI에서는 async 뷰마다 자기 루프에서 실행된다.
-- 아직 없음: `raw()`, 다대다 쓰기(`aadd()`, `aset()`, `aremove()`, `aclear()`), async `prefetch_related_objects()`.
+- 아직 없음: `raw()`, 다대다 쓰기(`aadd()`, `aset()`, `aremove()`, `aclear()`).
 - async 버전이 사용자의 코드를 건너뛰게 되므로 `NotImplementedError`로 거부하는 것: 내부 저장 단계의 오버라이드, Django가
   호출할 메서드를 오버라이드한 QuerySet이나 매니저 클래스, `on_delete=SET(callable)`과 직접 만든 `on_delete` 핸들러, 직접 만든
   관계 디스크립터.

@@ -36,6 +36,7 @@ with an underscore, is internal and may change without notice.
 | | Methods |
 |---|---|
 | Read | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
+| Raw SQL | [`raw()`](reading.md#raw-sql-raw), an `AsyncRawQuerySet` with `alist()`, `async for`, `prefetch_related()`, `using()` |
 | Write | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
 | `AsyncQuerySet` only | `adelete()`, `async for`, slicing, `\|`, `&`, `^`, `.queryset` (the Django QuerySet inside) |
 

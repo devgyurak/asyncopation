@@ -12,7 +12,7 @@ from asyncopation.engine.compiled import compile_query
 from asyncopation.engine.execute import execute_multi
 from asyncopation.engine.materialize import materialize
 
-__all__ = ["evaluate_list", "require_alias", "resolve_alias"]
+__all__ = ["evaluate_list", "prefetch_pending", "require_alias", "resolve_alias"]
 
 
 def resolve_alias(queryset: Any) -> str:
@@ -40,7 +40,7 @@ async def evaluate_list(queryset: Any, *, alias: str | None = None) -> list[Any]
     cached = dq.cached_result(queryset)
     if cached is not None:
         if dq.pending_prefetch(queryset):
-            await _prefetch(queryset, cached)
+            await prefetch_pending(queryset, cached)
         return list(cached)
     dq.iterable_kind(queryset)  # refuse unsupported iterables before any I/O
     # The routers run here, once (unless the caller did): compile and materialize reuse the alias.
@@ -59,7 +59,7 @@ async def evaluate_list(queryset: Any, *, alias: str | None = None) -> list[Any]
         return list(cached)
     result = materialize(queryset, compiled, rows)
     if dq.pending_prefetch(queryset):
-        await _prefetch(queryset, result)
+        await prefetch_pending(queryset, result)
         cached = dq.cached_result(queryset)
         if cached is not None:
             return list(cached)
@@ -67,7 +67,7 @@ async def evaluate_list(queryset: Any, *, alias: str | None = None) -> list[Any]
     return list(result)
 
 
-async def _prefetch(queryset: Any, result: list[Any]) -> None:
+async def prefetch_pending(queryset: Any, result: list[Any]) -> None:
     """``QuerySet._prefetch_related_objects`` for ``result``."""
     # The prefetch evaluates its own QuerySets through the runner, which imports this module.
     from asyncopation.engine.prefetch import prefetch_core

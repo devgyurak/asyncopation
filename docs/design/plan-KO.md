@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=053ae5243834 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=8bc8c1a967c1 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -316,6 +316,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 
 - [x] `prefetch_related` async 포팅 (`Prefetch` 객체, `to_attr`, 중첩 lookup, 모든 관계, `_django.contenttypes`의 ContentType 캐시 절반을 쓰는 GenericForeignKey), 모든 평가에서 실행 (#17)
 - [x] related manager의 `aq()`가 PostgreSQL, MySQL, MariaDB에서 sync manager와 일치: 역방향 FK, 양방향 다대다, composite pk 역방향 FK, 빈 manager와 generic relation, 모든 평가 메서드와 필터 체이닝, 저장 안 된 인스턴스, prefetch된 다대다·generic 캐시는 SQL 없이 읽음; `aprime_content_types()`가 우리 실행기로 Django의 ContentType 캐시를 채우고, 캐시가 비었을 때의 한계를 테스트로 고정 (#18, [ADR-0012](../adr/0012-content-type-cache-priming.md))
+- [x] `raw()`: `alist()`, `async for`, `prefetch_related()`, `using()`을 가진 `AsyncRawQuerySet` (#130, [ADR-0022](../adr/0022-raw-queries.md), Proposed)
 - [x] 나머지 읽기 API: `aiterator`(스트리밍, 청크마다 peers 리스트와 prefetch), `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk`, `aexplain` (PR #103)
 
 ### Phase 5 체크리스트 (쓰기와 트랜잭션)

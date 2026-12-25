@@ -26,11 +26,3 @@ def test_every_coroutine_of_django_is_implemented():
 def test_the_scan_of_django_s_methods_covers_async_generators():
     # when / then: a new one in Django is refused, not run on `sync_to_async`
     assert "aiterator" in _DJANGO_COROUTINES
-
-
-def test_raw_raises_not_implemented_instead_of_returning_an_unwrapped_queryset(no_sql):
-    # given
-    wrapper = aq(fresh_books())
-    # when / then
-    with pytest.raises(NotImplementedError, match="RawQuerySet"):
-        wrapper.raw("SELECT 1")

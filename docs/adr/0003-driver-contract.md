@@ -16,6 +16,7 @@
 - Amended: 2026-12-22 (#7, PR #101) - Decision 4 (the error translation keeps no frame alive through a reference cycle: functions instead of context managers, each dropping its references; on psycopg's connect and acquire paths the driver also clears the locals of the finished frames below its own, and the traceback and context of the timeout `getconn()` replaced), Validation (live tests with the cyclic GC off); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22 of the revised design, changes applied: both limits, when a waiter leaves the queue, and which failures and frames are cleared, in Decision 4; checked against `_raise_connect_error`, `raise_as`, both drivers' `_fail`, Django 6.1.3's `DatabaseErrorWrapper`, psycopg 3.3.9's `connect()` and psycopg_pool 3.3.3's `getconn()`, `_add_to_pool`, `close()` and `WaitingClient`)
 - Amended: 2026-12-23 (#20, PR #106) - Decision 5's parameter rules (a `bytes` parameter after an introducer in the statement is rendered without a second one); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, changes applied)
 - Amended: 2026-12-22, revised 2026-12-23 (#7, PR #109) - Decision 7 (the opt-in `kill_on_cancel`), Consequences (the sessions a cancel leaves, measured) and Validation; design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
+- Amended: 2026-12-25 (#130, PR #135) - the protocol of the Decision (`ExecResult.columns`); decided by [ADR-0022](0022-raw-queries.md), whose architect review covers it; approved by: to be confirmed in the PR review
 
 ## Context
 Plan §4.3 lists the driver operations and the per-driver pitfalls (psycopg needs
@@ -74,9 +75,10 @@ class AsyncDriver(Protocol):
 
 class AsyncDbConnection(Protocol):
     async def fetch_all(self, sql: str, params: Params) -> list[tuple]: ...
+    # Amended 2026-12-25 (#130, PR #135): `columns`, the names of the result set's columns (ADR-0022)
     async def execute(
         self, sql: str, params: Params
-    ) -> ExecResult: ...  # rowcount, lastrowid, rows
+    ) -> ExecResult: ...  # rowcount, lastrowid, rows, columns
     async def execute_many(self, sql: str, batch: Sequence[Params]) -> ExecResult: ...
     def stream(
         self, sql: str, params: Params, chunk: int

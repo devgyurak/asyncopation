@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=25c1bbcaae73 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=6e30b2e9f9b4 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -36,6 +36,7 @@
 | | 메서드 |
 |---|---|
 | 읽기 | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
+| 직접 쓴 SQL | [`raw()`](reading-KO.md#직접-쓴-sql-raw). `alist()`, `async for`, `prefetch_related()`, `using()`을 가진 `AsyncRawQuerySet` |
 | 쓰기 | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
 | `AsyncQuerySet`만 | `adelete()`, `async for`, 슬라이싱, `\|`, `&`, `^`, `.queryset`(안에 든 Django QuerySet) |
 

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=51949e2c9d17 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=b4a6e68920d9 -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -31,6 +31,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 | `await qs.adelete()` | `await aq(qs).adelete()` |
 | `await book.adelete()` | `await adelete(book)` |
 | `await book.arefresh_from_db(fields=["price"])` | `await Book.aobjects.aget(pk=book.pk)`(새 객체) |
+| `async for book in Book.objects.raw(sql)` | `async for book in aq(Book.objects).raw(sql)` |
 | `await author.books.acreate(...)` | `await aq(author.books).acreate(...)` |
 | `await book.tags.aadd(tag)`, `aset()`, `aremove()`, `aclear()` | 아직 없음. `through` 모델의 행을 `acreate()` / `adelete()`한다 |
 | `transaction.atomic()`을 감싼 `sync_to_async` | `async with async_atomic():` |
@@ -71,7 +72,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 - 데이터베이스: PostgreSQL, MySQL, MariaDB. SQLite와 Oracle은 지원하지 않는다.
 - Django 6.1만 지원한다. ORM 내부를 쓰므로 Django 마이너 버전마다 새 릴리스가 필요하다.
 - ASGI만 지원한다. 풀은 이벤트 루프에 속하는데, WSGI에서는 async 뷰마다 자기 루프에서 실행된다.
-- 아직 없음: `raw()`, 다대다 쓰기(`aadd()`, `aset()`, `aremove()`, `aclear()`), async `prefetch_related_objects()`,
+- 아직 없음: 다대다 쓰기(`aadd()`, `aset()`, `aremove()`, `aclear()`), async `prefetch_related_objects()`,
   async `refresh_from_db()`.
 - async 버전이 사용자의 코드를 건너뛰게 되므로 `NotImplementedError`로 거부하는 것: 내부 저장 단계의 오버라이드, Django가
   호출할 메서드를 오버라이드한 QuerySet이나 매니저 클래스, `on_delete=SET(callable)`과 직접 만든 `on_delete` 핸들러, 직접 만든

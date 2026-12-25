@@ -23,8 +23,7 @@ The methods are `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alat
   afterwards with [`afetch()`](relations.md).
 - **A synchronous evaluation** (`list(aq(qs))`, `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, a slice with a step such
   as `aq(qs)[::2]`) raises `asyncopation.SyncEvaluationError`.
-- **`raw()`** raises `NotImplementedError`, and so would an `a*` method that a later Django adds, until Asyncopation
-  has it.
+- **An `a*` method that a later Django adds** raises `NotImplementedError` until Asyncopation has it.
 
 ## How `aq()` treats your QuerySet
 
@@ -107,6 +106,19 @@ for; and when the prefetch fails or is cancelled, the next `alist()` runs the wh
 prefetcher of your own (an attribute with a `get_prefetch_querysets` method) and a subclass of
 Django's related descriptors that overrides what builds its manager raise `NotImplementedError`.
 Outside an evaluation (`prefetch_related_objects()`) there is no async function yet.
+
+## Raw SQL: `raw()`
+
+```python
+books = await aq(Book.objects).raw("SELECT * FROM catalog_book WHERE pages > %s", [300]).alist()
+
+async for book in Book.aobjects.raw("SELECT id, title, pages * 2 AS twice FROM catalog_book"):
+    print(book.title, book.twice)
+```
+
+It takes the arguments of Django's `raw()` and answers the same objects ([ADR-0022](../adr/0022-raw-queries.md)). A column that is no field becomes an attribute. A field the
+statement leaves out raises when you read it, until `afetch()` loads it. `prefetch_related()` and `using()` work, and `aq()` also takes a
+`RawQuerySet` that you have. As in Django, pass values as parameters, never in the SQL text.
 
 ## `aobjects`: the manager level
 

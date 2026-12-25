@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=ec603f8c3c6e -->
+<!-- i18n: source=README.md source-sha256=341aba4027a0 -->
 # Asyncopation
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는
@@ -10,7 +10,7 @@ await books[0].afetch("author")  # 이 책들 모두의 저자를 쿼리 한 번
 ```
 
 > **상태: pre-alpha.** 읽기, 관계 로드, 쓰기, 삭제, 트랜잭션이 동작하며 PostgreSQL, MySQL, MariaDB에서 Django 자체의
-> 결과와 비교해 테스트한다. 다대다 쓰기(`aadd()`, `aset()`)와 `raw()`는 아직 구현되지 않았다. API는 바뀔 수 있다.
+> 결과와 비교해 테스트한다. 다대다 쓰기(`aadd()`, `aset()`)는 아직 구현되지 않았다. API는 바뀔 수 있다.
 > [알려진 제한](docs/guide/migration-KO.md#알려진-제한)과 [계획](docs/design/plan-KO.md) 참고.
 
 | | |

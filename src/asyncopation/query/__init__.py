@@ -7,5 +7,6 @@ composition and only adds async evaluation (ADR-0006); execution is delegated to
 
 from asyncopation.query.objects import AsyncObjects
 from asyncopation.query.queryset import AsyncQuerySet, aq
+from asyncopation.query.raw import AsyncRawQuerySet
 
-__all__ = ["AsyncObjects", "AsyncQuerySet", "aq"]
+__all__ = ["AsyncObjects", "AsyncQuerySet", "AsyncRawQuerySet", "aq"]

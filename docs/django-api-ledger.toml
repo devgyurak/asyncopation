@@ -1807,3 +1807,33 @@ names = ["AuthenticationMiddleware"]
 used_by = ["src/asyncopation/_django/auth_middleware.py"]
 reason = "Base class of ours: `request.user` and `request.auser` are prepared, not loaded (AST pinned in `REUSED`)"
 verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.query"
+names = ["RawQuerySet"]
+used_by = ["src/asyncopation/_django/raw.py"]
+reason = "`aq()` recognises and clones the object `raw()` returns (`_clone()`, the fetch mode set in place on the clone, ADR-0022)"
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.query"
+names = ["RawModelIterable"]
+used_by = ["src/asyncopation/_django/raw.py"]
+reason = "`RawModelIterable.__iter__`, `RawQuerySet.resolve_model_init_order`, `RawQuerySet.columns` and `RawQuerySet.model_fields` are ported in `instances`, around the driver's rows and column names (ADR-0022)"
+ported = true
+verified_against = "6.1.3"
+
+[[internal]]
+module = "django.db.models.sql.query"
+names = ["RawQuery"]
+used_by = ["src/asyncopation/_django/raw.py"]
+reason = "`RawQuery._execute_query` (the adaptation of the parameters) and `RawQuery.get_columns` are ported in `statement` and `instances`; the object itself never executes (ADR-0022)"
+ported = true
+verified_against = "6.1.3"
+
+[[attribute]]
+owner = "django.db.models.query.RawQuerySet"
+names = ["_result_cache", "_prefetch_done", "_prefetch_related_lookups", "_fetch_mode", "_clone"]
+used_by = ["src/asyncopation/_django/raw.py", "src/asyncopation/_django/query.py"]
+reason = "Read and written as those of a QuerySet: the rows, the lookups that still have to run, the mode of the instances (ADR-0022); `_clone()` drops the mode, so it is set on the clone"
+verified_against = "6.1.3"

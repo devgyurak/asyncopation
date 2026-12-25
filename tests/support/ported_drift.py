@@ -240,6 +240,13 @@ PORTED: Pins = {
     (_GENERIC, "create_generic_related_manager.GenericRelatedObjectManager.update_or_create"): (
         "601412b9f0001dad",
     ),
+    # raw() (#130, ADR-0022)
+    ("db/models/query.py", "RawModelIterable.__iter__"): ("5e935b7086a98487",),
+    ("db/models/query.py", "RawQuerySet.columns"): ("28f1321d8134167c",),
+    ("db/models/query.py", "RawQuerySet.model_fields"): ("433e7a2efcc5bd3c",),
+    ("db/models/query.py", "RawQuerySet.resolve_model_init_order"): ("dcd11508713566d5",),
+    ("db/models/sql/query.py", "RawQuery._execute_query"): ("41990cb99de202ff",),
+    ("db/models/sql/query.py", "RawQuery.get_columns"): ("7e10eaa9a3c71ffd",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -571,6 +578,7 @@ PORT_FILES = (
     "writes/save.py",
     "writes/bulk.py",
     "writes/api.py",
+    "_django/raw.py",
 )
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)

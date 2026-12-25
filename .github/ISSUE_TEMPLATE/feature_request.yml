@@ -1,0 +1,25 @@
+name: Feature request
+description: Something of the ORM that is missing, or an idea
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The problem, and what you do today instead.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: How it could look
+      description: The code you would like to write. If Django's ORM can do it, the same code with `objects`.
+      render: python
+  - type: checkboxes
+    id: databases
+    attributes:
+      label: Databases you need it on
+      options:
+        - label: PostgreSQL
+        - label: MySQL
+        - label: MariaDB

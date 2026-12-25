@@ -16,6 +16,8 @@ with an underscore, is internal and may change without notice.
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing.md) |
 | `await asave_base(obj, ...)` | what a model's own `asave()` calls instead of `super().save()` |
 | `@asave_override` | marks a model's `async def asave()` as the async version of its `save()`; [`manage.py check`](writing.md#models-that-override-save) reports a model that lacks one as `asyncopation.W001` |
+| `await arefresh_from_db(obj, *, using=None, fields=None, from_queryset=None)` | [`obj.refresh_from_db()`](writing.md#reloading-an-instance) |
+| `AsyncModel` | a mixin, `class Book(AsyncModel, models.Model)`: [`obj.asave()`, `obj.adelete()` and `obj.arefresh_from_db()`](writing.md#asyncmodel-djangos-spelling) on Asyncopation's connection; `manage.py check` reports overrides without an `async def` version as `asyncopation.W001` and `asyncopation.W002` |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing.md#deleting) |
 | `async_atomic(using=None, savepoint=True, durable=False)` | [`transaction.atomic`](transactions.md): `async with`, or a decorator for coroutine functions |
 | `await on_commit(func, using=None, robust=False)` | runs `func` after the outermost block commits |

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from asyncopation.connection.hooks import intercept, observe
     from asyncopation.deletion import adelete
     from asyncopation.fetch import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
-    from asyncopation.query import AsyncObjects, AsyncQuerySet, aq
+    from asyncopation.query import AsyncModel, AsyncObjects, AsyncQuerySet, aq, arefresh_from_db
     from asyncopation.query.contenttypes import aprime_content_types
     from asyncopation.transaction import async_atomic, on_commit
     from asyncopation.writes import asave, asave_base, asave_override
@@ -38,6 +38,7 @@ __all__ = [
     "AFETCH_ONE",
     "AFETCH_PEERS",
     "AsyncFetch",
+    "AsyncModel",
     "AsyncObjects",
     "AsyncQuerySet",
     "ConcurrentQueryError",
@@ -49,6 +50,7 @@ __all__ = [
     "allow_django_connection",
     "aprime_content_types",
     "aq",
+    "arefresh_from_db",
     "asave",
     "asave_base",
     "asave_override",
@@ -66,7 +68,7 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
 
     def __getattr__(name: str) -> Any:
         """Load the Django-facing facade only when it is used (PEP 562)."""
-        if name in ("aq", "AsyncObjects", "AsyncQuerySet"):
+        if name in ("aq", "AsyncModel", "AsyncObjects", "AsyncQuerySet", "arefresh_from_db"):
             from asyncopation import query
 
             return getattr(query, name)

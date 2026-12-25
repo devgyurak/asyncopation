@@ -28,7 +28,7 @@ coroutine functions only (`TypeError` otherwise), and each call is a block of it
 ## Django's own methods are not part of the block
 
 `obj.asave()`, `obj.adelete()` and the `a*` methods of `objects` and of related managers (`book.tags.aadd()`, `aset()`,
-`aremove()`, `aclear()`) are Django's. They run in a thread on Django's own connection and commit on their own. A rollback
+`aremove()`, `aclear()`) are Django's (the first two not on an [`AsyncModel`](writing.md#asyncmodel-djangos-spelling)). They run in a thread on Django's own connection and commit on their own. A rollback
 of the block would leave what they wrote, and they would wait for ever for a row the block has locked. So
 inside an open block Asyncopation checks Django's connection to the same database
 ([ADR-0016](../adr/0016-django-connection-guard.md)):
@@ -97,7 +97,7 @@ grep -rnE "\.a(save|delete|create[a-z_]*|update[a-z_]*|bulk_[a-z]+|get_or_create
 ```
 
 A result is Asyncopation's when it is called on `aq(...)`, on `aobjects` or on the module (`asyncopation.asave(obj)`), or when it is
-the `asave()` of a model decorated with `@asave_override`. Every other call on a model, manager or QuerySet is Django's.
+the `asave()` of a model decorated with `@asave_override`, or a method of an `AsyncModel`. Every other call on a model, manager or QuerySet is Django's.
 
 ## One task at a time
 

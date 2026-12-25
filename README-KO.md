@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=08d6aa036ed3 -->
+<!-- i18n: source=README.md source-sha256=5b4e03fc196a -->
 <div align="center">
 
 <p>
@@ -126,7 +126,8 @@ async def rename(request, pk):
 > [!IMPORTANT]
 > **`await book.asave()`가 아니라 `await asave(book)`을 쓴다.** 앞의 것은 Django의 메서드로, 다른 연결에서 저장하므로 `async_atomic`
 > 안에서 `TransactionEscapeError`를 낸다. `book.adelete()`, `Book.objects.acreate()`, `book.tags.aadd()`도 같다
-> ([트랜잭션](docs/guide/transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)). Django의 `TestCase`를 Asyncopation과 함께 쓸 수
+> ([트랜잭션](docs/guide/transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)). 인스턴스 메서드를 Django의 이름 그대로 쓰려면
+> 모델을 `class Book(AsyncModel, models.Model)`로 선언한다([쓰기](docs/guide/writing-KO.md#asyncmodel-django의-이름-그대로)). Django의 `TestCase`를 Asyncopation과 함께 쓸 수
 > 없는 것도 같은 이유다([테스트](docs/guide/testing-KO.md)).
 
 ## 가이드

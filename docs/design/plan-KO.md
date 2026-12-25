@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=46e12c6ccbbf -->
+<!-- i18n: source=docs/design/plan.md source-sha256=63a851270e0f -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -325,6 +325,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] async `Collector`: `aq(qs).adelete()`와 `adelete(obj)`. 내장 `on_delete` 규칙 전부, 다중 테이블 상속, `GenericRelation`, `pre_delete` / `post_delete` 포함 (#22, [ADR-0013](../adr/0013-async-collector-and-adelete.md))
 - [x] 열린 블록 안에서 Django 자체의 쓰기는 예외, 읽기는 경고, `allow_django_connection()`으로 허용 ([ADR-0016](../adr/0016-django-connection-guard.md), Proposed)
 - [x] `asave(obj)`, `acreate()`, `abulk_create()`. `pre_save` / `post_save`와 모델 자체 `save()`의 async 짝 포함 (#20, #23, [ADR-0014](../adr/0014-async-writes.md))
+- [x] `AsyncModel`(`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()`를 우리 연결로 실행)과 `arefresh_from_db(obj)` (#120, [ADR-0019](../adr/0019-async-model.md), Proposed)
 - [x] `aupdate()`, `abulk_update()`, `aget_or_create()`, `aupdate_or_create()`. Django의 경쟁 상황 처리 포함 (#21, [ADR-0014](../adr/0014-async-writes.md) Decision 12)
 
 ### Phase 6 체크리스트 (벤치마크, 문서, 첫 릴리스)
@@ -335,6 +336,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 관계 로드가 한 컬럼 키의 `IN` 목록을 직접 만든다. SQL은 Django와 같다 (#117)
 - [x] 평범한 모델의 인스턴스는 `Model.__init__` 없이 만든다 (#118, [ADR-0017](../adr/0017-plain-model-instances.md), Proposed)
 - [x] 요청마다 스레드를 만들지 않는 ASGI 핸들러와 Django 미들웨어 (#119, [ADR-0018](../adr/0018-asgi-handler.md), Proposed)
+- [x] `declare()`와 `Param`: 한 번 컴파일해 다른 값으로 평가하는 쿼리 (#121, [ADR-0020](../adr/0020-declared-queries.md), Proposed)
 - [x] MySQL/MariaDB: 풀의 연결을 요청한 순서대로 준다 (#115, ADR-0001 Decision 8)
 - [x] 사용자 문서 (#25), MySQL 설정 안내 (#37): `docs/guide/`의 사용자 가이드(영어와 한국어), 짧은 README, 예제를 컴파일하고 링크와 공개 이름을 확인하는 테스트
 

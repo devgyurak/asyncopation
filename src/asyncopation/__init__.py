@@ -35,7 +35,16 @@ if TYPE_CHECKING:
         afetch,
         aprefetch_related_objects,
     )
-    from asyncopation.query import AsyncObjects, AsyncQuerySet, aq
+    from asyncopation.query import (
+        AsyncModel,
+        AsyncObjects,
+        AsyncQuerySet,
+        DeclaredQuery,
+        Param,
+        aq,
+        arefresh_from_db,
+        declare,
+    )
     from asyncopation.query.contenttypes import aprime_content_types
     from asyncopation.transaction import async_atomic, on_commit
     from asyncopation.writes import asave, asave_base, asave_override
@@ -44,9 +53,12 @@ __all__ = [
     "AFETCH_ONE",
     "AFETCH_PEERS",
     "AsyncFetch",
+    "AsyncModel",
     "AsyncObjects",
     "AsyncQuerySet",
     "ConcurrentQueryError",
+    "DeclaredQuery",
+    "Param",
     "SyncEvaluationError",
     "TransactionEscapeError",
     "TransactionEscapeWarning",
@@ -56,12 +68,14 @@ __all__ = [
     "aprefetch_related_objects",
     "aprime_content_types",
     "aq",
+    "arefresh_from_db",
     "asave",
     "asave_base",
     "asave_override",
     "async_atomic",
     "close",
     "configure",
+    "declare",
     "intercept",
     "observe",
     "on_commit",
@@ -73,7 +87,16 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
 
     def __getattr__(name: str) -> Any:
         """Load the Django-facing facade only when it is used (PEP 562)."""
-        if name in ("aq", "AsyncObjects", "AsyncQuerySet"):
+        if name in (
+            "aq",
+            "AsyncModel",
+            "AsyncObjects",
+            "AsyncQuerySet",
+            "DeclaredQuery",
+            "Param",
+            "arefresh_from_db",
+            "declare",
+        ):
             from asyncopation import query
 
             return getattr(query, name)

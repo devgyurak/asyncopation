@@ -128,7 +128,8 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 > [!IMPORTANT]
 > **Write `await asave(book)`, not `await book.asave()`.** The second one is Django's: it saves on another connection, so inside
 > `async_atomic` it raises `TransactionEscapeError`. The same goes for `book.adelete()`, `Book.objects.acreate()` and `book.tags.aadd()`
-> ([transactions](docs/guide/transactions.md#djangos-own-methods-are-not-part-of-the-block)). Django's `TestCase` does not work with
+> ([transactions](docs/guide/transactions.md#djangos-own-methods-are-not-part-of-the-block)). To keep Django's spelling for the instance
+> methods, declare the model as `class Book(AsyncModel, models.Model)` ([writing](docs/guide/writing.md#asyncmodel-djangos-spelling)). Django's `TestCase` does not work with
 > Asyncopation for the same reason ([testing](docs/guide/testing.md)).
 
 ## Guide

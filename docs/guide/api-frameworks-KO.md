@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=f653c0928547 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=2595c6b32de5 -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -381,7 +381,8 @@ async def create_book(data: BookIn, user=Depends(current_user)) -> BookOut:
 - **worker 스레드마다 이벤트 루프가 따로 있어서 풀도 따로 생긴다**: 커넥션 수는 `max_size` × `--workers` × `--processes`로 잡는다. 풀은 worker의 첫 쿼리에서 열리고
   Asyncopation이 이를 경고로 남긴다. bolt의 `lifespan`에서 `asyncopation.setup()`을 불러도 소용없다. 다른 이벤트 루프에서 돌기 때문이다.
 - **`--workers`가 아니라 `--processes`를 늘린다.** bolt가 기본으로 CPU마다 worker를 띄우는 free-threaded Python에서도 그렇다. `Model._meta`처럼 Django가 공유하는
-  객체에서 스레드가 서로를 막는다: Python 3.14t로 재 보니 worker 4개가 1개보다 목록 요청을 적게 처리했다.
+  객체에서 스레드가 서로를 막는다: Python 3.14t로 재 보니 worker 4개가 1개보다 목록 요청을 적게 처리했다. worker를 늘리는 것은
+  뷰가 Python 계산을 많이 할 때만 도움이 된다([측정 결과](../free-threading.md)).
 - `APIKeyAuthentication`은 설정에 적은 키만 알기 때문에 예제는 데이터베이스에 묻는 dependency를 쓴다. `JWTAuthentication`은 Django ORM으로 사용자를
   읽는다.
 

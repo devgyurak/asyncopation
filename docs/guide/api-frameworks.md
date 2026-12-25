@@ -379,7 +379,8 @@ async def create_book(data: BookIn, user=Depends(current_user)) -> BookOut:
 - **Every worker thread has an event loop and so a pool of its own**: count `max_size` × `--workers` × `--processes` connections. The pool opens with the first
   query of the worker, which Asyncopation logs as a warning. `asyncopation.setup()` in bolt's `lifespan` does not help: that runs in another event loop.
 - **Use more `--processes`, not more `--workers`**, also on free-threaded Python, where bolt starts a worker per CPU by default. The threads
-  get in each other's way in objects that Django shares, such as `Model._meta`: in a measurement with Python 3.14t, four workers answered fewer list requests than one.
+  get in each other's way in objects that Django shares, such as `Model._meta`: with Python 3.14t, four workers answered fewer list requests than one. More workers help only when your views compute a lot in Python
+  ([measurements](../free-threading.md)).
 - `APIKeyAuthentication` knows only the keys in the settings, so the example has a dependency that asks the database. `JWTAuthentication` reads the user with Django's
   ORM.
 

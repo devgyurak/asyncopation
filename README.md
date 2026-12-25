@@ -227,6 +227,7 @@ The repository is set up for Claude Code, Codex and Pi as first-class citizens. 
 - [docs/adr/](docs/adr/) - architecture decision records
 - [docs/proxy-measurements.md](docs/proxy-measurements.md) - measured behaviour behind connection proxies (PgBouncer, ProxySQL; issue #89)
 - [docs/benchmarks.md](docs/benchmarks.md) - load benchmarks: numbers and method
+- [docs/free-threading.md](docs/free-threading.md) - threads against processes on Python without the GIL, measured
 - [docs/workflow.md](docs/workflow.md) - the agentic development workflow
 - [branding/](branding/README.md) - the logo: files, colours and how to use them
 - English is the source language; translated documents use a `-<LANG>` suffix (`README-KO.md`),

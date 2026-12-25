@@ -144,9 +144,17 @@ check: lint typecheck guard agents-check test-unit ## Fast gate (no DB)
 check-all: check test-int test-e2e ## Full gate (needs db-up)
 
 # ------------------------------------------------------------------ benchmarks
-.PHONY: bench-micro bench bench-compare
+.PHONY: bench-micro bench bench-free-threading bench-compare
 bench-micro: ## In-process micro-benchmarks (needs db-up)
 	uv run python -m bench.micro $(BENCH_ARGS)
+
+bench-free-threading: ## Threads against processes without the GIL, in a container (needs db-up; docs/free-threading.md)
+	docker build -q -t asyncopation-free-threading bench/free_threading
+	docker run --rm --network asyncopation_default -v "$(CURDIR)":/repo:ro asyncopation-free-threading sh -ec '\
+	  /venv/3.14/bin/python -m bench.free_threading.prepare; \
+	  for python in 3.14 3.14t; do /venv/$$python/bin/python -m bench.free_threading.correctness; done; \
+	  for python in 3.14 3.14t; do /venv/$$python/bin/python -m bench.free_threading.stages; done; \
+	  /venv/3.14/bin/python -m bench.free_threading.throughput'
 
 bench: ## k6 load benchmark: WSGI vs ASGI core vs Asyncopation (needs db-up + docker)
 	uv run python -m bench.run $(BENCH_ARGS)

@@ -717,3 +717,4 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |
 | `docker/pgbouncer/`, `docker/proxysql/`, `tests/support/proxy.py`, `tests/support/proxysql.py`, `tests/integration/proxy/` | connection-proxy measurements (PgBouncer session / transaction mode, `make test-proxy`; ProxySQL, `make test-proxysql`), recorded in `docs/proxy-measurements.md` |
 | `bench/` | micro-benchmarks, k6 load orchestrator, comparison |
+| `bench/free_threading/` | threads against processes with and without the GIL, in a container of its own (`make bench-free-threading`, results in `docs/free-threading.md`) |

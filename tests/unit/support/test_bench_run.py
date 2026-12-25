@@ -1,20 +1,24 @@
 """How each config of the load benchmark connects, and which rows count as a result (bench/run.py)."""
 
 import os
+import re
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, Mock, call
 
+import httpx
 import pytest
 
 from bench.compare import compare
 from bench.run import (
     CONFIGS,
+    commit,
     cool_down,
     k6_command,
     k6_result,
     main_async,
     outcome,
+    run_one,
     server_command,
     server_env,
     unavailable,
@@ -124,7 +128,7 @@ def test_a_connection_per_request_needs_its_ports_back(platform, time_wait):
 async def test_the_runner_cools_down_after_each_row(monkeypatch):
     # given
     slept = AsyncMock()
-    monkeypatch.setattr("bench.run.asyncio.sleep", slept)
+    monkeypatch.setattr("bench.run.asyncio", Mock(sleep=slept))
     monkeypatch.setattr("bench.run.run_one", AsyncMock(return_value={}))
     args = Namespace(configs="asgi-core,wsgi", scenarios="single")
     # when
@@ -139,6 +143,25 @@ def test_a_k6_run_without_a_result_is_an_error_row(tmp_path, returncode):
     row = k6_result(returncode, tmp_path / "not-written.json")
     # then
     assert row["status"] == "error"
+
+
+async def test_a_server_that_does_not_answer_is_an_error_row(monkeypatch, tmp_path):
+    # given: it starts, and drops the first request
+    monkeypatch.setattr("bench.run.RESULTS", tmp_path)
+    monkeypatch.setattr("bench.run.server_command", lambda *args, **kwargs: ["this"])
+    monkeypatch.setattr("bench.run.wait_healthy", AsyncMock())
+    refused = AsyncMock(side_effect=httpx.ConnectError("refused"))
+    monkeypatch.setattr("bench.run.httpx.AsyncClient.request", refused)
+    args = Namespace(vendor="mysql", port=1, workers=1, connections=1)
+    # when
+    row = await run_one("wsgi", "single", args, (1, 2))
+    # then
+    assert (row["status"], row["reason"].split(":")[0]) == ("error", "the server did not answer")
+
+
+def test_a_result_says_which_commit_was_measured():
+    # when / then
+    assert commit() is None or re.fullmatch(r"[0-9a-f]{10,}\+?", str(commit()))
 
 
 def test_k6_writes_its_summary_as_the_user_of_the_runner(monkeypatch):

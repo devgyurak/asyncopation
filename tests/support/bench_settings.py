@@ -54,6 +54,7 @@ def load_run(**changes: Any) -> dict[str, Any]:
     }
     meta = {
         "timestamp": "2026-12-24T00:00:00+00:00",
+        "commit": "abc",
         "backend": "postgresql",
         "machine": "test",
         "duration": "1s",
@@ -94,6 +95,35 @@ def readme_cells(backend: str) -> list[str]:
         )
         for scenario in scenarios
     ]
+
+
+def _times(rows: list[dict[str, Any]], other: str) -> str:
+    """The lowest and highest ratio of the throughput of ``asyncopation`` to that of ``other``."""
+    rps = {(r["config"], r["scenario"]): r["rps"] for r in rows}
+    ratios = [
+        rps["asyncopation", scenario] / value
+        for (config, scenario), value in rps.items()
+        if config == other
+    ]
+    return f"{min(ratios):.1f}-{max(ratios):.1f}" if ratios else "Django has none"
+
+
+def summary_row(backend: str) -> str:
+    """The row of ``backend`` in the table of the report's summary."""
+    rows = _baseline(backend)
+    name = {"postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB"}[backend]
+    columns = " | ".join(_times(rows, other) for other in ("asgi-core-pool", "asgi-core", "wsgi"))
+    return f"| {name} | {columns} |"
+
+
+def load_averages() -> str:
+    """How the report quotes the load of the machine before a row, over all baselines."""
+    ranges = [
+        row["load_before_range"]
+        for backend in ("postgresql", "mysql", "mariadb")
+        for row in _baseline(backend)
+    ]
+    return f"between {min(low for low, _ in ranges):.0f} and {max(high for _, high in ranges):.0f}"
 
 
 def missing_lines(expected: list[str], document: str) -> list[str]:

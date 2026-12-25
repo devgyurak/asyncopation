@@ -1,5 +1,5 @@
 <!-- i18n: source=README.md source-sha256=4e6282003d55 -->
-# Asyncopation
+<div align="center">
 
 <p>
   <picture>

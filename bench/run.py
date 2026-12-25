@@ -20,8 +20,8 @@ disable persistent connections under ASGI and to use a pool instead
 - `asyncopation-django-asgi`: `asyncopation` with Django's ASGI handler, which says how much of a difference is
   the handler. Not one of the default configs.
 
-`--connections` is the limit per worker process of the other three: the threads of `wsgi`, the size of the
-two pools.
+`--connections` is the limit per worker process of every config but `asgi-core`: the threads of `wsgi`, the size
+of the pools.
 
 `asgi-core` uses up the ports of the machine: every closed connection keeps its local port for 30 s on macOS and
 60 s on Linux (TIME_WAIT), and macOS has 16384 of them. So the runner waits that long after each of its rows,
@@ -43,6 +43,7 @@ import os
 import platform
 import shutil
 import statistics
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -115,11 +116,11 @@ def unavailable(config: str, vendor: str) -> str | None:
     return None
 
 
-def cool_down(config: str, platform: str = sys.platform) -> int:
+def cool_down(config: str, system: str = sys.platform) -> int:
     """Seconds until the ports of the connections this config opened are free again."""
     if config != "asgi-core":
         return 0
-    return 32 if platform == "darwin" else 62
+    return 32 if system == "darwin" else 62
 
 
 def k6_result(returncode: int | None, summary: Path) -> dict[str, Any]:
@@ -383,6 +384,13 @@ async def main_async(args: argparse.Namespace, pk_range: tuple[int, int]) -> lis
     return rows
 
 
+def commit() -> str | None:
+    """The commit that is measured, with ``+`` when files of it are changed."""
+    git = ["git", "describe", "--always", "--abbrev=10", "--exclude=*", "--dirty=+"]
+    done = subprocess.run(git, cwd=ROOT, capture_output=True, text=True, check=False)
+    return done.stdout.strip() or None
+
+
 def positive(text: str) -> int:
     number = int(text)
     if number < 1:
@@ -418,6 +426,7 @@ def main() -> None:
         "kind": "load",
         "meta": {
             "timestamp": dt.datetime.now(dt.UTC).isoformat(),
+            "commit": commit(),
             "backend": args.vendor,
             "machine": f"{platform.system()} {platform.machine()} cpus={os.cpu_count()}",
             "duration": args.duration,

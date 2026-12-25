@@ -3,7 +3,14 @@
 import pytest
 
 from bench.combine import SAME, combine
-from tests.support.bench_settings import load_run, missing_lines, readme_cells, report_rows
+from tests.support.bench_settings import (
+    load_averages,
+    load_run,
+    missing_lines,
+    readme_cells,
+    report_rows,
+    summary_row,
+)
 
 
 def test_a_row_is_the_median_of_the_runs_with_their_range():
@@ -12,7 +19,7 @@ def test_a_row_is_the_median_of_the_runs_with_their_range():
     # then
     row = combined["results"][0]
     assert (row["rps"], row["rps_range"]) == (11.0, [10.0, 30.0])
-    assert combined["meta"]["runs"] == 3
+    assert (combined["meta"]["runs"], combined["meta"]["commits"]) == (3, ["abc"])
 
 
 def test_the_machine_can_be_described():
@@ -47,6 +54,33 @@ def test_the_highest_error_rate_is_kept():
     combined = combine([load_run(), load_run(), load_run(error_rate=0.001)])
     # then
     assert combined["results"][0]["error_rate"] == 0.001
+
+
+@pytest.mark.parametrize("older", [0, 1])
+def test_a_run_without_the_load_of_the_machine_is_refused(older):
+    # given
+    runs = [load_run(), load_run()]
+    del runs[older]["results"][0]["load_before"]
+    # when / then
+    with pytest.raises(ValueError, match=r"older bench\.run"):
+        combine(runs)
+
+
+def test_a_run_with_two_rows_of_one_kind_is_refused():
+    # given
+    run = load_run()
+    run["results"] = run["results"] * 2
+    # when / then
+    with pytest.raises(ValueError, match="two rows"):
+        combine([run])
+
+
+@pytest.mark.parametrize("backend", ["postgresql", "mysql", "mariadb"])
+def test_the_summary_quotes_the_baseline(backend):
+    # when
+    row = summary_row(backend)
+    # then
+    assert missing_lines([row, load_averages()], "docs/benchmarks.md") == []
 
 
 @pytest.mark.parametrize("backend", ["postgresql", "mysql", "mariadb"])

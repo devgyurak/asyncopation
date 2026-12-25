@@ -9,6 +9,7 @@ synchronous evaluators raise ``SyncEvaluationError`` instead of blocking the eve
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import functools
 import inspect
@@ -37,7 +38,7 @@ from asyncopation.engine.read import (
     evaluate_latest,
 )
 from asyncopation.errors import SyncEvaluationError
-from asyncopation.relations.api import related_writes, relation_method
+from asyncopation.relations.api import related_writes, relation_method, writes_relation
 from asyncopation.relations.common import Write
 from asyncopation.writes import api as writes
 
@@ -330,15 +331,15 @@ class AsyncQuerySet:
         objects of a generic relation are deleted. ``bulk=`` as for :meth:`aadd`."""
         return self._write_relation("aremove", objs, options)
 
-    def aclear(self, **options: Any) -> Coroutine[Any, Any, None]:
+    def aclear(self, *args: Any, **options: Any) -> Coroutine[Any, Any, None]:
         """Remove every object from the relation, as ``clear()``; see :meth:`aremove`."""
-        return self._write_relation("aclear", (), options)
+        return self._write_relation("aclear", args, options)
 
-    def aset(self, objs: Any, **options: Any) -> Coroutine[Any, Any, None]:
-        """Make ``objs`` the objects of the relation, as ``set()``: what is missing is added, the rest
+    def aset(self, *args: Any, **options: Any) -> Coroutine[Any, Any, None]:
+        """``aset(objs, ...)``: make ``objs`` the objects of the relation, as ``set()``: what is missing is added, the rest
         removed, in one transaction; ``clear=True`` removes everything first. ``objs`` may be a QuerySet,
         which is read asynchronously. ``through_defaults=`` and ``bulk=`` as for :meth:`aadd`."""
-        return self._write_relation("aset", (_unwrap(objs),), options)
+        return self._write_relation("aset", args, options)
 
     def _write_relation(
         self, name: str, args: tuple[Any, ...], options: dict[str, Any]
@@ -346,16 +347,24 @@ class AsyncQuerySet:
         method = relation_method(self._manager, self._queryset, name)
         if method is None:  # a method of the user's own QuerySet class, or AttributeError
             return self.__getattr__(name)(*args, **options)
-        return self._relation_written(method(self._manager, *args, **options))
+        given = {name: _unwrap(value) for name, value in options.items()}
+        return self._relation_written(method(self._manager, *map(_unwrap, args), **given))
 
     async def _relation_written[T](self, write: Write[T]) -> T:
         """Run ``write``; the wrapper then reads the relation anew, as the manager it wraps does, also after
         an error."""
         try:
-            return await write()
-        finally:
-            fresh = manager_queryset(self._manager.get_queryset(), manager=self._manager)
-            self._queryset, self._prefetched = fresh._queryset, fresh._prefetched
+            result = await write()
+        except BaseException:
+            with contextlib.suppress(Exception):  # the error of the write is the one to raise
+                self._read_anew()
+            raise
+        self._read_anew()
+        return result
+
+    def _read_anew(self) -> None:
+        fresh = manager_queryset(self._manager.get_queryset(), manager=self._manager)
+        self._queryset, self._prefetched = fresh._queryset, fresh._prefetched
 
     def _raising_mode(self) -> Any:
         """The fetch mode of the objects this wrapper makes: never one that reads on the event loop."""
@@ -481,11 +490,7 @@ class AsyncQuerySet:
             # must not recurse into the QuerySet.
             raise AttributeError(name)
         refuse_blocked(name)
-        if (
-            name in _RELATION_WRITES
-            and related_writes(self._manager) is not None
-            and not hasattr(self._queryset, name)
-        ):
+        if name in _RELATION_WRITES and writes_relation(self._manager, name):
             raise _evaluation_error(f"{name}() of a related manager", f"a{name}")
         attribute = getattr(self._queryset, name)
         if callable(attribute) and not isinstance(attribute, type):

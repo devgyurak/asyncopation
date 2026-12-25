@@ -6,7 +6,8 @@ Each entry function checks what it refuses and answers the call that does the wo
 # Ported from django/db/models/fields/related_descriptors.py::create_forward_many_to_many_manager.ManyRelatedManager.add, create_forward_many_to_many_manager.ManyRelatedManager._add_base, create_forward_many_to_many_manager.ManyRelatedManager._add_items, create_forward_many_to_many_manager.ManyRelatedManager.remove, create_forward_many_to_many_manager.ManyRelatedManager._remove_base, create_forward_many_to_many_manager.ManyRelatedManager._remove_items, create_forward_many_to_many_manager.ManyRelatedManager.clear, create_forward_many_to_many_manager.ManyRelatedManager._clear_base, create_forward_many_to_many_manager.ManyRelatedManager.set, create_forward_many_to_many_manager.ManyRelatedManager.set_base, create_forward_many_to_many_manager.ManyRelatedManager.create, create_forward_many_to_many_manager.ManyRelatedManager.get_or_create, create_forward_many_to_many_manager.ManyRelatedManager.update_or_create @ 6.1.3
 # Changes: `transaction.atomic` is `async_atomic`, `m2m_changed.send` a `SendSignal`; the rows of the
 # through table are inserted by `writes.api.bulk_create` and deleted by `deletion.api.delete_queryset`; the
-# synchronous stretches are in `_django.relations`; the alias is resolved once per call; there is no `raw`.
+# synchronous stretches are in `_django.relations`; the alias is resolved once per call; there is no `raw`,
+# and the inner `transaction.atomic(savepoint=False)` of `_add_items`, which changes nothing in a transaction, is left out.
 
 from __future__ import annotations
 

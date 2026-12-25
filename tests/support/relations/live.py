@@ -184,6 +184,17 @@ def _commented(name: str, *picked: int, **options: Any) -> Method:
     return _call(book.comments, name, *(comments[n] for n in picked), **options)
 
 
+def _of_club(name: str, *, member: bool, bulk: bool = True) -> Method:
+    """A reverse foreign key that refers to a unique field, not to the primary key."""
+    person, clubs = _clubs()
+    mine = Membership.objects.get(person=person, club=clubs[0])
+    return _on([mine], clubs[0 if member else 2].membership_set, name, mine, bulk=bulk)
+
+
+def _of_prefetched(obj: Any, relation: str, name: str, /, *args: Any, **options: Any) -> Method:
+    return _call(getattr(_prefetched(obj, relation), relation), name, *args, **options)
+
+
 def _set_comments(*, keep: bool, **options: Any) -> Method:
     book, other = _book(), _book(1)
     _saved_comment(book)
@@ -254,6 +265,12 @@ MANY: dict[str, Build] = {
     ),
     "set-clear": lambda: _call(_tagged(0, 1).tags, "set", _tags(1, 5), clear=True),
     "set-prefetched": lambda: _call(_prefetched(_tagged(0, 1), "tags").tags, "set", _tags(5)),
+    "set-clear-prefetched": lambda: _of_prefetched(
+        _tagged(0, 1), "tags", "set", _tags(5), clear=True
+    ),
+    "remove-prefetched": lambda: _of_prefetched(_tagged(0, 1), "tags", "remove", _tag(1)),
+    "clear-prefetched": lambda: _of_prefetched(_tagged(0, 1), "tags", "clear"),
+    "set-a-generator": lambda: _call(_tagged(0, 1).tags, "set", (tag for tag in _tags(5, 5))),
     "set-unsaved": lambda: _call(_tagged(0, 1).tags, "set", [Tag(name="unsaved")]),
     "set-no-iterable": lambda: _call(_tagged(0).tags, "set", 5),
     "set-friends": lambda: _set_people(_friends(), "friends", 2, 3),
@@ -315,6 +332,14 @@ REVERSE: dict[str, Build] = {
     "set-a-queryset": lambda: _call(
         _parent().children, "set", Category.objects.filter(name__in=["root-1", "child-0-0"])
     ),
+    "clear-prefetched": lambda: _of_prefetched(_parent(), "children", "clear"),
+    "clear-saving-prefetched": lambda: _of_prefetched(_parent(), "children", "clear", bulk=False),
+    "set-prefetched": lambda: _of_prefetched(_parent(), "children", "set", [_child("root-1")]),
+    "set-clear-prefetched": lambda: _of_prefetched(
+        _parent(), "children", "set", [_child("root-1")], clear=True
+    ),
+    "add-by-a-unique-field": lambda: _of_club("add", member=False),
+    "add-saving-by-a-unique-field": lambda: _of_club("add", member=False, bulk=False),
     "set-on-a-key-that-is-not-nullable": lambda: _call(_author().books, "set", [_book()]),
     "set-unsaved": lambda: _set_children(Category(name="new")),
 }
@@ -337,6 +362,13 @@ GENERIC: dict[str, Build] = {
     "set-clear": lambda: _set_comments(keep=False, clear=True),
     "set-saving": lambda: _set_comments(keep=True, bulk=False),
     "set-nothing": lambda: _call(_book().comments, "set", []),
+    "remove-prefetched": lambda: _of_prefetched(
+        (book := _book()), "comments", "remove", _comments(book)[0]
+    ),
+    "clear-prefetched": lambda: _of_prefetched(_book(), "comments", "clear"),
+    "set-prefetched": lambda: _of_prefetched(
+        _book(), "comments", "set", [_saved_comment(_book(1))]
+    ),
 }
 CASES: dict[str, Build] = {
     **{f"many-{name}": build for name, build in MANY.items()},

@@ -9,7 +9,8 @@
   user code, cancellation and divergences; the marks below
 - Amends: [ADR-0014](0014-async-writes.md) Decision 3 and Consequences (the many-to-many manager is no longer refused),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper takes a new QuerySet after a relation write; four more names),
-  [ADR-0016](0016-django-connection-guard.md) Consequences (many-to-many writes exist)
+  [ADR-0016](0016-django-connection-guard.md) Consequences (many-to-many writes exist),
+  [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (a second family of `async def` functions)
 - Amended: 2026-12-25 (#132, PR #137) - Decisions 5 and 8 (a declared version is called instead of a refusal, inside the relation's transaction); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
@@ -56,7 +57,8 @@ Option A.
    `acreate()`, `aget_or_create()` and `aupdate_or_create()` accept a many-to-many manager, with `through_defaults`.
    - Something that is no related manager has no such method: `AttributeError`, as for the `remove` and `clear` of a foreign key that is not
      nullable. It is raised by the call, not by the attribute access, so `hasattr(aq(x), "aadd")` is always true. A QuerySet class of the
-     application with a method of that name keeps it.
+     application with a method of that name keeps it, with any arguments, where Django's manager would run it: for something that is no related manager, and for `aremove`
+     and `aclear` of a foreign key that is not nullable.
    - The synchronous names (`aq(book.tags).add`) raise `SyncEvaluationError` that names the method to await.
    - A manager class of another package that has such a method is refused with `NotImplementedError`: only the three classes above, told by
      module and qualified name (ADR-0014 Decision 3), are known to do what is ported here.
@@ -64,7 +66,9 @@ Option A.
      evaluates it, and is not filled.
    - There is no `raw`: `add_base(raw=True)` is Django's loader of fixtures.
 2. **Layer.** `asyncopation.relations` sits between `query` and `deletion | writes`, whose entry functions it composes: those of `writes.api` and
-   `deletion.api`. They run `asave()` of the application's models, so the methods are `async def` functions over `async_atomic`, not cores (ADR-0014 Decision 12). `_django/relations.py` holds the synchronous stretches between two statements; the
+   `deletion.api`. The methods have no statement of their own: they compose those
+   coroutines (`writes.bulk_create`, `delete_queryset`), and with `bulk=False` the application's `asave()` and `adelete()`. So they are `async def` functions
+   over `async_atomic`, not cores (ADR-0014 Decision 12). `_django/relations.py` holds the synchronous stretches between two statements; the
    parts of Django's managers that do no I/O (`_get_target_ids`, `_get_add_plan`, `_build_remove_filters`, `_remove_prefetched_objects`,
    `_check_fk_val`) are called on the manager itself.
 3. **Statements, transactions and signals are Django's**, in number and order. `transaction.atomic(savepoint=False)` is
@@ -78,7 +82,8 @@ Option A.
 5. **Refusals** (`NotImplementedError`), when the method is called, before a coroutine exists, and also when Django would find nothing to do (`aadd()` without objects, an
    `aget_or_create()` that finds its row):
    - the QuerySet class that would run the statement overrides what Django runs: `bulk_create` or `delete` of the through table's default manager,
-     `update` or `delete` of the related objects' (the rules of ADR-0013 Decision 1 and ADR-0014 Decision 2);
+     `update` or `delete` of the related objects' (the rules of ADR-0013 Decision 1 and ADR-0014 Decision 2). For a prefetched relation, `aremove()` runs the class
+     of the prefetched QuerySet and `aclear()` that of the default manager, as in Django, so that is the class that is checked;
    - `bulk=False` for a model that `asave(obj)`, or for a generic relation `adelete(obj)`, refuses. A model with an `@async_override` twin is accepted and the
      twin is called. The class of each given object is checked too, because it may be a subclass or a proxy: by `aadd()` when it is called, by `aset()` once
      it has read its objects, before the transaction.
@@ -104,7 +109,9 @@ Option A.
   coroutine finishes both in its thread; here a cancellation in between leaves an object without its relation. When the object has a unique field, a repeated `aget_or_create()`
   then raises `IntegrityError`, because it looks only among the related objects. `async_atomic` around the call prevents it.
 - **Concurrency** is Django's: with a custom through table or receivers, `aadd()` is a SELECT and an INSERT, and two tasks can both insert.
-- Divergences, all listed in the guide: the refusals of Decision 5, deferred keys (Decision 6), the router asked once (Decision 4), the cancellation above. An error that the
+- Divergences, listed in the guide: the refusals of Decision 5, deferred keys (Decision 6), the router asked once (Decision 4), the cancellation above, and the objects that
+  `aremove(bulk=False)`, `aclear(bulk=False)` and `aset()` load are in `FETCH_RAISE_PEERS`, so a receiver cannot load their relations lazily. Two small ones are not in the guide: the
+  `ValueError` for an owner without a key has another text, because `aq()` raises it, and a second wrapper of the same prefetched manager keeps its list. An error that the
   caller catches inside their own block marks it for rollback, and leaving that block raises (ADR-0011 Decision 7).
 - The ported methods are functions inside functions of Django: 24 of them are pinned by AST digest, and so are four of those called as they are. A change in any of them fails the
   drift suite on the next Django version.

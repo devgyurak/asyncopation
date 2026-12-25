@@ -17,7 +17,16 @@ from tests.support.afetch_unit import saved
 from tests.support.engine import routers
 from tests.support.engine.evaluate import CompileEnv
 from tests.support.related_managers import cache_content_type, isolated_content_type_cache
-from tests.support.relations.models import Holder, OwnMethod, Plain, ProxyWithOwnSave, Tagged, Twin
+from tests.support.relations.models import (
+    Holder,
+    Note,
+    OwnMethod,
+    Plain,
+    ProxyWithOwnSave,
+    Tagged,
+    Twin,
+    UpdatingQuerySet,
+)
 from tests.support.writes.fake import cancelled, count, rows
 
 
@@ -56,6 +65,20 @@ REFUSED: dict[str, tuple[Callable[[], Any], str]] = {
     ),
     "clear-own-delete": (lambda: _own_delete("aclear"), r"OwnDelete.*overrides delete\(\)"),
     "remove-own-delete": (lambda: _own_delete("aremove"), r"OwnDelete.*overrides delete\(\)"),
+    # clear() drops the prefetched result and deletes through the default manager
+    "clear-deletes-behind-a-prefetch": (
+        lambda: _with_notes(Note.all_objects.none(), "aclear"),
+        r"DeletingQuerySet.*delete\(\)",
+    ),
+    "set-clear-deletes-behind-a-prefetch": (
+        lambda: _with_notes(Note.all_objects.none(), "aset", [], clear=True),
+        r"DeletingQuerySet.*delete\(\)",
+    ),
+    # remove() filters the prefetched QuerySet
+    "remove-updates-what-was-prefetched": (
+        lambda: aq(_with_plain(UpdatingQuerySet(Plain))).aremove(),
+        r"UpdatingQuerySet.*update\(\)",
+    ),
     "another-manager": (lambda: aq(Tagged.tags).aadd(1), r"OtherRelatedManager"),
 }
 MISSING: dict[str, Callable[[], Any]] = {
@@ -64,19 +87,75 @@ MISSING: dict[str, Callable[[], Any]] = {
     "chained-relation": lambda: aq(book().tags).filter(name="x").aclear(),
     "remove-from-a-required-key": lambda: aq(author().books).aremove(book()),
     "clear-a-required-key": lambda: aq(author().books).aclear(),
+    "clear-a-required-key-synchronously": lambda: aq(author().books).clear(),
 }
+ACCEPTED: dict[str, Callable[[], Any]] = {
+    "clear-with-a-prefetch-of-another-class": lambda: aq(
+        _with_plain(UpdatingQuerySet(Plain))
+    ).aclear(),
+    "remove-with-a-prefetch-of-another-class": lambda: _with_notes(
+        Note.all_objects.none(), "aremove"
+    ),
+}
+"""Django runs the statement of a class that overrides nothing."""
 OWN_METHOD: dict[str, Callable[[], Awaitable[Any]]] = {
     "manager": lambda: aq(OwnMethod.objects).aadd(1, 2),
     "queryset": lambda: aq(OwnMethod.objects.all()).aadd(1, 2),
+    "remove": lambda: aq(OwnMethod.objects).aremove(1, second=2),
+    "clear": lambda: aq(OwnMethod.objects).aclear(1, 2),
+    "set": lambda: aq(OwnMethod.objects).aset(1, 2),
+    "set-by-name": lambda: aq(OwnMethod.objects.all()).aset(key=1, value=2),
+    # Django's manager has none for a key that is not nullable
+    "remove-of-a-required-key": lambda: aq(holder().kept).aremove(1, 2),
+    "clear-of-a-required-key": lambda: aq(holder().kept).aclear(1, 2),
 }
 
 
 SYNCHRONOUS: dict[str, Callable[[], Any]] = {
     "add": lambda: aq(book().tags).add(1),
     "remove": lambda: aq(book().tags).remove(1),
-    "clear": lambda: aq(author().books).clear(),
+    "clear": lambda: aq(book().tags).clear(),
+    "add-with-a-method-of-the-same-name": lambda: aq(holder().kept).add(1),
+    "clear-with-a-method-of-the-same-name": lambda: aq(holder().loose).clear(),
     "set": lambda: aq(author().books).set([]),
 }
+
+
+def _with_plain(prefetched: Any) -> Any:
+    """The manager of ``holder.plain`` whose prefetched result is ``prefetched``."""
+    return _prefetched(holder(), "plain", prefetched).plain
+
+
+def _with_notes(prefetched: Any, method: str, *args: Any, **options: Any) -> Any:
+    with isolated_content_type_cache():
+        cache_content_type(Holder)
+        return getattr(aq(_prefetched(holder(), "notes", prefetched).notes), method)(
+            *args, **options
+        )
+
+
+def _prefetched(obj: Any, name: str, queryset: Any) -> Any:
+    queryset._result_cache = []
+    obj._prefetched_objects_cache = {name: queryset}
+    return obj
+
+
+async def clear_the_relation_of_a_class_with_its_own_aclear(env: CompileEnv) -> list[str]:
+    """The key is nullable, so Django's ``aclear()`` stands in front of the class's own."""
+    env.default.queue(count(1))
+    await aq(holder().loose).aclear()
+    return said(env)
+
+
+async def error_of_a_write_whose_owner_lost_its_key(env: CompileEnv) -> BaseException | None:
+    owner = holder()
+    manager = aq(owner.plain)
+    owner.pk = None
+    try:
+        await manager.aadd()
+    except ValueError as error:
+        return error
+    return None
 
 
 def proxy() -> Any:

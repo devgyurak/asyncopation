@@ -806,10 +806,14 @@ class SignalLog:
         self._add("m2m_changed", sender, instance, kwargs)
 
     def pre_delete(self, sender: Any, instance: Any, **kwargs: Any) -> None:
-        self._add("pre_delete", sender, instance, {**kwargs, "origin": None})
+        self._add(
+            "pre_delete", sender, instance, {**kwargs, "origin": type(kwargs["origin"]).__name__}
+        )
 
     def post_delete(self, sender: Any, instance: Any, **kwargs: Any) -> None:
-        self._add("post_delete", sender, instance, {**kwargs, "origin": None})
+        self._add(
+            "post_delete", sender, instance, {**kwargs, "origin": type(kwargs["origin"]).__name__}
+        )
 
     def named(self, names: Names) -> list[dict[str, Any]]:
         return [_with_named_keys(call, names) for call in self._named(names)]

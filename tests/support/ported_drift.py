@@ -515,6 +515,7 @@ REUSED: Pins = {
     ("db/models/query.py", "QuerySet._prepare_for_bulk_create"): ("2ecb7777876ba341",),
     ("db/models/query.py", "QuerySet._check_bulk_create_options"): ("04f59cd065de9882",),
     ("db/models/query.py", "QuerySet._extract_model_params"): ("25d3493d769e2348",),
+    ("db/models/query.py", "QuerySet._has_filters"): ("d576ddd3000b671f",),
     ("db/models/utils.py", "resolve_callables"): ("35dd1f20100fb669",),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.as_sql"): ("d3e06c27dfd29f92",),
     ("db/models/sql/compiler.py", "SQLInsertCompiler.pre_save_val"): ("1200e0374a8443f3",),

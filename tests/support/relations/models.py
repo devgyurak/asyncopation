@@ -55,6 +55,21 @@ class OwnMethodQuerySet(models.QuerySet):
     async def aadd(self, *objs: Any) -> tuple[Any, ...]:
         return objs
 
+    async def aremove(self, first: int, second: int) -> tuple[Any, ...]:
+        return first, second
+
+    async def aclear(self, first: int, second: int) -> tuple[Any, ...]:
+        return first, second
+
+    async def aset(self, key: int, value: int) -> tuple[Any, ...]:
+        return key, value
+
+    def add(self, *objs: Any) -> tuple[Any, ...]:
+        return objs
+
+    def clear(self, *objs: Any) -> tuple[Any, ...]:
+        return objs
+
 
 class Named(models.Model):
     name = models.CharField(max_length=20)
@@ -73,6 +88,7 @@ class Holder(Named):
     inserted = models.ManyToManyField(Group, through="InsertedLink", related_name="+")
     deleted = models.ManyToManyField(Group, through="DeletedLink", related_name="+")
     own_delete = GenericRelation("OwnDelete")
+    notes = GenericRelation("Note")
 
     Meta = _meta()
 
@@ -160,6 +176,37 @@ class OwnDelete(Named):
 
     def delete(self, *args: Any, **kwargs: Any) -> Any:
         return super().delete(*args, **kwargs)
+
+
+class Note(Named):
+    """The object of a generic relation whose default manager deletes softly; the other one does not."""
+
+    content_type = models.ForeignKey(ContentType, models.CASCADE)
+    object_id = models.IntegerField()
+    target = GenericForeignKey()
+
+    all_objects = models.Manager()
+    objects = DeletingQuerySet.as_manager()
+
+    Meta = _meta(default_manager_name="objects")
+
+
+class Kept(Named):
+    """Its key is not nullable, so Django's manager has no ``aremove()`` and ``aclear()`` of its own."""
+
+    holder = models.ForeignKey(Holder, models.CASCADE, related_name="kept")
+
+    objects = OwnMethodQuerySet.as_manager()
+
+    Meta = _meta()
+
+
+class Loose(Named):
+    holder = models.ForeignKey(Holder, models.CASCADE, null=True, related_name="loose")
+
+    objects = OwnMethodQuerySet.as_manager()
+
+    Meta = _meta()
 
 
 class OwnMethod(Named):

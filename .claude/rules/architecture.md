@@ -48,7 +48,8 @@ errors         (outside the stack) public exceptions such as ConcurrentQueryErro
   and every private attribute we access, inside `_django` or not, is a ledger `[[attribute]]`
   entry (ADR-0007).
 - Ported orchestration is a sans-I/O generator core driven by the `engine` runner - never an
-  `async def` copy of a Django function (ADR-0007). The `async_atomic` control cores live in
+  `async def` copy of a Django function (ADR-0007). Two exceptions compose coroutines and have no statement of their
+  own: `get_or_create()` and its relatives (ADR-0014 Decision 12) and the writes of related managers (ADR-0021 Decision 2). The `async_atomic` control cores live in
   `transaction` (below `engine`) and are driven by that layer's own loop with the same contract
   (ADR-0007 Decision 1 amendment, ADR-0011).
 

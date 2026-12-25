@@ -11,7 +11,8 @@ last request of a burst was finished (Django closes or returns its connection as
 The configs are those of ``bench.run``: ``asgi-core`` (Django's async ORM, a connection per request), ``asgi-core-pool``
 (with Django's own pool) and ``asyncopation``. Both pools have at most ``--connections`` connections. Every
 measurement runs in a process of its own, which calls the ASGI application directly: no server and no network
-between the client and Django. ``asyncopation`` runs with its own ASGI handler, the others with Django's. PostgreSQL only, because Django has a pool for no other of our databases.
+between the client and Django. ``asyncopation`` runs with its own ASGI handler, the others with Django's. PostgreSQL
+only, because Django has a pool for no other of our databases.
 
 This is the case Asyncopation is made for: short queries, a long wait and no transaction around it. An ``async_atomic``
 block keeps its connection during the wait, as Django does.
@@ -31,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from bench.db import ROOT, ensure_bench_db, refuse_proxy
+from bench.db import BENCH_DB, ROOT, ensure_bench_db, refuse_proxy
 from bench.run import server_env
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
 CONFIGS = {"asgi-core": "/core/", "asgi-core-pool": "/core/", "asyncopation": "/aopt/"}
 APP_NAME = "asyncopation-external-wait"
 SAMPLE_EVERY = 0.02
-SETTLE = 0.1  # a pool may still be opening a connection when the last request is finished
+SETTLE = 0.1  # a connection may still be opening or closing when the last request is finished
 
 
 # ------------------------------------------------------------------ the site
@@ -98,6 +99,7 @@ async def _measure(
     ):  # fmt: skip
         # Opens the pool of the configs that have one, so that no config pays for it below.
         (await client.get(path, params={"wait": 0})).raise_for_status()
+        await asyncio.sleep(SETTLE)
         sampler = asyncio.create_task(_sample(observer, db["OPTIONS"]["application_name"], counts))
         for _ in range(bursts):
             started = time.perf_counter()
@@ -108,6 +110,8 @@ async def _measure(
             for response in responses:
                 response.raise_for_status()
             await asyncio.sleep(SETTLE)
+            if sampler.done():
+                sampler.result()  # its error, not that of an empty list
             peaks.append(max(counts))
         sampler.cancel()
         await asyncio.wait([sampler])
@@ -137,11 +141,17 @@ def _child(config: str, requests: int, wait: float, bursts: int) -> None:
 
 # ------------------------------------------------------------------ all of them
 def measure(
-    config: str, *, requests: int, wait: float, bursts: int, connections: int
+    config: str,
+    *,
+    requests: int,
+    wait: float,
+    bursts: int,
+    connections: int,
+    database: str = BENCH_DB,
 ) -> dict[str, Any]:
     command = [sys.executable, "-m", "bench.external_wait", "--child", config]
     command += ["--requests", str(requests), "--wait", str(wait), "--bursts", str(bursts)]
-    env = server_env(config, connections)
+    env = server_env(config, connections) | {"ASYNCOPATION_DB_NAME": database}
     done = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True, check=True)
     return json.loads(done.stdout.splitlines()[-1])
 
@@ -196,7 +206,8 @@ def main() -> None:
             )
             results[config].append(result)
             print(
-                f"run {run + 1} {config}: {result['peaks']} connections at most so far, after each burst, {result['seconds']:.2f} s"
+                f"run {run + 1} {config}: {result['peaks']} connections at most so far, "
+                f"after each burst, {result['seconds']:.2f} s"
             )
     print(
         f"\n{args.requests} requests at once, {args.wait:g} s between two queries, {args.bursts} times, ",

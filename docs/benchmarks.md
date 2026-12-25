@@ -140,26 +140,28 @@ against the second.
 
 The scenarios above only talk to the database. Many asynchronous views also wait for another service, so this measures what becomes of the connections
 meanwhile: 50 requests at once, each with one query, one second of `asyncio.sleep()` in the place of the other service, and one more query; three times in
-one process. `make bench-external-wait`, measured on 2026-12-25 on PostgreSQL; median and range of three runs, the seconds of a run being the median of its three times:
+one process. `make bench-external-wait`, measured on 2026-12-26 on PostgreSQL; median and range of three runs, the seconds of a run being the median of its three times.
+The row with 50 is from a second call with `--connections 50`, in which `asgi-core` took 1.10 s and `asyncopation` 1.04 s:
 
 | Config | DB connections (peak) | Seconds for 50 requests |
 |---|---|---|
-| `asgi-core` | 50 (50-50) | 1.18 (1.17-1.30) |
-| `asgi-core-pool`, at most 10 | 10 (10-10) | 5.11 (5.11-5.22) |
-| `asyncopation`, at most 10 | 10 (10-10) | 1.05 (1.05-1.06) |
+| `asgi-core` | 50 (50-50) | 1.09 (1.09-1.09) |
+| `asgi-core-pool`, at most 10 | 10 (10-10) | 5.05 (5.05-5.05) |
+| `asgi-core-pool`, at most 50 | 50 (50-50) | 1.06 (1.05-1.06) |
+| `asyncopation`, at most 10 | 10 (9-10) | 1.03 (1.02-1.04) |
 
 - **Django keeps a request's connection until the request ends**, also while the view waits. Without a pool that is a connection per request. With a
-  pool of 10, ten requests hold all of them for a second and the other forty wait: five rounds of one second.
+  pool of 10, ten requests hold all of them for a second and the other forty wait: five rounds of one second. With a pool of 50 nobody waits, and it holds 50.
 - **Asyncopation borrows a connection for each query** and gives it back before the wait, so 10 connections serve 50 requests without those rounds.
-- **It uses its whole pool too.** The first 50 requests on a new pool needed 5-6 connections, the third 50 all 10: a pool grows while queries wait for it,
-  and keeps what it opened. Plan the database for `max_size` ([setup](guide/setup.md#connection-pools)).
-- **This is not a speed-up over Django without a pool**, which takes about 0.1 s longer, with 50 connections. In that 0.1 s are also our ASGI handler and
-  Django's opening and closing of connections; the parts were not measured.
+- **Its pool grows towards its limit too.** It had opened 5-6 connections after the first 50 requests and 9-10 after the third 50 (10 also with a limit of 50): a pool grows while
+  queries wait for it, and closes connections only after minutes without use. Plan the database for `max_size` ([setup](guide/setup.md#connection-pools)).
+- **This is not a speed-up over Django with enough connections.** Without a pool, or with one of 50, Django took 0.02-0.06 s longer in the same call. In that are also our ASGI handler and
+  Django's opening and closing of connections; the parts were not measured. The difference is the number of connections.
 - **This is the best case for Asyncopation:** short queries, a long wait and no transaction. Without the wait, expect a difference like that of the tables above, and an
   `async_atomic` block around the wait keeps its connection too.
-- Not measured: a larger pool for Django (with 50 connections nobody waits), closing Django's connection by hand before the wait, and PgBouncer in
-  transaction mode, which shares the server's connections between the waiting requests as well.
-- One process on the machine [above](#method), also busy (load average about 40), without a server or a network between client and Django. `wsgi` is not in it: there a waiting
+- Not measured: closing Django's connection by hand before the wait, and PgBouncer in transaction mode in front of Django without its pool, which should share the server's
+  connections between the waiting requests as well (the 50 connections to PgBouncer remain).
+- One process on the machine [above](#method), with a load average of 5 to 7, without a server or a network between client and Django. `wsgi` is not in it: there a waiting
   request keeps a thread.
 
 ## Pool size
@@ -212,7 +214,7 @@ With one client and no HTTP, `adelete()` of an author with 120 dependent rows ta
 make db-up
 ASYNCOPATION_DB=postgresql make bench   # or mysql, mariadb; writes bench/results/load-<time>.json
 uv run python -m bench.combine combined.json bench/results/load-A.json bench/results/load-B.json
-make bench-external-wait                # PostgreSQL, one minute; prints the table
+make bench-external-wait                # PostgreSQL, one minute; prints the table (BENCH_ARGS="--connections 50" for the larger pool)
 ```
 
 The data behind the three main tables is in [`bench/baseline/`](../bench/baseline/README.md), and that of the handler and the pool size in

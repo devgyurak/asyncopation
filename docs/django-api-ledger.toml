@@ -401,8 +401,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["get_converters", "apply_converters", "has_composite_fields", "composite_fields_to_tuples"]
-used_by = ["src/asyncopation/_django/aggregation.py"]
-reason = "The conversion of the aggregation row after execution, as get_aggregation does it (converters / composite fields; no I/O)"
+used_by = ["src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/raw.py"]
+reason = "The conversion of the aggregation row after execution, as get_aggregation does it, and of the rows of a raw query, as RawModelIterable does it (converters / composite fields; no I/O)"
 verified_against = "6.1.3"
 
 [[attribute]]

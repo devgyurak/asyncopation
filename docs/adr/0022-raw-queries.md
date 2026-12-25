@@ -47,6 +47,9 @@ Option A.
    - `prefetch_related()` and `using()` are Django's, and answer a new wrapper.
    - Whatever would run the statement synchronously raises `SyncEvaluationError`: `for`, `len()`, `bool()`, indexing, `iterator()`, `columns`, pickling, copying.
    - It cannot be the value of a lookup (`filter(author__in=aq(...).raw(...))`), because Django iterates it while it builds the query: `SyncEvaluationError`. Pass `await raw.alist()`.
+   - `Prefetch(..., queryset=<raw query>)` raises Django's `ValueError`, as for a `RawQuerySet`.
+   - `aq()` is annotated as returning an `AsyncQuerySet` whatever it is given: an overload for a `RawQuerySet` would make the result of every argument of type `Any` unknown to a
+     type checker. `aq(...).raw()` and `aobjects.raw()` are annotated exactly.
    - A subclass of `RawQuerySet` or of its `RawQuery` is refused with `NotImplementedError`: what it overrides would be bypassed.
 2. **The driver answers the column names**: `ExecResult.columns`, a tuple of names beside `rows`, `None` for a statement without a result set. A raw query is
    the one read that goes through `execute()`, not `fetch_all()`.
@@ -63,6 +66,8 @@ Option A.
 - **`execute` no longer means a write.** An interceptor (ADR-0005) that tells reads from writes by `context["method"]` has to look at the SQL too. One that answers a raw query
   itself, and a `RecordingDriver`, have to give `rows` and `columns`; without the names the query raises a `TypeError` that says so.
 - Not streamed: `async for` loads every row first, where Django's `iterator()` reads them in chunks. `aiterator()` of a normal query does.
+- The rules of `evaluate_list` mean more for a statement that writes (`UPDATE ... RETURNING`): two calls at the same time run it twice, and so does a call after a prefetch
+  that failed. Django has the second case too. The guide says so.
 - A statement without rows has run when the `TypeError` comes, and outside a block it is committed. Django's does the same.
 - A driver written by someone else has to fill `columns` for raw queries. The field has a default, so nothing else changes for it.
 

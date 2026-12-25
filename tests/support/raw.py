@@ -7,6 +7,7 @@ import asyncio
 import copy
 import datetime
 import pickle
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -19,6 +20,7 @@ from django.db.models.sql.query import RawQuery
 from asyncopation import AFETCH_PEERS, afetch, aq, async_atomic, intercept
 from asyncopation.testing import ExecResult
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo, Restaurant
+from tests.support.legacy_models import CurrentNoneBook, LegacyFromDbBook, LegacyNoneBook
 from tests.support.manager_models import BlockedItem
 from tests.support.prefetch_trio import Statements, _async_statements, _sync_statements, in_sync
 from tests.support.snapshot import snapshot_row
@@ -77,6 +79,17 @@ ROWS: dict[str, Case] = {
     "a-datetime-and-a-decimal": _books(
         "SELECT * FROM catalog_book WHERE published_at > %s AND price > %s ORDER BY id",
         (datetime.datetime(2001, 1, 1, 12, tzinfo=datetime.UTC), Decimal("1.50")),
+    ),
+    "a-named-datetime": _books(
+        "SELECT * FROM catalog_book WHERE published_at > %(since)s AND price > %(price)s ORDER BY id",
+        {
+            "since": datetime.datetime(2001, 1, 1, 12, tzinfo=datetime.UTC),
+            "price": Decimal("1.50"),
+        },
+    ),
+    "columns-of-other-types": _books(
+        "SELECT id, CAST(published_at AS DATE) AS day, price * 2 AS twice, NULL AS nothing, 0.5 AS half"
+        " FROM catalog_book ORDER BY id"
     ),
     "a-date": Case(
         lambda: BookEdition.objects,
@@ -350,6 +363,63 @@ async def in_two_tasks_of_a_block(env: Any) -> list[str]:
     async with async_atomic():
         outcomes = await asyncio.gather(_two().alist(), _two().alist(), return_exceptions=True)
     return sorted(type(outcome).__name__ for outcome in outcomes)
+
+
+async def of_a_filled_queryset(env: Any) -> tuple[bool, bool, int]:
+    """``aq()`` of a ``RawQuerySet`` that has its rows: whether the same objects come back, whether changing the list
+    leaves the rows alone, and the statements sent."""
+    env.default.queue(TWO)
+    filled = _two()
+    first = await filled.alist()
+    again = await aq(filled.queryset).alist()
+    again.pop()
+    return (
+        again[0] is first[0],
+        len(await filled.alist()) == len(first),
+        len(env.default.statements),
+    )
+
+
+async def of_a_filled_queryset_with_a_lookup(env: Any) -> list[Any]:
+    """The prefetched relation of rows that were loaded before their lookups ran."""
+    env.default.queue(TWO, [])
+    books = _two()
+    rows = await books.alist()
+    pending = books.queryset.prefetch_related("editions")
+    pending._result_cache = rows
+    return [list(book.editions.all()) for book in await aq(pending).alist()]
+
+
+async def two_at_once(env: Any) -> tuple[bool, int]:
+    """Whether two concurrent calls share their objects, and the statements they sent."""
+    env.default.queue(TWO, TWO)
+    books = _two()
+    first, second = await asyncio.gather(books.alist(), books.alist())
+    return all(a is b for a, b in zip(first, second, strict=True)), len(env.default.statements)
+
+
+FROM_DB: dict[str, Any] = {
+    "without-the-mode": LegacyFromDbBook,
+    "none": LegacyNoneBook,
+    "none-with-the-mode": CurrentNoneBook,
+}
+
+
+async def of_a_from_db_override(env: Any, name: str) -> list[str | None]:
+    """The fetch modes of the rows; None for a row that is None."""
+    env.default.queue(TWO)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # Django's, for a from_db() without the mode
+        rows = await aq(FROM_DB[name]._default_manager).raw("SELECT id, title FROM t").alist()
+    return [None if row is None else type(row._state.fetch_mode).__name__ for row in rows]
+
+
+async def on_an_unknown_alias() -> str | None:
+    return await _failure(_two().using("nowhere").alist())
+
+
+def in_a_prefetch() -> Any:
+    return Prefetch("books", queryset=raw_books())
 
 
 async def _failure(call: Any) -> str | None:

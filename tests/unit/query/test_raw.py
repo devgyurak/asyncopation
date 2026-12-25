@@ -16,10 +16,16 @@ from tests.support.raw import (
     after_a_cancellation,
     after_a_failed_prefetch,
     answered_with,
+    in_a_prefetch,
     in_two_tasks_of_a_block,
     intercepted,
+    of_a_filled_queryset,
+    of_a_filled_queryset_with_a_lookup,
+    of_a_from_db_override,
+    on_an_unknown_alias,
     raw_books,
     raw_of_a_manager,
+    two_at_once,
 )
 
 
@@ -80,7 +86,7 @@ def test_it_tells_what_it_runs(no_sql):
         "SELECT * FROM t WHERE id = %s",
     )
     assert (books.params, books.translations) == ([7], {"a": "title"})
-    assert repr(books) == "<AsyncRawQuerySet: SELECT * FROM t WHERE id = 7>"
+    assert repr(books) == "<AsyncRawQuerySet: SELECT * FROM t WHERE id = %s>"
 
 
 @pytest.mark.parametrize(
@@ -114,3 +120,44 @@ async def test_a_cancelled_call_leaves_no_rows(compile_env):
 async def test_other_tasks_of_a_block_are_refused(compile_env):
     # when / then
     assert await in_two_tasks_of_a_block(compile_env) == ["ConcurrentQueryError"] * 2
+
+
+async def test_a_queryset_that_has_its_rows_runs_nothing(compile_env):
+    # when
+    same_objects, untouched, statements = await of_a_filled_queryset(compile_env)
+    # then: the list is a copy
+    assert (same_objects, untouched, statements) == (True, True, 1)
+
+
+async def test_rows_whose_lookups_did_not_run_get_them(compile_env, related_managers):
+    # when / then
+    assert await of_a_filled_queryset_with_a_lookup(compile_env) == [[], []]
+
+
+async def test_two_calls_at_once_share_their_objects(compile_env):
+    # when / then: each ran the statement (ADR-0022, Consequences)
+    assert await two_at_once(compile_env) == (True, 2)
+
+
+@pytest.mark.parametrize(
+    ("name", "modes"),
+    [
+        ("without-the-mode", ["FetchRaisePeers"] * 2),
+        ("none", [None] * 2),
+        ("none-with-the-mode", [None] * 2),
+    ],
+)
+async def test_a_from_db_override_builds_the_rows(compile_env, name, modes):
+    # when / then
+    assert await of_a_from_db_override(compile_env, name) == modes
+
+
+async def test_an_unknown_database_is_named(compile_env):
+    # when / then
+    assert await on_an_unknown_alias() == "ConnectionDoesNotExist"
+
+
+def test_django_refuses_it_as_the_queryset_of_a_prefetch(no_sql):
+    # when / then: as it refuses a `RawQuerySet`
+    with pytest.raises(ValueError, match="cannot use raw"):
+        in_a_prefetch()

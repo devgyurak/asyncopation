@@ -13,7 +13,7 @@ import copy
 import functools
 import inspect
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterable, Mapping
-from typing import Any, overload
+from typing import TYPE_CHECKING, Any
 
 from django.db.models import Manager, QuerySet
 
@@ -407,6 +407,16 @@ class AsyncQuerySet:
         return f"<AsyncQuerySet of {self._queryset.model._meta.label} using {self._queryset.db!r}>"
 
     # -- proxying -----------------------------------------------------------------------------
+    if TYPE_CHECKING:  # `__getattr__` runs it: a QuerySet class may have a `raw()` of its own
+
+        def raw(
+            self,
+            raw_query: str,
+            params: Any = (),
+            translations: dict[str, str] | None = None,
+            using: str | None = None,
+        ) -> AsyncRawQuerySet: ...
+
     def __getattr__(self, name: str) -> Any:
         if name == "_queryset" or (name.startswith("__") and name.endswith("__")):
             # Not proxied: protocol lookups (copy, pickle) and an instance without its slot yet
@@ -523,13 +533,7 @@ def _raise_clone(queryset: Any) -> Any:
     return clone
 
 
-@overload
-def aq(obj: QuerySet[Any] | Manager[Any]) -> AsyncQuerySet: ...
-@overload
-def aq(obj: RawQuerySet | AsyncRawQuerySet) -> AsyncRawQuerySet: ...
-@overload
-def aq(obj: Any) -> AsyncQuerySet: ...
-def aq(obj: Any) -> AsyncQuerySet | AsyncRawQuerySet:
+def aq(obj: Any) -> AsyncQuerySet:
     """Wrap a QuerySet or Manager (related managers included) for asynchronous evaluation.
 
     ``aq(aq(x))`` is ``aq(x)``. The QuerySet gets ``FETCH_RAISE_PEERS`` (ADR-0010 Decision 1) so
@@ -544,12 +548,14 @@ def aq(obj: Any) -> AsyncQuerySet | AsyncRawQuerySet:
     shared, so it is cloned and never touched; the clone keeps the sticky state. The one exception
     is a QuerySet whose result cache is filled (a related manager after ``prefetch_related``): it is
     wrapped as it is, because ``alist()`` only reads that cache. A ``RawQuerySet`` gets an
-    :class:`AsyncRawQuerySet`.
+    :class:`AsyncRawQuerySet`; the annotation does not say so, because an overload for it would cost every argument
+    of type ``Any`` its return type (``aq(qs).raw(...)`` is typed).
     """
-    if isinstance(obj, (AsyncQuerySet, AsyncRawQuerySet)):
+    if isinstance(obj, AsyncQuerySet):
         return obj
-    if isinstance(obj, RawQuerySet):
-        return AsyncRawQuerySet(obj)
+    if isinstance(obj, (RawQuerySet, AsyncRawQuerySet)):
+        wrapped: Any = obj if isinstance(obj, AsyncRawQuerySet) else AsyncRawQuerySet(obj)
+        return wrapped
     if isinstance(obj, Manager):
         return manager_queryset(obj.get_queryset(), manager=obj)
     # The manager-level `aobjects` object (ADR-0009 Decision 7), found on its type: its instance

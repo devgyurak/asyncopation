@@ -18,6 +18,10 @@ class AsyncRawQuerySet:
 
     __slots__ = ("_queryset",)
 
+    # What Django's `Prefetch()` asks a QuerySet: the rows are not those of a QuerySet it can filter, so it
+    # refuses this one as it refuses a `RawQuerySet`.
+    _iterable_class = object
+
     def __init__(self, queryset: Any) -> None:
         self._queryset = raw.raising(queryset)
 
@@ -88,10 +92,10 @@ class AsyncRawQuerySet:
         raise _blocked("the columns")
 
     def __reduce__(self) -> Any:
-        raise _blocked("pickling")
+        raise _blocked("pickling or copying")
 
     def __repr__(self) -> str:
-        return f"<AsyncRawQuerySet: {self._queryset.query}>"
+        return f"<AsyncRawQuerySet: {self.raw_query}>"
 
 
 def _blocked(what: str) -> SyncEvaluationError:

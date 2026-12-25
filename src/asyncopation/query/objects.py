@@ -24,7 +24,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import AsyncGenerator, Coroutine, Iterable, Mapping
 from types import MemberDescriptorType
-from typing import Any, NoReturn, Self, overload
+from typing import TYPE_CHECKING, Any, NoReturn, Self, overload
 
 from django.db.models import QuerySet
 
@@ -301,6 +301,16 @@ class AsyncObjects:
             f"{type(self).__name__!r} object has no attribute {name!r} (QuerySet.{name}() is "
             f"queryset-only: {hint})"
         )
+
+    if TYPE_CHECKING:  # `__getattr__` runs the manager's
+
+        def raw(
+            self,
+            raw_query: str,
+            params: Any = (),
+            translations: dict[str, str] | None = None,
+            using: str | None = None,
+        ) -> AsyncRawQuerySet: ...
 
     def __getattr__(self, name: str) -> Any:
         if name in _NOT_PROXIED or (name.startswith("__") and name.endswith("__")):

@@ -10,6 +10,7 @@ with an underscore, is internal and may change without notice.
 | `aq(queryset_or_manager)` | an [`AsyncQuerySet`](reading.md) around a QuerySet, a manager or a related manager |
 | `AsyncObjects()` | [`aobjects = AsyncObjects()`](reading.md#aobjects-the-manager-level) on a model; `AsyncObjects.attach(Model)` for one you cannot edit; subclass it for your own async manager methods |
 | `AsyncQuerySet` | the type `aq()` returns; never created by hand |
+| `AsyncRawQuerySet` | the type [`raw()`](reading.md#raw-sql-raw) returns, and `aq()` for a `RawQuerySet` |
 | `await afetch(instance, name, *, mode=AFETCH_PEERS)` | loads a [relation or deferred field](relations.md) and returns it |
 | `AFETCH_PEERS`, `AFETCH_ONE` | load for every object of the same query, or for this one only |
 | `AsyncFetch()` | `afetch = AsyncFetch()` on a model gives `await obj.afetch(name)`; `AsyncFetch.attach(Model)` |

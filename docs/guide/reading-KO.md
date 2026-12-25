@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=804a40e10a69 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=1a998520e92f -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -120,6 +120,8 @@ Django의 `raw()`와 같은 인자를 받고 같은 객체를 돌려준다([ADR-
 - `async for`를 써도 모든 행을 한 번에 로드한다. 결과가 크면 일반 쿼리의 [`aiterator()`](#많은-행-읽기-aiterator)를 써라.
 - lookup에는 행을 넘긴다: `filter(author__in=await authors.alist())`. raw 쿼리 자체를 넘기면 `SyncEvaluationError`가 난다.
 - 행을 돌려주지 않는 문장은 실행된 뒤에 `TypeError`를 낸다.
+- 쓰면서 행을 돌려주는 문장(`UPDATE ... RETURNING`)은 한 번 성공할 때까지 `alist()`마다 실행된다. `alist()`를 동시에 두 번 부르지 않는다. `prefetch_related()`가 실패한 뒤
+  다시 부르면 한 번 더 쓴다.
 - `RawQuerySet`을 상속한 클래스는 `NotImplementedError`를 낸다.
 
 ## `aobjects`: 매니저 수준

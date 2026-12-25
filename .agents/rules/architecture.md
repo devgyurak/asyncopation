@@ -109,7 +109,7 @@ the drift test. See the `port-django-internals` skill.
 ## Public API
 `aobjects` (`AsyncObjects` descriptor), `aq()`, `afetch()`, `adelete()` (one instance; ADR-0013), `asave()`, `asave_base()` and `asave_override` (ADR-0014), `aprime_content_types()` (ADR-0012), `async_atomic` and `on_commit` (ADR-0011), `configure()` / `setup()` /
 `close()`, the ASGI lifespan wrapper, `asyncopation.asgi.get_asgi_application()` (ADR-0018), `allow_django_connection()` (ADR-0016), `ConcurrentQueryError`, `SyncEvaluationError`, `TransactionEscapeError` and `TransactionEscapeWarning` (`asyncopation.errors`,
-re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
+re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` / `AsyncRawQuerySet` load lazily so `import asyncopation` stays light), `observe()` / `intercept()` (with `asyncopation.connection.add_observer` / `remove_observer` / `add_interceptor` / `remove_interceptor` / `QueryEvent` / `QueueObserver`), the fetch API (`afetch()`, the
 `AsyncFetch` descriptor, `AFETCH_ONE` / `AFETCH_PEERS`; ADR-0010, #15; the `FETCH_RAISE_PEERS` mode object in
 `_django.fetch_modes` is not public) and
 `asyncopation.testing` (`__all__`: `capture_queries`, `assert_num_queries`, `QueryCapture`,

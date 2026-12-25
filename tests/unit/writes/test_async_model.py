@@ -36,6 +36,7 @@ from tests.support.async_model import (
     TwoPairs,
     User,
     UserWithBoth,
+    WithoutTheMixin,
     call,
     define_with_the_mixin_last,
     error_of,
@@ -87,6 +88,17 @@ async def test_the_model_s_own_method_runs_and_ends_in_the_mixin_s(compile_env, 
     # then
     assert ran.error is None
     assert [f"own {name}"] == CALLS
+    assert STATEMENT[name] in " ".join(ran.statements)
+
+
+@pytest.mark.parametrize("name", METHODS)
+async def test_a_method_of_the_mixin_takes_a_model_that_does_not_derive_from_it(compile_env, name):
+    # given
+    obj = saved(WithoutTheMixin)
+    # when
+    ran = await run(compile_env, vars(AsyncModel)[name](obj), ANSWERS[name])
+    # then
+    assert ran.error is None
     assert STATEMENT[name] in " ".join(ran.statements)
 
 

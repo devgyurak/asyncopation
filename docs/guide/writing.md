@@ -132,10 +132,10 @@ class SoftDeleteQuerySet(models.QuerySet):
 a foreign key for `update()`. As in Django, a cascade does not call `delete()` of the QuerySets it reaches.
 
 - **`aq(self)`** is `self`, and **`aq_base(self)`** is `super()`: where the synchronous method calls `super().create(...)`, call `await aq_base(self).acreate(...)`. It goes on behind
-  the class the call is written in, with the next class that has an async version, and with Django's behaviour when none is left. `aq(self).adelete()` inside `adelete()` calls itself without end, and `super().adelete()` ends in Django's, in a thread.
+  the class the call is written in, with the next class that has an async version, and with Django's behaviour when none is left. A synchronous override in between that has no async version is refused with `NotImplementedError`, not skipped. `aq(self).adelete()` inside `adelete()` calls itself without end, and `super().adelete()` ends in Django's, in a thread.
 - For a manager, `aq_base(self)` then goes on with the manager's QuerySet class, as `super().create()` does.
 - That holds in a method of any name. Outside the classes, name the class to go on behind: `await aq_base(qs, behind=SoftDeleteQuerySet).adelete()` really deletes the rows, as `super(SoftDeleteQuerySet, qs).delete()` does.
-  Without it the call raises `NotImplementedError`, because a version would be skipped. `asave_base()` and `adelete_base()` take `behind=` too.
+  Without it the call raises `NotImplementedError`, because a version would be skipped. The same holds in a method under a decorator that hides it (one without `functools.wraps`, or `functools.partialmethod`). `asave_base()` and `adelete_base()` take `behind=` too.
 - Only the write itself skips your version: `aq_base(self).filter(...)` is a normal `aq()` again.
 - An override without a version is refused with `NotImplementedError` before anything is written, and so is a version in a base class of the one that overrides.
 

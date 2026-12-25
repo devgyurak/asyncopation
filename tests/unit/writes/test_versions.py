@@ -112,7 +112,7 @@ async def test_a_version_stands_for_the_override_it_derives_from(compile_env):
 
 async def test_the_base_implementation_refuses_to_skip_a_class_that_has_no_version(compile_env):
     # when / then
-    with pytest.raises(NotImplementedError, match=r"would skip the create\(\) of _AnotherOverride"):
+    with pytest.raises(NotImplementedError, match=r"_AnotherOverride overrides create\(\)"):
         await query(InFrontOfAnother).acreate(name="n")
 
 
@@ -139,7 +139,13 @@ async def test_a_base_function_that_would_leave_a_version_out_is_refused(compile
 def test_the_class_a_call_names_is_one_of_the_object_s():
     # when / then
     with pytest.raises(TypeError, match="behind=NoVersion is no class of a SoftQuerySet"):
-        aq_base(SoftQuerySet(HardChild), behind=NoVersion).adelete()
+        aq_base(SoftQuerySet(HardChild), behind=NoVersion)
+
+
+def test_the_class_a_call_names_is_one_of_the_manager_s():
+    # when / then
+    with pytest.raises(TypeError, match="behind=NoVersion is no class of a "):
+        aq_base(Managed.objects, behind=NoVersion)
 
 
 def test_the_base_of_a_manager_has_no_adelete(compile_env):

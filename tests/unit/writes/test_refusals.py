@@ -79,10 +79,10 @@ def test_acreate_refuses_a_model_whose_own_save_would_be_skipped(model, problem)
         objects.acreate(name="n")
 
 
-@pytest.mark.parametrize(("model", "problem"), SKIPPED_SAVES)
-def test_asave_base_refuses_a_model_whose_own_save_would_be_skipped(model, problem):
+@pytest.mark.parametrize("model", [OwnSave, InheritsOwnSave, UnmarkedAsave, NewerSave])
+def test_asave_base_refuses_a_model_whose_own_save_would_be_skipped(model):
     # when / then
-    with pytest.raises(NotImplementedError, match=re.escape(problem)):
+    with pytest.raises(NotImplementedError, match=r"overrides save\(\)|has an asave\(\)"):
         asave_base(model(name="n"))
 
 

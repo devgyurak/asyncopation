@@ -8,7 +8,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import dataclass
-from types import CodeType, FunctionType
+from types import CodeType, FrameType, FunctionType
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -21,15 +21,17 @@ from asyncopation._django.managers import is_django_copy
 
 __all__ = [
     "Caller",
+    "Place",
     "async_override",
     "async_version",
     "async_version_of",
     "call_own",
+    "caller_of",
     "goes_on",
     "has_version",
     "is_marked",
     "next_version",
-    "refuse_unversioned",
+    "place_of",
 ]
 
 _MARK = "_asyncopation_async_override"
@@ -122,110 +124,160 @@ def has_version(classes: tuple[type, ...], name: str, stop: _Stop, what: str) ->
     )
 
 
-def refuse_unversioned(classes: tuple[type, ...], name: str, stop: _Stop) -> None:
-    """``NotImplementedError`` when the base implementation of ``a<name>()`` would skip a ``<name>()`` that no
-    marked version stands for. A version stands for one override, of its own class or of one that class derives
-    from, as ``super()`` goes on to the next."""
-    free: list[type] = []
-    for klass in classes:
-        value, version = vars(klass).get(name), vars(klass).get(f"a{name}")
-        if name in vars(klass) and stop(value, name):
-            return
-        if is_marked(version):
-            free.append(klass)
-        if name in vars(klass):
-            left = [known for known in free if not issubclass(known, klass)]
-            if left == free:
-                raise NotImplementedError(
-                    f"aq_base(...).a{name}() would skip the {name}() of {klass.__qualname__}, which has no async"
-                    f" version; define `async def a{name}(self, ...)` there, decorated with"
-                    " `@asyncopation.async_override`, or do its work in yours without the base implementation"
-                )
-            free = left
-
-
 @dataclass(frozen=True, slots=True)
 class Caller:
-    """Who calls a base function: the code the call is written in, or the class the call names (``behind=``)."""
+    """Who calls a base function: the code the call is written in, followed by the code of the methods of the same
+    classes that wait for it, and the class the call names (``behind=``)."""
 
-    code: CodeType | None
+    codes: tuple[CodeType, ...]
     behind: type | None = None
 
 
-type _Codes = dict[int, tuple[CodeType, int]]
+def caller_of(
+    frame: FrameType | None, classes: tuple[type, ...], behind: type | None = None
+) -> Caller:
+    """The caller, when ``frame`` is the frame of the call. (The code and not the frames: a frame holds the
+    objects of its function.)"""
+    if behind is not None and behind not in classes:
+        raise TypeError(f"behind={behind.__qualname__} is no class of a {classes[0].__qualname__}")
+    codes: list[CodeType] = []
+    while frame is not None:
+        if not str(frame.f_globals.get("__name__")).startswith("asyncopation."):
+            if codes and not _holders(classes, frame.f_code):
+                break
+            codes.append(frame.f_code)
+        frame = frame.f_back
+    return Caller(tuple(codes), behind)
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where a base function is called: the position of the class in the MRO (-1: in front of all of them), and the
+    positions of the versions that run, when the caller is one: its own, and those in front that went on to it."""
+
+    position: int
+    running: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Found:
+    """A code object, the id of its function (which refers to its class, so the cache does not hold it), and how
+    many ``__wrapped__`` lie between the attribute of the class and that function."""
+
+    code: CodeType
+    function: int
+    depth: int
+
+
+type _Codes = dict[int, _Found]
 
 _CODES: WeakKeyDictionary[type, _Codes] = WeakKeyDictionary()
 """Per class what :func:`_codes` finds."""
 
 
 def _codes(klass: type) -> _Codes:
-    """The code of every function in the body of ``klass``, that of the functions inside of it too, and the id of
-    the function (which refers to its class, so the cache does not hold it). By the id of the code: two codes are
-    equal when the same text stands in the same line of two files."""
+    """The code of every function in the body of ``klass``, that of the functions inside of it too. By the id of
+    the code: two codes are equal when the same text stands in the same line of two files."""
     found: _Codes = {}
     for name, value in vars(klass).items():
         if is_django_copy(value, name):
             continue  # it refers to the QuerySet's method, whose `self` is a QuerySet
-        for function in _functions(value):
+        for function, depth in _functions(value):
             waiting = [function.__code__]
             while waiting:
                 code = waiting.pop()
-                found[id(code)] = (code, id(function))
+                known = found.get(id(code))
+                if known is None or depth < known.depth:
+                    found[id(code)] = _Found(code, id(function), depth)
                 waiting += [const for const in code.co_consts if isinstance(const, CodeType)]
     return found
 
 
-def _functions(value: Any) -> Iterator[FunctionType]:
-    """The functions of a class attribute: a method, a decorated one, a property."""
+def _functions(value: Any) -> Iterator[tuple[FunctionType, int]]:
+    """The functions of a class attribute (a method, a decorated one, a property), each with the number of
+    ``__wrapped__`` on the way to it."""
     seen: set[int] = set()
-    waiting = [value]
+    waiting = [(value, 0)]
     while waiting:
-        one = waiting.pop()
+        one, depth = waiting.pop()
         if id(one) in seen:
             continue
         seen.add(id(one))
         if isinstance(one, FunctionType):
-            yield one
-            waiting.append(vars(one).get("__wrapped__"))
+            yield one, depth
+            waiting.append((vars(one).get("__wrapped__"), depth + 1))
         elif isinstance(one, property):
-            waiting += [one.fget, one.fset, one.fdel]
+            waiting += [(one.fget, depth), (one.fset, depth), (one.fdel, depth)]
         elif isinstance(one, (classmethod, staticmethod)):
-            waiting.append(one.__func__)
+            waiting.append((one.__func__, depth))
 
 
-def _position(classes: tuple[type, ...], caller: Caller, what: str) -> int | None:
-    """The position of the class the call stands in, as the compiler finds it for ``super()``; None: in none of
-    them."""
-    if caller.behind is not None:
-        if caller.behind not in classes:
-            raise TypeError(
-                f"{what}: behind={caller.behind.__qualname__} is no class of a {classes[0].__qualname__}"
-            )
-        return classes.index(caller.behind)
-    if caller.code is None:
-        return None
-    holders = _holders(classes, caller.code)
+def place_of(
+    classes: tuple[type, ...], name: str, caller: Caller, what: str, *, within: range | None = None
+) -> Place | None:
+    """The class the call stands in, as the compiler finds it for ``super()``; None: in none of them. ``within``:
+    the positions it can only have; None then also for several."""
+    code = caller.codes[0] if caller.codes else None
+    holders = _holders(classes, code)
     if not holders:  # a class may have got the method after it was looked at
         for klass in classes:
             _CODES.pop(klass, None)
-        holders = _holders(classes, caller.code)
-    if len({function for _, function in holders}) > 1:
-        named = " and ".join(classes[position].__qualname__ for position, _ in holders)
+        holders = _holders(classes, code)
+    if within is not None:
+        holders = [(at, found) for at, found in holders if at in within]
+    several = len({found.function for _, found in holders}) > 1
+    if caller.behind is not None:
+        position = classes.index(caller.behind)
+    elif not holders or (several and within is not None):
+        return None
+    elif several:
+        named = " and ".join(classes[at].__qualname__ for at, _ in holders)
         raise NotImplementedError(
             f"{what} of a {classes[0].__qualname__}: {named} have methods made by one function, and it is not known"
             " which of them calls; name the class, as in `behind=ThatClass`"
         )
-    # One function in several classes was written in the last of them, and `super()` in it means that one.
-    return holders[-1][0] if holders else None
+    else:
+        # One function in several classes was written in the last of them, and `super()` in it means that one. A
+        # class that only wraps it (`functools.wraps(Other.method)`) did not write it.
+        depth = min(found.depth for _, found in holders)
+        position = [at for at, found in holders if found.depth == depth][-1]
+    return Place(position, _running(classes, name, caller.codes, position))
 
 
-def _holders(classes: tuple[type, ...], code: CodeType) -> list[tuple[int, int]]:
+def _running(
+    classes: tuple[type, ...], name: str, codes: tuple[CodeType, ...], position: int
+) -> tuple[int, ...]:
+    """The position of the caller when it is the ``a<name>()`` of its class, and of each one in front that waits
+    for the next. A method of another name ends the row: it goes on behind its class as ``super()`` does, and what
+    stands in front of it did not run."""
+    running: list[int] = []
+    seen: set[int] = set()
+    for code in codes:
+        # The functions of one version share its class; the same code again is another class's (made by one function).
+        nearest = position - 1 if id(code) in seen else position
+        in_front = range(nearest, -1, -1) if running else (position,)
+        at = next((at for at in in_front if _is_version(classes[at], name, code)), None)
+        if at is None:
+            break
+        seen = {*seen, id(code)} if at == position else {id(code)}
+        running.append(at)
+        position = at
+    return tuple(dict.fromkeys(running))
+
+
+def _is_version(klass: type, name: str, code: CodeType) -> bool:
+    found = _CODES[klass].get(id(code))
+    version = vars(klass).get(f"a{name}")
+    return found is not None and any(found.function == id(one) for one, _ in _functions(version))
+
+
+def _holders(classes: tuple[type, ...], code: CodeType | None) -> list[tuple[int, _Found]]:
     found = []
     for position, klass in enumerate(classes):
         if klass not in _CODES:
             _CODES[klass] = _codes(klass)
         if id(code) in _CODES[klass]:
-            found.append((position, _CODES[klass][id(code)][1]))
+            found.append((position, _CODES[klass][id(code)]))
     return found
 
 
@@ -240,40 +292,63 @@ def next_version(
     name: str,
     stop: _Stop,
     what: str,
-    caller: Caller,
+    place: Place | None,
     *,
     ignored: Callable[[type], bool] = lambda klass: False,
     counts: Callable[[type, Any], bool] = lambda klass, version: is_marked(version),
+    is_ported: Callable[[Any], bool] = lambda own: False,
+    stands_for_all: Callable[[Any], bool] = lambda version: False,
+    advice: Callable[[type], str],
+    unmarked: str = "is not marked with `@asyncopation.async_override`",
 ) -> type | None:
     """Where ``what``, a base function, goes on in the MRO ``classes``: ``super()`` of the class that is returned
-    has the next ``a<name>()`` behind the class the call is written in. None: there is none, the base
-    implementation follows. ``counts``: which of them end in Asyncopation; another one is refused, and so is a call
-    from outside of these classes when they have a version, because it would be skipped without a word."""
-    versions = [
-        (position, klass, version)
-        for position, klass, version in _own(classes, f"a{name}", stop)
-        if not ignored(klass)
-    ]
-    position = _position(classes, caller, what)
-    if position is None:
-        if not versions:
-            return None
-        nearest = versions[0][1].__qualname__
-        raise NotImplementedError(
-            f"{what} of a {classes[0].__qualname__}: {nearest} has an a{name}(), and the call is not written in a"
-            f" method of these classes, so it is not known whether to skip it; call a{name}() to run it, or name"
-            f" the class to go on behind, as in `behind={nearest}`"
-        )
-    for at, klass, version in versions:
-        if at <= position:
-            continue
-        if not counts(klass, version):
+    has the next ``a<name>()`` behind the ``place`` of the call. None: there is none, the base implementation
+    follows. ``NotImplementedError`` when a method in between would be skipped without a word:
+
+    - an ``a<name>()`` that does not end in Asyncopation (``counts``);
+    - a ``<name>()`` without a version, which ``super()`` would run. A version that runs stands for one of them, of
+      its own class or of one that class derives from (``stands_for_all``: for each);
+    - any version, when the call is written in none of the classes.
+
+    ``ignored`` classes have no version, ``is_ported`` is an override that the base implementation runs, and
+    ``advice`` says what to do about an override without a version."""
+    versions = [found for found in _own(classes, f"a{name}", stop) if not ignored(found[1])]
+    overrides = [found for found in _own(classes, name, stop) if not is_ported(found[2])]
+    called = f"{what} of a {classes[0].__qualname__}" if classes else what
+    if place is None:
+        if versions:
+            nearest = versions[0][1].__qualname__
             raise NotImplementedError(
-                f"{what} of a {classes[0].__qualname__}: it would skip the a{name}() of {klass.__qualname__}, which"
-                " is not marked with `@asyncopation.async_override`"
+                f"{called}: {nearest} has an a{name}(), and the call is not written in a"
+                f" method of these classes, so it is not known whether to skip it; call a{name}() to run it, or name"
+                f" the class to go on behind, as in `behind={nearest}`"
             )
-        return classes[at - 1]
-    return None
+        place = Place(-1)
+    following = next((found for found in versions if found[0] > place.position), None)
+    if following is not None and not counts(following[1], following[2]):
+        raise NotImplementedError(
+            f"{called}: it would skip the a{name}() of {following[1].__qualname__}, which"
+            f" {unmarked}"
+        )
+    end = len(classes) if following is None else following[0]
+    standing = [
+        classes[at] for at in place.running if counts(classes[at], vars(classes[at])[f"a{name}"])
+    ]
+    if any(stands_for_all(vars(klass)[f"a{name}"]) for klass in standing):
+        overrides = []
+    start = min(place.running) if place.running else place.position + 1
+    if place.running and not any(at < start for at, _, _ in versions):
+        start = 0  # `obj.a<name>()` reaches the first version past an override in front of it
+    for _, klass, _ in (found for found in overrides if start <= found[0] < end):
+        # Every version that could be the one of this override is spent: which of them it is, nobody can tell.
+        left = [known for known in standing if not issubclass(known, klass)]
+        if left == standing:
+            raise NotImplementedError(
+                f"{called}: {klass.__qualname__} overrides {name}(), which `super().{name}()` runs, and no async"
+                f" version stands for it; {advice(klass)}"
+            )
+        standing = left
+    return None if following is None else classes[following[0] - 1]
 
 
 # -- functions ---------------------------------------------------------------------------------------------

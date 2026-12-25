@@ -64,7 +64,7 @@ from django.db.models.sql.subqueries import DeleteQuery
 from asyncopation._django import contenttypes
 from asyncopation._django.apps import is_installed
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
-from asyncopation._django.overrides import own_twin, refuse_bypassed
+from asyncopation._django.overrides import own_twin
 from asyncopation._django.query import does_not_exist, set_fetch_mode
 
 __all__ = [
@@ -176,9 +176,7 @@ def own_adelete(model: Any) -> bool:
 
 
 def check_deletable_base(obj: Any) -> None:
-    """What the base implementation checks: ``AsyncModel.adelete()`` (ADR-0019) and ``adelete_base()``, which
-    the model's own ``adelete()`` calls."""
-    refuse_bypassed(type(obj), "delete")
+    """What the port of ``Model.delete`` checks."""
     _check_pk(obj)
 
 

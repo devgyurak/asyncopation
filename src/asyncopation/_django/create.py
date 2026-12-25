@@ -38,7 +38,7 @@ from asyncopation._django.versions import (
     goes_on,
     has_version,
     next_version,
-    refuse_unversioned,
+    place_of,
 )
 
 __all__ = [
@@ -145,8 +145,7 @@ def version_layer(
     what = f"{caller} runs a{name}()" if caller else f"a{name}()"
     if base is not None and isinstance(base.source, BaseManager):
         classes = _manager_classes(base.source, name)
-        refuse_unversioned(classes, name, is_django_copy)
-        behind = next_version(classes, name, is_django_copy, f"aq_base(...).a{name}()", base.caller)
+        behind = _behind(classes, name, is_django_copy, base)
         if behind is not None:
             return Version(Layer.MANAGER, goes_on(behind, base.source))
     elif manager is not None and has_version(
@@ -155,8 +154,7 @@ def version_layer(
         return Version(Layer.MANAGER)
     if base is not None and isinstance(base.source, QuerySet):
         classes = type(queryset).__mro__
-        refuse_unversioned(classes, name, _is_django_s)
-        behind = next_version(classes, name, _is_django_s, f"aq_base(...).a{name}()", base.caller)
+        behind = _behind(classes, name, _is_django_s, base)
         if behind is not None:
             return Version(Layer.QUERYSET, goes_on(behind, queryset))
     elif queryset_version(queryset, name, what):
@@ -170,6 +168,23 @@ def version_layer(
             )
     _check_calls(queryset, name, what)
     return None
+
+
+def _behind(classes: tuple[type, ...], name: str, stop: Any, base: Base) -> type | None:
+    if not classes:  # Django's generic relation passes the manager class by
+        return None
+    what = f"aq_base(...).a{name}()"
+    return next_version(
+        classes,
+        name,
+        stop,
+        what,
+        place_of(classes, name, base.caller, what),
+        advice=lambda klass: (
+            f"define `async def a{name}(self, ...)` in {klass.__qualname__}, decorated with"
+            " `@asyncopation.async_override`, or do its work in yours without the base implementation"
+        ),
+    )
 
 
 def _check_calls(queryset: Any, name: str, what: str) -> None:

@@ -13,15 +13,22 @@ from typing import Any
 
 from django.db.models import Model
 
-from asyncopation._django.versions import Caller, is_marked, next_version
+from asyncopation._django.versions import (
+    Caller,
+    Place,
+    caller_of,
+    is_marked,
+    next_version,
+    place_of,
+)
 
 __all__ = [
     "ASYNC_MODEL",
     "Own",
     "bypassed",
     "is_async_model",
-    "marked_behind_the_mixin",
     "nearest",
+    "next_behind_the_mixin",
     "next_twin",
     "own_twin",
     "refuse_bypassed",
@@ -131,23 +138,67 @@ def own_twin(model: Any, sync: str, what: str) -> bool:
     )
 
 
-def marked_behind_the_mixin(model: Any, sync: str) -> bool:
-    """Whether a class behind ``AsyncModel`` has a marked ``a<sync>()``, to which the mixin hands over."""
-    behind = nearest(model, f"a{sync}", behind_the_mixin=True)
-    return behind is not None and is_marked(behind.value)
-
-
-def next_twin(model: Any, sync: str, caller: Caller) -> type | None:
+def next_twin(
+    model: Any, sync: str, caller: Caller, *, is_ported: Callable[[Any], bool] = lambda own: False
+) -> type | None:
     """The class whose ``super().a<sync>()`` is the version that ``a<sync>_base()`` goes on with; None: it is the
     base implementation's turn (see :func:`asyncopation._django.versions.next_version`)."""
+    what = f"a{sync}_base()"
+    place = place_of(model.__mro__, sync, caller, what)
+    return _next(model, sync, what, place, is_ported)
+
+
+def next_behind_the_mixin(
+    model: Any, sync: str, frame: Any, *, is_ported: Callable[[Any], bool] = lambda own: False
+) -> bool:
+    """Whether ``AsyncModel.a<sync>()``, called in ``frame``, hands over to a version of a class behind it. The
+    refusals are those of ``a<sync>_base()``. Without an ``a<sync>()`` in front of the mixin it is the method of the
+    model itself that is called, wherever the call stands."""
+    classes, what = model.__mro__, f"a{sync}()"
+    # 0: `AsyncModel.adelete(obj)` of a model that does not derive from it
+    mixin = next((at for at, klass in enumerate(classes) if _is_the_mixin(klass)), 0)
+    front = [at for at, klass in enumerate(classes[:mixin]) if f"a{sync}" in vars(klass)]
+    place = Place(-1)
+    if front:
+        # `super()` arrives here from the last of them, or from a class between that and the mixin.
+        within = range(front[-1], mixin)
+        found = place_of(classes, sync, caller_of(frame, classes), what, within=within)
+        place = found or Place(front[-1])
+    return _next(model, sync, what, place, is_ported) is not None
+
+
+def _next(
+    model: Any, sync: str, what: str, place: Place | None, is_ported: Callable[[Any], bool]
+) -> type | None:
     return next_version(
         model.__mro__,
         sync,
         lambda value, name: value is _DJANGO_S[name],
-        f"a{sync}_base()",
-        caller,
+        what,
+        place,
         ignored=_is_the_mixin,
         counts=lambda klass, twin: is_marked(twin) or is_async_model(klass),
+        is_ported=is_ported,
+        # ADR-0014 Decision 2: a `save()` of another package has no other way out.
+        stands_for_all=lambda twin: sync == "save" and is_marked(twin),
+        advice=lambda klass: _advice(model, sync, klass),
+        unmarked="does not derive from AsyncModel and is not marked with `@asyncopation.async_override`",
+    )
+
+
+def _advice(model: Any, sync: str, klass: type) -> str:
+    twin = f"a{sync}"
+    if vars(klass).get(twin) not in (None, _DJANGO_S[twin]):
+        return f"derive {klass.__name__} from AsyncModel, so that its {twin}() counts"
+    base = (
+        f"await super().{twin}(...)"
+        if is_async_model(model)
+        else f"await asyncopation.{twin}_base(self, ...)"
+    )
+    marked = "" if is_async_model(model) else ", decorated with `@asyncopation.async_override`"
+    return (
+        f"define `async def {twin}(self, ...)` in {klass.__name__}{marked}, which calls `{base}` for the base"
+        " implementation"
     )
 
 

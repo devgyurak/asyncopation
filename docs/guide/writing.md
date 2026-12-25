@@ -52,8 +52,7 @@ your `async_atomic` block. It adds no field and needs no migration. Managers sta
   (`delete = None`), the method raises `NotImplementedError`, and `manage.py check` names the model
   (`asyncopation.W001`, `asyncopation.W002`).
 - **A base class you cannot change** that overrides `save()` only: do its work in your `asave()` and decorate that with
-  `@async_override`. For `delete()`, do the work in your `adelete()` with `aq()` instead of `super()`; the check goes on naming
-  the model.
+  `@async_override`. The same works for `delete()` and `adelete()`.
 - **Other code that calls `obj.asave()`** changes connection too. Inside Django's `transaction.atomic()`, and so in a `TestCase`, such a
   write is not part of that transaction ([testing](testing.md)).
 - **A new model's migration** names `asyncopation.AsyncModel` as a base class. Edit it when you remove the package.
@@ -105,10 +104,37 @@ class Article(models.Model):
 
 `manage.py check` names the models with `aobjects` or `AsyncModel` that still need one (`asyncopation.W001`). An `asave()` without the decorator is refused, and so is a `save()` defined below the class whose
 `asave()` it inherits. `AbstractBaseUser.save()` is supported as it is. A class that overrides an
-internal step (`save_base()`, `_do_update()`, a base manager's `_update()`, ...), or a QuerySet or manager
-class that overrides the method Django would run (`create()`, `update()`, `get_or_create()`, ...), is
-refused too. As in Django, `aupdate()`, `abulk_create()` and `abulk_update()` call no `save()` and send no
+internal step (`save_base()`, `_do_update()`, a base manager's `_update()`, ...) is
+refused too. `delete()` works the same way: decorate an `async def adelete()` that calls `adelete_base(self)`, and `adelete(obj)` calls it. As in Django, `aupdate()`, `abulk_create()` and `abulk_update()` call no `save()` and send no
 signals.
+
+## QuerySet and manager classes with their own methods
+
+The same decorator marks the async version of a QuerySet's or manager's own `create()`, `bulk_create()`, `update()`, `bulk_update()`,
+`get_or_create()` or `update_or_create()`, and of a QuerySet's `delete()`
+([ADR-0023](../adr/0023-declared-async-overrides.md)):
+
+```python
+from asyncopation import aq_base, async_override
+
+
+class SoftDeleteQuerySet(models.QuerySet):
+    def delete(self):
+        return self.update(deleted_at=now())
+
+    @async_override
+    async def adelete(self):
+        return await aq_base(self).aupdate(deleted_at=now())
+```
+
+`aq(qs).adelete()` calls it. So does every write that runs the method inside: `aclear()` of a generic relation, `aget_or_create()` for `create()`, a deletion that sets
+a foreign key for `update()`. As in Django, a cascade does not call `delete()` of the QuerySets it reaches.
+
+- **`aq_base(self)`** is `super()`: its write methods run Django's own version. `aq(self).adelete()` inside `adelete()` calls itself without end, and
+  `super().adelete()` runs Django's in a thread.
+- For a manager, `aq_base(self)` goes on with the manager's QuerySet class, as `super().create()` does.
+- Only the write itself skips your version: `aq_base(self).filter(...)` is a normal `aq()` again.
+- An override without a version is refused with `NotImplementedError` before anything is written, and so is a version in a base class of the one that overrides.
 
 ## Adding to a relation
 
@@ -137,8 +163,9 @@ They run Django's statements in Django's transactions, send `m2m_changed`, and w
 - **`acreate()` and `aget_or_create()` through a many-to-many manager are two transactions**, as in Django: the object, then its relation. A cancellation in between leaves the
   object without its relation. Put `async_atomic` around the call when that matters.
 - Callables in `through_defaults` run on the event loop: they must not query.
-- Refused with `NotImplementedError`: a `through` model whose default manager overrides `bulk_create()` or `delete()`, a related model whose manager
-  overrides `update()` or `delete()`, and `bulk=False` for a model that `asave()` or `adelete()` refuses.
+- Refused with `NotImplementedError`, unless they have [an async version](#queryset-and-manager-classes-with-their-own-methods): a `through` model whose
+  default manager overrides `bulk_create()` or `delete()`, a related model whose manager overrides `update()` or `delete()`, and `bulk=False` for a model
+  that `asave()` or `adelete()` refuses.
 - Keys of the given objects that are deferred are loaded in one query, and the write router is asked once per call.
 
 ## What to know about writes
@@ -205,19 +232,55 @@ As on a Django manager there is no `adelete()` on `Book.aobjects` or `aq(Book.ob
 - The instances they get raise on lazy relation access: use `afetch()`. The instance you pass to `adelete(obj)` keeps its own
   fetch mode.
 
+### Your own code in a deletion
+
+**`on_delete=SET(function)`**, a function as the default of a `SET_DEFAULT` field, and `on_delete` handlers of your own are called on the event loop. One that does not
+query works as it is. One that queries needs an async version, which is declared next to it:
+
+```python
+from asyncopation import async_version_of
+
+
+def get_sentinel_user():
+    return User.objects.get_or_create(username="deleted")[0]
+
+
+@async_version_of(get_sentinel_user)
+async def aget_sentinel_user():
+    user, _ = await User.aobjects.aget_or_create(username="deleted")
+    return user
+
+
+class Comment(models.Model):
+    author = models.ForeignKey(User, on_delete=models.SET(get_sentinel_user))
+```
+
+The model and its migrations do not change, and Django's own `delete()` goes on using the synchronous function.
+Without the declaration the query raises `SynchronousOnlyOperation`, with a note that names the function; nothing is deleted then.
+
+A handler gets Django's arguments, and its async version the same ones:
+
+```python
+def protect_published(collector, field, sub_objs, using):
+    handler = models.PROTECT if any(post.published for post in sub_objs) else models.CASCADE
+    handler(collector, field, sub_objs, using)
+```
+
+- `sub_objs` is loaded already. Django's own handlers can be called from yours.
+- `collector` only takes notes: `collect()`, `add_field_update()`, `add_restricted_objects()` and `add_dependency()` are carried out after your handler. So it cannot
+  catch a `ProtectedError` they lead to, nor read `collector.data` after calling one of them. Everything else of Django's collector raises `NotImplementedError`.
+- What an async version writes (the sentinel user) stays when the deletion fails afterwards, as in Django. Open `async_atomic` around the deletion to undo both.
+- Do not catch `Exception` around the query of a synchronous function: that hides the missing declaration.
+
 ### What is refused
 
 `NotImplementedError`, before anything is written:
 
-- **a model that overrides `delete()` or `adelete()`**: call its own method. Inside that method,
-  `await aq(Model.objects.filter(pk=self.pk)).adelete()` deletes the row;
-- **a QuerySet class that overrides `delete()`, `adelete()` or `_raw_delete()`** (a soft delete), also of a related model whose rows
-  would be deleted without loading them. Skipping the override would delete the rows for good. For a soft delete set the
-  field yourself: `await aq(qs).aupdate(deleted_at=now())`;
-- a related model whose base manager's QuerySet overrides `update()`, when the delete sets its foreign key;
-- **`on_delete=SET(callable)`** and handlers of your own, as soon as the deletion reaches the relation. `CASCADE`, `PROTECT`,
-  `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(value)`, `DO_NOTHING` and Django 6.1's `DB_CASCADE`, `DB_SET_NULL`,
-  `DB_SET_DEFAULT` are supported. A `SET_DEFAULT` default that queries raises `SynchronousOnlyOperation`;
+- **a model that overrides `delete()`, or a QuerySet class that overrides `delete()` (a soft delete)**, without
+  [an async version](#queryset-and-manager-classes-with-their-own-methods). Skipping the override would delete the rows for good;
+- a related model whose base manager's QuerySet overrides `update()` without one, when the delete sets its foreign key;
+- a QuerySet class that overrides `_raw_delete()`, also of a related model whose rows would be deleted without loading them;
+- a `SET()` function, default or handler that is an `async def` itself: Django would never await it. Use `@async_version_of`;
 - a third-party generic relation with its own `bulk_related_objects()`.
 
 ### Differences from Django

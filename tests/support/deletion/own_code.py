@@ -4,13 +4,19 @@ collect core and Django's ``Collector`` collect them alike."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from django.db import models
 from django.db.models import CASCADE, PROTECT, RESTRICT, SET, SET_DEFAULT, SET_NULL
+from django.utils.asyncio import async_unsafe
 
-from asyncopation import async_version_of
+from asyncopation import adelete, async_version_of
+from asyncopation.drivers.base import ExecResult
+from tests.support.afetch_unit import saved
 from tests.support.deletion.models import _Labelled
+from tests.support.engine.evaluate import CompileEnv
+from tests.support.relations.fake import said
 
 ROWS = (1, 2, 3)
 """The pks of each referring model's rows: 1 and 2 refer to target 1, 3 to target 2."""
@@ -66,7 +72,7 @@ def set_null_lazily(collector: Any, field: Any, sub_objs: Any, using: str) -> No
     SET_NULL(collector, field, sub_objs, using)
 
 
-set_null_lazily.lazy_sub_objs = True  # ty: ignore[unresolved-attribute]
+set_null_lazily.lazy_sub_objs = True  # ty: ignore[missing-attribute]
 
 
 def collect_and_protect(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
@@ -156,3 +162,110 @@ def versioned_rows() -> list[Any]:
         for target, referrer in VERSIONED.values()
         for row in (target(pk=1), target(pk=2), referrer(pk=1, target_id=1, note="a"))
     ]
+
+
+# -- deleting on the recording driver -------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Deletion:
+    error: BaseException | None
+    calls: list[Any]
+    statements: list[str]
+    parameters: list[tuple[Any, ...]]
+
+    @property
+    def notes(self) -> str:
+        return " ".join(getattr(self.error, "__notes__", []))
+
+
+async def delete_first(env: CompileEnv, target: Any, *queued: Any) -> Deletion:
+    """``adelete(target(pk=1))``."""
+    CALLS.clear()
+    env.default.queue(*queued)
+    error = None
+    try:
+        await adelete(saved(target(pk=1)))
+    except Exception as exc:
+        error = exc
+    statements = [s for s in env.default.statements if s.sql]
+    return Deletion(error, list(CALLS), said(env), [tuple(s.params or ()) for s in statements])
+
+
+def row_of(pk: int = 1, target: int = 1) -> tuple[Any, ...]:
+    return (pk, target, "a")
+
+
+# -- code that cannot run on the event loop ------------------------------------------------------------------
+@async_unsafe
+def querying() -> Any:
+    """Refused on the event loop as the first query of a function is."""
+
+
+@async_unsafe
+def querying_default() -> Any: ...
+
+
+@async_unsafe
+def querying_handler(collector: Any, field: Any, sub_objs: Any, using: str) -> None: ...
+
+
+async def coroutine_value() -> int:
+    raise AssertionError("it ran")
+
+
+async def coroutine_handler(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    raise AssertionError("it ran")
+
+
+class CallableObject:
+    async def __call__(self) -> int:
+        raise AssertionError("it ran")
+
+
+def _reads_data_late(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    collector.collect(sub_objs)
+    collector.data  # noqa: B018
+
+
+def _uses_sort(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    collector.sort()
+
+
+kept: list[Any] = []
+
+
+def _keeps_the_collector(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    kept[:] = [collector, field]
+
+
+QueryingSetTarget, _ = _pair("OwnQueryingSet", SET(querying))
+QueryingDefaultTarget, _ = _pair("OwnQueryingDefault", SET_DEFAULT, default=querying_default)
+QueryingHandlerTarget, _ = _pair("OwnQueryingHandler", querying_handler)
+CoroutineSetTarget, _ = _pair("OwnCoroutineSet", SET(coroutine_value))
+CoroutineObjectTarget, _ = _pair("OwnCoroutineObject", SET(CallableObject()))
+CoroutineHandlerTarget, _ = _pair("OwnCoroutineHandler", coroutine_handler)
+ReadsDataTarget, _ = _pair("OwnReadsData", _reads_data_late)
+UsesSortTarget, _ = _pair("OwnUsesSort", _uses_sort)
+KeepsCollectorTarget, _ = _pair("OwnKeepsCollector", _keeps_the_collector)
+
+LOUD: dict[str, tuple[Any, list[Any], str]] = {
+    "set": (QueryingSetTarget, [[row_of()]], "querying queries the database"),
+    "default": (QueryingDefaultTarget, [[row_of()]], "querying_default queries the database"),
+    "handler": (QueryingHandlerTarget, [[row_of()]], "querying_handler queries the database"),
+}
+REFUSED: dict[str, tuple[Any, list[Any], str]] = {
+    "coroutine-value": (CoroutineSetTarget, [[row_of()]], "coroutine_value answered an awaitable"),
+    "coroutine-object": (CoroutineObjectTarget, [[row_of()]], "answered an awaitable"),
+    "coroutine-handler": (
+        CoroutineHandlerTarget,
+        [[row_of()]],
+        "coroutine_handler answered an awaitable",
+    ),
+    "data-after-a-call": (ReadsDataTarget, [[row_of()]], "collector.data was read after a call"),
+    "another-attribute": (UsesSortTarget, [[row_of()]], "collector.sort is not available"),
+}
+
+
+async def call_a_kept_collector(env: CompileEnv) -> None:
+    await delete_first(env, KeepsCollectorTarget, [row_of()], ExecResult(rowcount=1))
+    collector, field = kept
+    collector.add_field_update(field, None, [])

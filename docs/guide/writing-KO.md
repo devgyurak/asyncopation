@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=07f3d4a2a5c2 -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=1b7bea991d4c -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -51,8 +51,7 @@ await book.adelete()
   오버라이드한 클래스마다 하나씩 필요하다. 빠진 것이 있거나 메서드를 막아 두었으면(`delete = None`) 메서드가 `NotImplementedError`를 내고, `manage.py check`가 그 모델을
   알려 준다(`asyncopation.W001`, `asyncopation.W002`).
 - **고칠 수 없는 기반 클래스**가 `save()`만 오버라이드했다면, 그 일을 직접 만든 `asave()`에서 하고 `@async_override`를 붙인다.
-  `delete()`라면 직접 만든 `adelete()`에서 `super()` 대신 `aq()`로 처리한다. 이때도 `manage.py check`는
-  그 모델을 계속 알려 준다.
+  `delete()`와 `adelete()`도 마찬가지다.
 - **`obj.asave()`를 부르는 다른 코드**도 연결이 바뀐다. Django의 `transaction.atomic()` 안에서, 따라서 `TestCase` 안에서 이렇게 쓴 것은
   그 트랜잭션에 들어가지 않는다([테스트](testing-KO.md)).
 - **새 모델의 마이그레이션**에는 `asyncopation.AsyncModel`이 기반 클래스로 적힌다. 패키지를 제거할 때 고쳐야 한다.
@@ -104,10 +103,37 @@ class Article(models.Model):
 
 `manage.py check`가 `aobjects`나 `AsyncModel`이 있으면서 아직 짝이 없는 모델을 알려 준다(`asyncopation.W001`). 데코레이터가 없는 `asave()`는 거부된다. 상속받은 `asave()`를 정의한 클래스보다 아래에서 `save()`를 다시
 정의한 모델도 거부된다. `AbstractBaseUser.save()`는 그대로 지원한다. 내부 단계(`save_base()`,
-`_do_update()`, base manager의 `_update()` 등)를 오버라이드한 클래스와, Django가 실행할 메서드(`create()`,
-`update()`, `get_or_create()` 등)를 오버라이드한 QuerySet이나 매니저 클래스도 거부된다. Django와
+`_do_update()`, base manager의 `_update()` 등)를 오버라이드한 클래스도 거부된다. `delete()`도 방식이 같다.
+`adelete_base(self)`를 부르는 `async def adelete()`에 데코레이터를 붙이면 `adelete(obj)`가 그것을 호출한다. Django와
 마찬가지로 `aupdate()`, `abulk_create()`, `abulk_update()`는 `save()`를 호출하지 않고 시그널도 보내지
 않는다.
+
+## 메서드를 오버라이드한 QuerySet과 매니저 클래스
+
+같은 데코레이터로 QuerySet이나 매니저가 직접 정의한 `create()`, `bulk_create()`, `update()`, `bulk_update()`, `get_or_create()`,
+`update_or_create()`와 QuerySet의 `delete()`에도 async 버전을 표시한다([ADR-0023](../adr/0023-declared-async-overrides.md)).
+
+```python
+from asyncopation import aq_base, async_override
+
+
+class SoftDeleteQuerySet(models.QuerySet):
+    def delete(self):
+        return self.update(deleted_at=now())
+
+    @async_override
+    async def adelete(self):
+        return await aq_base(self).aupdate(deleted_at=now())
+```
+
+`aq(qs).adelete()`가 이것을 호출한다. 그 메서드를 안에서 실행하는 쓰기도 마찬가지다. generic relation의 `aclear()`, `create()`를 부르는 `aget_or_create()`,
+외래 키를 바꾸며 `update()`를 부르는 삭제가 그렇다. Django에서처럼 cascade는 닿는 QuerySet의 `delete()`를 호출하지 않는다.
+
+- **`aq_base(self)`**가 `super()`에 해당한다. 그 쓰기 메서드는 Django 본래의 동작을 실행한다. `adelete()` 안에서 `aq(self).adelete()`를 부르면 자기 자신을
+  끝없이 호출하고, `super().adelete()`는 Django의 것을 스레드에서 실행한다.
+- 매니저에서 `aq_base(self)`는 `super().create()`처럼 그 매니저의 QuerySet 클래스로 이어진다.
+- 직접 만든 버전을 건너뛰는 것은 그 쓰기뿐이다. `aq_base(self).filter(...)`는 다시 보통의 `aq()`다.
+- 버전이 없는 오버라이드는 아무것도 쓰기 전에 `NotImplementedError`로 거부된다. 오버라이드한 클래스보다 위의 기반 클래스에만 버전이 있어도 그렇다.
 
 ## 관계에 넣고 빼기
 
@@ -136,7 +162,7 @@ Django와 같은 SQL 문을 같은 트랜잭션에서 실행하고, `m2m_changed
 - **다대다 매니저를 거친 `acreate()`와 `aget_or_create()`는** Django에서처럼 **트랜잭션이 두 개다.** 객체를 먼저 만들고 관계를 추가한다. 그 사이에 취소되면
   관계가 없는 객체가 남는다. 이것이 중요하면 호출을 `async_atomic`으로 감싸라.
 - `through_defaults`에 넣은 callable은 이벤트 루프에서 실행되므로 쿼리하면 안 된다.
-- 다음은 `NotImplementedError`로 거부한다. 기본 매니저가 `bulk_create()`나 `delete()`를 오버라이드한 `through` 모델, 매니저가 `update()`나
+- 다음은 [async 버전](#메서드를-오버라이드한-queryset과-매니저-클래스)이 없으면 `NotImplementedError`로 거부한다. 기본 매니저가 `bulk_create()`나 `delete()`를 오버라이드한 `through` 모델, 매니저가 `update()`나
   `delete()`를 오버라이드한 관련 모델, `asave()`나 `adelete()`가 거부하는 모델에 쓰는 `bulk=False`.
 - 넘긴 객체의 키가 지연된 필드면 쿼리 하나로 모아 로드한다. 쓰기 라우터는 호출마다 한 번만 묻는다.
 
@@ -202,19 +228,55 @@ Django 매니저처럼 `Book.aobjects`나 `aq(Book.objects)` 자체에는 `adele
 - 리시버가 받는 인스턴스는 지연 관계 접근 시 예외를 낸다. `afetch()`를 쓴다. `adelete(obj)`에 넘긴 인스턴스는 자기 fetch
   mode를 유지한다.
 
+### 삭제에서 실행되는 직접 만든 코드
+
+**`on_delete=SET(함수)`**, `SET_DEFAULT` 필드의 기본값 함수, 직접 만든 `on_delete` 핸들러는 이벤트 루프에서 호출된다. 쿼리하지 않는 것은 그대로 동작한다.
+쿼리하는 것은 async 버전이 필요하고, 함수 옆에 선언한다.
+
+```python
+from asyncopation import async_version_of
+
+
+def get_sentinel_user():
+    return User.objects.get_or_create(username="deleted")[0]
+
+
+@async_version_of(get_sentinel_user)
+async def aget_sentinel_user():
+    user, _ = await User.aobjects.aget_or_create(username="deleted")
+    return user
+
+
+class Comment(models.Model):
+    author = models.ForeignKey(User, on_delete=models.SET(get_sentinel_user))
+```
+
+모델과 마이그레이션은 바뀌지 않고, Django 자체의 `delete()`는 계속 동기 함수를 쓴다. 선언이 없으면 쿼리가 `SynchronousOnlyOperation`을 내며, 함수 이름을 적은
+설명이 붙는다. 이때 아무것도 삭제되지 않는다.
+
+핸들러는 Django와 같은 인자를 받고, 그 async 버전도 같다.
+
+```python
+def protect_published(collector, field, sub_objs, using):
+    handler = models.PROTECT if any(post.published for post in sub_objs) else models.CASCADE
+    handler(collector, field, sub_objs, using)
+```
+
+- `sub_objs`는 이미 로드되어 있다. 핸들러 안에서 Django의 핸들러를 부를 수 있다.
+- `collector`는 기록만 한다. `collect()`, `add_field_update()`, `add_restricted_objects()`, `add_dependency()`는 핸들러가 끝난 뒤에 처리된다. 그래서 그 결과로 나는
+  `ProtectedError`를 핸들러에서 잡을 수 없고, 이 중 하나를 부른 뒤에는 `collector.data`를 읽을 수 없다. Django collector의 나머지는 모두 `NotImplementedError`를 낸다.
+- async 버전이 쓴 것(대체 사용자)은 Django에서처럼 뒤이어 삭제가 실패해도 남는다. 둘 다 되돌리려면 삭제를 `async_atomic`으로 감싼다.
+- 동기 함수의 쿼리를 `except Exception`으로 감싸지 않는다. 선언이 빠진 것이 가려진다.
+
 ### 거부하는 것
 
 아무것도 쓰기 전에 `NotImplementedError`를 낸다.
 
-- **`delete()`나 `adelete()`를 오버라이드한 모델.** 그 모델의 메서드를 호출한다. 그 메서드 안에서는
-  `await aq(Model.objects.filter(pk=self.pk)).adelete()`로 행을 지운다
-- **`delete()`, `adelete()`, `_raw_delete()`를 오버라이드한 QuerySet 클래스**(소프트 삭제). 행을 로드하지 않고 지우게 되는 관련
-  모델의 것도 해당한다. 오버라이드를 건너뛰면 행이 정말로 지워지기 때문이다. 소프트 삭제라면
-  `await aq(qs).aupdate(deleted_at=now())`로 필드를 직접 바꾼다
-- 삭제가 외래 키를 바꿔야 하는데 base manager의 QuerySet이 `update()`를 오버라이드한 관련 모델
-- **`on_delete=SET(callable)`**과 직접 만든 핸들러. 삭제가 그 관계에 닿는 즉시 거부한다. `CASCADE`, `PROTECT`, `RESTRICT`,
-  `SET_NULL`, `SET_DEFAULT`, `SET(value)`, `DO_NOTHING`과 Django 6.1의 `DB_CASCADE`, `DB_SET_NULL`,
-  `DB_SET_DEFAULT`는 지원한다. 쿼리하는 `SET_DEFAULT` 기본값은 `SynchronousOnlyOperation`을 낸다
+- **`delete()`를 오버라이드한 모델이나 QuerySet 클래스**(소프트 삭제)에 [async 버전](#메서드를-오버라이드한-queryset과-매니저-클래스)이 없는 것. 오버라이드를 건너뛰면 행이 정말로
+  지워지기 때문이다
+- 삭제가 외래 키를 바꿔야 하는데 base manager의 QuerySet이 `update()`를 오버라이드했고 async 버전이 없는 관련 모델
+- `_raw_delete()`를 오버라이드한 QuerySet 클래스. 행을 로드하지 않고 지우게 되는 관련 모델의 것도 해당한다
+- 그 자체가 `async def`인 `SET()` 함수, 기본값, 핸들러. Django는 그것을 await하지 않는다. `@async_version_of`를 쓴다
 - 자체 `bulk_related_objects()`를 가진 서드파티 generic relation
 
 ### Django와 다른 점

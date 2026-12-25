@@ -10,6 +10,7 @@
 - Amends: [ADR-0014](0014-async-writes.md) Decision 3 and Consequences (the many-to-many manager is no longer refused),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper takes a new QuerySet after a relation write; four more names),
   [ADR-0016](0016-django-connection-guard.md) Consequences (many-to-many writes exist)
+- Amended: 2026-12-25 (#132, PR #137) - Decisions 5 and 8 (a declared version is called instead of a refusal, inside the relation's transaction); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
 Issue #129. ADR-0014 ported `create()` and its relatives and refused them for a many-to-many manager, because its `create()` also adds the
@@ -78,9 +79,11 @@ Option A.
    `aget_or_create()` that finds its row):
    - the QuerySet class that would run the statement overrides what Django runs: `bulk_create` or `delete` of the through table's default manager,
      `update` or `delete` of the related objects' (the rules of ADR-0013 Decision 1 and ADR-0014 Decision 2);
-   - `bulk=False` for a model that `asave(obj)`, or for a generic relation `adelete(obj)`, refuses. A model with an `@asave_override` twin is accepted and the
+   - `bulk=False` for a model that `asave(obj)`, or for a generic relation `adelete(obj)`, refuses. A model with an `@async_override` twin is accepted and the
      twin is called. The class of each given object is checked too, because it may be a subclass or a proxy: by `aadd()` when it is called, by `aset()` once
      it has read its objects, before the transaction.
+   - *Amended 2026-12-25 (#132, PR #137): a declared `aupdate()`, `adelete()` or `abulk_create()` of the QuerySet class is called instead of a refusal, and so is, with
+     `bulk=False`, the declared `adelete()` of a model behind a generic relation. They run inside the relation's transaction, on the event loop (Decision 8) ([ADR-0023](0023-declared-async-overrides.md) Decision 8).*
 6. **Deferred keys.** Django reads the key of each given object, one query per object whose key is deferred, and raises for an object in `FETCH_RAISE`. Here they are loaded
    in one query per field and alias, whatever the mode of the object, as `adelete(obj)` does (ADR-0013 Decision 10).
 7. **The wrapper reads anew.** Django's manager builds a QuerySet per call, so it sees its own write. The wrapper holds a QuerySet, so after a write through

@@ -19,6 +19,7 @@
 - Amended: 2026-12-22 (#20, PR #106) - Decision 1 (the wrapper keeps the manager it was given, for `acreate()` and `abulk_create()`), Decision 2 (both are implemented; an override of them in the wrapped manager or QuerySet class is refused) and Validation (the `acreate` item); decided by [ADR-0014](0014-async-writes.md) Decisions 2 and 3; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 - Amended: 2026-12-22 (#21, PR #107) - Decision 2 (`aupdate`, `abulk_update`, `aget_or_create` and `aupdate_or_create` are implemented, so no coroutine of Django 6.1's QuerySet is refused; one that a later Django adds still is) and Validation (the `acreate` item); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
 - Amended: 2026-12-25 (#129, PR #134) - Decision 1 (the wrapper of a related manager takes a new QuerySet after a write) and Decision 2 (`aadd`, `aremove`, `aclear` and `aset` on it); decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: to be confirmed in the PR review
+- Amended: 2026-12-25 (#132, PR #137) - Decisions 1 and 2 (`aq_base(obj)`, an `aq()` whose writes run the base implementation; the write methods call declared versions); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -64,6 +65,7 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    *Amended 2026-12-22 (#20, PR #106): the wrapper also keeps the Manager itself, because the `create()` of a related manager
    adds the relation; a chained wrapper has none ([ADR-0014](0014-async-writes.md) Decision 3).*
    *Amended 2026-12-25 (#129, PR #134): after a write through a related manager the wrapper takes a new QuerySet from it ([ADR-0021](0021-related-manager-writes.md) Decision 7).*
+   *Amended 2026-12-25 (#132, PR #137): `aq_base(obj)` is the same wrapper, whose write methods do not call the version the class declares ([ADR-0023](0023-declared-async-overrides.md) Decision 3).*
    *Clarified 2026-12-01 by ADR-0013 (#22, PR #90; approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review): the wrapper of a Manager itself has no
    `adelete()`: calling it raises `AttributeError`, as Django's managers have no `delete()`
    (`.all()` or a filter first); its `delete` still raises `SyncEvaluationError` (Decision 2).*
@@ -89,7 +91,8 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    PR #107): so are `aupdate`, `abulk_update`, `aget_or_create` and `aupdate_or_create`; only a coroutine that
    a later Django adds is refused.* *Amended 2026-12-25 (#129, PR #134): the wrapper of a related manager also has `aadd`, `aremove`,
    `aclear` and `aset` ([ADR-0021](0021-related-manager-writes.md)); another wrapper raises `AttributeError` for them, unless its QuerySet class has
-   such a method, or `NotImplementedError` when its manager is a class of another package that has.* *Amended
+   such a method, or `NotImplementedError` when its manager is a class of another package that has.* *Amended 2026-12-25 (#132, PR #137): the write methods call the
+   async versions that a QuerySet or manager class declares, and refuse only an override without one ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4).* *Amended
    2026-11-26 (#6, PR #65): the sync evaluators are every name of the `_SYNC_EVALUATORS` table:
    the list above plus `last`, `earliest`, `latest`, `contains`, `update_or_create`,
    `bulk_create`, `bulk_update` and `explain`; `pickle` (`__reduce__`) raises

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=44b340e067ac -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=193cbdc14382 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -15,7 +15,10 @@
 | `AsyncFetch()` | 모델에 `afetch = AsyncFetch()`를 두면 `await obj.afetch(name)`을 쓸 수 있다. `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing-KO.md) |
 | `await asave_base(obj, ...)` | 모델 자신의 `asave()`가 `super().save()` 대신 부르는 것 |
-| `@async_override` | 모델의 `async def asave()`를 그 `save()`의 async 버전으로 표시한다. 없는 모델은 [`manage.py check`](writing-KO.md#save를-오버라이드한-모델)가 `asyncopation.W001`로 알려 준다 |
+| `await adelete_base(obj, ...)` | 모델 자신의 `adelete()`가 `super().delete()` 대신 부르는 것 |
+| `aq_base(queryset_or_manager)` | [QuerySet이나 매니저 메서드](writing-KO.md#메서드를-오버라이드한-queryset과-매니저-클래스)의 async 버전이 `super()` 대신 쓰는 것 |
+| `@async_version_of(function)` | [`SET()` 함수, 기본값, `on_delete` 핸들러](writing-KO.md#삭제에서-실행되는-직접-만든-코드)의 async 버전을 선언한다 |
+| `@async_override` | 모델, QuerySet, 매니저 클래스의 `async def a<이름>()`을 그 `<이름>()`의 async 버전으로 표시한다. `save()`에 짝이 없는 모델은 [`manage.py check`](writing-KO.md#save를-오버라이드한-모델)가 `asyncopation.W001`로 알려 준다 |
 | `await arefresh_from_db(obj, *, using=None, fields=None, from_queryset=None)` | [`obj.refresh_from_db()`](writing-KO.md#인스턴스를-다시-읽기) |
 | `AsyncModel` | 믹스인. `class Book(AsyncModel, models.Model)`이면 [`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()`](writing-KO.md#asyncmodel-django의-이름-그대로)가 Asyncopation의 연결을 쓴다. `async def` 버전이 없는 오버라이드는 `manage.py check`가 `asyncopation.W001`, `asyncopation.W002`로 알려 준다 |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing-KO.md#삭제하기) |

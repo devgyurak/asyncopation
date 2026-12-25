@@ -119,6 +119,8 @@ def said(env: CompileEnv, alias: str = "default") -> list[str]:
 
 def _shape(sql: str) -> str:
     words = sql.replace("(", " ").split()
+    if words[0] not in ("SELECT", "DELETE", "INSERT", "UPDATE"):
+        return words[0]
     table = words[
         words.index({"SELECT": "FROM", "DELETE": "FROM", "INSERT": "INTO"}.get(words[0], "UPDATE"))
         + 1

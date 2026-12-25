@@ -6,8 +6,9 @@ on `QuerySet.delete` / `adelete` that `Model.aobjects` follows (Decision 1)."""
 
 import pytest
 
+from asyncopation._django.deletion import RecordingCollector
 from tests.support.deletion import lookalike
-from tests.support.deletion.handlers import deletion, models, queryset_only_marker
+from tests.support.deletion.handlers import deletion, models, parameters_of, queryset_only_marker
 
 
 def test_set_returns_a_closure_of_django_s_deletion_module():
@@ -64,3 +65,14 @@ def test_django_marks_the_deletes_queryset_only(name):
     marked = queryset_only_marker(name)
     # then
     assert marked is True
+
+
+@pytest.mark.parametrize(
+    "name", ["collect", "add_field_update", "add_restricted_objects", "add_dependency"]
+)
+def test_the_recorder_of_a_handler_has_the_collector_s_signatures(name):
+    # when: `force_collection` is not ported (ADR-0013)
+    django = parameters_of(deletion.Collector, name, without="force_collection")
+    ours = parameters_of(RecordingCollector, name)
+    # then
+    assert ours == django

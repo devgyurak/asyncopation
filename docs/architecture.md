@@ -231,7 +231,8 @@ the pin), so the nested run sees the block's pinned executor and compiles with
 `autocommit=False`, and an exception leaving it leaves the block before it is thrown into the
 outer core; `SendSignal(signal, sender, named)` is answered by `Signal.asend` outside
 `compile_scope`, like `Convert`; `Scopeless(core)` drives a nested scopeless core with
-`run_scopeless_core`, outside the scope (ADR-0014 Decision 6). `engine.write` holds the write cores: `raw_delete_core`
+`run_scopeless_core`, outside the scope (ADR-0014 Decision 6). `Await(call)`, which both runners serve, awaits code of the project in the task of
+the run, outside the scope (ADR-0023 Decision 10). `engine.write` holds the write cores: `raw_delete_core`
 (`QuerySet._raw_delete`), `delete_batch_core` (`DeleteQuery.delete_batch`, 100 pks per
 statement), `update_core` (`SQLUpdateCompiler.execute_sql(ROW_COUNT)`: the pk `SELECT` of
 `pre_sql_setup` is a request only when it does I/O - MTI ancestor updates, or several tables on
@@ -239,6 +240,11 @@ MySQL - and the UPDATE is then compiled from a copy on which Django's `pre_sql_s
 early; the ancestor UPDATEs follow), `update_batch_core` and `update_queryset_core` (the execution
 part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves are in
 `_django.update` and `_django.deletion`.
+
+Declared async versions (#132, [ADR-0023](adr/0023-declared-async-overrides.md)): `_django.versions` holds the marks (`async_override` on a method,
+`async_version_of` for a function) and finds the version of a method in a list of classes, or raises the refusal that names the way out. `_django.create.version_layer`
+gives a write its layers in Django's order (generated related manager, manager class, QuerySet class, port), and `aq_base()`, `asave_base()` and `adelete_base()` go on
+below the class that calls them.
 
 Saving (#20, [ADR-0014](adr/0014-async-writes.md)): `asave(obj)` first refuses, when called, a model whose
 own `save()` or whose override of a step of it the port would skip; a model with an `asave()` marked by
@@ -265,8 +271,8 @@ manager classes it wraps, and gets a checked call that is not started yet. `rela
 two statements are in `_django.relations`. Afterwards the wrapper takes a new QuerySet from its manager.
 
 Deletion (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md)):
-`AsyncQuerySet.adelete()` first refuses, when called, a QuerySet class that overrides `delete`,
-`adelete` or `_raw_delete` (a soft delete the port would bypass: `NotImplementedError`), then calls
+`AsyncQuerySet.adelete()` first looks, when called, at a QuerySet class that overrides `delete` (a soft delete the port would bypass): its declared
+async version is called, and without one, or with a `_raw_delete` of its own, the class is refused (`NotImplementedError`). Otherwise it calls
 `deletion.api.delete_queryset`, Django's `QuerySet.delete`: the preamble
 (`_django.deletion.delete_query_of`: Django's checks, the write alias, no ordering, no
 `prefetch_related` lookups), then two cores around an immutable `deletion.plan.DeletionPlan`.
@@ -276,14 +282,15 @@ truthiness is an `Evaluate`, `get_del_batches` a `BatchSize`, the RESTRICT check
 CASCADE a `yield from`; the related QuerySets drop the base manager's `prefetch_related` lookups,
 the rows of a PROTECT / RESTRICT relation are loaded whole (not `.only()`: they end up in the
 error), a fast-delete QuerySet whose class overrides `_raw_delete` is refused, and so is a `SET_NULL` /
-`SET(value)` relation whose QuerySet class overrides `update`; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
-(identity, `SKIP_COLLECTION`, the `SET(...)` closure's shape) and run inline; `SET(callable)`,
-custom handlers and a private field with its own `bulk_related_objects` raise `NotImplementedError`,
-all before any write. The parents of multi-table children are taken from the children (cached, or
+`SET(value)` relation whose QuerySet class overrides `update` without a declared async version; the built-in handlers are recognised by `_django.deletion.classify_on_delete`
+(identity, `SKIP_COLLECTION`, the `SET(...)` closure's shape) and run inline. The function of `SET(function)`, a function as the default of a
+`SET_DEFAULT` field and custom handlers are code of the project: the core calls them between two requests, or yields `Await` for the async version that
+`@async_version_of` declared; a handler gets a `RecordingCollector`, whose calls the core carries out afterwards
+([ADR-0023](adr/0023-declared-async-overrides.md)). A private field with its own `bulk_related_objects` raises `NotImplementedError`. All of this is before any write. The parents of multi-table children are taken from the children (cached, or
 built from their columns) or loaded with one `Evaluate` per batch, never read through the
 descriptor; a `GenericRelation`'s ContentType comes from `engine.content_types`.
-`collect_instance_core` is the same for one instance (`deletion.adelete(obj)`, which refuses a model
-overriding `delete` or `adelete` when it is called), whose deferred key
+`collect_instance_core` is the same for one instance (`deletion.adelete(obj)`, which calls a model's own marked `adelete()` and refuses an own
+`delete()` without one when it is called), whose deferred key
 fields it loads first (`engine.deferred`). `CollectorState` in `_django.deletion` is the
 Collector without I/O. `deletion.delete.delete_core` (driven by `run_core` on the plan's alias) is
 `Collector.delete`: the single-object fast path in `MarkForRollbackOnError`, otherwise one

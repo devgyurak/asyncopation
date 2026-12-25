@@ -95,7 +95,7 @@ grep -rnE "\.a(save|delete|create[a-z_]*|update[a-z_]*|bulk_[a-z]+|get_or_create
 ```
 
 A result is Asyncopation's when it is called on `aq(...)`, on `aobjects` or on the module (`asyncopation.asave(obj)`), or when it is
-the `asave()` of a model decorated with `@async_override`, or a method of an `AsyncModel`. Every other call on a model, manager or QuerySet is Django's.
+the `asave()` or `adelete()` of a model decorated with `@async_override`, or a method of an `AsyncModel`. Every other call on a model, manager or QuerySet is Django's.
 
 ## One task at a time
 

@@ -11,8 +11,8 @@ result cache).
 # Changes: the collector is the collect core (driven by run_scopeless_core) and the delete core
 # (driven by run_core); `can_defer_constraint_checks` is read once from the compile-only wrapper
 # of the alias; the delete query drops its `prefetch_related` lookups (ADR-0013 Decision 1); the
-# pk reset of `Collector.delete` runs here, after the delete core returned; a model that overrides
-# `delete()` / `adelete()` is refused, as `aq(qs).adelete()` refuses such a QuerySet class.
+# pk reset of `Collector.delete` runs here, after the delete core returned; the async version a model
+# or a QuerySet class declares of its own `delete()` is called, and an override without one is refused (ADR-0023).
 
 from __future__ import annotations
 

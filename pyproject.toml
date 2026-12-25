@@ -130,6 +130,7 @@ layers = [
     "asyncopation.apps | asyncopation.asgi",
     "asyncopation.testing",
     "asyncopation.query",
+    "asyncopation.relations",
     "asyncopation.deletion | asyncopation.writes",
     "asyncopation.fetch",
     "asyncopation.engine",

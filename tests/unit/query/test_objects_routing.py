@@ -4,12 +4,11 @@ as an `AsyncQuerySet` in `FETCH_RAISE_PEERS`."""
 
 import pytest
 from django.db import models
-from django.db.models.query import RawQuerySet
 
 from asyncopation import AsyncObjects, aq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation._django.managers import is_queryset_copy
-from asyncopation.query import AsyncQuerySet
+from asyncopation.query import AsyncQuerySet, AsyncRawQuerySet
 from tests.support.aq_wrapper import RAISING_MODES, has_attribute
 from tests.support.manager_models import (
     RAISING_REACHES,
@@ -182,11 +181,11 @@ def test_all_returns_a_fetch_raise_peers_async_queryset():
     assert fetch_mode_of(queryset) is FETCH_RAISE_PEERS
 
 
-def test_a_manager_method_returning_a_raw_queryset_returns_it_unchanged(no_sql):
+def test_a_raw_queryset_a_manager_method_returns_is_wrapped(no_sql):
     # when
     result = Item.aobjects.raw_all()
     # then
-    assert isinstance(result, RawQuerySet)
+    assert isinstance(result, AsyncRawQuerySet)
 
 
 def test_a_manager_method_returning_a_plain_value_returns_it_unchanged():

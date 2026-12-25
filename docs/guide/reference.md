@@ -10,12 +10,19 @@ with an underscore, is internal and may change without notice.
 | `aq(queryset_or_manager)` | an [`AsyncQuerySet`](reading.md) around a QuerySet, a manager or a related manager |
 | `AsyncObjects()` | [`aobjects = AsyncObjects()`](reading.md#aobjects-the-manager-level) on a model; `AsyncObjects.attach(Model)` for one you cannot edit; subclass it for your own async manager methods |
 | `AsyncQuerySet` | the type `aq()` returns; never created by hand |
+| `declare(queryset)` | a [query compiled once](reading.md#queries-that-run-often-declare) and evaluated with other values |
+| `Param(name)` | the place of a value in it |
+| `DeclaredQuery` | what `declare()` returns: `await q.alist(**values)`, `q.aget(**values)`, `q.afirst(**values)` |
+| `AsyncRawQuerySet` | the type [`raw()`](reading.md#raw-sql-raw) returns, and `aq()` for a `RawQuerySet` |
 | `await afetch(instance, name, *, mode=AFETCH_PEERS)` | loads a [relation or deferred field](relations.md) and returns it |
+| `await aprefetch_related_objects(instances, *lookups)` | [`prefetch_related()`](reading.md#prefetch_related) for objects that are loaded already |
 | `AFETCH_PEERS`, `AFETCH_ONE` | load for every object of the same query, or for this one only |
 | `AsyncFetch()` | `afetch = AsyncFetch()` on a model gives `await obj.afetch(name)`; `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing.md) |
 | `await asave_base(obj, ...)` | what a model's own `asave()` calls instead of `super().save()` |
 | `@asave_override` | marks a model's `async def asave()` as the async version of its `save()`; [`manage.py check`](writing.md#models-that-override-save) reports a model that lacks one as `asyncopation.W001` |
+| `await arefresh_from_db(obj, *, using=None, fields=None, from_queryset=None)` | [`obj.refresh_from_db()`](writing.md#reloading-an-instance) |
+| `AsyncModel` | a mixin, `class Book(AsyncModel, models.Model)`: [`obj.asave()`, `obj.adelete()` and `obj.arefresh_from_db()`](writing.md#asyncmodel-djangos-spelling) on Asyncopation's connection; `manage.py check` reports overrides without an `async def` version as `asyncopation.W001` and `asyncopation.W002` |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing.md#deleting) |
 | `async_atomic(using=None, savepoint=True, durable=False)` | [`transaction.atomic`](transactions.md): `async with`, or a decorator for coroutine functions |
 | `await on_commit(func, using=None, robust=False)` | runs `func` after the outermost block commits |
@@ -27,7 +34,7 @@ with an underscore, is internal and may change without notice.
 | `intercept(fn)` | `with intercept(fn):` wraps every statement in an async function |
 | `allow_django_connection()` | `with allow_django_connection():` lets [Django's own connection](transactions.md#leaving-the-block-on-purpose) write inside an open block |
 | `ConcurrentQueryError` | a connection that belongs to one task was used by another, or while busy |
-| `SyncEvaluationError` | a synchronous evaluation (`list()`, `len()`, `get()`) of an `aq()` QuerySet |
+| `SyncEvaluationError` | a synchronous evaluation (`list()`, `len()`, `get()`) of an `aq()` QuerySet, or a QuerySet given to `aprefetch_related_objects()` |
 | `TransactionEscapeError` | Django's own connection was about to [write inside an open block](transactions.md#djangos-own-methods-are-not-part-of-the-block) |
 | `TransactionEscapeWarning` | it read there; a `RuntimeWarning` |
 
@@ -36,7 +43,9 @@ with an underscore, is internal and may change without notice.
 | | Methods |
 |---|---|
 | Read | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
+| Raw SQL | [`raw()`](reading.md#raw-sql-raw), an `AsyncRawQuerySet` with `alist()`, `async for`, `prefetch_related()`, `using()` |
 | Write | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
+| Related managers only | [`aadd()`, `aremove()`, `aclear()`, `aset()`](writing.md#adding-to-a-relation) on `aq(book.tags)` |
 | `AsyncQuerySet` only | `adelete()`, `async for`, slicing, `\|`, `&`, `^`, `.queryset` (the Django QuerySet inside) |
 
 Except `alist()`, which returns the rows as a list, each has the arguments and the result of the

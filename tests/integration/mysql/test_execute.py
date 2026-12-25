@@ -112,9 +112,10 @@ async def test_execute_select_returns_rows(driver):
     # given
     async with driver.connection() as conn:
         # when
-        result = await conn.execute("SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3", None)
+        result = await conn.execute("SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3", None)
     # then
     assert result.rows == [(1,), (2,), (3,)]
+    assert result.columns == ("n",)
 
 
 async def test_execute_outside_a_transaction_autocommits(driver, scratch):
@@ -236,7 +237,7 @@ async def test_delete_returning_without_match_yields_empty_rows_on_mariadb(drive
         # when
         result = await conn.execute(f"DELETE FROM {scratch} WHERE id < 0 RETURNING id", None)
     # then
-    assert result == ExecResult(rowcount=0, rows=[])
+    assert result == ExecResult(rowcount=0, rows=[], columns=("id",))
 
 
 @MARIADB_ONLY

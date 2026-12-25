@@ -186,3 +186,5 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+The answer of a `raw()` query needs the names of its columns: `ExecResult(rowcount=1, rows=[(1, "a")], columns=("id", "name"))`.

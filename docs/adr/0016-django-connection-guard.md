@@ -6,6 +6,7 @@
   `async_atomic` block before 0.1.0, warn about reads, offer an explicit way out; acceptance of this text is to be
   confirmed by the maintainer
 - Architect review: APPROVE WITH CHANGES (2026-12-24); the changes are in this text and in the code
+- Amended: 2026-12-25 (#129, PR #134) - Consequences (many-to-many writes exist); decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
 - Clarifies: [ADR-0013](0013-async-collector-and-adelete.md) Decision 10 and
   [ADR-0014](0014-async-writes.md) Decision 4 (what a synchronous receiver does on Django's connection inside a
   transaction of ours is refused or warned about now, no longer only documented),
@@ -120,7 +121,8 @@ Option B.
 - With `DEBUG`, a refused statement is in `connection.queries`: Django logs around the wrappers.
 - The keyword reader is no SQL parser. It errs towards raising.
 - `execute_wrappers` is recorded in the ledger; unit tests pin the order of the wrappers and the `pop()`.
-- Many-to-many writes, which Asyncopation does not have yet, are now refused in a block instead of leaving it.
+- Many-to-many writes, which Asyncopation does not have yet, are now refused in a block instead of leaving it. *Amended 2026-12-25 (#129, PR #134):
+  `aq(book.tags).aadd()` and its relatives exist and belong to the block ([ADR-0021](0021-related-manager-writes.md)).*
 - Cost: about 0.06 us per statement of Django's connections outside a block (Python 3.13, measured with the wrapper called
   directly) and about 7 us to classify one inside a block. Nothing on the driver's path.
 

@@ -37,8 +37,10 @@ __all__ = [
     "asave_override",
     "bulk_create",
     "bulk_update",
+    "check_create",
     "create",
     "get_or_create",
+    "refuse_model",
     "update",
     "update_or_create",
 ]
@@ -68,8 +70,7 @@ def asave(
             "using": using,
             "update_fields": update_fields,
         }
-        # Only what the caller gave: an override may take fewer arguments.
-        return obj.asave(**{k: v for k, v in given.items() if v is not None and v is not False})
+        return obj.asave(**ds.given_options(given))
     ds.refuse_steps(type(obj), "asave()")
     return _save(
         obj,
@@ -138,16 +139,22 @@ def create(
     manager: Any, queryset: Any, fetch_mode: Any, kwargs: dict[str, Any]
 ) -> Coroutine[Any, Any, Any]:
     """``queryset.create(**kwargs)``, or the ``create`` of the ``manager`` it came from."""
-    own_asave = _check_create(manager, queryset, "create")
+    own_asave = check_create(manager, queryset, "create")
     return _create(manager, queryset, fetch_mode, kwargs, own_asave=own_asave)
 
 
-def _check_create(manager: Any, queryset: Any, name: str) -> bool:
+def check_create(manager: Any, queryset: Any, name: str) -> bool:
     """The refusals of a method that creates objects; whether the model has its own ``asave()``."""
     dc.refuse_overrides(manager, queryset, name)
-    own_asave = ds.own_asave(queryset.model, f"a{name}()")
+    return refuse_model(queryset.model, f"a{name}()")
+
+
+def refuse_model(model: Any, what: str) -> bool:
+    """What ``asave()`` refuses of ``model``, for the method ``what`` that calls it; whether the model has
+    its own ``asave()``."""
+    own_asave = ds.own_asave(model, what)
     if not own_asave:
-        ds.refuse_steps(queryset.model, f"a{name}()")
+        ds.refuse_steps(model, what)
     return own_asave
 
 
@@ -174,7 +181,7 @@ def get_or_create(
     manager: Any, queryset: Any, fetch_mode: Any, defaults: Any, kwargs: dict[str, Any]
 ) -> Coroutine[Any, Any, tuple[Any, bool]]:
     """``queryset.get_or_create(defaults, **kwargs)``, or that of the ``manager`` it came from."""
-    own_asave = _check_create(manager, queryset, "get_or_create")
+    own_asave = check_create(manager, queryset, "get_or_create")
     return _get_or_create(manager, queryset, fetch_mode, defaults, kwargs, own_asave=own_asave)
 
 
@@ -234,7 +241,7 @@ def update_or_create(
 ) -> Coroutine[Any, Any, tuple[Any, bool]]:
     """``queryset.update_or_create(defaults, create_defaults, **kwargs)``, or that of the ``manager`` it
     came from."""
-    own_asave = _check_create(manager, queryset, "update_or_create")
+    own_asave = check_create(manager, queryset, "update_or_create")
     return _update_or_create(
         manager, queryset, fetch_mode, defaults, create_defaults, kwargs, own_asave=own_asave
     )

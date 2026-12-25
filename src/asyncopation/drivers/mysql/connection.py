@@ -109,7 +109,9 @@ class MySQLConnection:
             async with cursor:
                 await cursor.execute(query)
                 if cursor.description:  # a result set (MariaDB ``RETURNING``): no lastrowid
-                    return ExecResult(rowcount=cursor.rowcount, rows=list(await cursor.fetchall()))
+                    columns = tuple(column[0] for column in cursor.description)
+                    rows = list(await cursor.fetchall())
+                    return ExecResult(rowcount=cursor.rowcount, rows=rows, columns=columns)
                 return ExecResult(rowcount=cursor.rowcount, lastrowid=cursor.lastrowid)
         except Exception as exc:
             await self._fail(exc)

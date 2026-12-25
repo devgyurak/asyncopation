@@ -25,8 +25,14 @@ instance is constructed: code in `__init__`, `pre_init` / `post_init` or a `from
 `super().from_db()` returns sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
 mark), and `afetch()` loads forward
 foreign keys / one-to-ones, reverse one-to-ones, generic foreign keys (with the ContentType rows a cold cache misses) and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL and MariaDB.
+ADR-0019 ([`AsyncModel`](adr/0019-async-model.md), #120, Proposed): `query.model.AsyncModel` puts Django's names
+`asave()`, `adelete()` and `arefresh_from_db()` in front of `Model`'s and hands over to the same functions; `_django.overrides` finds
+a model's own methods, `_django.refresh` is the port of `refresh_from_db`, `query.refresh` its entry.
 ADR-0015 ([connection proxies](adr/0015-connection-proxies.md), #89, Proposed) decides which proxies are
 supported with which settings; the driver detects none.
+ADR-0020 ([declared queries](adr/0020-declared-queries.md), #121, Proposed): `declare(queryset)` keeps the compiled statement of a
+QuerySet for each alias and transaction state and runs only the preparation of the `Param` values again; a query whose SQL may
+change for another reason is compiled every time.
 ADR-0016 ([Django's own connection inside an open block](adr/0016-django-connection-guard.md), Proposed): `configure()` puts a
 check in front of every statement of Django's connections (`_django.guard` hooks it in through `connection_created`,
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
@@ -76,14 +82,15 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | Layer | Package | Responsibility | May not |
 |---|---|---|---|
 | - | `asyncopation.errors` | public exceptions of our own (`ConcurrentQueryError`, `SyncEvaluationError`); imports nothing (an import-linter contract keeps it free of `asyncopation` layers, a subprocess import test of Django and the drivers), so `import asyncopation` stays light; re-exported at the package root | import anything |
-| 9 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
-| 9 | `asyncopation.asgi` | `get_asgi_application()`: Django's ASGI entry point with our handler (entry module: nothing imports it; [ADR-0018](adr/0018-asgi-handler.md)) | - |
-| 8 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | use executors, drivers or monkeypatching to capture |
-| 7 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)); `query.contenttypes.aprime_content_types` (re-exported lazily by the package root, never imported by `asyncopation.query` itself) plans with `_django.contenttypes`, evaluates with `engine.evaluate.evaluate_list` and fills Django's ContentType cache ([ADR-0012](adr/0012-content-type-cache-priming.md)) | fall through to Django's `sync_to_async` methods |
+| 10 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
+| 10 | `asyncopation.asgi` | `get_asgi_application()`: Django's ASGI entry point with our handler (entry module: nothing imports it; [ADR-0018](adr/0018-asgi-handler.md)) | - |
+| 9 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | use executors, drivers or monkeypatching to capture |
+| 8 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), `AsyncRawQuerySet` (`raw()`; [ADR-0022](adr/0022-raw-queries.md)), `declare()` / `Param` (`query.declared`; ADR-0020), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)); `query.contenttypes.aprime_content_types` (re-exported lazily by the package root, never imported by `asyncopation.query` itself) plans with `_django.contenttypes`, evaluates with `engine.evaluate.evaluate_list` and fills Django's ContentType cache ([ADR-0012](adr/0012-content-type-cache-priming.md)) | fall through to Django's `sync_to_async` methods |
+| 7 | `asyncopation.relations` | the writes of Django's related managers, `aadd()`, `aremove()`, `aclear()`, `aset()` and the many-to-many `acreate()` family (`relations.many`, `relations.reverse`; `relations.api` tells the managers apart), composed of the entry functions of `writes` and `deletion` ([ADR-0021](adr/0021-related-manager-writes.md), #129) | port what `writes` or `deletion` has |
 | 6 | `asyncopation.deletion` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 6 | `asyncopation.writes` | `asave(obj)`, `acreate()`, `abulk_create()`, `aupdate()`, `abulk_update()`, `aget_or_create()`, `aupdate_or_create()`: the save core, the bulk cores and their entry functions (`writes.api`); beside `deletion`, neither imports the other ([ADR-0014](adr/0014-async-writes.md), #20, #21) | - |
-| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`; `fetch.api`), the per-fetcher sans-I/O cores (`fetch.forward`: forward FK / O2O and the MTI parent link, `fetch.reverse`: reverse O2O, `fetch.field`: deferred fields, the `refresh_from_db` subset and the batched `in_bulk`, `fetch.generic`: generic foreign keys); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | - |
-| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` / `InScope` requests and the `prefetch_related` core (`engine.prefetch`, run by every evaluation and by the many-path of `fetch`, #17), `engine.iterate` (`aiterator()`), `engine.deferred` (deferred attnames of several instances in one query), `engine.content_types` (the ContentType rows the generic foreign key loads read on a cold cache) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`, `Returning`, `Scopeless`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` and `writes` use ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22), with `Returning` and the INSERT ([ADR-0014](adr/0014-async-writes.md), #20) | import the public facade |
+| 5 | `asyncopation.fetch` | `afetch()` and the `AsyncFetch` descriptor (`AFETCH_ONE` / `AFETCH_PEERS`; `fetch.api`), the per-fetcher sans-I/O cores (`fetch.forward`: forward FK / O2O and the MTI parent link, `fetch.reverse`: reverse O2O, `fetch.field`: deferred fields, the `refresh_from_db` subset and the batched `in_bulk`, `fetch.generic`: generic foreign keys) and `aprefetch_related_objects()` (`fetch.related`); the `FETCH_RAISE_PEERS` default itself lives in `_django.fetch_modes`, because `engine` and `query` apply it too ([ADR-0010](adr/0010-async-fetch-modes-afetch.md)) | - |
+| 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` / `InScope` requests and the `prefetch_related` core (`engine.prefetch`, run by every evaluation and by the many-path of `fetch`, #17), `engine.iterate` (`aiterator()`), `engine.raw` (`raw()`, [ADR-0022](adr/0022-raw-queries.md)), `engine.declared` (a statement kept for other values; `_django.params` puts them in), `engine.deferred` (deferred attnames of several instances in one query), `engine.content_types` (the ContentType rows the generic foreign key loads read on a cold cache) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`, `Returning`, `Scopeless`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` and `writes` use ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22), with `Returning` and the INSERT ([ADR-0014](adr/0014-async-writes.md), #20) | import the public facade |
 | 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)); the internal `mark_for_rollback_on_error` that the engine's `MarkForRollbackOnError` request uses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks, the check on Django's connections ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md), [ADR-0016](adr/0016-django-connection-guard.md)) | - |
 | 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
@@ -96,6 +103,8 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 QuerySet -> compile (sync) CompiledQuery -> execute (async) rows -> materialize (sync)
             engine + compile               connection + drivers      compiler.results_iter(results=...)
 ```
+
+A `raw()` query has no compile step: `engine.raw` runs the application's SQL with `execute`, whose answer has the column names, and `_django.raw` builds the instances.
 
 Implemented for `alist` (#6, PR #65): `engine.compiled.compile_query` (inside `compile_scope`,
 `as_sql()` once on a Query clone, `compile_copy`, so overlapping evaluations of one QuerySet never share it; `ResultKind.MULTI` / `EMPTY`), `engine.execute.execute_multi` (one `fetch_all` on the
@@ -143,7 +152,7 @@ managers' QuerySets add (a reverse foreign key's and a one-to-one's run inside t
 `alist()`, `aget()`, `afirst()` and every `Evaluate` prefetch; it fills the QuerySet's result cache only
 after the lookups are loaded, so a concurrent `alist()` never sees rows half prefetched and a failed
 or cancelled prefetch leaves the QuerySet unevaluated. `afetch()`'s many-path runs the same core for
-one relation. Each level is split at `list(rel_qs)` (one `Evaluate`; a generic foreign key: one per
+one relation, and `aprefetch_related_objects()` (`fetch.related`, #131) for instances the caller has. Each level is split at `list(rel_qs)` (one `Evaluate`; a generic foreign key: one per
 content type, each after its ContentType's on a cold cache, `_django.generic`); the halves before and
 after it are in `_django.prefetch` (the preparation loop, `get_prefetch_querysets` of each relation, the
 assignment). Before Django's code would load something instance by instance, the core loads it once
@@ -254,6 +263,11 @@ expressions of `_django.update.bulk_updates`) and `update_all_core` (one `update
 an `Atomic`); `aupdate()` is that core alone. `aget_or_create()` and `aupdate_or_create()` are no cores: they
 run the model's `asave()`, so `writes.api` composes `evaluate_get`, `async_atomic` and the save as Django's
 methods do.
+
+Relations (#129, [ADR-0021](adr/0021-related-manager-writes.md)): `aq(book.tags).aadd(...)` asks `relations.api` which of Django's three generated
+manager classes it wraps, and gets a checked call that is not started yet. `relations.many` and `relations.reverse` follow Django's methods with
+`async_atomic`, `writes.api` (`bulk_create`, `update`, `asave`), `deletion.api` and `SendSignal` for `m2m_changed`; the synchronous stretches between
+two statements are in `_django.relations`. Afterwards the wrapper takes a new QuerySet from its manager.
 
 Deletion (#22, [ADR-0013](adr/0013-async-collector-and-adelete.md)):
 `AsyncQuerySet.adelete()` first refuses, when called, a QuerySet class that overrides `delete`,

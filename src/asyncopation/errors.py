@@ -28,6 +28,8 @@ class SyncEvaluationError(RuntimeError):
 
     ``list(aq(qs))``, ``aq(qs).get()``, ``len(aq(qs))`` and the other synchronous evaluators would
     run blocking database I/O, so the wrapper refuses them and names the ``a*`` method to await.
+    ``aprefetch_related_objects()`` raises it for a QuerySet of Django's own too, when reading its objects
+    would run a query (ADR-0010 Decision 6).
     """
 
 

@@ -24,7 +24,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -176,11 +176,14 @@ def start_server(
     lifespan: str = "on",
     timeout: float = 30.0,
     app: str = "harness.site.asgi:application",
+    command: Sequence[str] = (),
     health: str = "/health/",
     env: Mapping[str, str] | None = None,
 ) -> ServerProcess:
-    """`env` comes last: another `app` brings its own settings module and import path."""
+    """`env` comes last: another `app` brings its own settings module and import path. `command`: the
+    arguments of Python for a server other than uvicorn, which gets `--host` and `--port`."""
     port = _free_port()
+    uvicorn = ("-m", "uvicorn", app, "--no-access-log", "--lifespan", lifespan)
     log_path = log_dir / f"server-{port}.log"
     server_env = (
         os.environ
@@ -194,8 +197,7 @@ def start_server(
     )
     with log_path.open("w") as log:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", app,
-             "--host", "127.0.0.1", "--port", str(port), "--no-access-log", "--lifespan", lifespan],
+            [sys.executable, *(command or uvicorn), "--host", "127.0.0.1", "--port", str(port)],
             cwd=ROOT, env=server_env, stdout=log, stderr=subprocess.STDOUT,
         )  # fmt: skip
     server = ServerProcess(f"http://127.0.0.1:{port}", proc, log_path)

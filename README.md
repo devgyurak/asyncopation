@@ -141,7 +141,7 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 | [Loading relations](docs/guide/relations.md) | `afetch()` |
 | [Writing and deleting](docs/guide/writing.md) | `asave()`, `acreate()`, bulk writes, signals, `adelete()` |
 | [Transactions](docs/guide/transactions.md) | `async_atomic`, `on_commit`, concurrency |
-| [API frameworks](docs/guide/api-frameworks.md) | django-modern-rest, django-ninja and adrf, with adapters for their pagination and generic views |
+| [API frameworks](docs/guide/api-frameworks.md) | django-modern-rest, django-ninja, django-bolt and adrf, with adapters for their pagination and generic views |
 | [MySQL and MariaDB](docs/guide/mysql.md) | mysqlclient, options, cancelled statements |
 | [Connection proxies](docs/guide/proxies.md) | PgBouncer, ProxySQL |
 | [Observing queries](docs/guide/observing.md) | logging, metrics, interceptors |

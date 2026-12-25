@@ -56,6 +56,7 @@ mysql-sync = ["mysqlclient>=2.3"]
 examples = [
     "adrf>=0.1.14,<0.2",
     "django-ninja>=1.8,<2",
+    "django-bolt>=0.14,<0.15",
     "django-modern-rest[pydantic]>=0.17,<0.18",
 ]
 
@@ -92,7 +93,7 @@ ignore = [
 "tools/**" = ["TID251"]
 "bench/**" = ["TID251"]
 "harness/**" = ["TID251", "DJ001", "DJ008", "RUF012"]
-"examples/**" = ["DJ008", "RUF012"]  # written as the frameworks' own documentation does
+"examples/**" = ["B008", "DJ008", "RUF012"]  # written as the frameworks' own documentation does
 
 # --------------------------------------------------------------------------- ty
 # Type checking: `uv run --group examples ty check` (src, tools, harness, bench, tests).

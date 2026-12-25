@@ -1,18 +1,19 @@
 # API frameworks
 
-The async views of [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev) and
-[adrf](https://github.com/em1208/adrf) (async Django REST framework) await your code on the event loop, so `aobjects` and `aq()` work in them as in any
+The async views of [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
+[django-bolt](https://bolt.farhana.li) and [adrf](https://github.com/em1208/adrf) (async Django REST framework) await your code on the event loop, so `aobjects` and `aq()` work in them as in any
 async view. What the frameworks do on their own (pagination, generic views, saving a serializer) uses Django's ORM, in a thread, or fails with an
 `aq()` QuerySet; for that this page has small adapters to copy.
 
 It builds the same small API with each: list books, read one, and add one with an API key. The code is the project in
-[`examples/api_frameworks`](../../examples/api_frameworks/README.md), tested with django-modern-rest 0.17, django-ninja 1.8 and adrf 0.1.14 (Django REST
-framework 3.18) on PostgreSQL, MySQL and MariaDB.
+[`examples/api_frameworks`](../../examples/api_frameworks/README.md), tested with django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14 and adrf 0.1.14 (Django
+REST framework 3.18) on PostgreSQL, MySQL and MariaDB.
 
 | | `await ....alist()` in your view | Its automatic features | A request of this page goes to a thread |
 |---|---|---|---|
 | django-modern-rest | works | the cursor pagination works with `aobjects` as it is | never |
 | django-ninja | works | `@paginate` with the adapter below | never |
+| django-bolt | works | `@paginate` with the adapter below | never; bolt has a server of its own |
 | adrf | works | generic views and viewsets with the adapter below | 3 times: the start of the view with authentication, permissions and throttles (async ones come back to the loop), the rendering, closing the response; up to 2 more in a viewset |
 
 No request of this page opens a connection of Django's; the tests check that. The numbers are for successful requests with the ASGI handler of the
@@ -20,7 +21,7 @@ No request of this page opens a connection of Django's; the tests check that. Th
 
 ## What they share
 
-`settings.py` and `asgi.py` are those of the [setup](setup.md#configure), with `"dmr"` (django-modern-rest) and `"rest_framework"` (for adrf) in `INSTALLED_APPS`. The
+`settings.py` and `asgi.py` are those of the [setup](setup.md#configure), with `"dmr"` (django-modern-rest) and `"rest_framework"` (for adrf) in `INSTALLED_APPS`; [django-bolt](#django-bolt) has no `asgi.py`. The
 models have `aobjects`:
 
 ```python
@@ -277,6 +278,110 @@ async def create_book(request, data: BookIn):
 ```
 
 - Authentication must be an `async def`; ninja runs a synchronous one in a thread. It runs throttles on the event loop, also those that ask the cache.
+
+## django-bolt
+
+Bolt serves its API with a Rust server of its own (`python -m django runbolt`), not through ASGI. Add `"django_bolt"` to `INSTALLED_APPS` and
+`BOLT_API = ["library.bolt_api:api"]`. The adapter (`bolt_adapter.py`) is for the pagination, which fails with an `aq()` QuerySet and queries Django's in a thread:
+
+```python
+from django_bolt.pagination import LimitOffsetPagination
+
+from asyncopation import aq
+
+
+class NativePagination(LimitOffsetPagination):
+    """`@paginate(NativePagination)`: for `aobjects`, `aq()` and Django's own QuerySets."""
+
+    page_size = 20
+    max_page_size = 100
+
+    async def _get_queryset_count(self, queryset):
+        return await aq(queryset).acount()
+
+    async def _evaluate_queryset_slice(self, queryset):
+        return await aq(queryset).alist()
+```
+
+The API:
+
+```python
+import msgspec
+from django_bolt import BoltAPI, Depends, Request
+from django_bolt.exceptions import NotFound, Unauthorized
+from django_bolt.pagination import paginate
+
+from library.bolt_adapter import NativePagination
+from library.models import Book
+from library.services import add_book, user_of
+
+api = BoltAPI(prefix="/bolt")
+
+
+async def current_user(request: Request):
+    scheme, _, key = request.headers.get("authorization", "").partition(" ")
+    user = await user_of(key) if scheme.lower() == "bearer" else None
+    if user is None:
+        raise Unauthorized(detail="Unknown API key", headers={"WWW-Authenticate": "Bearer"})
+    return user
+
+
+class BookIn(msgspec.Struct):
+    title: str
+    author: str
+
+
+class BookOut(msgspec.Struct):
+    id: int
+    title: str
+    author: str
+
+    @classmethod
+    def of(cls, book):
+        return cls(id=book.pk, title=book.title, author=book.author.name)
+
+
+class AuthorRow(msgspec.Struct):
+    name: str
+
+
+class BookRow(msgspec.Struct):  # read from the model's attributes
+    id: int
+    title: str
+    author: AuthorRow
+
+
+@api.get("/books")
+async def list_books() -> list[BookOut]:
+    books = Book.aobjects.select_related("author").order_by("-id")[:20]
+    return [BookOut.of(book) async for book in books]
+
+
+@api.get("/books/page")
+@paginate(NativePagination)
+async def page_of_books() -> list[BookRow]:  # ?limit=20&offset=40
+    return Book.aobjects.select_related("author").order_by("-id")
+
+
+@api.get("/books/{book_id}")
+async def get_book(book_id: int) -> BookOut:
+    book = await Book.aobjects.select_related("author").filter(pk=book_id).afirst()
+    if book is None:
+        raise NotFound(detail="No such book")
+    return BookOut.of(book)
+
+
+@api.post("/books", status_code=201)
+async def create_book(data: BookIn, user=Depends(current_user)) -> BookOut:
+    return BookOut.of(await add_book(data.title, data.author, user))
+```
+
+- **Every worker thread has an event loop and so a pool of its own**: count `max_size` × `--workers` × `--processes` connections. The pool opens with the first
+  query of the worker, which Asyncopation logs as a warning. `asyncopation.setup()` in bolt's `lifespan` does not help: that runs in another event loop.
+- **Use more `--processes`, not more `--workers`**, also on free-threaded Python, where bolt starts a worker per CPU by default. The threads
+  get in each other's way in objects that Django shares, such as `Model._meta`: in a measurement with Python 3.14t, four workers answered fewer list requests than one.
+- `APIKeyAuthentication` knows only the keys in the settings, so the example has a dependency that asks the database. `JWTAuthentication` reads the user with Django's
+  ORM.
 
 ## adrf
 

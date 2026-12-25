@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Please look at the [known limitations](https://github.com/devgyurak/asyncopation/blob/develop/docs/guide/migration.md#known-limitations) first.
-        Issues are public: leave out passwords, host names and real data.
+        Issues are public: leave out passwords, host names and real data. Report a vulnerability [privately](https://github.com/devgyurak/asyncopation/security/advisories/new).
   - type: textarea
     id: problem
     attributes:
@@ -40,17 +40,19 @@ body:
         - MariaDB
     validations:
       required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Asyncopation
+      description: Or the commit.
+    validations:
+      required: true
   - type: textarea
     id: versions
     attributes:
-      label: Versions
-      value: |
-        - Asyncopation:
-        - Python:
-        - Django:
-        - psycopg or asyncmy:
-        - Database server:
-        - ASGI server:
+      label: Other versions
+      description: Python, Django, psycopg or asyncmy, the database server and the ASGI server.
+      placeholder: Python 3.13, Django 6.1, psycopg 3.3, PostgreSQL 17, uvicorn 0.38
     validations:
       required: true
   - type: textarea

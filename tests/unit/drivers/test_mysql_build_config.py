@@ -232,7 +232,7 @@ def test_the_config_is_frozen():
         set_attribute(config, "alias", "other")
 
 
-def test_pool_options_default_to_the_provisional_sizes_and_a_30_second_timeout():
+def test_pool_options_default_to_one_to_ten_connections_and_a_30_second_timeout():
     # when
     kwargs = pool_values()
     # then

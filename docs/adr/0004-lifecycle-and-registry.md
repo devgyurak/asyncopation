@@ -12,6 +12,7 @@
 - Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the second-loop, probe, `configure()` and e2e lifespan items run on MySQL and MariaDB too, with the server info checked against the driver's `server_data` and a positive control for the zero sync connections); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
 - Amended: 2026-12-22 (#7, PR #109) - Decisions 3 and 5 (the asyncmy driver owns one worker task between `open()` and `close()` with `kill_on_cancel`; no other); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
 - Amended: 2026-12-25 (#115, PR #128) - Decision 5 (the asyncmy driver ends the borrows that wait for a connection before it waits for the borrowed ones); direction approved by: maintainer (@devgyurak), 2026-12-25, this text to be confirmed at the completion of the project; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
+- Amended: 2026-12-25 (#8, PR #116) - Implementation note (the pool sizes are decided in ADR-0001 Decision 8); approved by: to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -154,8 +155,9 @@ loop is discarded without `close()`; tests assert the registry is empty after te
 - Users must add `asyncopation` to `INSTALLED_APPS` and wrap their ASGI app.
 
 ## Implementation note
-*Amended 2026-11-25 (#5, PR #52).* Pool sizing (`min_size=1`, `max_size=10`) is decided in ADR-0001
-Decision 8, not in the implementation of this ADR. Modules:
+*Amended 2026-11-25 (#5, PR #52).* Pool sizing (ADR-0001 Decision 8: provisional `min_size=1`,
+`max_size=10`) is decided by benchmark in #8, not in the implementation of this ADR (*Amended 2026-12-25 (#8, PR #116): decided there,
+the sizes stay*). Modules:
 `connection.registry` (drivers by `(alias, loop)`, server info by alias, read-only `PoolStats`,
 in-flight counters), `connection.engines` (per-ENGINE `prepare` / `probe` / `inject`, imports psycopg
 lazily so `import asyncopation` and MySQL-only installs load no driver), `connection.lifecycle`

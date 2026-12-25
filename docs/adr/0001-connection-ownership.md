@@ -19,7 +19,7 @@
 - Amended: 2026-12-22 (#15, PR #103) - Decision 7 (what `aiterator()` does with its stream: it holds the connection until the generator ends or is closed; with `prefetch_related` lookups on a pinned connection it opens no stream and fetches every row first; the pool size such loops need; what a nested block changes) and Validation (one new item: reading on after the block or a nested one, and a query in the loop); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-22 (#98, PR #108) - Decision 3 (the async generators on the stack when a block is opened are recorded; a step of one that another task runs inside the block is refused instead of borrowing or joining that task's own block) and Validation; approved by: to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: REJECT (one blocker: a generator's record went with its owner task), then APPROVE WITH CHANGES after the fix, the change (the eager-task limit) applied
 - Amended: 2026-12-22 (#7, PR #109) - Decision 8 (the `kill_on_cancel` key and its one connection outside the pool); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE (architect review 2026-12-23, one change applied)
-- Amended: 2026-12-25 (#8, PR #116) - Decision 8 (the pool sizing defaults are no longer provisional: `min_size=1`, `max_size=10` stay, from the measurement of 5, 10 and 20 connections in `docs/benchmarks.md`; `min_size` itself was not measured); approved by: to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: not requested (no default changes)
+- Amended: 2026-12-25 (#8, PR #116) - Decision 8 (the pool sizing defaults `min_size=1`, `max_size=10` are no longer provisional; `max_size` from the measurement of 5, 10 and 20 connections in `docs/benchmarks.md`, `min_size` was not measured); approved by: to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-25 (#115, PR #128) - Decision 8 (MySQL/MariaDB: borrows that wait because the pool is exhausted are served in the order they asked, through a semaphore in front of asyncmy's pool; `driver.close()` ends them at once) and Validation; direction approved by: maintainer (@devgyurak), 2026-12-25, this text to be confirmed at the completion of the project; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 
 ## Context
@@ -392,13 +392,15 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    statement raises `InterfaceError`, as after a cancelled statement (6c; `pin()` is internal).*
 8. **Pools.** Driver pool defaults, configurable per alias in `DATABASES[alias]["OPTIONS"]`; acquire
    timeout raises `django.db.OperationalError`. Sizing defaults are `min_size=1`, `max_size=10` on every
-   backend (*Amended 2026-12-25 (#8, PR #116): decided by the benchmark in `docs/benchmarks.md`, "Pool size"; until
-   then the same numbers were provisional*).
+   backend (*Amended 2026-11-25 (#5, PR #52): moved from the ADR-0004 implementation issue to #8, which needs the
+   read path of #6*; *Amended 2026-12-25 (#8, PR #116): no longer provisional. `max_size` was chosen from the measurement of 5, 10 and 20 in
+   `docs/benchmarks.md`, "Pool size", on a busy machine: 20 gave little more throughput for twice the connections. `min_size=1` was not
+   measured and is kept*).
    *Amended 2026-11-24 (#2, PR #46) - implementation note:* the PostgreSQL driver reuses
    `DATABASES[alias]["OPTIONS"]["pool"]`: `OPTIONS["pool"]` accepts `None`, `True`, `False` or any
    mapping of `psycopg_pool` `AsyncConnectionPool` keyword arguments (`min_size`, `max_size`,
    `timeout`, `max_lifetime`, ...). `None`, `True` and `False` all mean "use the defaults"
-   (`min_size=1`, `max_size=10`, see above): the async
+   (`min_size=1`, `max_size=10`; *Amended 2026-12-25 (#8, PR #116): no longer provisional, see above*): the async
    side always pools, a deliberate divergence from Django, where `pool=False` means no pool, and the
    driver ignores `CONN_MAX_AGE`. Other types, unknown keys, `close_returns` unless it is exactly
    `False`, and the keys `name`, `configure`, `kwargs`, `conninfo` and `open` (the driver passes
@@ -463,7 +465,7 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    `django.db.OperationalError` at once (as PostgreSQL's too-many-requests error is mapped). `CONN_MAX_AGE` is ignored (the async side always
    pools; `max_idle` maps to `pool_recycle`); with `CONN_HEALTH_CHECKS` true a borrowed connection is
    checked with `ping(reconnect=False)` and a failed one is discarded and replaced by another acquire within the same
-   timeout. Sizing defaults are the same as on PostgreSQL.
+   timeout. Sizing defaults are the same as on PostgreSQL (*Amended 2026-12-25 (#8, PR #116): decided, see above*).
 9. **Sync code in the same request.** Sync receivers called directly from our coroutines raise
    `SynchronousOnlyOperation`. Code run in a thread (`Signal.asend` sync receivers, user
    `sync_to_async`) uses Django's own sync connection: it is not part of the `async_atomic`

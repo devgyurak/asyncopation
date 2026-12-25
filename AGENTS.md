@@ -24,7 +24,7 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 | Proxies | `make proxy-up` / `make test-proxy` (PgBouncer session + transaction mode in front of PostgreSQL, ports 25433/25434, `ASYNCOPATION_DB_PROXY=pgbouncer-session\|pgbouncer-transaction`) and `make proxysql-up` / `make test-proxysql` (ProxySQL in front of MySQL and MariaDB, ports 23316/23317, `ASYNCOPATION_DB_PROXY=proxysql`): measurements in `tests/integration/proxy` plus a suite subset; results in `docs/proxy-measurements.md` |
 | E2E | `make test-e2e` (installs the `examples` group for the API framework examples; `ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |
 | Everything | `make check-all` |
-| Benchmarks | `make bench-micro`, `make bench`; `make bench-free-threading` (threads against processes on Python 3.14t, PostgreSQL, in a container; results in `docs/free-threading.md`) |
+| Benchmarks | `make bench-micro`, `make bench`, `make bench-external-wait` (PostgreSQL: connections while requests wait for another service), `make bench-free-threading` (PostgreSQL, in a container: threads against processes on Python 3.14t; results in `docs/free-threading.md`) |
 | Agent config | `make agents-sync` after editing `.agents/` |
 
 Always use `uv run ...` for Python tools; never `pip install`. Never add dependencies without

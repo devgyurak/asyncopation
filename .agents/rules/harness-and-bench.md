@@ -23,9 +23,9 @@ paths:
 - Changing models or seed sizes changes every expectation: update `EXPECTED_COUNTS` and run the
   full integration suite on all backends.
 - A new benchmark scenario must exist in **all three** variants with identical semantics,
-  otherwise comparisons are meaningless. Register it in `bench/k6/scenarios.js`. The exception is
-  `bench/free_threading/`, which compares ways to run one API, not ORMs on the harness site; its results
-  are in `docs/free-threading.md`.
+  otherwise comparisons are meaningless. Register it in `bench/k6/scenarios.js`.
+  `bench/external_wait.py` is not one: it has its own views and compares the ASGI configs only. Neither is
+  `bench/free_threading/`: it compares ways to run one API, not ORMs (results in `docs/free-threading.md`).
 - Benchmark numbers are only comparable on the same machine, same backend, same commit of
   `harness/`. Never commit raw results; update `bench/baseline/<backend>.json` only via the
   `perf-bench` skill with the machine description filled in.

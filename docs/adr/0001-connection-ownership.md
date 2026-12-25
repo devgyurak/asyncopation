@@ -439,7 +439,10 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    waited until a connection came back or `close()` gave up on it. `asyncopation.close(timeout)` still serves
    waiting borrows until its timeout, because they count as in flight (Decision 10a). The price: a returned
    connection goes to the first waiter and is idle until that task runs, where asyncmy would let the task that
-   returned it borrow again at once. Not chosen: waiting for a change in asyncmy (its pool wakes waiters late on
+   returned it borrow again at once. Measured on 2026-12-25 (medians, load benchmark, 50 users on 4 workers of 10
+   connections, before and after): p95 of `gather` 39 -> 22 ms on MySQL and 30 -> 20 ms on MariaDB, of `nplus1` 43 -> 31
+   and 35 -> 27 ms (five runs each), of `write` 19 -> 15 and 24 -> 17 ms (ten pairs of runs); throughput without a clear
+   change; p50 of `write` about 1.2 ms higher; about 0.3 us more client CPU per borrow. Not chosen: waiting for a change in asyncmy (its pool wakes waiters late on
    purpose), and a pool of our own (connecting, recycling and closing would be ours to maintain).* The
    pool options are **not** in `OPTIONS` (Django's MySQL backend forwards every `OPTIONS` key to
    `MySQLdb.connect`, so a `pool` key would break the sync backend on the same alias) but in

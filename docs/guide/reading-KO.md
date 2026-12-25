@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=002353e83548 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=804a40e10a69 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -116,6 +116,11 @@ async for book in Book.aobjects.raw("SELECT id, title, pages * 2 AS twice FROM c
 Django의 `raw()`와 같은 인자를 받고 같은 객체를 돌려준다([ADR-0022](../adr/0022-raw-queries.md)). 필드가 아닌 컬럼은 속성이 된다. SQL에서 뺀 필드는 읽으면 예외가 나고,
 `afetch()`로 로드할 수 있다. `prefetch_related()`와 `using()`을 쓸 수 있고, 이미 가지고 있는 `RawQuerySet`도 `aq()`에 넘길 수 있다. Django에서처럼 값은 SQL 문자열에 넣지 말고
 파라미터로 넘긴다.
+
+- `async for`를 써도 모든 행을 한 번에 로드한다. 결과가 크면 일반 쿼리의 [`aiterator()`](#많은-행-읽기-aiterator)를 써라.
+- lookup에는 행을 넘긴다: `filter(author__in=await authors.alist())`. raw 쿼리 자체를 넘기면 `SyncEvaluationError`가 난다.
+- 행을 돌려주지 않는 문장은 실행된 뒤에 `TypeError`를 낸다.
+- `RawQuerySet`을 상속한 클래스는 `NotImplementedError`를 낸다.
 
 ## `aobjects`: 매니저 수준
 

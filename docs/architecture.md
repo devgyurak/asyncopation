@@ -97,6 +97,8 @@ QuerySet -> compile (sync) CompiledQuery -> execute (async) rows -> materialize 
             engine + compile               connection + drivers      compiler.results_iter(results=...)
 ```
 
+A `raw()` query has no compile step: `engine.raw` runs the application's SQL with `execute`, whose answer has the column names, and `_django.raw` builds the instances.
+
 Implemented for `alist` (#6, PR #65): `engine.compiled.compile_query` (inside `compile_scope`,
 `as_sql()` once on a Query clone, `compile_copy`, so overlapping evaluations of one QuerySet never share it; `ResultKind.MULTI` / `EMPTY`), `engine.execute.execute_multi` (one `fetch_all` on the
 current executor, trimmed to `col_count` for `extra(select=...)`; EMPTY does no I/O),

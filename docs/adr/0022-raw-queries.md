@@ -4,9 +4,11 @@
 - Date: 2026-12-25
 - Deciders: maintainer (@devgyurak) - the feature was asked for on 2026-12-25; the text is written under the maintainer's
   standing instruction of 2026-12-22 and its acceptance is to be confirmed by the maintainer
-- Architect review: ARCHITECT_VERDICT
-- Amends: [ADR-0003](0003-driver-contract.md) (`ExecResult.columns`), [ADR-0006](0006-public-api-attachment.md) Decision 2 (`raw()` is
-  implemented; a `RawQuerySet` is wrapped)
+- Architect review: APPROVE WITH CHANGES (2026-12-25), 7 required changes, all applied: a raw query given as an argument is not unwrapped, two error
+  messages instead of one, interceptors, the marks in ADR-0005, ADR-0006 and ADR-0009, the differences below
+- Amends: [ADR-0003](0003-driver-contract.md) (`ExecResult.columns`), [ADR-0005](0005-instrumentation-hooks.md) Decision 4 (`execute` also carries reads),
+  [ADR-0006](0006-public-api-attachment.md) Decisions 1, 2 and 4 and Validation, and [ADR-0009](0009-async-manager-level-aobjects.md) Decisions 3 and 4 and Validation
+  (`raw()` is implemented; a `RawQuerySet` is wrapped)
 
 ## Context
 Issue #130. ADR-0006 refused `raw()`, because the `RawQuerySet` Django returns is no `QuerySet`: it would leave the wrapper and query
@@ -44,11 +46,13 @@ Option A.
    - `await alist()` and `async for` run the statement. The rows are kept, so a second `alist()` runs nothing.
    - `prefetch_related()` and `using()` are Django's, and answer a new wrapper.
    - Whatever would run the statement synchronously raises `SyncEvaluationError`: `for`, `len()`, `bool()`, indexing, `iterator()`, `columns`, pickling, copying.
-   - A subclass of `RawQuerySet` is refused with `NotImplementedError`: what it overrides would be bypassed.
+   - It cannot be the value of a lookup (`filter(author__in=aq(...).raw(...))`), because Django iterates it while it builds the query: `SyncEvaluationError`. Pass `await raw.alist()`.
+   - A subclass of `RawQuerySet` or of its `RawQuery` is refused with `NotImplementedError`: what it overrides would be bypassed.
 2. **The driver answers the column names**: `ExecResult.columns`, a tuple of names beside `rows`, `None` for a statement without a result set. A raw query is
    the one read that goes through `execute()`, not `fetch_all()`.
 3. **The pipeline.** `engine.raw.evaluate_raw` follows `evaluate_list`: the same rules for a filled cache, concurrent calls and a failed prefetch. `_django/raw.py` ports the
-   adaptation of the parameters and `RawModelIterable`. No compile scope is needed: nothing is compiled, and Django's `connections` are not read.
+   adaptation of the parameters and `RawModelIterable`. No compile scope is needed: nothing is compiled, and neither our code nor Django's reads `connections`. An
+   application's `from_db_value()` that uses `django.db.connection` can, as with `alist()`, whose rows are built outside the scope too.
 4. **The instances are those of any `aq()` query**: `FETCH_RAISE_PEERS`, peers of one another, built without `Model.__init__` for a plain model (ADR-0017). A column the
    statement left out raises on access and `afetch()` loads it.
 5. **The SQL is the application's.** It is sent as it is given. `raw()` is for statements that return rows; one that returns none runs and then raises `TypeError`, as in Django.
@@ -56,13 +60,17 @@ Option A.
 ## Consequences
 - `Model.objects.raw(...)` migrates by adding `aq(...)`.
 - Every `execute()` that returns rows builds a tuple of names, also an INSERT with `RETURNING`: one per statement, not per row.
-- An interceptor (ADR-0005) that answers a raw query itself has to give `columns`; without them the query raises `TypeError`.
+- **`execute` no longer means a write.** An interceptor (ADR-0005) that tells reads from writes by `context["method"]` has to look at the SQL too. One that answers a raw query
+  itself, and a `RecordingDriver`, have to give `rows` and `columns`; without the names the query raises a `TypeError` that says so.
+- Not streamed: `async for` loads every row first, where Django's `iterator()` reads them in chunks. `aiterator()` of a normal query does.
+- A statement without rows has run when the `TypeError` comes, and outside a block it is committed. Django's does the same.
 - A driver written by someone else has to fill `columns` for raw queries. The field has a default, so nothing else changes for it.
 
 ## Validation
 - Differential (`tests/integration/test_raw_differential.py`, PostgreSQL, MySQL, MariaDB), rows, errors and statements: all columns, some, reordered, repeated, annotations, a join, translations,
   every kind of parameters (also dates and decimals), percent signs, every field type, a composite key, a child model, prefetches, no rows, a missing key, invalid SQL, a statement without rows. Also every
   way to a raw query, a block, `using()`, peers, deferred columns, a second and a concurrent evaluation.
-- Unit (`tests/unit/query/test_raw.py`): the refusals, subclasses, wrapping twice, the given `RawQuerySet` untouched.
+- Unit (`tests/unit/query/test_raw.py`): the refusals, a raw query in a lookup, subclasses, wrapping twice, the given `RawQuerySet` untouched, missing names, an interceptor, a failed prefetch, a cancelled call, a
+  second task in a block, a manager with a `raw()` of its own.
 - Drivers: `tests/integration/drivers/test_postgresql_execute.py`, `tests/integration/mysql/test_execute.py` (`columns`).
 - Drift: the ported functions have pinned ASTs (`tests/support/ported_drift.py`).

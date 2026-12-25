@@ -1827,8 +1827,7 @@ verified_against = "6.1.3"
 module = "django.db.models.sql.query"
 names = ["RawQuery"]
 used_by = ["src/asyncopation/_django/raw.py"]
-reason = "`RawQuery._execute_query` (the adaptation of the parameters) and `RawQuery.get_columns` are ported in `statement` and `instances`; the object itself never executes (ADR-0022)"
-ported = true
+reason = "`RawQuery._execute_query` (the adaptation of the parameters) and `RawQuery.get_columns` are ported in `statement` and `instances`; the class is imported to refuse a subclass, and the object never executes (ADR-0022)"
 verified_against = "6.1.3"
 
 [[attribute]]

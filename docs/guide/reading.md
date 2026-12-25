@@ -120,6 +120,11 @@ It takes the arguments of Django's `raw()` and answers the same objects ([ADR-00
 statement leaves out raises when you read it, until `afetch()` loads it. `prefetch_related()` and `using()` work, and `aq()` also takes a
 `RawQuerySet` that you have. As in Django, pass values as parameters, never in the SQL text.
 
+- All rows are loaded at once, also by `async for`. For a large result use [`aiterator()`](#reading-many-rows-aiterator) of a normal query.
+- In a lookup, pass the rows: `filter(author__in=await authors.alist())`. The raw query itself raises `SyncEvaluationError` there.
+- A statement that returns no rows runs, and then raises `TypeError`.
+- A subclass of `RawQuerySet` raises `NotImplementedError`.
+
 ## `aobjects`: the manager level
 
 A model that declares `aobjects = AsyncObjects()` (a third-party one gets it with

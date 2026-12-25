@@ -482,7 +482,8 @@ def call_on_manager_queryset(manager: Any, name: str, args: Any, kwargs: dict[st
 
 
 def _unwrap(value: Any) -> Any:
-    return value._queryset if isinstance(value, (AsyncQuerySet, AsyncRawQuerySet)) else value
+    # Not an `AsyncRawQuerySet`: Django's `__in` lookup iterates a RawQuerySet, which would run it synchronously.
+    return value._queryset if isinstance(value, AsyncQuerySet) else value
 
 
 def _wrap(value: Any, *operands: Any, own_method: bool = True) -> Any:

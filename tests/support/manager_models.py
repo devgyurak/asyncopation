@@ -135,8 +135,8 @@ def _manager_aiterator(self: Any) -> str:
     return "manager aiterator"
 
 
-def _manager_raw(self: Any, *args: Any, **kwargs: Any) -> str:
-    return "manager raw"
+def _manager_raw(self: Any, sql: Any) -> Any:
+    return models.Manager.raw(self, f"{sql} -- of the manager")
 
 
 # Defines names that the blocking tables refuse (sync methods, so a proxied call would succeed);

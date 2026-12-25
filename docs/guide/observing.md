@@ -57,7 +57,7 @@ from asyncopation.testing import ExecResult
 
 
 async def no_writes(execute, sql, params, many, context):
-    if context["method"] == "fetch_all":
+    if context["method"] == "fetch_all" or sql.lstrip().upper().startswith("SELECT"):
         return await execute(sql, params, many, context)
     return ExecResult(rowcount=0)  # pretend every write touched nothing
 
@@ -67,7 +67,7 @@ with asyncopation.intercept(no_writes):
 ```
 
 `context` is `{"alias", "method", "pinned"}`. A replaced query returns a list of rows for `fetch_all`, and an `ExecResult`
-for `execute` and `execute_many`. For the whole process use `asyncopation.connection.add_interceptor(fn)` and
+for `execute` and `execute_many`. A [`raw()`](reading.md#raw-sql-raw) query runs as `execute`; to replace one, set the `rows` and `columns` of the result. For the whole process use `asyncopation.connection.add_interceptor(fn)` and
 `remove_interceptor(fn)`.
 
 - Streams and transaction control are not intercepted. Observers still see a replaced query, with the original

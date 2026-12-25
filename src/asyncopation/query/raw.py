@@ -72,7 +72,7 @@ class AsyncRawQuerySet:
         raise _blocked("iterator()")
 
     def __iter__(self) -> Any:
-        raise _blocked("iterating over it with `for`")
+        raise _blocked("`for`")
 
     def __len__(self) -> int:
         raise _blocked("len()")
@@ -81,14 +81,14 @@ class AsyncRawQuerySet:
         raise _blocked("bool()")
 
     def __getitem__(self, key: Any) -> Any:
-        raise _blocked("indexing it")
+        raise _blocked("indexing")
 
     @property
     def columns(self) -> Any:
-        raise _blocked("columns")
+        raise _blocked("the columns")
 
     def __reduce__(self) -> Any:
-        raise _blocked("pickling it")
+        raise _blocked("pickling")
 
     def __repr__(self) -> str:
         return f"<AsyncRawQuerySet: {self._queryset.query}>"
@@ -96,6 +96,6 @@ class AsyncRawQuerySet:
 
 def _blocked(what: str) -> SyncEvaluationError:
     return SyncEvaluationError(
-        f"{what} of a raw() query would run a blocking database query on the event loop;"
+        f"{what} on a raw() query would run a blocking database query on the event loop;"
         " await alist() or use `async for` instead"
     )

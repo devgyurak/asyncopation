@@ -29,8 +29,12 @@ async def evaluate_raw(queryset: Any) -> list[Any]:
     cached = dq.cached_result(queryset)
     if cached is not None:  # a concurrent call finished first: share its objects
         return list(cached)
-    if answer.rows is None or answer.columns is None:
+    if answer.rows is None:
         raise TypeError("raw() needs a statement that returns rows, such as SELECT")
+    if answer.columns is None:  # an interceptor's or a test driver's answer
+        raise TypeError(
+            "raw() needs the names of the columns: set ExecResult.columns beside its rows"
+        )
     result = raw.instances(queryset, wrapper, alias, answer.columns, answer.rows)
     if dq.pending_prefetch(queryset):
         await prefetch_pending(queryset, result)

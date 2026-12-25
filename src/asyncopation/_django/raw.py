@@ -17,6 +17,7 @@ from weakref import ref as weak_ref
 
 from django.core.exceptions import FieldDoesNotExist
 from django.db.models.query import RawQuerySet
+from django.db.models.sql.query import RawQuery
 
 from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
@@ -26,10 +27,14 @@ __all__ = ["RawQuerySet", "instances", "raising", "raw_alias", "statement"]
 
 def raising(queryset: Any) -> Any:
     """A clone of ``queryset`` in ``FETCH_RAISE_PEERS``, or itself when it has its rows already (reading them
-    is no I/O). A subclass is refused: what it overrides would be bypassed."""
+    is no I/O). A subclass of it or of its ``RawQuery`` is refused: what it overrides would be bypassed."""
     if type(queryset) is not RawQuerySet:
         raise NotImplementedError(
             f"asyncopation evaluates Django's own RawQuerySet, not a {type(queryset).__qualname__}"
+        )
+    if type(queryset.query) is not RawQuery:
+        raise NotImplementedError(
+            f"asyncopation runs the statement of Django's own RawQuery, not of a {type(queryset.query).__qualname__}"
         )
     if dq.cached_result(queryset) is not None:
         return queryset

@@ -45,7 +45,8 @@ class ExecResult:
 
     ``rowcount`` follows Django's sync backend (``-1`` when the driver does not know). ``rows`` is
     ``None`` for statements that return no result set and a list of tuples otherwise
-    (``RETURNING``, ``raw()``), whose names are ``columns``. ``lastrowid`` is ``None`` on backends that use ``RETURNING`` (PostgreSQL).
+    (``RETURNING``, ``raw()``); ``columns`` has the names of its columns. ``lastrowid`` is ``None`` on
+    backends that use ``RETURNING`` (PostgreSQL).
     """
 
     rowcount: int

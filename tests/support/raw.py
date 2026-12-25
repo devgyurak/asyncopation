@@ -14,9 +14,12 @@ from typing import Any
 
 from django.db.models import Prefetch
 from django.db.models.query import RawQuerySet
+from django.db.models.sql.query import RawQuery
 
-from asyncopation import AFETCH_PEERS, afetch, aq, async_atomic
+from asyncopation import AFETCH_PEERS, afetch, aq, async_atomic, intercept
+from asyncopation.testing import ExecResult
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo, Restaurant
+from tests.support.manager_models import BlockedItem
 from tests.support.prefetch_trio import Statements, _async_statements, _sync_statements, in_sync
 from tests.support.snapshot import snapshot_row
 
@@ -83,6 +86,13 @@ ROWS: dict[str, Case] = {
     "a-percent-sign-without-parameters": _books(
         "SELECT * FROM catalog_book WHERE title LIKE '%' ORDER BY id", None
     ),
+    "a-percent-sign-and-no-parameter": _books(
+        "SELECT * FROM catalog_book WHERE title LIKE '%%' ORDER BY id"
+    ),
+    "an-annotation-twice": _books(
+        "SELECT id, pages AS n, pages * 2 AS n FROM catalog_book ORDER BY id"
+    ),
+    "a-column-in-capitals": _books("SELECT id, pages AS PAGES FROM catalog_book ORDER BY id"),
     "a-percent-sign-with-parameters": _books(
         "SELECT * FROM catalog_book WHERE title LIKE '%%' AND pages > %s ORDER BY id", (1,)
     ),
@@ -130,6 +140,15 @@ OTHERS: dict[str, Case] = {
     "a-missing-parameter": _books("SELECT * FROM catalog_book WHERE id = %s AND id = %s", (1,)),
 }
 CASES = ROWS | OTHERS
+RETURNING = Case(
+    lambda: Book.objects,
+    "UPDATE catalog_book SET pages = pages + 1"
+    " WHERE id = (SELECT MIN(id) FROM catalog_book) RETURNING id, title",
+)
+"""PostgreSQL only."""
+DELETE_RETURNING = _books("DELETE FROM catalog_review WHERE id = -1 RETURNING id")
+"""PostgreSQL and MariaDB. The names of the columns come without a row."""
+CASES_RETURNING = {"update": RETURNING, "delete": DELETE_RETURNING}
 
 
 @dataclass(frozen=True)
@@ -141,7 +160,7 @@ class Outcome:
 
 async def compared(name: str) -> tuple[Outcome, Outcome]:
     """Our outcome and Django's."""
-    case = CASES[name]
+    case = (CASES | CASES_RETURNING)[name]
 
     def django() -> Outcome:
         with _sync_statements() as log:
@@ -225,6 +244,10 @@ class OwnRawQuerySet(RawQuerySet):
     """A subclass: its overrides would be bypassed."""
 
 
+class OwnRawQuery(RawQuery):
+    """The same."""
+
+
 def raw_books() -> Any:
     return aq(Book.objects).raw(BOOKS)
 
@@ -241,5 +264,103 @@ REFUSED: dict[str, Callable[[], Any]] = {
 }
 
 
-def own_raw_queryset() -> Any:
-    return OwnRawQuerySet(BOOKS, model=Book)
+def _with_own_query() -> Any:
+    query: Any = OwnRawQuery(BOOKS, "default")
+    return RawQuerySet(BOOKS, model=Book, query=query)
+
+
+SUBCLASSES: dict[str, Callable[[], Any]] = {
+    "OwnRawQuerySet": lambda: OwnRawQuerySet(BOOKS, model=Book),
+    "OwnRawQuery": _with_own_query,
+}
+AS_A_VALUE: dict[str, Callable[[], Any]] = {
+    "filter": lambda: aq(Book.objects).filter(pk__in=raw_books()),
+    "a-relation": lambda: aq(BookEdition.objects).filter(book__in=raw_books()),
+    "exclude": lambda: aq(Book.objects).exclude(pk__in=raw_books()),
+    "aobjects": lambda: Book.aobjects.filter(pk__in=raw_books()),
+}
+
+
+# -- on the recording driver ----------------------------------------------------------------------------
+TWO = ExecResult(rowcount=2, rows=[(1, "a"), (2, "b")], columns=("id", "title"))
+
+
+def _two() -> Any:
+    return aq(Book.objects).raw("SELECT id, title FROM catalog_book")
+
+
+async def answered_with(env: Any, answer: ExecResult) -> str:
+    """The message of the error."""
+    env.default.queue(answer)
+    try:
+        await _two().alist()
+    except TypeError as exc:
+        return str(exc)
+    return "no error"
+
+
+async def _no_writes(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+    """The interceptor of the guide."""
+    if context["method"] == "fetch_all" or sql.lstrip().upper().startswith("SELECT"):
+        return await execute(sql, params, many, context)
+    return ExecResult(rowcount=0)
+
+
+async def _two_books(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+    return TWO
+
+
+INTERCEPTORS = {"the-one-of-the-guide": _no_writes, "one-that-answers": _two_books}
+
+
+async def intercepted(env: Any, name: str) -> list[str]:
+    env.default.queue(TWO)
+    with intercept(INTERCEPTORS[name]):
+        return [book.title for book in await _two().alist()]
+
+
+async def after_a_failed_prefetch(env: Any) -> tuple[bool, list[str]]:
+    """Whether the prefetch failed, and the titles of the next call."""
+    books = _two().prefetch_related("editions")
+    env.default.queue(TWO, RuntimeError("the prefetch"), TWO, [])
+    failed = await _failure(books.alist())
+    return failed == "RuntimeError", [book.title for book in await books.alist()]
+
+
+async def after_a_cancellation(env: Any) -> tuple[bool, bool, list[str]]:
+    """Whether the call was cancelled, whether it left rows, and the titles of the next call."""
+    books = _two()
+    env.default.queue(TWO, TWO)
+    held = env.default.hold_statements()
+    task = asyncio.ensure_future(books.alist())
+    await held.wait_entered()
+    task.cancel()
+    (outcome,) = await asyncio.gather(task, return_exceptions=True)
+    left = books.queryset._result_cache is not None
+    env.default.hold_statements().release()
+    return (
+        isinstance(outcome, asyncio.CancelledError),
+        left,
+        [book.title for book in await books.alist()],
+    )
+
+
+async def in_two_tasks_of_a_block(env: Any) -> list[str]:
+    env.default.queue(TWO, TWO)
+    async with async_atomic():
+        outcomes = await asyncio.gather(_two().alist(), _two().alist(), return_exceptions=True)
+    return sorted(type(outcome).__name__ for outcome in outcomes)
+
+
+async def _failure(call: Any) -> str | None:
+    try:
+        await call
+    except Exception as exc:
+        return type(exc).__name__
+    return None
+
+
+def raw_of_a_manager() -> Any:
+    """What ``aobjects.raw()`` answers for a manager with a ``raw()`` of its own."""
+    bound: Any = BlockedItem.aobjects
+    return bound.raw("SELECT 1")

@@ -14,6 +14,7 @@
 - Amended: 2026-12-22 (#15, PR #103) - Decision 3 (the evaluator table gains `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk`, `aexplain`; `aiterator()` is a method of `AsyncObjects` beside it; these names no longer reach the blocking tables of step 4, because step 3 answers first); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-22 (#20, PR #106) - Decision 3 (`acreate` and `abulk_create` join the evaluator table, so `super().acreate()` reaches a default and neither name reaches the blocking tables), Consequences (an async `create_user` can be written) and Validation (the `super().acreate()` item); decided by [ADR-0014](0014-async-writes.md) Decision 3; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 - Amended: 2026-12-22 (#21, PR #107) - Decision 3 (`aupdate`, `abulk_update`, `aget_or_create` and `aupdate_or_create` join the evaluator table) and Validation (the `super().aupdate()` item); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
+- Amended: 2026-12-25 (#130, PR #135) - Decisions 3 and 4 and Validation (`raw` is no longer blocked; a `RawQuerySet` that a manager method returns is wrapped); decided by [ADR-0022](0022-raw-queries.md), whose architect review covers it; approved by: to be confirmed in the PR review
 - Partially superseded: 2026-11-30 (#14, PR #77) - Decision 4 in so far as it names the mode object `FETCH_RAISE` that `aq(manager)`, the fresh `all()` / `get_queryset()` result and the re-wrapped user-method results get (it becomes `FETCH_RAISE_PEERS`, a `FetchRaise` subclass that tracks peers; a fresh QuerySet already in either raising mode is cloned, one in neither is switched in place), and the Validation item "a copied QuerySet method returns an `AsyncQuerySet` in `FETCH_RAISE`" are superseded by [ADR-0010](0010-async-fetch-modes-afetch.md); every other Decision, Consequence and Validation item stays Accepted
 - Partially superseded: 2026-12-01 (#22, PR #90) - Decision 3 step 4, question 5 and the Validation item "sync evaluators raise `SyncEvaluationError` and unimplemented `a*` names `NotImplementedError` as on `aq()`", in so far as they cover `delete` and `adelete` (the only blocking-table names Django marks `queryset_only`), are superseded by [ADR-0013](0013-async-collector-and-adelete.md) Decision 1 (such a name, when the bound Django manager's class does not define it, raises `AttributeError` before the blocking tables, as `Model.objects.delete` does); every other name keeps the blocking tables, and every other Decision, Consequences bullet and Validation item stays Accepted; approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review
 - Supersedes in part: [ADR-0006](0006-public-api-attachment.md) Decision 3 (the `aobjects` shape),
@@ -211,7 +212,7 @@ class). The new requirement (async manager methods) does not change any of these
       there: a `_SYNC_EVALUATORS` name (`get`, `count`, `iterator`, ...) raises
       `SyncEvaluationError`, a `_DJANGO_COROUTINES` name (`acreate`, `aiterator`, ...) and `raw`
       raise `NotImplementedError`, exactly as on an `AsyncQuerySet`, even when the manager overrides
-      that name.
+      that name. *Amended 2026-12-25 (#130, PR #135): `raw` is a normal name now ([ADR-0022](0022-raw-queries.md)).*
       *Amended 2026-12-22 (#15, PR #103): `aiterator` and the evaluators step 3 gained are
       still in that scan of Django's methods but no longer reach it.*
       *Amended 2026-12-22 (#20, PR #106): nor do `acreate` and `abulk_create`.* *Amended 2026-12-22 (#21,
@@ -291,7 +292,7 @@ class). The new requirement (async manager methods) does not change any of these
        with `BaseManager.from_queryset(...)`, which is not a `Manager`, is re-bound too; a manager
        attached to no model (`model is None`) cannot be bound and raises `TypeError`;*
      - anything else (`db`, `deconstruct()`, `check()`, a `RawQuerySet` a user method returns) is
-       returned as it is.
+       returned as it is. *Amended 2026-12-25 (#130, PR #135): the `RawQuerySet` is wrapped in an `AsyncRawQuerySet` ([ADR-0022](0022-raw-queries.md)).*
    No sync `Manager`, unwrapped `QuerySet` or Django coroutine leaks through the proxy. Routing
    decisions may be cached per manager class and name, keyed weakly on the class
    (`from_queryset` creates classes at runtime); patching a manager class after its first access
@@ -446,7 +447,7 @@ Implemented in the follow-up issue to #69 (PR 2); every item below is a test the
 - unit (routing): an alias of a copy (`published = Manager.filter`), a manager-defined `filter`
   override and a decorated copy take the manager path; a chained `from_queryset` (QS1, then QS2)
   routes its copies to `aq()`; a manager method returning a non-QuerySet (a `RawQuerySet`) returns
-  it unchanged.
+  it unchanged. *Amended 2026-12-25 (#130, PR #135): a `RawQuerySet` is wrapped ([ADR-0022](0022-raw-queries.md)).*
 - unit: a subclass's `async def` sees `self.model` as the accessed class (inherited by a
   multi-table child, a proxy model and a concrete child of an abstract model);
   `UserAsyncObjects.attach(Model)` binds the subclass; a subclass or a mixin defining `model` or

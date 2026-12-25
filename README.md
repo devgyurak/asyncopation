@@ -110,21 +110,21 @@ Requests per second and p95 latency of one Django site, 50 concurrent clients, m
 
 | PostgreSQL | WSGI, sync ORM | ASGI, Django async | ASGI, Django async + its pool | ASGI, Asyncopation |
 |---|---|---|---|---|
-| One row by primary key | 3,261 / 26 ms | 982 / 82 ms | 2,908 / 28 ms | 2,996 / 24 ms |
-| Three independent queries (only Asyncopation runs them at the same time) | 2,260 / 39 ms | 740 / 122 ms | 1,890 / 43 ms | 2,150 / 30 ms |
-| 20 rows and a relation | 2,136 / 52 ms | 851 / 87 ms | 1,883 / 45 ms | 1,730 / 46 ms |
-| Insert in a transaction | 2,125 / 44 ms | 897 / 86 ms | 2,144 / 40 ms | 2,311 / 31 ms |
-| Database connections (peak) | 40 | 46-51 | 40 | 38-40 |
-| Memory, MB | 272-275 | 313-330 | 335-339 | 299-334 |
+| One row by primary key | 3,923 / 26 ms | 1,014 / 77 ms | 3,080 / 23 ms | 7,906 / 11 ms |
+| Three independent queries (only Asyncopation runs them at the same time) | 2,583 / 32 ms | 875 / 98 ms | 2,039 / 40 ms | 3,894 / 24 ms |
+| 20 rows and a relation | 2,469 / 42 ms | 1,006 / 79 ms | 1,787 / 41 ms | 3,297 / 24 ms |
+| Insert in a transaction | 2,434 / 47 ms | 1,006 / 76 ms | 1,994 / 39 ms | 4,270 / 22 ms |
+| Database connections (peak) | 39-40 | 44-49 | 40 | 36-40 |
+| Memory, MB | 272-275 | 333-342 | 337-342 | 330-332 |
 
 | MySQL | WSGI, sync ORM | ASGI, Django async | ASGI, Asyncopation |
 |---|---|---|---|
-| One row by primary key | 3,416 / 24 ms | 742 / 100 ms | 4,190 / 25 ms |
-| Three independent queries (only Asyncopation runs them at the same time) | 2,477 / 42 ms | 691 / 87 ms | 2,346 / 88 ms |
-| 20 rows and a relation | 2,267 / 40 ms | 739 / 109 ms | 2,022 / 55 ms |
-| Insert in a transaction | 2,669 / 34 ms | 814 / 83 ms | 2,914 / 33 ms |
-| Database connections (peak) | 39-40 | 43-51 | 39-40 |
-| Memory, MB | 300-319 | 425-449 | 330-335 |
+| One row by primary key | 4,158 / 25 ms | 711 / 107 ms | 7,703 / 12 ms |
+| Three independent queries (only Asyncopation runs them at the same time) | 2,933 / 31 ms | 683 / 115 ms | 3,653 / 41 ms |
+| 20 rows and a relation | 2,680 / 33 ms | 778 / 97 ms | 2,998 / 44 ms |
+| Insert in a transaction | 3,116 / 27 ms | 661 / 104 ms | 3,065 / 39 ms |
+| Database connections (peak) | 40 | 43-49 | 35-40 |
+| Memory, MB | 317-321 | 393-476 | 288-328 |
 
 - On PostgreSQL, Asyncopation is about as fast as Django's async ORM with Django's pool. "Django async" without the pool opens a
   connection per request.

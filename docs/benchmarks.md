@@ -5,9 +5,11 @@ configs with each other on one machine; they do not say how fast your applicatio
 
 ## Summary
 
-- **PostgreSQL, against Django's async ORM with Django's own pool** (the set-up Django recommends under ASGI): about the
-  same. Asyncopation had more throughput in all five runs for `write` (8-30 % more) and in four of five for `gather`,
-  less in four of five for `nplus1` (4-8 % less), and `single` went either way.
+- **PostgreSQL, against Django's async ORM with Django's own pool** (the set-up Django recommends under ASGI): 1.8-2.6 times the
+  throughput (medians), and more in every one of the five runs. The ORM and its driver give 1.2-1.4 times, our
+  [ASGI handler](guide/setup.md) the rest ([below](#the-orm-and-the-asgi-handler)).
+- **The site has no middlewares.** That is the best case for the handler: a synchronous middleware, or one that is a plain
+  `MiddlewareMixin`, starts Django's thread per request again. Then expect the ORM's share only.
 - **MySQL and MariaDB, against Django's async ORM:** about 2-8 times the throughput in single runs. Django has no pool
   for these databases, so this contains the cost of a new connection per request.
 - **Against WSGI with the synchronous ORM:** no general gain. WSGI was often as fast or faster, most clearly for `nplus1` on
@@ -51,59 +53,98 @@ configs with each other on one machine; they do not say how fast your applicatio
 
 | Scenario | Config | req/s | range | p50 ms | p95 ms | range | p99 ms | DB connections (peak) | Memory MB |
 |---|---|---|---|---|---|---|---|---|---|
-| `single` | `wsgi` | 3261 | 2710-4100 | 14 | 26 | 22-38 | 37 | 40 | 273 |
-| `single` | `asgi-core` | 982 | 542-1237 | 49 | 82 | 72-168 | 111 | 48 | 327 |
-| `single` | `asgi-core-pool` | 2908 | 2560-3831 | 14 | 28 | 19-36 | 32 | 40 | 338 |
-| `single` | `asyncopation` | 2996 | 2074-4740 | 16 | 24 | 16-52 | 30 | 40 | 334 |
-| `gather` | `wsgi` | 2260 | 1940-2886 | 19 | 39 | 28-50 | 52 | 40 | 272 |
-| `gather` | `asgi-core` | 740 | 454-1060 | 53 | 122 | 80-206 | 157 | 46 | 330 |
-| `gather` | `asgi-core-pool` | 1890 | 1331-2470 | 27 | 43 | 38-70 | 48 | 40 | 336 |
-| `gather` | `asyncopation` | 2150 | 1719-2923 | 23 | 30 | 20-55 | 36 | 40 | 332 |
-| `nplus1` | `wsgi` | 2136 | 1715-2760 | 18 | 52 | 30-66 | 67 | 40 | 275 |
-| `nplus1` | `asgi-core` | 851 | 601-1130 | 56 | 87 | 65-160 | 111 | 51 | 313 |
-| `nplus1` | `asgi-core-pool` | 1883 | 1565-2452 | 25 | 45 | 43-52 | 56 | 40 | 339 |
-| `nplus1` | `asyncopation` | 1730 | 1498-2338 | 27 | 46 | 32-79 | 58 | 38 | 299 |
-| `write` | `wsgi` | 2125 | 1746-2766 | 19 | 44 | 27-59 | 62 | 40 | 273 |
-| `write` | `asgi-core` | 897 | 801-1067 | 54 | 86 | 81-92 | 107 | 49 | 324 |
-| `write` | `asgi-core-pool` | 2144 | 1501-2596 | 21 | 40 | 29-71 | 45 | 40 | 335 |
-| `write` | `asyncopation` | 2311 | 1952-2942 | 20 | 31 | 26-38 | 36 | 40 | 333 |
+| `single` | `wsgi` | 3923 | 2145-4202 | 12 | 26 | 20-71 | 32 | 40 | 273 |
+| `single` | `asgi-core` | 1014 | 930-1212 | 48 | 77 | 58-87 | 100 | 46 | 339 |
+| `single` | `asgi-core-pool` | 3080 | 2279-3577 | 16 | 23 | 20-32 | 27 | 40 | 342 |
+| `single` | `asyncopation` | 7906 | 5535-9139 | 6 | 11 | 8-16 | 12 | 36 | 331 |
+| `gather` | `wsgi` | 2583 | 1862-2777 | 18 | 32 | 32-60 | 39 | 40 | 272 |
+| `gather` | `asgi-core` | 875 | 280-989 | 56 | 98 | 81-288 | 119 | 44 | 333 |
+| `gather` | `asgi-core-pool` | 2039 | 1298-2064 | 23 | 40 | 34-61 | 51 | 40 | 337 |
+| `gather` | `asyncopation` | 3894 | 3352-4316 | 11 | 24 | 16-30 | 27 | 40 | 331 |
+| `nplus1` | `wsgi` | 2469 | 1119-2816 | 18 | 42 | 30-122 | 54 | 40 | 275 |
+| `nplus1` | `asgi-core` | 1006 | 411-1061 | 49 | 79 | 67-272 | 100 | 49 | 342 |
+| `nplus1` | `asgi-core-pool` | 1787 | 1362-2217 | 26 | 41 | 38-55 | 50 | 40 | 341 |
+| `nplus1` | `asyncopation` | 3297 | 2977-3496 | 13 | 24 | 20-34 | 26 | 38 | 332 |
+| `write` | `wsgi` | 2434 | 1566-2654 | 18 | 47 | 33-72 | 57 | 39 | 272 |
+| `write` | `asgi-core` | 1006 | 236-1044 | 50 | 76 | 68-1113 | 99 | 48 | 335 |
+| `write` | `asgi-core-pool` | 1994 | 1637-2265 | 22 | 39 | 33-85 | 45 | 40 | 338 |
+| `write` | `asyncopation` | 4270 | 3925-4554 | 10 | 22 | 16-27 | 24 | 36 | 330 |
 
 ## MySQL
 
 | Scenario | Config | req/s | range | p50 ms | p95 ms | range | p99 ms | DB connections (peak) | Memory MB |
 |---|---|---|---|---|---|---|---|---|---|
-| `single` | `wsgi` | 3416 | 3060-4441 | 14 | 24 | 19-32 | 33 | 40 | 300 |
-| `single` | `asgi-core` | 742 | 641-989 | 66 | 100 | 92-134 | 129 | 50 | 446 |
-| `single` | `asyncopation` | 4190 | 3330-4555 | 10 | 25 | 19-30 | 36 | 39 | 335 |
-| `gather` | `wsgi` | 2477 | 2013-3135 | 15 | 42 | 28-50 | 60 | 39 | 318 |
-| `gather` | `asgi-core` | 691 | 602-893 | 57 | 87 | 80-147 | 191 | 43 | 449 |
-| `gather` | `asyncopation` | 2346 | 2264-2583 | 11 | 88 | 41-109 | 101 | 40 | 331 |
-| `nplus1` | `wsgi` | 2267 | 1622-2905 | 16 | 40 | 35-65 | 47 | 39 | 318 |
-| `nplus1` | `asgi-core` | 739 | 658-848 | 63 | 109 | 82-118 | 134 | 51 | 439 |
-| `nplus1` | `asyncopation` | 2022 | 1906-2170 | 20 | 55 | 42-67 | 81 | 39 | 333 |
-| `write` | `wsgi` | 2669 | 2249-3313 | 15 | 34 | 29-49 | 47 | 40 | 319 |
-| `write` | `asgi-core` | 814 | 639-901 | 60 | 83 | 77-107 | 98 | 44 | 425 |
-| `write` | `asyncopation` | 2914 | 2593-3040 | 15 | 33 | 28-42 | 48 | 40 | 330 |
+| `single` | `wsgi` | 4158 | 3586-4657 | 11 | 25 | 20-28 | 30 | 40 | 320 |
+| `single` | `asgi-core` | 711 | 419-1168 | 70 | 107 | 74-191 | 131 | 49 | 446 |
+| `single` | `asyncopation` | 7703 | 6417-9291 | 5 | 12 | 9-18 | 16 | 35 | 328 |
+| `gather` | `wsgi` | 2933 | 2405-3410 | 15 | 31 | 25-40 | 37 | 40 | 319 |
+| `gather` | `asgi-core` | 683 | 473-1027 | 69 | 115 | 68-170 | 141 | 43 | 393 |
+| `gather` | `asyncopation` | 3653 | 1673-4653 | 10 | 41 | 32-89 | 52 | 40 | 326 |
+| `nplus1` | `wsgi` | 2680 | 1921-3121 | 17 | 33 | 27-50 | 40 | 40 | 321 |
+| `nplus1` | `asgi-core` | 778 | 379-1012 | 62 | 97 | 68-240 | 112 | 46 | 430 |
+| `nplus1` | `asyncopation` | 2998 | 1077-3730 | 13 | 44 | 37-114 | 82 | 36 | 320 |
+| `write` | `wsgi` | 3116 | 2234-3667 | 14 | 27 | 21-40 | 33 | 40 | 317 |
+| `write` | `asgi-core` | 661 | 594-926 | 73 | 104 | 73-153 | 126 | 44 | 476 |
+| `write` | `asyncopation` | 3065 | 1784-5687 | 12 | 39 | 14-62 | 57 | 36 | 288 |
 
 ## MariaDB
 
 | Scenario | Config | req/s | range | p50 ms | p95 ms | range | p99 ms | DB connections (peak) | Memory MB |
 |---|---|---|---|---|---|---|---|---|---|
-| `single` | `wsgi` | 3247 | 3083-4433 | 12 | 27 | 23-35 | 41 | 39 | 320 |
-| `single` | `asgi-core` | 732 | 609-916 | 65 | 115 | 93-121 | 151 | 45 | 476 |
-| `single` | `asyncopation` | 4024 | 2312-4852 | 10 | 27 | 18-49 | 37 | 39 | 338 |
-| `gather` | `wsgi` | 2438 | 2317-3259 | 17 | 35 | 29-41 | 45 | 40 | 319 |
-| `gather` | `asgi-core` | 629 | 412-758 | 76 | 130 | 108-201 | 157 | 44 | 378 |
-| `gather` | `asyncopation` | 2403 | 1380-3006 | 13 | 58 | 46-120 | 72 | 37 | 330 |
-| `nplus1` | `wsgi` | 2203 | 2062-2987 | 19 | 41 | 28-48 | 57 | 40 | 320 |
-| `nplus1` | `asgi-core` | 599 | 454-819 | 81 | 138 | 92-201 | 173 | 44 | 421 |
-| `nplus1` | `asyncopation` | 2027 | 1696-2567 | 17 | 57 | 34-201 | 107 | 37 | 336 |
-| `write` | `wsgi` | 2690 | 2422-3605 | 14 | 38 | 29-43 | 58 | 39 | 318 |
-| `write` | `asgi-core` | 592 | 360-849 | 81 | 134 | 90-245 | 163 | 44 | 402 |
-| `write` | `asyncopation` | 2455 | 1350-3568 | 16 | 46 | 29-99 | 77 | 37 | 330 |
+| `single` | `wsgi` | 3938 | 3400-4165 | 12 | 26 | 23-31 | 32 | 40 | 320 |
+| `single` | `asgi-core` | 753 | 504-900 | 63 | 101 | 82-143 | 133 | 41 | 436 |
+| `single` | `asyncopation` | 8630 | 4218-9230 | 5 | 14 | 14-25 | 28 | 35 | 331 |
+| `gather` | `wsgi` | 2638 | 2434-3392 | 14 | 36 | 26-54 | 47 | 39 | 319 |
+| `gather` | `asgi-core` | 654 | 546-688 | 72 | 122 | 111-141 | 164 | 43 | 450 |
+| `gather` | `asyncopation` | 4251 | 2083-4873 | 10 | 31 | 23-79 | 49 | 40 | 329 |
+| `nplus1` | `wsgi` | 2234 | 1861-3131 | 19 | 41 | 32-58 | 52 | 40 | 322 |
+| `nplus1` | `asgi-core` | 680 | 307-825 | 70 | 111 | 85-260 | 134 | 44 | 418 |
+| `nplus1` | `asyncopation` | 3098 | 2642-3547 | 13 | 39 | 33-52 | 72 | 37 | 332 |
+| `write` | `wsgi` | 2583 | 1421-3651 | 17 | 32 | 25-95 | 43 | 40 | 320 |
+| `write` | `asgi-core` | 588 | 260-731 | 76 | 128 | 113-324 | 160 | 48 | 428 |
+| `write` | `asyncopation` | 4297 | 3270-5053 | 9 | 23 | 17-35 | 31 | 34 | 329 |
 
 `DB connections` is the median over the runs of the highest number of connections, sampled every 250 ms. `Memory` is the
 resident memory of all processes of the server.
+
+## The ORM and the ASGI handler
+
+`asyncopation` differs from `asgi-core-pool` in two things. The config `asyncopation-django-asgi` has our ORM and Django's
+handler, so it separates them. PostgreSQL, another five runs, each with the three configs in another order; requests per second and p95:
+
+| Scenario | `asgi-core-pool` | `asyncopation-django-asgi` | `asyncopation` | ORM and driver | Handler |
+|---|---|---|---|---|---|
+| `single` | 3289 / 22 ms | 4267 / 19 ms | 7778 / 11 ms | 1.30 (0.80-1.43) | 1.66 (1.48-3.03) |
+| `gather` | 2152 / 36 ms | 2870 / 23 ms | 4002 / 18 ms | 1.41 (1.20-1.48) | 1.34 (1.25-1.79) |
+| `nplus1` | 1774 / 45 ms | 2440 / 33 ms | 3173 / 25 ms | 1.20 (1.16-1.61) | 1.28 (0.90-1.79) |
+| `write` | 2201 / 38 ms | 2723 / 27 ms | 4094 / 20 ms | 1.23 (1.06-1.36) | 1.46 (1.25-2.40) |
+
+The last two columns are the median and range of the ratios inside each run: the second config against the first, and the third
+against the second.
+
+## Pool size
+
+The default `max_size` is 10 per worker process and database. This is `make bench --configs asyncopation` with three sizes
+(4 workers, so up to 20, 40 and 80 connections), in requests per second and p95. Medians of five runs on PostgreSQL and four on MySQL and MariaDB:
+
+| Database | Scenario | 5 | 10 (default) | 20 |
+|---|---|---|---|---|
+| PostgreSQL | `single` | 7769 / 10 ms | 7669 / 12 ms | 7986 / 9 ms |
+| PostgreSQL | `gather` | 3671 / 20 ms | 3736 / 26 ms | 4216 / 19 ms |
+| PostgreSQL | `write` | 4149 / 19 ms | 4447 / 22 ms | 4324 / 18 ms |
+| MySQL | `single` | 7847 / 17 ms | 8320 / 11 ms | 8373 / 10 ms |
+| MySQL | `gather` | 3928 / 32 ms | 4184 / 32 ms | 4353 / 26 ms |
+| MySQL | `write` | 4200 / 27 ms | 5088 / 19 ms | 5443 / 17 ms |
+| MariaDB | `single` | 6995 / 19 ms | 7757 / 12 ms | 7816 / 10 ms |
+| MariaDB | `gather` | 2813 / 45 ms | 3753 / 33 ms | 3939 / 24 ms |
+| MariaDB | `write` | 3147 / 43 ms | 4043 / 26 ms | 4337 / 18 ms |
+
+- **PostgreSQL:** the size hardly matters here; the runs of one size differ more than the sizes do.
+- **MySQL and MariaDB:** 5 is too small for 12 clients per worker, most clearly for `write`. From 10 to 20 there is a little more throughput and a shorter tail.
+- **10 stays the default.** 20 would double the connections a server has to accept, for at most 13 % more throughput. With 4 workers that is 80
+  of the 100 connections PostgreSQL allows by default. Raise it if requests wait for a connection
+  ([setup](guide/setup.md)).
+- `min_size` (1) was not measured. It decides how many connections an idle process keeps, not how many a busy one can use.
 
 ## Cost of the drivers
 

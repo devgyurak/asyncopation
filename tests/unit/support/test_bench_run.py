@@ -9,12 +9,14 @@ import pytest
 
 from bench.compare import compare
 from bench.run import (
+    CONFIGS,
     cool_down,
     k6_command,
     k6_result,
     main_async,
     outcome,
     server_command,
+    server_env,
     unavailable,
 )
 from tests.support.bench_settings import noio_rows, server_database
@@ -39,6 +41,7 @@ POOL = {"min_size": 1, "max_size": 7}
         pytest.param("asyncopation", "postgresql", 0, POOL, None, id="asyncopation"),
         pytest.param("asgi-core", "mysql", 0, None, None, id="core-mysql"),
         pytest.param("asyncopation", "mysql", 0, None, POOL, id="asyncopation-mysql"),
+        pytest.param("asyncopation-django-asgi", "mysql", 0, None, POOL, id="django-asgi-mysql"),
     ],
 )
 def test_a_config_keeps_or_pools_its_connections(
@@ -52,6 +55,32 @@ def test_a_config_keeps_or_pools_its_connections(
         "django_pool": django_pool,
         "own_pool": own_pool,
     }
+
+
+@pytest.mark.parametrize(
+    ("config", "handler"),
+    [
+        ("asgi-core", "django"),
+        ("asgi-core-pool", "django"),
+        ("asyncopation", "ours"),
+        ("asyncopation-django-asgi", "django"),
+    ],
+)
+def test_only_the_asyncopation_config_has_our_asgi_handler(config, handler):
+    # when
+    env = server_env(config, connections=7)
+    # then
+    assert env["ASYNCOPATION_ASGI_HANDLER"] == handler
+
+
+def test_the_two_asyncopation_configs_differ_in_the_handler_only():
+    # given
+    options = {"host": "h", "port": 1, "workers": 2, "connections": 7}
+    # when
+    ours, django = "asyncopation", "asyncopation-django-asgi"
+    # then: the same views and the same server
+    assert CONFIGS[ours][0] == CONFIGS[django][0]
+    assert server_command(ours, **options) == server_command(django, **options)
 
 
 def test_only_django_s_pool_is_unavailable_and_only_without_postgresql():

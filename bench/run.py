@@ -16,7 +16,9 @@ disable persistent connections under ASGI and to use a pool instead
 - `asgi-core`: a new connection per request (`CONN_MAX_AGE=0`, Django's default), without a limit;
 - `asgi-core-pool`: Django's own connection pool, PostgreSQL only (Django has none for MySQL);
 - `asyncopation`: its pool, and its ASGI handler (ADR-0018). The other ASGI configs keep Django's
-  (`ASYNCOPATION_ASGI_HANDLER=django`).
+  (`ASYNCOPATION_ASGI_HANDLER=django`);
+- `asyncopation-django-asgi`: `asyncopation` with Django's ASGI handler, which says how much of a difference is
+  the handler. Not one of the default configs.
 
 `--connections` is the limit per worker process of the other three: the threads of `wsgi`, the size of the
 two pools.
@@ -54,7 +56,7 @@ from bench.db import BENCH_DB, BENCH_DB_USER, ROOT, bench_env, ensure_bench_db, 
 RESULTS = ROOT / "bench/results"
 MAX_ERROR_RATE = 0.001
 WSGI_CONN_MAX_AGE = 600
-POOLED = {"asgi-core-pool", "asyncopation"}
+POOLED = {"asgi-core-pool", "asyncopation", "asyncopation-django-asgi"}
 _CORE = [
     "uvicorn",
     "harness.site.asgi:application",
@@ -68,13 +70,14 @@ _CORE = [
     "--lifespan",
     "off",
 ]
+_OURS = [*_CORE[:-1], "on"]  # LifespanApp opens the pools at startup
 CONFIGS = {
     "wsgi": ("/sync", ["gunicorn", "harness.site.wsgi:application", "--workers", "{workers}",
                        "--worker-class", "gthread", "--threads", "{connections}", "--bind", "{host}:{port}", "--log-level", "warning"]),
     "asgi-core": ("/core", _CORE),
     "asgi-core-pool": ("/core", _CORE),
-    "asyncopation": ("/aopt", ["uvicorn", "harness.site.asgi:application", "--workers", "{workers}",
-                               "--host", "{host}", "--port", "{port}", "--no-access-log", "--lifespan", "on"]),
+    "asyncopation": ("/aopt", _OURS),
+    "asyncopation-django-asgi": ("/aopt", _OURS),
 }  # fmt: skip
 # (method, path) used to probe availability and to warm up each scenario.
 PROBES = {

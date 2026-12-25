@@ -19,8 +19,8 @@ from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation._django.mysql import ISOLATION_LEVELS, typecast_time
 
-# Provisional pool sizes until the #8 benchmark (ADR-0001 Decision 8); the acquire timeout is the
-# psycopg_pool default.
+# Pool sizes: ADR-0001 Decision 8 (measured in docs/benchmarks.md, "Pool size"); the acquire timeout is
+# the psycopg_pool default.
 DEFAULT_POOL_OPTIONS: dict[str, Any] = {
     "min_size": 1,
     "max_size": 10,

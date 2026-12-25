@@ -151,8 +151,8 @@ loop is discarded without `close()`; tests assert the registry is empty after te
 - Users must add `asyncopation` to `INSTALLED_APPS` and wrap their ASGI app.
 
 ## Implementation note
-*Amended 2026-11-25 (#5, PR #52).* Pool sizing (ADR-0001 Decision 8: provisional `min_size=1`,
-`max_size=10`) is decided by benchmark in #8, not in the implementation of this ADR. Modules:
+*Amended 2026-11-25 (#5, PR #52).* Pool sizing (`min_size=1`, `max_size=10`) is decided in ADR-0001
+Decision 8, not in the implementation of this ADR. Modules:
 `connection.registry` (drivers by `(alias, loop)`, server info by alias, read-only `PoolStats`,
 in-flight counters), `connection.engines` (per-ENGINE `prepare` / `probe` / `inject`, imports psycopg
 lazily so `import asyncopation` and MySQL-only installs load no driver), `connection.lifecycle`

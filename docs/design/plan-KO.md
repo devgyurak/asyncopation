@@ -289,7 +289,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 컴파일 전용 `DatabaseWrapper`(PostgreSQL) + 동기 `compile_scope` 교체 (#3, ADR-0008); MySQL/MariaDB 합성 wrapper(`compile.mysql`, #6, PR #68; asyncmy 드라이버·프로브·엔진 등록 #7a, ADR-0001 D8, ADR-0003)
 - [x] 서버 정보 async 프리로드 → 컴파일 전용 커넥션에 주입 (PostgreSQL; #5, ADR-0004; MySQL/MariaDB: asyncmy 드라이버의 `open()`이 Django의 `mysql_server_data` `SELECT`를 한 번 실행하고 순수 프로브가 그 결과를 읽는다, #7a)
 - [x] asyncmy 드라이버(`drivers/mysql`): 획득 타임아웃과 대기 카운터가 있는 풀 래퍼, 디코더 shim, `FOUND_ROWS`, unbuffered 스트림, 트랜잭션과 savepoint, 드라이버가 직접 맡는 `execute_many`, Django의 에러 매핑 (#7a, ADR-0001 D8, ADR-0003); 읽기 차등(`aq`, 매니저 수준 `aobjects`, field-zoo 타입을 포함한 하네스 셀프체크)과 e2e `/aopt`는 #7a에서 MySQL/MariaDB로 돈다
-- [x] 실행기와 연결 소유권: `BorrowedExecutor` / `PinnedExecutor`, `ConcurrentQueryError`, 깨진 트랜잭션 상태, 열린 pin과 스트림을 기다리는 `close()` (#5, ADR-0001; `async_atomic` → #19, 풀 크기 → #8, 훅 → #4)
+- [x] 실행기와 연결 소유권: `BorrowedExecutor` / `PinnedExecutor`, `ConcurrentQueryError`, 깨진 트랜잭션 상태, 열린 pin과 스트림을 기다리는 `close()` (#5, ADR-0001; `async_atomic` → #19, 풀 크기 → #8(완료: `max_size=10` 유지, `docs/benchmarks.md`), 훅 → #4)
 - [x] 드라이버 쿼리 계측 훅 (#4, ADR-0005): 옵저버 - `QueryEvent`, 태스크 트리 범위의 `asyncopation.observe()`, `add_observer()` / `remove_observer()`, 실행기의 `_run`에서 호출, 구독자 0개일 때의 마이크로 벤치(`hooks.*`) - PR #74; 인터셉터(`asyncopation.intercept()`, `add_interceptor()` / `remove_interceptor()`)와 크기 제한 큐 옵저버 `QueueObserver` - PR #76
 - [x] `django.contrib.postgres`가 설치된 경우 PostgreSQL 드라이버의 hstore/citext 타입 등록 (#43, ADR-0003 Decision 2); `harness.pgcatalog`
 - [x] drift 스위트에서 asgiref 버전과 `compile_scope`가 의존하는 `Local(thread_critical=True)` 동작을 고정 (ledger `[[dependency]]` 행, `asgiref>=3.13`; #49, ADR-0008)

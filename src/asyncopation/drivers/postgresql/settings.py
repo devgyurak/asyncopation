@@ -20,8 +20,8 @@ from psycopg_pool import AsyncConnectionPool
 
 from asyncopation._django.postgresql_adapters import adapters_template
 
-# psycopg_pool defaults are min_size=4 / max_size=min_size; these are provisional until #8
-# benchmarks pool sizing.
+# psycopg_pool's own defaults are min_size=4 / max_size=min_size. These are ADR-0001 Decision 8's
+# (measured in docs/benchmarks.md, "Pool size").
 DEFAULT_POOL_OPTIONS: dict[str, Any] = {"min_size": 1, "max_size": 10}
 
 # OPTIONS["pool"] keys rejected by NAME because the driver passes the same argument itself

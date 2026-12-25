@@ -133,6 +133,9 @@ says to disable persistent connections under ASGI and to use the backend's pool,
 | `asyncopation` | its own pool | `--connections` |
 
 `asyncopation` is also served by our ASGI handler; the other ASGI configs keep Django's (`ASYNCOPATION_ASGI_HANDLER=django`, ADR-0018).
+`asyncopation-django-asgi` (not in the default list) is `asyncopation` with Django's handler: run it next to the others to say how
+much of a difference is the handler and how much the ORM. The harness site has no middlewares; say so with a published number, because
+a synchronous one takes the handler's gain away.
 
 `--connections` defaults to 10. Say with every published number:
 - **PostgreSQL:** `asgi-core-pool` is Django's recommended set-up, so compare `asyncopation` with it. The

@@ -40,7 +40,7 @@ await books[0].afetch("author")  # loads the authors of all these books in one q
 ```
 
 > [!WARNING]
-> **Status: pre-alpha.** Reading, relations, writing, deleting and transactions work and are tested against
+> **Status: alpha.** Reading, relations, writing, deleting and transactions work and are tested against
 > Django's own results on PostgreSQL, MySQL and MariaDB. The API may still change. See the [known limitations](docs/guide/migration.md#known-limitations)
 > and the [plan](docs/design/plan.md).
 

@@ -7,7 +7,7 @@ Claude Code loads this file through `CLAUDE.md`.
 Asyncopation (`django-asyncopation`, import `asyncopation`) gives the Django ORM a truly
 asynchronous execution path: Django's compiler still generates SQL (sync, no I/O), and we
 execute it on native async drivers (psycopg3, asyncmy) with contextvars-based connection
-ownership. Python 3.12+, Django 6.1 (pinned minor), ASGI only. Status: pre-alpha.
+ownership. Python 3.12+, Django 6.1 (pinned minor), ASGI only. Status: alpha.
 
 Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/architecture.md`
 (layers and invariants), `docs/adr/` (decisions).

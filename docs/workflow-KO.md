@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=0e3570fec926 -->
+<!-- i18n: source=docs/workflow.md source-sha256=f710a5cd558c -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -145,7 +145,8 @@ API를 깰 수 있고, 그때는 CHANGELOG의 **Breaking** 항목에 적는다. 
 낸다. 알파, 베타, 릴리스 후보는 `X.Y.ZaN`, `X.Y.ZbN`, `X.Y.ZrcN`이다.
 
 **CHANGELOG.** 사용자에게 보이는 것을 바꾸는 PR은 `## [Unreleased]` 아래에 항목을 추가한다. 릴리스 PR은
-그 제목을 `## [X.Y.Z] - <날짜>`로 바꾸고 위에 빈 `## [Unreleased]`를 새로 만든다.
+그 제목을 `## [X.Y.Z] - <날짜>`로 바꾸고 위에 빈 `## [Unreleased]`를 새로 만든다. 0.1.0 섹션만은 릴리스 노트로 새로 썼고, 원래 항목은
+[development-log-0.1.0.md](development-log-0.1.0.md)에 있다.
 
 **절차** (메인테이너만 한다. 에이전트는 태그를 만들지 않는다):
 1. `develop`으로 PR을 보내 CHANGELOG 섹션에 버전과 날짜를 적는다. 섹션은 100,000자를 넘을 수 없다(GitHub

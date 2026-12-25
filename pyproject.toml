@@ -9,10 +9,17 @@ license = "BSD-3-Clause"
 # distribution.
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
     "Framework :: Django",
     "Framework :: Django :: 6.1",
     "Framework :: AsyncIO",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Database",
+    "Typing :: Typed",
 ]
 # We port Django internals (ModelIterable, prefetch_one_level, fetch modes ...), so the
 # minor version is pinned. Widening the range requires re-validating docs/django-api-ledger.toml

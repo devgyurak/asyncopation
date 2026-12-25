@@ -1,0 +1,334 @@
+{
+  "kind": "load",
+  "meta": {
+    "backend": "postgresql",
+    "machine": "Apple M5 Pro (15 cores), 24 GiB RAM, macOS 27.3.1; Docker Desktop 29.8.0 with 15 CPUs and 15.6 GiB; databases, k6 and servers on the same machine; not quiet: other software outside Docker used 1.8-5 cores on average during a run",
+    "duration": "10s",
+    "vus": 50,
+    "workers": 4,
+    "connections_per_worker": 10,
+    "runs": 5,
+    "timestamps": [
+      "2026-12-24T22:56:10.932169+00:00",
+      "2026-12-24T22:58:53.695135+00:00",
+      "2026-12-24T23:01:27.047184+00:00",
+      "2026-12-24T23:04:02.180870+00:00",
+      "2026-12-24T23:06:38.856194+00:00"
+    ],
+    "commits": []
+  },
+  "results": [
+    {
+      "config": "asyncopation",
+      "scenario": "single",
+      "status": "ok",
+      "load_before": 18.7,
+      "p50_ms": 6.118479000000001,
+      "p95_ms": 10.943699999999998,
+      "p99_ms": 12.053460759999998,
+      "rps": 7778.010800059033,
+      "error_rate": 0,
+      "db_conn_peak": 39,
+      "db_conn_avg": 37.31707317073171,
+      "rss_peak_mb": 330.265625,
+      "rps_range": [
+        6332.194298019151,
+        9028.832782599306
+      ],
+      "p95_ms_range": [
+        7.903308199999999,
+        12.746371499999997
+      ],
+      "load_before_range": [
+        6.0,
+        25.3
+      ]
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "gather",
+      "status": "ok",
+      "load_before": 19.6,
+      "p50_ms": 11.8954165,
+      "p95_ms": 18.316704499999997,
+      "p99_ms": 23.08082948,
+      "rps": 4002.3952104232353,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.80952380952381,
+      "rss_peak_mb": 331.234375,
+      "rps_range": [
+        3714.471356144316,
+        4097.911963112639
+      ],
+      "p95_ms_range": [
+        16.101650649999996,
+        25.7702748
+      ],
+      "load_before_range": [
+        7.4,
+        26.9
+      ]
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "nplus1",
+      "status": "ok",
+      "load_before": 18.1,
+      "p50_ms": 13.422375,
+      "p95_ms": 24.86989585,
+      "p99_ms": 27.93796488,
+      "rps": 3173.4392518352656,
+      "error_rate": 0,
+      "db_conn_peak": 37,
+      "db_conn_avg": 35.92857142857143,
+      "rss_peak_mb": 332.21875,
+      "rps_range": [
+        2305.9852171313933,
+        3443.647342785539
+      ],
+      "p95_ms_range": [
+        21.9891039,
+        58.78004319999999
+      ],
+      "load_before_range": [
+        9.4,
+        27.2
+      ]
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "write",
+      "status": "ok",
+      "load_before": 16.7,
+      "p50_ms": 10.725354,
+      "p95_ms": 19.916016550000002,
+      "p99_ms": 23.554391829999997,
+      "rps": 4093.50278348357,
+      "error_rate": 0,
+      "db_conn_peak": 36,
+      "db_conn_avg": 34.0,
+      "rss_peak_mb": 330.515625,
+      "rps_range": [
+        3411.3746946935885,
+        4778.644505462596
+      ],
+      "p95_ms_range": [
+        16.055183149999998,
+        35.02083505
+      ],
+      "load_before_range": [
+        11.8,
+        25.6
+      ]
+    },
+    {
+      "config": "asyncopation-django-asgi",
+      "scenario": "single",
+      "status": "ok",
+      "load_before": 18.8,
+      "p50_ms": 10.8356245,
+      "p95_ms": 18.8191705,
+      "p99_ms": 21.163171969999997,
+      "rps": 4266.71366392885,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 37.88095238095238,
+      "rss_peak_mb": 337.6875,
+      "rps_range": [
+        2894.473252210441,
+        4685.0444939718645
+      ],
+      "p95_ms_range": [
+        13.355691799999999,
+        36.646505949999984
+      ],
+      "load_before_range": [
+        15.5,
+        24.2
+      ]
+    },
+    {
+      "config": "asyncopation-django-asgi",
+      "scenario": "gather",
+      "status": "ok",
+      "load_before": 18.0,
+      "p50_ms": 16.8109375,
+      "p95_ms": 22.573301750000002,
+      "p99_ms": 25.066369759999997,
+      "rps": 2869.8363900641607,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 39.0,
+      "rss_peak_mb": 333.6875,
+      "rps_range": [
+        2240.5552911880804,
+        3067.008952696619
+      ],
+      "p95_ms_range": [
+        21.152737449999996,
+        43.10607519999999
+      ],
+      "load_before_range": [
+        16.5,
+        25.6
+      ]
+    },
+    {
+      "config": "asyncopation-django-asgi",
+      "scenario": "nplus1",
+      "status": "ok",
+      "load_before": 16.7,
+      "p50_ms": 20.684208,
+      "p95_ms": 33.3100606,
+      "p99_ms": 38.30182981,
+      "rps": 2439.6146293864963,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.0,
+      "rss_peak_mb": 337.421875,
+      "rps_range": [
+        1919.7050047698146,
+        2644.4324213104687
+      ],
+      "p95_ms_range": [
+        24.810697499999996,
+        44.0893356
+      ],
+      "load_before_range": [
+        15.3,
+        25.3
+      ]
+    },
+    {
+      "config": "asyncopation-django-asgi",
+      "scenario": "write",
+      "status": "ok",
+      "load_before": 16.5,
+      "p50_ms": 17.364292,
+      "p95_ms": 26.984083,
+      "p99_ms": 33.159631819999994,
+      "rps": 2722.717664892302,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.45238095238095,
+      "rss_peak_mb": 333.0625,
+      "rps_range": [
+        1993.2331379620402,
+        2821.2751852429096
+      ],
+      "p95_ms_range": [
+        25.51161029999999,
+        49.1512914
+      ],
+      "load_before_range": [
+        15.9,
+        25.4
+      ]
+    },
+    {
+      "config": "asgi-core-pool",
+      "scenario": "single",
+      "status": "ok",
+      "load_before": 16.1,
+      "p50_ms": 14.447521,
+      "p95_ms": 22.143783399999997,
+      "p99_ms": 26.801960969999996,
+      "rps": 3288.7831729196123,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.857142857142854,
+      "rss_peak_mb": 341.203125,
+      "rps_range": [
+        2206.259241666402,
+        3842.142968860374
+      ],
+      "p95_ms_range": [
+        17.570288049999995,
+        49.19758329999997
+      ],
+      "load_before_range": [
+        14.1,
+        24.6
+      ]
+    },
+    {
+      "config": "asgi-core-pool",
+      "scenario": "gather",
+      "status": "ok",
+      "load_before": 16.7,
+      "p50_ms": 22.393479,
+      "p95_ms": 35.941160099999976,
+      "p99_ms": 44.32995274999999,
+      "rps": 2152.0475199818507,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.57142857142857,
+      "rss_peak_mb": 338.78125,
+      "rps_range": [
+        1575.3622079323388,
+        2315.8174487018164
+      ],
+      "p95_ms_range": [
+        30.633193649999996,
+        50.11859199999999
+      ],
+      "load_before_range": [
+        13.7,
+        23.9
+      ]
+    },
+    {
+      "config": "asgi-core-pool",
+      "scenario": "nplus1",
+      "status": "ok",
+      "load_before": 18.6,
+      "p50_ms": 25.404729,
+      "p95_ms": 45.467243199999984,
+      "p99_ms": 61.01611688,
+      "rps": 1773.9684065206343,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.61904761904762,
+      "rss_peak_mb": 340.4375,
+      "rps_range": [
+        1511.1387701429153,
+        2204.0811229239134
+      ],
+      "p95_ms_range": [
+        32.84358319999999,
+        59.79102519999992
+      ],
+      "load_before_range": [
+        14.0,
+        21.7
+      ]
+    },
+    {
+      "config": "asgi-core-pool",
+      "scenario": "write",
+      "status": "ok",
+      "load_before": 18.2,
+      "p50_ms": 24.524625,
+      "p95_ms": 38.113760649999996,
+      "p99_ms": 42.39566433,
+      "rps": 2200.7659592964787,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.76190476190476,
+      "rss_peak_mb": 337.46875,
+      "rps_range": [
+        1666.0158053674907,
+        2302.249866415784
+      ],
+      "p95_ms_range": [
+        29.4542456,
+        44.5847668
+      ],
+      "load_before_range": [
+        13.8,
+        22.7
+      ]
+    }
+  ]
+}

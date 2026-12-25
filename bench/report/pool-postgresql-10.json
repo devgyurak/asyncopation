@@ -1,0 +1,100 @@
+{
+  "kind": "load",
+  "meta": {
+    "backend": "postgresql",
+    "machine": "Apple M5 Pro (15 cores), 24 GiB RAM, macOS 27.3.1; Docker Desktop 29.8.0 with 15 CPUs and 15.6 GiB; databases, k6 and servers on the same machine; not quiet: other software outside Docker used 1.8-5 cores on average during a run",
+    "duration": "10s",
+    "vus": 50,
+    "workers": 4,
+    "connections_per_worker": 10,
+    "runs": 5,
+    "timestamps": [
+      "2026-12-24T18:20:08.474834+00:00",
+      "2026-12-24T20:13:21.711654+00:00",
+      "2026-12-24T20:44:40.628272+00:00",
+      "2026-12-24T21:14:52.786165+00:00",
+      "2026-12-24T21:55:58.117304+00:00"
+    ],
+    "commits": []
+  },
+  "results": [
+    {
+      "config": "asyncopation",
+      "scenario": "single",
+      "status": "ok",
+      "load_before": 12.8,
+      "p50_ms": 6.0446465,
+      "p95_ms": 12.17175,
+      "p99_ms": 14.015799799999998,
+      "rps": 7669.417749051547,
+      "error_rate": 0,
+      "db_conn_peak": 33,
+      "db_conn_avg": 30.837209302325583,
+      "rss_peak_mb": 329.640625,
+      "rps_range": [
+        5802.880354556711,
+        8902.462576066542
+      ],
+      "p95_ms_range": [
+        10.77788575,
+        15.114308599999996
+      ],
+      "load_before_range": [
+        9.6,
+        18.9
+      ]
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "gather",
+      "status": "ok",
+      "load_before": 14.7,
+      "p50_ms": 13.074666,
+      "p95_ms": 26.215312199999993,
+      "p99_ms": 29.65799352,
+      "rps": 3735.898151664644,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.76190476190476,
+      "rss_peak_mb": 330.015625,
+      "rps_range": [
+        3063.9618298090527,
+        4403.64343605289
+      ],
+      "p95_ms_range": [
+        18.7095502,
+        28.176767
+      ],
+      "load_before_range": [
+        10.6,
+        18.8
+      ]
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "write",
+      "status": "ok",
+      "load_before": 15.4,
+      "p50_ms": 10.53325,
+      "p95_ms": 22.00790815,
+      "p99_ms": 23.86404875,
+      "rps": 4447.306964266712,
+      "error_rate": 0,
+      "db_conn_peak": 35,
+      "db_conn_avg": 32.90243902439025,
+      "rss_peak_mb": 329.453125,
+      "rps_range": [
+        2634.5451292591474,
+        5131.882098337015
+      ],
+      "p95_ms_range": [
+        14.795566999999998,
+        34.421508349999996
+      ],
+      "load_before_range": [
+        11.3,
+        21.7
+      ]
+    }
+  ]
+}

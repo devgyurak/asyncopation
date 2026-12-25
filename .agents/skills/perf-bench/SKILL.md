@@ -174,9 +174,9 @@ The median and range of every number. Give `--configs` in another order in each 
 that is not quiet.
 
 ## Updating the baseline
-The maintainer decides about it (`docs/workflow.md`). Only after a reviewed perf change, on a machine as quiet as you can get it (say so in `--machine` if it is not):
-write a combined result to `bench/baseline/<backend>.json`, update the tables of `docs/benchmarks.md` and of the README (they quote
-the baselines) and commit with `perf: update <backend> baseline` explaining why.
+Only on a quiet machine, after a reviewed perf change, and the maintainer decides about it (`docs/workflow.md`). (The first baselines are from a busy machine; their `meta.machine` says so.)
+Write a combined result to `bench/baseline/<backend>.json`, update the tables of `docs/benchmarks.md` and of the README (they quote
+the baselines) and commit with `UPT: update the <backend> baseline` explaining why.
 
 ## Hygiene
 Close other heavy apps; run each config at least twice and discard the warm-up run; never

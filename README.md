@@ -173,7 +173,9 @@ Requests per second and p95 latency of one Django site, 50 concurrent clients, m
   handler the rest, and only without synchronous middlewares: this site has none. "Django async" without the pool opens a connection per request.
 - Django has no pool for MySQL and MariaDB, so there the difference contains the cost of those connections. The MySQL table is from before a change
   that shortened the p95 of Asyncopation when requests wait for a connection.
-- It is not faster than WSGI in general: it is for applications that need ASGI.
+- It is faster than WSGI here, but that is no reason to move to ASGI: it takes a site without synchronous middlewares, and on a machine with 4 CPUs, before we
+  had the handler, WSGI was faster. Asyncopation is for applications that need ASGI.
+- The database ran on the same machine, in memory and without waiting for the disk, so writes are faster than on a real server.
 - The machine was busy and single runs differ a lot. The ranges, MariaDB and the method are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Development

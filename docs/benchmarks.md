@@ -5,20 +5,27 @@ configs with each other on one machine; they do not say how fast your applicatio
 
 ## Summary
 
-- **PostgreSQL, against Django's async ORM with Django's own pool** (the set-up Django recommends under ASGI): 1.8-2.6 times the
-  throughput (medians), and more in every one of the five runs. The ORM and its driver give 1.2-1.4 times, our
-  [ASGI handler](guide/setup.md) the rest ([below](#the-orm-and-the-asgi-handler)).
+Throughput of Asyncopation as a multiple of the other configs: the lowest and highest of the four scenarios, medians of five runs.
+
+| Database | Django's async ORM with its pool | Django's async ORM | WSGI, synchronous ORM |
+|---|---|---|---|
+| PostgreSQL | 1.8-2.6 | 3.3-7.8 | 1.3-2.0 |
+| MySQL | Django has none | 3.9-10.8 | 1.0-1.9 |
+| MariaDB | Django has none | 4.6-11.5 | 1.4-2.2 |
+
+- **PostgreSQL, against Django's async ORM with Django's own pool** (the set-up Django recommends under ASGI): more in every one of the five runs. Our ORM and
+  driver give 1.2-1.4 times of it, our [ASGI handler](guide/setup.md) the rest ([below](#the-orm-and-the-asgi-handler)); single runs differ more than that.
 - **The site has no middlewares.** That is the best case for the handler: a synchronous middleware, or one that is a plain
   `MiddlewareMixin`, starts Django's thread per request again. Then expect the ORM's share only.
-- **MySQL and MariaDB, against Django's async ORM:** about 2-8 times the throughput in single runs. Django has no pool
-  for these databases, so this contains the cost of a new connection per request.
-- **Against WSGI with the synchronous ORM:** no general gain. WSGI was often as fast or faster, most clearly for `nplus1` on
-  every database. Asynchronous code is for requests that wait (other services, long-lived connections, many clients);
-  these requests are short, and the database is on the same machine. On a GitHub runner with 4 CPUs (one run, PostgreSQL) WSGI had
-  1.3-1.6 times the throughput of Asyncopation; the comparison with Django's pool looked the same as here.
-- **MySQL and MariaDB, waiting for a connection:** a request that waits for the pool is no longer overtaken by later ones (#115). That took p95
-  of `gather` from 39 to 22 ms on MySQL and from 30 to 20 ms on MariaDB, of `nplus1` from 43 to 31 and from 35 to 27 ms (medians of five
-  runs per side), and of `write` from 19 to 15 and from 24 to 17 ms (ten pairs of runs). Throughput did not change clearly.
+- **Against Django's async ORM without a pool:** the multiple contains the cost of a new connection per request. Django has no pool for MySQL and MariaDB.
+  Our handler is part of it too; its share was measured on PostgreSQL only.
+- **Against WSGI:** faster here, but do not move to ASGI for it. The multiple needs a site without synchronous middlewares, and it depends on the machine: on a GitHub runner with 4 CPUs
+  (one run on PostgreSQL, before we had the handler) WSGI had 1.4-1.6 times *our* throughput. On MySQL the p95 of WSGI was lower for every scenario but `single` (before #115).
+  Asynchronous code is for requests that wait: for other services, for long-lived connections, for many clients. These requests are short, and the database is on the same machine.
+- **MySQL and MariaDB, waiting for a connection:** a request that waits for the pool is no longer overtaken by later ones (#115). Measured on its own, with only `asyncopation`, that took the
+  median p95 of `gather` from about 40 to 24 ms on MySQL and from 32 to 20 ms on MariaDB, and of `nplus1` from 44 to 32 and from 44 to 27 ms (six runs per side on MySQL, ten before and five after on MariaDB).
+  In pairs of runs with `write` alone it went from 19 to 14 ms (ten pairs) and from 22 to 18 ms (twelve). In the runs with all four scenarios the p95 of `write` went up on MySQL and down on MariaDB: its runs differ too much
+  to say. Throughput did not change clearly.
 
 ## Configs
 
@@ -27,26 +34,27 @@ configs with each other on one machine; they do not say how fast your applicatio
 | `wsgi` | gunicorn, 4 workers of 10 threads | synchronous | persistent, one per thread |
 | `asgi-core` | uvicorn, 4 workers | Django's `a*` methods | a new one per request (Django's default), no limit |
 | `asgi-core-pool` | uvicorn, 4 workers | Django's `a*` methods | Django's pool, at most 10 per worker (PostgreSQL only) |
-| `asyncopation` | uvicorn, 4 workers | Asyncopation | its pool, at most 10 per worker |
+| `asyncopation` | uvicorn, 4 workers, our ASGI handler | Asyncopation | its pool, at most 10 per worker |
 
 | Scenario | Request |
 |---|---|
 | `single` | one row by primary key |
 | `gather` | three independent queries: `asyncio.gather()` in the ASGI configs. Only Asyncopation runs them at the same time: Django's async ORM and `wsgi` run them one after the other |
 | `nplus1` | 20 books and their authors in two queries (`prefetch_related()`, or `afetch()` on the first book) |
-| `write` | an insert in a savepoint in a transaction, with a commit hook |
+| `write` | an insert in a savepoint in a transaction, with a commit hook. Django has no asynchronous transactions, so `asgi-core` and `asgi-core-pool` run it as synchronous code in a thread |
 
 ## Method
 
 - k6 1.8.3 in Docker with 50 virtual users and no pause between requests, 10 s per row after a warm-up of 200 requests.
   `asgi-core` rows are followed by a pause of 32 s, until their ports are free again.
 - Five runs, each with the configs in another order. A number is the **median of the five runs**, and the range is
-  the lowest and highest run. No request failed.
+  the lowest and highest run. No request failed. On PostgreSQL one of the five was measured again and the first result dropped; that one was better for
+  Asyncopation than the one that is in the tables.
 - Machine: Apple M5 Pro (15 cores), 24 GiB RAM, macOS 27.3.1. The servers, k6 and the databases (PostgreSQL 17, MySQL 8.4,
   MariaDB 11.8 in Docker) shared it. The databases keep their data in memory and do not wait for the disk (`fsync` off), so `write` is
   faster than on a real server. Do not compare the databases with each other.
 - Python 3.13, Django 6.1.3, psycopg 3.3.9, asyncmy 0.2.18, mysqlclient 2.3.2, uvicorn 0.54 (uvloop, httptools), gunicorn 27.0.
-- **The machine was not quiet.** Other software was running, and the load average before a row was between 10 and 94 on 15 cores. That is why
+- **The machine was not quiet.** Other software was running, and the load average before a row was between 7 and 60 on 15 cores. That is why
   the ranges are wide: do not read anything into a difference that is smaller than they are.
 - Not measured: a database across a network, more than one machine, third-party pools in front of Django.
 
@@ -130,8 +138,8 @@ against the second.
 
 ## Pool size
 
-The default `max_size` is 10 per worker process and database. This is `make bench --configs asyncopation` with three sizes
-(4 workers, so up to 20, 40 and 80 connections), in requests per second and p95. Medians of five runs on PostgreSQL and four on MySQL and MariaDB. The
+The default `max_size` is 10 per worker process and database. This is `make bench BENCH_ARGS="--configs asyncopation --connections N"` with three sizes
+(4 workers, so up to 20, 40 and 80 connections), in requests per second and p95. Medians of five runs on PostgreSQL and four on MySQL and MariaDB (five for 20 on MySQL). The
 MySQL and MariaDB runs are from before the pool served waiting requests in order (#115), so their p95 is higher than it is now:
 
 | Database | Scenario | 5 | 10 (default) | 20 |
@@ -139,9 +147,9 @@ MySQL and MariaDB runs are from before the pool served waiting requests in order
 | PostgreSQL | `single` | 7769 / 10 ms | 7669 / 12 ms | 7986 / 9 ms |
 | PostgreSQL | `gather` | 3671 / 20 ms | 3736 / 26 ms | 4216 / 19 ms |
 | PostgreSQL | `write` | 4149 / 19 ms | 4447 / 22 ms | 4324 / 18 ms |
-| MySQL | `single` | 7847 / 17 ms | 8320 / 11 ms | 8373 / 10 ms |
-| MySQL | `gather` | 3928 / 32 ms | 4184 / 32 ms | 4353 / 26 ms |
-| MySQL | `write` | 4200 / 27 ms | 5088 / 19 ms | 5443 / 17 ms |
+| MySQL | `single` | 7847 / 17 ms | 8320 / 11 ms | 8322 / 11 ms |
+| MySQL | `gather` | 3928 / 32 ms | 4184 / 32 ms | 4327 / 27 ms |
+| MySQL | `write` | 4200 / 27 ms | 5088 / 19 ms | 5380 / 17 ms |
 | MariaDB | `single` | 6995 / 19 ms | 7757 / 12 ms | 7816 / 10 ms |
 | MariaDB | `gather` | 2813 / 45 ms | 3753 / 33 ms | 3939 / 24 ms |
 | MariaDB | `write` | 3147 / 43 ms | 4043 / 26 ms | 4337 / 18 ms |
@@ -165,12 +173,12 @@ machine and before #115:
 | PostgreSQL | `pool.getconn()`, without the context manager | 0.91-1.22 times |
 | MySQL, MariaDB | asyncmy and its pool | 0.93-1.61 times, mostly 1.1-1.45 |
 
-Without a server (the statement answers at once), the MySQL driver took about 4.0 µs per query and the direct call 0.4 µs.
-Of the 3.6 µs between them, about 2 µs are two `asyncio.timeout()` blocks, one around taking a connection and one around
+Without a server (the statement answers at once), the MySQL driver took 4-6 µs per query (the lowest and highest run) and the direct call 0.4 µs.
+In the lowest run 3.6 µs lie between them. About 2 µs of that are two `asyncio.timeout()` blocks, one around taking a connection and one around
 its reset when it goes back; the rest is the reset itself, formatting and encoding the statement, and the context manager.
 Serving waiting requests in order (#115) came later and adds about 0.3 µs. The PostgreSQL driver adds 0.7-0.8 µs in all.
 
-With one client and no HTTP, `adelete()` of an author with 120 dependent rows takes 1.20-1.26 times the CPU of Django's.
+With one client and no HTTP, `adelete()` of an author with 120 dependent rows takes about 1.1-1.3 times the CPU of Django's.
 
 ## Run it yourself
 
@@ -180,4 +188,5 @@ ASYNCOPATION_DB=postgresql make bench   # or mysql, mariadb; writes bench/result
 uv run python -m bench.combine combined.json bench/results/load-A.json bench/results/load-B.json
 ```
 
-The data behind the tables is in [`bench/baseline/`](../bench/baseline/README.md).
+The data behind the three main tables is in [`bench/baseline/`](../bench/baseline/README.md), and that of the handler and the pool size in
+[`bench/report/`](../bench/report/) (medians and ranges). The single runs, the driver costs, the figures for #115 and the run on the GitHub runner are not in the repository.

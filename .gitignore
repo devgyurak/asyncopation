@@ -12,7 +12,7 @@ dist/
 htmlcov/
 .env
 
-# Benchmark results are never committed (only bench/baseline is)
+# Benchmark results are never committed (only the combined ones in bench/baseline and bench/report are)
 bench/results/*
 !bench/results/.gitkeep
 

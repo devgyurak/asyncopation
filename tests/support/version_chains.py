@@ -83,6 +83,17 @@ class NoOverrideOfItsOwn(SoftQuerySet):
         return await aq_base(self).adelete()
 
 
+class Twice(SoftQuerySet):
+    """The first call has returned when the second one asks which class calls."""
+
+    delete = _never
+
+    @async_override
+    async def adelete(self) -> Any:
+        await aq_base(self).adelete()
+        return await aq_base(self).adelete()
+
+
 class Helper(models.QuerySet):
     """Its version goes on with another object, in whose version it is called."""
 
@@ -279,6 +290,10 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
     "queryset-without-the-synchronous-method": (
         lambda: aq(NoOverrideOfItsOwn(HardChild)).adelete(),
         Chain(["no override", "soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "queryset-twice": (
+        lambda: aq(Twice(HardChild)).adelete(),
+        Chain(["soft", "soft update"] * 2, ["UPDATE relation_refusals_hardchild"] * 2),
     ),
     "queryset-through-the-version-of-another-class": (
         lambda: aq(Delegating(HardChild)).adelete(),

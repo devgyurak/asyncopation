@@ -1,7 +1,7 @@
 """How each stage of a query scales with threads, each with an event loop of its own.
 
-`python -m bench.free_threading.stages` prints, per stage, the operations per second of one thread and the factor
-over it with 2, 4 and 8 threads: the median of three rounds and their range. Without a GIL a factor below 1 means
+`python -m bench.free_threading.stages` prints, per stage, the operations per second with 1, 2, 4 and 8 threads (the
+median of five rounds and their range) and the factor over one thread. Without a GIL a factor below 1 means
 that the threads hold each other up. The CPUs in use with 4 threads tell how: near 4 they work, below 1 they wait.
 """
 
@@ -33,7 +33,7 @@ import asyncopation  # noqa: E402
 from asyncopation import declare  # noqa: E402
 
 THREADS = (1, 2, 4, 8)
-ROUNDS, SECONDS = 3, 1.0
+ROUNDS, SECONDS = 5, 0.5
 SQL = (
     "SELECT b.id, b.title, b.author_id, b.added_by_id, a.id, a.name FROM library_book b"
     " JOIN library_author a ON a.id = b.author_id ORDER BY b.id DESC LIMIT 20"
@@ -206,26 +206,32 @@ def rate(stage: Stage, threads: int) -> tuple[float, float]:
         worker.join()
     if len(done) != threads:
         raise RuntimeError("a thread failed")
-    return sum(count / (end - start) for count, start, end in done), statistics.median(cpu)
+    counts, starts, ends = zip(*done, strict=True)
+    # From the first start to the last end: with a GIL the threads do not start at the same moment.
+    return sum(counts) / (max(ends) - min(starts)), statistics.median(cpu)
 
 
 def main() -> None:
     logging.disable(logging.CRITICAL)
     gil = getattr(sys, "_is_gil_enabled", lambda: True)()
     print(f"Python {sys.version.split()[0]}, GIL {'on' if gil else 'off'}")
-    for name, stage, patch in STAGES:
-        with patch():
-            rounds = [[rate(stage, threads) for threads in THREADS] for _ in range(ROUNDS)]
-        single = [cells[0][0] for cells in rounds]
-        row = [
-            name,
-            f"{statistics.median(single):,.0f} ({min(single):,.0f}-{max(single):,.0f})",
-        ]
-        for index in range(1, len(THREADS)):
-            factors = [cells[index][0] / cells[0][0] for cells in rounds]
-            row.append(f"{statistics.median(factors):.2f}x ({min(factors):.2f}-{max(factors):.2f})")
+    measured: list[list[list[tuple[float, float]]]] = [[] for _ in STAGES]
+    for _ in range(
+        ROUNDS
+    ):  # all stages in each round, so that a slow moment does not hit one stage only
+        for cells, (_, stage, patch) in zip(measured, STAGES, strict=True):
+            with patch():
+                cells.append([rate(stage, threads) for threads in THREADS])
+    for rounds, (name, _, _) in zip(measured, STAGES, strict=True):
+        row = [name]
+        base = statistics.median(cells[0][0] for cells in rounds)
+        for index in range(len(THREADS)):
+            rates = [cells[index][0] for cells in rounds]
+            middle = statistics.median(rates)
+            factor = f", {middle / base:.2f}x" if index else ""
+            row.append(f"{middle:,.0f} ({min(rates):,.0f}-{max(rates):,.0f}){factor}")
         row.append(f"{statistics.median(cells[THREADS.index(4)][1] for cells in rounds):.1f}")
-        print(f"| {' | '.join(row)} |", flush=True)
+        print(f"| {' | '.join(row)} |")
 
 
 if __name__ == "__main__":

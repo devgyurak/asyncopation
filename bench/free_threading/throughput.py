@@ -28,16 +28,19 @@ REFERENCE = ("3.14t", "--workers", 1)
 URL = "http://127.0.0.1:8000"
 
 
-def wrk(path: str, seconds: int) -> str:
-    """The report of wrk. It measures with the wall clock and counts the requests in flight as timeouts when Docker
-    sets the clock back, so its limit is longer than the run: a timeout is always such a jump, and not an error."""
+def wrk(path: str, seconds: int) -> float:
+    """Requests per second. wrk measures with the wall clock: when Docker corrects that, it reports a wrong rate and
+    takes the requests in flight for timeouts. No request can reach the limit of 60 s here, so that is how to tell."""
     command = ["wrk", "-t2", f"-c{CONNECTIONS}", f"-d{seconds}", f"--timeout={DEADLINE}s"]
-    done = subprocess.run(
-        [*command, "--latency", URL + path], capture_output=True, text=True, check=True
-    )
-    if re.search(r"Non-2xx|Socket errors: (?!connect 0, read 0, write 0)", done.stdout):
-        raise RuntimeError(done.stdout)
-    return done.stdout
+    for _ in range(3):
+        done = subprocess.run([*command, URL + path], capture_output=True, text=True, check=True)
+        if re.search(r"Non-2xx|Socket errors: (?!connect 0, read 0, write 0)", done.stdout):
+            raise RuntimeError(done.stdout)
+        rate = float(found(r"^Requests/sec: +([\d.]+)", done.stdout))
+        if rate and "Socket errors" not in done.stdout:
+            return rate
+        print(f"again: {path}", flush=True)
+    raise RuntimeError(done.stdout)
 
 
 def found(pattern: str, text: str) -> str:
@@ -78,12 +81,18 @@ def measure(python: str, option: str, number: int) -> dict[str, float]:
         measured = {}
         for path in PATHS:
             wrk(path, WARM_UP)
-            measured[path] = float(found(r"^Requests/sec: +([\d.]+)", wrk(path, SECONDS)))
+            measured[path] = wrk(path, SECONDS)
         measured["memory"] = round(memory(server.pid))
         return measured
     finally:
         server.terminate()
-        server.wait(timeout=DEADLINE)  # bolt's own threads can take long to end on a busy machine
+        try:
+            server.wait(timeout=30)
+        except (
+            subprocess.TimeoutExpired
+        ):  # bolt's own threads can take long to end on a busy machine
+            server.kill()
+            server.wait()
 
 
 def main() -> None:
@@ -94,7 +103,11 @@ def main() -> None:
             rounds[-1][config] = measure(*config)
             print(turn + 1, *config, rounds[-1][config], flush=True)
     for config in CONFIGS:
-        cells = [config[0], f"{config[1][2:]} {config[2]}"]
+        unit = {"--processes": "process", "--workers": "thread"}[config[1]]
+        cells = [
+            config[0],
+            f"{config[2]} {unit}{'' if config[2] == 1 else 'es' if unit == 'process' else 's'}",
+        ]
         for path in PATHS:
             rate = statistics.median(one[config][path] for one in rounds)
             factors = [one[config][path] / one[REFERENCE][path] for one in rounds]

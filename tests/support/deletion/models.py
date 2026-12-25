@@ -1,5 +1,5 @@
-"""Throwaway models with the ``on_delete`` handlers the collect core refuses (``SET(callable)``, a
-custom function, a ``SET`` look-alike), in a private app registry (no tables, no effect on the
+"""Throwaway models for the collect core (handlers of the project, overridden QuerySet methods, relations the
+harness catalog does not have), in a private app registry (no tables, no effect on the
 harness catalog)."""
 
 from __future__ import annotations
@@ -43,26 +43,6 @@ class _Labelled(models.Model):
 
     def __str__(self) -> str:
         return type(self).__name__
-
-
-class Target(_Labelled):
-    """Referenced by every refused relation below."""
-
-    name = models.CharField(max_length=10)
-
-    class Meta:
-        app_label = LABEL
-        apps = registry
-
-
-class ByCallable(_Labelled):
-    target = models.ForeignKey(
-        Target, on_delete=_handler(models.SET(lookalike.sentinel_value)), related_name="by_callable"
-    )
-
-    class Meta:
-        app_label = LABEL
-        apps = registry
 
 
 class CustomTarget(_Labelled):

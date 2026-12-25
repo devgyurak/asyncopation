@@ -103,6 +103,13 @@ EXPECTED_COUNTS = {
     "Person": 0,
     "Admiration": 0,
     "Membership": 0,
+    # deletions that run code of the project (#132): the same
+    "Account": 0,
+    "Post": 0,
+    "Reply": 0,
+    "Vote": 0,
+    "Touched": 0,
+    "SoftNote": 0,
 }
 PG_EXPECTED_COUNTS = {"PgFieldZoo": 4, "DbDefaultChild": 2}  # harness.pgcatalog, PostgreSQL only
 
@@ -525,6 +532,7 @@ def reset() -> None:
 def _reset_writes() -> None:
     """Delete the write coverage rows; the seed has none."""
     from harness.catalog.models import (
+        Account,
         Article,
         Cabin,
         Club,
@@ -532,9 +540,17 @@ def _reset_writes() -> None:
         Member,
         Meter,
         Person,
+        Post,
+        Reply,
+        SoftNote,
         Stall,
+        Touched,
         Vessel,
+        Vote,
     )
+
+    for model in (Post, Reply, Vote, Touched, SoftNote, Account):  # no handler finds a row
+        models.QuerySet(model).delete()
 
     Invoice.objects.all().delete()  # cascades to the lines
     Meter.objects.all().delete()

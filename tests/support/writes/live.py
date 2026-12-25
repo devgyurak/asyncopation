@@ -32,7 +32,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import connections, transaction
 from django.db.models import F, Model, Value, signals
 from django.db.models.functions import Concat, Upper
-from django.test.utils import CaptureQueriesContext
 
 from harness.catalog.models import (
     Article,
@@ -61,6 +60,7 @@ from harness.catalog.models import (
     Tag,
     Vessel,
 )
+from tests.support.capture.counts import fresh_capture
 from tests.support.deletion.live import statement_shape
 from tests.support.hooks.events import Recorder
 from tests.support.seeded import in_sync
@@ -939,7 +939,7 @@ def _django_side(
         failed: list[str] = []
         with (
             connections[ALIAS].execute_wrapper(_failures(failed)),  # ty: ignore[invalid-context-manager]
-            CaptureQueriesContext(connections[ALIAS]) as captured,
+            fresh_capture(ALIAS) as captured,
         ):
             try:
                 with inner, _connected(log):

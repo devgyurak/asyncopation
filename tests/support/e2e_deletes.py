@@ -7,7 +7,7 @@ from typing import Any
 
 from django.db import transaction
 
-from harness.catalog.models import Author, Book
+from harness.catalog.models import Account, Author, Book, Post
 from tests.support.seeded import in_sync
 
 
@@ -49,3 +49,20 @@ async def rows_left(pk: int) -> tuple[bool, bool]:
             Book.objects.filter(author_id=pk).exists(),
         )
     )
+
+
+def _account() -> int:
+    """An account with two posts, whose key is ``SET(get_sentinel_account)``; there is no sentinel yet."""
+    account, other = Account.objects.create(name="a"), Account.objects.create(name="b")
+    Account.objects.create(name="default")
+    for title in ("one", "two"):
+        Post.objects.create(author=account, editor=other, title=title)
+    return account.pk
+
+
+async def account_to_delete() -> int:
+    return await in_sync(_account)
+
+
+async def authors_of_the_posts() -> list[str]:
+    return await in_sync(lambda: list(Post.objects.values_list("author__name", flat=True)))

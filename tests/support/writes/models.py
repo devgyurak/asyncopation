@@ -11,7 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
 from django.db.models.functions import UUID4  # ty: ignore[missing-module-member] - missing from django-types
 
-from asyncopation import asave_base, asave_override
+from asyncopation import asave_base, async_override
 from tests.support.connection_entry import has_entry
 
 ALIAS = "default"
@@ -133,7 +133,7 @@ class MarkedBase(Named):
     def save(self, *args: Any, **kwargs: Any) -> None:
         raise AssertionError("save() ran")
 
-    @asave_override
+    @async_override
     async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
         self.given = kwargs
         self.name = self.name.upper()

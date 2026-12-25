@@ -33,8 +33,8 @@ def relation_method(manager: Any, queryset: Any, name: str) -> Callable[..., Wri
     if not writes_relation(manager, name):
         if hasattr(type(manager), name) and not hasattr(queryset, name):
             raise NotImplementedError(
-                f"{name}() of a {type(manager).__qualname__}: only the related managers Django makes are"
-                " supported, not another class with such a method"
+                f"{name}() of a {type(manager).__qualname__} is not a relation write of Django's: asyncopation does"
+                " not call a method that only a manager class defines"
             )
         return None
     return getattr(related_writes(manager), name)

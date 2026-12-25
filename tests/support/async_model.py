@@ -12,7 +12,7 @@ from django.db import models
 from django.db.migrations.writer import MigrationWriter
 
 import asyncopation
-from asyncopation import AsyncModel, adelete, arefresh_from_db, asave, asave_base, asave_override
+from asyncopation import AsyncModel, adelete, arefresh_from_db, asave, asave_base, async_override
 from asyncopation.apps import check_async_models, check_save_overrides
 
 _registry = Apps()
@@ -48,14 +48,14 @@ class WithOwnSync(Named):
 
 
 class Marked(Named):
-    """A base class of a project that used ``asave_override`` before."""
+    """A base class of a project that used ``async_override`` before."""
 
     Meta = _meta(abstract=True)
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         super().save(*args, **kwargs)
 
-    @asave_override
+    @async_override
     async def asave(self, *, using: str | None = None) -> None:  # ty: ignore[incompatible-method-override] - fewer arguments
         CALLS.append("marked")
         await asave_base(self, using=using)
@@ -77,6 +77,10 @@ class Unmarked(Named):
 
 
 class Plain(AsyncModel, Named):
+    Meta = _meta()
+
+
+class WithoutTheMixin(Named):
     Meta = _meta()
 
 
@@ -223,7 +227,7 @@ class MarkedBelowSyncOnly(SyncOnly):
 
     save = WithOwnSync.save
 
-    @asave_override
+    @async_override
     async def asave(self, *args: Any, **kwargs: Any) -> None:
         CALLS.append("marked")
         await super().asave(*args, **kwargs)

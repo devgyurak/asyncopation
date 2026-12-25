@@ -13,15 +13,18 @@ import contextlib
 import copy
 import functools
 import inspect
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from django.db.models import Manager, QuerySet
 
 from asyncopation._django import query as dq
+from asyncopation._django.create import Base
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
 from asyncopation._django.managers import BaseManager
 from asyncopation._django.raw import RawQuerySet
+from asyncopation._django.versions import caller_of
 from asyncopation.deletion.api import delete_queryset
 from asyncopation.engine.evaluate import evaluate_list
 from asyncopation.engine.iterate import iterate
@@ -48,6 +51,7 @@ __all__ = [
     "AQ_MANAGER_HOOK",
     "AsyncQuerySet",
     "aq",
+    "aq_base",
     "call_on_manager_queryset",
     "manager_queryset",
     "refuse_blocked",
@@ -114,7 +118,8 @@ class AsyncQuerySet:
     # Invariant: `_prefetched` implies `_fresh` (only `aq()` sets it, always with `fresh=True`).
     # `_manager`: the Manager `aq()` wrapped (None: a QuerySet). It has no queryset-only method
     # (`adelete`), and a related one adds its relation to `acreate()`.
-    __slots__ = ("_fresh", "_manager", "_prefetched", "_queryset")
+    # `_base`: what `aq_base()` was given (None: `aq()`); its own version of a write is not called.
+    __slots__ = ("_base", "_fresh", "_manager", "_prefetched", "_queryset")
 
     def __init__(
         self,
@@ -123,8 +128,10 @@ class AsyncQuerySet:
         fresh: bool = False,
         prefetched: bool = False,
         manager: Any = None,
+        base: Any = None,
     ) -> None:
         self._queryset = queryset
+        self._base = base
         self._fresh = fresh
         self._prefetched = prefetched
         self._manager = manager
@@ -196,27 +203,17 @@ class AsyncQuerySet:
 
         Checked when called, before the coroutine exists (ADR-0013 Decision 1): queryset-only, as
         in Django, so the wrapper of a manager (``aq(Model.objects)``) raises ``AttributeError``
-        (``all()`` first; ``Model.aobjects`` has no ``adelete`` either); a QuerySet whose class
-        overrides ``delete()``, ``adelete()`` or ``_raw_delete()`` (a soft delete) raises
-        ``NotImplementedError``,
-        because the ported ``QuerySet.delete`` would bypass the override and hard-delete with
-        cascades."""
-        if self._manager is not None:
+        (``all()`` first; ``Model.aobjects`` has no ``adelete`` either). A QuerySet whose class overrides
+        ``delete()`` (a soft delete) needs an ``adelete()`` marked with ``@asyncopation.async_override``, which
+        is then called; without one, or with a ``_raw_delete()`` of its own, it raises ``NotImplementedError``."""
+        if self._manager is not None or (
+            self._base is not None and isinstance(self._base.source, BaseManager)
+        ):
             raise AttributeError(
                 "'AsyncQuerySet' of a manager has no adelete(): QuerySet.delete() is "
                 "queryset-only, as Manager.delete does not exist; use aq(manager.all()).adelete()"
             )
-        queryset_class = type(self._queryset)
-        for name, django_s in _DJANGO_DELETES.items():
-            if getattr(queryset_class, name) is not django_s:
-                instead = "delete()" if name == "_raw_delete" else f"that {name}()"
-                raise NotImplementedError(
-                    f"aq(qs).adelete() of a {queryset_class.__qualname__}: the class overrides "
-                    f"{name}(), which asyncopation's port of Django's QuerySet.delete would bypass "
-                    f"(a soft delete would become a hard delete with cascades); call {instead} "
-                    "instead or, for a soft delete, aq(qs).aupdate(deleted_at=...) (#22)"
-                )
-        return self._adelete()
+        return delete_queryset(self._queryset, self._base, self._after_write)
 
     def acreate(self, **kwargs: Any) -> Coroutine[Any, Any, Any]:
         """Create an object, save it with an INSERT and return it, as ``create()`` (ADR-0014). Through
@@ -225,14 +222,16 @@ class AsyncQuerySet:
         other fields of the through row.
 
         Checked when called: a model that overrides ``save()`` needs an async twin, ``asave()``, which is
-        then called (see ``asyncopation.asave``); a manager or QuerySet class that overrides ``create()``
-        raises ``NotImplementedError``."""
+        then called (see ``asyncopation.asave``), and so does a manager or QuerySet class that overrides
+        ``create()``; without one it raises ``NotImplementedError``."""
         related = related_writes(self._manager)
         if related is not None:
             return self._relation_written(
                 related.acreate(self._manager, self._queryset, self._raising_mode(), kwargs)
             )
-        return writes.create(self._manager, self._queryset, self._raising_mode(), kwargs)
+        return writes.create(
+            self._manager, self._queryset, self._raising_mode(), kwargs, self._base
+        )
 
     def abulk_create(
         self,
@@ -254,20 +253,23 @@ class AsyncQuerySet:
             update_conflicts=update_conflicts,
             update_fields=update_fields,
             unique_fields=unique_fields,
+            base=self._base,
         )
 
     def aupdate(self, **kwargs: Any) -> Coroutine[Any, Any, int]:
         """Update the rows in one statement, as ``update()``, and return how many it matched: neither
-        ``save()`` nor the signals run. Refused when called for a QuerySet or manager class that
-        overrides ``update()``."""
-        return writes.update(self._manager, self._queryset, kwargs, self._after_write)
+        ``save()`` nor the signals run. A QuerySet or manager class that overrides ``update()`` needs an
+        async version, as for :meth:`acreate`."""
+        return writes.update(self._manager, self._queryset, kwargs, self._after_write, self._base)
 
     def abulk_update(
         self, objs: Iterable[Any], fields: Iterable[str], batch_size: int | None = None
     ) -> Coroutine[Any, Any, int]:
         """Write ``fields`` of ``objs`` with one UPDATE per batch, in one transaction, as
         ``bulk_update()``: neither ``save()`` nor the signals run."""
-        return writes.bulk_update(self._manager, self._queryset, objs, fields, batch_size)
+        return writes.bulk_update(
+            self._manager, self._queryset, objs, fields, batch_size, self._base
+        )
 
     def aget_or_create(
         self, defaults: Mapping[str, Any] | None = None, **kwargs: Any
@@ -284,7 +286,7 @@ class AsyncQuerySet:
                 )
             )
         return writes.get_or_create(
-            self._manager, self._queryset, self._raising_mode(), defaults, kwargs
+            self._manager, self._queryset, self._raising_mode(), defaults, kwargs, self._base
         )
 
     def aupdate_or_create(
@@ -315,6 +317,7 @@ class AsyncQuerySet:
             defaults,
             create_defaults,
             kwargs,
+            self._base,
         )
 
     # -- the relation of a related manager (ADR-0021) -----------------------------------------
@@ -370,11 +373,6 @@ class AsyncQuerySet:
         """The fetch mode of the objects this wrapper makes: never one that reads on the event loop."""
         mode = dq.queryset_fetch_mode(self._queryset)
         return mode if is_raising(mode) else FETCH_RAISE_PEERS
-
-    async def _adelete(self) -> tuple[int, dict[str, int]]:
-        result = await delete_queryset(self._queryset)
-        self._after_write()
-        return result
 
     def _after_write(self) -> None:
         if not is_raising(dq.queryset_fetch_mode(self._queryset)):
@@ -536,10 +534,6 @@ BLOCKED_NAMES = frozenset().union(_ITERATION_ADVICE, _SYNC_EVALUATORS, _DJANGO_C
 # user-defined method.
 _DJANGO_FUNCTIONS = frozenset(v for v in vars(QuerySet).values() if inspect.isfunction(v))
 
-# Django's own deletes: `adelete()` refuses a QuerySet class that overrides any of them (Django's
-# `delete()` calls `_raw_delete()` for a fast delete; ADR-0013 Decision 1).
-_DJANGO_DELETES = {name: vars(QuerySet)[name] for name in ("delete", "adelete", "_raw_delete")}
-
 
 def _proxy(method: Any, owner: AsyncQuerySet) -> Any:
     # Only Django's own methods are known to return a fresh clone; a user-defined one (an override
@@ -655,6 +649,34 @@ def aq(obj: Any) -> AsyncQuerySet:
     if dq.cached_result(queryset) is not None:
         return AsyncQuerySet(queryset, manager=manager)
     return AsyncQuerySet(_raise_clone(queryset), manager=manager)
+
+
+def aq_base(obj: Any, *, behind: type | None = None) -> AsyncQuerySet:
+    """The base implementation of the writes, for an ``@async_override`` method of a QuerySet or manager class
+    to call where the synchronous one calls ``super()``::
+
+        class SluggedQuerySet(models.QuerySet):
+            def create(self, **kwargs):
+                return super().create(slug=slugify(kwargs["title"]), **kwargs)
+
+            @async_override
+            async def acreate(self, **kwargs):
+                return await aq_base(self).acreate(slug=slugify(kwargs["title"]), **kwargs)
+
+    ``acreate()`` is that of the next class behind the one the call is written in, as with ``super()``; from a
+    manager's method it then goes on to the QuerySet class; at the end stands Asyncopation's implementation.
+    ``behind`` names the class for a call from outside: ``aq_base(qs, behind=SluggedQuerySet)`` is
+    ``super(SluggedQuerySet, qs)``. Everything else, and what a chained method such as ``filter()`` returns, is as
+    with :func:`aq`. A write raises ``NotImplementedError`` when it would skip an override that has no async
+    version, or a version because the call is written in none of the classes and names none."""
+    if isinstance(obj, BaseManager):
+        wrapper = aq(obj.get_queryset())
+    elif isinstance(obj, QuerySet):
+        wrapper = aq(obj)
+    else:
+        raise TypeError(f"aq_base() takes a QuerySet or a manager, not {type(obj).__name__}")
+    caller = caller_of(sys._getframe(1), type(obj).__mro__, behind)
+    return AsyncQuerySet(wrapper._queryset, base=Base(obj, caller))
 
 
 def manager_queryset(queryset: Any, *, manager: Any = None) -> AsyncQuerySet:

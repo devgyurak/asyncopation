@@ -1352,7 +1352,7 @@ names = [
     "SET_DEFAULT",
 ]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
-reason = "Ported (ADR-0013 Decisions 3-6): `CollectorState` holds the Collector's state and its methods without I/O; `collect_core` is `collect` with Evaluate / BatchSize requests and the built-in handlers run inline (recognised by `classify_on_delete`, never called); `delete_core` is `delete` with MarkForRollbackOnError / Atomic / SendSignal requests and the engine's write cores; `force_collection` is not ported"
+reason = "Ported (ADR-0013 Decisions 3-6): `CollectorState` holds the Collector's state and its methods without I/O; `collect_core` is `collect` with Evaluate / BatchSize requests and the built-in handlers run inline (recognised by `classify_on_delete`, never called), and a handler of the project gets a `RecordingCollector` whose `collect`, `add_field_update`, `add_restricted_objects` and `add_dependency` have Django's signatures (ADR-0023 Decision 5); `delete_core` is `delete` with MarkForRollbackOnError / Atomic / SendSignal requests and the engine's write cores; `force_collection` is not ported"
 verified_against = "6.1.3"
 ported = true
 
@@ -1360,7 +1360,15 @@ ported = true
 module = "django.db.models.base"
 names = ["Model.delete"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
-reason = "Ported (ADR-0013 Decision 1): `check_deletable` and `write_alias` are its checks and its alias, `deletion.adelete` the rest around the collect and delete cores. `Model.delete` and `Model.adelete` are also compared by identity (`_django.overrides`): a model that overrides either is refused, because the port would bypass it"
+reason = "Ported (ADR-0013 Decision 1): `check_deletable_base` and `write_alias` are its checks and its alias, `deletion.adelete` the rest around the collect and delete cores. `Model.delete` and `Model.adelete` are also compared by identity (`_django.overrides`): a model that overrides either without a declared async version is refused, because the port would bypass it (ADR-0023)"
+verified_against = "6.1.3"
+ported = true
+
+[[internal]]
+module = "django.db.models.fields.related"
+names = ["ForeignKey.get_default"]
+used_by = ["src/asyncopation/_django/deletion.py"]
+reason = "Ported (ADR-0023 Decision 6): `default_value` is its rule for a default that a declared async version answered; a field class with another `get_default` is refused (`refuse_own_get_default`)"
 verified_against = "6.1.3"
 ported = true
 

@@ -8,7 +8,7 @@ from typing import Any
 from django.apps.registry import Apps
 from django.db import models
 
-from asyncopation import AsyncObjects, asave_base, asave_override
+from asyncopation import AsyncObjects, asave_base, async_override
 from asyncopation.apps import check_save_overrides
 
 _registry = Apps()
@@ -57,7 +57,7 @@ class Twin(Named):
     def save(self, *args: Any, **kwargs: Any) -> None:
         super().save(*args, **kwargs)
 
-    @asave_override
+    @async_override
     async def asave(self, *args: Any, **kwargs: Any) -> None:
         await asave_base(self, *args, **kwargs)
 

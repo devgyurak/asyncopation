@@ -41,5 +41,6 @@ async def load_keys(manager: Any, objs: Iterable[Any], name: str) -> None:
 
 
 def refuse_queryset(queryset: Any, name: str, caller: str) -> None:
-    """``NotImplementedError`` when the class of ``queryset`` overrides what Django runs for ``name``."""
-    dc.refuse_overrides(None, queryset, name, caller=caller)
+    """``NotImplementedError`` when the class of ``queryset`` has code of its own for ``name``
+    without an async version."""
+    dc.version_layer(None, queryset, name, caller=caller)

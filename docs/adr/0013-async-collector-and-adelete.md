@@ -48,6 +48,7 @@
   confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22,
   8 changes applied)
 - Amended: 2026-12-22 (#20, PR #106) - Decision 7 (`get_or_create` does not use `Atomic`; `mark_for_rollback_on_error` stays internal); decided by [ADR-0014](0014-async-writes.md) Decisions 9 and 12; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
+- Amended: 2026-12-25 (#132, PR #137) - Decision 1 (declared versions of `delete()` and `update()` run), Decisions 4 and 5 (code of the project in the two phases), Decision 6 (`SET(callable)` and custom handlers run), Decision 7 (`Await`) and Decision 10; decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
 Plan §4.4 lists `Collector.collect` among the Django code that runs queries while it builds its
@@ -182,7 +183,10 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    abstract base, a mixin or an MTI parent) is refused with `NotImplementedError` when
    `adelete(obj)` is called, before it returns its coroutine; the caller calls the model's own
    method. Inside such a method, `aq(Model.objects.filter(pk=self.pk)).adelete()` deletes the row
-   (Django's `QuerySet.delete` does not call `Model.delete` either).* Instances reached by cascade are deleted without calling
+   (Django's `QuerySet.delete` does not call `Model.delete` either).*
+   *Amended 2026-12-25 (#132, PR #137): each of these overrides may have a declared async version, which is then called; `adelete_base(self)` and
+   `aq_base(self).adelete()` are what Django's `super().delete()` is. Without one the refusals stand, and a `_raw_delete()` that a cascade reaches has no way out ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4, 8, 9).*
+   Instances reached by cascade are deleted without calling
    `Model.delete`, as in Django. The delete query also drops its `prefetch_related` lookups, and so does every QuerySet
    the collect core evaluates (related objects, `GenericRelation` targets, deferred MTI parents):
    the collected instances do not need them (a divergence in query count, and the receivers' instances carry no prefetched
@@ -300,6 +304,9 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    `on_delete=SET(get_sentinel_user)` therefore makes every `adelete()` that reaches it fail; the
    README names it. DB_* relations are skipped as in Django (the database applies them);
    `force_collection` is not ported.
+   *Amended 2026-12-25 (#132, PR #137): `SET(callable)`, the function of a `SET_DEFAULT` default and custom handlers are supported: the collect core
+   (Decision 4) calls them between two reads, outside any scope, or awaits their declared async version through the request `Await` (Decision 7); a handler gets loaded rows with every field and a
+   collector that records. They are called only for rows that exist, as in Django. The delete core (Decision 5) awaits the version of a related `update()` inside its transaction ([ADR-0023](0023-declared-async-overrides.md)).*
 
 7. **Engine write requests** (the ADR-0007 Decision 1 amendment). All are served by `run_core`;
    `run_scopeless_core` refuses them with `TypeError` (the existing `_require` rule).
@@ -489,6 +496,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       connection breaks the block (ADR-0011 Decision 7);*
     - no parallel `Batch` in the collect phase; no `force_collection`; the deferred MTI parents in
       one query (Decision 9);
+    - *Amended 2026-12-25 (#132, PR #137): `SET(callable)` and custom handlers run (Decision 6); what a handler cannot do with
+      the recording collector is in [ADR-0023](0023-declared-async-overrides.md) Decision 5;*
     - *added 2026-12-22 (#22, PR #104): `adelete(obj)` refuses a model that overrides `delete()` or
       `adelete()` (Decision 1); a private field with its own `bulk_related_objects` and the
       overrides ADR-0010's ports refuse are refused, a missing ContentType row raises instead of being

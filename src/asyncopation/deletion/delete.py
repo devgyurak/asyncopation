@@ -21,13 +21,15 @@ run returned, outside ``compile_scope``.
 from __future__ import annotations
 
 from collections import Counter
+from functools import partial
 from typing import Any
 
 from django.db.models import signals
 
+from asyncopation._django import create as dc
 from asyncopation._django import deletion as dd
 from asyncopation.deletion.plan import DeletionPlan
-from asyncopation.engine.runner import Atomic, Core, MarkForRollbackOnError, SendSignal
+from asyncopation.engine.runner import Atomic, Await, Core, MarkForRollbackOnError, SendSignal
 from asyncopation.engine.write import (
     delete_batch_core,
     raw_delete_core,
@@ -76,7 +78,10 @@ def _delete_in_block(plan: DeletionPlan) -> Core[Counter[str]]:
     for update in plan.field_updates:
         values = {update.field.name: update.value}
         if update.queryset is not None:
-            yield from update_queryset_core(update.queryset, values, using)
+            if dc.queryset_version(update.queryset, "update"):
+                yield Await(partial(update.queryset.aupdate, **values))
+            else:
+                yield from update_queryset_core(update.queryset, values, using)
         if update.model is not None:
             yield from update_batch_core(update.model, list(update.pks), values, using)
 

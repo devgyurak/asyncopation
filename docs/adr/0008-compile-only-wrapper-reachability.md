@@ -14,6 +14,7 @@
 - Amended: 2026-11-26 (#7, PR #70) - Decision 5 (the #7 probe builds `MySQLServerInfo` by keyword from the driver's `MySQLServerData`, not positionally with `MySQLServerInfo(*row)`; the row-to-key mapping lives in `_django.mysql.mysql_server_data_from_row`, which the source drift test pins to Django's `row[n]` indexes; the `MySQLServerInfo` field order stays pinned; the positional wording of the approved 2026-11-26 fourth-round mark is struck); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the working tree for PR #70; changes applied)
 - Amended: 2026-12-22 (#17, PR #102) - Decision 2 (one Django method that reads a feature constant of `connections[...]` is called outside a scope by the prefetch's assignment); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
 - Amended: 2026-12-22 (#20, PR #106) - Decision 2 (user code of a save that Django calls while it builds the statement runs inside the scope) and Decision 3 (the wrapper refuses to enter a transaction and to register an `on_commit` hook); decided by [ADR-0014](0014-async-writes.md) Decision 8; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
+- Amended: 2026-12-25 (#132, PR #137) - Decision 2 (functions and handlers that a deletion calls run outside the scope); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 - Architect review: raised by the architect review of ADR-0002/0004 (2026-11-24); spike results added 2026-11-24 and re-reviewed (approve with changes, incorporated)
 
 ## Context
@@ -96,6 +97,9 @@ A-scoped, concretely:
    the compile-only wrapper: a query there raises `CompileOnlyConnectionError`. Routers, `Model.__init__`,
    signals, a model's own `asave()` and the converters run outside it ([ADR-0014](0014-async-writes.md)
    Decision 8).*
+   *Amended 2026-12-25 (#132, PR #137): so do the functions and `on_delete` handlers of the project that a deletion calls: they see Django's real
+   registry. Django's `CASCADE`, called by such a handler, reads `connections[using].features.can_defer_constraint_checks`, a class constant, without
+   connecting ([ADR-0023](0023-declared-async-overrides.md) Decision 5).*
 3. The wrapper's `autocommit` state is a scope argument, held in a `ContextVar` that the scope
    sets at entry and restores on exit; it is not an attribute of the wrapper, because a single
    wrapper per alias is shared across tasks *and threads*. *Amended 2026-11-24 (#3, PR #45): autocommit is held in a `ContextVar` instead of an attribute of the wrapper, after a four-thread experiment showed an instance attribute is read across threads.* `compile` does not import

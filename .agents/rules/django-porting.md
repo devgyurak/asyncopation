@@ -18,7 +18,8 @@ paths:
 4. **Reuse helpers only after an I/O audit** (`RelatedPopulator`, `get_converters`), and record
    them in the ledger. "Pure-looking" helpers can hide I/O: `GenericForeignKey.get_prefetch_querysets`
    queries ContentType on a cache miss. Ported orchestration is a sans-I/O generator core
-   (ADR-0007), not an `async def` copy.
+   (ADR-0007), not an `async def` copy; `get_or_create` / `update_or_create` (ADR-0014 Decision 12) and the writes of related managers
+   (ADR-0021 Decision 2) are the two exceptions, because they only compose other coroutines.
 5. **Import internals only in `asyncopation._django`** and ledger every one in `docs/django-api-ledger.toml` (`module`, `names`,
    `used_by` (the real consumers), `reason`, `verified_against`). The guard rejects unknown internals (A201),
    private Django imports outside `_django` (A203) and stale entries (A202: an `[[internal]]` item not

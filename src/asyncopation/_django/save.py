@@ -38,6 +38,7 @@ from django.db.models.sql.subqueries import InsertQuery, UpdateQuery
 
 from asyncopation._django.managers import is_django_copy, manager_definitions
 from asyncopation._django.overrides import Own, bypassed, is_async_model, nearest
+from asyncopation._django.versions import is_marked
 
 __all__ = [
     "SavePlan",
@@ -49,8 +50,8 @@ __all__ = [
     "given_options",
     "insert_query",
     "inserted_fields",
+    "is_user_save",
     "link_parent",
-    "mark_override",
     "missing_row",
     "next_order_query",
     "order_attnames",
@@ -74,15 +75,9 @@ _DJANGO_STEPS = {
     for name in ("save_base", "_save_parents", "_save_table", "_do_update", "_do_insert")
 }
 _USER_SAVE = ("django.contrib.auth.base_user", "AbstractBaseUser.save")
-_OVERRIDE = "_asyncopation_asave_override"
 
 
-def mark_override(method: Any) -> None:
-    """Mark ``method`` as an ``asave()`` that ends in ``asave_base()``, never in Django's thread hop."""
-    setattr(method, _OVERRIDE, True)
-
-
-def _is_user_save(value: Any) -> bool:
+def is_user_save(value: Any) -> bool:
     """Whether ``value`` is ``AbstractBaseUser.save`` (told by name: the auth app may not be used)."""
     return (getattr(value, "__module__", None), getattr(value, "__qualname__", None)) == _USER_SAVE
 
@@ -96,18 +91,14 @@ def _own_save(model: Any) -> Own | None:
         value = vars(klass)["save"]  # `save = None` switches it off, which is an override too
         if value is _DJANGO_SAVE:
             return None
-        if not _is_user_save(value):
+        if not is_user_save(value):
             return Own(position, klass, value)
     return None
 
 
-def _is_marked(asave: Any) -> bool:
-    return getattr(asave, _OVERRIDE, False)
-
-
 def _is_override(own: Own) -> bool:
     """Whether an ``asave()`` ends in the base implementation: marked, or of an ``AsyncModel``."""
-    return _is_marked(own.value) or is_async_model(own.klass)
+    return is_marked(own.value) or is_async_model(own.klass)
 
 
 def own_asave(model: Any, what: str) -> bool:
@@ -122,18 +113,18 @@ def own_asave(model: Any, what: str) -> bool:
         problem = "defines an asave() that is not marked as an override for asyncopation"
     elif save is not None and save.position < asave.position:
         problem = "overrides save() below the class whose asave() it inherits"
-    elif passed := bypassed(model, "save", stands_for_all=_is_marked, is_ported=_is_user_save):
+    elif passed := bypassed(model, "save", stands_for_all=is_marked, is_ported=is_user_save):
         raise NotImplementedError(
             f"{what} of a {model.__name__}: {passed.klass.__name__} overrides save(), and no asave() stands for"
             " it: `super().asave()` would skip it; define `async def asave(self, **kwargs)` there, or do its work"
-            " in the model's asave() and decorate that with `@asyncopation.asave_override`"
+            " in the model's asave() and decorate that with `@asyncopation.async_override`"
         )
     else:
         return True
     advice = (
         "that calls `await super().asave(**kwargs)`"
         if is_async_model(model)
-        else "decorated with `@asyncopation.asave_override`, that calls"
+        else "decorated with `@asyncopation.async_override`, that calls"
         " `await asyncopation.asave_base(self, **kwargs)`"
     )
     raise NotImplementedError(
@@ -150,7 +141,7 @@ def asave_behind_the_mixin(model: Any) -> bool:
         raise NotImplementedError(
             f"asave() of a {model.__name__}: the asave() of {behind.klass.__name__}, which does not derive"
             " from AsyncModel, is not marked as an override for asyncopation; decorate it with"
-            " `@asyncopation.asave_override`"
+            " `@asyncopation.async_override`"
         )
     own_asave(model, "asave()")
     return behind is not None
@@ -220,7 +211,7 @@ def refuse_not_a_model(obj: Any, what: str) -> None:
 
 def after_save(obj: Any) -> None:
     """What ``AbstractBaseUser.save`` does after ``super().save()``."""
-    if not any(_is_user_save(vars(klass).get("save")) for klass in type(obj).__mro__):
+    if not any(is_user_save(vars(klass).get("save")) for klass in type(obj).__mro__):
         return
     if obj._password is not None:
         from django.contrib.auth.password_validation import password_changed

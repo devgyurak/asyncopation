@@ -6,6 +6,6 @@ engine's write requests; ``api`` is ``QuerySet.delete`` (``aq(qs).adelete()``) a
 (``adelete(obj)``, exported here and from the package root) around them.
 """
 
-from asyncopation.deletion.api import adelete, delete_base
+from asyncopation.deletion.api import adelete, adelete_base
 
-__all__ = ["adelete", "delete_base"]
+__all__ = ["adelete", "adelete_base"]

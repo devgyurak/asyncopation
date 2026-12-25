@@ -18,6 +18,7 @@
   without a pk, descriptors that keep their value elsewhere, the list of differences, `abulk_create()`)
 - Amended: 2026-12-22 (#21, PR #107) - Decision 1 (the four methods of #21), Decision 2 (what their overrides refuse), Decision 3 (the related managers' `get_or_create` and `update_or_create`), Decision 8 (`filter()` of the batches of `abulk_update()` runs in the scope), Decision 12 (`aupdate` and `abulk_update` are cores; the alias is resolved once) and Validation (the items of #21); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
 - Amended: 2026-12-25 (#129, PR #134) - Decision 3 (a many-to-many manager is accepted) and Consequences; decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
+- Amended: 2026-12-25 (#132, PR #137) - Decision 1 (`async_override` instead of `asave_override`), Decisions 2 and 3 (declared versions of QuerySet and manager classes), Decision 12 (a core can await code of the project); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 - Amends: [ADR-0002](0002-pipeline-contracts.md) Decisions 2 and 3 (the `RETURNING` kind),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper keeps its manager; the implemented
   names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `Scopeless`, `#21`'s glue),
@@ -97,6 +98,7 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    `aget_or_create(defaults=None, **kwargs)`, `aupdate_or_create(defaults=None, create_defaults=None,
    **kwargs)`.* Django's own `Model.asave`, `QuerySet.acreate` and `QuerySet.abulk_create` are not touched (they run
    the sync ORM in a thread); the README says so.
+   *Amended 2026-12-25 (#132, PR #137): `asave_override` is `async_override`, which marks the async version of every write method ([ADR-0023](0023-declared-async-overrides.md)).*
 2. **Overrides.** Checked when the function or method is called, before its coroutine exists; a refusal is
    a `NotImplementedError` that names the way out:
    - the model's twin is the `asave()` nearest in its MRO. It must be marked with `@asave_override` (an
@@ -120,6 +122,8 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
      PR #107): the same for the pairs of #21, and for the QuerySet methods Django's version calls on `self`:
      `update` for `abulk_update()`, `get` and `create` for `aget_or_create()`, those two and `get_or_create` for
      `aupdate_or_create()`. The last two refuse a model as `acreate()` does, also when the row exists.*
+     *Amended 2026-12-25 (#132, PR #137): each of these overrides except `get`, `_insert` and `_batched_insert` may have a declared async version,
+     which is then called, also through a related manager (Decision 3) and by the methods that call one another ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4).*
 3. **Related managers.** The wrapper keeps the manager `aq()` was given, so `aq(author.books).acreate(...)`
    does what that manager's `create()` does for a reverse foreign key and a generic relation: the relation is
    added to the arguments, the prefetched cache of the relation is dropped, and the alias is the write
@@ -231,6 +235,8 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
     the field; Django runs one per object and field, on the object's model, so for a multi-table object whose
     own row is gone while its parent's is there Django raises `DoesNotExist` and this load does not. The write
     router is asked once per call and its answer kept; Django asks it at each step.*
+    *Amended 2026-12-25 (#132, PR #137): the deletion cores do get such a request, `Await`, because their call sits inside a recursion ([ADR-0023](0023-declared-async-overrides.md)
+    Decision 10); `get_or_create` stays a coroutine.*
 
 ## Consequences
 + The save path is one inspectable generator, unit-testable without a database.

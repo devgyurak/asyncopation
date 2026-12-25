@@ -18,7 +18,7 @@
 - Amended: 2026-12-22 (#15, PR #103) - Decision 2 (`aiterator`, `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are implemented, `ain_bulk()` with two named differences; the `iterator()` error names `aiterator()`) and Validation (the item "`aq(qs).aiterator()` raises `NotImplementedError` without a thread hop" is lifted: Decision 2 refuses only names not implemented yet, but the item had no declared end, so the approval must name it); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-22 (#20, PR #106) - Decision 1 (the wrapper keeps the manager it was given, for `acreate()` and `abulk_create()`), Decision 2 (both are implemented; an override of them in the wrapped manager or QuerySet class is refused) and Validation (the `acreate` item); decided by [ADR-0014](0014-async-writes.md) Decisions 2 and 3; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 - Amended: 2026-12-22 (#21, PR #107) - Decision 2 (`aupdate`, `abulk_update`, `aget_or_create` and `aupdate_or_create` are implemented, so no coroutine of Django 6.1's QuerySet is refused; one that a later Django adds still is) and Validation (the `acreate` item); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
-- Amended: 2026-12-25 (#130, PR #135) - Decisions 1, 2 and 4 and Validation (`raw()` is implemented; a `RawQuerySet` is wrapped, given to `aq()` or returned by a proxied method); decided by [ADR-0022](0022-raw-queries.md), whose architect review covers it; approved by: to be confirmed in the PR review
+- Amended: 2026-12-25 (#130, PR #136) - Decisions 1, 2 and 4 and Validation (`raw()` is implemented; a `RawQuerySet` is wrapped, given to `aq()` or returned by a proxied method); decided by [ADR-0022](0022-raw-queries.md), whose architect review covers it; approved by: to be confirmed in the PR review
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -76,7 +76,7 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    async generator** (`aiterator`) Django defines on `QuerySet`, found by scanning the class, minus
    those implemented; a slice with a step (`qs[::2]`, which Django evaluates) is a sync evaluator
    too; `raw()` raises `NotImplementedError` (it returns an unwrapped `RawQuerySet`); the
-   `iterator()` error says `aiterator()` is not implemented yet and points to `alist()`.* *Amended 2026-12-25 (#130, PR #135): `raw()` returns an
+   `iterator()` error says `aiterator()` is not implemented yet and points to `alist()`.* *Amended 2026-12-25 (#130, PR #136): `raw()` returns an
    `AsyncRawQuerySet`, and `aq()` takes a `RawQuerySet` ([ADR-0022](0022-raw-queries.md)).* *Amended 2026-12-22 (#15, PR #103): `aiterator`,
    `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` are
    implemented and follow Django 6.1's methods, except `ain_bulk(field_name=...)`: a field the
@@ -342,7 +342,7 @@ methods that evaluate internally raise `SynchronousOnlyOperation`.
   fetch mode alone; only a real `Manager`'s QuerySet is switched in place.
 - *Amended 2026-11-25 (#6, PR #65):* unit: `aq(qs).aiterator()` raises `NotImplementedError` without
   a thread hop (it is an async generator, so a coroutine-only scan would miss it); `aq(qs)[::2]`
-  raises `SyncEvaluationError`; `aq(qs).raw(...)` raises `NotImplementedError` (until #130, PR #135: [ADR-0022](0022-raw-queries.md)); copies keep
+  raises `SyncEvaluationError`; `aq(qs).raw(...)` raises `NotImplementedError` (until #130, PR #136: [ADR-0022](0022-raw-queries.md)); copies keep
   `FETCH_RAISE`.
   *Amended 2026-12-22 (#15, PR #103): `aiterator()` is implemented and runs without a thread hop; the
   scan still covers async generators, and every write method not implemented yet is refused.*

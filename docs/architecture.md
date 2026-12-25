@@ -25,6 +25,9 @@ instance is constructed: code in `__init__`, `pre_init` / `post_init` or a `from
 `super().from_db()` returns sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
 mark), and `afetch()` loads forward
 foreign keys / one-to-ones, reverse one-to-ones, generic foreign keys (with the ContentType rows a cold cache misses) and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL and MariaDB.
+ADR-0019 ([`AsyncModel`](adr/0019-async-model.md), #120, Proposed): `query.model.AsyncModel` puts Django's names
+`asave()`, `adelete()` and `arefresh_from_db()` in front of `Model`'s and hands over to the same functions; `_django.overrides` finds
+a model's own methods, `_django.refresh` is the port of `refresh_from_db`, `query.refresh` its entry.
 ADR-0015 ([connection proxies](adr/0015-connection-proxies.md), #89, Proposed) decides which proxies are
 supported with which settings; the driver detects none.
 ADR-0020 ([declared queries](adr/0020-declared-queries.md), #121, Proposed): `declare(queryset)` keeps the compiled statement of a

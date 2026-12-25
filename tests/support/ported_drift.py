@@ -649,6 +649,7 @@ PORT_FILES = (
     "deletion/api.py",
     "_django/fetch.py",
     "_django/deferred.py",
+    "_django/refresh.py",
     "_django/generic.py",
     "_django/contenttypes.py",
     "fetch/generic.py",

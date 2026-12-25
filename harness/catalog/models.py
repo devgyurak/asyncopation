@@ -38,7 +38,7 @@ from django.db import models
 from django.db.models import F
 from django.db.models.functions import Now
 
-from asyncopation import AsyncFetch, AsyncObjects, asave_base, asave_override
+from asyncopation import AsyncFetch, AsyncModel, AsyncObjects, asave_base, asave_override
 
 
 class PublisherManager(models.Manager):
@@ -395,8 +395,9 @@ class SongNote(models.Model):
         ordering = ["pk"]
 
 
-class Venue(models.Model):
-    """Multi-table inheritance parent of `Kiosk` (its own model, so the `Place` seed stays as is)."""
+class Venue(AsyncModel, models.Model):
+    """Multi-table inheritance parent of `Kiosk` (its own model, so the `Place` seed stays as is). Both have
+    the instance methods of `AsyncModel` (#120)."""
 
     aobjects = AsyncObjects()
 

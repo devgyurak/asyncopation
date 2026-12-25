@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=7028f83fc8e8 -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=467db3936140 -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기

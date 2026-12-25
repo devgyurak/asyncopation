@@ -68,7 +68,8 @@ await tags.aset(Tag.objects.filter(name__startswith="sf"))  # a QuerySet is read
 await tags.aclear()
 await tags.acreate(name="classic")  # creates the tag and adds it
 
-await aq(person.clubs).aadd(club, through_defaults={"role": "member"})  # the other fields of the through model
+# through_defaults: the other fields of the through model
+await aq(person.clubs).aadd(club, through_defaults={"role": "member"})
 await aq(author.books).aadd(book)  # a reverse foreign key: one UPDATE; bulk=False saves each book
 ```
 

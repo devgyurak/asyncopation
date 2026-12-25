@@ -11,7 +11,7 @@ wins (ADR-0009 Decision 3):
 3. the evaluators (``EVALUATORS`` below and ``aiterator``), each on a fresh ``aq()`` of the bound manager;
 4. a name Django marks queryset-only (``delete``, ``adelete``) that the manager does not define:
    ``AttributeError``, as on Django's manager (ADR-0013 Decision 1); then the blocking tables of
-   ``query/queryset.py`` (sync evaluators, Django's coroutines, ``raw``);
+   ``query/queryset.py`` (sync evaluators, Django's coroutines);
 5. the bound manager: a QuerySet method Django copied onto it goes straight to ``aq(manager)``, a
    name the manager defines itself is proxied and its result re-wrapped (Decision 4).
 
@@ -24,11 +24,12 @@ from __future__ import annotations
 import inspect
 from collections.abc import AsyncGenerator, Coroutine, Iterable, Mapping
 from types import MemberDescriptorType
-from typing import Any, NoReturn, Self, overload
+from typing import TYPE_CHECKING, Any, NoReturn, Self, overload
 
 from django.db.models import QuerySet
 
 from asyncopation._django import managers as dm
+from asyncopation._django.raw import RawQuerySet
 from asyncopation.query.queryset import (
     BLOCKED_NAMES,
     aq,
@@ -37,6 +38,7 @@ from asyncopation.query.queryset import (
     refuse_blocked,
     wrap_result,
 )
+from asyncopation.query.raw import AsyncRawQuerySet
 
 __all__ = ["AsyncObjects"]
 
@@ -300,6 +302,16 @@ class AsyncObjects:
             f"queryset-only: {hint})"
         )
 
+    if TYPE_CHECKING:  # `__getattr__` runs the manager's
+
+        def raw(
+            self,
+            raw_query: str,
+            params: Any = (),
+            translations: dict[str, str] | None = None,
+            using: str | None = None,
+        ) -> AsyncRawQuerySet: ...
+
     def __getattr__(self, name: str) -> Any:
         if name in _NOT_PROXIED or (name.startswith("__") and name.endswith("__")):
             # Protocol lookups (copy, pickle, async for) and the binding slots never reach the
@@ -377,6 +389,8 @@ class AsyncObjects:
                 )
             # `db_manager()`, or any manager a manager method returns (ADR-0009 Decision 4).
             return self._asyncopation_bind(value.model, value)
+        if isinstance(value, RawQuerySet):
+            return AsyncRawQuerySet(value)
         if isinstance(value, QuerySet):
             if django_source:
                 return manager_queryset(value)

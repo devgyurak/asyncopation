@@ -311,6 +311,13 @@ PORTED: Pins = {
         "8a14dbd265a90891",
     ),
     (_DESCRIPTORS, "create_reverse_many_to_one_manager.RelatedManager.set"): ("9acf8e2c0c8ed5fa",),
+    # raw() (#130, ADR-0022)
+    ("db/models/query.py", "RawModelIterable.__iter__"): ("5e935b7086a98487",),
+    ("db/models/query.py", "RawQuerySet.columns"): ("28f1321d8134167c",),
+    ("db/models/query.py", "RawQuerySet.model_fields"): ("433e7a2efcc5bd3c",),
+    ("db/models/query.py", "RawQuerySet.resolve_model_init_order"): ("dcd11508713566d5",),
+    ("db/models/sql/query.py", "RawQuery._execute_query"): ("41990cb99de202ff",),
+    ("db/models/sql/query.py", "RawQuery.get_columns"): ("7e10eaa9a3c71ffd",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
@@ -590,6 +597,10 @@ REUSED: Pins = {
     (_DESCRIPTORS, "create_forward_many_to_many_manager.ManyRelatedManager._get_add_plan"): (
         "5275e4acc1472fac",
     ),
+    # raw() (#130, ADR-0022): `evaluate_raw` keeps the rows where it does, and `Prefetch` refuses the wrapper
+    # by its `_iterable_class`
+    ("db/models/query.py", "RawQuerySet._fetch_all"): ("915d3c16c8eeef80",),
+    ("db/models/query.py", "Prefetch.__init__"): ("e3400d2ce1086aa2",),
 }
 
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
@@ -752,6 +763,7 @@ PORT_FILES = (
     "_django/relations.py",
     "relations/many.py",
     "relations/reverse.py",
+    "_django/raw.py",
 )
 
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)

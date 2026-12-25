@@ -77,15 +77,14 @@ def test_a_queryset_only_method_does_not_exist_on_the_manager_level_object(
         getattr(bound, name)
 
 
-@pytest.mark.parametrize("name", ["anew", "raw"])
-def test_an_unimplemented_django_coroutine_or_raw_raises_not_implemented(
-    no_sql, no_thread_hop, django_adds_anew, name
+def test_an_unimplemented_django_coroutine_raises_not_implemented(
+    no_sql, no_thread_hop, django_adds_anew
 ):
     # given
     bound = Plain.aobjects
     # when / then
     with pytest.raises(NotImplementedError):
-        call_named(bound, name)
+        call_named(bound, "anew")
 
 
 @pytest.mark.parametrize("name", ["get", "count"])
@@ -99,15 +98,12 @@ def test_a_sync_evaluator_the_manager_overrides_still_raises_sync_evaluation_err
         call_named(bound, name)
 
 
-@pytest.mark.parametrize("name", ["acreate", "raw"])
-def test_a_blocked_name_the_manager_overrides_still_raises_not_implemented(
-    no_sql, no_thread_hop, name
-):
+def test_a_method_the_manager_overrides_still_raises_not_implemented(no_sql, no_thread_hop):
     # given
     bound = BlockedItem.aobjects
     # when / then
     with pytest.raises(NotImplementedError):
-        call_named(bound, name)
+        call_named(bound, "acreate")
 
 
 # -- coroutines and async generators the manager defines -----------------------------------------

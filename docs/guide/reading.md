@@ -23,8 +23,7 @@ The methods are `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alat
   afterwards with [`afetch()`](relations.md).
 - **A synchronous evaluation** (`list(aq(qs))`, `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, a slice with a step such
   as `aq(qs)[::2]`) raises `asyncopation.SyncEvaluationError`.
-- **`raw()`** raises `NotImplementedError`, and so would an `a*` method that a later Django adds, until Asyncopation
-  has it.
+- **An `a*` method that a later Django adds** raises `NotImplementedError` until Asyncopation has it.
 
 ## How `aq()` treats your QuerySet
 
@@ -152,6 +151,26 @@ loaded again, and what it loads raises on lazy access. Two differences from Djan
 - Your own objects keep their fetch mode. What is read from them on the way of a lookup raises when it is not loaded, where
   Django runs a query: a relation that a property of yours reads, or a generic foreign key whose object is loaded but whose key
   has changed since.
+
+## Raw SQL: `raw()`
+
+```python
+books = await aq(Book.objects).raw("SELECT * FROM catalog_book WHERE pages > %s", [300]).alist()
+
+async for book in Book.aobjects.raw("SELECT id, title, pages * 2 AS twice FROM catalog_book"):
+    print(book.title, book.twice)
+```
+
+It takes the arguments of Django's `raw()` and answers the same objects ([ADR-0022](../adr/0022-raw-queries.md)). A column that is no field becomes an attribute. A field the
+statement leaves out raises when you read it, until `afetch()` loads it. `prefetch_related()` and `using()` work, and `aq()` also takes a
+`RawQuerySet` that you have. As in Django, pass values as parameters, never in the SQL text.
+
+- All rows are loaded at once, also by `async for`. For a large result use [`aiterator()`](#reading-many-rows-aiterator) of a normal query.
+- In a lookup, pass the rows: `filter(author__in=await authors.alist())`. The raw query itself raises `SyncEvaluationError` there.
+- A statement that returns no rows runs, and then raises `TypeError`.
+- A statement that writes and returns rows (`UPDATE ... RETURNING`) runs twice when two `alist()` calls run at the same time. A second call after the first has its
+  rows, also after a failed `prefetch_related()`, does not write again.
+- A subclass of `RawQuerySet` raises `NotImplementedError`.
 
 ## `aobjects`: the manager level
 

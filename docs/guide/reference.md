@@ -13,6 +13,7 @@ with an underscore, is internal and may change without notice.
 | `declare(queryset)` | a [query compiled once](reading.md#queries-that-run-often-declare) and evaluated with other values |
 | `Param(name)` | the place of a value in it |
 | `DeclaredQuery` | what `declare()` returns: `await q.alist(**values)`, `q.aget(**values)`, `q.afirst(**values)` |
+| `AsyncRawQuerySet` | the type [`raw()`](reading.md#raw-sql-raw) returns, and `aq()` for a `RawQuerySet` |
 | `await afetch(instance, name, *, mode=AFETCH_PEERS)` | loads a [relation or deferred field](relations.md) and returns it |
 | `await aprefetch_related_objects(instances, *lookups)` | [`prefetch_related()`](reading.md#prefetch_related) for objects that are loaded already |
 | `AFETCH_PEERS`, `AFETCH_ONE` | load for every object of the same query, or for this one only |
@@ -42,6 +43,7 @@ with an underscore, is internal and may change without notice.
 | | Methods |
 |---|---|
 | Read | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
+| Raw SQL | [`raw()`](reading.md#raw-sql-raw), an `AsyncRawQuerySet` with `alist()`, `async for`, `prefetch_related()`, `using()` |
 | Write | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
 | Related managers only | [`aadd()`, `aremove()`, `aclear()`, `aset()`](writing.md#adding-to-a-relation) on `aq(book.tags)` |
 | `AsyncQuerySet` only | `adelete()`, `async for`, slicing, `\|`, `&`, `^`, `.queryset` (the Django QuerySet inside) |

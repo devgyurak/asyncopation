@@ -33,7 +33,7 @@ async def test_execute_insert_returning_exposes_rows(driver, scratch):
             f"INSERT INTO {scratch} (name, qty) VALUES (%s, %s) RETURNING name, qty", ("a", 5)
         )
     # then
-    assert result == ExecResult(rowcount=1, rows=[("a", 5)])
+    assert result == ExecResult(rowcount=1, rows=[("a", 5)], columns=("name", "qty"))
 
 
 async def test_execute_update_counts_matched_rows(driver, scratch):
@@ -72,7 +72,7 @@ async def test_execute_select_returns_rows_and_rowcount(driver):
         # when
         result = await conn.execute("SELECT g FROM generate_series(1, 3) g", None)
     # then
-    assert result == ExecResult(rowcount=3, rows=[(1,), (2,), (3,)])
+    assert result == ExecResult(rowcount=3, rows=[(1,), (2,), (3,)], columns=("g",))
 
 
 async def test_execute_outside_transaction_autocommits(driver, scratch):
@@ -168,7 +168,7 @@ async def test_update_returning_without_match_yields_empty_rows(driver, scratch)
         # when
         result = await conn.execute(f"UPDATE {scratch} SET qty = 1 WHERE false RETURNING id", None)
     # then
-    assert result == ExecResult(rowcount=0, rows=[])
+    assert result == ExecResult(rowcount=0, rows=[], columns=("id",))
 
 
 async def test_delete_returning_without_match_yields_empty_rows(driver, scratch):
@@ -177,7 +177,7 @@ async def test_delete_returning_without_match_yields_empty_rows(driver, scratch)
         # when
         result = await conn.execute(f"DELETE FROM {scratch} WHERE false RETURNING id", None)
     # then
-    assert result == ExecResult(rowcount=0, rows=[])
+    assert result == ExecResult(rowcount=0, rows=[], columns=("id",))
 
 
 async def test_execute_many_update_reports_the_batch_rowcount(driver, scratch):

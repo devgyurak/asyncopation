@@ -10,7 +10,7 @@ what `execute_wrapper` and the observer's statement list leave out, such as a BE
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -241,12 +241,16 @@ def _error_of(run: Callable[[], Any]) -> Any:
     return None
 
 
+def _values(params: Any) -> tuple[Any, ...]:
+    return tuple(params.items()) if isinstance(params, Mapping) else tuple(params or ())
+
+
 @contextlib.contextmanager
 def _sync_statements() -> Generator[Statements]:
     log: Statements = []
 
     def record(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
-        log.append((sql, tuple(params or ())))
+        log.append((sql, _values(params)))
         return execute(sql, params, many, context)
 
     connection = connections[ALIAS]
@@ -266,7 +270,7 @@ def _async_statements() -> Generator[Statements]:
 
     def record(event: Any) -> None:
         if event.name == "query_finished":
-            log.append((event.sql, tuple(event.params or ())))
+            log.append((event.sql, _values(event.params)))
 
     with asyncopation.observe(record, params=True):
         yield log

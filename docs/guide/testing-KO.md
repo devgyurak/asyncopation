@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=f86574255130 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=04b54b006c93 -->
 # 테스트
 
 ## 테스트 데이터베이스와 트랜잭션
@@ -180,3 +180,5 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+`raw()` 쿼리의 응답에는 컬럼 이름이 필요하다: `ExecResult(rowcount=1, rows=[(1, "a")], columns=("id", "name"))`.

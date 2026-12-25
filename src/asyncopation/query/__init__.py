@@ -9,12 +9,14 @@ from asyncopation.query.declared import DeclaredQuery, Param, declare
 from asyncopation.query.model import AsyncModel
 from asyncopation.query.objects import AsyncObjects
 from asyncopation.query.queryset import AsyncQuerySet, aq
+from asyncopation.query.raw import AsyncRawQuerySet
 from asyncopation.query.refresh import arefresh_from_db
 
 __all__ = [
     "AsyncModel",
     "AsyncObjects",
     "AsyncQuerySet",
+    "AsyncRawQuerySet",
     "DeclaredQuery",
     "Param",
     "aq",

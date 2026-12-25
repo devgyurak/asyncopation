@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=184f81f2f031 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=10b6bf79938c -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -24,8 +24,7 @@ titles = await aq(Book.objects.values_list("title", flat=True)).alist()
   로드한다.
 - **동기 평가**(`list(aq(qs))`, `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, `aq(qs)[::2]` 같은 step 슬라이스)는
   `asyncopation.SyncEvaluationError`를 낸다.
-- **`raw()`**는 `NotImplementedError`를 낸다. 이후의 Django가 추가하는 `a*` 메서드도 Asyncopation이 구현하기 전까지는
-  그렇다.
+- **이후의 Django가 추가하는 `a*` 메서드**는 Asyncopation이 구현하기 전까지 `NotImplementedError`를 낸다.
 
 ## `aq()`가 QuerySet을 다루는 방식
 
@@ -149,6 +148,26 @@ await aprefetch_related_objects(authors, "books__tags")
   Django QuerySet만 예외다.
 - 넘긴 객체의 fetch mode는 그대로다. lookup 경로에서 로드되지 않은 것을 읽으면 Django는 쿼리를 실행하지만 여기서는 예외가 난다. 직접 만든
   프로퍼티가 관계를 읽는 경우, generic foreign key의 대상은 로드돼 있지만 그 뒤에 키가 바뀐 경우가 그렇다.
+
+## 직접 쓴 SQL: `raw()`
+
+```python
+books = await aq(Book.objects).raw("SELECT * FROM catalog_book WHERE pages > %s", [300]).alist()
+
+async for book in Book.aobjects.raw("SELECT id, title, pages * 2 AS twice FROM catalog_book"):
+    print(book.title, book.twice)
+```
+
+Django의 `raw()`와 같은 인자를 받고 같은 객체를 돌려준다([ADR-0022](../adr/0022-raw-queries.md)). 필드가 아닌 컬럼은 속성이 된다. SQL에서 뺀 필드는 읽으면 예외가 나고,
+`afetch()`로 로드할 수 있다. `prefetch_related()`와 `using()`을 쓸 수 있고, 이미 가지고 있는 `RawQuerySet`도 `aq()`에 넘길 수 있다. Django에서처럼 값은 SQL 문자열에 넣지 말고
+파라미터로 넘긴다.
+
+- `async for`를 써도 모든 행을 한 번에 로드한다. 결과가 크면 일반 쿼리의 [`aiterator()`](#많은-행-읽기-aiterator)를 써라.
+- lookup에는 행을 넘긴다: `filter(author__in=await authors.alist())`. raw 쿼리 자체를 넘기면 `SyncEvaluationError`가 난다.
+- 행을 돌려주지 않는 문장은 실행된 뒤에 `TypeError`를 낸다.
+- 쓰면서 행을 돌려주는 문장(`UPDATE ... RETURNING`)은 `alist()`를 동시에 두 번 부르면 두 번 실행된다. 첫 호출이 행을 받은 뒤에는, `prefetch_related()`가
+  실패했더라도, 다시 불러도 또 쓰지 않는다.
+- `RawQuerySet`을 상속한 클래스는 `NotImplementedError`를 낸다.
 
 ## `aobjects`: 매니저 수준
 

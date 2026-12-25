@@ -68,6 +68,7 @@ from asyncopation._django.query import does_not_exist, set_fetch_mode
 __all__ = [
     "CollectorState",
     "OnDelete",
+    "RecordingCollector",
     "can_defer_constraint_checks",
     "candidate_relations",
     "check_deletable",
@@ -619,3 +620,32 @@ def overrides_update(queryset: Any) -> bool:
     ``Collector.delete`` calls for it and ``update_queryset_core`` would bypass (ADR-0013
     Decision 1)."""
     return getattr(type(queryset), "update", _DJANGO_UPDATE) is not _DJANGO_UPDATE
+
+
+class RecordingCollector:
+    """The ``collector`` of a project's own ``on_delete`` handler (ADR-0023 Decision 5): it notes the calls, and
+    the collect core carries them out when the handler returned."""
+
+    def __init__(self, state: CollectorState) -> None:
+        self.using = state.using
+        self.origin = state.origin
+        self.data = state.data
+        self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+
+    def collect(self, *args: Any, **kwargs: Any) -> None:
+        self.calls.append(("collect", args, kwargs))
+
+    def add_field_update(self, *args: Any, **kwargs: Any) -> None:
+        self.calls.append(("add_field_update", args, kwargs))
+
+    def add_restricted_objects(self, *args: Any, **kwargs: Any) -> None:
+        self.calls.append(("add_restricted_objects", args, kwargs))
+
+    def add_dependency(self, *args: Any, **kwargs: Any) -> None:
+        self.calls.append(("add_dependency", args, kwargs))
+
+    def __getattr__(self, name: str) -> Any:
+        raise NotImplementedError(
+            f"collector.{name} is not available to an on_delete handler that asyncopation calls: it has collect(),"
+            " add_field_update(), add_restricted_objects(), add_dependency(), using, origin and data"
+        )

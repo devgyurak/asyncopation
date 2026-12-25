@@ -6,16 +6,16 @@ outside ``compile_scope``. Every QuerySet truthiness or iteration is an ``Evalua
 fills the result cache, so the handlers see the cached rows as in Django), ``get_del_batches``
 asks ``BatchSize``, the RESTRICT check evaluates its filtered QuerySet with ``Evaluate`` and CASCADE
 recurses with ``yield from``. The result is an immutable ``DeletionPlan``; every error of the
-collect phase (``ProtectedError``, ``RestrictedError``, an unsupported handler, a refused model) is
+collect phase (``ProtectedError``, ``RestrictedError``, an error of the project's handler, a refused model) is
 raised before the delete core writes anything.
 """
 
 # Ported from django/db/models/deletion.py::Collector.collect, Collector.get_del_batches, Collector.clear_restricted_objects_from_queryset, CASCADE, PROTECT, RESTRICT, SET, SET_NULL, SET_DEFAULT @ 6.1.3
 # Changes: each QuerySet truthiness is preceded by an `Evaluate`, `bulk_batch_size` is a `BatchSize`
 # request, the RESTRICT check's QuerySet is an `Evaluate`; the built-in handlers are recognised
-# (`classify_on_delete`) and run inline instead of being called; `SET(callable)` and unknown
-# handlers raise NotImplementedError when the relation is reached (before its related rows are read,
-# ADR-0013 Decision 6); `getattr(obj, ptr.name)` never runs the parent link's descriptor: a cached
+# (`classify_on_delete`) and run inline instead of being called; the function of `SET(callable)` and a
+# handler of the project are called, or their declared async version is awaited, and what such a handler asks of
+# the collector is done when it returned (ADR-0023); `getattr(obj, ptr.name)` never runs the parent link's descriptor: a cached
 # parent is used, a parent whose fields are all loaded is built from the child's columns, and the
 # others are loaded with one `Evaluate` per batch (Decision 9); `bulk_related_objects` is split at its
 # ContentType lookup, and one that is not Django's raises NotImplementedError; the deferred fields the
@@ -37,19 +37,13 @@ from django.db.models import ProtectedError
 from asyncopation._django import deletion as dd
 from asyncopation._django import fetch
 from asyncopation._django.deletion import OnDelete
+from asyncopation._django.overrides import async_version, call_own
 from asyncopation.deletion.plan import DeletionPlan, FieldUpdate, ModelDeletion
 from asyncopation.engine.content_types import content_type_core
 from asyncopation.engine.deferred import load_keys_core
-from asyncopation.engine.runner import BatchSize, Core, Evaluate
+from asyncopation.engine.runner import Await, BatchSize, Core, Evaluate
 
 __all__ = ["collect_core", "collect_instance_core"]
-
-_UNSUPPORTED = (
-    "adelete(): the on_delete handler of {model}.{field} ({handler!r}) is not supported: "
-    "asyncopation runs Django's built-in handlers and SET(value); {why} (#22)"
-)
-_WHY_CALLABLE = "SET(callable) would call synchronous user code that may query the database"
-_WHY_UNKNOWN = "a custom handler would call synchronous user code"
 
 
 def collect_core(
@@ -161,13 +155,6 @@ class _Collect:
             kind, value = dd.classify_on_delete(on_delete)
             if kind is OnDelete.SKIP:
                 continue
-            if kind is OnDelete.SET_CALLABLE or kind is OnDelete.UNKNOWN:
-                why = _WHY_CALLABLE if kind is OnDelete.SET_CALLABLE else _WHY_UNKNOWN
-                raise NotImplementedError(
-                    _UNSUPPORTED.format(
-                        model=field.model.__name__, field=field.name, handler=on_delete, why=why
-                    )
-                )
             related_model = related.related_model
             if state.can_fast_delete(related_model, from_field=field):
                 model_fast_deletes[related_model].append(field)
@@ -188,9 +175,11 @@ class _Collect:
                     # Their objects end up in ProtectedError / RestrictedError, read by the caller.
                     or kind is OnDelete.PROTECT
                     or kind is OnDelete.RESTRICT
+                    # Code of the project, which may read any field.
+                    or kind is OnDelete.UNKNOWN
                 ):
                     sub_objs = sub_objs.only(*state.referenced_fields(related_model))
-                lazy = kind is OnDelete.SET_NULL or kind is OnDelete.SET_VALUE
+                lazy = getattr(on_delete, "lazy_sub_objs", False)
                 if not lazy:
                     yield Evaluate(sub_objs)  # the truthiness below
                 if lazy or sub_objs:
@@ -307,8 +296,48 @@ class _Collect:
             state.add_field_update(field, field.get_default(), sub_objs)
         elif kind is OnDelete.SET_VALUE:
             _add_lazy_update(state, field, value, sub_objs)
+        elif kind is OnDelete.SET_CALLABLE:
+            state.add_field_update(field, (yield from _own_code(value)), sub_objs)
         else:
-            raise AssertionError(f"collect_core: no handler for {kind}")
+            yield from self.own_handler(field.remote_field.on_delete, field, sub_objs)
+
+    def own_handler(self, handler: Any, field: Any, sub_objs: Any) -> Core[None]:
+        """A handler of the project: its calls of the collector are carried out when it returned
+        (ADR-0023 Decision 5)."""
+        state = self.state
+        collector = dd.RecordingCollector(state)
+        yield from _own_code(handler, collector, field, sub_objs, state.using)
+        for name, args, kwargs in collector.calls:
+            if name == "collect":
+                yield from self.collect(*args, **kwargs)
+            elif name == "add_field_update":
+                yield from _add_own_update(state, *args, **kwargs)
+            elif name == "add_restricted_objects":
+                yield from _add_own_restricted(state, *args, **kwargs)
+            else:
+                state.add_dependency(*args, **kwargs)
+
+
+def _own_code(function: Any, *args: Any) -> Core[Any]:
+    """Call ``function(*args)``, or await its declared async version."""
+    version = async_version(function)
+    if version is None:
+        return call_own(function, *args)
+    return (yield Await(lambda: version(*args)))
+
+
+def _add_own_update(state: Any, field: Any, value: Any, objs: Any) -> Core[None]:
+    if dd.is_unevaluated(objs):
+        _add_lazy_update(state, field, value, objs)
+    else:
+        state.add_field_update(field, value, objs)
+    yield from ()
+
+
+def _add_own_restricted(state: Any, field: Any, objs: Any) -> Core[None]:
+    if dd.is_unevaluated(objs):
+        yield Evaluate(objs)  # `if objs` of Collector.add_restricted_objects
+    state.add_restricted_objects(field, objs)
 
 
 def _add_fast_delete(state: Any, queryset: Any) -> None:

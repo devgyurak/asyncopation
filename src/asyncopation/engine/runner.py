@@ -30,14 +30,14 @@ the pinned executor and the compile ``autocommit`` flag inside the block; any ``
 leaving it leaves the block first and is then thrown into the outer core); ``SendSignal`` is
 answered by ``Signal.asend`` outside any ``compile_scope`` (receivers are user code). ``Returning``
 (ADR-0014 Decision 5) is a whole INSERT, or an UPDATE that returns rows: compiled in the scope,
-executed, and its rows converted outside it. ``Scopeless`` (ADR-0014 Decision 6) carries a nested core of
+executed, and its rows converted outside it. ``Await`` (ADR-0023) awaits code of the project; both runners serve it. ``Scopeless`` (ADR-0014 Decision 6) carries a nested core of
 the other kind, which ``run_scopeless_core`` drives outside the scope: a load in the middle of a write. ``Batch``
 and ``Savepoint`` arrive with the cores that need them.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Awaitable, Callable, Generator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -63,6 +63,7 @@ from asyncopation.transaction.atomic import async_atomic, mark_for_rollback_on_e
 
 __all__ = [
     "Atomic",
+    "Await",
     "BatchSize",
     "Compile",
     "Convert",
@@ -189,6 +190,14 @@ class Scopeless:
     core: Generator[Any, Any, Any]
 
 
+@dataclass(frozen=True, slots=True)
+class Await:
+    """``await call()``, code of the project (ADR-0023): in the task of the run and outside any scope, so its
+    queries use the pinned connection of a block that is open. The answer is its result."""
+
+    call: Callable[[], Awaitable[Any]]
+
+
 type Request = (
     Compile
     | Execute
@@ -201,6 +210,7 @@ type Request = (
     | Evaluate
     | BatchSize
     | InScope
+    | Await
 )
 # Served by run_core (`Convert`, `Atomic`, `MarkForRollbackOnError`, `SendSignal` and `Scopeless` outside
 # any scope).
@@ -213,8 +223,9 @@ _RUN_CORE = (
     SendSignal,
     Returning,
     Scopeless,
+    Await,
 )
-_SCOPELESS = (Evaluate, BatchSize, InScope)
+_SCOPELESS = (Evaluate, BatchSize, InScope, Await)
 type Core[T] = Generator[Request, Any, T]
 
 
@@ -320,8 +331,10 @@ async def run_core[T](core: Core[T], alias: str) -> T:
 
 
 async def _serve_write(request: Request, alias: str) -> Any:
-    """Serve ``Atomic``, ``MarkForRollbackOnError``, ``Scopeless`` and ``SendSignal`` (none inside a
-    scope)."""
+    """Serve ``Atomic``, ``MarkForRollbackOnError``, ``Scopeless``, ``Await`` and ``SendSignal`` (none inside
+    a scope)."""
+    if isinstance(request, Await):
+        return await request.call()
     if isinstance(request, Atomic):
         async with async_atomic(alias, savepoint=request.savepoint):
             return await run_core(request.core, alias)
@@ -356,7 +369,7 @@ def _require(request: Any, kinds: tuple[type, ...], runner: str, other: str) -> 
 
 
 async def run_scopeless_core[T](core: Core[T]) -> T:
-    """Drive ``core``, a core that yields only ``Evaluate``, ``BatchSize`` and ``InScope``, and return
+    """Drive ``core``, a core that yields only ``Evaluate``, ``BatchSize``, ``InScope`` and ``Await``, and return
     its result.
 
     No alias and no ``compile_scope``: the core's synchronous stretches build QuerySets through user
@@ -384,6 +397,8 @@ async def run_scopeless_core[T](core: Core[T]) -> T:
                 answer: Any
                 if isinstance(request, Evaluate):
                     answer = await evaluate_list(request.queryset)
+                elif isinstance(request, Await):
+                    answer = await request.call()
                 elif isinstance(request, InScope):
                     alias = require_alias(request.alias)
                     await lifecycle.ensure_driver(alias)

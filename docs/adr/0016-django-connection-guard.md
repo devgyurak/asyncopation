@@ -69,7 +69,7 @@ Option B.
    `src/`. The operations it names make a sync connection do our work. This one does not: Asyncopation originates no
    statement, opens nothing and changes no transaction there. It reads `alias`, inserts into the list, and passes a
    statement of the caller on or refuses it; who never uses Django's connection never runs it. So the three exceptions to
-   non-negotiable 1 stay three. This reading is limited to those two accesses, and it is the maintainer's to confirm.
+   non-negotiable 1 stay three. This reading is limited to those two accesses; the maintainer confirmed it on 2026-12-25.
 2. **First in the list.** So it is the outermost, and the `pop()` of an `execute_wrapper()` block in which the connection is
    first opened removes the user's wrapper and not ours. A reconnect finds it in place and adds nothing.
 3. **Only an open block counts, of the same alias.** The pin of the Context must be there and its block not have ended

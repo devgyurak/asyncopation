@@ -110,7 +110,7 @@
   cancellation in a base manager's own lookups), Decision 9 (the ported
   functions, two imported descriptor classes and the pins), Consequences (the divergences) and the
   Validation items on the lifted refusals (the relation ones, declared "until #17", and the field one,
-  which had no declared end and which the approval must name) and of #17; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0), but the lifted refusal was not named to the maintainer yet; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 8 required changes
+  which had no declared end and which the approval must name) and of #17; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0; the lifted refusal was named and approved on the same day); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 8 required changes
   applied); after the merge review of 2026-12-22 the text on a level's own lookups (Decisions 2, 6 and
   8) was corrected and the descent of Decision 8 added
 - Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)

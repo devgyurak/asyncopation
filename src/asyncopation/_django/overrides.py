@@ -33,7 +33,8 @@ _DJANGO_S = {
 
 @dataclass(frozen=True, slots=True)
 class Own:
-    """What a class of a model's MRO defines, and the position of that class."""
+    """What a class of a model's MRO defines, and the position of that class. ``value`` is ``None`` when the class
+    switches the method off (``delete = None``): Django's call of it raises, so ours must not run."""
 
     position: int
     klass: type
@@ -57,9 +58,9 @@ def nearest(model: Any, name: str, *, behind_the_mixin: bool = False) -> Own | N
         if _is_the_mixin(klass):
             behind = True
             continue
-        value = vars(klass).get(name)
-        if not behind or value is None:
+        if not behind or name not in vars(klass):
             continue
+        value = vars(klass)[name]
         return None if value is _DJANGO_S[name] else Own(position, klass, value)
     return None
 
@@ -73,21 +74,23 @@ def bypassed(
 ) -> Own | None:
     """The nearest override of ``sync()`` that no ``a<sync>()`` stands for: ``super().a<sync>()`` would pass it
     without a word. An ``async def`` method stands for one override, of its own class or of one that class derives
-    from: a mixin beside the override knows nothing of it."""
+    from: a mixin beside the override knows nothing of it. Django's own ``a<sync>`` stands for none."""
     free: list[type] = []
     for position, klass in enumerate(model.__mro__):
         twin, own = vars(klass).get(f"a{sync}"), vars(klass).get(sync)
         if own is _DJANGO_S[sync]:
             return None
-        if twin is not None and not _is_the_mixin(klass):
+        if twin not in (None, _DJANGO_S[f"a{sync}"]) and not _is_the_mixin(klass):
             if stands_for_all(twin):
                 return None
             if is_async_model(klass):
                 free.append(klass)
-        if own is not None and not is_ported(own):
-            if not any(issubclass(known, klass) for known in free):
+        if sync in vars(klass) and not is_ported(own):
+            # Every twin that could be the one of this override is spent: which of them it is, nobody can tell.
+            left = [known for known in free if not issubclass(known, klass)]
+            if left == free:
                 return Own(position, klass, own)
-            free.clear()
+            free = left
     return None
 
 

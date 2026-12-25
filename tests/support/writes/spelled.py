@@ -104,6 +104,27 @@ async def rolled_back() -> list[str]:
         )
 
 
+async def undone() -> tuple[Any, Any]:
+    """In a block that fails, a row is changed, reloaded and deleted by the methods: the name the reload saw, and
+    the names afterwards."""
+    await in_sync(lambda: Tag.objects.create(name="kept"))
+    tag: Any = await in_sync(lambda: Tag.objects.get(name="kept"))
+    tag.__class__ = _with_the_mixin(Tag)
+    seen = None
+    try:
+        async with async_atomic():
+            tag.name = "changed"
+            await tag.asave()
+            tag.name = "forgotten"
+            await tag.arefresh_from_db()
+            seen = tag.name
+            await tag.adelete()
+            raise LookupError
+    except LookupError:
+        names = Tag.objects.filter(name__in=["kept", "changed"]).values_list("name", flat=True)
+        return seen, await in_sync(lambda: list(names))
+
+
 def _tagged(book: Any) -> Any:
     book.__class__ = _with_the_mixin(Book)
     book.title = "rolled-back"

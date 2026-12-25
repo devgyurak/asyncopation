@@ -28,8 +28,12 @@ from tests.support.async_model import (
     OwnSync,
     Plain,
     PlainChild,
+    PlainSwitchedOff,
+    SwitchedOff,
     Twins,
+    TwinsOfTheSameOne,
     TwinsWithAudit,
+    TwoPairs,
     User,
     UserWithBoth,
     call,
@@ -108,6 +112,49 @@ async def test_a_twin_stands_for_an_override_behind_another_mixin(compile_env, n
     # then
     assert ran.error is None
     assert [f"audit {name}"] == CALLS
+
+
+@pytest.mark.parametrize("name", METHODS)
+async def test_the_twins_of_two_base_classes_stand_for_their_own_overrides(compile_env, name):
+    # given
+    obj = saved(TwoPairs)
+    # when
+    ran = await run(compile_env, call(obj, name), ANSWERS[name])
+    # then
+    assert ran.error is None
+    assert [f"second {name}", f"first {name}"] == CALLS
+
+
+@pytest.mark.parametrize("name", METHODS)
+async def test_two_twins_of_one_override_do_not_stand_for_another(name):
+    # given
+    obj = saved(TwinsOfTheSameOne)
+    # when
+    message = await error_of(getattr(obj, name))
+    # then
+    assert f"WithOwnSync overrides {name[1:]}()" in message
+
+
+@pytest.mark.parametrize("name", METHODS)
+async def test_a_method_that_is_switched_off_is_not_run(name):
+    # given: `delete = None`
+    obj = saved(SwitchedOff)
+    # when
+    message = await error_of(getattr(obj, name))
+    # then
+    assert message.startswith(f"{name}() of a SwitchedOff: ")
+    assert f"overrides {name[1:]}()" in message
+
+
+@pytest.mark.parametrize("name", METHODS)
+@pytest.mark.parametrize("model", [SwitchedOff, PlainSwitchedOff])
+async def test_a_function_refuses_a_model_whose_method_is_switched_off(model, name):
+    # given
+    obj = saved(model)
+    # when
+    message = await error_of(lambda: FUNCTIONS[name](obj))
+    # then
+    assert f"overrides {name[1:]}()" in message
 
 
 async def test_a_marked_asave_stands_for_every_save(compile_env):
@@ -253,6 +300,7 @@ def test_the_checks_name_the_models_that_are_refused():
         ("asyncopation.W001", "BothBelowSyncOnly"),
         ("asyncopation.W001", "AuditBesideSyncOnly"),
         ("asyncopation.W001", "InFrontOfUnmarked"),
+        ("asyncopation.W001", "DjangoSTwin"),
         ("asyncopation.W002", "OwnSync"),
         ("asyncopation.W002", "OwnSync"),
         ("asyncopation.W002", "BehindUnmarked"),
@@ -267,6 +315,8 @@ def test_the_checks_name_the_models_that_are_refused():
         ("asyncopation.W002", "MarkedBelowSyncOnly"),
         ("asyncopation.W002", "InFrontOfUnmarked"),
         ("asyncopation.W002", "InFrontOfUnmarked"),
+        ("asyncopation.W002", "DjangoSTwin"),
+        ("asyncopation.W002", "DjangoSTwin"),
     ]
 
 

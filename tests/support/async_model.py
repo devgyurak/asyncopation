@@ -342,6 +342,89 @@ class UserWithBoth(User):
         await super().asave(*args, **kwargs)
 
 
+class _Beside(Named):
+    """A second base class with the synchronous methods."""
+
+    Meta = _meta(abstract=True)
+
+    save = WithOwnSync.save
+    delete = WithOwnSync.delete
+    refresh_from_db = WithOwnSync.refresh_from_db
+
+
+def _with_twins(name: str, label: str, *bases: Any, abstract: bool = False) -> Any:
+    """A model with the ``async def`` methods, which note ``label``."""
+
+    class Twin(*bases):  # ty: ignore[unsupported-base]
+        Meta = _meta(abstract=abstract)
+        __qualname__ = name
+
+        async def asave(self, *args: Any, **kwargs: Any) -> None:
+            CALLS.append(f"{label} asave")
+            await super().asave(*args, **kwargs)
+
+        async def adelete(self, *args: Any, **kwargs: Any) -> Any:
+            CALLS.append(f"{label} adelete")
+            return await super().adelete(*args, **kwargs)
+
+        async def arefresh_from_db(self, *args: Any, **kwargs: Any) -> None:
+            CALLS.append(f"{label} arefresh_from_db")
+            await super().arefresh_from_db(*args, **kwargs)
+
+    Twin.__name__ = name
+    return Twin
+
+
+class TwoPairs(
+    _with_twins("Second", "second", AsyncModel, _Beside, abstract=True),
+    _with_twins("First", "first", AsyncModel, WithOwnSync, abstract=True),
+):
+    """Two base classes, each with both spellings."""
+
+    Meta = _meta()
+
+
+class _SyncTwice(WithOwnSync):
+    Meta = _meta(abstract=True)
+
+    save = WithOwnSync.save
+    delete = WithOwnSync.delete
+    refresh_from_db = WithOwnSync.refresh_from_db
+
+
+class TwinsOfTheSameOne(
+    _with_twins(
+        "Extension",
+        "extension",
+        _with_twins("TwinOfOne", "own", AsyncModel, _SyncTwice, abstract=True),
+        abstract=True,
+    )
+):
+    """Two `async def` methods for the nearer of two synchronous ones; nothing stands for the other."""
+
+    Meta = _meta()
+
+
+# ``None`` switches a method off: calling it raises `TypeError` in Django.
+_OFF: dict[str, Any] = {"save": None, "delete": None, "refresh_from_db": None}
+SwitchedOff: Any = type(
+    "SwitchedOff", (AsyncModel, Named), {"__module__": __name__, "Meta": _meta(), **_OFF}
+)
+PlainSwitchedOff: Any = type(
+    "PlainSwitchedOff", (Named,), {"__module__": __name__, "Meta": _meta(), **_OFF}
+)
+
+
+class DjangoSTwin(OwnSync):
+    """Django's `async def` methods, which run in its thread, are no twins."""
+
+    Meta = _meta(proxy=True)
+
+    asave = models.Model.asave
+    adelete = models.Model.adelete
+    arefresh_from_db = models.Model.arefresh_from_db
+
+
 MODELS = [
     Plain,
     PlainChild,
@@ -359,6 +442,7 @@ MODELS = [
     MarkedBelowSyncOnly,
     DjangoSAgain,
     InFrontOfUnmarked,
+    DjangoSTwin,
     LateMixin,
     User,
 ]

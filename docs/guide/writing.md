@@ -46,9 +46,10 @@ The mixin replaces these three methods with Asyncopation's, with Django's argume
 your `async_atomic` block. It adds no field and needs no migration. Managers stay as they are: use `aobjects` or `aq()`
 ([ADR-0019](../adr/0019-async-model.md)).
 
-- **A model that overrides `save()`, `delete()` or `refresh_from_db()`** needs the `async def` version as well, in the same class. End it
-  in `super()`, not in `asave(self)`, which would call it again; no decorator is needed. Every class that overrides one needs its own
-  version, base classes too. Otherwise the method raises `NotImplementedError`, and `manage.py check` names the model
+- **A model that overrides `save()`, `delete()` or `refresh_from_db()`** needs the `async def` version as well, in the same class or in
+  one that derives from it. End it in `super()`, not in `asave(self)`, which would call it again; no decorator is needed. Every class that overrides one needs its own
+  version, base classes too. Otherwise, and for a method that is switched off
+  (`delete = None`), the method raises `NotImplementedError`, and `manage.py check` names the model
   (`asyncopation.W001`, `asyncopation.W002`).
 - **A base class you cannot change** that overrides `save()` only: do its work in your `asave()` and decorate that with
   `@asave_override`. For `delete()`, do the work in your `adelete()` with `aq()` instead of `super()`; the check goes on naming

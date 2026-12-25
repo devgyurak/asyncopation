@@ -1338,7 +1338,7 @@ ported = true
 module = "django.db.models.base"
 names = ["Model.delete"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
-reason = "Ported (ADR-0013 Decision 1): `check_deletable` and `write_alias` are its checks and its alias, `deletion.adelete` the rest around the collect and delete cores. `Model.delete` and `Model.adelete` are also compared by identity: a model that overrides either is refused, because the port would bypass it"
+reason = "Ported (ADR-0013 Decision 1): `check_deletable` and `write_alias` are its checks and its alias, `deletion.adelete` the rest around the collect and delete cores. `Model.delete` and `Model.adelete` are also compared by identity (`_django.overrides`): a model that overrides either is refused, because the port would bypass it"
 verified_against = "6.1.3"
 ported = true
 
@@ -1437,7 +1437,7 @@ verified_against = "6.1.3"
 module = "django.db.models.base"
 names = ["Model.save", "Model.save_base", "Model._save_parents", "Model._save_table", "Model._do_update", "Model._do_insert"]
 used_by = ["src/asyncopation/_django/save.py", "src/asyncopation/writes/save.py"]
-reason = "Ported (ADR-0014 Decision 4): `plan` is `save` up to `save_base`, `save_core` the rest as a generator whose signals, blocks and statements are requests"
+reason = "Ported (ADR-0014 Decision 4): `plan` is `save` up to `save_base`, `save_core` the rest as a generator whose signals, blocks and statements are requests. `Model.save` and `Model.asave` are also compared by identity, to find a model's own (`_django.overrides`)"
 verified_against = "6.1.3"
 ported = true
 

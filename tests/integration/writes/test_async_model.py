@@ -11,6 +11,7 @@ from tests.support.writes.spelled import (
     error_of_an_unknown_alias,
     kiosk_s_life,
     rolled_back,
+    undone,
 )
 
 
@@ -65,3 +66,11 @@ async def test_the_methods_take_part_in_the_block(write_env):
     left = await rolled_back()
     # then
     assert left == []
+
+
+async def test_a_reload_and_a_delete_take_part_in_the_block(write_env):
+    # when
+    seen, left = await undone()
+    # then: the reload saw the uncommitted change, and the delete was rolled back
+    assert seen == "changed"
+    assert left == ["kept"]

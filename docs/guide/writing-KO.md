@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=27bc26cd568b -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=7c469a220efc -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -46,9 +46,9 @@ await book.adelete()
 블록에 들어간다. 필드를 더하지 않아 마이그레이션이 필요 없다. 매니저는 그대로이므로 `aobjects`나 `aq()`를 쓴다
 ([ADR-0019](../adr/0019-async-model.md)).
 
-- **`save()`, `delete()`, `refresh_from_db()`를 오버라이드한 모델**에는 같은 클래스에 `async def` 버전도 있어야 한다. 끝에서
+- **`save()`, `delete()`, `refresh_from_db()`를 오버라이드한 모델**에는 같은 클래스나 그 하위 클래스에 `async def` 버전도 있어야 한다. 끝에서
   `super()`를 부른다. `asave(self)`를 부르면 자기 자신을 다시 호출하게 된다. 데코레이터는 필요 없다. 기반 클래스까지 포함해,
-  오버라이드한 클래스마다 하나씩 필요하다. 빠진 것이 있으면 메서드가 `NotImplementedError`를 내고, `manage.py check`가 그 모델을
+  오버라이드한 클래스마다 하나씩 필요하다. 빠진 것이 있거나 메서드를 막아 두었으면(`delete = None`) 메서드가 `NotImplementedError`를 내고, `manage.py check`가 그 모델을
   알려 준다(`asyncopation.W001`, `asyncopation.W002`).
 - **고칠 수 없는 기반 클래스**가 `save()`만 오버라이드했다면, 그 일을 직접 만든 `asave()`에서 하고 `@asave_override`를 붙인다.
   `delete()`라면 직접 만든 `adelete()`에서 `super()` 대신 `aq()`로 처리한다. 이때도 `manage.py check`는

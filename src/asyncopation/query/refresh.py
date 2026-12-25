@@ -22,7 +22,7 @@ def arefresh_from_db(
 ) -> Coroutine[Any, Any, None]:
     """Reload the model instance ``obj``, as ``obj.refresh_from_db()`` with the same arguments: all fields
     that are not deferred, or ``fields``; ``from_queryset`` may also be an ``aq()`` QuerySet or an
-    ``aobjects``. Not to be
+    ``aobjects`` (a ``get()`` of its own is not called, as with ``aq(qs).aget()``). Not to be
     confused with Django's ``obj.arefresh_from_db()``, which reads on Django's own connection.
 
     A model that overrides ``refresh_from_db()`` or ``arefresh_from_db()`` raises ``NotImplementedError``

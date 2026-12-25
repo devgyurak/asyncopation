@@ -91,10 +91,12 @@ def _own_save(model: Any) -> Own | None:
     """The model's own ``save()``. ``AbstractBaseUser``'s is ported (:func:`after_save`), so it does not
     count, unless another class behind it overrides it too."""
     for position, klass in enumerate(model.__mro__):
-        value = vars(klass).get("save")
+        if "save" not in vars(klass):
+            continue
+        value = vars(klass)["save"]  # `save = None` switches it off, which is an override too
         if value is _DJANGO_SAVE:
             return None
-        if value is not None and not _is_user_save(value):
+        if not _is_user_save(value):
             return Own(position, klass, value)
     return None
 

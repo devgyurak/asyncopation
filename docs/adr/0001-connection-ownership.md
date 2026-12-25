@@ -19,6 +19,7 @@
 - Amended: 2026-12-22 (#15, PR #103) - Decision 7 (what `aiterator()` does with its stream: it holds the connection until the generator ends or is closed; with `prefetch_related` lookups on a pinned connection it opens no stream and fetches every row first; the pool size such loops need; what a nested block changes) and Validation (one new item: reading on after the block or a nested one, and a query in the loop); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-22 (#98, PR #108) - Decision 3 (the async generators on the stack when a block is opened are recorded; a step of one that another task runs inside the block is refused instead of borrowing or joining that task's own block) and Validation; approved by: to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: REJECT (one blocker: a generator's record went with its owner task), then APPROVE WITH CHANGES after the fix, the change (the eager-task limit) applied
 - Amended: 2026-12-22 (#7, PR #109) - Decision 8 (the `kill_on_cancel` key and its one connection outside the pool); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE (architect review 2026-12-23, one change applied)
+- Amended: 2026-12-25 (#115, PR #128) - Decision 8 (MySQL/MariaDB: borrows that wait because the pool is exhausted are served in the order they asked, through a semaphore in front of asyncmy's pool; `driver.close()` ends them at once) and Validation; direction approved by: maintainer (@devgyurak), 2026-12-25, this text to be confirmed at the completion of the project; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -423,7 +424,27 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    its own `waiting` counter (acquires in progress, which includes a task still opening a
    connection; PostgreSQL counts queued requests only) and reports `in_use = size - freesize`.
    Without a task boundary between `_used.add()` and the return, a timeout can never land after a
-   connection was checked out, so none leaks; no `wait_for`, `shield` or `create_task` is used. The
+   connection was checked out, so none leaks; no `wait_for`, `shield` or `create_task` is used.
+   *Amended 2026-12-25 (#115, PR #128): asyncmy's pool gives a returned connection to whoever asks next, even when
+   others have waited longer, and one that lost it goes to the end of the queue. So a borrow first takes a turn
+   from an `asyncio.Semaphore(max_size)`, and gives it back after the pool has its connection back, or when it fails
+   or is cancelled. Turns are given in the order of the requests, as `psycopg_pool` serves its queue. With a turn
+   there is always a free connection or room to open one, so nobody waits in asyncmy's queue for a returned
+   connection, and once the pool has `max_size` connections they too are taken in that order (a health check runs
+   after that, so a later borrow whose check is faster can start its query first). While one is being
+   opened (asyncmy opens one at a time, under its lock), a borrow with a turn can wait for that lock and a later
+   one can take a returned connection first; the earlier one then opens its own, so this overtaking is bounded.
+   The semaphore belongs to one `open()`: a borrow that outlives `close()` has no turn of the next pool.
+   `driver.close()` ends the borrows waiting for a turn at once with `OperationalError` ("the connection pool ... is
+   closed"), also as `psycopg_pool` (one that waits for the lock ends when that connection is open); before, they
+   waited until a connection came back or `close()` gave up on it. `asyncopation.close(timeout)` still serves
+   waiting borrows until its timeout, because they count as in flight (Decision 10a). The price: a returned
+   connection goes to the first waiter and is idle until that task runs, where asyncmy would let the task that
+   returned it borrow again at once. Measured on 2026-12-25 (medians, load benchmark, 50 users on 4 workers of 10
+   connections, before and after): p95 of `gather` 39 -> 22 ms on MySQL and 30 -> 20 ms on MariaDB, of `nplus1` 43 -> 31
+   and 35 -> 27 ms (five runs each), of `write` 19 -> 15 and 24 -> 17 ms (ten pairs of runs); throughput without a clear
+   change; p50 of `write` about 1.2 ms higher; about 0.3 us more client CPU per borrow. Not chosen: waiting for a change in asyncmy (its pool wakes waiters late on
+   purpose), and a pool of our own (connecting, recycling and closing would be ours to maintain).* The
    pool options are **not** in `OPTIONS` (Django's MySQL backend forwards every `OPTIONS` key to
    `MySQLdb.connect`, so a `pool` key would break the sync backend on the same alias) but in
    `DATABASES[alias]["ASYNCOPATION"]["pool"]`, a top-level key Django ignores: `min_size`,
@@ -432,8 +453,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    which is not a total lifetime like PostgreSQL's `max_lifetime`); PostgreSQL rejects the key; unknown keys, bad types and `min_size > max_size` raise `ImproperlyConfigured`.
    `OPTIONS` itself is validated against `asyncmy.connect`'s signature (unknown keys, such as
    mysqlclient-only ones, raise `ImproperlyConfigured`; `stmt_cache_size > 0` is rejected because
-   asyncmy's prepared-statement path ignores `conv`). `driver.close()` is `pool.close()`, a bounded
-   `wait_closed()`, then `terminate()`. Transactions: `begin()` is `BEGIN` on an autocommit connection; when the server ends the transaction itself (deadlock rollback, DDL implicit commit) the next statement starts a new one, like Django's `autocommit = False` (ADR-0003 Decision 5). *Amended 2026-11-26 (#7, PR #70): that is now done as described in the ADR-0003 Decision 5 amendment of that date (after a server-ended transaction the session switches to `SET autocommit = 0`, restored on commit, rollback and release; the next statement is not a second `BEGIN`; a failed `COMMIT`, `ROLLBACK` or autocommit restore discards the connection).* A statement cancelled in flight makes asyncmy close that
+   asyncmy's prepared-statement path ignores `conv`). `driver.close()` is `pool.close()`, the end of the waiting
+   borrows (*added 2026-12-25 (#115, PR #128), see above*), a bounded `wait_closed()`, then `terminate()`. Transactions: `begin()` is `BEGIN` on an autocommit connection; when the server ends the transaction itself (deadlock rollback, DDL implicit commit) the next statement starts a new one, like Django's `autocommit = False` (ADR-0003 Decision 5). *Amended 2026-11-26 (#7, PR #70): that is now done as described in the ADR-0003 Decision 5 amendment of that date (after a server-ended transaction the session switches to `SET autocommit = 0`, restored on commit, rollback and release; the next statement is not a second `BEGIN`; a failed `COMMIT`, `ROLLBACK` or autocommit restore discards the connection).* A statement cancelled in flight makes asyncmy close that
    connection (the server keeps running the query: asyncmy sends no `KILL`; *amended 2026-12-22 (#7,
    PR #109): unless `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` is true, the second key next to
    `pool`, ADR-0003 Decision 7; the driver then holds at most one connection more than `max_size`, from the first KILL on*), so a cancel costs a
@@ -564,7 +585,13 @@ outer `async_atomic`. Leak checks use the registry pool stats from ADR-0004.
 - integration: a `create_task` child querying after the block exited raises
 - integration: a savepoint opened from a `TaskGroup` child raises
 - integration: a statement cancelled mid-query discards the connection (pool stats unchanged)
-- *Added 2026-11-25 (#7, PR #70):* integration (MySQL, MariaDB; run on every supported Python, since `asyncio.timeout` / `uncancel` behaviour differs between versions): acquires that time out or are cancelled while the pool is exhausted or opening a connection, in a stress run with many tasks and timeouts near completion, leave `size == freesize + borrowed` and no connection leaked (counted per run, through the connection ids the pool opened); `max_waiting` and `CONN_HEALTH_CHECKS` behave as the implementation note says. The pool wrapper relies on asyncmy's pool internals (`_acquire` has no await between taking a connection and returning it, `release()` discards a closed connection or one released inside a transaction, the `RuntimeError` text `closing pool`): the dependency is `asyncmy>=0.2.18,<0.3` (a new minor must be re-checked) and tests pin what is observable (acquire after close, release inside a transaction, the stress run).
+- *Added 2026-11-25 (#7, PR #70):* integration (MySQL, MariaDB; run on every supported Python, since `asyncio.timeout` / `uncancel` behaviour differs between versions): acquires that time out or are cancelled while the pool is exhausted or opening a connection, in a stress run with many tasks and timeouts near completion, leave `size == freesize + borrowed` and no connection leaked (counted per run, through the connection ids the pool opened); `max_waiting` and `CONN_HEALTH_CHECKS` behave as the implementation note says. The pool wrapper relies on asyncmy's pool internals (`_acquire` has no await between taking a connection and returning it, `release()` discards a closed connection or one released inside a transaction, the `RuntimeError` text `closing pool`; *added 2026-12-25 (#115):* a pool with fewer than `maxsize` connections borrowed never waits for one to come back): the dependency is `asyncmy>=0.2.18,<0.3` (a new minor must be re-checked) and tests pin what is observable (acquire after close, release inside a transaction, the stress run).
+- *Added 2026-12-25 (#115, PR #128):* unit (asyncmy's own pool, scripted connections) and integration (MySQL, MariaDB):
+  with every connection borrowed, a later borrow never overtakes a waiting one, and waiting ones are served in
+  their order; `driver.close()` ends them before the borrowed connection is back. Integration: after the stress run
+  `max_size` connections can be borrowed at once (a lost turn does not show in the pool counters). Unit only: a
+  borrow that is cancelled (also in the tick its turn comes), times out, or fails while connecting, pinging,
+  resetting or giving back leaves exactly one turn to the next; borrows are all served while the pool grows
 - integration (*added 2026-11-25 (#5, PR #61)*): a statement cancelled inside a pinned transaction
   makes later statements raise `TransactionManagementError` and leaving the pin discards the
   connection; a cancel while waiting in `getconn`, and a cancel racing the acquisition, return the

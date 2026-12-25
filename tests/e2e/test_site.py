@@ -3,7 +3,12 @@
 import pytest
 
 from harness.seed import N_BOOKS
-from tests.support.e2e_deletes import author_to_delete, rows_left
+from tests.support.e2e_deletes import (
+    account_to_delete,
+    author_to_delete,
+    authors_of_the_posts,
+    rows_left,
+)
 from tests.support.transaction.live_orders import post_concurrent_orders, post_one_order
 
 PREFIXES = [
@@ -111,6 +116,20 @@ async def test_deleting_an_author_deletes_its_cascade(http, writable_db, prefix,
         author.per_model,
     )
     assert await rows_left(author.pk) == (False, False)
+
+
+@pytest.mark.parametrize("block", [False, True], ids=["alone", "in-a-block"])
+@pytest.mark.parametrize("prefix", PREFIXES)
+async def test_deleting_an_account_gives_its_posts_to_the_sentinel(
+    http, writable_db, prefix, block
+):
+    # given: `on_delete=SET(get_sentinel_account)`, which queries (ADR-0023)
+    account = await account_to_delete()
+    # when
+    response = await http.post(f"{prefix}/accounts/{account}/delete/", json={"block": block})
+    # then
+    assert (response.status_code, response.json()["total"]) == (200, 1)
+    assert await authors_of_the_posts() == ["deleted", "deleted"]
 
 
 @pytest.mark.parametrize("prefix", PREFIXES)

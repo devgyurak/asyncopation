@@ -9,7 +9,7 @@ Each checks what it refuses when it is called and returns the coroutine that doe
 
 from __future__ import annotations
 
-import inspect
+import sys
 from collections.abc import Callable, Coroutine, Iterable
 from typing import Any
 
@@ -19,6 +19,8 @@ from asyncopation._django import create as dc
 from asyncopation._django import query as dq
 from asyncopation._django import save as ds
 from asyncopation._django import update as dupdate
+from asyncopation._django.overrides import next_twin
+from asyncopation._django.versions import caller_of, goes_on
 from asyncopation.engine.read import evaluate_get
 from asyncopation.engine.runner import run_core, run_scopeless_core
 from asyncopation.engine.write import update_queryset_core
@@ -34,7 +36,7 @@ from asyncopation.writes.save import save_core
 __all__ = [
     "asave",
     "asave_base",
-    "asave_override",
+    "asave_port",
     "bulk_create",
     "bulk_update",
     "check_create",
@@ -60,7 +62,7 @@ def asave(
     ``async_atomic`` block.
 
     A model that overrides ``save()`` needs its async twin, an ``asave()`` decorated with
-    :func:`asave_override`, which this function then calls; without one it raises
+    :func:`asyncopation.async_override`, which this function then calls; without one it raises
     ``NotImplementedError`` when called, before the coroutine exists."""
     ds.refuse_not_a_model(obj, "asave()")
     if ds.own_asave(type(obj), "asave()"):
@@ -88,11 +90,34 @@ def asave_base(
     force_update: bool = False,
     using: str | None = None,
     update_fields: Iterable[str] | None = None,
+    behind: type | None = None,
 ) -> Coroutine[Any, Any, None]:
     """The base implementation of :func:`asave`, for a model's own ``asave()`` to call where its
-    ``save()`` calls ``super().save()``. Everyone else calls ``asave(obj)``, which runs the override."""
+    ``save()`` calls ``super().save()``: the ``asave()`` of the next class behind the one the call is written in,
+    or else Asyncopation's. ``behind`` names that class for a call from outside of the model's classes. Everyone
+    else calls ``asave(obj)``, which runs the override."""
     ds.refuse_not_a_model(obj, "asave_base()")
-    ds.own_asave(type(obj), "asave_base()")
+    given = {
+        "force_insert": force_insert,
+        "force_update": force_update,
+        "using": using,
+        "update_fields": update_fields,
+    }
+    parent = next_twin(
+        type(obj),
+        "save",
+        caller_of(sys._getframe(1), type(obj).__mro__, behind),
+        is_ported=ds.is_user_save,
+    )
+    if parent is not None:
+        return goes_on(parent, obj).asave(**ds.given_options(given))
+    return asave_port(obj, **given)
+
+
+def asave_port(
+    obj: Any, *, force_insert: Any, force_update: bool, using: str | None, update_fields: Any
+) -> Coroutine[Any, Any, None]:
+    """The port of ``Model.save``, behind every ``asave()`` of the model: ``AsyncModel.asave()`` ends here."""
     ds.refuse_steps(type(obj), "asave_base()")
     return _save(
         obj,
@@ -101,23 +126,6 @@ def asave_base(
         using=using,
         update_fields=update_fields,
     )
-
-
-def asave_override[F: Callable[..., Coroutine[Any, Any, None]]](method: F) -> F:
-    """Mark a model's ``async def asave(self, **kwargs)`` as the async twin of its ``save()``::
-
-        class Article(models.Model):
-            @asyncopation.asave_override
-            async def asave(self, **kwargs):
-                self.slug = slugify(self.title)
-                await asyncopation.asave_base(self, **kwargs)
-
-    ``asave(obj)`` and ``acreate()`` call it. It must not call ``super().asave()`` unless that is another
-    marked override: Django's ``Model.asave`` saves in a thread, on Django's own connection."""
-    if not inspect.iscoroutinefunction(method):
-        raise TypeError("asave_override decorates an `async def asave(self, ...)` method")
-    ds.mark_override(method)
-    return method
 
 
 async def _save(
@@ -135,18 +143,42 @@ async def _save(
     ds.after_save(obj)
 
 
+async def _call_version(
+    manager: Any,
+    queryset: Any,
+    version: dc.Version,
+    name: str,
+    args: tuple[Any, ...] = (),
+    kwargs: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
+) -> Any:
+    """Await the project's own ``a<name>()`` (ADR-0023); a related manager adds its relation to ``kwargs`` first.
+    ``options`` are passed on when they were given."""
+    kwargs = {} if kwargs is None else kwargs
+    using = None
+    if manager is not None and dc.adds_relation(manager, name):
+        _, using = dc.create_target(manager, queryset, kwargs, drop_prefetched=name == "create")
+    target = dc.version_target(manager, queryset, version, using)
+    return await getattr(target, f"a{name}")(*args, **ds.given_options(options or {}), **kwargs)
+
+
 def create(
-    manager: Any, queryset: Any, fetch_mode: Any, kwargs: dict[str, Any]
+    manager: Any, queryset: Any, fetch_mode: Any, kwargs: dict[str, Any], base: Any = None
 ) -> Coroutine[Any, Any, Any]:
     """``queryset.create(**kwargs)``, or the ``create`` of the ``manager`` it came from."""
-    own_asave = check_create(manager, queryset, "create")
+    version, own_asave = check_create(manager, queryset, "create", base)
+    if version is not None:
+        return _call_version(manager, queryset, version, "create", kwargs=kwargs)
     return _create(manager, queryset, fetch_mode, kwargs, own_asave=own_asave)
 
 
-def check_create(manager: Any, queryset: Any, name: str) -> bool:
-    """The refusals of a method that creates objects; whether the model has its own ``asave()``."""
-    dc.refuse_overrides(manager, queryset, name)
-    return refuse_model(queryset.model, f"a{name}()")
+def check_create(
+    manager: Any, queryset: Any, name: str, base: Any = None
+) -> tuple[dc.Version | None, bool]:
+    """The refusals of a method that creates objects: whose version of it runs, and, when none does, whether
+    the model has its own ``asave()``."""
+    version = dc.version_layer(manager, queryset, name, base=base)
+    return version, version is None and refuse_model(queryset.model, f"a{name}()")
 
 
 def refuse_model(model: Any, what: str) -> bool:
@@ -178,10 +210,20 @@ async def _create_on(
 
 
 def get_or_create(
-    manager: Any, queryset: Any, fetch_mode: Any, defaults: Any, kwargs: dict[str, Any]
+    manager: Any,
+    queryset: Any,
+    fetch_mode: Any,
+    defaults: Any,
+    kwargs: dict[str, Any],
+    base: Any = None,
 ) -> Coroutine[Any, Any, tuple[Any, bool]]:
     """``queryset.get_or_create(defaults, **kwargs)``, or that of the ``manager`` it came from."""
-    own_asave = check_create(manager, queryset, "get_or_create")
+    version, own_asave = check_create(manager, queryset, "get_or_create", base)
+    if version is not None:
+        options = {"defaults": defaults}
+        return _call_version(
+            manager, queryset, version, "get_or_create", kwargs=kwargs, options=options
+        )
     return _get_or_create(manager, queryset, fetch_mode, defaults, kwargs, own_asave=own_asave)
 
 
@@ -221,7 +263,10 @@ async def _get_or_create_on(
         try:
             async with async_atomic(using):
                 params = dict(dc.resolve_callables(params))
-                obj = await _create_on(model, using, fetch_mode, params, own_asave=own_asave)
+                if dc.queryset_version(queryset, "create"):
+                    obj = await queryset.acreate(**params)
+                else:
+                    obj = await _create_on(model, using, fetch_mode, params, own_asave=own_asave)
             return obj, True
         except IntegrityError:
             try:
@@ -238,10 +283,16 @@ def update_or_create(
     defaults: Any,
     create_defaults: Any,
     kwargs: dict[str, Any],
+    base: Any = None,
 ) -> Coroutine[Any, Any, tuple[Any, bool]]:
     """``queryset.update_or_create(defaults, create_defaults, **kwargs)``, or that of the ``manager`` it
     came from."""
-    own_asave = check_create(manager, queryset, "update_or_create")
+    version, own_asave = check_create(manager, queryset, "update_or_create", base)
+    if version is not None:
+        options = {"defaults": defaults, "create_defaults": create_defaults}
+        return _call_version(
+            manager, queryset, version, "update_or_create", kwargs=kwargs, options=options
+        )
     return _update_or_create(
         manager, queryset, fetch_mode, defaults, create_defaults, kwargs, own_asave=own_asave
     )
@@ -264,14 +315,13 @@ async def _update_or_create(
     async with async_atomic(using):
         # Lock the row so that a concurrent update is blocked until update_or_create() has performed its
         # save.
-        obj, created = await _get_or_create_on(
-            queryset.using(using).select_for_update(),
-            using,
-            fetch_mode,
-            create_defaults,
-            kwargs,
-            own_asave=own_asave,
-        )
+        locked = queryset.using(using).select_for_update()
+        if dc.queryset_version(locked, "get_or_create"):
+            obj, created = await locked.aget_or_create(create_defaults, **kwargs)
+        else:
+            obj, created = await _get_or_create_on(
+                locked, using, fetch_mode, create_defaults, kwargs, own_asave=own_asave
+            )
         if created:
             return obj, created
         for name, value in dc.resolve_callables(update_defaults):
@@ -282,11 +332,30 @@ async def _update_or_create(
 
 
 def update(
-    manager: Any, queryset: Any, values: dict[str, Any], updated: Callable[[], None]
+    manager: Any,
+    queryset: Any,
+    values: dict[str, Any],
+    updated: Callable[[], None],
+    base: Any = None,
 ) -> Coroutine[Any, Any, int]:
     """``queryset.update(**values)``; ``updated`` is called after it."""
-    dc.refuse_overrides(manager, queryset, "update")
+    version = dc.version_layer(manager, queryset, "update", base=base)
+    if version is not None:
+        return _update_with(manager, queryset, version, values, updated)
     return _update(queryset, values, updated)
+
+
+async def _update_with(
+    manager: Any,
+    queryset: Any,
+    version: dc.Version,
+    values: dict[str, Any],
+    updated: Callable[[], None],
+) -> Any:
+    rows = await dc.version_target(manager, queryset, version, None).aupdate(**values)
+    dupdate.clear_result_cache(queryset)  # the version may have worked on a clone
+    updated()
+    return rows
 
 
 async def _update(queryset: Any, values: dict[str, Any], updated: Callable[[], None]) -> int:
@@ -297,10 +366,15 @@ async def _update(queryset: Any, values: dict[str, Any], updated: Callable[[], N
 
 
 def bulk_update(
-    manager: Any, queryset: Any, objs: Any, fields: Any, batch_size: int | None
+    manager: Any, queryset: Any, objs: Any, fields: Any, batch_size: int | None, base: Any = None
 ) -> Coroutine[Any, Any, int]:
     """``queryset.bulk_update(objs, fields, batch_size)``."""
-    dc.refuse_overrides(manager, queryset, "bulk_update")
+    version = dc.version_layer(manager, queryset, "bulk_update", base=base)
+    if version is not None:
+        options = {"batch_size": batch_size}
+        return _call_version(
+            manager, queryset, version, "bulk_update", (objs, fields), options=options
+        )
     return _bulk_update(queryset, objs, fields, batch_size)
 
 
@@ -322,9 +396,19 @@ def bulk_create(
     update_conflicts: bool,
     update_fields: Any,
     unique_fields: Any,
+    base: Any = None,
 ) -> Coroutine[Any, Any, Any]:
     """``queryset.bulk_create(objs, ...)``."""
-    dc.refuse_overrides(manager, queryset, "bulk_create")
+    version = dc.version_layer(manager, queryset, "bulk_create", base=base)
+    if version is not None:
+        options = {
+            "batch_size": batch_size,
+            "ignore_conflicts": ignore_conflicts,
+            "update_conflicts": update_conflicts,
+            "update_fields": update_fields,
+            "unique_fields": unique_fields,
+        }
+        return _call_version(manager, queryset, version, "bulk_create", (objs,), options=options)
     return _bulk_create(
         queryset, objs, batch_size, ignore_conflicts, update_conflicts, update_fields, unique_fields
     )

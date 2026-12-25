@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from asyncopation import aq, asave, asave_base, asave_override
+from asyncopation import aq, asave, asave_base, async_override
 from harness.catalog.models import Article
 from tests.support.writes.fake import named_owner
 from tests.support.writes.models import (
@@ -65,7 +65,7 @@ OVERRIDDEN_IN_A_QUERYSET = [
 def test_asave_refuses_a_model_whose_own_save_would_be_skipped(model, problem):
     # when / then
     with pytest.raises(
-        NotImplementedError, match=rf"^asave\(\) of a .*{re.escape(problem)}.*asave_override"
+        NotImplementedError, match=rf"^asave\(\) of a .*{re.escape(problem)}.*async_override"
     ):
         asave(model(name="n"))
 
@@ -79,10 +79,10 @@ def test_acreate_refuses_a_model_whose_own_save_would_be_skipped(model, problem)
         objects.acreate(name="n")
 
 
-@pytest.mark.parametrize(("model", "problem"), SKIPPED_SAVES)
-def test_asave_base_refuses_a_model_whose_own_save_would_be_skipped(model, problem):
+@pytest.mark.parametrize("model", [OwnSave, InheritsOwnSave, UnmarkedAsave, NewerSave])
+def test_asave_base_refuses_a_model_whose_own_save_would_be_skipped(model):
     # when / then
-    with pytest.raises(NotImplementedError, match=re.escape(problem)):
+    with pytest.raises(NotImplementedError, match=r"overrides save\(\)|has an asave\(\)"):
         asave_base(model(name="n"))
 
 
@@ -161,7 +161,7 @@ def test_acreate_refuses_a_queryset_class_that_overrides_it(name):
     # given
     objects = aq(custom_queryset(name))
     # when / then
-    with pytest.raises(NotImplementedError, match=rf"overrides {name}\(\)"):
+    with pytest.raises(NotImplementedError, match=rf"(overrides|defines an) {name}\(\)"):
         objects.acreate(name="n")
 
 
@@ -170,7 +170,7 @@ def test_abulk_create_refuses_a_queryset_class_that_overrides_a_step_of_it(name)
     # given
     objects = aq(custom_queryset(name))
     # when / then
-    with pytest.raises(NotImplementedError, match=rf"overrides {name}\(\)"):
+    with pytest.raises(NotImplementedError, match=rf"(overrides|defines an) {name}\(\)"):
         objects.abulk_create([Plain(name="n")])
 
 
@@ -179,7 +179,9 @@ def test_acreate_refuses_a_manager_that_overrides_it(name):
     # given
     objects = aq(custom_manager(name))
     # when / then
-    with pytest.raises(NotImplementedError, match=rf"CustomManager.* overrides {name}\(\)"):
+    with pytest.raises(
+        NotImplementedError, match=rf"CustomManager (overrides|defines an) {name}\(\)"
+    ):
         objects.acreate(name="n")
 
 
@@ -188,7 +190,9 @@ def test_abulk_create_refuses_a_manager_that_overrides_it(name):
     # given
     objects = aq(custom_manager(name))
     # when / then
-    with pytest.raises(NotImplementedError, match=rf"CustomManager.* overrides {name}\(\)"):
+    with pytest.raises(
+        NotImplementedError, match=rf"CustomManager (overrides|defines an) {name}\(\)"
+    ):
         objects.abulk_create([Plain(name="n")])
 
 
@@ -229,7 +233,9 @@ def test_a_write_refuses_a_queryset_class_that_overrides_what_django_runs(method
     # given
     objects = aq(custom_queryset(overridden))
     # when / then
-    with pytest.raises(NotImplementedError, match=rf"^{method}\(\).*overrides {overridden}\(\)"):
+    with pytest.raises(
+        NotImplementedError, match=rf"^{method}\(\).*(overrides|defines an) {overridden}\(\)"
+    ):
         getattr(objects, method)(*ARGUMENTS.get(method, ()))
 
 
@@ -238,7 +244,9 @@ def test_a_write_refuses_a_manager_that_overrides_it(method, overridden):
     # given
     objects = aq(custom_manager(overridden))
     # when / then
-    with pytest.raises(NotImplementedError, match=rf"CustomManager.* overrides {overridden}\(\)"):
+    with pytest.raises(
+        NotImplementedError, match=rf"CustomManager (overrides|defines an) {overridden}\(\)"
+    ):
         getattr(objects, method)(*ARGUMENTS.get(method, ()))
 
 
@@ -249,7 +257,7 @@ def test_a_save_takes_one_model_instance(entry):
         entry([Plain(name="n")])
 
 
-def test_asave_override_decorates_a_coroutine_function():
+def test_async_override_decorates_a_coroutine_function():
     # when / then
     with pytest.raises(TypeError, match="async def"):
-        asave_override(Article.save)  # ty: ignore[invalid-argument-type]
+        async_override(Article.save)  # ty: ignore[invalid-argument-type]

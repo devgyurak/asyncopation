@@ -13,12 +13,23 @@ from typing import Any
 
 from django.db.models import Model
 
+from asyncopation._django.versions import (
+    Caller,
+    Place,
+    is_marked,
+    next_version,
+    place_of,
+)
+
 __all__ = [
     "ASYNC_MODEL",
     "Own",
     "bypassed",
     "is_async_model",
     "nearest",
+    "next_behind_the_mixin",
+    "next_twin",
+    "own_twin",
     "refuse_bypassed",
     "refuse_own",
 ]
@@ -83,7 +94,7 @@ def bypassed(
         if twin not in (None, _DJANGO_S[f"a{sync}"]) and not _is_the_mixin(klass):
             if stands_for_all(twin):
                 return None
-            if is_async_model(klass):
+            if is_async_model(klass) or is_marked(twin):
                 free.append(klass)
         if sync in vars(klass) and not is_ported(own):
             # Every twin that could be the one of this override is spent: which of them it is, nobody can tell.
@@ -94,26 +105,112 @@ def bypassed(
     return None
 
 
-def refuse_own(model: Any, sync: str, advice: str, *, what: str | None = None) -> None:
-    """``NotImplementedError`` for ``what`` (``a<sync>()``) when the model overrides ``sync()`` or its ``a``-twin, which the port of
+def refuse_own(model: Any, sync: str, advice: str) -> None:
+    """``NotImplementedError`` when the model overrides ``sync()`` or its ``a``-twin, which the port of
     Django's method would bypass."""
     for name in (sync, f"a{sync}"):
         if nearest(model, name) is not None:
             raise NotImplementedError(
-                f"{what or f'a{sync}()'} of a {model.__name__}: the model overrides {name}(), which"
+                f"a{sync}() of a {model.__name__}: the model overrides {name}(), which"
                 f" asyncopation's port of Django's Model.{sync} would bypass; {advice}"
             )
 
 
+def own_twin(model: Any, sync: str, what: str) -> bool:
+    """Whether ``what`` on a ``model`` instance is the work of the model's own ``a<sync>()`` (ADR-0023 Decision
+    3). ``NotImplementedError`` when the model has code of its own that would be skipped."""
+    own, twin = nearest(model, sync), nearest(model, f"a{sync}")
+    if twin is None:
+        if own is None:
+            return False
+        problem = f"overrides {sync}(), which asyncopation cannot run on the event loop"
+    elif not (is_marked(twin.value) or is_async_model(twin.klass)):
+        problem = f"defines an a{sync}() that is not marked with `@asyncopation.async_override`"
+    elif own is not None and own.position < twin.position:
+        problem = f"overrides {sync}() below the class whose a{sync}() it inherits"
+    else:
+        return True
+    raise NotImplementedError(
+        f"{what} of a {model.__name__}: the model {problem}, and asyncopation does not skip it; define"
+        f" `async def a{sync}(self, ...)` on the model, decorated with `@asyncopation.async_override`, that calls"
+        f" `await asyncopation.a{sync}_base(self, ...)` for the base implementation"
+    )
+
+
+def next_twin(
+    model: Any, sync: str, caller: Caller, *, is_ported: Callable[[Any], bool] = lambda own: False
+) -> type | None:
+    """The class whose ``super().a<sync>()`` is the version that ``a<sync>_base()`` goes on with; None: it is the
+    base implementation's turn (see :func:`asyncopation._django.versions.next_version`)."""
+    what = f"a{sync}_base()"
+    place = place_of(model.__mro__, sync, caller, what)
+    return _next(model, sync, what, place, is_ported)
+
+
+def next_behind_the_mixin(
+    model: Any, sync: str, caller: Caller, *, is_ported: Callable[[Any], bool] = lambda own: False
+) -> bool:
+    """Whether ``AsyncModel.a<sync>()``, called by ``caller``, hands over to a version of a class behind it. The
+    refusals are those of ``a<sync>_base()``. Without an ``a<sync>()`` in front of the mixin it is the method of the
+    model itself that is called, wherever the call stands."""
+    classes, what = model.__mro__, f"a{sync}()"
+    # 0: `AsyncModel.adelete(obj)` of a model that does not derive from it
+    mixin = next((at for at, klass in enumerate(classes) if _is_the_mixin(klass)), 0)
+    front = [at for at, klass in enumerate(classes[:mixin]) if f"a{sync}" in vars(klass)]
+    place = Place(-1)
+    if front:
+        # `super()` arrives here from the last of them, or from a class between that and the mixin.
+        within = range(front[-1], mixin)
+        found = place_of(classes, sync, caller, what, within=within)
+        place = found or Place(front[-1])
+    return _next(model, sync, what, place, is_ported) is not None
+
+
+def _next(
+    model: Any, sync: str, what: str, place: Place | None, is_ported: Callable[[Any], bool]
+) -> type | None:
+    return next_version(
+        model.__mro__,
+        sync,
+        lambda value, name: value is _DJANGO_S[name],
+        what,
+        place,
+        ignored=_is_the_mixin,
+        counts=lambda klass, twin: is_marked(twin) or is_async_model(klass),
+        is_ported=is_ported,
+        # ADR-0014 Decision 2: a `save()` of another package has no other way out.
+        stands_for_all=lambda twin: sync == "save" and is_marked(twin),
+        advice=lambda klass: _advice(model, sync, klass),
+        unmarked="does not derive from AsyncModel and is not marked with `@asyncopation.async_override`",
+    )
+
+
+def _advice(model: Any, sync: str, klass: type) -> str:
+    twin = f"a{sync}"
+    if vars(klass).get(twin) not in (None, _DJANGO_S[twin]):
+        return f"derive {klass.__name__} from AsyncModel, so that its {twin}() counts"
+    base = (
+        f"await super().{twin}(...)"
+        if is_async_model(model)
+        else f"await asyncopation.{twin}_base(self, ...)"
+    )
+    marked = "" if is_async_model(model) else ", decorated with `@asyncopation.async_override`"
+    return (
+        f"define `async def {twin}(self, ...)` in {klass.__name__}{marked}, which calls `{base}` for the base"
+        " implementation"
+    )
+
+
 def refuse_bypassed(model: Any, sync: str) -> None:
-    """``NotImplementedError`` when ``AsyncModel.a<sync>()`` would leave out code of the model: a
-    ``sync()`` without an ``a<sync>()`` that stands for it, or an ``a<sync>()`` of a class behind the mixin."""
+    """``NotImplementedError`` when the base implementation would leave out code of the model: a ``sync()``
+    without an ``a<sync>()`` that stands for it, or an unmarked ``a<sync>()`` of a class behind the mixin."""
     twin = f"a{sync}"
     behind = nearest(model, twin, behind_the_mixin=True)
-    if behind is not None:
+    if behind is not None and not is_marked(behind.value):
         raise NotImplementedError(
             f"{twin}() of a {model.__name__}: {behind.klass.__name__}, which does not derive from"
-            f" AsyncModel, overrides {twin}(), and asyncopation does not skip it; derive it from AsyncModel"
+            f" AsyncModel, overrides {twin}(), and asyncopation does not skip it; derive it from AsyncModel or"
+            " mark the method with `@asyncopation.async_override`"
         )
     own = bypassed(model, sync)
     if own is None:

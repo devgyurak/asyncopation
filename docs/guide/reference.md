@@ -19,8 +19,11 @@ with an underscore, is internal and may change without notice.
 | `AFETCH_PEERS`, `AFETCH_ONE` | load for every object of the same query, or for this one only |
 | `AsyncFetch()` | `afetch = AsyncFetch()` on a model gives `await obj.afetch(name)`; `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing.md) |
-| `await asave_base(obj, ...)` | what a model's own `asave()` calls instead of `super().save()` |
-| `@asave_override` | marks a model's `async def asave()` as the async version of its `save()`; [`manage.py check`](writing.md#models-that-override-save) reports a model that lacks one as `asyncopation.W001` |
+| `await asave_base(obj, ..., behind=None)` | what a model's own `asave()` calls instead of `super().save()` |
+| `await adelete_base(obj, ..., behind=None)` | what a model's own `adelete()` calls instead of `super().delete()` |
+| `aq_base(queryset_or_manager, *, behind=None)` | what the async version of a [QuerySet or manager method](writing.md#queryset-and-manager-classes-with-their-own-methods) uses instead of `super()` |
+| `@async_version_of(function)` | declares the async version of a [`SET()` function, a default or an `on_delete` handler](writing.md#your-own-code-in-a-deletion) |
+| `@async_override` | marks an `async def a<name>()` of a model, QuerySet or manager class as the async version of its `<name>()`; for `save()` [`manage.py check`](writing.md#models-that-override-save) reports a model that lacks one as `asyncopation.W001` |
 | `await arefresh_from_db(obj, *, using=None, fields=None, from_queryset=None)` | [`obj.refresh_from_db()`](writing.md#reloading-an-instance) |
 | `AsyncModel` | a mixin, `class Book(AsyncModel, models.Model)`: [`obj.asave()`, `obj.adelete()` and `obj.arefresh_from_db()`](writing.md#asyncmodel-djangos-spelling) on Asyncopation's connection; `manage.py check` reports overrides without an `async def` version as `asyncopation.W001` and `asyncopation.W002` |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing.md#deleting) |

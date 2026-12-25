@@ -9,6 +9,7 @@
   `asave()`), [ADR-0013](0013-async-collector-and-adelete.md) Decision 1 (the mixin's `adelete()` is not an override) and
   [ADR-0010](0010-async-fetch-modes-afetch.md) Decision 4 (the full `refresh_from_db()`, of which it ports one call). The
   marks in those ADRs are added when this one is Accepted.
+- Amended: 2026-12-25 (#132, PR #137) - Decisions 3, 4 and 6 (`adelete(obj)` calls a model's own `adelete()`; the mark works for `adelete()` too); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
 `await book.asave()`, `book.adelete()` and `book.arefresh_from_db()` are Django's documented names. They run the
@@ -49,6 +50,9 @@ Option C.
    - an `asave()` marked with `@asave_override` stands for every `save()` from its class on (ADR-0014 Decision 2): the way out when
      a class of another package has a `save()` only. There is no such mark for the other two methods; a twin that does the
      work itself, with `aq(...)` in place of `super()`, never reaches the check;
+     *Amended 2026-12-25 (#132, PR #137): the mark, now `@async_override`, works for `adelete()` too, for one override like a twin; `adelete_base()` makes
+     the same check. A twin stands for an override only while it runs: a method of another name that calls `super().adelete()` goes on behind its class, and an override there is refused. The class is that of the code which makes the call, not of the one that awaits it
+     ([ADR-0023](0023-declared-async-overrides.md) Decision 3);*
    - an `asave()` marked with `@asave_override` in a class behind the mixin is called, with the arguments that were given;
    - any other twin in a class behind the mixin is refused: it would end in Django's method.
 
@@ -56,6 +60,8 @@ Option C.
    it raises.
 4. **The functions stay strict.** `adelete(obj)` and `arefresh_from_db(obj)` refuse a model with a method of its own, as
    before: the caller calls that method. The mixin's own methods do not count as such.
+   *Amended 2026-12-25 (#132, PR #137): `adelete(obj)` calls the model's own `adelete()` when it is a twin or marked, as `asave(obj)` does, and refuses only what
+   would be skipped; W002 (Decision 6) follows. `arefresh_from_db(obj)` is unchanged ([ADR-0023](0023-declared-async-overrides.md)).*
 5. **`arefresh_from_db(obj, *, using, fields, from_queryset)`** is a function too. It is Django's method around one `get()`;
    `from_queryset` may be an `aq()` QuerySet or an `aobjects`. A `get()` of the project's own QuerySet class is not called, as with
    `aq(qs).aget()`. What a refresh writes is not checked against changes other tasks made while

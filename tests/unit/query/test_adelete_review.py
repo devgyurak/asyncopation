@@ -79,7 +79,7 @@ from tests.support.object_models import OwnAdeleted, Plain
         pytest.param(
             lambda: aq(soft_delete_queryset(AsyncSoftDeleteQuerySet)),
             "AsyncSoftDeleteQuerySet",
-            "overrides adelete()",
+            "defines an adelete()",
             id="adelete-override",
         ),
         pytest.param(
@@ -104,7 +104,7 @@ from tests.support.object_models import OwnAdeleted, Plain
         pytest.param(
             lambda: aq(soft_delete_queryset(InheritedAsyncSoftDeleteQuerySet)),
             "InheritedAsyncSoftDeleteQuerySet",
-            "overrides adelete()",
+            "defines an adelete()",
             id="inherited-adelete-override",
         ),
         pytest.param(
@@ -124,31 +124,7 @@ def test_adelete_refuses_a_queryset_class_that_overrides_delete_when_called_with
     # place of the user's delete()
     with pytest.raises(NotImplementedError) as raised:
         wrapper.adelete()
-    assert missing_words(raised.value, (class_name, method, "#22")) == []
-
-
-@pytest.mark.parametrize(
-    ("wrap", "advice"),
-    [
-        pytest.param(lambda: aq(soft_delete_queryset()), "call that delete()", id="delete"),
-        pytest.param(
-            lambda: aq(soft_delete_queryset(AsyncSoftDeleteQuerySet)),
-            "call that adelete()",
-            id="adelete",
-        ),
-        # Django's QuerySet.delete() reaches the override through Collector.delete
-        pytest.param(
-            lambda: aq(soft_delete_queryset(RawDeleteQuerySet)), "call delete()", id="raw-delete"
-        ),
-    ],
-)
-def test_adelete_refusal_of_an_override_names_the_method_to_call_instead(no_sql, wrap, advice):
-    # given
-    wrapper = wrap()
-    # when / then
-    with pytest.raises(NotImplementedError) as raised:
-        wrapper.adelete()
-    assert missing_words(raised.value, (advice,)) == []
+    assert missing_words(raised.value, (class_name, method, "async def adelete")) == []
 
 
 @pytest.mark.parametrize(
@@ -253,9 +229,9 @@ def test_aobjects_adelete_of_a_manager_that_defines_adelete_names_the_manager_s_
     assert missing_words(raised.value, words) == []
 
 
-def test_adelete_refusal_of_a_soft_delete_queryset_names_aupdate(no_sql):
+def test_adelete_refusal_of_a_soft_delete_queryset_names_the_way_out(no_sql):
     # given
     wrapper = aq(soft_delete_queryset())
     # when / then
-    with pytest.raises(NotImplementedError, match=r"aupdate\(deleted_at="):
+    with pytest.raises(NotImplementedError, match=r"aq_base\(self\)\.adelete"):
         wrapper.adelete()

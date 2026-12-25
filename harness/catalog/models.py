@@ -41,7 +41,17 @@ from django.db import models
 from django.db.models import F
 from django.db.models.functions import Now
 
-from asyncopation import AsyncFetch, AsyncModel, AsyncObjects, asave_base, asave_override
+from asyncopation import (
+    AsyncFetch,
+    AsyncModel,
+    AsyncObjects,
+    adelete_base,
+    aq,
+    aq_base,
+    asave_base,
+    async_override,
+    async_version_of,
+)
 
 
 class PublisherManager(models.Manager):
@@ -599,7 +609,7 @@ class Article(models.Model):
         self.slug = self.title.lower().replace(" ", "-")
         super().save(*args, **kwargs)
 
-    @asave_override
+    @async_override
     async def asave(self, *args: Any, **kwargs: Any) -> None:
         self.slug = self.title.lower().replace(" ", "-")
         await asave_base(self, *args, **kwargs)
@@ -663,3 +673,148 @@ class Membership(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["person", "club"], name="one_membership")]
+
+
+# -- deletions that run code of the project (#132, ADR-0023) ------------------------------------------------
+class Account(models.Model):
+    """What the rows below refer to; ``notes`` are deleted softly by a relation write, physically by a cascade."""
+
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=30, unique=True)
+    notes = GenericRelation("SoftNote")
+
+
+def get_sentinel_account() -> Account:
+    """The function of Django's documentation of ``SET()``: it queries, and creates the row it answers."""
+    return Account.objects.get_or_create(name="deleted")[0]
+
+
+@async_version_of(get_sentinel_account)
+async def aget_sentinel_account() -> Account:
+    account, _ = await Account.aobjects.aget_or_create(name="deleted")
+    return account
+
+
+def default_account() -> Any:
+    """The default of a foreign key may be an object: Django takes its key."""
+    return Account.objects.get(name="default")
+
+
+@async_version_of(default_account)
+async def adefault_account() -> Any:
+    return await Account.aobjects.aget(name="default")
+
+
+def keep_published(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    """Deletes the drafts and gives what is published to the sentinel."""
+    published = _collect_drafts(collector, field, sub_objs)
+    if published:
+        collector.add_field_update(field, get_sentinel_account(), published)
+
+
+@async_version_of(keep_published)
+async def akeep_published(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    published = _collect_drafts(collector, field, sub_objs)
+    if published:
+        collector.add_field_update(field, await aget_sentinel_account(), published)
+
+
+def _collect_drafts(collector: Any, field: Any, sub_objs: Any) -> list[Any]:
+    drafts = [post for post in sub_objs if not post.published]
+    collector.collect(drafts, source=field.remote_field.model, source_attr=field.name)
+    return [post for post in sub_objs if post.published]
+
+
+def protect_published(collector: Any, field: Any, sub_objs: Any, using: str) -> None:
+    """Queries nothing, so it needs no async version; it calls two of Django's handlers."""
+    handler = models.PROTECT if any(post.published for post in sub_objs) else models.CASCADE
+    handler(collector, field, sub_objs, using)
+
+
+class Post(models.Model):
+    aobjects = AsyncObjects()
+
+    author = models.ForeignKey(Account, on_delete=models.SET(get_sentinel_account))  # ty: ignore[invalid-argument-type] - django-types lacks SET(function)
+    editor = models.ForeignKey(
+        Account,
+        default=default_account,
+        on_delete=models.SET_DEFAULT,
+        related_name="edited",
+    )
+    title = models.CharField(max_length=30)
+
+
+class Reply(models.Model):
+    aobjects = AsyncObjects()
+
+    account = models.ForeignKey(Account, on_delete=keep_published, related_name="replies")
+    published = models.BooleanField(default=False)
+
+
+class Vote(models.Model):
+    aobjects = AsyncObjects()
+
+    account = models.ForeignKey(Account, on_delete=protect_published, related_name="votes")
+    published = models.BooleanField(default=False)
+
+
+class TouchedQuerySet(models.QuerySet):
+    def update(self, **kwargs: Any) -> int:
+        return super().update(touched=True, **kwargs)
+
+    @async_override
+    async def aupdate(self, **kwargs: Any) -> int:
+        return await aq_base(self).aupdate(touched=True, **kwargs)
+
+
+class Touched(models.Model):
+    """Its rows are set to NULL through the QuerySet class of its base manager."""
+
+    aobjects = AsyncObjects()
+
+    account = models.ForeignKey(
+        Account, null=True, on_delete=models.SET_NULL, related_name="touched"
+    )
+    touched = models.BooleanField(default=False)
+
+    objects = TouchedQuerySet.as_manager()
+
+    class Meta:
+        base_manager_name = "objects"
+
+
+class SoftQuerySet(models.QuerySet):
+    """``delete()`` marks the rows."""
+
+    def delete(self) -> Any:
+        rows = self.update(removed=True)
+        return rows, {self.model._meta.label: rows}
+
+    @async_override
+    async def adelete(self) -> Any:
+        rows = await aq(self).aupdate(removed=True)
+        return rows, {self.model._meta.label: rows}
+
+
+class SoftNote(models.Model):
+    aobjects = AsyncObjects()
+
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.PositiveBigIntegerField()
+    target = GenericForeignKey()
+    removed = models.BooleanField(default=False)
+
+    objects = SoftQuerySet.as_manager()
+
+    def delete(self, *args: Any, **kwargs: Any) -> Any:
+        """A row that is marked already is deleted."""
+        if self.removed:
+            return super().delete(*args, **kwargs)
+        return type(self).objects.filter(pk=self.pk).delete()
+
+    @async_override
+    async def adelete(self, *args: Any, **kwargs: Any) -> Any:
+        if self.removed:
+            return await adelete_base(self, *args, **kwargs)
+        return await type(self).aobjects.filter(pk=self.pk).adelete()

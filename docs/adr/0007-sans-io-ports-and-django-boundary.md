@@ -13,6 +13,7 @@
 - Amended: 2026-12-22 (#17, PR #102) - Decision 1 (a third scopeless request, `InScope(alias, call)`; an `Evaluate` runs the `prefetch_related` lookups of its QuerySet) and Decision 5 (the prefetch core stays in `asyncopation.engine`; the package `asyncopation.prefetch` is removed); approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-22)
 - Amended: 2026-12-22 (#20, PR #106) - Decision 1 (`Returning(query, fields)`, a request that compiles, executes and converts one statement; `Scopeless(core)`, a nested scopeless core; #21's `get_or_create` is an `async def` function, not a core) and Validation (the same); decided by [ADR-0014](0014-async-writes.md) Decisions 5, 6 and 12; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 - Amended: 2026-12-25 (#129, PR #134) - Decision 1 (the writes of related managers are `async def` functions over `async_atomic`, not cores); decided by [ADR-0021](0021-related-manager-writes.md) Decision 2; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
+- Amended: 2026-12-25 (#132, PR #137) - Decision 1 (the request `Await(call)`, served by both runners), Decision 3 and Consequences (`SET(function)` and custom handlers run); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
 Plan §4.4 requires rewriting Django code that interleaves I/O and logic as async:
@@ -134,6 +135,8 @@ differential tests of the core itself. - generator protocol is less familiar.
    *Amended 2026-12-25 (#129, PR #134): the writes of related managers are `async def` functions too
    ([ADR-0021](0021-related-manager-writes.md) Decision 2): they contain no statement of their own and compose the coroutines of
    `writes` and `deletion`, one of which may be the application's `asave()`.*
+   *Amended 2026-12-25 (#132, PR #137): `Await(call)` awaits code of the project in the task of the run and
+   outside any scope; both runners serve it ([ADR-0023](0023-declared-async-overrides.md) Decision 10).*
 2. **Fan-out.** The runner executes a `Batch` in parallel only with a borrowed executor, capped at
    a configurable width (default: pool max - 1), and sequentially with a pinned one.
 3. **Deletion.** The `Collector` core produces an inspectable plan before execution. Django's
@@ -150,6 +153,8 @@ differential tests of the core itself. - generator protocol is less familiar.
    through Django's `SKIP_COLLECTION` and skipped as in Django; `force_collection` is not ported.
    The refusal of an unsupported handler happens when the collect core reaches the relation (right
    after the `SKIP_COLLECTION` check, before `can_fast_delete` and `BatchSize`), before any write ([ADR-0013](0013-async-collector-and-adelete.md) Decision 6).*
+   *Amended 2026-12-25 (#132, PR #137): `SET(callable)` and unknown callables are not refused any more: they are called on the event loop, or
+   their declared async version is awaited ([ADR-0023](0023-declared-async-overrides.md) Decisions 5 to 7).*
 4. **Helpers.** Django helpers are reused only after an I/O audit. Known hidden I/O: the
    ContentType cache (warmed by an async port before GFK prefetch).
    *Amended 2026-11-30 (#14, PR #77): and before the GFK `afetch()` (#15): the core loads the missing `ContentType` rows with

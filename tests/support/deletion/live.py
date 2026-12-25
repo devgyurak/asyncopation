@@ -40,14 +40,13 @@ from typing import Any, cast
 
 import pytest
 from django.apps import apps
-from django.db import connections, transaction
+from django.db import transaction
 from django.db.models import (
     FETCH_RAISE,  # ty: ignore[missing-module-member] - missing from django-types
     Model,
     QuerySet,
     signals,
 )
-from django.test.utils import CaptureQueriesContext
 
 from harness.catalog.models import (
     Album,
@@ -81,6 +80,7 @@ from harness.catalog.models import (
     Tag,
     Venue,
 )
+from tests.support.capture.counts import fresh_capture
 from tests.support.deletion.store import where_shape
 from tests.support.hooks.events import Recorder
 from tests.support.seeded import in_sync
@@ -427,7 +427,7 @@ def _django_side(
     result = error = None
     target = build()  # outside the capture: an `Instance` is read here
     with connected(log, setup), transaction.atomic(using=ALIAS):
-        with CaptureQueriesContext(connections[ALIAS]) as captured:
+        with fresh_capture(ALIAS) as captured:
             try:
                 with around():
                     result = _django_delete(target)
@@ -564,7 +564,7 @@ def _django_committed(
 ) -> tuple[int, list[str], Any, list[tuple[str, str | None]]]:
     from harness.seed import reset
 
-    with CaptureQueriesContext(connections[ALIAS]) as captured:
+    with fresh_capture(ALIAS) as captured:
         result = build().delete()
     queries = list(captured.captured_queries)
     reset()  # back to the seed (new pks: rows are not compared here)

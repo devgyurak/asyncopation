@@ -11,13 +11,14 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from functools import partial
 from typing import Any
 
 from asyncopation._django import create as dc
 from asyncopation._django import save as ds
 from asyncopation._django import update as dupdate
 from asyncopation.engine.deferred import load_keys_core
-from asyncopation.engine.runner import Atomic, Core, Evaluate, InScope
+from asyncopation.engine.runner import Atomic, Await, Core, Evaluate, InScope
 from asyncopation.engine.write import insert_core, update_queryset_core
 from asyncopation.writes.deferred import load_core, load_deferred
 
@@ -97,5 +98,8 @@ def _update_all(bulk: dupdate.BulkUpdate, updates: Updates) -> Generator[Any, An
     rows_updated = 0
     for pks, update_kwargs in updates:
         batch = bulk.queryset.filter(pk__in=pks)
-        rows_updated += yield from update_queryset_core(batch, update_kwargs, bulk.using)
+        if dc.queryset_version(batch, "update"):
+            rows_updated += yield Await(partial(batch.aupdate, **update_kwargs))
+        else:
+            rows_updated += yield from update_queryset_core(batch, update_kwargs, bulk.using)
     return rows_updated

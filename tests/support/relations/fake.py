@@ -79,6 +79,10 @@ REFUSED: dict[str, tuple[Callable[[], Any], str]] = {
         lambda: aq(_with_plain(UpdatingQuerySet(Plain))).aremove(),
         r"UpdatingQuerySet.*update\(\)",
     ),
+    "set-updates-what-was-prefetched": (
+        lambda: aq(_with_plain(UpdatingQuerySet(Plain))).aset([]),
+        r"UpdatingQuerySet.*update\(\)",
+    ),
     "another-manager": (lambda: aq(Tagged.tags).aadd(1), r"OtherRelatedManager"),
 }
 MISSING: dict[str, Callable[[], Any]] = {
@@ -95,6 +99,9 @@ ACCEPTED: dict[str, Callable[[], Any]] = {
     ).aclear(),
     "remove-with-a-prefetch-of-another-class": lambda: _with_notes(
         Note.all_objects.none(), "aremove"
+    ),
+    "set-with-a-prefetch-of-another-class": lambda: _with_notes(
+        Note.all_objects.none(), "aset", []
     ),
 }
 """Django runs the statement of a class that overrides nothing."""
@@ -198,6 +205,8 @@ def said(env: CompileEnv, alias: str = "default") -> list[str]:
 
 def _shape(sql: str) -> str:
     words = sql.replace("(", " ").split()
+    if words[0] not in ("SELECT", "DELETE", "INSERT", "UPDATE"):
+        return words[0]
     table = words[
         words.index({"SELECT": "FROM", "DELETE": "FROM", "INSERT": "INTO"}.get(words[0], "UPDATE"))
         + 1
@@ -263,10 +272,10 @@ async def add_clubs_without_a_code(env: CompileEnv) -> list[str]:
 
 
 async def set_from_a_wrapper(env: CompileEnv) -> tuple[list[str], bool]:
-    """``aset(aq(qs))``, and whether the QuerySet given was left unevaluated."""
+    """``aset(objs=aq(qs))``, and whether the QuerySet given was left unevaluated."""
     given = Person.objects.filter(name="x")
     env.default.queue([(2, "x")], [], [], rows((1,)))
-    await aq(person().admires).aset(aq(given))
+    await aq(person().admires).aset(objs=aq(given))
     return said(env), given._result_cache is None
 
 
@@ -305,6 +314,45 @@ async def read_around_a_creation(env: CompileEnv, relation: str) -> Reads:
         await related.acreate(**CREATED[relation])
         after = await related.alist()
     return Reads(before, [obj.pk for obj in after], relation in owner._prefetched_objects_cache)
+
+
+DROPS: dict[str, tuple[str, Callable[[Any], Awaitable[Any]], list[Any]]] = {
+    "add": ("plain", lambda related: related.aadd(saved(Plain(pk=5, name="n"))), [count(1)]),
+    "remove": (
+        "plain",
+        lambda related: related.aremove(saved(Plain(pk=5, name="n", holder_id=1))),
+        [count(1)],
+    ),
+    "clear": ("plain", lambda related: related.aclear(), [count(1)]),
+    "clear-generic": ("notes", lambda related: related.aclear(bulk=False), [[]]),
+}
+"""A write per way to drop the prefetched objects: the relation, the write, the driver's answers to it."""
+
+
+async def prefetched_after(env: CompileEnv, name: str) -> tuple[bool, int]:
+    """Whether the owner still has its prefetched objects after the write, and the statements the wrapper's
+    next read sends."""
+    relation, write, answers = DROPS[name]
+    with isolated_content_type_cache():
+        cache_content_type(Holder)
+        queryset = Note.all_objects.none() if relation == "notes" else Plain.objects.none()
+        owner = _prefetched(holder(), relation, queryset)
+        related = aq(getattr(owner, relation))
+        env.default.queue(*answers, [])
+        await write(related)
+        sent = env.default.statement_calls
+        await related.alist()
+    return relation in owner._prefetched_objects_cache, env.default.statement_calls - sent
+
+
+async def read_after_a_failed_write(env: CompileEnv) -> list[Any]:
+    """What a wrapper of a prefetched relation reads after an ``aadd()`` that failed."""
+    owner = _prefetched(person(), "admires", Person.objects.none())
+    related = aq(owner.admires)
+    env.default.queue([], [(7, "new")])
+    with _failing_receiver("pre_add"), contextlib.suppress(LookupError):
+        await related.aadd(2)
+    return [found.pk for found in await related.alist()]
 
 
 CREATED: dict[str, dict[str, Any]] = {

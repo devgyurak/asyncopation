@@ -36,6 +36,7 @@ from tests.support.async_model import (
     TwoPairs,
     User,
     UserWithBoth,
+    WithoutTheMixin,
     call,
     define_with_the_mixin_last,
     error_of,
@@ -87,6 +88,17 @@ async def test_the_model_s_own_method_runs_and_ends_in_the_mixin_s(compile_env, 
     # then
     assert ran.error is None
     assert [f"own {name}"] == CALLS
+    assert STATEMENT[name] in " ".join(ran.statements)
+
+
+@pytest.mark.parametrize("name", METHODS)
+async def test_a_method_of_the_mixin_takes_a_model_that_does_not_derive_from_it(compile_env, name):
+    # given
+    obj = saved(WithoutTheMixin)
+    # when
+    ran = await run(compile_env, vars(AsyncModel)[name](obj), ANSWERS[name])
+    # then
+    assert ran.error is None
     assert STATEMENT[name] in " ".join(ran.statements)
 
 
@@ -261,12 +273,32 @@ def test_a_function_takes_a_model_with_django_s_methods_again(name):
     assert coroutine is not None
 
 
-@pytest.mark.parametrize("name", ["adelete", "arefresh_from_db"])
-@pytest.mark.parametrize("model", [OwnSync, Twins, OnlyAsync, BehindUnmarked])
+@pytest.mark.parametrize(
+    ("model", "name"),
+    [
+        (OwnSync, "adelete"),
+        (BehindUnmarked, "adelete"),
+        (OwnSync, "arefresh_from_db"),
+        (Twins, "arefresh_from_db"),
+        (OnlyAsync, "arefresh_from_db"),
+        (BehindUnmarked, "arefresh_from_db"),
+    ],
+)
 def test_a_function_refuses_a_model_with_a_method_of_its_own(model, name):
     # when / then: called, not awaited
     with pytest.raises(NotImplementedError, match=rf"^{name}\(\) of a {model.__name__}"):
         FUNCTIONS[name](saved(model))
+
+
+@pytest.mark.parametrize("model", [Twins, OnlyAsync])
+async def test_adelete_calls_the_adelete_of_a_model_with_the_mixin(compile_env, model):
+    # given
+    CALLS.clear()
+    # when
+    ran = await run(compile_env, FUNCTIONS["adelete"](saved(model)), count(1))
+    # then
+    assert ran.error is None
+    assert CALLS == ["own adelete"]
 
 
 @pytest.mark.parametrize("name", ["adelete", "arefresh_from_db"])

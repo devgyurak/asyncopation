@@ -318,6 +318,8 @@ PORTED: Pins = {
     ("db/models/query.py", "RawQuerySet.resolve_model_init_order"): ("dcd11508713566d5",),
     ("db/models/sql/query.py", "RawQuery._execute_query"): ("41990cb99de202ff",),
     ("db/models/sql/query.py", "RawQuery.get_columns"): ("7e10eaa9a3c71ffd",),
+    # a default with a declared async version (#132, ADR-0023)
+    ("db/models/fields/related.py", "ForeignKey.get_default"): ("a89efb9c3e7133b0",),
 }
 
 # The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows

@@ -44,6 +44,7 @@ from harness.catalog.models import (
     Spoke,
     Venue,
 )
+from tests.support.deletion import own_code
 from tests.support.deletion.models import (
     Bale,
     Branch,
@@ -64,7 +65,6 @@ from tests.support.deletion.models import (
     Quay,
     Root,
     Shelf,
-    Target,
     Wharf,
 )
 from tests.support.deletion.store import (
@@ -78,7 +78,12 @@ from tests.support.related_managers import isolated_content_type_cache
 
 deletion: Any = _deletion
 
+
 # -- cases ---------------------------------------------------------------------------------------
+def _first_target(target: Any) -> Callable[[str], QuerySet[Any]]:
+    return lambda alias: target.objects.using(alias).filter(pk=1)
+
+
 COLLECT_CASES: dict[str, Callable[[str], QuerySet[Any]]] = {
     "hub-2": lambda alias: Hub.objects.using(alias).filter(name="hub-2"),
     "hub-3": lambda alias: Hub.objects.using(alias).filter(name="hub-3"),
@@ -133,6 +138,11 @@ COLLECT_CASES: dict[str, Callable[[str], QuerySet[Any]]] = {
     "harbor": lambda alias: Harbor.objects.using(alias).filter(name="harbor-1"),
     # a generic relation: the comments of a book
     "books": lambda alias: Book.objects.using(alias).all(),
+    # a handler shaped like Django's SET(value), and one that ignores its rows' values
+    "set-look-alike": lambda alias: LookalikeTarget.objects.using(alias).all(),
+    "custom-handler": lambda alias: CustomTarget.objects.using(alias).all(),
+    # code of the project (ADR-0023)
+    **{case: _first_target(target) for case, (target, _) in own_code.PAIRS.items()},
 }
 """QuerySets Django's collector and ours must collect alike (the store has their rows)."""
 
@@ -144,6 +154,7 @@ REFUSED_BY_DJANGO = [
     "gate-latched",
     "hub-0-protected",
     "hubs-0-1-protected",
+    *own_code.RAISING,
     "root-pinned-through-cascade",
     "root-two-protecting-relations",
 ]
@@ -177,9 +188,6 @@ VARIANTS: dict[str, Variant] = {
 VARIANT_NAMES = sorted(VARIANTS)
 
 REFUSED: dict[str, Callable[[str], QuerySet[Any]]] = {
-    "set-callable": lambda alias: Target.objects.using(alias).all(),
-    "custom-handler": lambda alias: CustomTarget.objects.using(alias).all(),
-    "set-look-alike": lambda alias: LookalikeTarget.objects.using(alias).all(),
     # a fast delete whose QuerySet class overrides _raw_delete (re-review r1): reached through a
     # CASCADE (Crate's base manager), or as the root QuerySet itself
     "raw-delete-fast-related": lambda alias: Dock.objects.using(alias).filter(name="dock-1"),
@@ -283,13 +291,28 @@ def over_protect_or_restrict(entry: tuple[Any, ...]) -> bool:
     )
 
 
+def over_own_handler(entry: tuple[Any, ...]) -> bool:
+    """Whether a trace entry evaluates the rows of a relation whose ``on_delete`` is code of the project."""
+    if entry[0] != "Evaluate":
+        return False
+    fields = {field.attname: field for field in _model_of(entry[1])._meta.concrete_fields}
+    handlers = [
+        getattr(getattr(fields.get(attname), "remote_field", None), "on_delete", None)
+        for attname in _lookup_attnames(entry[2])
+    ]
+    return any(_is_own(handler) for handler in handlers)
+
+
 def expected_trace(django_trace: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
     """Django's trace with the one divergence of ADR-0013 Decision 10 (review m10): the rows of a
     PROTECT or RESTRICT relation end up in ``ProtectedError.protected_objects`` /
     ``RestrictedError.restricted_objects``, which the caller reads after the error, so they are
-    loaded whole (Django defers their non-referenced fields and loads them lazily)."""
+    loaded whole (Django defers their non-referenced fields and loads them lazily). So are the rows an
+    ``on_delete`` handler of the project gets, which may read any field (ADR-0023 Decision 5)."""
     return [
-        (*entry[:3], WHOLE, *entry[4:]) if over_protect_or_restrict(entry) else entry
+        (*entry[:3], WHOLE, *entry[4:])
+        if over_protect_or_restrict(entry) or over_own_handler(entry)
+        else entry
         for entry in django_trace
     ]
 
@@ -463,7 +486,10 @@ def our_collect(
             origin=queryset,
             can_defer_constraint_checks=variant.can_defer,
         )
-        run = drive_collect(core, store or seeded_store(), variant)
+        with _connections_answering(
+            variant, []
+        ):  # Django's CASCADE, called by a handler, reads them
+            run = drive_collect(core, store or seeded_store(), variant)
     run.origin = queryset
     return run
 
@@ -483,6 +509,16 @@ class _FakeConnections:
             ops=SimpleNamespace(bulk_batch_size=bulk_batch_size),
             features=SimpleNamespace(can_defer_constraint_checks=self.variant.can_defer),
         )
+
+
+@contextlib.contextmanager
+def _connections_answering(variant: Variant, trace: list[tuple[Any, ...]]) -> Generator[None]:
+    original = deletion.connections
+    deletion.connections = _FakeConnections(variant, trace)
+    try:
+        yield
+    finally:
+        deletion.connections = original
 
 
 @contextlib.contextmanager
@@ -571,6 +607,23 @@ def queryset_view(queryset: Any) -> tuple[Any, ...] | None:
     return (queryset.model._meta.label, where_shape(queryset.query.where), deferred_shape(queryset))
 
 
+def _update_view(field_: Any, queryset: Any) -> Any:
+    """A handler of the project gets rows that load every field (ADR-0023 Decision 5), which an UPDATE does not
+    show: the deferral is left out for it."""
+    view = queryset_view(queryset)
+    return view[:2] if view and _is_own(field_.remote_field.on_delete) else view
+
+
+def _fast_delete_view(queryset: Any) -> Any:
+    """The same for a DELETE: the rows a handler was given may come back through ``collector.collect``."""
+    view = queryset_view(queryset)
+    return view[:2] if view and over_own_handler(describe_evaluate(queryset)) else view
+
+
+def _is_own(handler: Any) -> bool:
+    return getattr(handler, "__module__", "django.").startswith("tests.")
+
+
 def _field_label(field_: Any) -> str:
     return f"{field_.model._meta.label}.{field_.name}"
 
@@ -585,12 +638,12 @@ def _dependencies(dependencies: Any) -> dict[str, frozenset[str]]:
 def plan_view(plan: Any) -> PlanView:
     return PlanView(
         tuple((deletion_.model._meta.label, tuple(deletion_.pks)) for deletion_ in plan.data),
-        tuple(queryset_view(qs) for qs in plan.fast_deletes),
+        tuple(_fast_delete_view(qs) for qs in plan.fast_deletes),
         tuple(
             (
                 _field_label(update.field),
                 update.value,
-                queryset_view(update.queryset),
+                None if update.queryset is None else _update_view(update.field, update.queryset),
                 None if update.model is None else update.model._meta.label,
                 tuple(sorted(update.pks)),
             )
@@ -621,7 +674,7 @@ def collector_view(collector: Any) -> PlanView:
             (
                 _field_label(field_),
                 value,
-                queryset_view(reduce(or_, lazy)) if lazy else None,
+                _update_view(field_, reduce(or_, lazy)) if lazy else None,
                 type(objs[0])._meta.label if objs else None,
                 tuple(sorted({obj.pk for obj in objs})),
             )
@@ -631,7 +684,7 @@ def collector_view(collector: Any) -> PlanView:
             (model._meta.label, tuple(o.pk for o in insts))
             for model, insts in collector.data.items()
         ),
-        tuple(queryset_view(qs) for qs in collector.fast_deletes),
+        tuple(_fast_delete_view(qs) for qs in collector.fast_deletes),
         tuple(updates),
         _dependencies(collector.dependencies),
     )

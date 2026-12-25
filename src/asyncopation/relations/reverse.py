@@ -17,7 +17,7 @@ from typing import Any
 
 from asyncopation._django import query as dq
 from asyncopation._django import relations as dr
-from asyncopation.deletion.api import adelete, delete_queryset, refuse_own_delete
+from asyncopation.deletion.api import adelete, delete_queryset, own_adelete
 from asyncopation.engine.evaluate import evaluate_list
 from asyncopation.relations.common import Write, evaluated, load_keys, refuse_queryset
 from asyncopation.transaction import async_atomic
@@ -42,7 +42,7 @@ def _refuse_removing(manager: Any, name: str, *, bulk: bool, clears: bool) -> No
         rows = dr.default_queryset(manager) if clears else manager.all()
         refuse_queryset(rows, step, f"{name}() of a related manager")
     elif generic:
-        refuse_own_delete(manager.model, f"{name}(bulk=False)")
+        own_adelete(manager.model)
     else:
         writes.refuse_model(manager.model, f"{name}(bulk=False)")
 

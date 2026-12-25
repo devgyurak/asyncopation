@@ -60,7 +60,7 @@ async def test_adelete_refuses_a_set_null_whose_queryset_overrides_update_before
     deleted = await adelete_on_fake_driver(compile_env, wrapper, [(1, "pier-1")])
     # then: the pier was read; no BEGIN, no UPDATE
     assert type(deleted.error) is NotImplementedError
-    assert missing_words(deleted.error, ("UpdatingQuerySet", "update()", "#22")) == []
+    assert missing_words(deleted.error, ("UpdatingQuerySet", "update()", "async def aupdate")) == []
     assert deleted.kinds == ["fetch_all"]
 
 

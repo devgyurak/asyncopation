@@ -101,6 +101,7 @@ class _FakeCursor:
 
 class _FakeRaw:
     connected = True
+    _encoding = "utf8"  # the driver checks that a statement can be encoded
 
     def cursor(self, *cursor_class: Any) -> _FakeCursor:
         return _FakeCursor()

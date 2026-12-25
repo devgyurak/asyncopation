@@ -147,6 +147,37 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 | [Testing](docs/guide/testing.md) | counting queries, test databases, tests without one |
 | [API reference](docs/guide/reference.md) | every public name and setting |
 
+## Benchmarks
+
+Requests per second and p95 latency of one Django site, 50 concurrent clients, median of five runs on one machine:
+
+| PostgreSQL | WSGI, sync ORM | ASGI, Django async | ASGI, Django async + its pool | ASGI, Asyncopation |
+|---|---|---|---|---|
+| One row by primary key | 3,923 / 26 ms | 1,014 / 77 ms | 3,080 / 23 ms | 7,906 / 11 ms |
+| Three independent queries (only Asyncopation runs them at the same time) | 2,583 / 32 ms | 875 / 98 ms | 2,039 / 40 ms | 3,894 / 24 ms |
+| 20 rows and a relation | 2,469 / 42 ms | 1,006 / 79 ms | 1,787 / 41 ms | 3,297 / 24 ms |
+| Insert in a transaction | 2,434 / 47 ms | 1,006 / 76 ms | 1,994 / 39 ms | 4,270 / 22 ms |
+| Database connections (peak) | 39-40 | 44-49 | 40 | 36-40 |
+| Memory, MB | 272-275 | 333-342 | 337-342 | 330-332 |
+
+| MySQL | WSGI, sync ORM | ASGI, Django async | ASGI, Asyncopation |
+|---|---|---|---|
+| One row by primary key | 4,158 / 25 ms | 711 / 107 ms | 7,703 / 12 ms |
+| Three independent queries (only Asyncopation runs them at the same time) | 2,933 / 31 ms | 683 / 115 ms | 3,653 / 41 ms |
+| 20 rows and a relation | 2,680 / 33 ms | 778 / 97 ms | 2,998 / 44 ms |
+| Insert in a transaction | 3,116 / 27 ms | 661 / 104 ms | 3,065 / 39 ms |
+| Database connections (peak) | 40 | 43-49 | 35-40 |
+| Memory, MB | 317-321 | 393-476 | 288-328 |
+
+- On PostgreSQL, Asyncopation has 1.8-2.6 times the throughput of Django's async ORM with Django's pool. The ORM gives 1.2-1.4 times, our ASGI
+  handler the rest, and only without synchronous middlewares: this site has none. "Django async" without the pool opens a connection per request.
+- Django has no pool for MySQL and MariaDB, so there the difference contains the cost of those connections. The MySQL table is from before a change
+  that shortened the p95 of Asyncopation when requests wait for a connection.
+- It mostly has more throughput than WSGI here (on MySQL not for the insert, and mostly with a higher p95), but that is no reason to move to ASGI: it takes a site without synchronous middlewares, and on a machine with 4 CPUs, before we
+  had the handler, WSGI was faster. Asyncopation is for applications that need ASGI.
+- The database ran on the same machine, in memory and without waiting for the disk, so writes are faster than on a real server.
+- The machine was busy and single runs differ a lot. The ranges, MariaDB and the method are in [docs/benchmarks.md](docs/benchmarks.md).
+
 ## Development
 
 Requirements: [uv](https://docs.astral.sh/uv/), Docker and the build dependencies of `mysqlclient`
@@ -194,6 +225,7 @@ The repository is set up for Claude Code, Codex and Pi as first-class citizens. 
 - [docs/architecture.md](docs/architecture.md) - layers and invariants
 - [docs/adr/](docs/adr/) - architecture decision records
 - [docs/proxy-measurements.md](docs/proxy-measurements.md) - measured behaviour behind connection proxies (PgBouncer, ProxySQL; issue #89)
+- [docs/benchmarks.md](docs/benchmarks.md) - load benchmarks: numbers and method
 - [docs/workflow.md](docs/workflow.md) - the agentic development workflow
 - [branding/](branding/README.md) - the logo: files, colours and how to use them
 - English is the source language; translated documents use a `-<LANG>` suffix (`README-KO.md`),

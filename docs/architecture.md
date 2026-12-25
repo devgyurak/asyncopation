@@ -371,8 +371,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   The SQL shape difference stays in the compile-only wrapper's `features.uses_server_side_binding`.
 - **Pool options.** `OPTIONS["pool"]` accepts `None`, `True`, `False` or any mapping of
   `psycopg_pool` `AsyncConnectionPool` keyword arguments (`min_size`, `max_size`, `timeout`,
-  `max_lifetime`, ...). `None`, `True` and `False` all mean "use the defaults" (provisional
-  `min_size=1`, `max_size=10`; the defaults are decided by benchmark in #8): the async side always
+  `max_lifetime`, ...). `None`, `True` and `False` all mean "use the defaults"
+  (`min_size=1`, `max_size=10`, ADR-0001 Decision 8): the async side always
   pools, a deliberate divergence from Django, where `pool=False` means no pool, and the driver
   ignores `CONN_MAX_AGE`. Other types, unknown keys, `close_returns` unless it is exactly `False`,
   and the keys `name`, `configure`, `kwargs`, `conninfo` and `open` (the driver passes those itself)

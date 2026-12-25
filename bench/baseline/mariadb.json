@@ -1,0 +1,357 @@
+{
+  "kind": "load",
+  "meta": {
+    "backend": "mariadb",
+    "machine": "Apple M5 Pro (15 cores), 24 GiB RAM, macOS 27.3.1; Docker Desktop 29.8.0 with 15 CPUs and 15.6 GiB; databases, k6 and servers on the same machine; not quiet: other software outside Docker used 1.8-5 cores on average during a run",
+    "duration": "10s",
+    "vus": 50,
+    "workers": 4,
+    "connections_per_worker": 10,
+    "runs": 5,
+    "timestamps": [
+      "2026-12-24T18:47:09.610510+00:00",
+      "2026-12-24T20:28:24.095573+00:00",
+      "2026-12-24T21:00:57.988427+00:00",
+      "2026-12-24T21:27:48.165825+00:00",
+      "2026-12-24T22:19:54.230630+00:00"
+    ]
+  },
+  "results": [
+    {
+      "config": "wsgi",
+      "scenario": "single",
+      "status": "ok",
+      "load_before": 15.9,
+      "p50_ms": 11.527041,
+      "p95_ms": 25.8854336,
+      "p99_ms": 31.96351599999999,
+      "rps": 3938.079947597808,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.523809523809526,
+      "rss_peak_mb": 319.75,
+      "rps_range": [
+        3399.626711462029,
+        4164.787921730994
+      ],
+      "p95_ms_range": [
+        22.547432999999998,
+        31.307333
+      ],
+      "load_before_range": [
+        7.6,
+        29.1
+      ]
+    },
+    {
+      "config": "wsgi",
+      "scenario": "gather",
+      "status": "ok",
+      "load_before": 17.4,
+      "p50_ms": 14.348,
+      "p95_ms": 35.839641449999995,
+      "p99_ms": 46.59409926999998,
+      "rps": 2637.9458870592875,
+      "error_rate": 0,
+      "db_conn_peak": 39,
+      "db_conn_avg": 37.53658536585366,
+      "rss_peak_mb": 319.046875,
+      "rps_range": [
+        2433.820991985693,
+        3391.925370261689
+      ],
+      "p95_ms_range": [
+        25.502866949999994,
+        53.900635399999985
+      ],
+      "load_before_range": [
+        11.0,
+        27.1
+      ]
+    },
+    {
+      "config": "wsgi",
+      "scenario": "nplus1",
+      "status": "ok",
+      "load_before": 17.7,
+      "p50_ms": 19.1845,
+      "p95_ms": 40.80066249999998,
+      "p99_ms": 51.820720599999994,
+      "rps": 2234.1619475370912,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.53658536585366,
+      "rss_peak_mb": 322.40625,
+      "rps_range": [
+        1860.974237456702,
+        3130.800039057861
+      ],
+      "p95_ms_range": [
+        32.0747496,
+        58.19362905
+      ],
+      "load_before_range": [
+        16.9,
+        26.7
+      ]
+    },
+    {
+      "config": "wsgi",
+      "scenario": "write",
+      "status": "ok",
+      "load_before": 18.6,
+      "p50_ms": 17.366999999999997,
+      "p95_ms": 31.577876699999997,
+      "p99_ms": 42.75114462,
+      "rps": 2583.2713019618845,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.53658536585366,
+      "rss_peak_mb": 319.65625,
+      "rps_range": [
+        1420.6326510115478,
+        3650.7797513992336
+      ],
+      "p95_ms_range": [
+        24.623983,
+        94.95880439999996
+      ],
+      "load_before_range": [
+        16.8,
+        29.2
+      ]
+    },
+    {
+      "config": "asgi-core",
+      "scenario": "single",
+      "status": "ok",
+      "load_before": 17.0,
+      "p50_ms": 63.295104,
+      "p95_ms": 101.19354374999999,
+      "p99_ms": 132.66017738,
+      "rps": 753.3763237479494,
+      "error_rate": 0,
+      "db_conn_peak": 41,
+      "db_conn_avg": 24.0,
+      "rss_peak_mb": 436.296875,
+      "rps_range": [
+        503.73364249226944,
+        900.2041263532228
+      ],
+      "p95_ms_range": [
+        81.90776679999998,
+        143.08369199999999
+      ],
+      "load_before_range": [
+        11.7,
+        46.3
+      ]
+    },
+    {
+      "config": "asgi-core",
+      "scenario": "gather",
+      "status": "ok",
+      "load_before": 15.0,
+      "p50_ms": 71.966042,
+      "p95_ms": 122.44045899999999,
+      "p99_ms": 163.9525079999999,
+      "rps": 653.9542975406489,
+      "error_rate": 0,
+      "db_conn_peak": 43,
+      "db_conn_avg": 26.523809523809526,
+      "rss_peak_mb": 449.90625,
+      "rps_range": [
+        546.495131223409,
+        687.9904300766285
+      ],
+      "p95_ms_range": [
+        110.92440599999996,
+        140.9065545
+      ],
+      "load_before_range": [
+        12.9,
+        30.6
+      ]
+    },
+    {
+      "config": "asgi-core",
+      "scenario": "nplus1",
+      "status": "ok",
+      "load_before": 13.6,
+      "p50_ms": 69.729583,
+      "p95_ms": 111.4772587,
+      "p99_ms": 134.30375295999997,
+      "rps": 679.9950177712607,
+      "error_rate": 0,
+      "db_conn_peak": 44,
+      "db_conn_avg": 24.857142857142858,
+      "rss_peak_mb": 418.0625,
+      "rps_range": [
+        307.15743036971105,
+        824.6472716143943
+      ],
+      "p95_ms_range": [
+        85.16393279999998,
+        259.9744873
+      ],
+      "load_before_range": [
+        11.6,
+        24.4
+      ]
+    },
+    {
+      "config": "asgi-core",
+      "scenario": "write",
+      "status": "ok",
+      "load_before": 15.9,
+      "p50_ms": 76.480583,
+      "p95_ms": 127.74259199999999,
+      "p99_ms": 159.51216556,
+      "rps": 588.2301144365531,
+      "error_rate": 0,
+      "db_conn_peak": 48,
+      "db_conn_avg": 27.886363636363637,
+      "rss_peak_mb": 428.203125,
+      "rps_range": [
+        259.741050707212,
+        731.1714636161588
+      ],
+      "p95_ms_range": [
+        113.0822455,
+        323.7891752
+      ],
+      "load_before_range": [
+        11.0,
+        26.8
+      ]
+    },
+    {
+      "config": "asgi-core-pool",
+      "scenario": "single",
+      "status": "unavailable",
+      "reason": "Django has no connection pool for MySQL / MariaDB"
+    },
+    {
+      "config": "asgi-core-pool",
+      "scenario": "gather",
+      "status": "unavailable",
+      "reason": "Django has no connection pool for MySQL / MariaDB"
+    },
+    {
+      "config": "asgi-core-pool",
+      "scenario": "nplus1",
+      "status": "unavailable",
+      "reason": "Django has no connection pool for MySQL / MariaDB"
+    },
+    {
+      "config": "asgi-core-pool",
+      "scenario": "write",
+      "status": "unavailable",
+      "reason": "Django has no connection pool for MySQL / MariaDB"
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "single",
+      "status": "ok",
+      "load_before": 17.0,
+      "p50_ms": 4.83775,
+      "p95_ms": 13.939349349999995,
+      "p99_ms": 27.94909608,
+      "rps": 8629.560592123456,
+      "error_rate": 0,
+      "db_conn_peak": 35,
+      "db_conn_avg": 33.76190476190476,
+      "rss_peak_mb": 331.1875,
+      "rps_range": [
+        4218.227589925386,
+        9230.041457320982
+      ],
+      "p95_ms_range": [
+        13.583949999999996,
+        25.43548079999999
+      ],
+      "load_before_range": [
+        12.2,
+        25.3
+      ]
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "gather",
+      "status": "ok",
+      "load_before": 17.8,
+      "p50_ms": 9.866603999999999,
+      "p95_ms": 30.692758199999986,
+      "p99_ms": 49.442556839999995,
+      "rps": 4251.448655021094,
+      "error_rate": 0,
+      "db_conn_peak": 40,
+      "db_conn_avg": 38.80952380952381,
+      "rss_peak_mb": 329.421875,
+      "rps_range": [
+        2083.0695404433086,
+        4872.566519248169
+      ],
+      "p95_ms_range": [
+        22.747662499999993,
+        79.10941219999994
+      ],
+      "load_before_range": [
+        12.9,
+        28.2
+      ]
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "nplus1",
+      "status": "ok",
+      "load_before": 19.8,
+      "p50_ms": 13.289458,
+      "p95_ms": 38.533012799999995,
+      "p99_ms": 72.32659856999996,
+      "rps": 3098.055336442148,
+      "error_rate": 0,
+      "db_conn_peak": 37,
+      "db_conn_avg": 33.595238095238095,
+      "rss_peak_mb": 331.65625,
+      "rps_range": [
+        2642.149881292613,
+        3547.306141122084
+      ],
+      "p95_ms_range": [
+        32.96867499999999,
+        52.39070174999999
+      ],
+      "load_before_range": [
+        13.8,
+        37.0
+      ]
+    },
+    {
+      "config": "asyncopation",
+      "scenario": "write",
+      "status": "ok",
+      "load_before": 18.6,
+      "p50_ms": 9.14525,
+      "p95_ms": 23.205791749999992,
+      "p99_ms": 31.10100975,
+      "rps": 4296.794783611321,
+      "error_rate": 0,
+      "db_conn_peak": 34,
+      "db_conn_avg": 32.829268292682926,
+      "rss_peak_mb": 329.46875,
+      "rps_range": [
+        3269.605703083574,
+        5052.630061841885
+      ],
+      "p95_ms_range": [
+        16.624167,
+        35.1313878
+      ],
+      "load_before_range": [
+        13.5,
+        46.0
+      ]
+    }
+  ]
+}

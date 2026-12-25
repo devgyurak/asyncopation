@@ -179,7 +179,7 @@ stream raised nothing" is not "the cursor was closed".
 | server cursor inside a transaction | correct | correct, on one server connection | `test_session_mode_streams_read_their_own_rows`, `test_transaction_mode_streams_that_need_no_held_cursor_read_their_own_rows` |
 | `DISABLE_SERVER_SIDE_CURSORS = True`, autocommit or transaction | correct | correct (the first statement read every row) | same |
 
-### Client pool and PgBouncer pool (input for #8)
+### Client pool and PgBouncer pool
 
 `pool_mapping`: a driver with 4 client connections (`min_size = max_size = 4`) on a database
 created for the run; `SHOW POOLS` deltas while idle and while 3 of them hold a transaction.
@@ -365,7 +365,7 @@ list), tests that `KILL` or count server threads by the driver's connections, an
 still sending (the proxy has read it already). So the driver's handling of an abandoned stream (how long it
 drains, when it closes the connection; ADR-0003 Decision 7) was not validated behind ProxySQL.
 
-## Conclusions for ADR-0015 and #8
+## Conclusions for ADR-0015 and the pool size
 
 These follow from the measurements above.
 
@@ -382,7 +382,7 @@ These follow from the measurements above.
   `COMMIT` (an idle client holds no backend there). On PostgreSQL behind PgBouncer a discarded
   client's backend is a pool member, not an extra server session. The MySQL/MariaDB sessions a
   cancel leaves on the server are in the ProxySQL section.
-- Pool mapping (#8): in session mode each client connection held a server connection while open,
+- Pool mapping (the default size is in ADR-0001 Decision 8): in session mode each client connection held a server connection while open,
   idle or not (4 idle clients, 4 server connections); in transaction mode only clients inside a
   transaction did (4 idle clients, 0; 3 in a transaction, 3; clients in the middle of an
   autocommit statement were not measured). Not measured: the behaviour when the clients of all

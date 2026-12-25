@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=0b5767faa6f3 -->
+<!-- i18n: source=README.md source-sha256=85d880287b24 -->
 <div align="center">
 
 <p>
@@ -146,6 +146,37 @@ async def rename(request, pk):
 | [테스트](docs/guide/testing-KO.md) | 쿼리 수 세기, 테스트 데이터베이스, 데이터베이스 없는 테스트 |
 | [API 참조](docs/guide/reference-KO.md) | 공개 이름과 설정 전부 |
 
+## 벤치마크
+
+같은 Django 사이트의 초당 요청 수와 p95 지연 시간이다. 동시 클라이언트 50개, 한 머신에서 다섯 번 잰 값의 중앙값:
+
+| PostgreSQL | WSGI, 동기 ORM | ASGI, Django 비동기 | ASGI, Django 비동기 + 자체 풀 | ASGI, Asyncopation |
+|---|---|---|---|---|
+| 기본 키로 한 행 조회 | 3,923 / 26 ms | 1,014 / 77 ms | 3,080 / 23 ms | 7,906 / 11 ms |
+| 독립된 쿼리 세 개 (Asyncopation만 동시에 실행) | 2,583 / 32 ms | 875 / 98 ms | 2,039 / 40 ms | 3,894 / 24 ms |
+| 20행과 관계 하나 | 2,469 / 42 ms | 1,006 / 79 ms | 1,787 / 41 ms | 3,297 / 24 ms |
+| 트랜잭션 안의 insert | 2,434 / 47 ms | 1,006 / 76 ms | 1,994 / 39 ms | 4,270 / 22 ms |
+| DB 커넥션 (최대) | 39-40 | 44-49 | 40 | 36-40 |
+| 메모리, MB | 272-275 | 333-342 | 337-342 | 330-332 |
+
+| MySQL | WSGI, 동기 ORM | ASGI, Django 비동기 | ASGI, Asyncopation |
+|---|---|---|---|
+| 기본 키로 한 행 조회 | 4,158 / 25 ms | 711 / 107 ms | 7,703 / 12 ms |
+| 독립된 쿼리 세 개 (Asyncopation만 동시에 실행) | 2,933 / 31 ms | 683 / 115 ms | 3,653 / 41 ms |
+| 20행과 관계 하나 | 2,680 / 33 ms | 778 / 97 ms | 2,998 / 44 ms |
+| 트랜잭션 안의 insert | 3,116 / 27 ms | 661 / 104 ms | 3,065 / 39 ms |
+| DB 커넥션 (최대) | 40 | 43-49 | 35-40 |
+| 메모리, MB | 317-321 | 393-476 | 288-328 |
+
+- PostgreSQL에서 Asyncopation의 처리량은 Django 자체 풀을 쓰는 Django 비동기 ORM의 1.8-2.6배다. ORM이 1.2-1.4배이고 나머지는 우리 ASGI
+  핸들러의 몫인데, 동기 미들웨어가 없을 때만 그렇다. 이 사이트에는 미들웨어가 없다. 풀이 없는 "Django 비동기"는 요청마다 커넥션을 새로 연다.
+- Django에는 MySQL과 MariaDB용 풀이 없으므로, 거기서의 차이에는 그 커넥션 비용이 들어 있다. MySQL 표는 커넥션을 기다리는 요청의
+  p95를 줄인 변경 이전에 잰 값이다.
+- 이 측정에서는 대체로 WSGI보다 처리량이 많지만(MySQL의 insert는 예외이고, MySQL에서는 p95도 더 높은 편이다), 그것이 ASGI로 옮길 이유는 아니다. 동기 미들웨어가 없는 사이트여야 하고, CPU가 4개인 머신에서 핸들러를 만들기 전에 쟀을
+  때는 WSGI가 더 빨랐다. Asyncopation은 ASGI가 필요한 애플리케이션을 위한 것이다.
+- 데이터베이스는 같은 머신에서 메모리에만 저장하며 디스크를 기다리지 않게 돌렸으므로, 쓰기는 실제 서버보다 빠르게 나온다.
+- 측정한 머신이 한가하지 않아 실행마다 차이가 크다. 범위, MariaDB 결과, 측정 방법은 [docs/benchmarks.md](docs/benchmarks.md)에 있다(영어).
+
 ## 개발
 
 필요 도구: [uv](https://docs.astral.sh/uv/), Docker, `mysqlclient` 빌드 의존성
@@ -193,6 +224,7 @@ ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k
 - [docs/architecture.md](docs/architecture.md) - 레이어와 불변 조건
 - [docs/adr/](docs/adr/) - 아키텍처 결정 기록
 - [docs/proxy-measurements.md](docs/proxy-measurements.md) - 커넥션 프록시 뒤에서 측정한 동작 (PgBouncer, ProxySQL, 이슈 #89)
+- [docs/benchmarks.md](docs/benchmarks.md) - 부하 벤치마크: 수치와 측정 방법
 - [docs/workflow-KO.md](docs/workflow-KO.md) - 에이전트 개발 워크플로
 - [branding/](branding/README.md) - 로고 파일, 색상, 사용법 (영어)
 - 원본 언어는 영어이고, 번역 문서는 `-<LANG>` 접미사를 쓴다(`README-KO.md`).

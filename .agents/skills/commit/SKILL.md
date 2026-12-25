@@ -100,12 +100,14 @@ develop   integration branch. All work PRs target develop (squash merge).
 v<X.Y.Z>  tags on main mark releases
 ```
 
-These rules are enforced by GitHub rulesets - agents cannot work around them:
+These rules are enforced by GitHub settings and rulesets - agents cannot work around them:
 
-| Branch | Rule |
+| Where | Rule |
 |---|---|
-| `develop` | Changes only through PRs. Merging needs an approval from the code owner (@devgyurak, `.github/CODEOWNERS`). The maintainer may bypass-merge their own PR. Squash for work PRs, merge commit allowed for back-merges. No force pushes, no deletion. |
-| `main` | **No direct pushes for anyone, no bypass.** Only PRs whose head is `develop` (required check "main accepts PRs from develop only", `.github/workflows/branch-policy.yml`), merged with a merge commit. No force pushes, no deletion. |
+| Pull requests | Only collaborators open them; everyone else opens issues (`CONTRIBUTING.md`). Every PR targets `develop`, also one that builds on another PR; another target fails the check "pull requests target develop" (`.github/workflows/pr-target.yml`). |
+| `develop` | No direct pushes for anyone. Only the maintainer (@devgyurak) merges, also without the code owner's approval (`.github/CODEOWNERS`) on their own PR. Squash for work PRs, merge commit allowed for back-merges. No force pushes, no deletion. |
+| `main` | No direct pushes for anyone. Only the release PR, whose head is this repository's `develop` (required check "main accepts PRs from develop only", `.github/workflows/branch-policy.yml`, no bypass), merged by the maintainer with a merge commit. No force pushes, no deletion. |
+| Tags | Only the maintainer creates, moves or deletes them. |
 
 Consequences for agents: never push to `main` or `develop`; push a work branch and open a PR
 (`gh pr create --base develop`). Never approve or merge PRs - that is the maintainer's call.

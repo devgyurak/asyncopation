@@ -63,10 +63,14 @@ Work is tracked on GitHub: one milestone per phase, one issue per roadmap item, 
 Humans decide: accepting ADRs, changing guards/rules, updating benchmark baselines, releases.
 
 Branches: work happens on `<prefix>/<kebab-summary>` branches cut from `develop` and is PR'd
-into `develop`; `main` only receives release merges. GitHub rulesets enforce it: merging into
-`develop` needs the code owner's (@devgyurak) approval, which the maintainer may bypass;
-nobody can push to `main`, which only accepts PRs from `develop`. Releases are `vX.Y.Z` tags on
-`main`; pushing a tag publishes it (section 8). CI (`ci.yml`) runs on every pull
+into `develop`. GitHub settings and rulesets enforce the rules:
+- Issues are open to everyone, pull requests only to collaborators ([CONTRIBUTING](../CONTRIBUTING.md)).
+- Every PR targets `develop`, also one that builds on another; only the release PR (`develop` -> `main`) targets `main`.
+- Nobody can push to `develop` or `main` directly, and only the maintainer (@devgyurak) can merge.
+- Only the maintainer can create, move or delete tags. Releases are `vX.Y.Z` tags on `main`; pushing one
+  publishes it (section 8).
+
+ CI (`ci.yml`) runs on every pull
 request and on pushes to `develop` and `main`, so back-merges and bypass merges are checked too. Its `proxy` job
 (measurements and part of the suite behind PgBouncer and ProxySQL, ADR-0015) runs on those pushes and on
 pull requests labelled `proxy`: label one that touches `drivers/`, `connection/` or the proxy services. Commit/PR titles use one prefix:
@@ -102,7 +106,7 @@ pull requests labelled `proxy`: label one that touches `drivers/`, `connection/`
 | Upstream drift | `tests/unit/django_drift` (ledger, asgiref pin) | `make test-unit`, CI; the `django-main` canary job runs it (minus `django_pin` tests) together with `tests/unit/compile` (mysqlclient installed, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; the steps `django-drift` / `integration-drift` in `ci.yml` are found by id and compared whole, except `name`, by `test_pin_marker.py`) and `tests/integration` against Django main |
 | End to end | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL and MariaDB) |
 | Performance | micro + k6 harness | `make bench-micro` / `make bench`, CI (manual / nightly) |
-| Branch flow | GitHub rulesets + `branch-policy.yml` + `CODEOWNERS` | every push / PR to `develop` and `main` |
+| Branch flow | GitHub settings and rulesets + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | every push, PR and tag |
 
 Guards have no inline suppressions. Fix code, not guards; changing a guard needs the human.
 
@@ -163,11 +167,11 @@ PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pul
 **Once, before the first release**, in this order:
 1. On GitHub, create the environment `pypi`, require the maintainer's review and allow only tags `v*`. GitHub
    creates a missing environment by itself, without any protection.
-2. On GitHub, add a tag ruleset: only the maintainer creates, moves or deletes `v*`. The checks above run
-   from the tagged commit's own copy of the workflow, so whoever can push a tag could tag a commit without
-   them.
-3. On PyPI, add a trusted publisher for `django-asyncopation` (this repository, workflow `release.yml`,
+2. On PyPI, add a trusted publisher for `django-asyncopation` (this repository, workflow `release.yml`,
    environment `pypi`).
+
+The tag ruleset (section 2) exists since 2026-12-26. It matters here because the checks above run from the
+tagged commit's own copy of the workflow: whoever can push a tag could tag a commit without them.
 
 A pushed tag then waits for the review; check that the run's commit is the release merge on `main` before
 approving it.

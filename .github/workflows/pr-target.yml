@@ -1,0 +1,21 @@
+name: Pull request target
+
+# Every pull request targets develop; only the release pull request (develop -> main) targets main,
+# which branch-policy.yml checks. This runs for any other target, and always fails.
+on:
+  pull_request:
+    branches-ignore: [main, develop]
+
+permissions: {}
+
+jobs:
+  target:
+    name: pull requests target develop
+    runs-on: ubuntu-latest
+    steps:
+      - name: refuse the target
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          echo "::error::Pull requests must target develop (got '$BASE_REF')."
+          exit 1

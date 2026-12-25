@@ -1,5 +1,5 @@
 <!-- Title: `<PREFIX>: <summary>` with one of ADD / FIX / REF / DEL / DOCS / UPT (see the `commit` skill).
-     Work PRs target `develop`; only release PRs target `main`. -->
+     Every PR targets `develop`; only the release PR (`develop` -> `main`) targets `main`. -->
 
 ## What
 

@@ -73,10 +73,14 @@ branches `<prefix>/<kebab-summary>` are cut from `develop` and PR'd into `develo
 receives release merges from `develop`. Details: the `commit` skill. Do not commit or push unless
 asked.
 
-Branch protection (GitHub rulesets): `develop` changes only via PR with the code owner's
-(@devgyurak) approval - the maintainer may bypass-merge; `main` accepts no direct pushes from
-anyone, only PRs from `develop`. Releases are `vX.Y.Z` git tags on `main` (tag push -> `release.yml`,
-`docs/workflow.md` section 8). Agents never push to `main`/`develop`, approve, merge or tag.
+Git rules (GitHub settings and rulesets):
+1. Issues are open to everyone, pull requests only to collaborators (`CONTRIBUTING.md`).
+2. Every PR targets `develop`, also one that builds on another; only the release PR (`develop` -> `main`) targets `main`.
+3. Nobody pushes to `develop` or `main` directly. Only the maintainer (@devgyurak) merges.
+4. Only the maintainer creates, moves or deletes tags. Releases are `vX.Y.Z` tags on `main` (tag push ->
+   `release.yml`, `docs/workflow.md` section 8).
+
+Agents never push to `main`/`develop`, approve, merge or tag.
 
 ## Agent-specific notes
 - **Claude Code**: rules auto-load from `.claude/rules/` by path; sub-agents in `.claude/agents/`;

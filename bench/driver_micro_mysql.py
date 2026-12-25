@@ -20,6 +20,7 @@ ratios ``driver / raw`` and ``driver / getconn`` are per-round (see ``driver_mic
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -241,6 +242,7 @@ def make_noio_ops(config: Any) -> dict[str, Op]:
     fake = _FakePool()
     fake_driver = MySQLDriver(config)
     fake_driver._pool = fake  # the driver borrows from whatever pool it holds
+    fake_driver._turns = asyncio.Semaphore(config.pool_kwargs["maxsize"])  # as open() makes it
 
     async def via_driver() -> Any:
         async with fake_driver.connection() as conn:

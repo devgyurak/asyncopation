@@ -13,14 +13,17 @@ import contextlib
 import copy
 import functools
 import inspect
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterable, Mapping
 from typing import Any
 
 from django.db.models import Manager, QuerySet
 
 from asyncopation._django import query as dq
+from asyncopation._django.create import Base
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
 from asyncopation._django.managers import BaseManager
+from asyncopation._django.versions import Caller
 from asyncopation.deletion.api import delete_queryset
 from asyncopation.engine.evaluate import evaluate_list
 from asyncopation.engine.iterate import iterate
@@ -205,7 +208,9 @@ class AsyncQuerySet:
         (``all()`` first; ``Model.aobjects`` has no ``adelete`` either). A QuerySet whose class overrides
         ``delete()`` (a soft delete) needs an ``adelete()`` marked with ``@asyncopation.async_override``, which
         is then called; without one, or with a ``_raw_delete()`` of its own, it raises ``NotImplementedError``."""
-        if self._manager is not None or isinstance(self._base, BaseManager):
+        if self._manager is not None or (
+            self._base is not None and isinstance(self._base.source, BaseManager)
+        ):
             raise AttributeError(
                 "'AsyncQuerySet' of a manager has no adelete(): QuerySet.delete() is "
                 "queryset-only, as Manager.delete does not exist; use aq(manager.all()).adelete()"
@@ -637,7 +642,7 @@ def aq(obj: Any) -> AsyncQuerySet:
     return AsyncQuerySet(_raise_clone(queryset), manager=manager)
 
 
-def aq_base(obj: Any) -> AsyncQuerySet:
+def aq_base(obj: Any, *, behind: type | None = None) -> AsyncQuerySet:
     """The base implementation of the writes, for an ``@async_override`` method of a QuerySet or manager class
     to call where the synchronous one calls ``super()``::
 
@@ -649,18 +654,20 @@ def aq_base(obj: Any) -> AsyncQuerySet:
             async def acreate(self, **kwargs):
                 return await aq_base(self).acreate(slug=slugify(kwargs["title"]), **kwargs)
 
-    ``acreate()`` is that of the next class that has a marked one, as with ``super()``; from a manager's method it
-    then goes on to the QuerySet class; at the end stands Asyncopation's implementation. Outside of a marked method
-    the one version there is is left out. Everything else, and what a chained method such as ``filter()`` returns,
-    is as with :func:`aq`. A write raises ``NotImplementedError`` when it would skip the override of a class that
-    has no async version, or when it is not known which of several versions calls."""
+    ``acreate()`` is that of the next class behind the one the call is written in, as with ``super()``; from a
+    manager's method it then goes on to the QuerySet class; at the end stands Asyncopation's implementation.
+    ``behind`` names the class for a call from outside: ``aq_base(qs, behind=SluggedQuerySet)`` is
+    ``super(SluggedQuerySet, qs)``. Everything else, and what a chained method such as ``filter()`` returns, is as
+    with :func:`aq`. A write raises ``NotImplementedError`` when it would skip an override that has no async
+    version, or a version because the call is written in none of the classes and names none."""
     if isinstance(obj, BaseManager):
         wrapper = aq(obj.get_queryset())
     elif isinstance(obj, QuerySet):
         wrapper = aq(obj)
     else:
         raise TypeError(f"aq_base() takes a QuerySet or a manager, not {type(obj).__name__}")
-    return AsyncQuerySet(wrapper._queryset, base=obj)
+    caller = Caller(sys._getframe(1).f_code, behind)
+    return AsyncQuerySet(wrapper._queryset, base=Base(obj, caller))
 
 
 def manager_queryset(queryset: Any, *, manager: Any = None) -> AsyncQuerySet:

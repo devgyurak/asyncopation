@@ -71,13 +71,13 @@ Option A.
    `aq(queryset)` starts at the third. `Model.adelete()` and `Model.asave()` have one layer, the model.
 3. **The base functions are `super()`**, for the place where the synchronous method calls `super().<name>()`:
    - `asave_base(obj, ...)`, and new `adelete_base(obj, *, using=None, keep_parents=False)`, for a model; `aq_base(queryset_or_manager)` for the other classes. `aq(self)` is `self`;
-   - they go on **behind the class that calls**: the next class of the layer with a marked `a<name>()` runs, and the port when none is left. `aq_base(manager)` then goes on at the QuerySet class of `manager.get_queryset()` (which is therefore called again),
-     never at the relation again. A marked method notes itself in a `ContextVar` while it runs, and the innermost one whose class is among the classes of the object is the caller, whatever its name: in `adelete()`, `aq_base(self).aupdate()` is
-     `super().update()`. One function that two classes share runs once;
-   - outside of every marked method of the object's classes the caller is not known. The one version there is is left out then: a method `apurge()` can call `aq_base(self).adelete()`. With several versions the call is refused;
+   - they go on **behind the class the call is written in**: the next class of the layer with an `a<name>()` runs, and the port when none is left. `aq_base(manager)` then goes on at the QuerySet class of `manager.get_queryset()` (which is therefore
+     called again), never at the relation again. The class is found as `super()` finds it, by the place in the source and not by what is running: the code of the calling frame is looked up in the functions of the object's classes, functions inside
+     of methods and methods under a decorator that keeps `__wrapped__` included. The name of the method does not matter: `aq_base(self).aupdate()` in `adelete()` is `super().update()`. One function that several classes hold counts for the last of them;
+   - **`behind=ThatClass`** names it instead, as `super(ThatClass, obj)` does. A call that is written in none of the classes and names none is refused when they have a version, and so is one in methods that one factory made for several of them;
    - all of them raise `NotImplementedError` when a class of that layer overrides `<name>()` and no version stands for it. A version stands for one override: that of its own class, or of the nearest class it derives from. **`asave()` is the exception**: a marked
      one stands for every `save()` behind it that has no version (ADR-0014 Decision 2, ADR-0019 Decision 3), because a `save()` of another package has no other way out. `asave_base()` still goes on to a marked `asave()` behind it;
-   - an unmarked `a<name>()` behind the caller is refused. In an `AsyncModel`, `super().asave()` and `super().adelete()` are the base implementation (ADR-0019), and an unmarked method of such a class is reached with them alone. In every other class
+   - an unmarked `a<name>()` behind the caller is refused, except in a class that derives from `AsyncModel`, whose methods end in the mixin's: there `super().asave()` and `super().adelete()` are the base implementation too (ADR-0019). In every other class
      `super().a<name>()` ends in Django's own, which runs in a thread;
    - only the write that is called goes on behind the caller: `filter()` and the like return a normal `aq()`, and the writes that a port runs inside are Decision 4's;
    - `aq_base(manager)` has no `adelete()`, as `aq(manager)` has none;
@@ -127,9 +127,11 @@ version wrote (a sentinel row) stays, unless the caller opened a block, as with 
 It is **not loud** in four cases: the function catches `Exception` itself; it queries in a thread of its own; it answers from a cache that is warm by chance (`ContentType`, a loaded relation); `DJANGO_ALLOW_ASYNC_UNSAFE` is set, when Django queries on its own
 connection (ADR-0016 still refuses its writes in a block).
 
-## Rejected: base functions that do not know their caller
-The first version of this change ran the port from every base function. Two classes with a version each (`Audited(Soft)`) then lost the second one without a word: a soft delete became a `DELETE`. Refusing every such chain would leave
-`super().adelete()` as the only spelling, which ends in Django's thread at the end of the chain.
+## Rejected: other ways to find the caller of a base function
+- **Run the port at once** (the first version of this change). Of two classes with a version each (`Audited(Soft)`) the second was skipped without a word: a soft delete became a `DELETE`.
+- **The version that is running**, kept in a `ContextVar` (the second). It is right while the call stands in the body of a version, and wrong elsewhere: a method `aretire()` of a subclass, or a hook that the parent's version calls, skipped the
+  parent's soft delete, and a helper of the parent called by a subclass's version did not reach the port.
+- **The class as an argument that is always needed.** Safe, but `await asave_base(self, behind=Article)` in every method, where `super().save()` needs nothing. It stays the way for code that belongs to no class.
 
 ## Consequences
 - `on_delete=SET(get_sentinel_user)`, Django's documented idiom, needs five lines; `SET(function)` without a query needs none.

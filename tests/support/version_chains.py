@@ -3,6 +3,8 @@ go on from one to the next, as ``super()`` does (ADR-0023 Decision 3)."""
 
 from __future__ import annotations
 
+import asyncio
+import functools
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -47,8 +49,11 @@ class SoftQuerySet(models.QuerySet):
         return await aq_base(self).aupdate(**kwargs)
 
     async def apurge(self) -> Any:
-        """What ``super().delete()`` in a method of another name is."""
+        """``super().delete()`` in a method of another name: this class is left out, whoever calls."""
         return await aq_base(self).adelete()
+
+    async def abefore_update(self) -> None:
+        """For the classes that derive from this one."""
 
 
 class AuditedQuerySet(SoftQuerySet):
@@ -76,6 +81,35 @@ class PurgingQuerySet(SoftQuerySet):
         return await self.apurge()
 
 
+class Retiring(SoftQuerySet):
+    """It has no version, so the parent's is the next one."""
+
+    async def aretire(self) -> Any:
+        return await aq_base(self).adelete()
+
+    async def aretire_in_a_task(self) -> Any:
+        return await asyncio.gather(*(call() for call in [lambda: aq_base(self).adelete()]))
+
+
+class Hooked(SoftQuerySet):
+    update = _never
+
+    @async_override
+    async def aupdate(self, **kwargs: Any) -> Any:
+        LOG.append("hooked update")
+        await self.abefore_update()
+        return await aq_base(self).aupdate(**kwargs)
+
+
+class Hooking(Hooked):
+    """The version of its parent calls a method that this class overrides."""
+
+    async def abefore_update(self) -> None:
+        if "hook" not in LOG:
+            LOG.append("hook")
+            await aq_base(self).adelete()
+
+
 class NoOverrideOfItsOwn(SoftQuerySet):
     @async_override
     async def adelete(self) -> Any:
@@ -94,15 +128,9 @@ class Twice(SoftQuerySet):
         return await aq_base(self).adelete()
 
 
-class Helper(models.QuerySet):
-    """Its version goes on with another object, in whose version it is called."""
-
-    caller: Any = None
-
-    @async_override
-    async def aupdate(self, **kwargs: Any) -> Any:
-        LOG.append("helper")
-        return await aq_base(self.caller).adelete()
+async def through_a_function(queryset: Any, **named: Any) -> Any:
+    """A base function called outside of every class."""
+    return await aq_base(queryset, **named).adelete()
 
 
 class Delegating(SoftQuerySet):
@@ -111,9 +139,25 @@ class Delegating(SoftQuerySet):
     @async_override
     async def adelete(self) -> Any:
         LOG.append("delegating")
-        helper = Helper(self.model)
-        helper.caller = self
-        return await helper.aupdate()
+        return await through_a_function(self, behind=Delegating)
+
+
+def _one_function(klass: str) -> Any:
+    async def adelete(self: Any) -> Any:
+        LOG.append(klass)
+        return await aq_base(self).adelete()
+
+    return async_override(adelete)
+
+
+class MadeByAFunction(models.QuerySet):
+    delete = _never
+    adelete = _one_function("made")
+
+
+class MadeByAFunctionAgain(MadeByAFunction):
+    delete = _never
+    adelete = _one_function("made again")
 
 
 class SameFunction(models.QuerySet):
@@ -126,6 +170,86 @@ class SameFunction(models.QuerySet):
 
 
 class SameFunctionAgain(SameFunction):
+    delete = _never
+    adelete = SameFunction.adelete
+
+
+_TEXT = """
+async def adelete(self):
+    LOG.append("same text")
+    return await aq_base(self).adelete()
+"""
+
+
+def _in_a_file(name: str) -> Any:
+    """The code of two of these is equal, though each is a function of its own."""
+    found: dict[str, Any] = {}
+    exec(compile(_TEXT, name, "exec"), globals(), found)
+    return async_override(found["adelete"])
+
+
+class SameText(models.QuerySet):
+    delete = _never
+    adelete = _in_a_file("one.py")
+
+
+class SameTextAgain(SameText):
+    delete = _never
+    adelete = _in_a_file("another.py")
+
+
+def _logged(method: Any) -> Any:
+    @functools.wraps(method)
+    async def around(self: Any) -> Any:
+        LOG.append("decorated")
+        return await method(self)
+
+    return around
+
+
+class OtherShapes(SoftQuerySet):
+    """The call stands in the body of this class, whatever became of the function."""
+
+    @_logged
+    async def adecorated(self) -> Any:
+        return await aq_base(self).adelete()
+
+    @property
+    def retired(self) -> Any:
+        return aq_base(self).adelete()
+
+    @staticmethod
+    async def astatic(queryset: Any) -> Any:
+        return await aq_base(queryset).adelete()
+
+
+async def _added_later(self: Any) -> Any:
+    return await aq_base(self).adelete()
+
+
+async def through_a_method_added_later() -> Any:
+    class Extended(SoftQuerySet):
+        async def aretire(self) -> Any:
+            return await aq_base(self).adelete()
+
+    queryset: Any = Extended(HardChild)
+    await queryset.aretire()
+    Extended.alater = _added_later
+    return await queryset.alater()
+
+
+class Between(SameFunction):
+    delete = _never
+
+    @async_override
+    async def adelete(self) -> Any:
+        LOG.append("between")
+        return await aq_base(self).adelete()
+
+
+class SameFunctionInFront(Between):
+    """`super()` in the function means the class it was written in: in Django the one between is passed by too."""
+
     delete = _never
     adelete = SameFunction.adelete
 
@@ -146,6 +270,35 @@ class SecondManager(FirstManager):
     async def acreate(self, **kwargs: Any) -> Any:
         LOG.append("second manager")
         return await aq_base(self).acreate(**kwargs)
+
+
+class PlainManager(models.Manager):
+    create = _never
+
+
+class AboveAPlainManager(PlainManager):
+    create = _never
+
+    @async_override
+    async def acreate(self, **kwargs: Any) -> Any:
+        return await aq_base(self).acreate(**kwargs)
+
+    @classmethod
+    def create_manager(cls, model: Any) -> Any:
+        manager = cls()
+        manager.model = model
+        return manager
+
+
+class UnmarkedQuerySet(models.QuerySet):
+    async def adelete(self) -> Any:
+        raise AssertionError("Django's would run in a thread")
+
+
+class AboveUnmarked(UnmarkedQuerySet):
+    @async_override
+    async def adelete(self) -> Any:
+        return await aq_base(self).adelete()
 
 
 class Managed(Named):
@@ -225,6 +378,22 @@ class WithoutSoftDelete(Named):
         return await adelete_base(self, **kwargs)
 
 
+class PlainAsyncModel(AsyncModel, Named):
+    """The methods of the mixin are no version that a call from outside would skip."""
+
+    Meta = _meta()
+
+
+class RetiringModel(SoftModel):
+    Meta = _meta()
+
+    async def aretire(self) -> Any:
+        return await adelete_base(self)
+
+    async def apublish(self) -> None:
+        await asave_base(self, force_update=True)
+
+
 class NewerDelete(SoftModel):
     Meta = _meta()
 
@@ -242,13 +411,14 @@ class TwinOfTheMixin(AsyncModel, Named):
 
 
 class TwinBelowATwin(TwinOfTheMixin):
-    """It should call ``super().adelete()``."""
+    """The base function goes on with an ``async def`` twin of an ``AsyncModel``, which needs no mark."""
 
     Meta = _meta(proxy=True)
 
     delete = _never
 
     async def adelete(self, **kwargs: Any) -> Any:
+        LOG.append("twin below")
         return await adelete_base(self, **kwargs)
 
 
@@ -261,6 +431,7 @@ class MarkedAboveATwin(TwinOfTheMixin):
 
     @async_override
     async def adelete(self, **kwargs: Any) -> Any:
+        LOG.append("marked")
         return await adelete_base(self, **kwargs)
 
 
@@ -285,7 +456,7 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
     ),
     "queryset-through-another-method": (
         lambda: aq(PurgingQuerySet(HardChild)).adelete(),
-        Chain(["purging", "soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
+        Chain(["purging"], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
     ),
     "queryset-without-the-synchronous-method": (
         lambda: aq(NoOverrideOfItsOwn(HardChild)).adelete(),
@@ -295,19 +466,59 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
         lambda: aq(Twice(HardChild)).adelete(),
         Chain(["soft", "soft update"] * 2, ["UPDATE relation_refusals_hardchild"] * 2),
     ),
-    "queryset-through-the-version-of-another-class": (
+    "queryset-through-a-function-that-names-the-class": (
         lambda: aq(Delegating(HardChild)).adelete(),
-        Chain(
-            ["delegating", "helper", "soft", "soft update"], ["UPDATE relation_refusals_hardchild"]
-        ),
+        Chain(["delegating", "soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
     ),
     "queryset-with-one-function-twice": (
         lambda: aq(SameFunctionAgain(HardChild)).adelete(),
         Chain(["shared"], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
     ),
-    # the one version there is stays out of it
-    "queryset-outside-of-a-version": (
+    "queryset-in-a-method-of-the-class-with-the-version": (
         lambda: SoftQuerySet(HardChild).apurge(),
+        Chain([], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
+    ),
+    "queryset-in-a-method-of-a-class-without-a-version": (
+        lambda: Retiring(HardChild).aretire(),
+        Chain(["soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "queryset-in-a-function-inside-of-a-method": (
+        lambda: Retiring(HardChild).aretire_in_a_task(),
+        Chain(["soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "queryset-in-a-hook-of-the-parent-s-version": (
+        lambda: aq(Hooking(HardChild)).aupdate(name="x"),
+        Chain(
+            ["hooked update", "hook", "soft", "hooked update", "soft update", "soft update"],
+            ["UPDATE relation_refusals_hardchild"] * 2,
+        ),
+    ),
+    "queryset-with-one-function-around-another": (
+        lambda: aq(SameFunctionInFront(HardChild)).adelete(),
+        Chain(["shared"], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
+    ),
+    "queryset-with-the-same-text-in-two-files": (
+        lambda: aq(SameTextAgain(HardChild)).adelete(),
+        Chain(["same text"] * 2, ["begin", "DELETE relation_refusals_hardchild", "commit"]),
+    ),
+    "queryset-in-a-decorated-method": (
+        lambda: OtherShapes(HardChild).adecorated(),
+        Chain(["decorated", "soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "queryset-in-a-property": (
+        lambda: OtherShapes(HardChild).retired,
+        Chain(["soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "queryset-in-a-static-method": (
+        lambda: OtherShapes.astatic(OtherShapes(HardChild)),
+        Chain(["soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "queryset-in-a-method-added-later": (
+        through_a_method_added_later,
+        Chain(["soft", "soft update"] * 2, ["UPDATE relation_refusals_hardchild"] * 2),
+    ),
+    "queryset-named": (
+        lambda: through_a_function(SoftQuerySet(HardChild), behind=SoftQuerySet),
         Chain([], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
     ),
     "manager": (
@@ -325,8 +536,36 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
             ["UPDATE relation_refusals_childmodel"],
         ),
     ),
-    "model-outside-of-a-version": (
-        lambda: adelete_base(_of(HardChild)),
+    "model-in-a-method-of-a-class-without-a-version": (
+        lambda: _of(RetiringModel).aretire(),
+        Chain(["soft"], ["UPDATE relation_refusals_retiringmodel"]),
+    ),
+    "model-saved-in-a-method-of-a-class-without-a-version": (
+        lambda: _of(RetiringModel).apublish(),
+        Chain(["soft save force_update"], ["UPDATE relation_refusals_retiringmodel"]),
+    ),
+    "model-saved-named": (
+        lambda: asave_base(_of(HardChild), force_update=True, behind=SoftModel),
+        Chain([], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "async-model-twin-below-a-twin": (
+        lambda: adelete(_of(TwinBelowATwin)),
+        Chain(["twin below", "twin"], ["DELETE relation_refusals_twinofthemixin"]),
+    ),
+    "async-model-marked-above-a-twin": (
+        lambda: adelete(_of(MarkedAboveATwin)),
+        Chain(["marked", "twin"], ["DELETE relation_refusals_twinofthemixin"]),
+    ),
+    "async-model-from-outside": (
+        lambda: adelete_base(_of(PlainAsyncModel)),
+        Chain([], ["DELETE relation_refusals_plainasyncmodel"]),
+    ),
+    "async-model-saved-from-outside": (
+        lambda: asave_base(_of(PlainAsyncModel), force_update=True),
+        Chain([], ["UPDATE relation_refusals_plainasyncmodel"]),
+    ),
+    "model-named": (
+        lambda: adelete_base(_of(HardChild), behind=SoftModel),
         Chain([], ["DELETE relation_refusals_hardchild"]),
     ),
     "model-alone": (
@@ -353,30 +592,36 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
     ),
 }
 """Name: (call, the versions that run and the statements)."""
-UNKNOWN: dict[str, tuple[Callable[[], Awaitable[Any]], str]] = {
+NOT_WRITTEN = r"written in a method of these classes, .* `behind={}`"
+REFUSED: dict[str, tuple[Callable[[], Awaitable[Any]], str]] = {
     "queryset": (
-        lambda: AuditedQuerySet(HardChild).apurge(),
-        r"AuditedQuerySet and SoftQuerySet each have an adelete\(\)",
+        lambda: through_a_function(SoftQuerySet(HardChild)),
+        r"SoftQuerySet has an adelete\(\).*" + NOT_WRITTEN.format("SoftQuerySet"),
+    ),
+    "manager": (
+        lambda: aq_base(Managed.objects).acreate(name="n"),
+        r"SecondManager has an acreate\(\)",
     ),
     "model": (
         lambda: adelete_base(_of(ChildModel)),
-        r"ChildModel and SoftModel each have an adelete\(\)",
+        r"ChildModel has an adelete\(\).*" + NOT_WRITTEN.format("ChildModel"),
+    ),
+    "model-saved": (lambda: asave_base(_of(HardChild)), r"SoftModel has an asave\(\)"),
+    "made-by-one-function": (
+        lambda: aq(MadeByAFunctionAgain(HardChild)).adelete(),
+        r"MadeByAFunctionAgain and MadeByAFunction have methods made by one function",
     ),
     "newer-synchronous-method": (
         lambda: adelete(_of(NewerDelete)),
         r"overrides delete\(\) below the class whose adelete\(\) it inherits",
     ),
-    "model-saved": (
-        lambda: asave_base(_of(ChildModel)),
-        r"ChildModel and SoftModel each have an asave\(\)",
+    "unmarked-behind-the-caller": (
+        lambda: aq(AboveUnmarked(HardChild)).adelete(),
+        r"would skip the adelete\(\) of UnmarkedQuerySet",
     ),
-    "twin-below-a-twin": (
-        lambda: adelete(_of(TwinBelowATwin)),
-        r"TwinBelowATwin and TwinOfTheMixin .* call `super\(\)\.adelete\(\)`",
-    ),
-    "marked-above-a-twin": (
-        lambda: adelete(_of(MarkedAboveATwin)),
-        r"skip the adelete\(\) of TwinOfTheMixin, .* call `super\(\)\.adelete\(\)`",
+    "manager-without-a-version-behind-the-caller": (
+        lambda: aq(AboveAPlainManager.create_manager(HardChild)).acreate(name="n"),
+        r"would skip the create\(\) of PlainManager",
     ),
 }
 """Calls of a base function that cannot tell what to go on with, or would leave a method out."""

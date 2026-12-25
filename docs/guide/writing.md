@@ -131,11 +131,11 @@ class SoftDeleteQuerySet(models.QuerySet):
 `aq(qs).adelete()` calls it. So does every write that runs the method inside: `aclear()` of a generic relation, `aget_or_create()` for `create()`, a deletion that sets
 a foreign key for `update()`. As in Django, a cascade does not call `delete()` of the QuerySets it reaches.
 
-- **`aq(self)`** is `self`, and **`aq_base(self)`** is `super()`: where the synchronous method calls `super().create(...)`, call `await aq_base(self).acreate(...)`. It runs the version of
-  the next class that has one, and Django's behaviour when none is left. `aq(self).adelete()` inside `adelete()` calls itself without end, and `super().adelete()` ends in Django's, in a thread.
+- **`aq(self)`** is `self`, and **`aq_base(self)`** is `super()`: where the synchronous method calls `super().create(...)`, call `await aq_base(self).acreate(...)`. It goes on behind
+  the class the call is written in, with the next class that has an async version, and with Django's behaviour when none is left. `aq(self).adelete()` inside `adelete()` calls itself without end, and `super().adelete()` ends in Django's, in a thread.
 - For a manager, `aq_base(self)` then goes on with the manager's QuerySet class, as `super().create()` does.
-- Outside a decorated method, a base function leaves out the one version there is (`await aq_base(qs).adelete()` really deletes the rows of the class above). With several versions it
-  raises `NotImplementedError`, because it is not known which one to leave out.
+- That holds in a method of any name. Outside the classes, name the class to go on behind: `await aq_base(qs, behind=SoftDeleteQuerySet).adelete()` really deletes the rows, as `super(SoftDeleteQuerySet, qs).delete()` does.
+  Without it the call raises `NotImplementedError`, because a version would be skipped. `asave_base()` and `adelete_base()` take `behind=` too.
 - Only the write itself skips your version: `aq_base(self).filter(...)` is a normal `aq()` again.
 - An override without a version is refused with `NotImplementedError` before anything is written, and so is a version in a base class of the one that overrides.
 

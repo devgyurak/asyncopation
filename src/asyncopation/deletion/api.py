@@ -16,6 +16,7 @@ result cache).
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -24,7 +25,7 @@ from asyncopation._django import update as dupdate
 from asyncopation._django.create import Version, version_layer, version_target
 from asyncopation._django.overrides import next_twin
 from asyncopation._django.save import given_options
-from asyncopation._django.versions import goes_on
+from asyncopation._django.versions import Caller, goes_on
 from asyncopation.connection import lifecycle
 from asyncopation.deletion.collect import collect_core, collect_instance_core
 from asyncopation.deletion.delete import delete_core
@@ -58,19 +59,23 @@ def adelete(
 
 
 def adelete_base(
-    obj: Any, *, using: str | None = None, keep_parents: bool = False
+    obj: Any,
+    *,
+    using: str | None = None,
+    keep_parents: bool = False,
+    behind: type | None = None,
 ) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
     """The base implementation of :func:`adelete`, for a model's own ``adelete()`` to call where its
-    ``delete()`` calls ``super().delete()``: the ``adelete()`` of the next class that has a marked one, or else
-    Asyncopation's. Everyone else calls ``adelete(obj)``, which runs the override. It raises
+    ``delete()`` calls ``super().delete()``: the ``adelete()`` of the next class behind the one the call is written
+    in, or else Asyncopation's. ``behind`` names that class for a call from outside of the model's classes. Everyone else calls ``adelete(obj)``, which runs the override. It raises
     ``NotImplementedError`` when another class of the model overrides ``delete()`` and has no async version,
     because that one would be skipped."""
     dd.check_instance(obj)
     dd.check_deletable_base(obj)
-    behind = next_twin(type(obj), "delete")
-    if behind is not None:
+    parent = next_twin(type(obj), "delete", Caller(sys._getframe(1).f_code, behind))
+    if parent is not None:
         given = {"using": using, "keep_parents": keep_parents}
-        return goes_on(behind, obj).adelete(**given_options(given))
+        return goes_on(parent, obj).adelete(**given_options(given))
     return _delete_instance(obj, using, keep_parents)
 
 

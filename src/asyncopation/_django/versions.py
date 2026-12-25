@@ -5,19 +5,22 @@ QuerySet class or a manager class (:func:`async_override`), and functions that `
 
 from __future__ import annotations
 
-import functools
 import inspect
 from collections.abc import Callable, Coroutine, Iterator
-from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, cast
+from types import CodeType, FunctionType
+from typing import Any
+from weakref import WeakKeyDictionary
 
 from django.core.exceptions import (
     FieldFetchBlocked,  # ty: ignore[missing-module-member] - missing from django-types
     SynchronousOnlyOperation,
 )
 
+from asyncopation._django.managers import is_django_copy
+
 __all__ = [
+    "Caller",
     "async_override",
     "async_version",
     "async_version_of",
@@ -45,19 +48,6 @@ _NAMES = frozenset(
 type _Async = Callable[..., Coroutine[Any, Any, Any]]
 
 
-@dataclass(frozen=True, slots=True)
-class _Running:
-    """A marked version while it runs, and the one it runs inside of."""
-
-    method: Any
-    name: str
-    outer: _Running | None
-
-
-_RUNNING: ContextVar[_Running | None] = ContextVar("asyncopation_running_version", default=None)
-"""Tells the base functions which class calls them, as the class body tells ``super()``."""
-
-
 # -- methods -----------------------------------------------------------------------------------------------
 def async_override[F: _Async](method: F) -> F:
     """Mark an ``async def a<name>()`` of a model, a QuerySet class or a manager class as the async version of
@@ -75,8 +65,8 @@ def async_override[F: _Async](method: F) -> F:
 
     Asyncopation calls it where Django calls ``<name>()``. Where that one calls ``super().<name>()``, the async
     version calls ``asave_base(self)``, ``adelete_base(self)`` or, in a QuerySet or manager class,
-    ``aq_base(self).a<name>()``: the marked version of the next class that has one, or else Asyncopation's
-    implementation. ``super().a<name>()`` ends in Django's own, which runs in a thread, on Django's own connection."""
+    ``aq_base(self).a<name>()``: the async version of the next class behind this one that has one, or else
+    Asyncopation's implementation. ``super().a<name>()`` ends in Django's own, which runs in a thread, on Django's own connection."""
     if not inspect.iscoroutinefunction(method):
         raise TypeError("async_override decorates an `async def` method")
     name = getattr(method, "__name__", None)
@@ -84,17 +74,8 @@ def async_override[F: _Async](method: F) -> F:
         raise TypeError(
             f"async_override does not know {name}(); it marks {', '.join(sorted(_NAMES))}"
         )
-
-    @functools.wraps(method)
-    async def version(self: Any, /, *args: Any, **kwargs: Any) -> Any:
-        token = _RUNNING.set(_Running(version, name, _RUNNING.get()))
-        try:
-            return await method(self, *args, **kwargs)
-        finally:
-            _RUNNING.reset(token)
-
-    setattr(version, _MARK, True)
-    return cast("F", version)
+    setattr(method, _MARK, True)
+    return method
 
 
 def is_marked(method: Any) -> bool:
@@ -158,21 +139,94 @@ def refuse_unversioned(classes: tuple[type, ...], name: str, stop: _Stop) -> Non
                 raise NotImplementedError(
                     f"aq_base(...).a{name}() would skip the {name}() of {klass.__qualname__}, which has no async"
                     f" version; define `async def a{name}(self, ...)` there, decorated with"
-                    " `@asyncopation.async_override`, and call it with `super()`, or do its work in yours"
-                    " without the base implementation"
+                    " `@asyncopation.async_override`, or do its work in yours without the base implementation"
                 )
             free = left
 
 
-def _caller(classes: tuple[type, ...]) -> int | None:
-    """The position of the class among ``classes`` whose marked version runs, the innermost one."""
-    running = _RUNNING.get()
-    while running is not None:
-        for position, klass in enumerate(classes):
-            if vars(klass).get(running.name) is running.method:
-                return position
-        running = running.outer
-    return None
+@dataclass(frozen=True, slots=True)
+class Caller:
+    """Who calls a base function: the code the call is written in, or the class the call names (``behind=``)."""
+
+    code: CodeType | None
+    behind: type | None = None
+
+
+type _Codes = dict[int, tuple[CodeType, int]]
+
+_CODES: WeakKeyDictionary[type, _Codes] = WeakKeyDictionary()
+"""Per class what :func:`_codes` finds."""
+
+
+def _codes(klass: type) -> _Codes:
+    """The code of every function in the body of ``klass``, that of the functions inside of it too, and the id of
+    the function (which refers to its class, so the cache does not hold it). By the id of the code: two codes are
+    equal when the same text stands in the same line of two files."""
+    found: _Codes = {}
+    for name, value in vars(klass).items():
+        if is_django_copy(value, name):
+            continue  # it refers to the QuerySet's method, whose `self` is a QuerySet
+        for function in _functions(value):
+            waiting = [function.__code__]
+            while waiting:
+                code = waiting.pop()
+                found[id(code)] = (code, id(function))
+                waiting += [const for const in code.co_consts if isinstance(const, CodeType)]
+    return found
+
+
+def _functions(value: Any) -> Iterator[FunctionType]:
+    """The functions of a class attribute: a method, a decorated one, a property."""
+    seen: set[int] = set()
+    waiting = [value]
+    while waiting:
+        one = waiting.pop()
+        if id(one) in seen:
+            continue
+        seen.add(id(one))
+        if isinstance(one, FunctionType):
+            yield one
+            waiting.append(vars(one).get("__wrapped__"))
+        elif isinstance(one, property):
+            waiting += [one.fget, one.fset, one.fdel]
+        elif isinstance(one, (classmethod, staticmethod)):
+            waiting.append(one.__func__)
+
+
+def _position(classes: tuple[type, ...], caller: Caller, what: str) -> int | None:
+    """The position of the class the call stands in, as the compiler finds it for ``super()``; None: in none of
+    them."""
+    if caller.behind is not None:
+        if caller.behind not in classes:
+            raise TypeError(
+                f"{what}: behind={caller.behind.__qualname__} is no class of a {classes[0].__qualname__}"
+            )
+        return classes.index(caller.behind)
+    if caller.code is None:
+        return None
+    holders = _holders(classes, caller.code)
+    if not holders:  # a class may have got the method after it was looked at
+        for klass in classes:
+            _CODES.pop(klass, None)
+        holders = _holders(classes, caller.code)
+    if len({function for _, function in holders}) > 1:
+        named = " and ".join(classes[position].__qualname__ for position, _ in holders)
+        raise NotImplementedError(
+            f"{what} of a {classes[0].__qualname__}: {named} have methods made by one function, and it is not known"
+            " which of them calls; name the class, as in `behind=ThatClass`"
+        )
+    # One function in several classes was written in the last of them, and `super()` in it means that one.
+    return holders[-1][0] if holders else None
+
+
+def _holders(classes: tuple[type, ...], code: CodeType) -> list[tuple[int, int]]:
+    found = []
+    for position, klass in enumerate(classes):
+        if klass not in _CODES:
+            _CODES[klass] = _codes(klass)
+        if id(code) in _CODES[klass]:
+            found.append((position, _CODES[klass][id(code)][1]))
+    return found
 
 
 def goes_on(klass: Any, obj: Any) -> Any:
@@ -186,40 +240,39 @@ def next_version(
     name: str,
     stop: _Stop,
     what: str,
+    caller: Caller,
     *,
     ignored: Callable[[type], bool] = lambda klass: False,
+    counts: Callable[[type, Any], bool] = lambda klass, version: is_marked(version),
 ) -> type | None:
     """Where ``what``, a base function, goes on in the MRO ``classes``: ``super()`` of the class that is returned
-    has the next marked ``a<name>()``. None: no other version is left, the base implementation follows.
-
-    The class that calls is the one whose version runs. Outside of every version there is none: the one version
-    the classes have is left out then, and with several ``NotImplementedError`` says that it is not known which."""
+    has the next ``a<name>()`` behind the class the call is written in. None: there is none, the base
+    implementation follows. ``counts``: which of them end in Asyncopation; another one is refused, and so is a call
+    from outside of these classes when they have a version, because it would be skipped without a word."""
     versions = [
-        position for position, klass, _ in _own(classes, f"a{name}", stop) if not ignored(klass)
+        (position, klass, version)
+        for position, klass, version in _own(classes, f"a{name}", stop)
+        if not ignored(klass)
     ]
-    caller = _caller(classes)
-    if caller is None:
-        if len(versions) > 1:
-            named = " and ".join(classes[position].__qualname__ for position in versions)
-            raise NotImplementedError(
-                f"{what} of a {classes[0].__qualname__}: {named} each have an a{name}(), and it is not known which"
-                f" of them calls; call it in a method marked with `@asyncopation.async_override`, or, in a class"
-                f" that derives from AsyncModel, call `super().a{name}()`"
-            )
-        return None
-    # The same function in two classes runs once: `super()` in it means the class it was written in.
-    calling = vars(classes[caller]).get(f"a{name}")
-    for position in versions:
-        version = vars(classes[position])[f"a{name}"]
-        if position <= caller or version is calling:
+    position = _position(classes, caller, what)
+    if position is None:
+        if not versions:
+            return None
+        nearest = versions[0][1].__qualname__
+        raise NotImplementedError(
+            f"{what} of a {classes[0].__qualname__}: {nearest} has an a{name}(), and the call is not written in a"
+            f" method of these classes, so it is not known whether to skip it; call a{name}() to run it, or name"
+            f" the class to go on behind, as in `behind={nearest}`"
+        )
+    for at, klass, version in versions:
+        if at <= position:
             continue
-        if not is_marked(version):
+        if not counts(klass, version):
             raise NotImplementedError(
-                f"{what} of a {classes[0].__qualname__}: it would skip the a{name}() of"
-                f" {classes[position].__qualname__}, which is not marked with `@asyncopation.async_override`; mark"
-                f" it, or, in a class that derives from AsyncModel, call `super().a{name}()`"
+                f"{what} of a {classes[0].__qualname__}: it would skip the a{name}() of {klass.__qualname__}, which"
+                " is not marked with `@asyncopation.async_override`"
             )
-        return classes[position - 1]
+        return classes[at - 1]
     return None
 
 

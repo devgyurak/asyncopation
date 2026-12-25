@@ -4,7 +4,14 @@ one runs, in which order, with which arguments, and what is refused because it w
 import pytest
 
 from asyncopation import aq_base, async_override
-from tests.support.version_chains import CHAINS, LOG, UNKNOWN, Managed, run_chain
+from tests.support.version_chains import (
+    CHAINS,
+    REFUSED,
+    HardChild,
+    Managed,
+    SoftQuerySet,
+    run_chain,
+)
 from tests.support.versions import (
     ENTRIES,
     WRITES,
@@ -119,16 +126,20 @@ async def test_a_base_function_goes_on_with_the_version_of_the_next_class(compil
     assert seen == expected
 
 
-@pytest.mark.parametrize("name", list(UNKNOWN))
+@pytest.mark.parametrize("name", list(REFUSED))
 async def test_a_base_function_that_would_leave_a_version_out_is_refused(compile_env, name):
     # given
-    call, message = UNKNOWN[name]
-    LOG.clear()
+    call, message = REFUSED[name]
     # when / then
     with pytest.raises(NotImplementedError, match=message):
         await call()
-    assert LOG == []
     assert compile_env.default.statements == []
+
+
+def test_the_class_a_call_names_is_one_of_the_object_s():
+    # when / then
+    with pytest.raises(TypeError, match="behind=NoVersion is no class of a SoftQuerySet"):
+        aq_base(SoftQuerySet(HardChild), behind=NoVersion).adelete()
 
 
 def test_the_base_of_a_manager_has_no_adelete(compile_env):

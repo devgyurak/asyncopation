@@ -33,12 +33,19 @@ from django.db.models.utils import resolve_callables  # ty: ignore[missing-modul
 
 from asyncopation._django.managers import is_django_copy
 from asyncopation._django.query import copy_filter_sticky
-from asyncopation._django.versions import goes_on, has_version, next_version, refuse_unversioned
+from asyncopation._django.versions import (
+    Caller,
+    goes_on,
+    has_version,
+    next_version,
+    refuse_unversioned,
+)
 
 __all__ = [
     "GENERIC",
     "MANY",
     "REVERSE",
+    "Base",
     "BulkCreate",
     "Layer",
     "Orders",
@@ -119,8 +126,16 @@ class Version:
     parent: Any = None
 
 
+@dataclass(frozen=True, slots=True)
+class Base:
+    """What ``aq_base()`` was given, and who called it."""
+
+    source: Any
+    caller: Caller
+
+
 def version_layer(
-    manager: Any, queryset: Any, name: str, *, base: Any = None, caller: str = ""
+    manager: Any, queryset: Any, name: str, *, base: Base | None = None, caller: str = ""
 ) -> Version | None:
     """Whose version of ``a<name>()`` runs, as Django goes from the manager class to the QuerySet class
     (ADR-0023 Decision 2); None: the port. ``manager`` is what ``aq()`` wrapped (None: a QuerySet), ``base`` what
@@ -128,20 +143,20 @@ def version_layer(
     the application called when it is another one. ``NotImplementedError`` for code of the project that would be
     skipped."""
     what = f"{caller} runs a{name}()" if caller else f"a{name}()"
-    if isinstance(base, BaseManager):
-        classes = _manager_classes(base, name)
+    if base is not None and isinstance(base.source, BaseManager):
+        classes = _manager_classes(base.source, name)
         refuse_unversioned(classes, name, is_django_copy)
-        behind = next_version(classes, name, is_django_copy, f"aq_base(...).a{name}()")
+        behind = next_version(classes, name, is_django_copy, f"aq_base(...).a{name}()", base.caller)
         if behind is not None:
-            return Version(Layer.MANAGER, goes_on(behind, base))
+            return Version(Layer.MANAGER, goes_on(behind, base.source))
     elif manager is not None and has_version(
         _manager_classes(manager, name), name, is_django_copy, what
     ):
         return Version(Layer.MANAGER)
-    if isinstance(base, QuerySet):
+    if base is not None and isinstance(base.source, QuerySet):
         classes = type(queryset).__mro__
         refuse_unversioned(classes, name, _is_django_s)
-        behind = next_version(classes, name, _is_django_s, f"aq_base(...).a{name}()")
+        behind = next_version(classes, name, _is_django_s, f"aq_base(...).a{name}()", base.caller)
         if behind is not None:
             return Version(Layer.QUERYSET, goes_on(behind, queryset))
     elif queryset_version(queryset, name, what):

@@ -244,7 +244,7 @@ part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves
 Declared async versions (#132, [ADR-0023](adr/0023-declared-async-overrides.md)): `_django.versions` holds the marks (`async_override` on a method,
 `async_version_of` for a function) and finds the version of a method in a list of classes, or raises the refusal that names the way out. `_django.create.version_layer`
 gives a write its layers in Django's order (generated related manager, manager class, QuerySet class, port), and `aq_base()`, `asave_base()` and `adelete_base()` go on
-behind the class that calls them, as `super()` does: a marked method notes itself in a `ContextVar` while it runs, and `versions.next_version` looks for the next one behind it.
+behind the class the call is written in, as `super()` does: `versions.next_version` finds the class by the code of the calling frame, or takes the one named with `behind=`, and looks for the next version behind it.
 
 Saving (#20, [ADR-0014](adr/0014-async-writes.md)): `asave(obj)` first refuses, when called, a model whose
 own `save()` or whose override of a step of it the port would skip; a model with an `asave()` marked by

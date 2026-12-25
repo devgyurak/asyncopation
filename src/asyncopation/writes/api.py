@@ -9,6 +9,7 @@ Each checks what it refuses when it is called and returns the coroutine that doe
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Coroutine, Iterable
 from typing import Any
 
@@ -19,7 +20,7 @@ from asyncopation._django import query as dq
 from asyncopation._django import save as ds
 from asyncopation._django import update as dupdate
 from asyncopation._django.overrides import next_twin
-from asyncopation._django.versions import goes_on
+from asyncopation._django.versions import Caller, goes_on
 from asyncopation.engine.read import evaluate_get
 from asyncopation.engine.runner import run_core, run_scopeless_core
 from asyncopation.engine.write import update_queryset_core
@@ -89,10 +90,11 @@ def asave_base(
     force_update: bool = False,
     using: str | None = None,
     update_fields: Iterable[str] | None = None,
+    behind: type | None = None,
 ) -> Coroutine[Any, Any, None]:
     """The base implementation of :func:`asave`, for a model's own ``asave()`` to call where its
-    ``save()`` calls ``super().save()``: the ``asave()`` of the next class that has a marked one, or else
-    Asyncopation's. Everyone else calls ``asave(obj)``, which runs the override."""
+    ``save()`` calls ``super().save()``: the ``asave()`` of the next class behind the one the call is written in,
+    or else Asyncopation's. ``behind`` names that class for a call from outside of the model's classes. Everyone else calls ``asave(obj)``, which runs the override."""
     ds.refuse_not_a_model(obj, "asave_base()")
     ds.own_asave(type(obj), "asave_base()")
     given = {
@@ -101,9 +103,9 @@ def asave_base(
         "using": using,
         "update_fields": update_fields,
     }
-    behind = next_twin(type(obj), "save")
-    if behind is not None:
-        return goes_on(behind, obj).asave(**ds.given_options(given))
+    parent = next_twin(type(obj), "save", Caller(sys._getframe(1).f_code, behind))
+    if parent is not None:
+        return goes_on(parent, obj).asave(**ds.given_options(given))
     return asave_port(obj, **given)
 
 

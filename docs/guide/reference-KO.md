@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=193cbdc14382 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=e23134e3091e -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -14,9 +14,9 @@
 | `AFETCH_PEERS`, `AFETCH_ONE` | 같은 쿼리가 로드한 모든 객체에 대해 로드하거나, 이 객체만 로드한다 |
 | `AsyncFetch()` | 모델에 `afetch = AsyncFetch()`를 두면 `await obj.afetch(name)`을 쓸 수 있다. `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing-KO.md) |
-| `await asave_base(obj, ...)` | 모델 자신의 `asave()`가 `super().save()` 대신 부르는 것 |
-| `await adelete_base(obj, ...)` | 모델 자신의 `adelete()`가 `super().delete()` 대신 부르는 것 |
-| `aq_base(queryset_or_manager)` | [QuerySet이나 매니저 메서드](writing-KO.md#메서드를-오버라이드한-queryset과-매니저-클래스)의 async 버전이 `super()` 대신 쓰는 것 |
+| `await asave_base(obj, ..., behind=None)` | 모델 자신의 `asave()`가 `super().save()` 대신 부르는 것 |
+| `await adelete_base(obj, ..., behind=None)` | 모델 자신의 `adelete()`가 `super().delete()` 대신 부르는 것 |
+| `aq_base(queryset_or_manager, *, behind=None)` | [QuerySet이나 매니저 메서드](writing-KO.md#메서드를-오버라이드한-queryset과-매니저-클래스)의 async 버전이 `super()` 대신 쓰는 것 |
 | `@async_version_of(function)` | [`SET()` 함수, 기본값, `on_delete` 핸들러](writing-KO.md#삭제에서-실행되는-직접-만든-코드)의 async 버전을 선언한다 |
 | `@async_override` | 모델, QuerySet, 매니저 클래스의 `async def a<이름>()`을 그 `<이름>()`의 async 버전으로 표시한다. `save()`에 짝이 없는 모델은 [`manage.py check`](writing-KO.md#save를-오버라이드한-모델)가 `asyncopation.W001`로 알려 준다 |
 | `await arefresh_from_db(obj, *, using=None, fields=None, from_queryset=None)` | [`obj.refresh_from_db()`](writing-KO.md#인스턴스를-다시-읽기) |

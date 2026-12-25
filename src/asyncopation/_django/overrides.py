@@ -13,7 +13,7 @@ from typing import Any
 
 from django.db.models import Model
 
-from asyncopation._django.versions import is_marked, next_version
+from asyncopation._django.versions import Caller, is_marked, next_version
 
 __all__ = [
     "ASYNC_MODEL",
@@ -137,7 +137,7 @@ def marked_behind_the_mixin(model: Any, sync: str) -> bool:
     return behind is not None and is_marked(behind.value)
 
 
-def next_twin(model: Any, sync: str) -> type | None:
+def next_twin(model: Any, sync: str, caller: Caller) -> type | None:
     """The class whose ``super().a<sync>()`` is the version that ``a<sync>_base()`` goes on with; None: it is the
     base implementation's turn (see :func:`asyncopation._django.versions.next_version`)."""
     return next_version(
@@ -145,7 +145,9 @@ def next_twin(model: Any, sync: str) -> type | None:
         sync,
         lambda value, name: value is _DJANGO_S[name],
         f"a{sync}_base()",
+        caller,
         ignored=_is_the_mixin,
+        counts=lambda klass, twin: is_marked(twin) or is_async_model(klass),
     )
 
 

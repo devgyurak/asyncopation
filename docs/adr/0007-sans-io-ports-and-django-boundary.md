@@ -164,8 +164,8 @@ differential tests of the core itself. - generator protocol is less familiar.
    managers' generic relations are warmed too, by the user-called `aprime_content_types()`, whose
    pure halves live in `_django/contenttypes.py`; until #15 brings `run_scopeless_core` its
    three-line glue is an `async def` that awaits `evaluate_list` (no Django logic in it).*
-   *Clarified 2026-12-25 by [ADR-0018](0018-asgi-handler.md) (#119, PR #123): the ASGI handler and the eight middlewares call Django's
-   synchronous methods and copy none of them. Ported are only what is around these calls: `ASGIHandler.handle`, `MiddlewareMixin.__acall__` and, without its
+   *Clarified 2026-12-25 by [ADR-0018](0018-asgi-handler.md) (#119, PR #123): the synchronous methods of Django's middlewares
+   are called, not copied; ported are `ASGIHandler.handle`, `MiddlewareMixin.__acall__` and, without its
    signal, `HttpResponseBase.close`.*
 5. **`asyncopation._django`** (new bottom layer) is the only package that imports non-public Django
    APIs. Private attribute access (`qs._fetch_mode`, `compiler.klass_info`, `obj._state.peers`,

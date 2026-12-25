@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=11ff6c8e95e1 -->
+<!-- i18n: source=README.md source-sha256=f9c81150aae8 -->
 # Asyncopation
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는

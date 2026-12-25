@@ -41,3 +41,10 @@ async def test_racing_acquires_end_only_as_finished_or_timed_out(outcome):
     unexpected = outcome.unexpected
     # then
     assert unexpected == 0
+
+
+async def test_racing_acquires_lose_no_turn(outcome):
+    # when: a lost turn would make the pool smaller, without a trace in its counters
+    borrowed = outcome.borrowed_at_once
+    # then
+    assert borrowed == 3

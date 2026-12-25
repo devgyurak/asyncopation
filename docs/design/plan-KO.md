@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=5223244a9548 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=d5bceb78ca92 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -334,6 +334,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] 관계 로드가 한 컬럼 키의 `IN` 목록을 직접 만든다. SQL은 Django와 같다 (#117)
 - [x] 평범한 모델의 인스턴스는 `Model.__init__` 없이 만든다 (#118, [ADR-0017](../adr/0017-plain-model-instances.md), Proposed)
 - [x] 요청마다 스레드를 만들지 않는 ASGI 핸들러와 Django 미들웨어 (#119, [ADR-0018](../adr/0018-asgi-handler.md), Proposed)
+- [x] MySQL/MariaDB: 풀의 연결을 요청한 순서대로 준다 (#115, ADR-0001 Decision 8)
 - [x] 사용자 문서 (#25), MySQL 설정 안내 (#37): `docs/guide/`의 사용자 가이드(영어와 한국어), 짧은 README, 예제를 컴파일하고 링크와 공개 이름을 확인하는 테스트
 
 ---

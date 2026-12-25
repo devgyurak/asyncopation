@@ -11,8 +11,8 @@ from tests.support.api_frameworks.server import (
     KEY,
     add_books,
     example_server,
-    first_pages,
     ids_of,
+    pages_until,
     titles_of,
     unique,
     what_left_the_loop,
@@ -89,7 +89,7 @@ async def test_the_cursor_pages_of_django_modern_rest_hold_every_book_once(http)
     # given
     titles = await add_books(http, 41)
     # when
-    books = await first_pages(http, "/modern/books/page", 3)
+    books = await pages_until(http, "/modern/books/page", titles)
     # then
     assert set(titles) <= set(titles_of(books))
     assert ids_of(books) == sorted(set(ids_of(books)), reverse=True)
@@ -153,10 +153,66 @@ async def test_the_viewset_of_adrf_lists_in_pages(http):
     assert page["count"] >= 1
 
 
-@pytest.mark.parametrize("framework", FRAMEWORKS)
-async def test_the_documentation_or_the_api_answers_a_browser(http, framework):
+@pytest.mark.parametrize("source", ["django", "aq", "aobjects"])
+async def test_the_pagination_of_django_ninja_takes_every_queryset_in_a_transaction(http, source):
     # given
-    url = {"ninja": "/ninja/docs"}.get(framework, f"/{framework}/books")
+    await add_books(http, 2)
+    # when
+    page = await http.get(f"/more/ninja/{source}", params={"limit": 2})
+    # then
+    assert (page.status_code, len(page.json()["items"])) == (200, 2)
+
+
+@pytest.mark.parametrize("url", ["/ninja/books/page", "/adrf/authors"], ids=["ninja", "adrf"])
+async def test_an_offset_too_large_for_the_database_is_an_empty_page(http, url):
+    # when
+    page = await http.get(url, params={"offset": 10**30})
+    # then
+    assert page.status_code == 200
+
+
+async def test_the_pagination_of_django_ninja_has_a_limit(http):
+    # given
+    await add_books(http, 101)
+    # when
+    page = await http.get("/ninja/books/page", params={"limit": 1000})
+    # then
+    assert len(page.json()["items"]) == 100
+
+
+async def test_an_unpaginated_viewset_of_adrf_does_not_keep_its_first_rows(http):
+    # given
+    await http.get("/more/adrf/whole")
+    name = unique("Later")
+    # when
+    added = await http.post("/more/adrf/whole", json={"name": name})
+    # then
+    assert added.json() in (await http.get("/more/adrf/whole")).json()
+
+
+async def test_a_filter_backend_works_with_the_adapter_of_adrf(http):
+    # given
+    first = (await http.post("/more/adrf/whole", json={"name": unique("!")})).json()
+    # when
+    page = await http.get("/more/adrf/ordered", params={"ordering": "-id", "limit": 100})
+    # then
+    assert first in page.json()["results"]
+    assert ids_of(page.json()["results"]) == sorted(ids_of(page.json()["results"]), reverse=True)
+
+
+async def test_a_serializer_with_many_related_objects_is_refused_before_the_write(http):
+    # given
+    email = f"{unique('m2m').replace(' ', '')}@example.com"
+    user = "/more/adrf/users/ada"
+    # when
+    changed = await http.patch(user, json={"email": email})
+    # then
+    assert changed.status_code == 500
+    assert (await http.get("/more/ninja/emails/ada")).json() != email
+
+
+@pytest.mark.parametrize("url", ["/modern/books", "/ninja/docs", "/adrf/books"], ids=FRAMEWORKS)
+async def test_the_documentation_or_the_api_answers_a_browser(http, url):
     # when
     answer = await http.get(url, headers={"Accept": "text/html,*/*;q=0.8"})
     # then
@@ -184,13 +240,13 @@ async def test_what_leaves_the_event_loop(http, framework, hops):
 
 @pytest.mark.parametrize(
     ("url", "hops"),
-    [("/modern/books/page", 0), ("/ninja/books/page", 0), ("/adrf/authors", 4)],
+    [("/modern/books/page", 0), ("/ninja/books/page", 0), ("/adrf/authors", 3)],
     ids=FRAMEWORKS,
 )
 async def test_the_automatic_pages_run_on_the_event_loop(http, url, hops):
     # when
     left = await what_left_the_loop(http, {"method": "GET", "url": url})
-    # then: one more for adrf, which wraps the page in a thread
+    # then
     assert left == {"thread_hops": hops, "django_connections": 0}
 
 

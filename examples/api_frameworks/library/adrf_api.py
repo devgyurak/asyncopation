@@ -63,7 +63,7 @@ class AuthorSerializer(NativeModelSerializer):
         fields = ["id", "name"]
         extra_kwargs = {"name": {"validators": []}}  # its unique check would query in a thread
 
-    async def asave(self, **kwargs):
+    async def asave(self, **kwargs):  # with many=True, adrf calls acreate() instead
         try:
             async with async_atomic():
                 return await super().asave(**kwargs)

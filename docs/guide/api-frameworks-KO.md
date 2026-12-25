@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=68d3015e782e -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=9022cd50dac1 -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -14,7 +14,7 @@ async 뷰에서처럼 동작한다. 프레임워크가 스스로 하는 일(페�
 |---|---|---|---|
 | django-modern-rest | 됨 | 커서 페이지네이션이 `aobjects`로 그대로 동작 | 없음 |
 | django-ninja | 됨 | 아래 어댑터를 쓴 `@paginate` | 없음 |
-| adrf | 됨 | 아래 어댑터를 쓴 제네릭 뷰와 viewset | 3번: 인증, 권한, throttle을 포함한 뷰의 시작(async인 것은 루프로 돌아온다), 렌더링, 응답 닫기. viewset에서는 1~2번 더 |
+| adrf | 됨 | 아래 어댑터를 쓴 제네릭 뷰와 viewset | 3번: 인증, 권한, throttle을 포함한 뷰의 시작(async인 것은 루프로 돌아온다), 렌더링, 응답 닫기. viewset에서는 최대 2번 더 |
 
 이 페이지의 어떤 요청도 Django의 연결을 열지 않으며 테스트가 이를 확인한다. 횟수는 [설정](setup-KO.md#구성)의 ASGI 핸들러와 asgiref 3.13에서 성공한 요청
 기준이다. 4xx 응답은 Django가 로그를 남기느라 한 번 더 간다.
@@ -80,7 +80,7 @@ async def add_book(title, author, user):
 셋 모두에 해당하는 규칙 네 가지:
 
 - **응답이 읽는 것을 미리 로드한다.** 스키마와 시리얼라이저는 `book.author.name` 같은 속성을 읽는다. `select_related("author")`가 없으면
-  책마다 쿼리하는 대신 `FieldFetchBlocked`가 난다. django-ninja에서는 이 에러가 pydantic `ValidationError`에 감싸여 나오므로 메시지에서
+  책마다 쿼리하는 대신 `FieldFetchBlocked`가 난다. 권한 클래스가 객체에서 읽는 것도 마찬가지다. django-ninja에서는 이 에러가 pydantic `ValidationError`에 감싸여 나오므로 메시지에서
   `FieldFetchBlocked`를 찾는다.
 - 어댑터가 받는 경우가 아니면 **QuerySet이 아니라 행을 반환한다**: `await ....alist()`로 끝낸다.
 - **`aget_object_or_404(Book, pk=...)`가 아니라 `aget_object_or_404(Book.aobjects, pk=...)`**: 앞의 것은 스레드에서 Django ORM으로 쿼리한다.
@@ -199,7 +199,7 @@ router = Router(
 ```
 
 - pydantic용 코드에는 extra가 필요하다: `django-modern-rest[pydantic]`.
-- `CursorPaginator`에는 어댑터가 필요 없다. `aobjects`나 `aq()`를 넘긴다. `Book.objects`를 넘기면 스레드에서 쿼리한다.
+- `CursorPaginator`에는 어댑터가 필요 없다. `aobjects`나 `aq()`로 만든 QuerySet을 넘긴다. `Book.objects`로 만든 것을 넘기면 스레드에서 쿼리한다.
 - 내장 JWT 인증과 토큰 인증은 Django ORM으로 사용자를 읽는다. async JWT 인증을 상속해 `get_user()`를 재정의하고, 차단 목록을 쓰면 `check_auth()`도
   재정의한다.
 
@@ -217,11 +217,12 @@ class NativePagination(LimitOffsetPagination):
     """`@paginate(NativePagination)`: for `aobjects`, `aq()` and Django's own QuerySets."""
 
     async def apaginate_queryset(self, queryset, pagination, request, **params):
-        queryset = aq(queryset)
-        end = pagination.offset + min(pagination.limit, self.max_limit)
+        queryset, start = aq(queryset), pagination.offset
+        end = start + min(pagination.limit, self.max_limit)
         # One after the other, not with gather(): a transaction has one connection.
-        rows = await queryset[pagination.offset : end].alist()
-        return {self.items_attribute: rows, "count": await queryset.acount()}
+        count = await queryset.acount()
+        rows = await queryset[start:end].alist() if start < count else []
+        return {self.items_attribute: rows, "count": count}
 ```
 
 API:
@@ -261,7 +262,7 @@ async def list_books(request):
 
 
 @api.get("/books/page", response=list[BookOut])
-@paginate(NativePagination)
+@paginate(NativePagination, max_limit=100)
 async def page_of_books(request):  # ?limit=20&offset=40
     return Book.aobjects.select_related("author").order_by("-id")
 
@@ -284,6 +285,7 @@ async def create_book(request, data: BookIn):
 
 ```python
 from adrf.serializers import ModelSerializer
+from rest_framework import serializers
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 
@@ -299,7 +301,12 @@ class NativePagination(LimitOffsetPagination):
         self.request = request
         self.limit, self.offset = self.get_limit(request), self.get_offset(request)
         self.count = await queryset.acount()
+        if self.offset >= self.count:
+            return []
         return await queryset[self.offset : self.offset + self.limit].alist()
+
+    async def get_paginated_response(self, data):
+        return super().get_paginated_response(data)
 
 
 class NativeQueries:
@@ -308,7 +315,8 @@ class NativeQueries:
     pagination_class = NativePagination  # or None
 
     async def afilter_queryset(self, queryset):  # the filter backends still get Django's QuerySet
-        return aq(await super().afilter_queryset(queryset))
+        # all(): the view class may hold an aobjects QuerySet, which would keep its first rows.
+        return aq(await super().afilter_queryset(queryset)).all()
 
     async def apaginate_queryset(self, queryset):
         if self.paginator is None:
@@ -325,7 +333,14 @@ class NativeQueries:
 
 
 class NativeModelSerializer(ModelSerializer):
-    """Saves with Asyncopation. Many-to-many fields are not covered: they raise a TypeError."""
+    """Saves with Asyncopation. Fields with many related objects are not supported."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for name, field in fields.items():
+            if isinstance(field, (serializers.ManyRelatedField, serializers.ListSerializer)):
+                raise NotImplementedError(f"{name}: many related objects")  # before any write
+        return fields
 
     async def acreate(self, validated_data):
         return await aq(self.Meta.model._default_manager).acreate(**validated_data)
@@ -337,6 +352,8 @@ class NativeModelSerializer(ModelSerializer):
         return instance
 
     async def ato_representation(self, instance):
+        if any(hasattr(field, "ato_representation") for field in self._readable_fields):
+            return await super().ato_representation(instance)  # async fields of adrf
         return self.to_representation(instance)  # the row is loaded: no thread per field
 ```
 
@@ -408,7 +425,7 @@ class AuthorSerializer(NativeModelSerializer):
         fields = ["id", "name"]
         extra_kwargs = {"name": {"validators": []}}  # its unique check would query in a thread
 
-    async def asave(self, **kwargs):
+    async def asave(self, **kwargs):  # with many=True, adrf calls acreate() instead
         try:
             async with async_atomic():
                 return await super().asave(**kwargs)
@@ -435,6 +452,8 @@ urlpatterns = [
 
 - **직접 쓴 뷰에서는 REST framework의 시리얼라이저를 쓴다.** 행을 이미 로드했으므로 `.data`는 아무것도 쿼리하지 않는다. adrf 시리얼라이저의 `adata`는
   결과가 같지만 행마다, 필드마다 스레드로 두 번 간다.
+- **`NativeModelSerializer`는 관련 객체가 여럿인 필드를 거부한다**(다대다 필드, 중첩 목록). 아무것도 쓰기 전에 `NotImplementedError`를 낸다. 이런 뷰는 직접
+  쓴다: `acreate()`와 `aset()`으로 저장하고, 시리얼라이저가 읽기 전에 관계를 다시 로드한다.
 - **쿼리하는 검증은 어댑터가 다루지 않는다.** `ModelSerializer`가 unique 필드마다 넣는 `UniqueValidator`와 관련 객체를 받는 필드는 `is_valid()`에서 쿼리한다.
   제네릭 뷰에서는 Django의 연결로 돌고, 직접 쓴 뷰에서는 `SynchronousOnlyOperation`이 난다. `AuthorSerializer`처럼 검증기를 빼고 INSERT의 `IntegrityError`를
   처리한다. 동시 요청 때문에 어차피 필요한 처리다.

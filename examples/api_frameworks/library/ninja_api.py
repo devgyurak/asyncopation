@@ -32,7 +32,7 @@ async def list_books(request):
 
 
 @api.get("/books/page", response=list[BookOut])
-@paginate(NativePagination)
+@paginate(NativePagination, max_limit=100)
 async def page_of_books(request):  # ?limit=20&offset=40
     return Book.aobjects.select_related("author").order_by("-id")
 

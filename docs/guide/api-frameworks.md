@@ -13,7 +13,7 @@ framework 3.18) on PostgreSQL, MySQL and MariaDB.
 |---|---|---|---|
 | django-modern-rest | works | the cursor pagination works with `aobjects` as it is | never |
 | django-ninja | works | `@paginate` with the adapter below | never |
-| adrf | works | generic views and viewsets with the adapter below | 3 times: the start of the view with authentication, permissions and throttles (async ones come back to the loop), the rendering, closing the response; 1 or 2 more in a viewset |
+| adrf | works | generic views and viewsets with the adapter below | 3 times: the start of the view with authentication, permissions and throttles (async ones come back to the loop), the rendering, closing the response; up to 2 more in a viewset |
 
 No request of this page opens a connection of Django's; the tests check that. The numbers are for successful requests with the ASGI handler of the
 [setup](setup.md#configure) and asgiref 3.13. Django logs a 4xx response in one more.
@@ -79,7 +79,7 @@ async def add_book(title, author, user):
 Four rules hold for all of them:
 
 - **Load what the response reads.** A schema or serializer reads attributes such as `book.author.name`. Without `select_related("author")` that
-  raises `FieldFetchBlocked` instead of querying once per book. django-ninja shows it inside a pydantic `ValidationError`: look for
+  raises `FieldFetchBlocked` instead of querying once per book. The same goes for what a permission reads from the object. django-ninja shows it inside a pydantic `ValidationError`: look for
   `FieldFetchBlocked` in its text.
 - **Return rows, not a QuerySet**, unless an adapter takes it: end with `await ....alist()`.
 - **`aget_object_or_404(Book.aobjects, pk=...)`**, not `aget_object_or_404(Book, pk=...)`: the second one queries through Django's ORM, in a thread.
@@ -198,7 +198,7 @@ router = Router(
 ```
 
 - Its code for pydantic needs the extra: `django-modern-rest[pydantic]`.
-- `CursorPaginator` needs no adapter: give it `aobjects` or `aq()`. With `Book.objects` it queries in a thread.
+- `CursorPaginator` needs no adapter: give it a QuerySet of `aobjects` or `aq()`. With one of `Book.objects` it queries in a thread.
 - Its JWT and token authentication read the user with Django's ORM. In a subclass of the async JWT authentication, override `get_user()`, and `check_auth()` when you use
   the blocklist.
 
@@ -216,11 +216,12 @@ class NativePagination(LimitOffsetPagination):
     """`@paginate(NativePagination)`: for `aobjects`, `aq()` and Django's own QuerySets."""
 
     async def apaginate_queryset(self, queryset, pagination, request, **params):
-        queryset = aq(queryset)
-        end = pagination.offset + min(pagination.limit, self.max_limit)
+        queryset, start = aq(queryset), pagination.offset
+        end = start + min(pagination.limit, self.max_limit)
         # One after the other, not with gather(): a transaction has one connection.
-        rows = await queryset[pagination.offset : end].alist()
-        return {self.items_attribute: rows, "count": await queryset.acount()}
+        count = await queryset.acount()
+        rows = await queryset[start:end].alist() if start < count else []
+        return {self.items_attribute: rows, "count": count}
 ```
 
 The API:
@@ -260,7 +261,7 @@ async def list_books(request):
 
 
 @api.get("/books/page", response=list[BookOut])
-@paginate(NativePagination)
+@paginate(NativePagination, max_limit=100)
 async def page_of_books(request):  # ?limit=20&offset=40
     return Book.aobjects.select_related("author").order_by("-id")
 
@@ -283,6 +284,7 @@ The adapter (`adrf_adapter.py`) has a mixin for generic views and viewsets, thei
 
 ```python
 from adrf.serializers import ModelSerializer
+from rest_framework import serializers
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 
@@ -298,7 +300,12 @@ class NativePagination(LimitOffsetPagination):
         self.request = request
         self.limit, self.offset = self.get_limit(request), self.get_offset(request)
         self.count = await queryset.acount()
+        if self.offset >= self.count:
+            return []
         return await queryset[self.offset : self.offset + self.limit].alist()
+
+    async def get_paginated_response(self, data):
+        return super().get_paginated_response(data)
 
 
 class NativeQueries:
@@ -307,7 +314,8 @@ class NativeQueries:
     pagination_class = NativePagination  # or None
 
     async def afilter_queryset(self, queryset):  # the filter backends still get Django's QuerySet
-        return aq(await super().afilter_queryset(queryset))
+        # all(): the view class may hold an aobjects QuerySet, which would keep its first rows.
+        return aq(await super().afilter_queryset(queryset)).all()
 
     async def apaginate_queryset(self, queryset):
         if self.paginator is None:
@@ -324,7 +332,14 @@ class NativeQueries:
 
 
 class NativeModelSerializer(ModelSerializer):
-    """Saves with Asyncopation. Many-to-many fields are not covered: they raise a TypeError."""
+    """Saves with Asyncopation. Fields with many related objects are not supported."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for name, field in fields.items():
+            if isinstance(field, (serializers.ManyRelatedField, serializers.ListSerializer)):
+                raise NotImplementedError(f"{name}: many related objects")  # before any write
+        return fields
 
     async def acreate(self, validated_data):
         return await aq(self.Meta.model._default_manager).acreate(**validated_data)
@@ -336,6 +351,8 @@ class NativeModelSerializer(ModelSerializer):
         return instance
 
     async def ato_representation(self, instance):
+        if any(hasattr(field, "ato_representation") for field in self._readable_fields):
+            return await super().ato_representation(instance)  # async fields of adrf
         return self.to_representation(instance)  # the row is loaded: no thread per field
 ```
 
@@ -407,7 +424,7 @@ class AuthorSerializer(NativeModelSerializer):
         fields = ["id", "name"]
         extra_kwargs = {"name": {"validators": []}}  # its unique check would query in a thread
 
-    async def asave(self, **kwargs):
+    async def asave(self, **kwargs):  # with many=True, adrf calls acreate() instead
         try:
             async with async_atomic():
                 return await super().asave(**kwargs)
@@ -434,6 +451,8 @@ urlpatterns = [
 
 - **In a view of your own, use REST framework's serializers.** The rows are loaded, so `.data` queries nothing. `adata` of adrf's serializers gives
   the same result, but goes to a thread twice for every field of every row.
+- **`NativeModelSerializer` refuses fields with many related objects** (many-to-many fields, nested lists) with a `NotImplementedError`, before anything is
+  written. Write that view yourself: save with `acreate()` and `aset()`, and load the relation again before the serializer reads it.
 - **Checks that query are not covered by the adapter.** A `UniqueValidator`, which a `ModelSerializer` adds for every unique field, and a field for a related
   object query in `is_valid()`: on Django's connection in a generic view, and with a `SynchronousOnlyOperation` in a view of your own. Remove the validator and handle the
   `IntegrityError` of the insert, as `AuthorSerializer` does; you need that for concurrent requests anyway.

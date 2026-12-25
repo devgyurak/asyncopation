@@ -60,13 +60,16 @@ def unique(name: str) -> str:
     return f"{name} {uuid.uuid4().hex}"
 
 
-async def first_pages(http: httpx.AsyncClient, url: str, number: int) -> list[dict[str, Any]]:
-    """The books on the first pages of a cursor pagination."""
+async def pages_until(http: httpx.AsyncClient, url: str, titles: list[str]) -> list[dict[str, Any]]:
+    """The books of a cursor pagination up to the page with the last of `titles` (at most 100 pages: other
+    runs add books too)."""
     books, params = [], {}
-    for _ in range(number):
+    for _ in range(100):
         page = (await http.get(url, params=params)).raise_for_status().json()
         books += page["items"]
         params = {"cursor": page["next_cursor"]}
+        if set(titles) <= set(titles_of(books)) or page["next_cursor"] is None:
+            break
     return books
 
 

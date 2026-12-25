@@ -143,7 +143,7 @@ managers' QuerySets add (a reverse foreign key's and a one-to-one's run inside t
 `alist()`, `aget()`, `afirst()` and every `Evaluate` prefetch; it fills the QuerySet's result cache only
 after the lookups are loaded, so a concurrent `alist()` never sees rows half prefetched and a failed
 or cancelled prefetch leaves the QuerySet unevaluated. `afetch()`'s many-path runs the same core for
-one relation. Each level is split at `list(rel_qs)` (one `Evaluate`; a generic foreign key: one per
+one relation, and `aprefetch_related_objects()` (`fetch.related`, #131) for instances the caller has. Each level is split at `list(rel_qs)` (one `Evaluate`; a generic foreign key: one per
 content type, each after its ContentType's on a cold cache, `_django.generic`); the halves before and
 after it are in `_django.prefetch` (the preparation loop, `get_prefetch_querysets` of each relation, the
 assignment). Before Django's code would load something instance by instance, the core loads it once

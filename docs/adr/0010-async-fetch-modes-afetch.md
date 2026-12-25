@@ -115,6 +115,7 @@
   applied); after the merge review of 2026-12-22 the text on a level's own lookups (Decisions 2, 6 and
   8) was corrected and the descent of Decision 8 added
 - Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
+- Amended: 2026-12-25 (#131) - Decision 3 (the mode of what `aprefetch_related_objects()` loads) and Decision 6 (the public function); approved by: to be confirmed in the PR review (the maintainer asked for the function on 2026-12-25)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -616,6 +617,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `GenericRelation`, and the lookups the related QuerySets add. A `_base_manager` with its own
    `prefetch_related` lookups is no longer refused: the "until #17" above has ended (Decision 2's
    mark).*
+   *Amended 2026-12-25 (#131): `asyncopation.aprefetch_related_objects(instances, *lookups)` (`fetch.related`) runs the core
+   for instances the caller has, from `aq()` or from Django's own ORM. What it loads is always `FETCH_RAISE_PEERS` (Decision 3), as for
+   `afetch()`: Django copies the mode of the first instance for a single-valued relation, which for rows of the sync ORM would leave
+   objects that query implicitly on the event loop.*
    - *The lookups a level's QuerySet has of its own run where Django runs them. A foreign key, a
      many-to-many and a `GenericRelation` hand them to the caller's run (`prefetch_one_level` returns
      them). A reverse foreign key and a one-to-one (both ways) run them inside the level's evaluation,

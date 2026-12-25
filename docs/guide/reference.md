@@ -11,6 +11,7 @@ with an underscore, is internal and may change without notice.
 | `AsyncObjects()` | [`aobjects = AsyncObjects()`](reading.md#aobjects-the-manager-level) on a model; `AsyncObjects.attach(Model)` for one you cannot edit; subclass it for your own async manager methods |
 | `AsyncQuerySet` | the type `aq()` returns; never created by hand |
 | `await afetch(instance, name, *, mode=AFETCH_PEERS)` | loads a [relation or deferred field](relations.md) and returns it |
+| `await aprefetch_related_objects(instances, *lookups)` | [`prefetch_related()`](reading.md#prefetch_related) for objects that are loaded already |
 | `AFETCH_PEERS`, `AFETCH_ONE` | load for every object of the same query, or for this one only |
 | `AsyncFetch()` | `afetch = AsyncFetch()` on a model gives `await obj.afetch(name)`; `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing.md) |

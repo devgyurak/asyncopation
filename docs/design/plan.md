@@ -316,6 +316,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 
 - [x] Async port of `prefetch_related` (`Prefetch` objects, `to_attr`, nested lookups, every relation, GenericForeignKey through the ContentType cache halves of `_django.contenttypes`), run by every evaluation (#17)
 - [x] `aq()` of related managers matches the sync managers on PostgreSQL, MySQL and MariaDB: reverse FK, many-to-many both ways, composite-pk reverse FK, empty and generic relations, every evaluator and filter chaining, unsaved instances, prefetched M2M and generic caches read without a statement; `aprime_content_types()` fills Django's ContentType cache on our executor, the cold-cache limits pinned (#18, [ADR-0012](../adr/0012-content-type-cache-priming.md))
+- [x] `aprefetch_related_objects()` for objects that are loaded already (#131)
 - [x] The rest of the read API: `aiterator` (streamed, a peers list and a prefetch per chunk), `alast`, `aearliest`, `alatest`, `acontains`, `aaggregate`, `ain_bulk`, `aexplain` (PR #103)
 
 ### Phase 5 checklist (writes and transactions)

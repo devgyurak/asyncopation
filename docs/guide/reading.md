@@ -106,7 +106,17 @@ Asyncopation loads (`await obj.afetch(...)`), whatever `fetch_mode()` the `Prefe
 for; and when the prefetch fails or is cancelled, the next `alist()` runs the whole QuerySet again. A
 prefetcher of your own (an attribute with a `get_prefetch_querysets` method) and a subclass of
 Django's related descriptors that overrides what builds its manager raise `NotImplementedError`.
-Outside an evaluation (`prefetch_related_objects()`) there is no async function yet.
+
+For objects you have already, `aprefetch_related_objects()` takes the same lookups. It is Django's `prefetch_related_objects()`:
+
+```python
+from asyncopation import aprefetch_related_objects
+
+await aprefetch_related_objects(authors, "books__tags")
+```
+
+The objects can come from `aq()` or from Django's own ORM, and must be of one model. What is loaded already is not
+loaded again, and what it loads raises on lazy access.
 
 ## `aobjects`: the manager level
 

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=39f6794f108c -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=4e131d820137 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -103,7 +103,18 @@ authors = await Author.aobjects.prefetch_related(
 로드하는 다른 객체처럼 지연 접근 시 예외를 낸다(`await obj.afetch(...)`를 쓰라). prefetch가 실패하거나
 취소되면 다음 `alist()`는 QuerySet 전체를 다시 실행한다. 직접 만든 prefetcher(`get_prefetch_querysets`
 메서드를 가진 속성)와, 매니저를 만드는 부분을 재정의한 Django 관계 디스크립터의 서브클래스는
-`NotImplementedError`를 낸다. 평가 밖에서 쓰는 async 함수(`prefetch_related_objects()`)는 아직 없다.
+`NotImplementedError`를 낸다.
+
+이미 가지고 있는 객체에는 `aprefetch_related_objects()`를 쓴다. 받는 조건은 같고, Django의 `prefetch_related_objects()`에 해당한다.
+
+```python
+from asyncopation import aprefetch_related_objects
+
+await aprefetch_related_objects(authors, "books__tags")
+```
+
+객체는 `aq()`로 읽었든 Django ORM으로 읽었든 상관없지만 한 모델의 객체여야 한다. 이미 로드된 관계는 다시 로드하지 않고, 새로 로드한
+객체는 지연 접근 시 예외를 낸다.
 
 ## `aobjects`: 매니저 수준
 

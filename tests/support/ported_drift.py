@@ -389,6 +389,7 @@ REUSED: Pins = {
     ("db/models/sql/where.py", "WhereNode.as_sql"): ("9aabf33902709ddb",),
     ("db/models/expressions.py", "BaseExpression.select_format"): ("cc19d1a0a7ea857e",),
     ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
+    ("db/models/expressions.py", "OrderBy.as_sql"): ("3ff0546e30d070fd",),
     ("db/models/lookups.py", "Lookup.get_source_expressions"): ("f352ea122f72430f",),
     ("db/models/lookups.py", "Lookup.resolve_expression"): ("43d7003421b9feb8",),
     ("db/models/lookups.py", "YearLookup.as_sql"): ("8b8ca8bd67fcfff7",),

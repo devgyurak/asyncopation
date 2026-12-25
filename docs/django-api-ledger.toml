@@ -1831,6 +1831,13 @@ reason = "The comparisons of a foreign key, as above (AST pinned in `REUSED`)"
 verified_against = "6.1.3"
 
 [[internal]]
+module = "django.db.models.sql.datastructures"
+names = ["Join"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "A join calls `get_extra_restriction()` of its relation when it is compiled: a declared query that joins along a relation class of the project is compiled at every evaluation"
+verified_against = "6.1.3"
+
+[[internal]]
 module = "django.db.models.functions.datetime"
 names = ["TimezoneMixin"]
 used_by = ["src/asyncopation/_django/params.py"]

@@ -10,6 +10,7 @@ from asyncopation._django.params import Notes
 from harness.catalog.models import Author, Book
 from tests.support.compile_scope import make_wrapper
 from tests.support.declared import (
+    PREPARED_WITH,
     REFUSED,
     REFUSED_AS_AN_EXPRESSION,
     REFUSED_ELSEWHERE,
@@ -18,12 +19,16 @@ from tests.support.declared import (
     ZONED,
     ZONED_WITHOUT_PARAM,
     Label,
+    WithJson,
     bound,
+    compiled_by_threads,
     compiled_with,
     compilers_left,
     compilers_left_after_errors,
+    empty_by_its_ordering,
     for_tenants,
     in_time_zones,
+    noted_joins,
     value_is_left,
 )
 
@@ -165,6 +170,39 @@ def test_the_code_of_a_project_s_field_runs_for_each_evaluation(name):
     assert ours[0] != ours[1]
 
 
+def test_a_join_along_a_relation_of_the_project_is_noted_in_both_directions():
+    # when
+    noted = noted_joins()
+    # then
+    assert noted == {"own": True, "own-backwards": True, "django-s": False}
+
+
+def test_the_sql_is_not_kept_when_the_project_encodes_a_constant():
+    # given
+    query = declare(WithJson.objects.filter(data={"a": 1}, pk=Param("pk")))
+    # when
+    first, second = compiled_with(make_wrapper("default"), query, {"pk": 1}, {"pk": 2})
+    # then
+    assert second.compiler is not first.compiler
+
+
+def test_a_query_that_its_ordering_empties_gives_no_statement():
+    # given
+    query = declare(empty_by_its_ordering())
+    # when
+    first, second = compiled_with(make_wrapper("default"), query, {}, {})
+    # then
+    assert (first.kind, first.sql) == (second.kind, second.sql)
+    assert not first.sql
+
+
+def test_threads_can_share_a_declared_query():
+    # when
+    found, expected = compiled_by_threads(8, 40)
+    # then
+    assert found == expected
+
+
 def test_a_value_goes_to_every_place_of_its_filter():
     # when
     params = bound("%s", (0, 2))
@@ -175,9 +213,12 @@ def test_a_value_goes_to_every_place_of_its_filter():
 def test_a_field_finds_the_same_connection_for_every_value():
     # given
     query = declare(Label.objects.filter(reads_connection=Param("text")).values("pk"))
+    wrapper = make_wrapper("default")
+    PREPARED_WITH.clear()
     # when
-    first, second = compiled_with(make_wrapper("default"), query, {"text": "a"}, {"text": "b"})
+    first, second = compiled_with(wrapper, query, {"text": "a"}, {"text": "b"})
     # then
+    assert [wrapper, wrapper] == PREPARED_WITH
     assert second.compiler is first.compiler
     assert second.params == ("b",)
 

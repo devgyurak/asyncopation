@@ -413,6 +413,11 @@ REUSED: Pins = {
     ),
     ("db/models/fields/related_lookups.py", "RelatedLookupMixin.as_sql"): ("029fab04c75d2ef3",),
     ("db/models/functions/datetime.py", "TimezoneMixin.get_tzname"): ("5362101306f3cdd5",),
+    # A join runs `get_extra_restriction` of its relation, and reads the types of the two columns.
+    ("db/models/sql/datastructures.py", "Join.as_sql"): ("093506cec27b31bb",),
+    ("db/models/fields/reverse_related.py", "ForeignObjectRel.get_extra_restriction"): (
+        "a4503191e1e9ebdd",
+    ),
     ("db/models/sql/compiler.py", "SQLCompiler.compile"): ("87286a65318f7851",),
     ("db/models/sql/compiler.py", "SQLCompiler.get_qualify_sql"): ("326d2891d10ea622",),
     # Called by `prefetch_related` (#17): the related managers' own QuerySets and the filter of a

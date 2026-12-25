@@ -44,7 +44,8 @@ Option C.
    everything, the query is compiled as a whole for this value.
 3. **Where a `Param` can be.** Compared with a column (of any joined table) by Django's `exact`, `gt`, `gte`, `lt` or `lte`. The SQL of
    these reads the value in `process_rhs()` only, except for a boolean column. Everything else raises `NotImplementedError`, when it
-   is declared (in `extra()` and as a part of a composite key when it is first evaluated). Not supported are lists (`__in`),
+   is declared, or when it is first evaluated for the places that only compiling finds (`extra()`, the parameters of `RawSQL`, the
+   condition of a `FilteredRelation`, a part of a composite key). Where Django itself refuses an expression, its own error comes first. Not supported are lists (`__in`),
    patterns (`__contains`), boolean columns, JSON, transforms (`__year`), expressions, aggregates, annotations, the ordering,
    subqueries, any part of a union, the QuerySet of a `Prefetch` and slices. A comparison written as an expression
    (`filter(GreaterThanOrEqual(F("pages"), Param("pages")))`) is refused too: Django sends its value as it is, where the keyword
@@ -57,9 +58,15 @@ Option C.
 6. **What is compiled every time.** A query is evaluated correctly but gains nothing when its SQL may change without a `Param`
    changing: an expression with a time zone (the active one is in the SQL or in the parameters), an expression or a lookup that is
    not Django's, a query with an inner one (a subquery, a union, a filter on a window function), because the expressions in it
-   are not seen, and a query that runs code of a project's field while it is compiled: `select_format()` of a selected column,
-   `get_db_prep_value()` of a column that is compared with a constant, or any of the methods Django calls on the output field
-   of an expression (`Value`, `Cast`, a function). That code of the column of a `Param` runs for every value in any case.
+   are not seen, and a query that can run code of the project while it is compiled. Code of the project may read anything, so the
+   class decides, not the methods it overrides:
+   - a field class of the project as the type of an expression (`Value`, `Cast`, a function) or of a column that is compared with
+     a constant, also behind a foreign key (at any depth) or in an array, and a JSON field with an encoder of the project;
+   - a relation class of the project that is joined (`get_extra_restriction()`), in both directions;
+   - a compiler or a `Query` class of the project, which packages for common table expressions use.
+
+   Two uses of a project's field stay cheap: a column that is only selected, unless the field has a `select_format()` of its own, and
+   the column of a `Param`, whose code runs for every value in any case.
 7. **No cache of results.** Only the SQL and the state that belongs to it are kept, one statement per alias and transaction state,
    without the values it was compiled with.
 8. **Methods.** The QuerySets of `aget()` and `afirst()` are built at their first call: Django refuses `first()` for some that it
@@ -73,13 +80,15 @@ Option C.
   the same as for a QuerySet kept in a module, but easier to run into.
 - An expression of Django's that starts to read something else at compile time would go unnoticed. The lookups, the time-zone mixin
   and the compiler methods this rests on are pinned by AST and must be read again at every upgrade.
+- A project whose own field classes appear in constants or expressions gains nothing for those queries, also when the field reads
+  nothing. A wrong row would be worse than a slow query.
 - One more public API to keep. Support for lists is the first candidate to add.
 
 ## Validation
 - `tests/integration/test_declared_differential.py`, on PostgreSQL, MySQL and MariaDB: for some 40 QuerySets and every type of
   column a `Param` can be compared with, the rows, the errors, the SQL and the parameters equal those of a QuerySet with the values, and the number of evaluations
   that used an earlier statement is the expected one.
-- `tests/unit/query/test_declared.py`: what is refused, what is kept for what, the active time zone in every part of a query, a
-  project's field that reads the context, what is left in memory.
+- `tests/unit/query/test_declared.py`: what is refused, what is kept for what, the active time zone in every part of a query, every way
+  of Decision 6 in which code of the project reads the context, eight threads that compile the same query, what is left in memory.
 - `tests/unit/django_drift`: the AST of what Decisions 2, 3 and 6 rest on.
 - `make bench-micro`, cases `declared_aget` and `declared_list20`.

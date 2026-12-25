@@ -20,6 +20,7 @@ from django.db.models.expressions import BaseExpression, Col
 from django.db.models.fields import related_lookups
 from django.db.models.functions.datetime import TimezoneMixin
 from django.db.models.lookups import Exact, Lookup
+from django.db.models.sql.datastructures import Join
 from django.db.models.sql.query import Query
 
 from asyncopation._django import query as dq
@@ -32,6 +33,7 @@ __all__ = [
     "check_value",
     "end_fill",
     "fill",
+    "may_change",
     "param_names",
     "slots_of",
 ]
@@ -40,19 +42,6 @@ _LOOKUPS = frozenset({"exact", "gt", "gte", "lt", "lte"})
 # The modules whose comparisons were read: outside `process_rhs`, their SQL reads the value only for a
 # boolean column.
 _MODULES = frozenset({Exact.__module__, related_lookups.__name__})
-# What compiling calls on the field of an expression, and on the field of a column that is compared with a
-# constant.
-_OF_AN_EXPRESSION = (
-    "select_format",
-    "get_db_prep_value",
-    "get_db_prep_save",
-    "get_placeholder",
-    "get_placeholder_sql",
-    "get_internal_type",
-    "db_type",
-    "cast_db_type",
-)
-_OF_A_CONSTANT = ("get_db_prep_value", "get_internal_type")
 
 
 class Param(BaseExpression):
@@ -184,7 +173,9 @@ def _outside_the_filters(query: Any) -> Iterator[Any]:
 
 def _prefetches(queryset: Any) -> bool:
     """Whether the QuerySet of a ``Prefetch`` of ``queryset`` has a ``Param``."""
-    inner = [getattr(lookup, "queryset", None) for lookup in dq.prefetch_lookups(queryset)]
+    inner: list[Any] = []
+    for lookup in dq.prefetch_lookups(queryset):
+        inner += getattr(lookup, "querysets", None) or [getattr(lookup, "queryset", None)]
     return any(q is not None and (_mentions(q.query) or _prefetches(q)) for q in inner)
 
 
@@ -298,7 +289,7 @@ class Notes:
         compile_ = compiler.compile
 
         def compile_and_note(node: Any) -> Any:
-            self._found = self._found or any(map(_may_change, _flat(node)))
+            self._found = self._found or any(map(may_change, _flat(node)))
             return compile_(node)
 
         compiler.compile = compile_and_note
@@ -309,10 +300,16 @@ class Notes:
 
     @property
     def always_the_same(self) -> bool:
-        """Whether every evaluation compiles the same SQL. A filter on a window function (``qualify``) and a
-        union have inner queries with compilers of their own, whose expressions were not noted."""
+        """Whether every evaluation compiles the same SQL. A filter on a window function (``qualify``, which is
+        not set when the ordering alone empties the query) and a union have inner queries with compilers of their
+        own, whose expressions were not noted. A query class of the project may bring a compiler that writes anything."""
         compiler = self._compiler
-        return not self._found and compiler.qualify is None and not compiler.query.combinator
+        return (
+            not self._found
+            and getattr(compiler, "qualify", None) is None
+            and not compiler.query.combinator
+            and _is_django_s(type(compiler.query))
+        )
 
 
 def _flat(node: Any) -> Iterator[Any]:
@@ -328,39 +325,57 @@ def _flat(node: Any) -> Iterator[Any]:
             yield from _flat(source)
 
 
-def _may_change(expression: Any) -> bool:
-    """Whether another evaluation may compile ``expression`` to something else: it is not Django's (its
-    ``as_sql()`` may read anything), has a time zone (the active one), is a subquery, which has a compiler of its
-    own, or calls code of a field that is not Django's. The code of the column of a ``Param`` runs for every
-    value anyway."""
-    if not _is_django_s(type(expression)):
+def may_change(expression: Any) -> bool:
+    """Whether another evaluation may compile ``expression`` to something else: it has a time zone (the active
+    one), is a subquery, which has a compiler of its own, or runs code that is not Django's: its own, or that of the
+    field of a value, of a relation that is joined, or of the column a constant is compared with. Such code may read
+    anything, so the class decides and not what it overrides. Only a column that is selected runs one known method
+    of its field, and the column of a ``Param`` runs its field's for every value anyway."""
+    if not _is_django_s(type(expression)) or isinstance(expression, (TimezoneMixin, Query)):
         return True
-    if isinstance(expression, (TimezoneMixin, Query)):
-        return True
+    if isinstance(expression, Join):
+        relation = expression.join_field
+        return not all(
+            _is_django_s(type(f)) for f in (relation, getattr(relation, "field", relation))
+        )
+    if isinstance(expression, Col):
+        select_format = getattr(type(expression.output_field), "select_format", BaseExpression)
+        return not _is_django_s(select_format)
     if isinstance(expression, Lookup):
         # A filled lookup has its own `process_rhs`.
-        return "process_rhs" not in vars(expression) and _field_writes(
-            expression.lhs, _OF_A_CONSTANT
-        )
-    return _field_writes(
-        expression, ("select_format",) if isinstance(expression, Col) else _OF_AN_EXPRESSION
-    )
+        return "process_rhs" not in vars(expression) and _runs_project_code(expression.lhs)
+    return _runs_project_code(expression)
 
 
 def _is_django_s(code: Any) -> bool:
     return getattr(code, "__module__", "").startswith("django.")
 
 
-def _field_writes(expression: Any, names: tuple[str, ...]) -> bool:
-    """Whether the field of ``expression``, or the one its foreign key points to, has a method of ``names`` that is
-    not Django's."""
+def _runs_project_code(expression: Any) -> bool:
+    """Whether a field that prepares or writes the values of ``expression`` is not Django's."""
     try:
         field = getattr(expression, "_output_field_or_none", None)
     except FieldError:  # mixed types: Django has not asked for it either, or it would raise
         return False
-    return any(
-        not _is_django_s(getattr(type(f), name))
-        for f in (field, getattr(field, "target_field", None))
-        for name in names
-        if hasattr(type(f), name)
-    )
+    return any(not _is_django_s(type(f)) or _has_own_encoder(f) for f in _behind(field))
+
+
+def _has_own_encoder(field: Any) -> bool:
+    """Whether a ``JSONField`` writes its values with a class of the project."""
+    encoder = getattr(field, "encoder", None)
+    return encoder is not None and not _is_django_s(encoder)
+
+
+def _behind(field: Any) -> Iterator[Any]:
+    """``field`` and the fields it hands a value on to: a relation to its key, which may be a relation itself, an
+    array to the field of its items. (The column of a generated field has the type of its expression already.)"""
+    seen: list[Any] = []
+    waiting = [field]
+    while waiting:
+        one = waiting.pop()
+        if one is None or any(one is known for known in seen):
+            continue
+        seen.append(one)
+        yield one
+        waiting.append(getattr(one, "base_field", None))
+        waiting += getattr(one, "foreign_related_fields", ())

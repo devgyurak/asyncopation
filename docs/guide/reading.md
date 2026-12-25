@@ -104,8 +104,9 @@ about half the CPU time in this library. `prefetch_related()`, `values()`, `only
 - `None` raises `ValueError`: `filter(field__isnull=True)` is another query. For a relation, pass the key and not the object.
 - Everything but the `Param`s is fixed when `declare()` runs. A manager that filters by the current tenant or a
   `timezone.now()` in the QuerySet is evaluated once, at import: make it a `Param`.
-- With a time-zone function (`TruncDate`, `__date`), a subquery, a union, a filter on a window function, an expression of
-  your own or a field that writes SQL itself, the result is right but the query is compiled every time.
+- With a time-zone function (`TruncDate`, `__date`), a subquery, a union, a filter on a window function, an expression, relation or
+  query class of your own, or a field class of your own in a constant or an expression, the result is right but the query is
+  compiled every time. Such a field that is only selected, or compared with a `Param`, does not matter unless it has a `select_format()`.
 
 ## `ain_bulk()`
 

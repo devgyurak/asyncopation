@@ -6,18 +6,26 @@ import asyncio
 import contextlib
 import datetime as dt
 import gc
+import json
 import weakref
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 from unittest import mock
 
+from django.contrib.contenttypes.prefetch import (  # ty: ignore[import-not-found] - not in the stubs
+    GenericPrefetch,
+)
+from django.contrib.postgres.fields import ArrayField
 from django.db import connections, models
 from django.db.models import (
+    BooleanField,
     Case,
     Count,
     Exists,
+    ExpressionWrapper,
     F,
     FilteredRelation,
     Func,
@@ -29,9 +37,13 @@ from django.db.models import (
     When,
     Window,
 )
-from django.db.models.functions import Cast, Greatest, Lower, RowNumber, TruncDate
+from django.db.models.functions import Cast, Coalesce, Greatest, Lower, RowNumber, TruncDate
 from django.db.models.lookups import Exact, GreaterThanOrEqual, LessThan
+from django.db.models.sql.compiler import SQLCompiler
+from django.db.models.sql.constants import INNER
+from django.db.models.sql.datastructures import Join
 from django.db.models.sql.query import Query as SqlQuery
+from django.db.models.sql.where import WhereNode
 from django.db.transaction import TransactionManagementError
 from django.utils import timezone
 
@@ -516,6 +528,9 @@ REFUSED_ELSEWHERE: dict[str, Callable[[], QuerySet[Any]]] = {
     "prefetch": lambda: Author.objects.prefetch_related(
         Prefetch("books", Book.objects.filter(pages=Param("pages")))
     ),
+    "generic-prefetch": lambda: Comment.objects.prefetch_related(
+        GenericPrefetch("target", [Book.objects.filter(pages=Param("pages"))])
+    ),
     "prefetch-of-a-prefetch": lambda: Author.objects.prefetch_related(
         "books",
         Prefetch(
@@ -552,6 +567,13 @@ class ReadsConnection(models.CharField):
         assert connections[ALIAS] is connection
         return super().get_db_prep_value(value, connection, prepared)
 
+    def get_prep_value(self, value: Any) -> Any:
+        PREPARED_WITH.append(connections[ALIAS])
+        return super().get_prep_value(value)
+
+
+PREPARED_WITH: list[Any] = []
+
 
 TENANT: ContextVar[str] = ContextVar("tenant", default="none")
 
@@ -568,6 +590,13 @@ class WritesForTheTenant(models.CharField):
 
     def select_format(self, compiler: Any, sql: str, params: Any) -> tuple[str, Any]:
         return f"decrypt({sql}, %s)", (*params, TENANT.get())
+
+
+class PreparesForTheTenant(models.CharField):
+    """The same with the method Django's documentation tells a field to override."""
+
+    def get_prep_value(self, value: Any) -> Any:
+        return f"{TENANT.get()}:{super().get_prep_value(value)}"
 
 
 class TypeForTheTenant(models.CharField):
@@ -597,6 +626,125 @@ class Label(models.Model):
 
     def __str__(self) -> str:
         return self.writes_its_column
+
+
+class JoinsForTheTenant(models.ForeignObject):
+    """A relation to the row of the tenant, with nothing but Django's classes in its condition."""
+
+    requires_unique_target = False
+
+    def get_extra_restriction(self, alias: Any, related_alias: Any) -> Any:
+        tenant = Translated._meta.get_field("tenant")
+        children: Any = [Exact(tenant.get_col(alias), TENANT.get())]
+        return WhereNode(children)
+
+
+class Translated(models.Model):
+    label_id = models.IntegerField()
+    tenant = models.CharField(max_length=10)
+
+    class Meta:
+        app_label = "declared_tests"
+
+    def __str__(self) -> str:
+        return self.tenant
+
+
+class HasTranslation(models.Model):
+    current = JoinsForTheTenant(
+        Translated,
+        models.CASCADE,
+        from_fields=["id"],
+        to_fields=["label_id"],
+        related_name="labels",
+    )
+
+    class Meta:
+        app_label = "declared_tests"
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class Keyed(models.Model):
+    key = ForTheTenant(max_length=10, primary_key=True)
+
+    class Meta:
+        app_label = "declared_tests"
+
+    def __str__(self) -> str:
+        return self.key
+
+
+class KeyedChild(Keyed):
+    """Its key is Django's one-to-one field, which points to one of the project."""
+
+    class Meta:
+        app_label = "declared_tests"
+
+
+class OfAChild(models.Model):
+    child = models.ForeignKey(KeyedChild, models.CASCADE)
+
+    class Meta:
+        app_label = "declared_tests"
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class CompilerForTheTenant(SQLCompiler):
+    def as_sql(self, *args: Any, **kwargs: Any) -> Any:
+        sql, given = super().as_sql(*args, **kwargs)
+        return f"/* {TENANT.get()} */ {sql}", given
+
+
+class QueryForTheTenant(SqlQuery):
+    """The way packages for common table expressions change the SQL."""
+
+    def get_compiler(
+        self, using: Any = None, connection: Any = None, elide_empty: bool = True
+    ) -> Any:
+        compiler: Any = CompilerForTheTenant
+        return compiler(self, connection or connections[using], using, elide_empty)
+
+
+class RestrictsToTheTenant(SqlQuery):
+    """A query class of the project with Django's compiler."""
+
+    def get_compiler(
+        self, using: Any = None, connection: Any = None, elide_empty: bool = True
+    ) -> Any:
+        self.add_extra(None, None, ["%s = 'one'"], [TENANT.get()], None, None)
+        django_s: Any = super().get_compiler
+        return django_s(using, connection, elide_empty)
+
+
+class Generated(models.Model):
+    name = models.CharField(max_length=10)
+    copied = models.GeneratedField(
+        expression=F("name"), output_field=ForTheTenant(max_length=10), db_persist=True
+    )
+
+    class Meta:
+        app_label = "declared_tests"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class OwnEncoder(json.JSONEncoder):
+    """What it writes may depend on anything."""
+
+
+class WithJson(models.Model):
+    data = models.JSONField(encoder=OwnEncoder)
+
+    class Meta:
+        app_label = "declared_tests"
+
+    def __str__(self) -> str:
+        return str(self.pk)
 
 
 class Tagged(models.Model):
@@ -634,7 +782,74 @@ TENANTS: dict[str, Build] = {
         .values("x")
     ),
     "param": lambda v: Label.objects.filter(for_the_tenant=v("pk")).values("pk"),
+    "constant-of-a-foreign-key-to-a-child": lambda v: OfAChild.objects.filter(
+        child="k", pk=v("pk")
+    ).values("pk"),
+    "value-prepared-first": lambda v: (
+        Label.objects.annotate(x=Value("k", output_field=PreparesForTheTenant()))
+        .filter(pk=v("pk"))
+        .values("x")
+    ),
+    "value-in-a-function": lambda v: (
+        Label.objects.annotate(
+            x=Coalesce(
+                "empty_is_null",
+                Value("k", output_field=PreparesForTheTenant()),
+                output_field=models.CharField(),
+            )
+        )
+        .filter(pk=v("pk"))
+        .values("x")
+    ),
+    "value-in-an-array": lambda v: (
+        Label.objects.annotate(x=Value(["k"], output_field=ArrayField(ForTheTenant())))
+        .filter(pk=v("pk"))
+        .values("x")
+    ),
+    "join": lambda v: HasTranslation.objects.filter(current__pk=1, pk=v("pk")).values("pk"),
+    "select-related": lambda v: HasTranslation.objects.select_related("current").filter(pk=v("pk")),
+    "constant-of-a-generated-field": lambda v: Generated.objects.filter(
+        copied="k", pk=v("pk")
+    ).values("pk"),
+    "query": lambda v: QuerySet(Label, RestrictsToTheTenant(Label)).filter(pk=v("pk")).values("pk"),
+    "compiler": lambda v: QuerySet(Label, QueryForTheTenant(Label)).filter(pk=v("pk")).values("pk"),
 }
+
+
+def noted_joins() -> dict[str, bool]:
+    """Whether a join is noted: in both directions along a relation of the project, and along Django's."""
+    own: Any = HasTranslation._meta.get_field("current")
+    django_s: Any = Tagged._meta.get_field("label")
+    fields = {"own": own, "own-backwards": own.remote_field, "django-s": django_s}
+    return {
+        name: params.may_change(Join("joined", "base", "joined", INNER, field, False))
+        for name, field in fields.items()
+    }
+
+
+def empty_by_its_ordering() -> QuerySet[Any]:
+    """Django finds out that there is no row before it has looked at the filters."""
+    never = ExpressionWrapper(Q(pk__in=[]), output_field=BooleanField())
+    return Book.objects.order_by(never)
+
+
+def compiled_by_threads(threads: int, evaluations: int) -> tuple[list[Any], list[Any]]:
+    """The parameters of one declared query, new for each round, that ``threads`` threads compile at the same time:
+    (what they were, what they should be)."""
+    wrapper = make_wrapper(ALIAS)
+    rounds = [declare(Book.objects.filter(pk=Param("pk"), pages=7)) for _ in range(evaluations)]
+
+    def compile_all(thread: int) -> list[Any]:
+        return [
+            query._all.compile({"pk": thread}, ALIAS, autocommit=True).params for query in rounds
+        ]
+
+    with (
+        mock.patch.object(lifecycle, "compile_wrapper", return_value=wrapper),
+        ThreadPoolExecutor(threads) as pool,
+    ):
+        found = list(pool.map(compile_all, range(1, threads + 1)))
+    return found, [[(7, thread)] * evaluations for thread in range(1, threads + 1)]
 
 
 def for_tenants(wrapper: Any, name: str, tenants: tuple[str, ...]) -> tuple[list[Any], list[Any]]:

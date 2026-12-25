@@ -71,7 +71,9 @@ class Declared:
         self, values: Mapping[str, Any], alias: str, wrapper: Any, *, autocommit: bool
     ) -> CompiledQuery:
         query = dq.compile_copy(self.queryset)
-        filled = dp.fill(query, values)
+        # In the scope, because a field may read the connection while it prepares its value.
+        with compile_scope(alias, wrapper, autocommit=autocommit):
+            filled = dp.fill(query, values)
         notes = dp.Notes()
         try:
             compiled = compile_statement(

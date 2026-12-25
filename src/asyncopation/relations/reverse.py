@@ -28,18 +28,19 @@ __all__ = ["aadd", "aclear", "acreate", "aget_or_create", "aremove", "aset", "au
 
 def _refuse_adding(manager: Any, name: str, *, bulk: bool) -> None:
     if bulk:
-        refuse_queryset(
-            manager.model._base_manager.all(), "update", f"{name}() of a related manager"
-        )
+        refuse_queryset(dr.base_queryset(manager), "update", f"{name}() of a related manager")
     else:
         writes.refuse_model(manager.model, f"{name}(bulk=False)")
 
 
-def _refuse_removing(manager: Any, name: str, *, bulk: bool) -> None:
+def _refuse_removing(manager: Any, name: str, *, bulk: bool, clears: bool) -> None:
+    """``clear()`` drops a prefetched result first, so its statement is that of the model's own manager;
+    ``remove()`` filters the prefetched QuerySet, which may be of another class."""
     generic = dr.manager_kind(manager) == dr.GENERIC
     if bulk:
         step = "delete" if generic else "update"
-        refuse_queryset(manager.all(), step, f"{name}() of a related manager")
+        rows = dr.default_queryset(manager) if clears else manager.all()
+        refuse_queryset(rows, step, f"{name}() of a related manager")
     elif generic:
         refuse_own_delete(manager.model, f"{name}(bulk=False)")
     else:
@@ -79,7 +80,7 @@ def _nothing() -> None:
 
 
 def aremove(manager: Any, *objs: Any, bulk: bool = True) -> Write[None]:
-    _refuse_removing(manager, "aremove", bulk=bulk)
+    _refuse_removing(manager, "aremove", bulk=bulk, clears=False)
     return partial(_remove, manager, objs, bulk=bulk)
 
 
@@ -94,7 +95,7 @@ async def _remove(
 
 
 def aclear(manager: Any, *, bulk: bool = True) -> Write[None]:
-    _refuse_removing(manager, "aclear", bulk=bulk)
+    _refuse_removing(manager, "aclear", bulk=bulk, clears=True)
     return partial(_clear, manager, bulk=bulk)
 
 
@@ -131,7 +132,7 @@ def aset(
     _refuse_adding(manager, "aset", bulk=bulk)
     if removes:
         # The generic manager always removes with one DELETE, whatever `bulk` is.
-        _refuse_removing(manager, "aset", bulk=bulk or generic)
+        _refuse_removing(manager, "aset", bulk=bulk or generic, clears=clear)
     return partial(_set, manager, objs, bulk=bulk, clear=clear, removes=removes, generic=generic)
 
 

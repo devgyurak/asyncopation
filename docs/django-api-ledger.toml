@@ -453,6 +453,14 @@ signatures = { _chain = "(self)" }
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
+names = ["_has_filters"]
+used_by = ["src/asyncopation/_django/relations.py"]
+reason = "`remove()` of a many-to-many relation filters the through rows by a subquery when the target's default manager filters, asked where Django asks it; it reads `query.where` only (AST pinned in `REUSED`, #129)"
+verified_against = "6.1.3"
+signatures = { _has_filters = "(self)" }
+
+[[attribute]]
+owner = "django.db.models.query.QuerySet"
 names = [
     "_iterable_class",
     "_result_cache",
@@ -702,8 +710,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_default_manager"]
-used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/query/objects.py"]
-reason = "The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
+used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/_django/relations.py", "src/asyncopation/query/objects.py"]
+reason = "The through table of a many-to-many relation is read and written through it (ADR-0021). The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
 verified_against = "6.1.3"
 
 # --------------------------------------------------------------------------- ContentType cache priming (#18, ADR-0012)
@@ -1397,8 +1405,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_base_manager"]
-used_by = ["src/asyncopation/_django/deletion.py"]
-reason = "The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013); so do the ported `GenericRelation.bulk_related_objects` and the query for the parents of children with deferred parent fields (Decision 9)"
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/relations.py"]
+reason = "`add(bulk=True)` of a reverse foreign key and a generic relation updates through it (ADR-0021). The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013); so do the ported `GenericRelation.bulk_related_objects` and the query for the parents of children with deferred parent fields (Decision 9)"
 verified_against = "6.1.3"
 
 [[attribute]]

@@ -119,6 +119,18 @@ def assign_owner(manager: Any, obj: Any) -> None:
         setattr(obj, name, value)
 
 
+def has_method(manager: Any, name: str) -> bool:
+    """Whether Django gives a related ``manager`` its ``name`` (``add`` or ``aadd``): a foreign key that is not
+    nullable has no ``remove()`` and ``clear()``, and one that the manager shows is of the project's class."""
+    always = name.removeprefix("a") not in ("remove", "clear") or name in ("add", "aadd")
+    return always or manager_kind(manager) != REVERSE or manager.field.null
+
+
+def base_queryset(manager: Any) -> Any:
+    """``self.model._base_manager.all()``: the class that ``add(bulk=True)`` updates with."""
+    return manager.model._base_manager.all()
+
+
 def rows_of(manager: Any, objs: Iterable[Any], using: str) -> Any:
     """The rows of ``add(*objs, bulk=True)``: the objects are checked and assigned as Django does it."""
 
@@ -234,8 +246,8 @@ def through_rows(
     ]
 
 
-def _target_queryset(manager: Any) -> Any:
-    """``super().get_queryset()``: every object of the target model, by its own manager."""
+def default_queryset(manager: Any) -> Any:
+    """``super().get_queryset()``: every object of the model, by its own manager; no prefetched result."""
     return super(type(manager), manager).get_queryset()
 
 
@@ -251,7 +263,7 @@ def removed_ids(manager: Any, objs: Iterable[Any]) -> set[Any]:
 
 def removing(manager: Any, old_ids: set[Any], using: str) -> Any:
     """The rows of the through table that ``remove()`` deletes."""
-    target_model_qs = _target_queryset(manager)
+    target_model_qs = default_queryset(manager)
     if target_model_qs._has_filters():
         name = manager.target_field.target_field.attname
         old_vals = target_model_qs.using(using).filter(**{f"{name}__in": old_ids})
@@ -262,7 +274,7 @@ def removing(manager: Any, old_ids: set[Any], using: str) -> Any:
 
 def clearing(manager: Any, using: str) -> Any:
     """The rows of the through table that ``clear()`` deletes."""
-    filters = manager._build_remove_filters(_target_queryset(manager).using(using))
+    filters = manager._build_remove_filters(default_queryset(manager).using(using))
     return through_queryset(manager, using).filter(filters)
 
 

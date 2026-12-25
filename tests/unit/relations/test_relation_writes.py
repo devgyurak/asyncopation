@@ -5,6 +5,7 @@ import pytest
 
 from asyncopation import SyncEvaluationError
 from tests.support.relations.fake import (
+    ACCEPTED,
     MISSING,
     OWN_METHOD,
     REFUSED,
@@ -16,6 +17,8 @@ from tests.support.relations.fake import (
     add_with_a_failing_receiver,
     cancelled_in_a_set,
     cancelled_while_adding_what_was_created,
+    clear_the_relation_of_a_class_with_its_own_aclear,
+    error_of_a_write_whose_owner_lost_its_key,
     read_around_a_creation,
     read_around_a_write,
     remove_comments_one_by_one,
@@ -38,6 +41,15 @@ def test_a_class_whose_own_code_would_be_skipped_is_refused_when_called(compile_
     assert said(compile_env) == []
 
 
+@pytest.mark.parametrize("name", list(ACCEPTED))
+def test_the_class_that_django_would_run_decides_and_not_the_prefetched_one(compile_env, name):
+    # when
+    call = ACCEPTED[name]()
+    call.close()
+    # then
+    assert said(compile_env) == []
+
+
 @pytest.mark.parametrize("name", list(MISSING))
 def test_what_has_no_such_method_in_django_has_none_here(compile_env, name):
     # when / then
@@ -51,6 +63,20 @@ async def test_a_method_of_the_application_s_queryset_keeps_its_name(compile_env
     result = await OWN_METHOD[name]()
     # then
     assert result == (1, 2)
+
+
+async def test_a_relation_write_of_django_s_manager_comes_before_a_method_of_the_class(compile_env):
+    # when
+    statements = await clear_the_relation_of_a_class_with_its_own_aclear(compile_env)
+    # then
+    assert statements == ["UPDATE relation_refusals_loose"]
+
+
+async def test_the_error_of_the_write_is_raised_and_not_that_of_the_next_read(compile_env):
+    # when
+    error = await error_of_a_write_whose_owner_lost_its_key(compile_env)
+    # then: Django's `_check_fk_val`
+    assert "needs to have a value for field" in str(error)
 
 
 async def test_a_call_sends_nothing_before_it_is_awaited(compile_env):
@@ -118,7 +144,7 @@ async def test_an_empty_generic_relation_is_cleared_with_its_read_alone(compile_
 @pytest.mark.parametrize("name", list(SYNCHRONOUS))
 def test_the_synchronous_name_says_which_one_to_await(compile_env, name):
     # when / then
-    with pytest.raises(SyncEvaluationError, match=rf"await a{name}\(\) instead"):
+    with pytest.raises(SyncEvaluationError, match=rf"await a{name.partition('-')[0]}\(\) instead"):
         SYNCHRONOUS[name]()
 
 

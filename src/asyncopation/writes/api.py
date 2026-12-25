@@ -20,7 +20,7 @@ from asyncopation._django import query as dq
 from asyncopation._django import save as ds
 from asyncopation._django import update as dupdate
 from asyncopation._django.overrides import next_twin
-from asyncopation._django.versions import Caller, goes_on
+from asyncopation._django.versions import caller_of, goes_on
 from asyncopation.engine.read import evaluate_get
 from asyncopation.engine.runner import run_core, run_scopeless_core
 from asyncopation.engine.write import update_queryset_core
@@ -94,16 +94,21 @@ def asave_base(
 ) -> Coroutine[Any, Any, None]:
     """The base implementation of :func:`asave`, for a model's own ``asave()`` to call where its
     ``save()`` calls ``super().save()``: the ``asave()`` of the next class behind the one the call is written in,
-    or else Asyncopation's. ``behind`` names that class for a call from outside of the model's classes. Everyone else calls ``asave(obj)``, which runs the override."""
+    or else Asyncopation's. ``behind`` names that class for a call from outside of the model's classes. Everyone
+    else calls ``asave(obj)``, which runs the override."""
     ds.refuse_not_a_model(obj, "asave_base()")
-    ds.own_asave(type(obj), "asave_base()")
     given = {
         "force_insert": force_insert,
         "force_update": force_update,
         "using": using,
         "update_fields": update_fields,
     }
-    parent = next_twin(type(obj), "save", Caller(sys._getframe(1).f_code, behind))
+    parent = next_twin(
+        type(obj),
+        "save",
+        caller_of(sys._getframe(1), type(obj).__mro__, behind),
+        is_ported=ds.is_user_save,
+    )
     if parent is not None:
         return goes_on(parent, obj).asave(**ds.given_options(given))
     return asave_port(obj, **given)
@@ -113,7 +118,6 @@ def asave_port(
     obj: Any, *, force_insert: Any, force_update: bool, using: str | None, update_fields: Any
 ) -> Coroutine[Any, Any, None]:
     """The port of ``Model.save``, behind every ``asave()`` of the model: ``AsyncModel.asave()`` ends here."""
-    ds.own_asave(type(obj), "asave_base()")
     ds.refuse_steps(type(obj), "asave_base()")
     return _save(
         obj,

@@ -23,7 +23,7 @@ from asyncopation._django import query as dq
 from asyncopation._django.create import Base
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
 from asyncopation._django.managers import BaseManager
-from asyncopation._django.versions import Caller
+from asyncopation._django.versions import caller_of
 from asyncopation.deletion.api import delete_queryset
 from asyncopation.engine.evaluate import evaluate_list
 from asyncopation.engine.iterate import iterate
@@ -666,7 +666,7 @@ def aq_base(obj: Any, *, behind: type | None = None) -> AsyncQuerySet:
         wrapper = aq(obj)
     else:
         raise TypeError(f"aq_base() takes a QuerySet or a manager, not {type(obj).__name__}")
-    caller = Caller(sys._getframe(1).f_code, behind)
+    caller = caller_of(sys._getframe(1), type(obj).__mro__, behind)
     return AsyncQuerySet(wrapper._queryset, base=Base(obj, caller))
 
 

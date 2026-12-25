@@ -80,6 +80,10 @@ class Plain(AsyncModel, Named):
     Meta = _meta()
 
 
+class WithoutTheMixin(Named):
+    Meta = _meta()
+
+
 class PlainChild(Plain):
     Meta = _meta(proxy=True)
 

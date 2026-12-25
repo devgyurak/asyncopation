@@ -50,6 +50,7 @@ __all__ = [
     "given_options",
     "insert_query",
     "inserted_fields",
+    "is_user_save",
     "link_parent",
     "missing_row",
     "next_order_query",
@@ -76,7 +77,7 @@ _DJANGO_STEPS = {
 _USER_SAVE = ("django.contrib.auth.base_user", "AbstractBaseUser.save")
 
 
-def _is_user_save(value: Any) -> bool:
+def is_user_save(value: Any) -> bool:
     """Whether ``value`` is ``AbstractBaseUser.save`` (told by name: the auth app may not be used)."""
     return (getattr(value, "__module__", None), getattr(value, "__qualname__", None)) == _USER_SAVE
 
@@ -90,7 +91,7 @@ def _own_save(model: Any) -> Own | None:
         value = vars(klass)["save"]  # `save = None` switches it off, which is an override too
         if value is _DJANGO_SAVE:
             return None
-        if not _is_user_save(value):
+        if not is_user_save(value):
             return Own(position, klass, value)
     return None
 
@@ -112,7 +113,7 @@ def own_asave(model: Any, what: str) -> bool:
         problem = "defines an asave() that is not marked as an override for asyncopation"
     elif save is not None and save.position < asave.position:
         problem = "overrides save() below the class whose asave() it inherits"
-    elif passed := bypassed(model, "save", stands_for_all=is_marked, is_ported=_is_user_save):
+    elif passed := bypassed(model, "save", stands_for_all=is_marked, is_ported=is_user_save):
         raise NotImplementedError(
             f"{what} of a {model.__name__}: {passed.klass.__name__} overrides save(), and no asave() stands for"
             " it: `super().asave()` would skip it; define `async def asave(self, **kwargs)` there, or do its work"
@@ -210,7 +211,7 @@ def refuse_not_a_model(obj: Any, what: str) -> None:
 
 def after_save(obj: Any) -> None:
     """What ``AbstractBaseUser.save`` does after ``super().save()``."""
-    if not any(_is_user_save(vars(klass).get("save")) for klass in type(obj).__mro__):
+    if not any(is_user_save(vars(klass).get("save")) for klass in type(obj).__mro__):
         return
     if obj._password is not None:
         from django.contrib.auth.password_validation import password_changed

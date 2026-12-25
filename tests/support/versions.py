@@ -222,6 +222,12 @@ ENTRIES = {
         # Django's manager calls `super().using(db).create()`: the manager class has no part in it
         [("queryset", "create", ["content_type", "name", "object_id"])],
     ),
+    "generic-behind-the-manager": (
+        lambda: aq_base(shelf().noted, behind=Noted.objects.__class__).acreate(name="n"),
+        [rows((1,))],
+        # `super(ManagerVersions, manager).create()` is behind what adds the relation
+        [("queryset", "create", ["name"])],
+    ),
     "generic-get-or-create": (
         lambda: aq(shelf().noted).aget_or_create(name="n"),
         [[], rows((1,))],

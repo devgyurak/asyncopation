@@ -238,6 +238,108 @@ async def through_a_method_added_later() -> Any:
     return await queryset.alater()
 
 
+class Legacy(models.QuerySet):
+    """Of another package: a method without an async version."""
+
+    delete = _never
+
+
+class StandsForLegacy(Legacy):
+    """Its version does the work of the inherited `delete()`; what its other method calls is that `delete()`."""
+
+    @async_override
+    async def adelete(self) -> Any:
+        LOG.append("stands")
+        return await aq_base(self).adelete()
+
+    async def aretire(self) -> Any:
+        return await aq_base(self).adelete()
+
+
+class LeavesItToAnotherMethod(Legacy):
+    @async_override
+    async def adelete(self) -> Any:
+        return await self.adelete_rows()
+
+    async def adelete_rows(self) -> Any:
+        return await aq_base(self).adelete()
+
+
+class HelperOfLegacy(Legacy):
+    async def aretire(self) -> Any:
+        return await aq_base(self).adelete()
+
+
+class InFrontOfTheHelper(HelperOfLegacy):
+    @async_override
+    async def adelete(self) -> Any:
+        return await aq_base(self).adelete()
+
+
+class AuditMixin:
+    """It has more to do and knows no other class."""
+
+    @async_override
+    async def adelete(self) -> Any:
+        LOG.append("audit")
+        return await aq_base(self).adelete()
+
+
+class AuditedLegacy(AuditMixin, Legacy):
+    """Its version stands for `Legacy.delete()`, which the one of the mixin passes."""
+
+    delete = _never
+
+    @async_override
+    async def adelete(self) -> Any:
+        LOG.append("audited legacy")
+        return await aq_base(self).adelete()
+
+    async def aretire(self) -> Any:
+        return await aq_base(self).adelete()
+
+
+class AuditedStandsForLegacy(AuditMixin, Legacy):
+    @async_override
+    async def adelete(self) -> Any:
+        LOG.append("stands")
+        return await aq_base(self).adelete()
+
+    async def aretire(self) -> Any:
+        return await aq_base(self).adelete()
+
+
+class WrappedByTheNext(models.QuerySet):
+    delete = _never
+
+    @async_override
+    async def adelete(self) -> Any:
+        LOG.append("front")
+        return await aq_base(self).adelete()
+
+
+class WrapsTheOneInFront(models.QuerySet):
+    """`functools.wraps` for the signature alone: the function was not written here."""
+
+    delete = _never
+
+    @async_override
+    @functools.wraps(WrappedByTheNext.adelete)
+    async def adelete(self) -> Any:
+        LOG.append("back")
+        return await aq(self).aupdate(name="deleted")
+
+
+class FrontAndBack(WrappedByTheNext, WrapsTheOneInFront):
+    pass
+
+
+class Naming(AuditedQuerySet):
+    async def apurge_all(self) -> Any:
+        """`super(SoftQuerySet, self).delete()`."""
+        return await aq_base(self, behind=SoftQuerySet).adelete()
+
+
 class Between(SameFunction):
     delete = _never
 
@@ -394,6 +496,44 @@ class RetiringModel(SoftModel):
         await asave_base(self, force_update=True)
 
 
+class LegacyModel(Named):
+    Meta = _meta(abstract=True)
+
+    delete = _never
+    save = _never
+
+
+class StandsForLegacyModel(LegacyModel):
+    Meta = _meta()
+
+    @async_override
+    async def adelete(self, **kwargs: Any) -> Any:  # ty: ignore[incompatible-method-override]
+        return await adelete_base(self, **kwargs)
+
+    @async_override
+    async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
+        await asave_base(self, **kwargs)
+
+    async def aretire(self) -> Any:
+        return await adelete_base(self)
+
+    async def apublish(self) -> None:
+        await asave_base(self)
+
+
+class StandsForLegacyAsyncModel(AsyncModel, LegacyModel):
+    """The same with ``super()``, which ends in the mixin's methods."""
+
+    Meta = _meta()
+
+    async def adelete(self, **kwargs: Any) -> Any:
+        LOG.append("stands")
+        return await super().adelete(**kwargs)
+
+    async def aretire(self) -> Any:
+        return await super().adelete()
+
+
 class NewerDelete(SoftModel):
     Meta = _meta()
 
@@ -517,6 +657,26 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
         through_a_method_added_later,
         Chain(["soft", "soft update"] * 2, ["UPDATE relation_refusals_hardchild"] * 2),
     ),
+    "queryset-with-a-version-for-the-inherited-method": (
+        lambda: aq(StandsForLegacy(HardChild)).adelete(),
+        Chain(["stands"], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
+    ),
+    "queryset-with-a-version-that-another-one-passes-on-for": (
+        lambda: aq(AuditedStandsForLegacy(HardChild)).adelete(),
+        Chain(["stands", "audit"], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
+    ),
+    "queryset-with-a-version-that-wraps-another": (
+        lambda: aq(FrontAndBack(HardChild)).adelete(),
+        Chain(["front", "back"], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "queryset-named-in-a-method": (
+        lambda: Naming(HardChild).apurge_all(),
+        Chain([], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
+    ),
+    "async-model-with-a-twin-for-the-inherited-method": (
+        lambda: adelete(_of(StandsForLegacyAsyncModel)),
+        Chain(["stands"], ["DELETE relation_refusals_standsforlegacyasyncmodel"]),
+    ),
     "queryset-named": (
         lambda: through_a_function(SoftQuerySet(HardChild), behind=SoftQuerySet),
         Chain([], ["begin", "DELETE relation_refusals_hardchild", "commit"]),
@@ -593,6 +753,7 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
 }
 """Name: (call, the versions that run and the statements)."""
 NOT_WRITTEN = r"written in a method of these classes, .* `behind={}`"
+LEGACY = r"Legacy{0} overrides {1}\(\), which `super\(\)\.{1}\(\)` runs"
 REFUSED: dict[str, tuple[Callable[[], Awaitable[Any]], str]] = {
     "queryset": (
         lambda: through_a_function(SoftQuerySet(HardChild)),
@@ -615,13 +776,49 @@ REFUSED: dict[str, tuple[Callable[[], Awaitable[Any]], str]] = {
         lambda: adelete(_of(NewerDelete)),
         r"overrides delete\(\) below the class whose adelete\(\) it inherits",
     ),
+    "override-behind-a-method-of-the-class-with-its-version": (
+        lambda: StandsForLegacy(HardChild).aretire(),
+        LEGACY.format("", "delete"),
+    ),
+    "override-behind-a-method-the-version-calls": (
+        lambda: aq(LeavesItToAnotherMethod(HardChild)).adelete(),
+        LEGACY.format("", "delete"),
+    ),
+    "override-behind-a-method-of-a-class-between": (
+        lambda: InFrontOfTheHelper(HardChild).aretire(),
+        LEGACY.format("", "delete"),
+    ),
+    "override-behind-the-class-that-is-named": (
+        lambda: through_a_function(StandsForLegacy(HardChild), behind=StandsForLegacy),
+        LEGACY.format("", "delete"),
+    ),
+    "override-behind-a-version-that-another-method-went-on-to": (
+        lambda: AuditedStandsForLegacy(HardChild).aretire(),
+        LEGACY.format("", "delete"),
+    ),
+    "override-a-spent-version-does-not-stand-for": (
+        lambda: aq(AuditedLegacy(HardChild)).adelete(),
+        LEGACY.format("", "delete"),
+    ),
+    "override-of-a-model-behind-another-method": (
+        lambda: _of(StandsForLegacyModel).aretire(),
+        LEGACY.format("Model", "delete"),
+    ),
+    "override-of-save-behind-another-method": (
+        lambda: _of(StandsForLegacyModel).apublish(),
+        LEGACY.format("Model", "save"),
+    ),
+    "override-of-an-async-model-behind-another-method": (
+        lambda: _of(StandsForLegacyAsyncModel).aretire(),
+        LEGACY.format("Model", "delete"),
+    ),
     "unmarked-behind-the-caller": (
         lambda: aq(AboveUnmarked(HardChild)).adelete(),
         r"would skip the adelete\(\) of UnmarkedQuerySet",
     ),
     "manager-without-a-version-behind-the-caller": (
         lambda: aq(AboveAPlainManager.create_manager(HardChild)).acreate(name="n"),
-        r"would skip the create\(\) of PlainManager",
+        r"PlainManager overrides create\(\)",
     ),
 }
 """Calls of a base function that cannot tell what to go on with, or would leave a method out."""

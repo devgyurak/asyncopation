@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -58,7 +59,10 @@ class AsyncModel:
                 "using": using,
                 "update_fields": update_fields,
             }
-            if ds.asave_behind_the_mixin(type(self)):
+            caller = sys._getframe(1)
+            if overrides.next_behind_the_mixin(
+                type(self), "save", caller, is_ported=ds.is_user_save
+            ):
                 await super().asave(**ds.given_options(given))
             else:
                 await writes.api.asave_port(self, **given)
@@ -69,7 +73,7 @@ class AsyncModel:
             self: Any, using: str | None = None, keep_parents: bool = False
         ) -> tuple[int, dict[str, int]]:
             """:func:`asyncopation.adelete` of this instance."""
-            if overrides.marked_behind_the_mixin(type(self), "delete"):
+            if overrides.next_behind_the_mixin(type(self), "delete", sys._getframe(1)):
                 given = {"using": using, "keep_parents": keep_parents}
                 return await super().adelete(**ds.given_options(given))
             return await deletion.api.adelete_port(self, using=using, keep_parents=keep_parents)
@@ -83,7 +87,7 @@ class AsyncModel:
             from_queryset: Any = None,
         ) -> None:
             """:func:`asyncopation.arefresh_from_db` of this instance."""
-            overrides.refuse_bypassed(type(self), "refresh_from_db")
+            overrides.next_behind_the_mixin(type(self), "refresh_from_db", sys._getframe(1))
             await refresh_base(self, using, fields, from_queryset)
 
 

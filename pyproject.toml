@@ -50,6 +50,15 @@ e2e = ["uvicorn[standard]>=0.54", "gunicorn>=27.0", "httpx>=0.28", "psutil>=7.2"
 # Needs native client libraries:
 #   macOS: brew install mysql-client pkg-config   /   Ubuntu: apt install libmysqlclient-dev
 mysql-sync = ["mysqlclient>=2.3"]
+# The API frameworks of `examples/api_frameworks`, whose code is in docs/guide/api-frameworks.md. Only its e2e
+# tests and the type check need them (`make test-e2e` and `make typecheck` install the group).
+# django-modern-rest, django-bolt and adrf are below 1.0, so each minor version is taken by hand.
+examples = [
+    "adrf>=0.1.14,<0.2",
+    "django-ninja>=1.8,<2",
+    "django-bolt>=0.14,<0.15",
+    "django-modern-rest[pydantic]>=0.17,<0.18",
+]
 
 [tool.uv]
 default-groups = ["dev", "e2e"]
@@ -84,11 +93,13 @@ ignore = [
 "tools/**" = ["TID251"]
 "bench/**" = ["TID251"]
 "harness/**" = ["TID251", "DJ001", "DJ008", "RUF012"]
+"examples/**" = ["B008", "DJ008", "RUF012"]  # written as the frameworks' own documentation does
 
 # --------------------------------------------------------------------------- ty
-# Type checking: `uv run ty check` (src, tools, harness, bench, tests).
+# Type checking: `uv run --group examples ty check` (src, tools, harness, bench, tests).
 [tool.ty.environment]
 python-version = "3.12"
+extra-paths = ["examples/api_frameworks"]
 
 [tool.ty.src]
 include = ["src", "tools", "harness", "bench", "tests"]

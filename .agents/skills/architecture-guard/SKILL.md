@@ -12,7 +12,7 @@ description: Run, interpret and extend the mechanical architecture/test/language
 | tools/guards testlint | same | T101 control flow, T201-T206 Given/When/Then, T301 sleep |
 | tools/guards langlint | same | L101/L102 English-only, L201-L203 translations |
 | ruff | `uv run ruff check` | style, bugbear, async pitfalls (ASYNC), banned `asgiref.sync` (TID251) |
-| ty | `uv run ty check` | types |
+| ty | `uv run --group examples ty check` | types |
 
 `make guard` runs import-linter + guards; `make check` runs everything fast. The edit hook
 (`tools/hooks/agent_hook.py`) runs guards + ruff on each edited file for every agent.

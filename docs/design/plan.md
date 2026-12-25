@@ -341,6 +341,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] ASGI handler and Django's middlewares without a thread per request (#119, [ADR-0018](../adr/0018-asgi-handler.md))
 - [x] `declare()` and `Param`: a query compiled once and evaluated with other values (#121, [ADR-0020](../adr/0020-declared-queries.md))
 - [x] MySQL/MariaDB: borrows get a pooled connection in the order they asked (#115, ADR-0001 Decision 8)
+- [x] Integration examples and adapters for django-modern-rest, django-ninja, django-bolt and adrf: `examples/api_frameworks`, `docs/guide/api-frameworks.md`; JWT authentication is still open (#127)
 - [x] User documentation (#25), MySQL setup notes (#37): the user guide in `docs/guide/` (English and Korean), a short README, tests that compile the examples and check links and public names
 
 ---

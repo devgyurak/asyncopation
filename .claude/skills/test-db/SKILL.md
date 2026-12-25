@@ -87,6 +87,10 @@ MySQL/MariaDB sync side needs `mysqlclient` (`uv sync --group mysql-sync`, plus
 `ASYNCOPATION_REQUIRE_MYSQLDB=1 uv run pytest tests/unit/django_drift tests/unit/compile` (the MySQL
 wrapper drift suite and the "no `MySQLdb` loaded" subprocess checks; CI: integration and Django-main jobs).
 
+The API framework examples have a database of their own on each server, `test_asyncopation_examples`,
+migrated and kept by every run; `--create-db` does not recreate it. After an edit of its first
+migration drop it by hand.
+
 ## Troubleshooting
 - `connection refused` -> `docker compose ps`; ports clash -> stop local DBs or change the
   host port in docker-compose.yml **and** harness/settings.py.

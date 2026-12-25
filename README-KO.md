@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=85d880287b24 -->
+<!-- i18n: source=README.md source-sha256=30b07769a358 -->
 <div align="center">
 
 <p>
@@ -140,6 +140,7 @@ async def rename(request, pk):
 | [관계 로드하기](docs/guide/relations-KO.md) | `afetch()` |
 | [쓰기와 삭제](docs/guide/writing-KO.md) | `asave()`, `acreate()`, 여러 행 쓰기, 시그널, `adelete()` |
 | [트랜잭션](docs/guide/transactions-KO.md) | `async_atomic`, `on_commit`, 동시성 |
+| [API 프레임워크](docs/guide/api-frameworks-KO.md) | django-modern-rest, django-ninja, django-bolt, adrf. 페이지네이션과 제네릭 뷰용 어댑터 포함 |
 | [MySQL과 MariaDB](docs/guide/mysql-KO.md) | mysqlclient, 옵션, 취소된 문장 |
 | [커넥션 프록시](docs/guide/proxies-KO.md) | PgBouncer, ProxySQL |
 | [쿼리 관찰하기](docs/guide/observing-KO.md) | 로깅, 메트릭, 인터셉터 |
@@ -189,7 +190,7 @@ make check                  # ruff + ty + import-linter + guards + 에이전트 
 make test-int               # 통합 테스트 (ASYNCOPATION_DB=postgresql|mysql|mariadb)
 make proxy-up && make test-proxy  # PgBouncer session/transaction 모드: 측정 + 스위트 일부
 make proxysql-up && make test-proxysql  # MySQL과 MariaDB 앞의 ProxySQL에 대해 같은 것
-make test-e2e               # 하네스 사이트를 uvicorn으로 띄워 테스트 (ASYNCOPATION_DB는 위와 같다)
+make test-e2e               # 하네스 사이트와 API 프레임워크 예제를 uvicorn으로 띄워 테스트 (ASYNCOPATION_DB는 위와 같다)
 make bench-micro            # 프로세스 내 마이크로 벤치마크
 make bench                  # k6 부하 테스트: WSGI vs ASGI 코어 vs Asyncopation
 make help                   # 나머지 전부

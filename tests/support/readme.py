@@ -144,3 +144,12 @@ def names_missing_from_the_reference(module: Any, name: str) -> list[str]:
     rows = re.findall(r"^\|.*$", (ROOT / name).read_text(encoding="utf-8"), re.MULTILINE)
     code = " ".join(span for row in rows for span in re.findall(r"`[^`]+`", row))
     return [public for public in module.__all__ if not re.search(rf"\b{public}\b", code)]
+
+
+EXAMPLE = ROOT / "examples" / "api_frameworks" / "library"
+
+
+def snippets_not_in_the_example(name: str) -> list[str]:
+    """The ```python blocks of a page that are in no file of the example project as they stand."""
+    files = [path.read_text(encoding="utf-8") for path in EXAMPLE.glob("*.py")]
+    return [block for block in page_snippets(name) if not any(block in file for file in files)]

@@ -39,6 +39,12 @@ description: End-to-end tests against a real uvicorn process serving the harness
    `strict=True` turns the first passing run into a failure, forcing the marker's removal.
 4. Register the scenario for load testing in `bench/k6/scenarios.js`.
 
+## The API framework examples
+`tests/e2e/test_api_frameworks.py` serves `examples/api_frameworks` instead of the harness site, from a
+database of its own (`test_asyncopation_examples`, kept between runs), through
+`tests/support/api_frameworks/`. `tests/e2e/test_django_bolt.py` does it with `runbolt`. The code blocks of `docs/guide/api-frameworks.md` are that project's
+code; a unit test compares them. Without `make`, run it with `uv run --group examples pytest ...`.
+
 Run: `make test-e2e` (needs `make db-up`). e2e runs refuse `ASYNCOPATION_DB_PROXY` (the session
 counts above read `pg_stat_activity` of a direct connection); connection proxies are measured in
 `tests/integration/proxy/` (`make test-proxy`, docs/proxy-measurements.md).

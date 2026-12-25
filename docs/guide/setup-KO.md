@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=114e19bae6eb -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=f7aa6293c71c -->
 # 설정
 
 ## 설치
@@ -12,7 +12,7 @@ psycopg에는 머신에 설치된 PostgreSQL 클라이언트 라이브러리(lib
 라이브러리를 포함한다. MySQL과 MariaDB에서는 전과 같이 Django에 `mysqlclient`가 필요하다. [MySQL과 MariaDB](mysql-KO.md)를
 보라.
 
-요구 사항: Python 3.12+, Django 6.1, asgiref 3.13+, lifespan 이벤트를 보내는 ASGI 서버(uvicorn, hypercorn, granian).
+요구 사항: Python 3.12+, Django 6.1, asgiref 3.13+, lifespan 이벤트를 보내는 ASGI 서버(uvicorn, hypercorn, granian) 또는 [django-bolt](api-frameworks-KO.md#django-bolt).
 `DATABASES`의 `ENGINE`은 Django의 것을 그대로 쓴다.
 
 개발할 때도 이런 서버를 쓴다: `uvicorn mysite.asgi:application --reload`. Django의 `manage.py runserver`는 WSGI라서 요청마다 자기
@@ -73,7 +73,7 @@ async def lifespan(app):  # 예: Starlette(lifespan=lifespan)
 
 ## 커넥션 풀
 
-Asyncopation은 데이터베이스와 이벤트 루프마다 풀을 하나 둔다. 즉 워커 프로세스마다 하나다. 트랜잭션 밖의 문장은 실행하는
+Asyncopation은 데이터베이스와 이벤트 루프마다 풀을 하나 둔다. 즉 워커 프로세스마다 하나다(django-bolt는 워커 스레드마다). 트랜잭션 밖의 문장은 실행하는
 동안만 연결을 빌리고, `async_atomic` 블록은 끝날 때까지 연결 하나를 잡는다.
 
 PostgreSQL의 풀은 Django와 같은 자리인 `OPTIONS["pool"]`에서 설정하며, 옵션은

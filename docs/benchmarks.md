@@ -16,8 +16,9 @@ configs with each other on one machine; they do not say how fast your applicatio
   every database. Asynchronous code is for requests that wait (other services, long-lived connections, many clients);
   these requests are short, and the database is on the same machine. On a GitHub runner with 4 CPUs (one run, PostgreSQL) WSGI had
   1.3-1.6 times the throughput of Asyncopation; the comparison with Django's pool looked the same as here.
-- **`gather` and `nplus1` on MySQL and MariaDB have a long tail:** p95 is higher than with WSGI in 8 and in 10 of 10 runs. The
-  probable cause is that the asyncmy pool can hand a free connection to a new request before one that is already waiting (#115).
+- **MySQL and MariaDB, waiting for a connection:** a request that waits for the pool is no longer overtaken by later ones (#115). That took p95
+  of `gather` from 39 to 22 ms on MySQL and from 30 to 20 ms on MariaDB, of `nplus1` from 43 to 31 and from 35 to 27 ms (medians of five
+  runs per side), and of `write` from 19 to 15 and from 24 to 17 ms (ten pairs of runs). Throughput did not change clearly.
 
 ## Configs
 
@@ -125,7 +126,8 @@ against the second.
 ## Pool size
 
 The default `max_size` is 10 per worker process and database. This is `make bench --configs asyncopation` with three sizes
-(4 workers, so up to 20, 40 and 80 connections), in requests per second and p95. Medians of five runs on PostgreSQL and four on MySQL and MariaDB:
+(4 workers, so up to 20, 40 and 80 connections), in requests per second and p95. Medians of five runs on PostgreSQL and four on MySQL and MariaDB. The
+MySQL and MariaDB runs are from before the pool served waiting requests in order (#115), so their p95 is higher than it is now:
 
 | Database | Scenario | 5 | 10 (default) | 20 |
 |---|---|---|---|---|
@@ -149,20 +151,21 @@ The default `max_size` is 10 per worker process and database. This is `make benc
 ## Cost of the drivers
 
 `make bench-micro` compares the driver layer with direct calls of the client library, as CPU time per operation in
-interleaved rounds (two runs per database):
+interleaved rounds. The ranges are over all cases (statement, result size, number of tasks) in two runs per database, on a busy
+machine and before #115:
 
 | Driver | Against | CPU time |
 |---|---|---|
-| PostgreSQL | `pool.connection()` of psycopg's pool | 0.92-1.08 times |
-| PostgreSQL | `pool.getconn()`, without the context manager | 0.95-1.14 times |
-| MySQL, MariaDB | asyncmy and its pool | mostly 1.1-1.45 times |
+| PostgreSQL | `pool.connection()` of psycopg's pool | 0.84-1.27 times |
+| PostgreSQL | `pool.getconn()`, without the context manager | 0.91-1.22 times |
+| MySQL, MariaDB | asyncmy and its pool | 0.93-1.61 times, mostly 1.1-1.45 |
 
-Without a server (the statement answers at once), the MySQL driver takes about 3.5 µs per query and the direct call 0.3 µs.
-Of the 3.2 µs between them, about 2 µs are two `asyncio.timeout()` blocks, one around taking a connection and one around
+Without a server (the statement answers at once), the MySQL driver took about 4.0 µs per query and the direct call 0.4 µs.
+Of the 3.6 µs between them, about 2 µs are two `asyncio.timeout()` blocks, one around taking a connection and one around
 its reset when it goes back; the rest is the reset itself, formatting and encoding the statement, and the context manager.
-On a busy machine the same measurement gave 5.5 µs. The PostgreSQL driver adds 0.6-0.8 µs in the same way.
+Serving waiting requests in order (#115) came later and adds about 0.3 µs. The PostgreSQL driver adds 0.7-0.8 µs in all.
 
-With one client and no HTTP, `adelete()` of an author with 120 dependent rows takes 1.26-1.29 times the CPU of Django's.
+With one client and no HTTP, `adelete()` of an author with 120 dependent rows takes 1.20-1.26 times the CPU of Django's.
 
 ## Run it yourself
 

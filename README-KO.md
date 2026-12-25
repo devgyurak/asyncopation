@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=f9c81150aae8 -->
+<!-- i18n: source=README.md source-sha256=8a9dd438a807 -->
 # Asyncopation
 
 Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는
@@ -126,8 +126,8 @@ async def rename(request, pk):
 | DB 커넥션 (최대) | 40 | 43-49 | 35-40 |
 | 메모리, MB | 317-321 | 393-476 | 288-328 |
 
-- PostgreSQL에서 Asyncopation은 Django 자체 풀을 쓰는 Django 비동기 ORM과 속도가 비슷하다. 풀이 없는 "Django 비동기"는 요청마다
-  커넥션을 새로 연다.
+- PostgreSQL에서 Asyncopation의 처리량은 Django 자체 풀을 쓰는 Django 비동기 ORM의 1.8-2.6배다. ORM이 1.2-1.4배이고 나머지는 우리 ASGI
+  핸들러의 몫인데, 동기 미들웨어가 없을 때만 그렇다. 이 사이트에는 미들웨어가 없다. 풀이 없는 "Django 비동기"는 요청마다 커넥션을 새로 연다.
 - Django에는 MySQL과 MariaDB용 풀이 없으므로, 거기서의 차이에는 그 커넥션 비용이 들어 있다.
 - 일반적으로 WSGI보다 빠르지는 않다. ASGI가 필요한 애플리케이션을 위한 것이다.
 - 측정한 머신이 한가하지 않아 실행마다 차이가 크다. 범위, MariaDB 결과, 측정 방법은 [docs/benchmarks.md](docs/benchmarks.md)에 있다(영어).

@@ -126,8 +126,8 @@ Requests per second and p95 latency of one Django site, 50 concurrent clients, m
 | Database connections (peak) | 40 | 43-49 | 35-40 |
 | Memory, MB | 317-321 | 393-476 | 288-328 |
 
-- On PostgreSQL, Asyncopation is about as fast as Django's async ORM with Django's pool. "Django async" without the pool opens a
-  connection per request.
+- On PostgreSQL, Asyncopation has 1.8-2.6 times the throughput of Django's async ORM with Django's pool. The ORM gives 1.2-1.4 times, our ASGI
+  handler the rest, and only without synchronous middlewares: this site has none. "Django async" without the pool opens a connection per request.
 - Django has no pool for MySQL and MariaDB, so there the difference contains the cost of those connections.
 - It is not faster than WSGI in general: it is for applications that need ASGI.
 - The machine was busy and single runs differ a lot. The ranges, MariaDB and the method are in [docs/benchmarks.md](docs/benchmarks.md).

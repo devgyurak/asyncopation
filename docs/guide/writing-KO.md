@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=d676019b5f0a -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=7028f83fc8e8 -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -76,9 +76,14 @@ Django와 같은 SQL 문을 같은 트랜잭션에서 실행하고, `m2m_changed
 
 - 역방향 외래 키의 `aremove()`와 `aclear()`는 Django에서처럼 키가 nullable일 때만 있다(아니면 `AttributeError`). generic relation에서는
   객체를 삭제한다.
-- `m2m_changed` 리시버는 항상 트랜잭션 안에서 실행되므로, 아래에서 설명하는 리시버의 제한이 적용된다.
+- **`m2m_changed` 리시버는 항상 트랜잭션 안에서 실행된다.** 직접 트랜잭션을 열지 않았어도 그렇다. Django ORM으로 쓰는 동기 리시버는
+  `TransactionEscapeError`를, 쿼리하는 `async def` 리시버는 `ConcurrentQueryError`를 내고 쓰기는 롤백된다.
+- **다대다 매니저를 거친 `acreate()`와 `aget_or_create()`는** Django에서처럼 **트랜잭션이 두 개다.** 객체를 먼저 만들고 관계를 추가한다. 그 사이에 취소되면
+  관계가 없는 객체가 남는다. 이것이 중요하면 호출을 `async_atomic`으로 감싸라.
+- `through_defaults`에 넣은 callable은 이벤트 루프에서 실행되므로 쿼리하면 안 된다.
 - 다음은 `NotImplementedError`로 거부한다. 기본 매니저가 `bulk_create()`나 `delete()`를 오버라이드한 `through` 모델, 매니저가 `update()`나
-  `delete()`를 오버라이드한 관련 모델, `asave()`가 거부하는 모델에 쓰는 `bulk=False`.
+  `delete()`를 오버라이드한 관련 모델, `asave()`나 `adelete()`가 거부하는 모델에 쓰는 `bulk=False`.
+- 넘긴 객체의 키가 지연된 필드면 쿼리 하나로 모아 로드한다. 쓰기 라우터는 호출마다 한 번만 묻는다.
 
 ## 쓰기에서 알아 둘 것
 

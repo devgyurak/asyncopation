@@ -76,9 +76,14 @@ They run Django's statements in Django's transactions, send `m2m_changed`, and w
 
 - `aremove()` and `aclear()` of a reverse foreign key need a nullable key, as in Django (`AttributeError`). On a generic relation they delete
   the objects.
-- `m2m_changed` receivers always run inside a transaction, so the limits of receivers described below apply to them.
+- **`m2m_changed` receivers always run inside a transaction**, also when you opened none. A synchronous receiver that writes with Django's ORM raises
+  `TransactionEscapeError`, an `async def` one that queries raises `ConcurrentQueryError`, and the write is rolled back.
+- **`acreate()` and `aget_or_create()` through a many-to-many manager are two transactions**, as in Django: the object, then its relation. A cancellation in between leaves the
+  object without its relation. Put `async_atomic` around the call when that matters.
+- Callables in `through_defaults` run on the event loop: they must not query.
 - Refused with `NotImplementedError`: a `through` model whose default manager overrides `bulk_create()` or `delete()`, a related model whose manager
-  overrides `update()` or `delete()`, and `bulk=False` for a model that `asave()` refuses.
+  overrides `update()` or `delete()`, and `bulk=False` for a model that `asave()` or `adelete()` refuses.
+- Keys of the given objects that are deferred are loaded in one query, and the write router is asked once per call.
 
 ## What to know about writes
 

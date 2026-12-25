@@ -37,8 +37,7 @@ from asyncopation.engine.read import (
     evaluate_latest,
 )
 from asyncopation.errors import SyncEvaluationError
-from asyncopation.relations import many
-from asyncopation.relations.api import is_many, relation_method
+from asyncopation.relations.api import related_writes, relation_method
 from asyncopation.relations.common import Write
 from asyncopation.writes import api as writes
 
@@ -96,6 +95,10 @@ _SYNC_EVALUATORS = {
 
 # Evaluators whose async twin is not a coroutine.
 _ITERATION_ADVICE = {"iterator": "use `async for` over aiterator() instead"}
+
+
+# The writes only a related manager has (ADR-0021).
+_RELATION_WRITES = frozenset({"add", "remove", "clear", "set"})
 
 
 def _evaluation_error(name: str, hint: str | None = None) -> SyncEvaluationError:
@@ -225,9 +228,10 @@ class AsyncQuerySet:
         Checked when called: a model that overrides ``save()`` needs an async twin, ``asave()``, which is
         then called (see ``asyncopation.asave``); a manager or QuerySet class that overrides ``create()``
         raises ``NotImplementedError``."""
-        if is_many(self._manager):
+        related = related_writes(self._manager)
+        if related is not None:
             return self._relation_written(
-                many.acreate(self._manager, self._queryset, self._raising_mode(), kwargs)
+                related.acreate(self._manager, self._queryset, self._raising_mode(), kwargs)
             )
         return writes.create(self._manager, self._queryset, self._raising_mode(), kwargs)
 
@@ -273,9 +277,10 @@ class AsyncQuerySet:
         ``get_or_create()``: ``(object, created)``. An ``IntegrityError`` of the creation (another task
         was faster) is followed by a second read. Refuses what :meth:`acreate` refuses, and takes
         ``through_defaults`` as it does."""
-        if is_many(self._manager):
+        related = related_writes(self._manager)
+        if related is not None:
             return self._relation_written(
-                many.aget_or_create(
+                related.aget_or_create(
                     self._manager, self._queryset, self._raising_mode(), defaults, kwargs
                 )
             )
@@ -292,9 +297,10 @@ class AsyncQuerySet:
         """Lock and update the object that matches ``kwargs`` with ``defaults``, or create it, as
         ``update_or_create()``: ``(object, created)``, in one transaction. Refuses what
         :meth:`acreate` refuses, and takes ``through_defaults`` as it does."""
-        if is_many(self._manager):
+        related = related_writes(self._manager)
+        if related is not None:
             return self._relation_written(
-                many.aupdate_or_create(
+                related.aupdate_or_create(
                     self._manager,
                     self._queryset,
                     self._raising_mode(),
@@ -345,11 +351,13 @@ class AsyncQuerySet:
         return self._relation_written(method(self._manager, *args, **options))
 
     async def _relation_written[T](self, write: Write[T]) -> T:
-        """Run ``write``; the wrapper then reads the relation anew, as the manager it wraps does."""
-        result = await write()
-        fresh = manager_queryset(self._manager.get_queryset(), manager=self._manager)
-        self._queryset, self._prefetched = fresh._queryset, fresh._prefetched
-        return result
+        """Run ``write``; the wrapper then reads the relation anew, as the manager it wraps does, also after
+        an error."""
+        try:
+            return await write()
+        finally:
+            fresh = manager_queryset(self._manager.get_queryset(), manager=self._manager)
+            self._queryset, self._prefetched = fresh._queryset, fresh._prefetched
 
     def _raising_mode(self) -> Any:
         """The fetch mode of the objects this wrapper makes: never one that reads on the event loop."""
@@ -480,6 +488,12 @@ class AsyncQuerySet:
             # must not recurse into the QuerySet.
             raise AttributeError(name)
         refuse_blocked(name)
+        if (
+            name in _RELATION_WRITES
+            and related_writes(self._manager) is not None
+            and not hasattr(self._queryset, name)
+        ):
+            raise _evaluation_error(f"{name}() of a related manager", f"a{name}")
         attribute = getattr(self._queryset, name)
         if callable(attribute) and not isinstance(attribute, type):
             return _proxy(attribute, self)

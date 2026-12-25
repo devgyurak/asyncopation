@@ -7,7 +7,11 @@ from typing import Any
 
 from django.apps import AppConfig
 from django.apps.registry import Apps
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
+
+from asyncopation import asave_base, asave_override
 
 APP_LABEL = "relation_refusals"
 
@@ -68,6 +72,7 @@ class Group(Named):
 class Holder(Named):
     inserted = models.ManyToManyField(Group, through="InsertedLink", related_name="+")
     deleted = models.ManyToManyField(Group, through="DeletedLink", related_name="+")
+    own_delete = GenericRelation("OwnDelete")
 
     Meta = _meta()
 
@@ -104,6 +109,12 @@ class Updated(Named):
     Meta = _meta(base_manager_name="objects")
 
 
+class Plain(Named):
+    holder = models.ForeignKey(Holder, models.CASCADE, null=True, related_name="plain")
+
+    Meta = _meta()
+
+
 class OwnSave(Named):
     holder = models.ForeignKey(Holder, models.CASCADE, null=True, related_name="own_save")
 
@@ -111,6 +122,44 @@ class OwnSave(Named):
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         super().save(*args, **kwargs)
+
+
+class ProxyWithOwnSave(Plain):
+    """A proxy: an object of it may be given where a ``Plain`` is expected."""
+
+    Meta = _meta(proxy=True)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        super().save(*args, **kwargs)
+
+
+class Twin(Named):
+    """Its ``save()`` has an async twin."""
+
+    holder = models.ForeignKey(Holder, models.CASCADE, null=True, related_name="twins")
+
+    Meta = _meta()
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        raise AssertionError("save() ran")
+
+    @asave_override
+    async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
+        self.name = self.name.upper()
+        await asave_base(self, **kwargs)
+
+
+class OwnDelete(Named):
+    """The object of a generic relation with its own ``delete()``."""
+
+    content_type = models.ForeignKey(ContentType, models.CASCADE)
+    object_id = models.IntegerField()
+    target = GenericForeignKey()
+
+    Meta = _meta()
+
+    def delete(self, *args: Any, **kwargs: Any) -> Any:
+        return super().delete(*args, **kwargs)
 
 
 class OwnMethod(Named):

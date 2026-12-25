@@ -9,14 +9,14 @@ from asyncopation._django import relations as dr
 from asyncopation.relations import many, reverse
 from asyncopation.relations.common import Write
 
-__all__ = ["is_many", "relation_method"]
+__all__ = ["related_writes", "relation_method"]
 
 _MODULES: dict[tuple[str, str], Any] = {dr.MANY: many, dr.REVERSE: reverse, dr.GENERIC: reverse}
 
 
-def is_many(manager: Any) -> bool:
-    """Whether ``manager`` is a many-to-many manager: its rows are related by a through table."""
-    return manager is not None and dr.manager_kind(manager) == dr.MANY
+def related_writes(manager: Any) -> Any:
+    """The module with the writes of a related ``manager`` of Django's; None for anything else."""
+    return None if manager is None else _MODULES.get(dr.manager_kind(manager))
 
 
 def relation_method(manager: Any, queryset: Any, name: str) -> Callable[..., Write[None]] | None:
@@ -25,7 +25,7 @@ def relation_method(manager: Any, queryset: Any, name: str) -> Callable[..., Wri
     whose own class has a method of that name."""
     if manager is None:
         return None
-    module = _MODULES.get(dr.manager_kind(manager))
+    module = related_writes(manager)
     if module is None:
         if hasattr(type(manager), name) and not hasattr(queryset, name):
             raise NotImplementedError(

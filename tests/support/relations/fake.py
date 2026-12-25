@@ -17,8 +17,8 @@ from tests.support.afetch_unit import saved
 from tests.support.engine import routers
 from tests.support.engine.evaluate import CompileEnv
 from tests.support.related_managers import cache_content_type, isolated_content_type_cache
-from tests.support.relations.models import Holder, OwnMethod, Tagged
-from tests.support.writes.fake import count, rows
+from tests.support.relations.models import Holder, OwnMethod, Plain, ProxyWithOwnSave, Tagged, Twin
+from tests.support.writes.fake import cancelled, count, rows
 
 
 def holder() -> Any:
@@ -50,6 +50,12 @@ REFUSED: dict[str, tuple[Callable[[], Any], str]] = {
     "remove-saves": (lambda: aq(holder().own_save).aremove(bulk=False), r"overrides save\(\)"),
     "clear-saves": (lambda: aq(holder().own_save).aclear(bulk=False), r"overrides save\(\)"),
     "set-saves": (lambda: aq(holder().own_save).aset([], bulk=False), r"overrides save\(\)"),
+    "add-saves-a-proxy": (
+        lambda: aq(holder().plain).aadd(proxy(), bulk=False),
+        r"ProxyWithOwnSave.*overrides save\(\)",
+    ),
+    "clear-own-delete": (lambda: _own_delete("aclear"), r"OwnDelete.*overrides delete\(\)"),
+    "remove-own-delete": (lambda: _own_delete("aremove"), r"OwnDelete.*overrides delete\(\)"),
     "another-manager": (lambda: aq(Tagged.tags).aadd(1), r"OtherRelatedManager"),
 }
 MISSING: dict[str, Callable[[], Any]] = {
@@ -63,6 +69,24 @@ OWN_METHOD: dict[str, Callable[[], Awaitable[Any]]] = {
     "manager": lambda: aq(OwnMethod.objects).aadd(1, 2),
     "queryset": lambda: aq(OwnMethod.objects.all()).aadd(1, 2),
 }
+
+
+SYNCHRONOUS: dict[str, Callable[[], Any]] = {
+    "add": lambda: aq(book().tags).add(1),
+    "remove": lambda: aq(book().tags).remove(1),
+    "clear": lambda: aq(author().books).clear(),
+    "set": lambda: aq(author().books).set([]),
+}
+
+
+def proxy() -> Any:
+    return saved(ProxyWithOwnSave(pk=1, name="p"))
+
+
+def _own_delete(method: str) -> Any:
+    with isolated_content_type_cache():
+        cache_content_type(Holder)
+        return getattr(aq(holder().own_delete), method)(bulk=False)
 
 
 def book(pk: int = 1) -> Any:
@@ -185,3 +209,63 @@ async def remove_comments_one_by_one(env: CompileEnv) -> list[str]:
         env.default.queue([])
         await aq(comments).aclear(bulk=False)
     return said(env)
+
+
+async def read_around_a_creation(env: CompileEnv, relation: str) -> Reads:
+    """The same around ``acreate()`` through a relation that is a field of the object."""
+    owner: Any = author() if relation == "books" else book()
+    with isolated_content_type_cache():
+        cache_content_type(type(owner))
+        manager = getattr(owner, relation)
+        prefetched = manager.all()
+        prefetched._result_cache, prefetched._prefetch_done = [], True
+        owner._prefetched_objects_cache = {relation: prefetched}
+        related = aq(getattr(owner, relation))
+        before = await related.alist()
+        env.default.queue(rows((5,)), [])
+        await related.acreate(**CREATED[relation])
+        after = await related.alist()
+    return Reads(before, [obj.pk for obj in after], relation in owner._prefetched_objects_cache)
+
+
+CREATED: dict[str, dict[str, Any]] = {
+    "books": {"title": "t", "price": 1, "pages": 1},
+    "comments": {"body": "b"},
+}
+
+
+async def set_with_a_proxy(env: CompileEnv) -> tuple[str | None, list[str]]:
+    """``aset(..., bulk=False)`` checks the objects once it has read them, before its transaction."""
+    error = None
+    try:
+        await aq(holder().plain).aset(iter([proxy()]), bulk=False)
+    except NotImplementedError as exc:
+        error = str(exc)
+    return error, said(env)
+
+
+async def add_through_the_twin(env: CompileEnv) -> tuple[str, list[str]]:
+    """``aadd(bulk=False)`` of a model whose ``save()`` has an async twin: the name it saved."""
+    twin: Any = saved(Twin(pk=1, name="twin"))
+    env.default.queue(count(1))
+    await aq(holder().twins).aadd(twin, bulk=False)
+    return twin.name, [statement.kind for statement in env.default.statements]
+
+
+async def add_objects_routed_by_themselves(env: CompileEnv) -> tuple[list[str], list[str]]:
+    """``aadd(bulk=False)``: the owner is routed to ``other``, the object to ``default``."""
+    owner: Any = saved(Holder(pk=1, name="other"), alias="other")
+    env.default.queue(count(1))
+    with override_settings(DATABASE_ROUTERS=[routers.RELATING_PATH]):
+        await aq(owner.plain).aadd(saved(Plain(pk=1, name="p")), bulk=False)
+    return env.default.kinds(), env.other.kinds()
+
+
+async def cancelled_while_adding_what_was_created(env: CompileEnv) -> tuple[bool, list[str]]:
+    """``acreate()`` through a many-to-many manager, cancelled in the INSERT of the through row."""
+    return await cancelled(env, aq(book().tags).acreate(name="n"), rows((5,)), count(1))
+
+
+async def cancelled_in_a_set(env: CompileEnv) -> tuple[bool, list[str]]:
+    """``aset()``, cancelled in its second statement, the DELETE."""
+    return await cancelled(env, aq(book().tags).aset([]), [(5,)], count(1))

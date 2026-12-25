@@ -3,17 +3,25 @@
 
 import pytest
 
+from asyncopation import SyncEvaluationError
 from tests.support.relations.fake import (
     MISSING,
     OWN_METHOD,
     REFUSED,
+    SYNCHRONOUS,
     add_clubs_without_a_code,
+    add_objects_routed_by_themselves,
     add_routed_by_the_instance,
+    add_through_the_twin,
     add_with_a_failing_receiver,
+    cancelled_in_a_set,
+    cancelled_while_adding_what_was_created,
+    read_around_a_creation,
     read_around_a_write,
     remove_comments_one_by_one,
     said,
     set_from_a_wrapper,
+    set_with_a_proxy,
     unstarted,
 )
 
@@ -105,3 +113,59 @@ async def test_an_empty_generic_relation_is_cleared_with_its_read_alone(compile_
     statements = await remove_comments_one_by_one(compile_env)
     # then
     assert statements == ["begin", "SELECT comment", "commit"]
+
+
+@pytest.mark.parametrize("name", list(SYNCHRONOUS))
+def test_the_synchronous_name_says_which_one_to_await(compile_env, name):
+    # when / then
+    with pytest.raises(SyncEvaluationError, match=rf"await a{name}\(\) instead"):
+        SYNCHRONOUS[name]()
+
+
+@pytest.mark.parametrize("relation", ["books", "comments"])
+async def test_the_wrapper_reads_the_relation_again_after_a_creation(compile_env, relation):
+    # when
+    reads = await read_around_a_creation(compile_env, relation)
+    # then: a query, not the prefetched list
+    assert compile_env.default.statement_calls == 2
+    assert not reads.cache_kept
+
+
+async def test_aset_refuses_an_object_of_a_proxy_before_its_transaction(compile_env):
+    # when
+    error, statements = await set_with_a_proxy(compile_env)
+    # then
+    assert error is not None
+    assert "ProxyWithOwnSave" in error
+    assert statements == []
+
+
+async def test_saving_one_by_one_calls_the_async_twin_of_the_model(compile_env):
+    # when
+    name, statements = await add_through_the_twin(compile_env)
+    # then
+    assert name == "TWIN"
+    assert statements == ["begin", "execute", "commit"]
+
+
+async def test_objects_saved_one_by_one_are_routed_by_themselves_as_in_django(compile_env):
+    # when
+    on_default, on_other = await add_objects_routed_by_themselves(compile_env)
+    # then: the transaction is on the alias of the relation
+    assert (on_default, on_other) == (["execute"], ["begin", "commit"])
+
+
+async def test_a_cancelled_creation_can_leave_an_object_without_its_relation(compile_env):
+    # when
+    was_cancelled, statements = await cancelled_while_adding_what_was_created(compile_env)
+    # then: two transactions, as in Django (the statement in flight is not in the log)
+    assert was_cancelled
+    assert statements == ["INSERT", "begin", "rollback"]
+
+
+async def test_a_cancelled_set_is_rolled_back(compile_env):
+    # when
+    was_cancelled, statements = await cancelled_in_a_set(compile_env)
+    # then
+    assert was_cancelled
+    assert statements == ["begin", "SELECT", "rollback"]

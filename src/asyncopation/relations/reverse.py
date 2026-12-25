@@ -17,13 +17,13 @@ from typing import Any
 
 from asyncopation._django import query as dq
 from asyncopation._django import relations as dr
-from asyncopation.deletion.api import adelete, delete_queryset
+from asyncopation.deletion.api import adelete, delete_queryset, refuse_own_delete
 from asyncopation.engine.evaluate import evaluate_list
 from asyncopation.relations.common import Write, evaluated, load_keys, refuse_queryset
 from asyncopation.transaction import async_atomic
 from asyncopation.writes import api as writes
 
-__all__ = ["aadd", "aclear", "aremove", "aset"]
+__all__ = ["aadd", "aclear", "acreate", "aget_or_create", "aremove", "aset", "aupdate_or_create"]
 
 
 def _refuse_adding(manager: Any, name: str, *, bulk: bool) -> None:
@@ -40,13 +40,23 @@ def _refuse_removing(manager: Any, name: str, *, bulk: bool) -> None:
     if bulk:
         step = "delete" if generic else "update"
         refuse_queryset(manager.all(), step, f"{name}() of a related manager")
-    elif not generic:
+    elif generic:
+        refuse_own_delete(manager.model, f"{name}(bulk=False)")
+    else:
         writes.refuse_model(manager.model, f"{name}(bulk=False)")
-    # else: `adelete(obj)` refuses a model with its own `delete()`, before the first row is deleted
+
+
+def _refuse_saving(manager: Any, objs: Iterable[Any], name: str) -> None:
+    """The same for the given objects, which may be of a subclass or a proxy of the model."""
+    for model in {type(obj) for obj in objs} - {manager.model}:
+        if issubclass(model, manager.model):  # else: Django's TypeError, when its turn comes
+            writes.refuse_model(model, f"{name}(bulk=False)")
 
 
 def aadd(manager: Any, *objs: Any, bulk: bool = True) -> Write[None]:
     _refuse_adding(manager, "aadd", bulk=bulk)
+    if not bulk:
+        _refuse_saving(manager, objs, "aadd")
     return partial(_add, manager, objs, bulk=bulk)
 
 
@@ -131,6 +141,8 @@ async def _set(
     dr.check_owner(manager)
     # Force evaluation of `objs` in case it's a queryset whose value could be affected by `clear()`.
     objs = await evaluated(objs)
+    if not bulk:
+        _refuse_saving(manager, objs, "aset")
     using = dr.relation_alias(manager)
     if not removes:
         await _add(manager, objs, using, bulk=bulk)
@@ -144,3 +156,30 @@ async def _set(
         old_objs, new_objs = dr.split_objects(old, objs)
         await _remove(manager, tuple(old_objs), using, bulk=bulk or generic)
         await _add(manager, new_objs, using, bulk=bulk)
+
+
+# -- creating: the relation is one of the object's fields, which `writes.api` sets ---------------------------
+def acreate(manager: Any, queryset: Any, fetch_mode: Any, kwargs: dict[str, Any]) -> Write[Any]:
+    writes.check_create(manager, queryset, "create")
+    return partial(writes.create, manager, queryset, fetch_mode, kwargs)
+
+
+def aget_or_create(
+    manager: Any, queryset: Any, fetch_mode: Any, defaults: Any, kwargs: dict[str, Any]
+) -> Write[tuple[Any, bool]]:
+    writes.check_create(manager, queryset, "get_or_create")
+    return partial(writes.get_or_create, manager, queryset, fetch_mode, defaults, kwargs)
+
+
+def aupdate_or_create(
+    manager: Any,
+    queryset: Any,
+    fetch_mode: Any,
+    defaults: Any,
+    create_defaults: Any,
+    kwargs: dict[str, Any],
+) -> Write[tuple[Any, bool]]:
+    writes.check_create(manager, queryset, "update_or_create")
+    return partial(
+        writes.update_or_create, manager, queryset, fetch_mode, defaults, create_defaults, kwargs
+    )

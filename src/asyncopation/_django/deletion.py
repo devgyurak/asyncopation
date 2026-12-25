@@ -83,6 +83,7 @@ __all__ = [
     "protect_error",
     "raw_delete_query",
     "read_fields",
+    "refuse_own_delete",
     "reset_pks",
     "write_alias",
 ]
@@ -164,20 +165,24 @@ def check_deletable(obj: Any) -> None:
             f"adelete() deletes one model instance, not a {type(obj).__name__}; delete the rows of"
             " a QuerySet with aq(qs).adelete()"
         )
-    model: Any = type(obj)
-    for name, django_s in _DJANGO_MODEL_DELETES.items():
-        if getattr(model, name) is not django_s:
-            raise NotImplementedError(
-                f"adelete() of a {model.__name__}: the model overrides {name}(), which"
-                f" asyncopation's port of Django's Model.delete would bypass; call that {name}()"
-                " instead (inside it, aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
-                " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)"
-            )
+    refuse_own_delete(type(obj), "adelete()")
     if not obj._is_pk_set():
         raise ValueError(
             f"{obj._meta.object_name} object can't be deleted because its"
             f" {obj._meta.pk.attname} attribute is set to None."
         )
+
+
+def refuse_own_delete(model: Any, what: str) -> None:
+    """``NotImplementedError`` for ``what`` when the class ``model`` overrides ``delete()`` or ``adelete()``."""
+    for name, django_s in _DJANGO_MODEL_DELETES.items():
+        if getattr(model, name) is not django_s:
+            raise NotImplementedError(
+                f"{what} of a {model.__name__}: the model overrides {name}(), which"
+                f" asyncopation's port of Django's Model.delete would bypass; call that {name}()"
+                " instead (inside it, aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
+                " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)"
+            )
 
 
 def write_alias(obj: Any, using: str | None) -> str:

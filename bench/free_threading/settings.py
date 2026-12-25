@@ -22,7 +22,9 @@ DATABASES = {
         "HOST": "postgres",
         "PORT": 5432,
         "NAME": "asyncopation_free_threading",
-        "CONN_MAX_AGE": None,
+        "OPTIONS": {
+            "pool": {"min_size": 10, "max_size": 10}
+        },  # opened before the first timed request
     }
 }
 LOGGING = {

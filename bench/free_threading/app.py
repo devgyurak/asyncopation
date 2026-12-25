@@ -1,4 +1,4 @@
-"""The API of the throughput run: 20 books with their authors, and one book with 2 ms of Python."""
+"""The API of the throughput run: 20 books with their authors in three ways, and a query with a loop in Python."""
 
 from __future__ import annotations
 
@@ -6,8 +6,11 @@ import msgspec
 from django_bolt import BoltAPI
 from library.models import Book
 
+from asyncopation import declare
+
 api = BoltAPI()
 ROUNDS = 40_000
+DECLARED = declare(Book.objects.select_related("author").order_by("-id")[:20])
 
 
 class BookOut(msgspec.Struct):
@@ -36,6 +39,11 @@ async def ready() -> dict[str, bool]:
 async def list_asyncopation() -> list[BookOut]:
     books = Book.aobjects.select_related("author").order_by("-id")[:20]
     return [out(book) async for book in books]
+
+
+@api.get("/list/declared")
+async def list_declared() -> list[BookOut]:
+    return [out(book) for book in await DECLARED.alist()]
 
 
 @api.get("/list/django")

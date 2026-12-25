@@ -1,6 +1,6 @@
 """Requests per second of `app.py` on django-bolt, with processes or threads, with and without the GIL.
 
-`/venv/3.14/bin/python -m bench.free_threading.throughput` in the container of the Dockerfile. Three rounds; every
+`/venv/3.14/bin/python -m bench.free_threading.throughput` in the container of the Dockerfile. Five rounds; every
 second one runs the configurations backwards. Prints the median, the range, the p99 and the memory.
 """
 
@@ -13,8 +13,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-ROUNDS, WARM_UP, SECONDS, CONNECTIONS = 3, 1, 3, 64
-PATHS = ("/list/asyncopation", "/list/django", "/compute/asyncopation")
+ROUNDS, WARM_UP, SECONDS, CONNECTIONS, DEADLINE = 5, 1, 3, 64, 60
+PATHS = ("/list/asyncopation", "/list/declared", "/list/django", "/compute/asyncopation")
 CONFIGS = (
     ("3.14", "--processes", 1),
     ("3.14", "--processes", 4),
@@ -27,8 +27,15 @@ URL = "http://127.0.0.1:8000"
 
 
 def wrk(path: str, seconds: int) -> str:
-    command = ["wrk", "-t2", f"-c{CONNECTIONS}", f"-d{seconds}", "--latency", URL + path]
-    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    """The report of wrk. It measures with the wall clock and counts the requests in flight as timeouts when Docker
+    sets the clock back, so its limit is longer than the run: a timeout is always such a jump, and not an error."""
+    command = ["wrk", "-t2", f"-c{CONNECTIONS}", f"-d{seconds}", f"--timeout={DEADLINE}s"]
+    done = subprocess.run(
+        [*command, "--latency", URL + path], capture_output=True, text=True, check=True
+    )
+    if re.search(r"Non-2xx|Socket errors: (?!connect 0, read 0, write 0)", done.stdout):
+        raise RuntimeError(done.stdout)
+    return done.stdout
 
 
 def found(pattern: str, text: str) -> str:
@@ -72,19 +79,20 @@ def measure(python: str, option: str, number: int) -> dict[str, tuple[float, flo
     server = subprocess.Popen(
         [*command, option, str(number), *threads],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
     )
+    deadline = time.monotonic() + DEADLINE
     try:
         while subprocess.run(["curl", "-sf", "-o", "/dev/null", URL + "/ready"]).returncode:
+            if server.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"no server: {command}")
             time.sleep(0.2)
+        wrk(PATHS[0], WARM_UP)  # opens the pools
         measured = {}
         for path in PATHS:
             wrk(path, WARM_UP)
             text = wrk(path, SECONDS)
-            if "Non-2xx" in text or "Socket errors" in text:
-                raise RuntimeError(text)
             rate = float(found(r"Requests/sec:\s+([\d.]+)", text))
-            p99 = milliseconds(found(r"99%\s+(\S+)", text))
+            p99 = milliseconds(found(r"^ +99% +(\S+)$", text))
             measured[path] = (rate, p99)
         measured["memory"] = (memory(server.pid), 0)
         return measured
@@ -97,7 +105,9 @@ def main() -> None:
     results = defaultdict(list)
     for turn in range(ROUNDS):
         for config in CONFIGS[:: -1 if turn % 2 else 1]:
-            for key, value in measure(*config).items():
+            measured = measure(*config)
+            print(turn + 1, *config, {k: round(v) for k, (v, _) in measured.items()}, flush=True)
+            for key, value in measured.items():
                 results[config, key].append(value)
     for config in CONFIGS:
         cells = []

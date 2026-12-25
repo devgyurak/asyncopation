@@ -1,17 +1,16 @@
 # ADR-0015: Supported connection proxies and poolers
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-23
 - Deciders: maintainer (@devgyurak) - written under the maintainer's standing instruction of 2026-12-22 to
-  finish the roadmap with the recommended options; acceptance of this ADR is to be confirmed by the
-  maintainer
+  finish the roadmap with the recommended options; acceptance of this ADR was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-23; 13 required changes applied)
 - Clarifies: [ADR-0003](0003-driver-contract.md) Decision 2 (`server_side_cursors`: "false under poolers" means
   that the user sets `DISABLE_SERVER_SIDE_CURSORS`; no pooler is detected) and Validation ("a killed
   connection raises `OperationalError`" holds on a direct connection; behind PgBouncer the two cases of
   Decision 3 below raise `InternalError`, and the connection is discarded all the same);
   [ADR-0001](0001-connection-ownership.md) Decision 6c (that first error does not mark the executor broken).
-  The marks in those ADRs are added when this one is Accepted.
+  The marks in those ADRs were added when this one was accepted (2026-12-25).
 
 ## Context
 Issue #89: production databases often sit behind a connection proxy, and the driver was designed for one

@@ -1,9 +1,9 @@
 # ADR-0023: Declared async versions of a project's own save, delete and `on_delete` code
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 - Deciders: maintainer (@devgyurak) - the feature was asked for on 2026-12-25; the text is written under the maintainer's
-  standing instruction of 2026-12-22 and its acceptance is to be confirmed by the maintainer
+  standing instruction of 2026-12-22 and its acceptance was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-25), 12 required changes, all applied: the order of the layers and what `aq_base()` skips; what a base implementation calls inside; the rules of
   the recorder; functions that answer an awaitable; what may be declared; the wording of what stays written; where a query is not loud; `SET_DEFAULT` with a function; the base implementations refuse to skip
   another class; the contract of `Await`; `bulk=False`; the marks below

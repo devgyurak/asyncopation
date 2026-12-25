@@ -1,14 +1,14 @@
 # ADR-0018: An ASGI handler that starts a thread only when a request needs one
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Deciders: maintainer (@devgyurak) - decided on 2026-12-24 that the handler and the middlewares go into 0.1.0 (#119).
   On the same day the maintainer allowed the thread hop of Decision 4 as an exception to non-negotiable 1. Acceptance of
-  the rest of this text is to be confirmed by the maintainer
+  the rest of this text was given by the maintainer on 2026-12-25
 - Architect review: not run; reviewed with the code in the PR
 - Clarifies: [ADR-0004](0004-lifecycle-and-registry.md) Decision 7 (`LifespanApp` wraps this handler as it wraps Django's)
   and [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 4 (no async copies of Django's functions: here
-  Django's synchronous methods are called, not copied). The marks in those ADRs are added when this one is Accepted.
+  Django's synchronous methods are called, not copied). The marks in those ADRs were added when this one was accepted (2026-12-25).
 
 ## Context
 Our queries need no thread, but the request around them does. Django's `ASGIHandler` gives every request a thread of its

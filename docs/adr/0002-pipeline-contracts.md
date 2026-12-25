@@ -7,8 +7,8 @@
 - Amended: 2026-11-25 (#6, PR #65) - Decision 2 (`CompiledQuery` also carries `alias` and `values_names`, so the pipeline diagram box and the field description change; the alias is resolved once per evaluation; an EMPTY query does no statement I/O but still opens the alias first), Decision 4 (the key names of `values()` rows are read before `as_sql()`; the compile stage compiles a copy of the QuerySet's Query, so overlapping evaluations of one QuerySet do not see each other's `as_sql()` mutations), new Validation items; approved by: maintainer (@devgyurak), 2026-11-26 in the PR #65 review; architect verdict: APPROVE (architect review 2026-11-26 of the final wording at 867ac9f)
 - Amended: 2026-11-25 (#6, PR #67) - Decision 2 (`ResultKind` gains `SINGLE`, which `acount` / `aexists` use; `CompiledQuery` also carries `requested`, the shape asked for, because an EMPTY query keeps it; the compile stage is `compile_statement(query, alias, wrapper, ...)` over a Django `Query`, `compile_query` is its MULTI shorthand), Decision 3 (the SINGLE paths are implemented as sans-I/O cores, ADR-0007); approved by: maintainer (@devgyurak), 2026-11-26 in the PR #67 review; architect verdict: APPROVE (architect re-review 2026-11-26 of the final wording; the diagram note requested in the first pass is applied)
 - Amended: 2026-12-01 (#22, PR #90) - Decision 2 (`ResultKind.ROWCOUNT` arrives with #22's write cores (DELETE and the minimal UPDATE), not with #21: the execute stage answers a ROWCOUNT `CompiledQuery` with `ExecResult.rowcount` of `executor.execute()`, and an EMPTY one with `None` and no statement I/O, as `execute_sql(ROW_COUNT)`; a ROWCOUNT `CompiledQuery` does not read `col_count` / `has_extra_select`, which write compilers do not reliably set; [ADR-0013](0013-async-collector-and-adelete.md) Decision 7); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #90 review; architect verdict: APPROVE (architect review 2026-12-01 of the final wording; the draft review's APPROVE WITH CHANGES, 16 changes, applied; one wording fix applied)
-- Amended: 2026-12-22 (#15, PR #103) - Decision 4 (`aiterator()` sets the materializer up per chunk, so the peers of an instance are the instances of its chunk, not of the whole iteration) and Validation (what the `aiterator` item checks); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
-- Amended: 2026-12-22 (#20, PR #106) - Decisions 2 and 3 (`ResultKind.RETURNING`: an INSERT, or an UPDATE that returns rows, whose rows are converted by its own compiler and not by the materializer; decided by [ADR-0014](0014-async-writes.md) Decision 5); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
+- Amended: 2026-12-22 (#15, PR #103) - Decision 4 (`aiterator()` sets the materializer up per chunk, so the peers of an instance are the instances of its chunk, not of the whole iteration) and Validation (what the `aiterator` item checks); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
+- Amended: 2026-12-22 (#20, PR #106) - Decisions 2 and 3 (`ResultKind.RETURNING`: an INSERT, or an UPDATE that returns rows, whose rows are converted by its own compiler and not by the materializer; decided by [ADR-0014](0014-async-writes.md) Decision 5); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 
 ## Context
 Plan §4.1 fixes *what* is reused (Django's `as_sql()`) and *what* is replaced (execution), but
@@ -62,6 +62,8 @@ QuerySet (Django, lazy)
    `EmptyResultSet` or empty SQL -> `result_kind=EMPTY`, no statement I/O (*Amended 2026-11-25 (#6, PR #65): the alias is still opened first*), empty result; rows trimmed to
    `col_count` when `has_extra_select`; SINGLE trimmed to `col_count`. `as_sql()` is called exactly
    once per compiler (it mutates compiler state), and `CompiledQuery` carries that same compiler.
+   *Clarified 2026-12-25 by [ADR-0020](0020-declared-queries.md) (#121, PR #126): the statement of a declared query (`declare()`) is
+   compiled once for many evaluations, and only the preparation of its `Param` values runs again.*
    *Amended 2026-11-25 (#6, PR #65): `CompiledQuery` also carries `alias` and `values_names`. The
    alias is read once per evaluation (`queryset.db` runs the database routers, and a stateful
    router must not answer differently for the compile and the materialize stage), by
@@ -110,6 +112,8 @@ QuerySet (Django, lazy)
    QuerySet's Query, with the shared `selected` dict copied: `as_sql()` mutates the Query it runs
    on, so two overlapping `alist()` calls on one wrapper (or any later clone of an already
    evaluated one) would otherwise compile a half-polluted Query and fail with `IndexError`.*
+   *Clarified 2026-12-25 by [ADR-0017](0017-plain-model-instances.md) (#118, PR #124): the instances of a plain model are built without
+   `Model.from_db` and `Model.__init__`, with the same state.*
 5. Rows handed to `results_iter` are already normalized by the driver (ADR-0003). `CompiledQuery`
    is not cached across evaluations in v1; caching is a later, benchmarked change.
 

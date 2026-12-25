@@ -1,15 +1,15 @@
 # ADR-0019: `AsyncModel`, a mixin with Django's names for the instance methods
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Deciders: maintainer (@devgyurak) - decided on 2026-12-24 that the mixin goes into 0.1.0 (#120). Acceptance of this text
-  is to be confirmed by the maintainer
+  was given by the maintainer on 2026-12-25
 - Architect review: not run; reviewed with the code in the PR
 - Clarifies: [ADR-0014](0014-async-writes.md) Decisions 1 and 2 (`asave()` as a method; what counts as a model's own
   `asave()`), [ADR-0013](0013-async-collector-and-adelete.md) Decision 1 (the mixin's `adelete()` is not an override) and
   [ADR-0010](0010-async-fetch-modes-afetch.md) Decision 4 (the full `refresh_from_db()`, of which it ports one call). The
-  marks in those ADRs are added when this one is Accepted.
-- Amended: 2026-12-25 (#132, PR #137) - Decisions 3, 4 and 6 (`adelete(obj)` calls a model's own `adelete()`; the mark works for `adelete()` too); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+  marks in those ADRs were added when this one was accepted (2026-12-25).
+- Amended: 2026-12-25 (#132, PR #137) - Decisions 3, 4 and 6 (`adelete(obj)` calls a model's own `adelete()`; the mark works for `adelete()` too); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
 `await book.asave()`, `book.adelete()` and `book.arefresh_from_db()` are Django's documented names. They run the

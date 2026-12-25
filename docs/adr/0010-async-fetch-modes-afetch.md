@@ -99,7 +99,7 @@
   whose row is missing, the types loaded before the assignment, a type another task cached
   meanwhile, a key that names a proxy model), Decision 8 (its one-path re-check), Decision 9 (the
   ported functions and pins), Consequences (the divergences) and new Validation items; approved by:
-  to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review
+  maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review
   2026-12-22, required changes applied)
 - Amended: 2026-12-22 (#17, PR #102) - Decision 2 (a base manager with its own `prefetch_related`
   lookups is supported, no longer refused, for relations and for fields), Decision 3 (the mode of the
@@ -110,12 +110,11 @@
   cancellation in a base manager's own lookups), Decision 9 (the ported
   functions, two imported descriptor classes and the pins), Consequences (the divergences) and the
   Validation items on the lifted refusals (the relation ones, declared "until #17", and the field one,
-  which had no declared end and which the approval must name) and of #17; approved by: to be confirmed in the PR
-  review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 8 required changes
+  which had no declared end and which the approval must name) and of #17; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0), but the lifted refusal was not named to the maintainer yet; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 8 required changes
   applied); after the merge review of 2026-12-22 the text on a level's own lookups (Decisions 2, 6 and
   8) was corrected and the descent of Decision 8 added
-- Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
-- Amended: 2026-12-25 (#131, PR #133) - Decision 3 (the mode of what `aprefetch_related_objects()` loads), Decision 6 (the public function, what it refuses, what it reads of the caller's instances), Decision 7 (one more by-model ContentType lookup), Consequences (the divergences) and new Validation items; approved by: to be confirmed in the PR review (the maintainer asked for the function on 2026-12-25); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, 8 required changes applied)
+- Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
+- Amended: 2026-12-25 (#131, PR #133) - Decision 3 (the mode of what `aprefetch_related_objects()` loads), Decision 6 (the public function, what it refuses, what it reads of the caller's instances), Decision 7 (one more by-model ContentType lookup), Consequences (the divergences) and new Validation items; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0) (the maintainer asked for the function on 2026-12-25); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, 8 required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -525,6 +524,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
    reads only settings (PostgreSQL `max_query_params`) or a class attribute (MySQL / MariaDB). A user
    override of `refresh_from_db` (Django's documented `FETCH_ONE` hook) is not called; that is a
    recorded divergence.
+   *Clarified 2026-12-25 by [ADR-0019](0019-async-model.md) (#120, PR #125): this is about `afetch()`. The full `refresh_from_db()` is
+   `arefresh_from_db(obj)`, which refuses a model that overrides it.*
    *Amended 2026-12-01 (#15, PR #95): the request is `BatchSize(qs.db, (field.model._meta.pk,),
    len(id_list))`, sent once per `fetch_many` and only when an instance needs the field (duplicates
    in the id list counted, as `in_bulk` keeps them), then one `Evaluate` per batch, sequentially; the
@@ -973,6 +974,9 @@ Banned (non-negotiable 1; ADR-0007 option B).
   materialize time on the hot path). If `alist()` materialization of 1000 rows is more than 10%
   slower with `FETCH_RAISE_PEERS` than with `FETCH_RAISE` in `make bench-micro`, the decision is
   reopened (e.g. peers only on request).
+  *Clarified 2026-12-25 by [ADR-0017](0017-plain-model-instances.md) (#118, PR #124): the ratio can now exceed 10%, because the rest of the
+  materialization became faster, not the peers slower. The maintainer decided on 2026-12-25 to keep the peers and this
+  threshold.*
 - Pickled instances reference `asyncopation._django.fetch_modes`; unpickling needs asyncopation
   installed (models that declare `aobjects` already import it). Renaming the module is a breaking
   change for cached pickles.

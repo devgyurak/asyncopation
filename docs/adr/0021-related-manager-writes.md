@@ -1,9 +1,9 @@
 # ADR-0021: The writes of related managers - `aadd()`, `aremove()`, `aclear()`, `aset()`
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 - Deciders: maintainer (@devgyurak) - the feature was asked for on 2026-12-25; the text is written under the maintainer's
-  standing instruction of 2026-12-22 and its acceptance is to be confirmed by the maintainer
+  standing instruction of 2026-12-22 and its acceptance was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-25), 10 required changes, all applied: `acreate()` through every related manager refreshes the
   wrapper; the model of a generic relation and the class of each given object are checked before any statement; the texts on aliases, receivers,
   user code, cancellation and divergences; the marks below
@@ -11,7 +11,7 @@
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper takes a new QuerySet after a relation write; four more names),
   [ADR-0016](0016-django-connection-guard.md) Consequences (many-to-many writes exist),
   [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (a second family of `async def` functions)
-- Amended: 2026-12-25 (#132, PR #137) - Decisions 5 and 8 (a declared version is called instead of a refusal, inside the relation's transaction); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+- Amended: 2026-12-25 (#132, PR #137) - Decisions 5 and 8 (a declared version is called instead of a refusal, inside the relation's transaction); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
 Issue #129. ADR-0014 ported `create()` and its relatives and refused them for a many-to-many manager, because its `create()` also adds the

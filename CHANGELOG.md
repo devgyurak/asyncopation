@@ -4,5 +4,54 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
-### Added
-- Phase 0: agentic workflow (Claude Code / Codex / Pi), guards, differential/e2e/benchmark harness.
+## [0.1.0] - 2026-12-26
+
+**The first release of Asyncopation: truly asynchronous execution for the Django ORM.** Django still builds the SQL; Asyncopation runs it on native async drivers (psycopg 3, asyncmy) instead of a thread with `sync_to_async`.
+
+```python
+# the model has: aobjects = AsyncObjects() and afetch = AsyncFetch()
+books = await Book.aobjects.filter(published=True).alist()  # native async I/O
+await books[0].afetch("author")  # loads the authors of all these books in one query
+```
+
+```bash
+pip install "django-asyncopation[postgresql]==0.1.0"  # needs libpq, or add "psycopg[binary]"
+pip install "django-asyncopation[mysql]==0.1.0"       # MySQL and MariaDB; Django still needs mysqlclient
+```
+
+It needs Python 3.12+, Django 6.1, asgiref 3.13+ and an ASGI server, and works with PostgreSQL, MySQL and MariaDB. Start with the [quick start](https://github.com/devgyurak/asyncopation/blob/v0.1.0/README.md#quick-start) and [Setup](https://github.com/devgyurak/asyncopation/blob/v0.1.0/docs/guide/setup.md).
+
+> [!WARNING]
+> **Alpha.** The results are tested against Django's own ORM on all three databases, but the API may still change in any 0.x release. Read the [known limitations](https://github.com/devgyurak/asyncopation/blob/v0.1.0/docs/guide/migration.md#known-limitations) first.
+
+### Highlights
+- **Queries that run at the same time.** Outside a transaction, every query in an `asyncio.gather()` gets its own connection from the pool, and gives it back after the query, not at the end of the request. Inside `async_atomic` there is one connection, and queries at the same time raise.
+- **The ORM you know.** `aobjects` stands next to `objects`, and `aq()` wraps any QuerySet, manager or related manager, also of models you cannot edit.
+- **No hidden queries.** A relation that was not loaded raises. `afetch()` loads it for all objects of the result in one query.
+- **Async transactions.** `async_atomic` has savepoints and `on_commit`. A write with Django's own async methods, which would escape the block, raises.
+
+### What is in it
+- **Reading:** `alist()`, `aget()`, `afirst()`, `alast()`, `acount()`, `aexists()`, `aaggregate()`, `ain_bulk()`, `aiterator()`, `async for` and more; `select_related()`, `prefetch_related()`, `aprefetch_related_objects()` and `raw()`.
+- **Writing:** `asave()`, `acreate()`, `abulk_create()`, `aupdate()`, `abulk_update()`, `aget_or_create()`, `aupdate_or_create()`, `adelete()` with Django's `on_delete` rules, and `aadd()`, `aremove()`, `aclear()` and `aset()` on relations, with Django's signals. `@async_override` declares the async version of your own `save()` or `delete()`.
+- **Django's spelling:** with `class Book(AsyncModel, models.Model)`, `book.asave()`, `book.adelete()` and `book.arefresh_from_db()` run on Asyncopation.
+- **Compiled queries:** `declare()` compiles a query once and runs it with other values.
+- **An ASGI handler:** `asyncopation.asgi.get_asgi_application()` starts a thread only for a request that needs one, such as one with a synchronous view or middleware, a query of Django's own ORM, a CSRF check or a saved session ([the whole list](https://github.com/devgyurak/asyncopation/blob/v0.1.0/docs/guide/setup.md)). This needs asgiref 3.13; with a later one every request gets a thread, as in Django.
+- **Operations:** connection pools, observers and interceptors for logging and metrics, and tested settings for [PgBouncer and ProxySQL](https://github.com/devgyurak/asyncopation/blob/v0.1.0/docs/guide/proxies.md).
+- **Testing:** `capture_queries()` and `assert_num_queries()`.
+- **API frameworks:** [tested examples](https://github.com/devgyurak/asyncopation/blob/v0.1.0/docs/guide/api-frameworks.md) for django-modern-rest, django-ninja, django-bolt and adrf, with small adapters to copy.
+
+The [guide](https://github.com/devgyurak/asyncopation/blob/v0.1.0/README.md#guide) covers each of them, in English and Korean.
+
+### Good to know
+- **Write `await asave(book)`, not `await book.asave()`,** unless the model uses `AsyncModel`: the second one is Django's and saves on another connection.
+- **Your own write methods are refused, not skipped.** A write that would skip your override of `save()`, `delete()` or a write method of a QuerySet or manager class raises `NotImplementedError` until you declare its async version.
+- **Your own read methods are not called.** `acount()` does not run a `count()` that your QuerySet class overrides, and so on for `get()`, `exists()` and the others. Filters in `get_queryset()` and in chaining methods apply as usual.
+- **Django's `TestCase` does not work with Asyncopation**, because it wraps the test in a transaction on Django's connection: [Testing](https://github.com/devgyurak/asyncopation/blob/v0.1.0/docs/guide/testing.md).
+- **Use an ASGI server in development too** (`uvicorn mysite.asgi:application --reload`). `manage.py runserver` is WSGI and opens a new pool for every request.
+- **Django 6.1 only.** Asyncopation uses internals of the ORM, so each Django minor needs its own release. SQLite and Oracle are not supported.
+
+### Performance
+With PostgreSQL on the same machine and 50 concurrent clients, Asyncopation answered 1.8-2.6 times the requests per second of Django's async ORM with Django's pool. The ORM gives 1.2-1.4 times, the ASGI handler the rest, and only on a site without synchronous middlewares. Asyncopation is made for applications that need ASGI and is no reason to leave WSGI. The method, the MySQL and MariaDB results and the limits are in the [benchmarks](https://github.com/devgyurak/asyncopation/blob/v0.1.0/docs/benchmarks.md).
+
+### History
+The changes made on the way to this release are in the [development log](https://github.com/devgyurak/asyncopation/blob/v0.1.0/docs/development-log-0.1.0.md).

@@ -1,0 +1,195 @@
+"""The pure halves of Django's deferred-field fetcher for ``afetch()`` (ADR-0010 Decisions 2, 4, 8).
+
+``DeferredAttribute.__get__`` is split at ``instance._state.fetch_mode.fetch(self, instance)``: the
+part before it (:func:`field_before_fetch`) answers a loaded field, the MTI parent chain and an
+unsaved instance without a query; the part after it (:func:`field_after_fetch`) reads the value the
+load wrote. ``fetch_one`` (the ``refresh_from_db(fields=[attname])`` subset) and ``fetch_many`` (the
+flat ``values_list().in_bulk()``, ``_django.in_bulk``) are split at their I/O: the QuerySets they evaluate are
+built here, the assignments after the evaluation are here, with ADR-0010 Decision 8's re-checks; the
+generators that yield the requests live in ``asyncopation.fetch.field`` and
+``asyncopation.engine.deferred``.
+
+No awaits and no I/O. Where ``_check_parent_chain`` would read a deferred link attname, it returns
+:class:`~asyncopation._django.fetch.LoadAttname` (Decision 2's nested load). Every value is read
+back through the class attribute (``getattr(instance, name)``), so ``FileDescriptor`` and the other
+``DeferredAttribute`` subclasses wrap it as attribute access does.
+"""
+
+# Ported from django/db/models/query_utils.py::DeferredAttribute.__get__, DeferredAttribute._check_parent_chain, DeferredAttribute.fetch_one, DeferredAttribute.fetch_many @ 6.1.3
+# Changes: `__get__` stops where Django calls `fetch_mode.fetch()` (FETCH) and resumes after it
+# (`field_after_fetch`); both return `getattr(instance, name)` instead of `data[field_name]` (the
+# value through the class attribute, ADR-0010 Decision 2). `_check_parent_chain` returns
+# `LoadAttname` instead of reading a deferred link attname. `fetch_one` is the caller's core over the
+# `refresh_from_db` subset below; `fetch_many` is split around `in_bulk()`'s evaluation: the pks are
+# recorded when the id list is built, and the assignment skips an instance whose attname appeared,
+# or whose pk changed, while the query was awaited (Decision 8). A select-for-update base manager
+# is refused before any I/O.
+# `fetch_one`'s `refresh_from_db(fields=[attname])` is `_django.refresh`'s port; `write_back` writes nothing
+# when the attname appeared or the pk changed during the await (Decision 8), and returns a `WriteBack`.
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from asyncopation._django import in_bulk, refresh
+from asyncopation._django import query as dq
+from asyncopation._django.fetch import FETCH, Fetcher, LoadAttname
+from asyncopation._django.in_bulk import InBulk
+
+__all__ = [
+    "Bulk",
+    "WriteBack",
+    "assign_many",
+    "check_parent_chain",
+    "field_after_fetch",
+    "field_before_fetch",
+    "prepare_many",
+    "refresh_queryset",
+    "skips_write_back",
+    "write_back",
+]
+
+
+def check_parent_chain(descriptor: Any, instance: Any) -> Any:
+    """Check if the field value can be fetched from a parent field already loaded in the instance.
+    This can be done if the to-be fetched field is a primary key field. :class:`LoadAttname` when
+    that parent field is deferred."""
+    opts = instance._meta
+    link_field = opts.get_ancestor_link(descriptor.field.model)
+    if descriptor.field.primary_key and descriptor.field != link_field:
+        if link_field.attname not in instance.__dict__:
+            return LoadAttname(instance, link_field.attname)
+        return getattr(instance, link_field.attname)
+    return None
+
+
+def field_before_fetch(fetcher: Fetcher, instance: Any) -> Any:
+    """``DeferredAttribute.__get__`` up to ``fetch_mode.fetch()``: the value (read through the class
+    attribute), ``AttributeError`` for an unsaved instance, :data:`FETCH` when it must be loaded, or
+    :class:`LoadAttname` when the parent chain reads a deferred link attname."""
+    descriptor = fetcher.descriptor
+    data = instance.__dict__
+    field_name = descriptor.field.attname
+    if field_name not in data:
+        # Let's see if the field is part of the parent chain. If so we might be able to reuse the
+        # already loaded value. Refs #18343.
+        val = check_parent_chain(descriptor, instance)
+        if isinstance(val, LoadAttname):
+            return val
+        if val is None:
+            if not instance._is_pk_set():
+                raise AttributeError(
+                    f"Cannot retrieve deferred field {field_name!r} from an unsaved model."
+                )
+            return FETCH
+        data[field_name] = val
+    return getattr(instance, fetcher.name)
+
+
+def field_after_fetch(fetcher: Fetcher, instance: Any) -> Any:
+    """``DeferredAttribute.__get__`` after ``fetch()``: ``DoesNotExist`` when the load did not
+    write the field (its row is gone), else the value through the class attribute."""
+    if fetcher.descriptor.field.attname not in instance.__dict__:
+        # FETCH_PEERS may not load the field if the instance's row was deleted after the queryset
+        # was evaluated.
+        msg = f"{instance._meta.object_name} matching query does not exist."
+        raise instance._meta.model.DoesNotExist(msg)
+    return getattr(instance, fetcher.name)
+
+
+def _refuse_base_manager(queryset: Any, model: Any, attname: str) -> None:
+    """The base manager QuerySet the port cannot evaluate, refused before any I/O."""
+    if dq.select_for_update(queryset):
+        raise NotImplementedError(
+            f"asyncopation cannot load {model.__name__}.{attname} through a base manager whose"
+            " QuerySet selects for update (select_for_update()): not supported"
+        )
+
+
+# -- fetch_one: the refresh_from_db(fields=[attname]) subset ---------------------------------
+
+
+def refresh_queryset(fetcher: Fetcher, instance: Any) -> Any:
+    """``refresh_from_db(fields=[attname])`` up to ``db_instance_qs.get()``: the QuerySet to get, or
+    None when the name was in the prefetched-objects cache (deleted there, nothing to query)."""
+    db_instance_qs, _fields = refresh.refresh_queryset(
+        instance, fields=[fetcher.descriptor.field.attname]
+    )
+    if db_instance_qs is None:
+        return None
+    _refuse_base_manager(db_instance_qs, type(instance), fetcher.descriptor.field.attname)
+    return db_instance_qs
+
+
+def skips_write_back(fetcher: Fetcher, instance: Any, key: Any) -> bool:
+    """Decision 8's re-check after a load built from the pk ``key``: the attname appeared (another
+    task wrote it), or the pk changed, while the query was awaited."""
+    return fetcher.descriptor.field.attname in instance.__dict__ or fetcher.key(instance) != key
+
+
+@dataclass(frozen=True, slots=True)
+class WriteBack:
+    """What one ``refresh_from_db`` write-back did: the names of the relation fields its loop
+    processed (copied or cleared their caches; a field deferred on ``refresh_from_db``'s instance is
+    skipped, its cache left as it was)."""
+
+    relations: frozenset[str]
+
+    def covers(self, field: Any) -> bool:
+        """Whether the write-back processed ``field``'s relation cache."""
+        return field.name in self.relations
+
+
+def write_back(fetcher: Fetcher, instance: Any, db_instance: Any, key: Any) -> WriteBack | None:
+    """``refresh_from_db`` after ``db_instance_qs.get()``: copy the loaded fields and relation
+    caches from ``db_instance`` onto ``instance`` and clear the stale ones, as one unit, unless the
+    attname appeared or the pk changed during the await (then nothing is written: None). The
+    relation fields it processed. As Django's loop, it copies or clears every relation cache it
+    processes, also one another task set during the await (ADR-0010 Decision 8's exception for the
+    write-back)."""
+    if skips_write_back(fetcher, instance, key):
+        return None
+    return WriteBack(refresh.write_back(instance, db_instance, {fetcher.descriptor.field.attname}))
+
+
+# -- fetch_many: values_list(attname, flat=True).in_bulk(pks) ---------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Bulk:
+    """One prepared ``fetch_many``: the instances to fill with the pk each had when the id list was
+    built, and its ``in_bulk`` before the evaluation."""
+
+    attname: str
+    to_fetch: list[Any]
+    pks: list[Any]
+    in_bulk: InBulk
+
+
+def prepare_many(fetcher: Fetcher, instances: Sequence[Any]) -> Bulk | None:
+    """``fetch_many`` up to ``in_bulk``'s batch size: None when no instance needs the field."""
+    attname = fetcher.descriptor.field.attname
+    db = instances[0]._state.db
+    to_fetch = [i for i in instances if attname not in i.__dict__ and i._is_pk_set()]
+    if not to_fetch:
+        return None
+    model = fetcher.descriptor.field.model
+    queryset = model._base_manager.using(db).values_list(attname, flat=True)
+    _refuse_base_manager(queryset, model, attname)
+    pks = [i.pk for i in to_fetch]
+    bulk = in_bulk.prepare(queryset, pks)
+    assert bulk is not None  # `to_fetch` is not empty
+    return Bulk(attname=attname, to_fetch=to_fetch, pks=pks, in_bulk=bulk)
+
+
+def assign_many(fetcher: Fetcher, bulk: Bulk, value_by_pk: dict[Any, Any]) -> None:
+    """The end of ``fetch_many``: write each value through ``setattr``, except on an instance whose
+    attname appeared, or whose pk changed, while the query was awaited (Decision 8: kept as it is,
+    or left deferred). A row that is gone leaves the instance deferred, as in Django."""
+    for instance, pk in zip(bulk.to_fetch, bulk.pks, strict=True):
+        if skips_write_back(fetcher, instance, pk):
+            continue
+        if pk in value_by_pk:
+            setattr(instance, bulk.attname, value_by_pk[pk])

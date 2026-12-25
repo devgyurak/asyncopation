@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 concurrency:
@@ -18,7 +18,10 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv sync --locked
+      # The unit tests import Django's real MySQL backend (the driver settings tests and the drift
+      # suite compare the ported code with it), which imports mysqlclient (MySQLdb).
+      - run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev pkg-config
+      - run: uv sync --locked --group mysql-sync
       - run: make check
 
   integration:
@@ -48,19 +51,79 @@ jobs:
             *) make db-up SERVICES=${{ matrix.db }} ;;
           esac
       - run: make test-int
+      # The step ids below are looked up, and the run/env compared exactly, by tests/support/pin_marker.py.
+      - id: integration-drift
+        name: ported MySQL wrapper drift and "no MySQLdb loaded" checks (need mysqlclient to mean something, so they run here as well as in `check`)
+        env:
+          ASYNCOPATION_REQUIRE_MYSQLDB: "1"
+        run: uv run pytest tests/unit/django_drift tests/unit/compile
+      # The check job runs the unit tests on the default Python only: once per Python of the
+      # matrix here (behaviour around frames and reference cycles differs between versions), also
+      # when an earlier step of the leg failed.
+      - name: unit tests on this Python
+        if: ${{ !cancelled() && matrix.db == 'postgresql' }}
+        run: make test-unit
+      - name: compose_sql against the pure-Python psycopg (needs the system libpq)
+        if: matrix.db == 'postgresql'
+        run: |
+          sudo apt-get update && sudo apt-get install -y libpq5
+          make test-compose-python
 
   e2e:
-    name: e2e
+    name: e2e (${{ matrix.db }})
     runs-on: ubuntu-latest
     needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgresql, mysql, mariadb]
+    env:
+      ASYNCOPATION_DB: ${{ matrix.db }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv sync --locked
-      - run: make db-up SERVICES=postgres
+      # MySQL/MariaDB: the e2e fixture creates the server's own user through MySQLdb (mysqlclient).
+      - if: matrix.db != 'postgresql'
+        run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev pkg-config
+      - if: matrix.db != 'postgresql'
+        run: uv sync --locked --group mysql-sync --group examples
+      - if: matrix.db == 'postgresql'
+        run: uv sync --locked --group examples
+      - name: start database
+        run: |
+          case "${{ matrix.db }}" in
+            postgresql) make db-up SERVICES=postgres ;;
+            *) make db-up SERVICES=${{ matrix.db }} ;;
+          esac
       - run: make test-e2e
+
+  # The measurements behind connection proxies and part of the suite (ADR-0015 Decision 4). They depend on
+  # timing, so pull requests run them only when labelled `proxy`.
+  proxy:
+    name: proxy (${{ matrix.proxy }})
+    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'proxy')
+    runs-on: ubuntu-latest
+    needs: check
+    timeout-minutes: 45
+    env:
+      HYPOTHESIS_PROFILE: ci
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {proxy: pgbouncer, up: proxy-up, test: test-proxy}
+          - {proxy: proxysql, up: proxysql-up, test: test-proxysql}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev pkg-config
+      - run: uv sync --locked --group mysql-sync
+      - run: make ${{ matrix.up }}
+      - run: make ${{ matrix.test }}
 
   django-main:
     name: canary - Django main
@@ -70,7 +133,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
-      - run: uv sync --locked
+      - run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev pkg-config
+      - run: uv sync --locked --group mysql-sync
       - run: uv pip install "django @ git+https://github.com/django/django@main"
-      - run: make db-up SERVICES=postgres
-      - run: uv run --no-sync pytest tests/integration
+      # --no-sync on every uv run: a plain `uv run` (or a make target) would re-sync the locked Django.
+      - id: django-drift
+        env:
+          ASYNCOPATION_REQUIRE_MYSQLDB: "1"
+        run: uv run --no-sync pytest tests/unit/django_drift tests/unit/compile -m "not django_pin"
+      # The steps below run even when the drift step fails, so integration results are not hidden.
+      - if: ${{ !cancelled() }}
+        run: make db-up SERVICES=postgres
+      - if: ${{ !cancelled() }}
+        run: uv run --no-sync pytest tests/integration

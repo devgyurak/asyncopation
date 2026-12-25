@@ -7,7 +7,7 @@ Claude Code loads this file through `CLAUDE.md`.
 Asyncopation (`django-asyncopation`, import `asyncopation`) gives the Django ORM a truly
 asynchronous execution path: Django's compiler still generates SQL (sync, no I/O), and we
 execute it on native async drivers (psycopg3, asyncmy) with contextvars-based connection
-ownership. Python 3.12+, Django 6.1 (pinned minor), ASGI only. Status: pre-alpha.
+ownership. Python 3.12+, Django 6.1 (pinned minor), ASGI only. Status: alpha.
 
 Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/architecture.md`
 (layers and invariants), `docs/adr/` (decisions).
@@ -15,14 +15,16 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 ## Commands
 | Task | Command |
 |---|---|
-| Install | `uv sync` |
+| Install | `uv sync --group mysql-sync` (`make check` imports Django's real MySQL backend (the driver settings tests and the drift suite compare ported code with it), which needs mysqlclient: `brew install mysql-client pkg-config` / `apt install libmysqlclient-dev`; a plain `uv sync` removes it) |
 | Databases | `make db-up` / `make db-down` (docker compose: postgres 25432, mysql 23306, mariadb 23307) |
-| Fast gate | `make check` (ruff format check, ruff lint, ty, import-linter, guards, agents-check, unit tests) |
+| Fast gate | `make check` (ruff format check, ruff lint, ty with the `examples` group, import-linter, guards, agents-check, unit tests) |
 | Format | `make fmt` (ruff format + ruff check --fix) |
 | Integration | `make test-int` (`ASYNCOPATION_DB=postgresql\|mysql\|mariadb`) |
-| E2E | `make test-e2e` |
+| Pure-Python psycopg | `make test-compose-python` (PostgreSQL; `compose_sql` live and compile differential tests with `PSYCOPG_IMPL=python`; needs libpq and `make db-up`; checks that the pure-Python implementation is the one loaded) |
+| Proxies | `make proxy-up` / `make test-proxy` (PgBouncer session + transaction mode in front of PostgreSQL, ports 25433/25434, `ASYNCOPATION_DB_PROXY=pgbouncer-session\|pgbouncer-transaction`) and `make proxysql-up` / `make test-proxysql` (ProxySQL in front of MySQL and MariaDB, ports 23316/23317, `ASYNCOPATION_DB_PROXY=proxysql`): measurements in `tests/integration/proxy` plus a suite subset; results in `docs/proxy-measurements.md` |
+| E2E | `make test-e2e` (installs the `examples` group for the API framework examples; `ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |
 | Everything | `make check-all` |
-| Benchmarks | `make bench-micro`, `make bench` |
+| Benchmarks | `make bench-micro`, `make bench`, `make bench-external-wait` (PostgreSQL: connections while requests wait for another service), `make bench-free-threading` (PostgreSQL, in a container: threads against processes on Python 3.14t; results in `docs/free-threading.md`) |
 | Agent config | `make agents-sync` after editing `.agents/` |
 
 Always use `uv run ...` for Python tools; never `pip install`. Never add dependencies without
@@ -30,7 +32,13 @@ saying why (prefer the stack in the plan; otherwise justify in the PR).
 
 ## Non-negotiables
 1. **No thread hops in `src/`.** No `sync_to_async`/`async_to_sync`, threads, executors, or
-   Django's sync connection/transaction machinery. SQL generation stays sync; I/O is async.
+   Django's sync connection/transaction machinery (sole exceptions: the synchronous `compile_scope`
+   swap and the read-only `configured_databases()` in `_django.connections`, ADR-0008; and
+   `from django.db.transaction import TransactionManagementError` in `_django/transaction.py`,
+   ADR-0007 D5, ADR-0001 6c; and `_django/threads.py`, through which the ASGI handler and its middlewares send
+   what may block to the request's thread with Django's `adapt_method_mode`, ADR-0018 D4, allowed by the
+   maintainer on 2026-12-24). The list above is closed: no further exceptions, and guards A101/A102 are never narrowed for one (maintainer decision, 2026-11-25).
+   SQL generation stays sync; I/O is async.
 2. **Layering** is enforced (`make guard`). Drivers are the only importers of psycopg/asyncmy.
 3. **Tests:** Given/When/Then markers and **zero control flow** (`for/while/if/try/match/
    comprehensions/ternaries`) in test modules. Logic goes to `tests/support/`.
@@ -42,20 +50,38 @@ saying why (prefer the stack in the plan; otherwise justify in the PR).
 7. **Fix code, not guards.** There are no suppression comments for project guards.
 8. **Generated agent files** (`.claude/agents|rules|skills`, `.codex/agents`, `.pi/agents`) are
    never edited directly - edit `.agents/` and run `make agents-sync`.
+9. **Docs move with the code.** Every change updates the documents that describe it in the same
+   change (README, architecture, ADRs, ledger, plan checklist, skills/rules, translations) - see
+   the `docs-sync` rule for the full "if you change X, update Y" table.
 
 ## Workflow
 Every change follows the `feature-loop` skill: frame -> research -> design check -> red tests
 -> implement -> refactor -> `review-change` (parallel sub-agent review) -> perf (hot paths) ->
 close (plan checklist, docs, ledger, translations). Details: `docs/workflow.md`.
 
-Definition of done: `make check-all` green, review has no open BLOCKER/MAJOR, plan checklist
-ticked, docs/ledger/translations updated.
+Definition of done: `make check-all` green, review has no open BLOCKER/MAJOR, every document
+listed by the `docs-sync` rule updated, plan checklist ticked, the GitHub issue closed by the PR.
+
+Tracking: every roadmap item is a GitHub issue in a `Phase N` milestone, labelled by type
+(`feature`, `perf`, `test`, `ci`, `documentation`, ...), layer (`area:*`) and backend
+(`backend:*`). `needs-decision` marks issues waiting on a human/ADR. Pick work from the current
+phase milestone and reference the issue in the PR (`Closes #N`).
 
 Commits and branches: one prefix per change - `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` - with an
 English summary and a body explaining why (`ADD: alist() on aobjects for PostgreSQL`). Work
 branches `<prefix>/<kebab-summary>` are cut from `develop` and PR'd into `develop`; `main` only
 receives release merges from `develop`. Details: the `commit` skill. Do not commit or push unless
 asked.
+
+Git rules (GitHub enforces them, except that a PR with another target only gets a failed check):
+1. Issues are open to everyone, pull requests only to collaborators (`CONTRIBUTING.md`).
+2. Every PR targets `develop`, also one that builds on another; only the release PR (`develop` -> `main`) targets `main`.
+3. Nobody pushes to `develop` or `main` directly. Only the maintainer (@devgyurak) merges.
+4. Only the maintainer creates, moves or deletes tags. Releases are `vX.Y.Z` tags on `main` (tag push ->
+   `release.yml`, `docs/workflow.md` section 8).
+
+Agents never push to `main`/`develop`, approve, merge or tag. With the maintainer's account GitHub does not
+stop them from merging or tagging; this rule does.
 
 ## Agent-specific notes
 - **Claude Code**: rules auto-load from `.claude/rules/` by path; sub-agents in `.claude/agents/`;
@@ -76,8 +102,9 @@ asked.
 |---|---|---|
 | [`architecture`](.agents/rules/architecture.md) | `src/**` | Layering, the sync-SQL/async-I/O split and what may live where in src/ |
 | [`async-correctness`](.agents/rules/async-correctness.md) | `src/**` | Event-loop safety, connection ownership, cancellation and concurrency rules |
-| [`django-porting`](.agents/rules/django-porting.md) | `src/**`, `docs/django-api-ledger.toml` | How to depend on and port Django internals without silent drift |
+| [`django-porting`](.agents/rules/django-porting.md) | `src/**`, `docs/django-api-ledger.toml`, `THIRD_PARTY_NOTICES.md` | How to depend on and port Django internals and code adapted from other projects without silent drift |
 | [`docs-and-adr`](.agents/rules/docs-and-adr.md) | `docs/**` | Design documents, ADRs and when a decision needs one |
+| [`docs-sync`](.agents/rules/docs-sync.md) | `**/*` | Every change must update the documents that describe it, in the same change |
 | [`harness-and-bench`](.agents/rules/harness-and-bench.md) | `harness/**`, `bench/**`, `tests/e2e/**` | Shared harness (models, seed, site), e2e and benchmark conventions |
 | [`language-and-i18n`](.agents/rules/language-and-i18n.md) | `**/*.py`, `**/*.md`, `**/*.toml`, `**/*.yml` | English-only code comments and docs; -XX suffixed translations for selected docs |
 | [`testing`](.agents/rules/testing.md) | `tests/**` | Given/When/Then, zero control flow, fixtures, DB isolation and differential testing |
@@ -107,8 +134,8 @@ asked.
 | [`perf-bench`](.agents/skills/perf-bench/SKILL.md) | Benchmark harness - in-process micro-benchmarks and k6 load tests comparing WSGI+sync, ASGI+core async and ASGI+Asyncopation, with DB connection and memory sampling and baseline comparison. Use for hot-path changes, performance questions and releases. |
 | [`port-django-internals`](.agents/skills/port-django-internals/SKILL.md) | Procedure for porting or reusing Django internals (ModelIterable, prefetch_one_level, Collector, fetch modes, get_or_create...) into async code with attribution, ledger entries and drift protection. Use before copying or importing any non-public Django code. |
 | [`review-change`](.agents/skills/review-change/SKILL.md) | Multi-agent code review workflow for the current change - mechanical gates, then arch-guardian, code-reviewer and test-reviewer in parallel, consolidated into one verdict. Use before every commit/PR on src/ or tests/, and when asked to review. |
-| [`test-db`](.agents/skills/test-db/SKILL.md) | Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8) and select the backend for tests. Use when tests cannot connect or a backend-specific run is needed. |
-| [`translate-docs`](.agents/skills/translate-docs/SKILL.md) | Keep -XX translations (README-KO.md, docs/workflow-KO.md, docs/design/plan-KO.md) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document. |
+| [`test-db`](.agents/skills/test-db/SKILL.md) | Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed. |
+| [`translate-docs`](.agents/skills/translate-docs/SKILL.md) | Keep -XX translations (README-KO.md, docs/guide/*-KO.md, docs/workflow-KO.md, docs/design/plan-KO.md) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document. |
 | [`write-adr`](.agents/skills/write-adr/SKILL.md) | Write an Architecture Decision Record for an expensive-to-reverse decision (connection strategy, public API, supported versions, driver behaviour). Use when architect says an ADR is needed or a change deviates from the plan. |
 | [`write-tests`](.agents/skills/write-tests/SKILL.md) | How to write tests in this repo - Given/When/Then markers, zero control flow, fixtures (readonly_db, writable_db, differential), parametrize/Hypothesis instead of loops. Use whenever creating or editing files under tests/. |
 <!-- agentsync:end -->

@@ -13,7 +13,23 @@ from pathlib import Path
 import httpx
 import pytest
 
+from harness.settings import PROXY
+from tests.support.e2e_server import (
+    ServerProcess,
+    server_identity,
+    server_pythonpath,
+    start_server,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def direct_database_only() -> None:
+    """The e2e server and its session counts (pg_stat_activity per application_name) assume a
+    direct database connection; proxies are measured in tests/integration (issue #89)."""
+    if PROXY is not None:
+        pytest.exit("unset ASYNCOPATION_DB_PROXY: e2e tests connect to the database directly")
 
 
 def _free_port() -> int:
@@ -30,7 +46,7 @@ def live_server_url(seeded_db: None, django_db_blocker, tmp_path_factory) -> Ite
     log_path = tmp_path_factory.mktemp("uvicorn") / "server.log"
     env = os.environ | {
         "ASYNCOPATION_DB_NAME": connection.settings_dict["NAME"],
-        "PYTHONPATH": str(ROOT),
+        "PYTHONPATH": server_pythonpath(),
     }
     with log_path.open("w") as log:
         proc = subprocess.Popen(
@@ -74,3 +90,23 @@ def book_pk(readonly_db: None) -> int:
     from harness.catalog.models import Book
 
     return Book.objects.order_by("pk").values_list("pk", flat=True)[0]
+
+
+@pytest.fixture
+def lifespan_server(seeded_db: None, tmp_path, request) -> Iterator[ServerProcess]:
+    """A fresh uvicorn per test, stopped (gracefully) at teardown. `--lifespan on` unless the test
+    parametrizes the fixture indirectly with another mode (`"off"`: nothing opens the pools before
+    the first request)."""
+    from django.db import connection
+
+    db_name = connection.settings_dict["NAME"]
+    with server_identity(db_name) as identity:
+        server = start_server(db_name, tmp_path, identity, lifespan=getattr(request, "param", "on"))
+        yield server
+        server.stop()
+
+
+@pytest.fixture
+async def lifespan_http(lifespan_server: ServerProcess) -> AsyncIterator[httpx.AsyncClient]:
+    async with httpx.AsyncClient(base_url=lifespan_server.url, timeout=10) as client:
+        yield client

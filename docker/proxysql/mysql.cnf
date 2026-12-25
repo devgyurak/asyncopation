@@ -1,0 +1,30 @@
+# ProxySQL in front of the `mysql` compose service (issue #89, docs/proxy-measurements.md).
+datadir="/var/lib/proxysql"
+
+admin_variables=
+{
+    admin_credentials="admin:admin;asyncopation_admin:asyncopation"  # "admin" is local only; not a name in mysql_users
+    mysql_ifaces="0.0.0.0:6032"
+}
+
+mysql_variables=
+{
+    interfaces="0.0.0.0:6033"
+    threads=2
+    max_connections=500
+    server_version="8.4.11"
+    default_charset="utf8mb4"
+    default_collation_connection="utf8mb4_0900_ai_ci"
+    monitor_enabled=false
+    have_ssl=true
+}
+
+mysql_servers=
+(
+    { address="mysql", port=3306, hostgroup=0, max_connections=100, use_ssl=1 }
+)
+
+mysql_users=
+(
+    { username="asyncopation", password="asyncopation", default_hostgroup=0, transaction_persistent=1 }
+)

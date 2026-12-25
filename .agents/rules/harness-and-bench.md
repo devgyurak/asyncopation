@@ -10,10 +10,22 @@ paths:
 - `harness/` is shared by integration tests, e2e and benchmarks: `settings.py` (backend via
   `ASYNCOPATION_DB`), `catalog/` models, `seed.py` (deterministic dataset), `site/` (Django
   site with `/sync`, `/core`, `/aopt` variants of each scenario).
+- `ASYNCOPATION_DB_PROXY` (`pgbouncer-session` / `pgbouncer-transaction` with PostgreSQL, `proxysql` with
+  MySQL and MariaDB, issue #89) moves the `default` alias to the proxy's port for `make test-proxy` and
+  `make test-proxysql`. e2e tests
+  (`direct_database_only` in `tests/e2e/conftest.py`) and benchmarks (`refuse_proxy` in
+  `bench/db.py`) refuse to run with it set: their session and connection counts read the database
+  directly.
+- Backend-specific models (e.g. `contrib.postgres` fields) go in a separate app installed by
+  `harness/settings.py` only for that vendor (`harness/pgcatalog`, PostgreSQL), never in `catalog`:
+  MySQL/MariaDB migrations must not see extension operations. Its seed counts are
+  `PG_EXPECTED_COUNTS`.
 - Changing models or seed sizes changes every expectation: update `EXPECTED_COUNTS` and run the
   full integration suite on all backends.
 - A new benchmark scenario must exist in **all three** variants with identical semantics,
   otherwise comparisons are meaningless. Register it in `bench/k6/scenarios.js`.
+  `bench/external_wait.py` is not one: it has its own views and compares the ASGI configs only. Neither is
+  `bench/free_threading/`: it compares ways to run one API, not ORMs (results in `docs/free-threading.md`).
 - Benchmark numbers are only comparable on the same machine, same backend, same commit of
   `harness/`. Never commit raw results; update `bench/baseline/<backend>.json` only via the
   `perf-bench` skill with the machine description filled in.

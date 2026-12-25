@@ -97,7 +97,32 @@ Agents append the attribution trailer their harness requires.
 main      released / releasable history. Receives PRs from develop only (merge commit).
 develop   integration branch. All work PRs target develop (squash merge).
 <prefix>/<kebab-summary>   work branches cut from develop
+v<X.Y.Z>  tags on main mark releases
 ```
+
+GitHub settings and rulesets enforce these rules, except for the target of a PR into a work branch, which only gets a failed check.
+They apply to accounts: an agent that works with the maintainer's account could merge and tag, and must not.
+
+| Where | Rule |
+|---|---|
+| Pull requests | Only collaborators open them; everyone else opens issues (`CONTRIBUTING.md`). Every PR targets `develop`, also one that builds on another PR; another target fails the check "pull requests target develop" (`.github/workflows/pr-target.yml`), which blocks nothing. |
+| `develop` | No direct pushes for anyone. Only the maintainer (@devgyurak) merges, also without the code owner's approval (`.github/CODEOWNERS`) on their own PR. Squash for work PRs, merge commit allowed for back-merges. No force pushes, no deletion. |
+| `main` | No direct pushes for anyone. Only the release PR, whose head is this repository's `develop` (required check "main accepts PRs from develop only", `.github/workflows/branch-policy.yml`, no bypass), merged by the maintainer with a merge commit. No force pushes, no deletion. |
+| Tags | Only the maintainer creates, moves or deletes them. |
+
+Consequences for agents: never push to `main` or `develop`; push a work branch and open a PR
+(`gh pr create --base develop`). Never approve or merge PRs - that is the maintainer's call.
+
+## Releases and versions
+
+Versions are **git tags** (`vX.Y.Z`) created on `main` after a `develop` -> `main` merge. Pushing
+a tag runs `.github/workflows/release.yml`, which publishes it. Do not bump `version` in
+`pyproject.toml` by hand; the workflow derives it from the tag. Tags are created by the
+maintainer only. Versioning policy, CHANGELOG process and steps: `docs/workflow.md` section 8.
+
+A PR's labels decide its category in the release notes (`.github/release.yml`): `feature` (`ADD:`),
+`bug` (`FIX:`), `dependencies` (`UPT:`), `documentation` (`DOCS:`), `refactor` (`REF:`), `test`, `ci`,
+`perf`, plus `breaking` when it breaks users; `ignore-for-release` leaves it out.
 
 Branch name: lower-case prefix + kebab summary.
 
@@ -124,5 +149,7 @@ Same as the commit: `ADD: alist() on aobjects for PostgreSQL`. With squash merge
 - [ ] `make check` green; `make test-int` when `src/` or `tests/integration` changed.
 - [ ] `review-change` done for changes in `src/` or `tests/`.
 - [ ] No secrets, no `bench/results/`, no `.claude/settings.local.json`.
+- [ ] Every document required by the `docs-sync` rule is updated in this same commit.
 - [ ] Translations re-stamped if an English source with translations changed.
+- [ ] PR body references the issue (`Closes #N`) when it completes a roadmap item.
 - [ ] `DOCS:` only if no code, hook, guard or workflow changed.

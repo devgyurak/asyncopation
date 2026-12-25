@@ -18,7 +18,8 @@ export const options = {
 const bookPk = () => BOOK_MIN + Math.floor(Math.random() * (BOOK_MAX - BOOK_MIN + 1));
 const json = { headers: { "Content-Type": "application/json" } };
 
-// Every scenario must exist in all three variants of harness/site/views.py.
+// Every scenario must exist in all three variants of harness/site/views.py. The deletes of
+// harness/site/deletes.py are not here: they would consume the seeded authors.
 const SCENARIOS = {
   single: () => http.get(`${BASE}${PREFIX}/book/${bookPk()}/`),
   gather: () => http.get(`${BASE}${PREFIX}/dashboard/`),

@@ -1,0 +1,190 @@
+# Testing
+
+## Test databases and transactions
+
+Asyncopation has its own connections, so two habits of Django's tests do not carry over:
+
+- **Django's `TestCase`** wraps each test in a transaction on Django's connection. Rows the test creates there are not committed, so
+  Asyncopation does not see them, and rows Asyncopation writes are committed and stay. Use
+  `TransactionTestCase` (pytest-django: `@pytest.mark.django_db(transaction=True)`), or data that is
+  committed once for the whole run and only read.
+  An example is [below](#a-django-test-case).
+- **The test runner renames the database** after `AppConfig.ready()` has read `DATABASES`. Call `asyncopation.configure()` once the
+  test databases exist, for example in a session fixture right after `setup_databases()`. Until then opening
+  a driver fails with `ImproperlyConfigured` instead of connecting to your real database.
+
+A pool belongs to the event loop that opened it. When each test has a loop of its own, close the pools at the end of the
+test with `await asyncopation.close()`; the next query opens them again.
+
+### A Django test case
+
+```python
+import contextlib
+
+import asyncopation
+from django.test import TransactionTestCase
+
+
+@contextlib.asynccontextmanager
+async def pools():
+    await asyncopation.setup()
+    try:
+        yield
+    finally:
+        await asyncopation.close()  # each async test has an event loop of its own
+
+
+class RenameTests(TransactionTestCase):
+    def setUp(self):  # there is no setUpTestData() here
+        asyncopation.configure()  # the test database has its name now
+        self.book = Book.objects.create(title="old")
+
+    async def test_the_new_title_is_saved(self):
+        async with pools():
+            await rename(self.book.pk, "new")
+            self.assertEqual((await Book.aobjects.aget()).title, "new")
+```
+
+Django empties the tables after each test, which is slower than the rollback of a `TestCase`. A test that only calls code
+of Asyncopation can roll back by itself, in the body of the test:
+
+```python
+import contextlib
+
+from asyncopation import async_atomic
+
+
+class Undo(Exception): ...
+
+
+async def test_the_new_title_is_saved():
+    with contextlib.suppress(Undo):
+        async with async_atomic():
+            await rename(1, "new")
+            assert (await Book.aobjects.aget(pk=1)).title == "new"
+            raise Undo
+```
+
+Not in a fixture or in `asyncSetUp()`: a block belongs to the task that opened it. The code under test then runs in a
+savepoint, so its `on_commit` hooks do not run, `durable=True` raises, and
+[Django's own methods](transactions.md#djangos-own-methods-are-not-part-of-the-block) raise when they write.
+
+### With pytest-django
+
+```python
+# conftest.py
+import asyncopation
+import pytest
+import pytest_asyncio
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(django_db_setup):  # after pytest-django has created the test databases
+    asyncopation.configure()
+
+
+@pytest_asyncio.fixture
+async def pools(transactional_db):  # the tables are emptied after the test
+    await asyncopation.setup()
+    yield
+    await asyncopation.close()
+```
+
+An async test (`@pytest.mark.asyncio`, or `asyncio_mode = auto`) takes the `pools` fixture and creates its rows with `aobjects`.
+
+## Counting queries
+
+`asyncopation.testing.capture_queries()` and `assert_num_queries(n)` are the async counterparts of
+Django's `CaptureQueriesContext` and `assertNumQueries`, built on the observers. Both work with
+`with` and with `async with`. They count what Django 6.1 counts: every statement and stream, every
+SAVEPOINT / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT and every BEGIN / COMMIT / ROLLBACK,
+including a failed query and one an interceptor answered. `assert_num_queries` raises
+`AssertionError` with the text Django's `assertNumQueries` raises (`"2 != 1 : 2 queries executed,
+1 expected\nCaptured queries were:\n1. ..."`) unless the block raised, in which case its own
+exception propagates. In a coroutine that shares its context with others (an async signal receiver), a task
+started right after one of them wrote its context back is counted only once the block's own coroutine has
+run a query.
+
+```python
+from asyncopation.testing import assert_num_queries, capture_queries
+
+
+async def test_book_list_runs_one_query():
+    async with assert_num_queries(1):
+        books = await Book.aobjects.filter(published=True).alist()
+
+    with capture_queries(params=True) as captured:  # using="default"
+        await Book.aobjects.aget(pk=books[0].pk)
+    assert len(captured) == 1
+    assert captured[0].params is not None
+```
+
+Each entry is a frozen `CapturedQuery` (`sql`, `params`, `many`, `rowcount`, `error`, `time`).
+Differences from Django:
+
+- The scope is the task tree of the block, not a connection: queries of `gather` children are
+  captured, and a capture inside a child sees only that child. In a context that coroutines share
+  (the async receivers of one signal) a capture also sees the queries of the others.
+- Only queries asyncopation runs are captured. The sync ORM and Django core async (`aget()` on a
+  plain QuerySet runs the sync ORM in a thread) are not.
+- `sql` is the statement with its placeholders, and transaction control has a descriptive text
+  (`SAVEPOINT s1`). Compare counts, not SQL text, with Django.
+- `params` is `None` unless you pass `params=True` (or `settings.DEBUG` is true).
+- A statement (or stream / savepoint call) `async_atomic` refuses because the transaction needs
+  a rollback (for example, the `TransactionManagementError` after an error in a nested block
+  without a savepoint) is not counted: it is refused before it runs. Django logs such a
+  statement, so `assertNumQueries` counts it.
+- When a statement, stream or savepoint call inside `async_atomic` loses the connection or is
+  cancelled while it runs, the transaction is broken and the server rolls it back by itself: no
+  COMMIT, ROLLBACK or savepoint call follows or is counted, and a later call in the block is refused
+  and not counted. When the outermost COMMIT or ROLLBACK is the first call to find the connection
+  lost, that call is counted once (it failed). Django counts the ROLLBACK it still tries after a
+  lost connection, or the COMMIT and then the ROLLBACK when the block exits without an exception and
+  is not marked for rollback (and, on MySQL / MariaDB, the later calls in the block and the setup
+  statement of the reconnection it makes as the block exits). For a block that ran one query before
+  the connection was lost: 4 queries in Django on PostgreSQL (5 on MySQL / MariaDB) and 3 here when
+  a statement or stream finds the loss, 5 (6) and 3 when the block caught its error, 5 (7) and 4
+  when a nested block's RELEASE SAVEPOINT finds it, 4 (5) and 3 when the COMMIT does, 3 (4) and 3
+  when the ROLLBACK does.
+- On MySQL / MariaDB a ROLLBACK that ends the transaction by closing the connection (a stream was
+  still open, see [MySQL / MariaDB](mysql.md)) is still counted once, like Django's.
+- Inside Django's `TestCase`, the sync `atomic()` is a savepoint of the test's transaction, while
+  `async_atomic` runs its own transaction on its own connection, outside the test's transaction: a
+  block that rolls back counts 4 queries in Django (SAVEPOINT, the query, ROLLBACK TO SAVEPOINT,
+  RELEASE SAVEPOINT) and 3 here (BEGIN, the query, ROLLBACK). A block that commits counts the same.
+- The capture is frozen when the block exits, also when it raised. A stream still open at exit
+  counts once, with `time` and `rowcount` left `None`.
+- A capture is single use (entering it again raises `RuntimeError`). An alias missing from
+  `DATABASES` raises `ConnectionDoesNotExist`. `using` is keyword-only in `assert_num_queries`,
+  and the callable form `assertNumQueries(n, func)` is not provided.
+
+## Testing upper layers without a database
+
+`asyncopation.testing.RecordingDriver` implements the `AsyncDriver` protocol in memory: queue the
+results a test needs, run the code under test, then inspect the statement log. `Capabilities` and
+`ExecResult` are re-exported from `asyncopation.testing`. `Capabilities.rollback_discards_open_streams`
+(default `False`) tells the pinned executor that the driver's `rollback()` ends a transaction with
+streams still open without reading them.
+
+```python
+import asyncio
+
+from asyncopation.testing import ExecResult, RecordingDriver
+
+
+async def main() -> None:
+    driver = RecordingDriver()
+    await driver.open()
+    driver.queue([(1, "a"), (2, "b")], ExecResult(rowcount=1))  # FIFO, one per statement
+    async with driver.connection() as conn:
+        rows = await conn.fetch_all("SELECT id, name FROM t WHERE id > %s", [0])
+        await conn.execute("DELETE FROM t WHERE id = %s", [1])
+    assert rows == [(1, "a"), (2, "b")]
+    assert [s.kind for s in driver.statements] == ["fetch_all", "execute"]
+    await driver.close()
+
+
+asyncio.run(main())
+```
+
+The answer of a `raw()` query needs the names of its columns: `ExecResult(rowcount=1, rows=[(1, "a")], columns=("id", "name"))`.

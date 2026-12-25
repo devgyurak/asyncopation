@@ -1,0 +1,113 @@
+"""Backend gates expressed as markers (never as control flow in test modules)."""
+
+from __future__ import annotations
+
+import pytest
+
+from harness.settings import DATABASES, PROXY, VENDOR
+
+POSTGRESQL_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql",
+    reason="PostgreSQL-only SQL or error class (DISTINCT ON, set-returning annotations)",
+)
+
+# psycopg cancels a statement on the server; asyncmy only closes the socket, so MySQL/MariaDB run a
+# cancelled statement on (ADR-0003 Decision 7, amended 2026-11-30).
+SERVER_SIDE_CANCEL_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="only psycopg cancels a statement on the server"
+)
+NO_SERVER_SIDE_CANCEL_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql", reason="asyncmy closes the socket and sends no KILL QUERY"
+)
+POSTGRESQL_SQL_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="PostgreSQL-only SQL (django.contrib.postgres full-text search)"
+)
+PGCATALOG_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql",
+    reason="harness.pgcatalog (hstore, citext) is installed on PostgreSQL only",
+)
+
+# Django's collector sets a nullable CASCADE foreign key to NULL before deleting the rows when the
+# backend cannot defer constraint checks (`features.can_defer_constraint_checks`: PostgreSQL only).
+DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="deferred constraint checks are PostgreSQL-only"
+)
+NO_DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql", reason="PostgreSQL defers constraint checks (no NULL update first)"
+)
+
+MYSQL_FAMILY_ONLY = pytest.mark.skipif(VENDOR == "postgresql", reason="MySQL/MariaDB-specific SQL")
+MYSQL_ONLY = pytest.mark.skipif(VENDOR != "mysql", reason="MySQL-specific SQL")
+MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific SQL")
+DELETE_RETURNING_ONLY = pytest.mark.skipif(
+    VENDOR == "mysql", reason="MySQL has no DELETE ... RETURNING"
+)
+# MySQL cannot select from the table it updates (`update_can_self_select`): Django runs the
+# sub-select of an UPDATE through a join while compiling, which needs a connection.
+SELF_SELECT_UPDATE_ONLY = pytest.mark.skipif(
+    VENDOR == "mysql", reason="MySQL runs a pre-select query while compiling a joined UPDATE"
+)
+# How a transaction with a stream still open ends (ADR-0003 Decision 5, ADR-0001 Decision 7): the
+# asyncmy driver drains an unbuffered stream and drops the connection at a ROLLBACK
+# (`rollback_discards_open_streams`), psycopg closes a server-side cursor at once.
+DRAINS_STREAMS_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql",
+    reason="the asyncmy driver drains unbuffered streams and drops them at a ROLLBACK",
+)
+CLOSES_CURSORS_ONLY = pytest.mark.skipif(
+    VENDOR != "postgresql", reason="psycopg closes a server-side cursor at once (CLOSE)"
+)
+
+
+# --------------------------------------------------------------------------- connection proxies
+# Issue #89: `make test-proxy` (PgBouncer in session or transaction mode) and `make test-proxysql` run
+# a subset of the suite with ASYNCOPATION_DB_PROXY set plus the measurements in tests/integration/proxy/.
+# The exclusions below name what a proxy changes; docs/proxy-measurements.md lists the tests.
+_PGBOUNCER = PROXY is not None and PROXY.startswith("pgbouncer-")
+PGBOUNCER_ONLY = pytest.mark.skipif(
+    not _PGBOUNCER, reason="measures PgBouncer: set ASYNCOPATION_DB_PROXY (make test-proxy)"
+)
+PROXYSQL_ONLY = pytest.mark.skipif(
+    PROXY != "proxysql", reason="measures ProxySQL: set ASYNCOPATION_DB_PROXY (make test-proxysql)"
+)
+PGBOUNCER_SESSION_ONLY = pytest.mark.skipif(
+    PROXY != "pgbouncer-session", reason="measured behaviour of PgBouncer session pooling"
+)
+PGBOUNCER_TRANSACTION_ONLY = pytest.mark.skipif(
+    PROXY != "pgbouncer-transaction", reason="measured behaviour of PgBouncer transaction pooling"
+)
+NEEDS_SERVER_SIDE_CURSORS = pytest.mark.skipif(
+    bool(DATABASES["default"].get("DISABLE_SERVER_SIDE_CURSORS")),
+    reason="the alias sets DISABLE_SERVER_SIDE_CURSORS (the pgbouncer-transaction harness): "
+    "streams use client cursors, there is no server cursor or FETCH to observe",
+)
+CLIENT_OWNS_BACKEND = pytest.mark.skipif(
+    PROXY is not None,
+    reason="behind a pooler a client connection does not own its server backend (ProxySQL: neither "
+    "in autocommit nor after a transaction); behind PgBouncer discarding one "
+    "ends the backend only when it is left inside a transaction (open or failed); otherwise "
+    "session mode resets it (DISCARD ALL) and transaction mode, which runs no reset query, has "
+    "released it already, and PgBouncer hands it to the next client (an idle autocommit client; "
+    "a COMMIT the cancel ended; after begin() alone, where psycopg has not sent BEGIN yet) - so "
+    "neither an ended backend nor an equal pid in the next borrow tells whether the driver "
+    "discarded or kept the client connection (the same_client facets do)",
+)
+CLIENT_BOUND_TO_BACKEND = pytest.mark.skipif(
+    PROXY in ("pgbouncer-transaction", "proxysql"),
+    reason="transaction pooling (ProxySQL's multiplexing too): a client's statements outside a "
+    "transaction may run on any server backend - equal pids across them hold only through PgBouncer's LIFO reuse - and "
+    "server sessions keep the last client's application_name after it closed, so backend pids "
+    "and sessions counted per application_name do not describe a client",
+)
+CANCELLED_STATEMENT_RUNS_ON = pytest.mark.skipif(
+    PROXY == "proxysql",
+    reason="ProxySQL stops the statement of a client that disconnected; without it MySQL / MariaDB "
+    "finish the statement (tests/integration/proxy/proxysql/test_proxysql_cancel.py)",
+)
+BACKEND_TERMINATION_DIRECT_ONLY = pytest.mark.skipif(
+    PROXY is not None,
+    reason="terminating an idle client's backend behind PgBouncer: session mode reports the next "
+    "transaction as Django's InternalError (not a disconnect), transaction mode does not reach "
+    "the client (a backend lost inside a transaction does: tests/integration/proxy/"
+    "test_pgbouncer_cancel.py); ProxySQL runs the next statement on another thread",
+)

@@ -1,0 +1,87 @@
+# Moving from Django's core async ORM
+
+Django's `aget()`, `acreate()`, `asave()` and `async for` run the synchronous ORM in a thread
+(`sync_to_async`), one at a time per request. Asyncopation runs the same QuerySets on an async driver.
+Models, migrations, QuerySets and the admin stay as they are, and both ways work side by side, so you can move
+one view at a time.
+
+## Steps
+
+1. Install and wrap the ASGI application ([setup](setup.md)).
+2. Declare `aobjects = AsyncObjects()` on the models you query most, or use `aq(...)` around the
+   QuerySets you have.
+3. Change the calls with the table below.
+4. Run the view. A relation or field that was not loaded raises `FieldFetchBlocked` and the message names it:
+   add `select_related()` / `prefetch_related()`, or load it with [`afetch()`](relations.md).
+5. Replace `sync_to_async` helpers around `transaction.atomic()` with [`async_atomic`](transactions.md).
+
+## What to change
+
+| Django | Asyncopation |
+|---|---|
+| `[b async for b in qs]` | `await aq(qs).alist()` |
+| `async for b in qs` | `async for b in aq(qs)` |
+| `qs.aiterator()` | `aq(qs).aiterator()`, closed with `contextlib.aclosing` |
+| `await Book.objects.aget(pk=1)` | `await Book.aobjects.aget(pk=1)` |
+| `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()` | the same name on `aq(qs)` or `aobjects` |
+| `await sync_to_async(lambda: book.author)()` | `await afetch(book, "author")` |
+| `await aprefetch_related_objects(books, "tags")` | the same with `from asyncopation import aprefetch_related_objects`; pass a list, not a QuerySet |
+| `await Book.objects.acreate(...)` | `await Book.aobjects.acreate(...)` |
+| `abulk_create()`, `abulk_update()`, `aupdate()`, `aget_or_create()`, `aupdate_or_create()` | the same name on `aq(qs)` or `aobjects` |
+| `await book.asave()` | `await asave(book)`, or unchanged on an [`AsyncModel`](writing.md#asyncmodel-djangos-spelling) |
+| `await qs.adelete()` | `await aq(qs).adelete()` |
+| `await book.adelete()` | `await adelete(book)`, or unchanged on an `AsyncModel` |
+| `await book.arefresh_from_db(fields=["price"])` | `await arefresh_from_db(book, fields=["price"])`, or unchanged on an `AsyncModel` |
+| `async for book in Book.objects.raw(sql)` | `async for book in aq(Book.objects).raw(sql)` |
+| `await author.books.acreate(...)` | `await aq(author.books).acreate(...)` |
+| `await book.tags.aadd(tag)`, `aset()`, `aremove()`, `aclear()` | the same names on `aq(book.tags)` |
+| `sync_to_async` around `transaction.atomic()` | `async with async_atomic():` |
+| `transaction.on_commit(fn)` | `await on_commit(fn)` |
+| `CaptureQueriesContext`, `assertNumQueries` | [`capture_queries()`, `assert_num_queries()`](testing.md) |
+
+**The names on `objects` still run in a thread.** `await Book.objects.aget(pk=1)` raises nothing and does not
+use Asyncopation; look for the `a*` methods on `objects`, related managers (`aadd()`, `aset()`, ...) and instances when you migrate. Inside an
+`async_atomic` block their writes raise `TransactionEscapeError` and their reads warn
+([transactions](transactions.md#djangos-own-methods-are-not-part-of-the-block) has a search for them).
+
+## What behaves differently
+
+- **Lazy access raises.** On objects Asyncopation loaded, `book.author` raises `FieldFetchBlocked` instead of
+  `SynchronousOnlyOperation`, in synchronous code too. An object you pass on to code that relies on lazy
+  loading (a template, a serializer) needs its relations loaded first.
+- **Queries can really run at the same time.** `asyncio.gather()` over ten queries takes up to ten connections
+  of the pool, where Django runs them one after another on one. Size the pool for it ([setup](setup.md)).
+- **Django's own connection is another session.** What `transaction.atomic()` wrote and did not commit is invisible to
+  Asyncopation, and the other way round. Do not mix both in one unit of work: synchronous signal
+  receivers, `sync_to_async` helpers and third-party code inside an `async_atomic` block work outside its
+  transaction, so a write there raises `TransactionEscapeError` unless you
+  [allow it](transactions.md#leaving-the-block-on-purpose).
+- **A block that hides a failure raises.** `async_atomic` raises `TransactionManagementError` where
+  Django rolls back silently ([transactions](transactions.md)).
+- **Your own `save()`, `delete()`, QuerySet and manager methods** are synchronous. A write that would call one is refused until you say what the
+  async version is (`@async_override`). An overridden read method of a QuerySet class, such as `count()`, is not called. `on_delete=SET(function)` with a function that queries needs `@async_version_of` ([writing](writing.md)).
+- **Tests.** Django's `TestCase` wraps a test in a transaction on Django's connection. Asyncopation does not see
+  what the test created there, and what it writes is not rolled back. Use `TransactionTestCase`, or
+  committed data ([testing](testing.md)).
+
+## What stays with Django
+
+Migrations, the admin, sessions, authentication (`request.auser()`, `aauthenticate()`), forms and synchronous
+views keep using Django's connection, in a thread when called from async code. That is safe next to
+Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either: use `@async_atomic` on the view.
+
+## Known limitations
+
+- Databases: PostgreSQL, MySQL and MariaDB. SQLite and Oracle are not supported.
+- Django 6.1 only: Asyncopation uses internals of the ORM, so each Django minor needs its own release.
+- ASGI only (or the server of [django-bolt](api-frameworks.md#django-bolt)): a pool belongs to an event loop, and under WSGI every async view runs in a loop of its own.
+- Refused with `NotImplementedError`, because the async version would skip your code: overrides of `save()`, `delete()` and of the write methods of a QuerySet or
+  manager class without a [declared async version](writing.md#queryset-and-manager-classes-with-their-own-methods), overrides of internal steps, and relation
+  descriptors of your own.
+- Not called, without an error: overrides of the read methods of a QuerySet class, such as `count()`, `get()` or `exists()`. Django's `acount()` calls
+  your `count()`, ours does not. `get_queryset()` and chaining methods of your own apply.
+- A custom `on_delete` handler gets a collector that records, which has [a part of Django's methods](writing.md#your-own-code-in-a-deletion).
+- A cancelled statement on MySQL and MariaDB goes on running on the server, unless you turn on
+  `kill_on_cancel` ([MySQL](mysql.md)).
+- Django's deprecation warnings can point at a file of Asyncopation instead of yours
+  ([reading](reading.md)).

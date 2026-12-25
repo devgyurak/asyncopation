@@ -53,10 +53,28 @@ Every change follows the `feature-loop` skill:
 Gates: guards clean -> tests red for the right reason -> `make check` + `make test-int` green
 -> no open BLOCKER/MAJOR review findings -> no unexplained regression > 10% -> `make check-all`.
 
+Docs move with the code: the `docs-sync` rule maps every kind of change to the documents that
+must be updated in the same change, and `arch-guardian` reports misses as MAJOR findings.
+
+Work is tracked on GitHub: one milestone per phase, one issue per roadmap item, labels for type
+(`feature`, `perf`, `test`, `ci`, ...), layer (`area:*`), backend (`backend:*`) and process
+(`needs-decision`, `blocked`). PRs close their issue with `Closes #N`.
+
 Humans decide: accepting ADRs, changing guards/rules, updating benchmark baselines, releases.
 
 Branches: work happens on `<prefix>/<kebab-summary>` branches cut from `develop` and is PR'd
-into `develop`; `main` only receives release merges. Commit/PR titles use one prefix:
+into `develop`. GitHub settings and rulesets enforce the rules, except that a PR into another
+branch only gets a failed check (`pr-target.yml`):
+- Issues are open to everyone, pull requests only to collaborators ([CONTRIBUTING](../CONTRIBUTING.md)).
+- Every PR targets `develop`, also one that builds on another; only the release PR (`develop` -> `main`) targets `main`.
+- Nobody can push to `develop` or `main` directly, and only the maintainer (@devgyurak) can merge into them.
+- Only the maintainer can create, move or delete tags. Releases are `vX.Y.Z` tags on `main`; pushing one
+  publishes it (section 8).
+
+CI (`ci.yml`) runs on every pull
+request and on pushes to `develop` and `main`, so back-merges and bypass merges are checked too. Its `proxy` job
+(measurements and part of the suite behind PgBouncer and ProxySQL, ADR-0015) runs on those pushes and on
+pull requests labelled `proxy`: label one that touches `drivers/`, `connection/` or the proxy services. Commit/PR titles use one prefix:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (the `commit` skill).
 
 ## 3. Sub-agents
@@ -81,13 +99,15 @@ into `develop`; `main` only receives release merges. Commit/PR titles use one pr
 | Format, lint | ruff | edit hook, `make lint`, pre-commit, CI |
 | Types | ty | `make typecheck`, CI |
 | Layers | import-linter | `make guard`, pre-commit, CI |
-| Architecture rules (A1xx/A2xx) | `tools/guards` | edit hook, `make guard`, pre-commit, CI |
+| Architecture rules (A1xx/A2xx, incl. A102: `django.db.connections` only via the `swapped` swap in `_django/connections.py`, imported only by `compile/scope.py`, and the read-only `configured_databases()` there, imported only by `connection/lifecycle.py`; A103: dynamic imports and introspection attributes; A101: the Django modules that import `MySQLdb` (`mysql.base`, `mysql.introspection`) and `django.utils.module_loading` are banned, in the `import M`, `from M import n` and `from P import M` forms; A104: psycopg and the names Django modules re-export from it only in `drivers/` (table in `tools/guards/reexports.py`; adapter helpers via `_django/postgresql_adapters.py`, importable only by `drivers/postgresql`; Django's `mogrify` nowhere); A106: `adapt_method_mode` only in the ASGI handler; A203: private Django imports only in `asyncopation._django`; the ledger's `[[dependency]]` rows, e.g. asgiref, are validated for shape by the guard and pinned by the drift test, not by A202) | `tools/guards` | edit hook, `make guard`, pre-commit, CI |
 | Test rules: GWT, zero control flow (T1xx-T3xx) | `tools/guards` | same |
 | Language: English + translations (L1xx/L2xx) | `tools/guards` | same |
 | Agent config drift | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
-| Correctness | pytest differential tests on 3 backends | `make test-int`, CI matrix |
-| End to end | uvicorn + httpx | `make test-e2e`, CI |
+| Correctness | pytest differential tests on 3 backends; `compose_sql` also against the pure-Python psycopg; the drift suite (`tests/unit/django_drift`) and the MySQL wrapper unit tests (`tests/unit/compile`, which include the "no `MySQLdb` loaded" subprocess checks) also in the integration job, where mysqlclient is installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1` turns the skipped MySQL wrapper drift test into a failure; the unit tests (`tests/unit`) also on Python 3.12 and 3.14, in the integration job's PostgreSQL legs (the `check` job runs them on the default Python) | `make test-int`, `make test-compose-python`, `make test-unit`, CI matrix |
+| Upstream drift | `tests/unit/django_drift` (ledger, asgiref pin) | `make test-unit`, CI; the `django-main` canary job runs it (minus `django_pin` tests) together with `tests/unit/compile` (mysqlclient installed, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; the steps `django-drift` / `integration-drift` in `ci.yml` are found by id and compared whole, except `name`, by `test_pin_marker.py`) and `tests/integration` against Django main |
+| End to end | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL and MariaDB) |
 | Performance | micro + k6 harness | `make bench-micro` / `make bench`, CI (manual / nightly) |
+| Branch flow | GitHub settings and rulesets + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | every push, PR and tag |
 
 Guards have no inline suppressions. Fix code, not guards; changing a guard needs the human.
 
@@ -116,3 +136,44 @@ make agents-sync                  # after editing .agents/
 uv run python -m tools.guards --changed
 make bench-micro                  # hot-path change
 ```
+
+## 8. Releases
+
+**Versions.** [Semantic Versioning](https://semver.org/). While the version is `0.y.z`, a minor release
+may break the public API; its CHANGELOG entry says so under **Breaking**. The public API is what
+`asyncopation` and `asyncopation.testing` export and the documented settings; `asyncopation._django`
+and the other packages are internal. Every version supports exactly the Django minor it pins, so support
+for the next Django minor is a minor release. Alpha, beta and release candidates are `X.Y.ZaN`,
+`X.Y.ZbN` and `X.Y.ZrcN`.
+
+**CHANGELOG.** A pull request that changes what users see adds its entry under `## [Unreleased]`. The
+release pull request turns that heading into `## [X.Y.Z] - <date>` and adds a new empty
+`## [Unreleased]` above it. The section of 0.1.0 is written as release notes instead; its entries are in
+[development-log-0.1.0.md](development-log-0.1.0.md).
+
+**Steps** (the maintainer; agents never tag):
+1. A pull request into `develop` dates the CHANGELOG section. It must stay below 100,000 characters (a
+   GitHub release takes 125,000). Merged pull requests without a label end up under "Other changes" of the
+   release: label them first. `gh workflow run release.yml --ref develop -f tag=vX.Y.Z` tries the build and
+   publishes nothing.
+2. A pull request `develop` -> `main`, merged with a merge commit; wait for CI on `main`.
+3. `git tag vX.Y.Z <merge commit> && git push origin vX.Y.Z`.
+
+The tag starts `.github/workflows/release.yml`. It stops unless the tag is a version, its commit is on
+`main` and passed CI there, and the CHANGELOG has a section for it (`tools/release.py`). It then sets the
+version from the tag (`pyproject.toml` keeps `0.0.0`), points the README's relative links at the files of the tag (PyPI shows it
+without the repository), builds, installs the wheel once, publishes to
+PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pull requests by label
+(`.github/release.yml`).
+
+**Once, before the first release**, in this order:
+1. On GitHub, create the environment `pypi`, require the maintainer's review and allow only tags `v*`. GitHub
+   creates a missing environment by itself, without any protection.
+2. On PyPI, add a trusted publisher for `django-asyncopation` (this repository, workflow `release.yml`,
+   environment `pypi`).
+
+A pushed tag then waits for the review; check that the run's commit is the release merge on `main` before
+approving it.
+
+The tag ruleset (section 2) has been in place since 2026-12-26. The checks above run from the tagged commit's own
+copy of the workflow, so without the ruleset whoever can push a tag could tag a commit that lacks them.

@@ -29,8 +29,16 @@ def compare(base: dict[str, Any], head: dict[str, Any], threshold: float) -> tup
         raise SystemExit("cannot compare micro and load results")
     metrics = METRICS[base["kind"]]
     base_rows, head_rows = index(base), index(head)
+    statuses = {tuple(r[k] for k in KEYS[head["kind"]]): r.get("status") for r in head["results"]}
     lines = ["| key | metric | base | head | delta | |", "|---|---|---|---|---|---|"]
     regressed = False
+    for key in sorted(base_rows.keys() - head_rows.keys()):
+        status = statuses.get(key, "not run")  # e.g. a run of some configs only
+        failed = status != "not run"
+        regressed |= failed
+        lines.append(
+            f"| {'/'.join(key)} | status | ok | {status} | | {'REGRESSION' if failed else ''} |"
+        )
     for key in sorted(base_rows.keys() & head_rows.keys()):
         for metric, better in metrics.items():
             b, h = base_rows[key][metric], head_rows[key][metric]

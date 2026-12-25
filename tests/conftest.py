@@ -61,9 +61,39 @@ def django_db_setup(
     with django_db_blocker.unblock():
         config = setup_databases(verbosity=0, interactive=False, keepdb=keepdb, aliases={"default"})
     yield
-    if not keepdb:
-        with django_db_blocker.unblock():
-            teardown_databases(config, verbosity=0)
+    with django_db_blocker.unblock():
+        try:
+            # before the test database is dropped (and while its name is still the test name):
+            # also with --reuse-db, so a later DROP DATABASE works right after the run
+            _release_proxy_servers()
+        finally:
+            if not keepdb:  # also when releasing timed out: the drop then reports what is left
+                teardown_databases(config, verbosity=0)
+
+
+def _release_proxy_servers() -> None:
+    """Behind a proxy (issue #89) idle server connections to the test database stay open, and
+    PostgreSQL's DROP DATABASE refuses while there are any; close them first."""
+    from harness.settings import PROXY
+
+    if PROXY is not None:
+        from tests.support.proxy_run import release_proxy_servers
+
+        release_proxy_servers()
+
+
+@pytest.fixture(scope="session")
+def lifecycle_configured(django_db_setup: None) -> Iterator[None]:
+    """`configure()` again once the test database name is known (ADR-0004: `ready()` saw the
+    original name); at session end no driver may be left in the registry."""
+    from tests.support.lifecycle.checks import (
+        assert_registry_empty_at_session_end,
+        configure_session,
+    )
+
+    configure_session()
+    yield
+    assert_registry_empty_at_session_end()
 
 
 @pytest.fixture(scope="session")

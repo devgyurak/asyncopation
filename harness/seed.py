@@ -16,18 +16,43 @@ import random
 import uuid
 from collections.abc import Iterable
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from django.apps import apps
 from django.db import connection, models, transaction
 
 if TYPE_CHECKING:
-    from harness.catalog.models import FieldZoo
+    from harness.catalog.models import Author, FieldZoo
 
 SEED = 20261124
 N_PUBLISHERS = 5
 N_AUTHORS = 20
 N_BOOKS = 100
 N_TAGS = 10
+# Book i gets 1 + i % 3 editions: 34 * 1 + 33 * 2 + 33 * 3. A literal on purpose, so the row-count
+# test checks the seed against an independent number instead of its own formula.
+N_EDITIONS = 199
+# Literals too: 3 roots + 2 children of each of the first two roots + 2 grandchildren; 6 places,
+# 3 of them restaurants (`_RESTAURANTS`).
+N_CATEGORIES = 9
+N_PLACES = 6
+N_RESTAURANTS = 3
+# The on_delete coverage models (#22, `_seed_ondelete`), literals as well: 6 hubs plus the two
+# fallbacks; 2 + 2 + 3 + 120 spokes on hubs 0, 1, 2, 5 (hub 5 crosses the 100-pk chunk of
+# `delete_batch`) plus one without a hub; a rim on each spoke of hubs 0-2 and on the first three of
+# hub 5; 3 artists with 5 albums, 2 songs per album plus one song of artist 2 on album 0 (it
+# RESTRICTs the deletion of artist 0's albums); a note on guard g-0 and one on song-cross (album
+# 0), so Django defers the guards and songs it loads; 2 markets with 3 kiosks, one more plain venue;
+# 3 database hubs plus the fallback.
+N_HUBS = 8
+N_SPOKES = 128
+N_RIMS = 10
+N_SONGS = 11
+N_DB_HUBS = 4
+# 6 reviews, 2 of them (`_DANGLING_REVIEWS`) of a Book that does not exist.
+N_REVIEWS = 6
+# A passport for every author but those with `i % 3 == 1` (1, 4, ..., 19: 7 of 20).
+N_PASSPORTS = 13
 
 EXPECTED_COUNTS = {
     "Publisher": N_PUBLISHERS,
@@ -35,9 +60,58 @@ EXPECTED_COUNTS = {
     "AuthorProfile": N_AUTHORS // 2,
     "Tag": N_TAGS,
     "Book": N_BOOKS,
+    "BookEdition": N_EDITIONS,
     "Comment": N_BOOKS + N_AUTHORS,
     "FieldZoo": 4,
+    "Category": N_CATEGORIES,
+    "Place": N_PLACES,  # including the restaurants (multi-table inheritance: one parent row each)
+    "Restaurant": N_RESTAURANTS,
+    "Hub": N_HUBS,
+    "Spoke": N_SPOKES,
+    "Rim": N_RIMS,
+    "Guard": 3,
+    "GuardNote": 1,
+    "Fallback": 3,
+    "Loose": 3,
+    "Artist": 3,
+    "Album": 5,
+    "Song": N_SONGS,
+    "SongNote": 1,
+    "Venue": 4,  # including the kiosks (multi-table inheritance)
+    "Market": 2,
+    "Kiosk": 3,
+    "DbHub": N_DB_HUBS,
+    "DbChild": 3,
+    "DbGrandchild": 2,
+    "DbNullable": 2,
+    "Review": N_REVIEWS,
+    "Passport": N_PASSPORTS,
+    # write coverage (#20): created by the tests that need them
+    "Invoice": 0,
+    "InvoiceLine": 0,
+    "Meter": 0,
+    "Vessel": 0,
+    "Ship": 0,
+    "Ferry": 0,
+    "Cabin": 0,
+    "Houseboat": 0,
+    "Stall": 0,
+    "Article": 0,
+    "Member": 0,
+    # relation writes (#129): the same
+    "Club": 0,
+    "Person": 0,
+    "Admiration": 0,
+    "Membership": 0,
+    # deletions that run code of the project (#132): the same
+    "Account": 0,
+    "Post": 0,
+    "Reply": 0,
+    "Vote": 0,
+    "Touched": 0,
+    "SoftNote": 0,
 }
+PG_EXPECTED_COUNTS = {"PgFieldZoo": 4, "DbDefaultChild": 2}  # harness.pgcatalog, PostgreSQL only
 
 _EPOCH = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 
@@ -63,6 +137,7 @@ def seed() -> None:
         Author,
         AuthorProfile,
         Book,
+        BookEdition,
         Comment,
         FieldZoo,
         Publisher,
@@ -142,6 +217,209 @@ def seed() -> None:
             ]
         )
         FieldZoo.objects.bulk_create(_field_zoo_rows())
+        if apps.is_installed("harness.pgcatalog"):
+            _seed_pgcatalog()
+        # Deterministic without `rnd`: drawing from it here would shift later seed data.
+        BookEdition.objects.bulk_create(
+            BookEdition(
+                book=book,
+                number=number,
+                isbn=f"978{i:08d}{number:02d}",
+                released=None if i % 5 == 0 else _EPOCH.date() + dt.timedelta(days=i * 7 + number),
+            )
+            for i, book in enumerate(books)
+            for number in range(1, 2 + i % 3)
+        )
+        _seed_categories()
+        _seed_places(authors)
+        _seed_ondelete()
+        _seed_reviews(books)
+        _seed_passports(authors)
+
+
+def _seed_categories() -> None:
+    """Three roots (the last without children), two children under each of the first two roots
+    and two grandchildren under the first child: 9 rows, deterministic (no `rnd`)."""
+    from harness.catalog.models import Category
+
+    roots = [Category.objects.create(name=f"root-{i}") for i in range(3)]
+    children = [
+        Category.objects.create(name=f"child-{i}-{j}", parent=root)
+        for i, root in enumerate(roots[:2])
+        for j in range(2)
+    ]
+    for k in range(2):
+        Category.objects.create(name=f"grandchild-{k}", parent=children[0])
+
+
+_RESTAURANTS = {1, 3, 4}  # places that also have a Restaurant row
+
+
+def _seed_places(authors: list[Author]) -> None:
+    """`N_PLACES` places, `N_RESTAURANTS` of them restaurants (multi-table inheritance cannot be
+    bulk-created); `owner` is NULL for every third place (one restaurant included). Deterministic
+    (no `rnd`)."""
+    from harness.catalog.models import Place, Restaurant
+
+    for i in range(N_PLACES):
+        fields = {"name": f"place-{i}", "owner": None if i % 3 == 0 else authors[i]}
+        if i in _RESTAURANTS:
+            Restaurant.objects.create(
+                **fields, serves_pizza=i % 2 == 0, seats=None if i == 4 else 20 + i
+            )
+        else:
+            Place.objects.create(**fields)
+
+
+def _seed_ondelete() -> None:
+    """The on_delete coverage rows (#22): deterministic (no `rnd`); see the `N_*` literals."""
+    from harness.catalog.models import (
+        DB_HUB_FALLBACK,
+        HUB_FALLBACK_DEFAULT,
+        HUB_FALLBACK_SET,
+        Album,
+        Artist,
+        DbChild,
+        DbGrandchild,
+        DbHub,
+        DbNullable,
+        Fallback,
+        Guard,
+        GuardNote,
+        Hub,
+        Kiosk,
+        Loose,
+        Market,
+        Rim,
+        Song,
+        SongNote,
+        Spoke,
+        Venue,
+    )
+
+    # The fallbacks after the bulk insert: on MySQL `_bulk_create` re-reads every row in pk order.
+    hubs = _bulk_create(Hub, [Hub(name=f"hub-{i}") for i in range(6)])
+    Hub.objects.create(pk=HUB_FALLBACK_DEFAULT, name="fallback-default")
+    Hub.objects.create(pk=HUB_FALLBACK_SET, name="fallback-set")
+    spoke_counts = {0: 2, 1: 2, 2: 3, 5: 120}
+    spokes = _bulk_create(
+        Spoke,
+        [
+            *(
+                Spoke(hub=hubs[h], position=n)
+                for h, count in spoke_counts.items()
+                for n in range(count)
+            ),
+            Spoke(hub=None, position=0),
+        ],
+    )
+    on_hub_5 = [spoke for spoke in spokes if spoke.hub_id == hubs[5].pk]
+    with_rims = [spoke for spoke in spokes if spoke.hub_id in {h.pk for h in hubs[:3]}]
+    Rim.objects.bulk_create(
+        Rim(spoke=spoke, label=f"rim-{i}") for i, spoke in enumerate(with_rims + on_hub_5[:3])
+    )
+    guards = _bulk_create(
+        Guard,
+        [
+            Guard(hub=hubs[0], label="g-0"),
+            Guard(hub=hubs[1], label="g-1"),
+            Guard(hub=hubs[1], label="g-2"),
+        ],
+    )
+    GuardNote.objects.create(guard=guards[0], label="gn-0")
+    Fallback.objects.bulk_create(
+        [
+            Fallback(nulled=hubs[2], defaulted=hubs[3], set_to=hubs[4], label="f-0"),
+            Fallback(nulled=hubs[3], defaulted=hubs[2], set_to=hubs[2], label="f-1"),
+            Fallback(nulled=None, defaulted=hubs[4], set_to=hubs[3], label="f-2"),
+        ]
+    )
+    Loose.objects.bulk_create(
+        [
+            Loose(hub=hubs[3], label="l-0"),
+            Loose(hub=hubs[3], label="l-1"),
+            Loose(hub=hubs[4], label="l-2"),
+        ]
+    )
+    artists = _bulk_create(Artist, [Artist(name=f"artist-{i}") for i in range(3)])
+    album_artists = [0, 0, 1, 1, 2]
+    albums = _bulk_create(
+        Album, [Album(artist=artists[a], title=f"album-{i}") for i, a in enumerate(album_artists)]
+    )
+    songs = _bulk_create(
+        Song,
+        [
+            *(
+                Song(artist=album.artist, album=album, title=f"song-{i}-{n}")
+                for i, album in enumerate(albums)
+                for n in range(2)
+            ),
+            Song(artist=artists[2], album=albums[0], title="song-cross"),
+        ],
+    )
+    SongNote.objects.create(song=songs[-1], label="sn-0")  # song-cross (album 0, artist 2)
+    markets = _bulk_create(Market, [Market(name=f"market-{i}") for i in range(2)])
+    for i, market in enumerate([markets[0], markets[0], markets[1]]):
+        Kiosk.objects.create(name=f"kiosk-{i}", market=market)
+    Venue.objects.create(name="venue-plain")
+    db_hubs = _bulk_create(DbHub, [DbHub(name=f"db-hub-{i}") for i in range(3)])
+    DbHub.objects.create(pk=DB_HUB_FALLBACK, name="db-fallback")
+    children = _bulk_create(
+        DbChild,
+        [
+            DbChild(hub=db_hubs[0], label="c-0"),
+            DbChild(hub=db_hubs[0], label="c-1"),
+            DbChild(hub=db_hubs[1], label="c-2"),
+        ],
+    )
+    DbGrandchild.objects.bulk_create(
+        [
+            DbGrandchild(child=children[0], label="gc-0"),
+            DbGrandchild(child=children[1], label="gc-1"),
+        ]
+    )
+    DbNullable.objects.bulk_create(
+        [DbNullable(hub=db_hubs[0], label="n-0"), DbNullable(hub=db_hubs[1], label="n-1")]
+    )
+    if apps.is_installed("harness.pgcatalog"):
+        from harness.pgcatalog.models import DbDefaultChild
+
+        DbDefaultChild.objects.bulk_create(
+            [
+                DbDefaultChild(hub=db_hubs[0], label="d-0"),
+                DbDefaultChild(hub=db_hubs[2], label="d-1"),
+            ]
+        )
+
+
+_DANGLING_REVIEWS = {1, 4}  # reviews whose book does not exist
+MISSING_BOOK_ID = 10**9
+
+
+def _seed_reviews(books: list[Any]) -> None:
+    """`N_REVIEWS` reviews of the first books, the `_DANGLING_REVIEWS` ones pointing at
+    `MISSING_BOOK_ID` (the FK has no database constraint). Deterministic (no `rnd`)."""
+    from harness.catalog.models import Review
+
+    Review.objects.bulk_create(
+        Review(
+            book_id=MISSING_BOOK_ID if i in _DANGLING_REVIEWS else books[i % 3].pk,
+            rating=1 + i % 5,
+        )
+        for i in range(N_REVIEWS)
+    )
+
+
+def _seed_passports(authors: list[Author]) -> None:
+    """A passport (one-to-one by email) for each author but every third from the second, so
+    `author.passport` is missing for some. Deterministic (no `rnd`)."""
+    from harness.catalog.models import Passport
+
+    Passport.objects.bulk_create(
+        Passport(author=author, number=f"P{i:04d}")
+        for i, author in enumerate(authors)
+        if i % 3 != 1
+    )
 
 
 def _field_zoo_rows() -> list[FieldZoo]:
@@ -165,7 +443,7 @@ def _field_zoo_rows() -> list[FieldZoo]:
                 "datetime": dt.datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=dt.UTC),
                 "time": dt.time(23, 59, 59, 999999), "duration": dt.timedelta(days=999_999),
                 "json": {"nested": {"list": [1, 2.5, None, True, "s"]}}, "binary": bytes(range(256)),
-                "ip": "2001:db8::1", "nullable_char": "set",
+                "ip": "2001:db8::1", "nullable_char": "set", "file": "zoo/max.txt",
             },
         ),
         FieldZoo(
@@ -183,18 +461,141 @@ def _field_zoo_rows() -> list[FieldZoo]:
     ]  # fmt: skip
 
 
+def _seed_pgcatalog() -> None:
+    from harness.pgcatalog.models import PgFieldZoo
+
+    PgFieldZoo.objects.bulk_create(
+        [
+            PgFieldZoo(hstore={}, nullable_hstore=None, citext=""),  # empty containers
+            PgFieldZoo(
+                hstore={"a": "1", "b": None},
+                nullable_hstore=None,
+                hstore_list=[{"k": "v"}, {}],
+                citext="MiXeD",
+                citext_list=["Alpha", "beta"],
+            ),
+            PgFieldZoo(
+                hstore={"한글": "값 ✓", 'q"uote': "c,o=>m\\a", "": ""},
+                nullable_hstore={},
+                hstore_list=[{"x": None}],
+                citext="",
+                citext_list=[],
+            ),
+            PgFieldZoo(
+                hstore={"NULL": "null", "space key": " padded "},
+                nullable_hstore={"only": None},
+                hstore_list=[],
+                citext="ÄÖÜ",
+                citext_list=["a,b", '"q"'],
+            ),
+        ]
+    )
+
+
 def reset() -> None:
     """Delete everything and seed again (used after tests that write)."""
-    from harness.catalog.models import Author, Comment, FieldZoo, Order, Publisher, Tag
+    from harness.catalog.models import (
+        Author,
+        BookEdition,
+        Category,
+        Comment,
+        FieldZoo,
+        Order,
+        Passport,
+        Place,
+        Publisher,
+        Review,
+        Tag,
+    )
 
     with transaction.atomic():
+        _reset_writes()
+        _reset_ondelete()
+        Review.objects.all().delete()  # no database constraint: nothing cascades to it
+        Passport.objects.all().delete()
+        Category.objects.all().delete()
+        Place.objects.all().delete()  # cascades to the restaurants
         Order.objects.all().delete()
+        BookEdition.objects.all().delete()
         Author.objects.all().delete()  # cascades to books, profiles, through rows
         Publisher.objects.all().delete()
         Tag.objects.all().delete()
         FieldZoo.objects.all().delete()
         Comment.objects.all().delete()
+        if apps.is_installed("harness.pgcatalog"):
+            from harness.pgcatalog.models import PgFieldZoo
+
+            PgFieldZoo.objects.all().delete()
     seed()
+
+
+def _reset_writes() -> None:
+    """Delete the write coverage rows; the seed has none."""
+    from harness.catalog.models import (
+        Account,
+        Article,
+        Cabin,
+        Club,
+        Invoice,
+        Member,
+        Meter,
+        Person,
+        Post,
+        Reply,
+        SoftNote,
+        Stall,
+        Touched,
+        Vessel,
+        Vote,
+    )
+
+    for model in (Post, Reply, Vote, Touched, SoftNote, Account):  # no handler finds a row
+        models.QuerySet(model).delete()
+
+    Invoice.objects.all().delete()  # cascades to the lines
+    Meter.objects.all().delete()
+    Vessel.objects.all().delete()  # cascades to the ships, ferries and houseboats
+    Cabin.objects.all().delete()
+    Stall.objects.all().delete()
+    Article.objects.all().delete()
+    Member.objects.all().delete()
+    Person.objects.all().delete()  # cascades to the through rows
+    models.QuerySet(Club).delete()  # the default manager hides the closed ones
+
+
+def _reset_ondelete() -> None:
+    """Delete the on_delete coverage rows in an order no handler objects to (the PROTECT guards,
+    the fallbacks and the RESTRICT songs first, each cascading to its notes; the database cascades
+    the `Db*` children)."""
+    from harness.catalog.models import (
+        Artist,
+        DbHub,
+        DbNullable,
+        Fallback,
+        Guard,
+        Hub,
+        Loose,
+        Market,
+        Song,
+        Spoke,
+        Venue,
+    )
+
+    Guard.objects.all().delete()  # cascades to the guard notes
+    Fallback.objects.all().delete()
+    Loose.objects.all().delete()
+    Hub.objects.all().delete()  # cascades to the spokes and rims
+    Spoke.objects.all().delete()  # the spoke without a hub
+    Song.objects.all().delete()  # cascades to the song notes
+    Artist.objects.all().delete()  # cascades to the albums
+    Market.objects.all().delete()  # cascades to the kiosks
+    Venue.objects.all().delete()
+    if apps.is_installed("harness.pgcatalog"):
+        from harness.pgcatalog.models import DbDefaultChild
+
+        DbDefaultChild.objects.all().delete()
+    DbHub.objects.all().delete()  # the database cascades to the children
+    DbNullable.objects.all().delete()  # set to NULL by the database, not deleted
 
 
 def create_database() -> None:

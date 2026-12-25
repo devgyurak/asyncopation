@@ -20,7 +20,7 @@ Spawn in parallel, each with the base ref and the list of touched files:
 - **arch-guardian** - always.
 - **code-reviewer** - always when `src/` changed.
 - **test-reviewer** - when tests or behaviour changed.
-- **perf-analyst** - only for hot-path changes (query/, connection/, drivers/, fetch/, prefetch/).
+- **perf-analyst** - only for hot-path changes (query/, connection/, engine/, drivers/, fetch/).
 
 How to spawn per tool:
 | Tool | How |
@@ -31,6 +31,9 @@ How to spawn per tool:
 | none available | run each agent's instructions from `.agents/agents/<name>.md` sequentially yourself |
 
 Give reviewers the code, not your conclusions - ask for an independent read.
+
+Every reviewer also checks **docs drift** against the `docs-sync` rule table: a changed
+command, port, API, layer, guard or decision whose documents were not updated is a MAJOR finding.
 
 ## 4. Consolidate
 Merge findings into one table sorted by severity, de-duplicated:

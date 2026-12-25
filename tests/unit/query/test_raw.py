@@ -14,6 +14,7 @@ from tests.support.raw import (
     REFUSED,
     SUBCLASSES,
     after_a_cancellation,
+    after_a_cancelled_prefetch,
     after_a_failed_prefetch,
     answered_with,
     in_a_prefetch,
@@ -26,6 +27,7 @@ from tests.support.raw import (
     raw_books,
     raw_of_a_manager,
     two_at_once,
+    two_at_once_with_a_lookup,
 )
 
 
@@ -161,3 +163,13 @@ def test_django_refuses_it_as_the_queryset_of_a_prefetch(no_sql):
     # when / then: as it refuses a `RawQuerySet`
     with pytest.raises(ValueError, match="cannot use raw"):
         in_a_prefetch()
+
+
+async def test_two_calls_at_once_both_answer_rows_with_their_lookups(compile_env, related_managers):
+    # when / then: reading a relation that was not loaded would raise
+    assert await two_at_once_with_a_lookup(compile_env) == [[0, 0], [0, 0]]
+
+
+async def test_after_a_cancelled_prefetch_only_the_lookups_run_again(compile_env, related_managers):
+    # when / then
+    assert await after_a_cancelled_prefetch(compile_env) == (True, 1, [0, 0])

@@ -53,7 +53,7 @@ Option A.
    - A subclass of `RawQuerySet` or of its `RawQuery` is refused with `NotImplementedError`: what it overrides would be bypassed.
 2. **The driver answers the column names**: `ExecResult.columns`, a tuple of names beside `rows`, `None` for a statement without a result set. A raw query is
    the one read that goes through `execute()`, not `fetch_all()`.
-3. **The pipeline.** `engine.raw.evaluate_raw` follows `evaluate_list` for a filled cache and concurrent calls. A failed or cancelled prefetch is different: the rows are kept before their lookups run, as
+3. **The pipeline.** `engine.raw.evaluate_raw` follows `evaluate_list` for a filled cache; concurrent calls share the objects of the first, and each runs the lookups that are not done yet on them. A failed or cancelled prefetch is different: the rows are kept before their lookups run, as
    Django's `RawQuerySet._fetch_all` does, because the statement may be a write; the next call runs the lookups alone. `_django/raw.py` ports the
    adaptation of the parameters and `RawModelIterable`. No compile scope is needed: nothing is compiled, and neither our code nor Django's reads `connections`. An
    application's `from_db_value()` that uses `django.db.connection` can, as with `alist()`, whose rows are built outside the scope too.

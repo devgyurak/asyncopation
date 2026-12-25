@@ -402,6 +402,43 @@ async def two_at_once(env: Any) -> tuple[bool, int]:
     return all(a is b for a, b in zip(first, second, strict=True)), len(env.default.statements)
 
 
+async def two_at_once_with_a_lookup(env: Any) -> list[list[int]]:
+    """How many related objects each row has, read as each of two concurrent calls returns. Both have their rows
+    before a lookup is answered, so each has to run it (`TimeoutError` when one does not)."""
+    books = _two().prefetch_related("editions")
+    env.default.queue(TWO, TWO, [], [])
+    statements = env.default.hold_statements()
+
+    async def read() -> list[int]:
+        return [len(book.editions.all()) for book in await books.alist()]
+
+    calls = asyncio.gather(read(), read())
+    await statements.wait_entered(2)
+    lookups = env.default.hold_statements()
+    statements.release()
+    await lookups.wait_entered(2)
+    lookups.release()
+    return list(await calls)
+
+
+async def after_a_cancelled_prefetch(env: Any) -> tuple[bool, int, list[int]]:
+    """Whether the call was cancelled while its lookup ran, how often the statement ran after another call, and the
+    related objects of that call's rows."""
+    books = _two().prefetch_related("editions")
+    env.default.queue(TWO)
+    await _failure(books.alist())  # the lookup has no answer: the rows are kept
+    held = env.default.hold_statements()
+    task = asyncio.ensure_future(books.alist())
+    await held.wait_entered()
+    task.cancel()
+    (outcome,) = await asyncio.gather(task, return_exceptions=True)
+    env.default.hold_statements().release()
+    env.default.queue([])
+    related = [len(book.editions.all()) for book in await books.alist()]
+    ran = [one for one in env.default.statements if one.sql == books.raw_query]
+    return isinstance(outcome, asyncio.CancelledError), len(ran), related
+
+
 FROM_DB: dict[str, Any] = {
     "without-the-mode": LegacyFromDbBook,
     "none": LegacyNoneBook,

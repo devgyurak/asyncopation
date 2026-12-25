@@ -1,13 +1,13 @@
 # ADR-0020: Declared queries, compiled once and evaluated with other values
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Deciders: maintainer (@devgyurak) - decided on 2026-12-24 that reusable queries go into 0.1.0 (#121). Acceptance of this
-  text is to be confirmed by the maintainer
+  text was given by the maintainer on 2026-12-25
 - Architect review: not run; reviewed with the code in the PR
 - Clarifies: [ADR-0002](0002-pipeline-contracts.md) Decision 2 (the statement of a declared query is compiled once for many
-  evaluations, not once for each) and [ADR-0006](0006-public-api-attachment.md) (a third way to evaluate a QuerySet, beside
-  `aq()` and `aobjects`). The marks in those ADRs are added when this one is Accepted.
+  evaluations, not once for each) and Decision 5 (`declare()` is the later caching it announces, for declared queries only), and [ADR-0006](0006-public-api-attachment.md) (a third way to evaluate a QuerySet, beside
+  `aq()` and `aobjects`). The marks in those ADRs were added when this one was accepted (2026-12-25).
 
 ## Context
 Building a QuerySet and compiling it is most of the CPU time of a small read: for `aget(pk=...)` more than the driver and the

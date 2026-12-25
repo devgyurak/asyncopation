@@ -1,9 +1,9 @@
 # ADR-0022: Raw queries - `aq(Model.objects).raw(sql)`
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 - Deciders: maintainer (@devgyurak) - the feature was asked for on 2026-12-25; the text is written under the maintainer's
-  standing instruction of 2026-12-22 and its acceptance is to be confirmed by the maintainer
+  standing instruction of 2026-12-22 and its acceptance was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-25), 7 required changes, all applied: a raw query given as an argument is not unwrapped, two error
   messages instead of one, interceptors, the marks in ADR-0005, ADR-0006 and ADR-0009, the differences below
 - Amends: [ADR-0003](0003-driver-contract.md) (`ExecResult.columns`), [ADR-0005](0005-instrumentation-hooks.md) Decision 4 (`execute` also carries reads),

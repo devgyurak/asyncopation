@@ -36,19 +36,17 @@
 - Amended: 2026-12-22 (#22, PR #94) - Decision 1 (the collect core also refuses a lazy field update,
   `SET_NULL` or `SET(value)`, whose QuerySet class overrides `update()`), Decision 10 (the same
   refusal in the divergence list; which failures of an `adelete()` caught inside a block leave it
-  marked) and the Validation item on refused overrides; approved by: to be confirmed in the PR
-  review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 4 changes applied)
-- Amended: 2026-12-22 (#97, PR #108) - Decision 10 (a pointer: the write-back limit of the scoped hooks is resolved, ADR-0005 Decision 6); approved by: to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE
+  marked) and the Validation item on refused overrides; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 4 changes applied)
+- Amended: 2026-12-22 (#97, PR #108) - Decision 10 (a pointer: the write-back limit of the scoped hooks is resolved, ADR-0005 Decision 6); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE
 - Amended: 2026-12-22 (#22, PR #104) - Decision 1 (`adelete(obj)`: its checks and alias, and the
   refusal of a model that overrides `delete()` or `adelete()`, which was left open), Decision 4 (the
   deferred fields of the caller's instance are read on the instance's own alias), Decision 9 (the
   temporary refusals are lifted; how the MTI parents and the generic relations are collected; what
   stays refused), Decision 10 (the divergences of all this; the caller's instance keeps its fetch
-  mode), the list of ported code in Consequences, and one added Validation item; approved by: to be
-  confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22,
+  mode), the list of ported code in Consequences, and one added Validation item; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22,
   8 changes applied)
-- Amended: 2026-12-22 (#20, PR #106) - Decision 7 (`get_or_create` does not use `Atomic`; `mark_for_rollback_on_error` stays internal); decided by [ADR-0014](0014-async-writes.md) Decisions 9 and 12; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
-- Amended: 2026-12-25 (#132, PR #137) - Decision 1 (declared versions of `delete()` and `update()` run), Decisions 4 and 5 (code of the project in the two phases), Decision 6 (`SET(callable)` and custom handlers run), Decision 7 (`Await`) and Decision 10; decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+- Amended: 2026-12-22 (#20, PR #106) - Decision 7 (`get_or_create` does not use `Atomic`; `mark_for_rollback_on_error` stays internal); decided by [ADR-0014](0014-async-writes.md) Decisions 9 and 12; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
+- Amended: 2026-12-25 (#132, PR #137) - Decision 1 (declared versions of `delete()` and `update()` run), Decisions 4 and 5 (code of the project in the two phases), Decision 6 (`SET(callable)` and custom handlers run), Decision 7 (`Await`) and Decision 10; decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 
 ## Context
 Plan §4.4 lists `Collector.collect` among the Django code that runs queries while it builds its
@@ -184,6 +182,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    `adelete(obj)` is called, before it returns its coroutine; the caller calls the model's own
    method. Inside such a method, `aq(Model.objects.filter(pk=self.pk)).adelete()` deletes the row
    (Django's `QuerySet.delete` does not call `Model.delete` either).*
+   *Clarified 2026-12-25 by [ADR-0019](0019-async-model.md) (#120, PR #125): the `adelete()` of the mixin
+   `AsyncModel` is not such an override.*
    *Amended 2026-12-25 (#132, PR #137): each of these overrides may have a declared async version, which is then called; `adelete_base(self)` and
    `aq_base(self).adelete()` are what Django's `super().delete()` is. Without one the refusals stand, and a `_raw_delete()` that a cascade reaches has no way out ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4, 8, 9).*
    Instances reached by cascade are deleted without calling
@@ -436,6 +436,9 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       QuerySet object, whose cache that delete emptied, evaluates it in the caller's fetch mode
       (a lazy access then raises `SynchronousOnlyOperation` instead of `FieldFetchBlocked`; the
       rows are Django's);
+    - *Clarified 2026-12-25 by [ADR-0016](0016-django-connection-guard.md) (PR #114): what a sync receiver writes on Django's connection inside the
+      delete's transaction is refused (`TransactionEscapeError`, which rolls the delete back) and what it reads there warns,
+      unless `allow_django_connection()` is open; the item below describes that case;*
     - receivers (direction 1, [ADR-0001](0001-connection-ownership.md) Decision 9): sync receivers
       run in a thread on Django's sync connection, outside the delete's transaction, so their
       writes are not rolled back with it, Django's `transaction.on_commit` runs immediately there,

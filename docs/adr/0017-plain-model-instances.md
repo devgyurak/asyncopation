@@ -1,13 +1,13 @@
 # ADR-0017: Instances of a plain model are built without `Model.__init__`
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Deciders: maintainer (@devgyurak) - decided on 2026-12-24 that faster object building goes into 0.1.0 (#118);
-  acceptance of this text is to be confirmed by the maintainer
+  acceptance of this text was given by the maintainer on 2026-12-25
 - Architect review: not run; reviewed with the code in the PR
 - Clarifies: [ADR-0002](0002-pipeline-contracts.md) Decision 4 (the materializer ends in `Model.from_db`: for a plain
   model it ends in the function of Decision 1) and [ADR-0010](0010-async-fetch-modes-afetch.md) Consequences (the 10%
-  threshold, see Consequences below). The marks in those ADRs are added when this one is Accepted.
+  threshold, see Consequences below). The marks in those ADRs were added when this one was accepted (2026-12-25).
 
 ## Context
 Building the instances is the largest part of the CPU time of a list. `Model.from_db` calls the class with every
@@ -69,9 +69,8 @@ Option B.
   CPU-time ratios of 1.09-1.11 before this change and 1.15-1.17 after it, in-process and on a busy machine; the reviewer
   measured 1.03 and 1.09 (0.1 µs per instance). Both agree on the direction: the peers did not become slower, the
   rest became faster, and the total with peers is about 40% lower than before. The gate itself is the wall-clock row
-  `fetch_mode.materialize1000` of `make bench-micro`, and is measured on a quiet machine with the baselines of #24. This ADR
-  proposes to keep the peers. The benchmark and its threshold are unchanged; whether to keep, raise or restate the
-  threshold is the maintainer's decision.
+  `fetch_mode.materialize1000` of `make bench-micro`, and is measured on a quiet machine with the baselines of #24. The
+  maintainer decided on 2026-12-25 to keep the peers, and the benchmark and its threshold as they are.
 
 ## Validation
 - `tests/unit/engine/test_plain_instances.py`: the raw `__dict__` and `_state.__dict__` of the instances and of their related

@@ -63,14 +63,15 @@ Work is tracked on GitHub: one milestone per phase, one issue per roadmap item, 
 Humans decide: accepting ADRs, changing guards/rules, updating benchmark baselines, releases.
 
 Branches: work happens on `<prefix>/<kebab-summary>` branches cut from `develop` and is PR'd
-into `develop`. GitHub settings and rulesets enforce the rules:
+into `develop`. GitHub settings and rulesets enforce the rules, except that a PR into another
+branch only gets a failed check (`pr-target.yml`):
 - Issues are open to everyone, pull requests only to collaborators ([CONTRIBUTING](../CONTRIBUTING.md)).
 - Every PR targets `develop`, also one that builds on another; only the release PR (`develop` -> `main`) targets `main`.
-- Nobody can push to `develop` or `main` directly, and only the maintainer (@devgyurak) can merge.
+- Nobody can push to `develop` or `main` directly, and only the maintainer (@devgyurak) can merge into them.
 - Only the maintainer can create, move or delete tags. Releases are `vX.Y.Z` tags on `main`; pushing one
   publishes it (section 8).
 
- CI (`ci.yml`) runs on every pull
+CI (`ci.yml`) runs on every pull
 request and on pushes to `develop` and `main`, so back-merges and bypass merges are checked too. Its `proxy` job
 (measurements and part of the suite behind PgBouncer and ProxySQL, ADR-0015) runs on those pushes and on
 pull requests labelled `proxy`: label one that touches `drivers/`, `connection/` or the proxy services. Commit/PR titles use one prefix:
@@ -170,8 +171,8 @@ PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pul
 2. On PyPI, add a trusted publisher for `django-asyncopation` (this repository, workflow `release.yml`,
    environment `pypi`).
 
-The tag ruleset (section 2) exists since 2026-12-26. It matters here because the checks above run from the
-tagged commit's own copy of the workflow: whoever can push a tag could tag a commit without them.
-
 A pushed tag then waits for the review; check that the run's commit is the release merge on `main` before
 approving it.
+
+The tag ruleset (section 2) has been in place since 2026-12-26. The checks above run from the tagged commit's own
+copy of the workflow, so without the ruleset whoever can push a tag could tag a commit that lacks them.

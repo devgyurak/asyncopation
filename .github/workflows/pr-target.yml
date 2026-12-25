@@ -1,10 +1,12 @@
 name: Pull request target
 
 # Every pull request targets develop; only the release pull request (develop -> main) targets main,
-# which branch-policy.yml checks. This runs for any other target, and always fails.
+# which branch-policy.yml checks. No ruleset can block another target, so this only shows a failed
+# check. `edited` runs it again when the target changes. GitHub starts no run while a pull request
+# has conflicts.
 on:
   pull_request:
-    branches-ignore: [main, develop]
+    types: [opened, reopened, synchronize, edited]
 
 permissions: {}
 
@@ -13,9 +15,14 @@ jobs:
     name: pull requests target develop
     runs-on: ubuntu-latest
     steps:
-      - name: refuse the target
+      - name: check the target
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          echo "::error::Pull requests must target develop (got '$BASE_REF')."
-          exit 1
+          case "$BASE_REF" in
+            develop | main) echo "the target is $BASE_REF" ;;
+            *)
+              echo "::error::Pull requests must target develop (got '$BASE_REF')."
+              exit 1
+              ;;
+          esac

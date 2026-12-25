@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=12604aa50d7a -->
+<!-- i18n: source=docs/workflow.md source-sha256=0e3570fec926 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -63,10 +63,11 @@ AGENTS.md 인덱스 블록                               Codex, Pi (Claude는 CL
 사람이 결정하는 것: ADR 승인, 가드/규칙 변경, 벤치마크 기준선 갱신, 릴리스.
 
 브랜치: 작업은 `develop`에서 딴 `<prefix>/<kebab-summary>` 브랜치에서 하고 `develop`으로 PR을
-보낸다. 다음 규칙은 GitHub 설정과 ruleset으로 강제된다:
+보낸다. 다음 규칙은 GitHub 설정과 ruleset으로 강제된다. 다만 다른 브랜치로 연 PR은 막히지 않고 검사 실패로만
+표시된다(`pr-target.yml`):
 - 이슈는 누구나 열 수 있고, PR은 collaborator만 열 수 있다([CONTRIBUTING](../CONTRIBUTING.md)).
 - 모든 PR은 `develop`을 대상으로 한다. 다른 PR 위에 쌓은 PR도 마찬가지다. `main`을 대상으로 하는 것은 릴리스 PR(`develop` -> `main`)뿐이다.
-- `develop`과 `main`에는 누구도 직접 푸시할 수 없고, 머지는 메인테이너(@devgyurak)만 할 수 있다.
+- `develop`과 `main`에는 누구도 직접 푸시할 수 없고, 두 브랜치로의 머지는 메인테이너(@devgyurak)만 할 수 있다.
 - 태그는 메인테이너만 만들고 옮기고 지울 수 있다. 릴리스는 `main`의 `vX.Y.Z` 태그이고, 태그를 푸시하면
   배포된다(8절).
 
@@ -165,8 +166,8 @@ README만 보여준다), 빌드하고, wheel을 한 번 설치해 보고, PyPI�
 2. PyPI에서 `django-asyncopation`의 trusted publisher를 추가한다(이 저장소, 워크플로 `release.yml`, 환경
    `pypi`).
 
-태그 ruleset(2절)은 2026-12-26부터 있다. 위의 검사는 태그가 가리키는 커밋에 들어 있는 워크플로로 실행되므로,
-태그를 푸시할 수 있는 사람은 검사가 빠진 커밋에 태그를 달 수도 있어서 필요하다.
-
 그러면 태그를 푸시해도 검토를 기다린다. 승인하기 전에 실행의 커밋이 `main`의 릴리스 머지 커밋인지
 확인한다.
+
+태그 ruleset(2절)은 2026-12-26부터 적용돼 있다. 위의 검사는 태그가 가리키는 커밋에 들어 있는 워크플로로 실행되기
+때문에, 이 ruleset이 없으면 태그를 푸시할 수 있는 사람이 검사를 뺀 커밋에 태그를 달 수 있다.

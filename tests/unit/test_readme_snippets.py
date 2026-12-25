@@ -17,6 +17,7 @@ from tests.support.readme import (
     page_snippets,
     run_snippets,
     section_snippets,
+    snippets_not_in_the_example,
     unknown_imports,
 )
 
@@ -55,6 +56,16 @@ def test_the_translation_has_the_same_code(page):
     source, translation = code_without_comments(page), code_without_comments(korean(page))
     # then
     assert translation == source
+
+
+def test_the_code_of_the_api_frameworks_is_that_of_the_tested_example():
+    # given
+    page = "docs/guide/api-frameworks.md"
+    # when
+    strangers = snippets_not_in_the_example(page)
+    # then
+    assert len(page_snippets(page)) >= 7
+    assert strangers == []
 
 
 @pytest.mark.parametrize("page", PAGE_NAMES)

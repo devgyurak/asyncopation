@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=d2373c29ee0e -->
+<!-- i18n: source=README.md source-sha256=f9d00330a0b9 -->
 <div align="center">
 
 <p>
@@ -41,7 +41,7 @@ await books[0].afetch("author")  # 이 책들 모두의 저자를 쿼리 한 번
 ```
 
 > [!WARNING]
-> **상태: pre-alpha.** 읽기, 관계 로드, 쓰기, 삭제, 트랜잭션이 동작하며 PostgreSQL, MySQL, MariaDB에서 Django 자체의
+> **상태: 알파(alpha).** 읽기, 관계 로드, 쓰기, 삭제, 트랜잭션이 동작하며 PostgreSQL, MySQL, MariaDB에서 Django 자체의
 > 결과와 비교해 테스트한다. API는 바뀔 수 있다.
 > [알려진 제한](docs/guide/migration-KO.md#알려진-제한)과 [계획](docs/design/plan-KO.md) 참고.
 

@@ -148,7 +148,8 @@ for the next Django minor is a minor release. Alpha, beta and release candidates
 
 **CHANGELOG.** A pull request that changes what users see adds its entry under `## [Unreleased]`. The
 release pull request turns that heading into `## [X.Y.Z] - <date>` and adds a new empty
-`## [Unreleased]` above it.
+`## [Unreleased]` above it. The section of 0.1.0 is written as release notes instead; its entries are in
+[development-log-0.1.0.md](development-log-0.1.0.md).
 
 **Steps** (the maintainer; agents never tag):
 1. A pull request into `develop` dates the CHANGELOG section. It must stay below 100,000 characters (a

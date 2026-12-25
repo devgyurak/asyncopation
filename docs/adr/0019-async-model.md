@@ -51,7 +51,7 @@ Option C.
      a class of another package has a `save()` only. There is no such mark for the other two methods; a twin that does the
      work itself, with `aq(...)` in place of `super()`, never reaches the check;
      *Amended 2026-12-25 (#132, PR #137): the mark, now `@async_override`, works for `adelete()` too, for one override like a twin; `adelete_base()` makes
-     the same check. A twin stands for an override only while it runs: a method of another name that calls `super().adelete()` goes on behind its class, and an override there is refused
+     the same check. A twin stands for an override only while it runs: a method of another name that calls `super().adelete()` goes on behind its class, and an override there is refused. The class is that of the code which makes the call, not of the one that awaits it
      ([ADR-0023](0023-declared-async-overrides.md) Decision 3);*
    - an `asave()` marked with `@asave_override` in a class behind the mixin is called, with the arguments that were given;
    - any other twin in a class behind the mixin is refused: it would end in Django's method.

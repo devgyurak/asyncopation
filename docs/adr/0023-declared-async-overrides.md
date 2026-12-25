@@ -77,7 +77,8 @@ Option A.
    - **`behind=ThatClass`** names it instead, as `super(ThatClass, obj)` does. A call that is written in none of the classes and names none is refused when they have a version, and so is one in methods that one factory made for several of them;
    - all of them raise `NotImplementedError` when they would skip a `<name>()` that no version stands for, among the classes between the caller and the next version. A version stands for one override: that of its own class, or of the nearest class it derives from,
      and **only while it runs**: a method of another name (`aretire()` that calls `aq_base(self).adelete()`), and a call with `behind=`, go on behind their class, and an override there needs a version there. Which versions run is read from the calls that wait
-     for the base function. **`asave()` is the exception**: a marked
+     for the base function; a version in front that awaits it in another task (`asyncio.wait_for()`, a task group) is not seen, and an inherited override that only it stands for is refused. **An override in front of the caller**, which Python has gone past to reach
+     the version (`obj.adelete()` of a subclass that overrides `delete()` only), needs a version too, its own or one in front of it, whatever runs. **`asave()` is the exception**: a marked
      one stands for every `save()` behind it that has no version (ADR-0014 Decision 2, ADR-0019 Decision 3), because a `save()` of another package has no other way out. `asave_base()` still goes on to a marked `asave()` behind it;
    - an unmarked `a<name>()` behind the caller is refused, except in a class that derives from `AsyncModel`, whose methods end in the mixin's: there `super().asave()` and `super().adelete()` are the base implementation too (ADR-0019). In every other class
      `super().a<name>()` ends in Django's own, which runs in a thread;

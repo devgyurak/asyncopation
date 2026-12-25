@@ -287,6 +287,26 @@ def goes_on(klass: Any, obj: Any) -> Any:
     return parent(klass, obj)
 
 
+def _unversioned(
+    classes: tuple[type, ...],
+    overrides: list[tuple[int, type, Any]],
+    versions: dict[int, Any],
+    stands_for_all: Callable[[Any], bool],
+) -> type | None:
+    """The first class whose override none of ``versions`` (by position) stands for. One stands for the override of
+    its own class or of one that class derives from; with ``stands_for_all`` for each that is not in front of it."""
+    left = set(versions)
+    for position, klass, _ in overrides:
+        if any(at <= position and stands_for_all(versions[at]) for at in versions):
+            continue
+        # Every version that could be the one of this override is spent: which of them it is, nobody can tell.
+        rest = {at for at in left if not issubclass(classes[at], klass)}
+        if rest == left:
+            return klass
+        left = rest
+    return None
+
+
 def next_version(
     classes: tuple[type, ...],
     name: str,
@@ -306,8 +326,8 @@ def next_version(
     follows. ``NotImplementedError`` when a method in between would be skipped without a word:
 
     - an ``a<name>()`` that does not end in Asyncopation (``counts``);
-    - a ``<name>()`` without a version, which ``super()`` would run. A version that runs stands for one of them, of
-      its own class or of one that class derives from (``stands_for_all``: for each);
+    - a ``<name>()`` that ``super()`` would run and no running version stands for;
+    - a ``<name>()`` in front of the caller that no version stands for: the synchronous call would have begun there;
     - any version, when the call is written in none of the classes.
 
     ``ignored`` classes have no version, ``is_ported`` is an override that the base implementation runs, and
@@ -331,23 +351,21 @@ def next_version(
             f" {unmarked}"
         )
     end = len(classes) if following is None else following[0]
-    standing = [
-        classes[at] for at in place.running if counts(classes[at], vars(classes[at])[f"a{name}"])
-    ]
-    if any(stands_for_all(vars(klass)[f"a{name}"]) for klass in standing):
-        overrides = []
+    counted = {at: version for at, klass, version in versions if counts(klass, version)}
+    # Behind the caller a version stands for an override only while it runs. In front of it `obj.a<name>()` has gone
+    # past every override up to the first version, and Python's `super()` past those up to the next, unseen.
     start = min(place.running) if place.running else place.position + 1
-    if place.running and not any(at < start for at, _, _ in versions):
-        start = 0  # `obj.a<name>()` reaches the first version past an override in front of it
-    for _, klass, _ in (found for found in overrides if start <= found[0] < end):
-        # Every version that could be the one of this override is spent: which of them it is, nobody can tell.
-        left = [known for known in standing if not issubclass(known, klass)]
-        if left == standing:
-            raise NotImplementedError(
-                f"{called}: {klass.__qualname__} overrides {name}(), which `super().{name}()` runs, and no async"
-                f" version stands for it; {advice(klass)}"
-            )
-        standing = left
+    front = [found for found in overrides if found[0] < place.position]
+    behind = [found for found in overrides if start <= found[0] < end]
+    passed = _unversioned(classes, front, counted, stands_for_all) or _unversioned(
+        classes, behind, {at: counted[at] for at in place.running if at in counted}, stands_for_all
+    )
+    if passed is not None:
+        raise NotImplementedError(
+            f"{called}: {passed.__qualname__} overrides {name}(), and no async version stands for it here"
+            f" (one counts while it runs: it calls the base implementation in its a{name}() itself); "
+            + advice(passed)
+        )
     return None if following is None else classes[following[0] - 1]
 
 

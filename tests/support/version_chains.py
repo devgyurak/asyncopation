@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.db import models
 
 from asyncopation import (
@@ -108,6 +109,15 @@ class Hooking(Hooked):
         if "hook" not in LOG:
             LOG.append("hook")
             await aq_base(self).adelete()
+
+
+class PastItsOwn(SoftQuerySet):
+    """`super().delete()` in another method leaves the class's own `delete()` out, as it should."""
+
+    delete = _never
+
+    async def aretire(self) -> Any:
+        return await aq_base(self).adelete()
 
 
 class NoOverrideOfItsOwn(SoftQuerySet):
@@ -307,6 +317,59 @@ class AuditedStandsForLegacy(AuditMixin, Legacy):
 
     async def aretire(self) -> Any:
         return await aq_base(self).adelete()
+
+
+class NamesTheClassBehind(StandsForLegacy):
+    """`super(StandsForLegacy, self).delete()`: its version stands for nothing behind the class it names."""
+
+    @async_override
+    async def adelete(self) -> Any:
+        return await aq_base(self, behind=StandsForLegacy).adelete()
+
+
+async def _of_another_object() -> Any:
+    return await AuditMixin.adelete(CallsAFunctionForAnother(HardChild))
+
+
+class CallsAFunctionForAnother(AuditedStandsForLegacy):
+    """The version of the other object did not run: this one, on the stack, does not count for it."""
+
+    @async_override
+    async def adelete(self) -> Any:
+        return await _of_another_object()
+
+
+class LeavesItToAMethod(models.QuerySet):
+    """Both spellings; the base function is called in a method of another name."""
+
+    delete = _never
+
+    @async_override
+    async def adelete(self) -> Any:
+        return await self.adelete_rows()
+
+    async def adelete_rows(self) -> Any:
+        return await aq_base(self).adelete()
+
+
+class SyncOnlyInFront(LeavesItToAMethod):
+    """Python calls the inherited `adelete()`, past this one."""
+
+    delete = _never
+
+
+class SyncOnlyMixin:
+    delete = _never
+
+
+class PastAMixin(SyncOnlyMixin, LeavesItToAMethod):
+    """Python's `super()` goes to the next `adelete()`, past the mixin's `delete()`."""
+
+    delete = _never
+
+    @async_override
+    async def adelete(self) -> Any:
+        return await super().adelete()
 
 
 class WrappedByTheNext(models.QuerySet):
@@ -534,6 +597,83 @@ class StandsForLegacyAsyncModel(AsyncModel, LegacyModel):
         return await super().adelete()
 
 
+class HelpedModel(Named):
+    """Both spellings, with the base functions in methods of another name."""
+
+    Meta = _meta(abstract=True)
+
+    delete = _never
+    save = _never
+
+    @async_override
+    async def adelete(self, **kwargs: Any) -> Any:  # ty: ignore[incompatible-method-override]
+        return await self.adelete_row()
+
+    async def adelete_row(self) -> Any:
+        return await adelete_base(self)
+
+    @async_override
+    async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
+        await asave_base(self, **kwargs)
+
+
+class SyncOnlyModel(HelpedModel):
+    Meta = _meta()
+
+    delete = _never
+    save = _never
+
+
+class TimedAsyncModel(AsyncModel, Named):
+    """The coroutine of the mixin runs in another task than the one that asked for it."""
+
+    Meta = _meta(abstract=True)
+
+    delete = _never
+
+    async def adelete(self, **kwargs: Any) -> Any:
+        LOG.append("timed")
+        return await asyncio.wait_for(super().adelete(**kwargs), 5)
+
+    @async_override
+    async def asave(self, **kwargs: Any) -> None:
+        await super().asave(**kwargs)
+
+
+class Timed(TimedAsyncModel):
+    Meta = _meta()
+
+
+class SyncOnlyAsyncModel(TimedAsyncModel):
+    Meta = _meta()
+
+    delete = _never
+    save = _never
+
+
+class AsksForAnother(AsyncModel, LegacyModel):
+    """`hard()` returns the coroutine of `super()`, which the version of another object awaits."""
+
+    Meta = _meta()
+
+    async def adelete(self, **kwargs: Any) -> Any:
+        return await _of(AsksForAnother).hard()
+
+    def hard(self) -> Any:
+        return super().adelete()
+
+
+class MarkedUser(AbstractBaseUser):
+    """`AbstractBaseUser.save()` is ported, so no version has to stand for it."""
+
+    name = models.CharField(max_length=20)
+
+    Meta = _meta()
+
+    async def publish(self) -> None:
+        await asave_base(self, force_update=True)
+
+
 class NewerDelete(SoftModel):
     Meta = _meta()
 
@@ -708,6 +848,18 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
         lambda: asave_base(_of(HardChild), force_update=True, behind=SoftModel),
         Chain([], ["UPDATE relation_refusals_hardchild"]),
     ),
+    "queryset-method-past-the-override-of-its-class": (
+        lambda: PastItsOwn(HardChild).aretire(),
+        Chain(["soft", "soft update"], ["UPDATE relation_refusals_hardchild"]),
+    ),
+    "model-whose-save-is-ported": (
+        lambda: _of(MarkedUser).publish(),
+        Chain([], ["UPDATE relation_refusals_markeduser"]),
+    ),
+    "async-model-awaited-in-another-task": (
+        lambda: _of(Timed).adelete(),
+        Chain(["timed"], ["DELETE relation_refusals_timed"]),
+    ),
     "async-model-twin-below-a-twin": (
         lambda: adelete(_of(TwinBelowATwin)),
         Chain(["twin below", "twin"], ["DELETE relation_refusals_twinofthemixin"]),
@@ -753,7 +905,8 @@ CHAINS: dict[str, tuple[Callable[[], Awaitable[Any]], Chain]] = {
 }
 """Name: (call, the versions that run and the statements)."""
 NOT_WRITTEN = r"written in a method of these classes, .* `behind={}`"
-LEGACY = r"Legacy{0} overrides {1}\(\), which `super\(\)\.{1}\(\)` runs"
+LEGACY = r"Legacy{0} overrides {1}\(\), and no async version stands for it here"
+IN_FRONT = r"{0} overrides {1}\(\), and no async version stands for it here"
 REFUSED: dict[str, tuple[Callable[[], Awaitable[Any]], str]] = {
     "queryset": (
         lambda: through_a_function(SoftQuerySet(HardChild)),
@@ -783,6 +936,42 @@ REFUSED: dict[str, tuple[Callable[[], Awaitable[Any]], str]] = {
     "override-behind-a-method-the-version-calls": (
         lambda: aq(LeavesItToAnotherMethod(HardChild)).adelete(),
         LEGACY.format("", "delete"),
+    ),
+    "override-behind-the-class-a-version-names": (
+        lambda: NamesTheClassBehind(HardChild).adelete(),
+        LEGACY.format("", "delete"),
+    ),
+    "override-behind-a-version-of-another-object": (
+        lambda: CallsAFunctionForAnother(HardChild).adelete(),
+        LEGACY.format("", "delete"),
+    ),
+    "override-in-front-of-a-method-the-version-calls": (
+        lambda: SyncOnlyInFront(HardChild).adelete(),
+        IN_FRONT.format("SyncOnlyInFront", "delete"),
+    ),
+    "override-python-s-super-went-past": (
+        lambda: PastAMixin(HardChild).adelete(),
+        IN_FRONT.format("SyncOnlyMixin", "delete"),
+    ),
+    "override-of-a-model-in-front-of-a-method-the-version-calls": (
+        lambda: _of(SyncOnlyModel).adelete(),
+        IN_FRONT.format("SyncOnlyModel", "delete"),
+    ),
+    "override-of-save-in-front-of-a-marked-asave": (
+        lambda: _of(SyncOnlyModel).asave(),
+        IN_FRONT.format("SyncOnlyModel", "save"),
+    ),
+    "override-of-an-async-model-in-front-of-another-task": (
+        lambda: _of(SyncOnlyAsyncModel).adelete(),
+        IN_FRONT.format("SyncOnlyAsyncModel", "delete"),
+    ),
+    "override-of-save-of-an-async-model-in-front-of-a-marked-asave": (
+        lambda: _of(SyncOnlyAsyncModel).asave(),
+        IN_FRONT.format("SyncOnlyAsyncModel", "save"),
+    ),
+    "override-behind-a-method-that-returns-the-coroutine": (
+        lambda: _of(AsksForAnother).adelete(),
+        IN_FRONT.format("LegacyModel", "delete"),
     ),
     "override-behind-a-method-of-a-class-between": (
         lambda: InFrontOfTheHelper(HardChild).aretire(),

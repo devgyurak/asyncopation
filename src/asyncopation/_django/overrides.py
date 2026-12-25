@@ -16,7 +16,6 @@ from django.db.models import Model
 from asyncopation._django.versions import (
     Caller,
     Place,
-    caller_of,
     is_marked,
     next_version,
     place_of,
@@ -149,9 +148,9 @@ def next_twin(
 
 
 def next_behind_the_mixin(
-    model: Any, sync: str, frame: Any, *, is_ported: Callable[[Any], bool] = lambda own: False
+    model: Any, sync: str, caller: Caller, *, is_ported: Callable[[Any], bool] = lambda own: False
 ) -> bool:
-    """Whether ``AsyncModel.a<sync>()``, called in ``frame``, hands over to a version of a class behind it. The
+    """Whether ``AsyncModel.a<sync>()``, called by ``caller``, hands over to a version of a class behind it. The
     refusals are those of ``a<sync>_base()``. Without an ``a<sync>()`` in front of the mixin it is the method of the
     model itself that is called, wherever the call stands."""
     classes, what = model.__mro__, f"a{sync}()"
@@ -162,7 +161,7 @@ def next_behind_the_mixin(
     if front:
         # `super()` arrives here from the last of them, or from a class between that and the mixin.
         within = range(front[-1], mixin)
-        found = place_of(classes, sync, caller_of(frame, classes), what, within=within)
+        found = place_of(classes, sync, caller, what, within=within)
         place = found or Place(front[-1])
     return _next(model, sync, what, place, is_ported) is not None
 

@@ -9,6 +9,8 @@ from tests.support.deletion.live_own_code import (
     ERRORS,
     compare,
     failed_after_the_sentinel,
+    most_connections_at_once,
+    stopped_in_a_declared_update,
 )
 
 
@@ -49,3 +51,20 @@ async def test_what_an_async_version_wrote_stays_unless_a_block_is_open(delete_e
     error, accounts = await failed_after_the_sentinel(block=block)
     # then
     assert (error, accounts) == ("DoesNotExist", left)
+
+
+async def test_a_deletion_holds_no_connection_while_an_async_version_queries(delete_env):
+    # when: otherwise a pool of one would wait for itself
+    connections = await most_connections_at_once()
+    # then
+    assert connections == 1
+
+
+@pytest.mark.parametrize(
+    ("how", "error"), [("error", "UpdateFailed"), ("cancellation", "CancelledError")]
+)
+async def test_a_deletion_stopped_in_a_declared_update_is_rolled_back(delete_env, how, error):
+    # when
+    outcome = await stopped_in_a_declared_update(how)
+    # then
+    assert outcome == (error, True, True, True)

@@ -4,14 +4,16 @@ the result, the objects, the rows, the signals and the statements."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from asyncopation import adelete, aq, async_atomic
+from asyncopation import adelete, aq, async_atomic, intercept
 from harness.catalog.models import Account, Post, Reply, SoftNote, Touched, Vote
 from tests.support.seeded import in_sync
-from tests.support.writes.live import PK, Method, Pair, compare_build
+from tests.support.transaction.live_sql import baseline_snapshot, pool_snapshot, settled_snapshot
+from tests.support.writes.live import PK, Method, Pair, _raw_rows, compare_build
 
 TABLES: tuple[Any, ...] = (Account, Post, Reply, Vote, Touched, SoftNote)
 
@@ -144,3 +146,55 @@ async def failed_after_the_sentinel(*, block: bool) -> tuple[str, list[str]]:
     error = await error_of(delete)
     names = await aq(Account.objects.order_by("name").values_list("name", flat=True)).alist()
     return type(error).__name__, names
+
+
+async def most_connections_at_once() -> int:
+    """The most connections in use while a statement of a deletion runs, the queries of an async version included."""
+    account = await in_sync(lambda: _posts(sentinel=False))
+    await baseline_snapshot()
+    in_use: list[int] = []
+
+    async def counting(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        in_use.append(pool_snapshot().in_use)
+        return await execute(sql, params, many, context)
+
+    with intercept(counting):
+        await adelete(account)
+    return max(in_use)
+
+
+class UpdateFailed(Exception):
+    pass
+
+
+async def stopped_in_a_declared_update(how: str) -> tuple[str, bool, bool, bool]:
+    """A deletion whose ``aupdate()`` version of a related QuerySet class is stopped at its statement, by an error
+    or a cancellation: the error, whether the version was reached, whether the rows are as before, and whether every connection came
+    back."""
+    account = await in_sync(_touched)
+    before = await in_sync(lambda: _raw_rows(TABLES))
+    pool_before = await baseline_snapshot()
+    reached = asyncio.Event()
+
+    async def stopping(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        if sql.startswith("UPDATE") and "touched" in sql:
+            reached.set()
+            if how == "error":
+                raise UpdateFailed
+            await asyncio.Event().wait()
+        return await execute(sql, params, many, context)
+
+    async def delete() -> None:
+        with intercept(stopping):  # entered in the task: leaving it removes the registration
+            await adelete(account)
+
+    task = asyncio.create_task(delete())
+    await asyncio.wait(
+        [task, asyncio.create_task(reached.wait())], timeout=10, return_when=asyncio.FIRST_COMPLETED
+    )
+    if how == "cancellation":
+        task.cancel()
+    (outcome,) = await asyncio.gather(task, return_exceptions=True)
+    after = await in_sync(lambda: _raw_rows(TABLES))
+    settled = await settled_snapshot(pool_before)
+    return type(outcome).__name__, reached.is_set(), after == before, settled == pool_before

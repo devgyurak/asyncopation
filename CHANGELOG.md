@@ -4,7 +4,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-25
+## [0.1.0] - 2026-12-26
 
 ### Changed
 - Loading a relation of many rows (`afetch()`, `prefetch_related()` over a foreign key or one-to-one field) builds the filter of the related rows without an expression per key: compiling the filter of 1000 keys (not the whole load) takes about a ninth of the CPU time. The SQL and the parameters are the same (#117).

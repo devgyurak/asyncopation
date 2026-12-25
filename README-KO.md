@@ -1,37 +1,68 @@
-<!-- i18n: source=README.md source-sha256=c5dcbae0926e -->
-<h1>
+<!-- i18n: source=README.md source-sha256=08d6aa036ed3 -->
+<div align="center">
+
+<p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/devgyurak/asyncopation/develop/branding/logo/asyncopation-horizontal-on-dark.svg">
     <img alt="Asyncopation" src="https://raw.githubusercontent.com/devgyurak/asyncopation/develop/branding/logo/asyncopation-horizontal-color.svg" width="440">
   </picture>
-</h1>
+</p>
 
-Django ORM을 위한 진짜 비동기 실행 계층. SQL은 여전히 Django가 만들고, Asyncopation은 `sync_to_async`로 스레드를 쓰는
-대신 네이티브 async 드라이버(PostgreSQL은 psycopg 3, MySQL과 MariaDB는 asyncmy)로 실행한다.
+**Django ORM을 위한 진짜 비동기 실행 계층**
+
+[빠른 시작](#빠른-시작) · [가이드](#가이드) · [Django async ORM에서 옮겨오기](docs/guide/migration-KO.md) · [API 참조](docs/guide/reference-KO.md) · [English](README.md)
+
+[![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)
+[![Django 6.1](https://img.shields.io/badge/django-6.1-4A515B)](docs/guide/migration-KO.md#알려진-제한)
+[![라이선스: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-4A515B)](LICENSE)
+
+<br>
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/devgyurak/asyncopation/develop/docs/images/gather-dark.svg">
+    <img alt="asyncio.gather() 하나에 담긴 쿼리 세 개: Django의 async ORM은 스레드 하나에서 차례로, Asyncopation은 각자의 연결에서 동시에 실행한다" src="https://raw.githubusercontent.com/devgyurak/asyncopation/develop/docs/images/gather-light.svg" width="760">
+  </picture>
+</p>
+
+<sub><code>asyncio.gather()</code> 하나에 담긴 쿼리 세 개. 측정값이 아니라 도식이다.</sub>
+
+<br>
+
+</div>
+
+SQL은 여전히 Django가 만든다. Asyncopation은 `sync_to_async`로 스레드를 쓰는 대신 네이티브 async 드라이버(PostgreSQL은
+psycopg 3, MySQL과 MariaDB는 asyncmy)로 실행한다.
 
 ```python
 books = await Book.aobjects.filter(published=True).alist()  # 네이티브 async I/O
 await books[0].afetch("author")  # 이 책들 모두의 저자를 쿼리 한 번으로 로드한다
 ```
 
+> [!WARNING]
 > **상태: pre-alpha.** 읽기, 관계 로드, 쓰기, 삭제, 트랜잭션이 동작하며 PostgreSQL, MySQL, MariaDB에서 Django 자체의
 > 결과와 비교해 테스트한다. 다대다 쓰기(`aadd()`, `aset()`)와 `raw()`는 아직 구현되지 않았다. API는 바뀔 수 있다.
 > [알려진 제한](docs/guide/migration-KO.md#알려진-제한)과 [계획](docs/design/plan-KO.md) 참고.
 
-| | |
-|---|---|
-| PyPI | `django-asyncopation` |
-| import | `asyncopation` |
-| 요구 사항 | Python 3.12+, Django 6.1, asgiref 3.13+, ASGI |
-| 이름 | *syncopation*(당김음, 엇박의 리듬) + *async*. Django Reinhardt에 대한 오마주 |
+## 주요 특징
 
-번역: [영어](README.md)
+- **정말로 동시에 실행되는 쿼리.** 트랜잭션 밖이라면 `asyncio.gather()` 안의 쿼리는 저마다 풀에서 연결을 하나씩 받는다.
+- **익숙한 ORM 그대로.** 모델, 마이그레이션, 매니저, QuerySet은 그대로이고, 결과는 PostgreSQL, MySQL, MariaDB에서 동기 ORM과
+  비교해 테스트한다.
+- **숨은 쿼리 없음.** 로드하지 않은 관계는 예외를 낸다. `afetch()`는 결과의 모든 객체에 대해 관계를 쿼리 한 번으로 로드한다.
+- **비동기 트랜잭션.** `async_atomic`은 세이브포인트와 `on_commit`을 지원하고, 블록을 벗어날 Django 자체의 쓰기는 예외를 낸다.
+- **뷰 하나씩 옮기기.** 동기 ORM과 나란히 동작하며, `aq()`는 고칠 수 없는 모델의 것까지 어떤 QuerySet이든 감싼다.
 
 ## 빠른 시작
+
+**1. 설치한다.** Python 3.12+, Django 6.1, asgiref 3.13+와 ASGI 서버가 필요하다.
 
 ```bash
 pip install "django-asyncopation[postgresql]"  # MySQL과 MariaDB는 [mysql]
 ```
+
+**2. 앱을 추가하고 ASGI 애플리케이션을 감싼다.**
 
 ```python
 # settings.py: DATABASES는 그대로 둔다
@@ -47,6 +78,8 @@ application = LifespanApp(get_asgi_application())
 개발할 때도 ASGI 서버로 실행한다(`uvicorn mysite.asgi:application --reload`). `manage.py runserver`는 WSGI라서 요청마다 새 풀을
 연다([설정](docs/guide/setup-KO.md)).
 
+**3. 모델에 async 매니저를 단다.**
+
 ```python
 # models.py
 from asyncopation import AsyncFetch, AsyncObjects
@@ -61,6 +94,8 @@ class Book(models.Model):
     aobjects = AsyncObjects()
     afetch = AsyncFetch()
 ```
+
+**4. 쿼리한다.**
 
 ```python
 # views.py
@@ -88,6 +123,7 @@ async def rename(request, pk):
 고칠 수 없는 모델은 `aq(User.objects.filter(...))`로 쓴다. 로드하지 않은 것은 몰래 쿼리하지 않고 예외를 낸다.
 `book.author`에는 `select_related("author")`나 `await book.afetch("author")`가 필요하다.
 
+> [!IMPORTANT]
 > **`await book.asave()`가 아니라 `await asave(book)`을 쓴다.** 앞의 것은 Django의 메서드로, 다른 연결에서 저장하므로 `async_atomic`
 > 안에서 `TransactionEscapeError`를 낸다. `book.adelete()`, `Book.objects.acreate()`, `book.tags.aadd()`도 같다
 > ([트랜잭션](docs/guide/transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)). Django의 `TestCase`를 Asyncopation과 함께 쓸 수
@@ -111,12 +147,8 @@ async def rename(request, pk):
 
 ## 개발
 
-필요 도구: [uv](https://docs.astral.sh/uv/), Docker. MySQL 차등 테스트에는 `mysqlclient` 빌드
-의존성(`brew install mysql-client pkg-config` 또는 `apt install libmysqlclient-dev`)과
-`uv sync --group mysql-sync`도 필요하다. mysqlclient가 설치되어 있으면
-`ASYNCOPATION_REQUIRE_MYSQLDB=1 uv run pytest tests/unit/django_drift tests/unit/compile`도
-실행한다. MySQL wrapper drift 스위트와 "`MySQLdb`가 로드되지 않음" 검사는 그 환경에서만 의미가 있다
-(CI는 integration job과 Django main job에서 실행한다).
+필요 도구: [uv](https://docs.astral.sh/uv/), Docker, `mysqlclient` 빌드 의존성
+(`brew install mysql-client pkg-config` 또는 `apt install libmysqlclient-dev`).
 
 ```bash
 uv sync --group mysql-sync   # dev + e2e 그룹 + mysqlclient (일반 `uv sync`는 mysqlclient를 제거한다)
@@ -131,6 +163,15 @@ make bench                  # k6 부하 테스트: WSGI vs ASGI 코어 vs Asynco
 make help                   # 나머지 전부
 ```
 
+<details>
+<summary>설정 더 보기: mysqlclient, 환경 변수, 도구</summary>
+<br>
+
+mysqlclient는 MySQL 차등 테스트에 쓰인다. 설치되어 있으면
+`ASYNCOPATION_REQUIRE_MYSQLDB=1 uv run pytest tests/unit/django_drift tests/unit/compile`도
+실행한다. MySQL wrapper drift 스위트와 "`MySQLdb`가 로드되지 않음" 검사는 그 환경에서만 의미가 있다
+(CI는 integration job과 Django main job에서 실행한다).
+
 `harness/settings.py`는 `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
 `ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL`, `ASYNCOPATION_LOG_LEVEL`을 읽는다. MySQL/MariaDB에서
 e2e lifespan 테스트는 서버를, `kill_on_cancel` 테스트는 드라이버를, 컨테이너의 root 계정
@@ -139,13 +180,13 @@ e2e lifespan 테스트는 서버를, `kill_on_cancel` 테스트는 드라이버�
 도구: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (포맷 + 린트),
 ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k6 (부하).
 
-## 코딩 에이전트와 함께 작업하기
+</details>
 
 이 저장소는 Claude Code, Codex, Pi를 1급으로 지원하도록 구성되어 있다.
 [docs/workflow-KO.md](docs/workflow-KO.md)부터 읽자. 에이전트는 [AGENTS.md](AGENTS.md)를 읽는다
 (Claude Code는 [CLAUDE.md](CLAUDE.md) 경유).
 
-## 문서
+## 프로젝트 문서
 
 - [docs/design/plan-KO.md](docs/design/plan-KO.md) - 배경, 설계, 로드맵
 - [docs/architecture.md](docs/architecture.md) - 레이어와 불변 조건
@@ -155,3 +196,11 @@ ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k
 - [branding/](branding/README.md) - 로고 파일, 색상, 사용법 (영어)
 - 원본 언어는 영어이고, 번역 문서는 `-<LANG>` 접미사를 쓴다(`README-KO.md`).
   [docs/i18n.toml](docs/i18n.toml) 참고.
+
+## 이름
+
+*syncopation*은 당김음, 엇박의 리듬이다. 앞에 *async*를 붙인 이 이름은 Django라는 이름의 유래인 기타리스트 Django Reinhardt에 대한 오마주이기도 하다.
+
+## 라이선스
+
+[BSD-3-Clause](LICENSE). 다른 프로젝트에서 가져와 고친 코드는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있다.

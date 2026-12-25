@@ -64,7 +64,7 @@ def test_the_code_of_the_api_frameworks_is_that_of_the_tested_example():
     # when
     strangers = snippets_not_in_the_example(page)
     # then
-    assert len(page_snippets(page)) >= 7
+    assert len(page_snippets(page)) >= 9
     assert strangers == []
 
 

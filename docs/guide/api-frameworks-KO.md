@@ -1,19 +1,20 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=9022cd50dac1 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=10e76288ba5b -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
-[adrf](https://github.com/em1208/adrf)(비동기 Django REST framework)의 async 뷰는 코드를 이벤트 루프에서 await한다. 그래서 `aobjects`와 `aq()`가 보통의
+[django-bolt](https://bolt.farhana.li), [adrf](https://github.com/em1208/adrf)(비동기 Django REST framework)의 async 뷰는 코드를 이벤트 루프에서 await한다. 그래서 `aobjects`와 `aq()`가 보통의
 async 뷰에서처럼 동작한다. 프레임워크가 스스로 하는 일(페이지네이션, 제네릭 뷰, 시리얼라이저 저장)은 스레드에서 Django ORM을 쓰거나 `aq()` QuerySet을 받으면
 실패한다. 이 페이지에는 그럴 때 복사해 쓸 작은 어댑터가 있다.
 
-같은 작은 API를 셋으로 각각 만든다: 책 목록, 책 하나 읽기, API 키로 책 추가하기. 코드는
-[`examples/api_frameworks`](../../examples/api_frameworks/README.md) 프로젝트에 있고 django-modern-rest 0.17, django-ninja 1.8, adrf 0.1.14(Django REST framework
+같은 작은 API를 넷으로 각각 만든다: 책 목록, 책 하나 읽기, API 키로 책 추가하기. 코드는
+[`examples/api_frameworks`](../../examples/api_frameworks/README.md) 프로젝트에 있고 django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14, adrf 0.1.14(Django REST framework
 3.18)로 PostgreSQL, MySQL, MariaDB에서 테스트한다.
 
 | | 뷰에서 `await ....alist()` | 프레임워크의 자동 기능 | 이 페이지의 요청이 스레드로 가는 횟수 |
 |---|---|---|---|
 | django-modern-rest | 됨 | 커서 페이지네이션이 `aobjects`로 그대로 동작 | 없음 |
 | django-ninja | 됨 | 아래 어댑터를 쓴 `@paginate` | 없음 |
+| django-bolt | 됨 | 아래 어댑터를 쓴 `@paginate` | 없음. bolt는 자체 서버로 돈다 |
 | adrf | 됨 | 아래 어댑터를 쓴 제네릭 뷰와 viewset | 3번: 인증, 권한, throttle을 포함한 뷰의 시작(async인 것은 루프로 돌아온다), 렌더링, 응답 닫기. viewset에서는 최대 2번 더 |
 
 이 페이지의 어떤 요청도 Django의 연결을 열지 않으며 테스트가 이를 확인한다. 횟수는 [설정](setup-KO.md#구성)의 ASGI 핸들러와 asgiref 3.13에서 성공한 요청
@@ -21,7 +22,7 @@ async 뷰에서처럼 동작한다. 프레임워크가 스스로 하는 일(페�
 
 ## 공통 부분
 
-`settings.py`와 `asgi.py`는 [설정](setup-KO.md#구성)에 나온 것에 `INSTALLED_APPS`의 `"dmr"`(django-modern-rest)와 `"rest_framework"`(adrf)를 더한 것이다. 모델에는
+`settings.py`와 `asgi.py`는 [설정](setup-KO.md#구성)에 나온 것에 `INSTALLED_APPS`의 `"dmr"`(django-modern-rest)와 `"rest_framework"`(adrf)를 더한 것이다. [django-bolt](#django-bolt)에는 `asgi.py`가 없다. 모델에는
 `aobjects`가 있다:
 
 ```python
@@ -77,10 +78,10 @@ async def add_book(title, author, user):
         return await Book.aobjects.acreate(title=title, author=author, added_by=user)
 ```
 
-셋 모두에 해당하는 규칙 네 가지:
+모두에 해당하는 규칙 네 가지:
 
 - **응답이 읽는 것을 미리 로드한다.** 스키마와 시리얼라이저는 `book.author.name` 같은 속성을 읽는다. `select_related("author")`가 없으면
-  책마다 쿼리하는 대신 `FieldFetchBlocked`가 난다. 권한 클래스가 객체에서 읽는 것도 마찬가지다. django-ninja에서는 이 에러가 pydantic `ValidationError`에 감싸여 나오므로 메시지에서
+  책마다 쿼리하는 대신 `FieldFetchBlocked`가 난다([django-bolt](#django-bolt)에는 예외가 있다). 권한 클래스가 객체에서 읽는 것도 마찬가지다. django-ninja에서는 이 에러가 pydantic `ValidationError`에 감싸여 나오므로 메시지에서
   `FieldFetchBlocked`를 찾는다.
 - 어댑터가 받는 경우가 아니면 **QuerySet이 아니라 행을 반환한다**: `await ....alist()`로 끝낸다.
 - **`aget_object_or_404(Book, pk=...)`가 아니라 `aget_object_or_404(Book.aobjects, pk=...)`**: 앞의 것은 스레드에서 Django ORM으로 쿼리한다.
@@ -278,6 +279,121 @@ async def create_book(request, data: BookIn):
 ```
 
 - 인증은 `async def`여야 한다. 동기 인증은 ninja가 스레드에서 실행한다. throttle은 캐시를 조회하는 것까지 이벤트 루프에서 실행한다.
+
+## django-bolt
+
+bolt는 ASGI가 아니라 자체 Rust 서버(`python -m django runbolt`)로 API를 제공한다. 설정(`bolt_settings.py`)은 위의 설정에
+`INSTALLED_APPS`의 `"django_bolt"`와 `BOLT_API = ["library.bolt_api:api"]`를 더한 것이다. 이 앱은 ASGI에서 `sync_to_async()`가 쓰는 스레드도 바꾸므로 모듈을 따로 둔다. 어댑터(`bolt_adapter.py`)는 페이지네이션용이다. 기본 페이지네이션은 `aq()` QuerySet을 받으면 실패하고, Django의
+QuerySet은 스레드에서 쿼리한다:
+
+```python
+from django_bolt.pagination import LimitOffsetPagination
+
+from asyncopation import aq
+
+
+class NativePagination(LimitOffsetPagination):
+    """`@paginate(NativePagination)`: for QuerySets of `aobjects`, `aq()` and Django."""
+
+    page_size = 20
+    max_page_size = 100
+
+    async def paginate_queryset(self, queryset, request, **params):
+        return await super().paginate_queryset(aq(queryset).all(), request, **params)
+
+    # The next two are private methods of django-bolt 0.14.
+    async def _get_queryset_count(self, queryset):
+        return await queryset.acount()
+
+    async def _evaluate_queryset_slice(self, queryset):
+        prepare = getattr(self.serializer_class, "_prepare_queryset", None)
+        if prepare is not None:  # a Serializer of bolt: load what it reads, or bolt does it per row
+            queryset = prepare(queryset)
+        return await queryset.alist()
+```
+
+API:
+
+```python
+import msgspec
+from django_bolt import BoltAPI, Depends, Request
+from django_bolt.exceptions import NotFound, Unauthorized
+from django_bolt.pagination import paginate
+
+from library.bolt_adapter import NativePagination
+from library.models import Book
+from library.services import add_book, user_of
+
+api = BoltAPI(prefix="/bolt")
+
+
+async def current_user(request: Request):
+    scheme, _, key = request.headers.get("authorization", "").partition(" ")
+    user = await user_of(key) if scheme.lower() == "bearer" else None
+    if user is None:
+        raise Unauthorized(detail="Unknown API key", headers={"WWW-Authenticate": "Bearer"})
+    return user
+
+
+class BookIn(msgspec.Struct):
+    title: str
+    author: str
+
+
+class BookOut(msgspec.Struct):
+    id: int
+    title: str
+    author: str
+
+    @classmethod
+    def of(cls, book):
+        return cls(id=book.pk, title=book.title, author=book.author.name)
+
+
+class AuthorRow(msgspec.Struct):
+    name: str
+
+
+class BookRow(msgspec.Struct):  # read from the model's attributes
+    id: int
+    title: str
+    author: AuthorRow
+
+
+@api.get("/books")
+async def list_books() -> list[BookOut]:
+    books = Book.aobjects.select_related("author").order_by("-id")[:20]
+    return [BookOut.of(book) async for book in books]
+
+
+@api.get("/books/page")
+@paginate(NativePagination)
+async def page_of_books() -> list[BookRow]:  # ?limit=20&offset=40
+    return Book.aobjects.select_related("author").order_by("-id")
+
+
+@api.get("/books/{book_id}")
+async def get_book(book_id: int) -> BookOut:
+    book = await Book.aobjects.select_related("author").filter(pk=book_id).afirst()
+    if book is None:
+        raise NotFound(detail="No such book")
+    return BookOut.of(book)
+
+
+@api.post("/books", status_code=201)
+async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  # the key first
+    return BookOut.of(await add_book(data.title, data.author, user))
+```
+
+- **워커 스레드마다 이벤트 루프가 따로 있어서 풀도 따로 생긴다**: 연결 수는 `max_size` × `--workers` × `--processes`로 잡는다. 풀은 워커의 첫 쿼리에서 열리고
+  Asyncopation이 이를 경고로 남긴다. bolt의 `lifespan`에서 `asyncopation.setup()`을 불러도 소용없다. 다른 이벤트 루프에서 돌기 때문이다. bolt에는 풀을 닫을 곳도
+  없다. 프로세스가 마지막 요청을 마치고 끝날 때 연결도 함께 끝난다.
+- **CPU를 더 쓰려면 `--processes`를 늘린다.** GIL이 있으면 `--workers`를 늘려도 동시에 계산하지 않는다.
+- **`BookOut.of()`처럼 응답을 직접 만들거나 관계를 모두 로드한다.** 응답 타입이 bolt의 `Serializer`이거나 다른 `Struct`를 품은 `Struct`이면, 로드하지 않은 관계를 bolt가
+  스레드에서 Django ORM으로 읽는다. `Serializer`는 행마다 한 번씩 읽는다. 응답만 봐서는 알 수 없다. 페이지네이션 어댑터는 `Serializer`가 읽는 것을 미리
+  로드하고, 중첩된 `Struct`에는 `FieldFetchBlocked`를 낸다.
+- `APIKeyAuthentication`은 정해진 키 집합만 받으므로 예제는 데이터베이스에 묻는 dependency를 쓴다. `JWTAuthentication`은 쿼리 없이 토큰을 확인하지만
+  `request.user`와 `await request.auser()`는 Django ORM으로 사용자를 읽는다. `auser()`는 상속한 클래스에서 `get_user()`를 재정의하면 된다.
 
 ## adrf
 

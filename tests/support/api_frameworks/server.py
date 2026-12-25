@@ -6,8 +6,8 @@ import os
 import subprocess
 import sys
 import uuid
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Generator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,8 @@ from tests.support.api_frameworks import DATABASE
 from tests.support.api_frameworks.database import API_KEY
 from tests.support.e2e_server import ROOT, ServerIdentity, ServerProcess, start_server
 
+# Two worker threads: each has an event loop of its own.
+BOLT = ("-m", "django", "runbolt", "--no-admin", "--workers", "2")
 KEY = {"Authorization": f"Bearer {API_KEY}"}
 _ENV = {
     "DJANGO_SETTINGS_MODULE": "tests.support.api_frameworks.settings",
@@ -25,7 +27,12 @@ _ENV = {
 
 
 @contextmanager
-def example_server(log_dir: Path) -> Generator[ServerProcess]:
+def example_server(
+    log_dir: Path,
+    command: Sequence[str] = (),
+    health: str = "/diag/",
+    settings: str = "tests.support.api_frameworks.settings",
+) -> Generator[ServerProcess]:
     prepare = [sys.executable, "-m", "tests.support.api_frameworks.database"]
     subprocess.run(prepare, cwd=ROOT, env=os.environ | _ENV, check=True, timeout=60)
     server = start_server(
@@ -33,13 +40,19 @@ def example_server(log_dir: Path) -> Generator[ServerProcess]:
         log_dir,
         ServerIdentity("asyncopation-examples"),
         app="tests.support.api_frameworks.asgi:application",
-        health="/diag/",
-        env=_ENV,
+        command=command,
+        health=health,
+        env={**_ENV, "DJANGO_SETTINGS_MODULE": settings},
     )
     try:
         yield server
     finally:
         server.stop()
+
+
+def bolt_server(log_dir: Path) -> AbstractContextManager[ServerProcess]:
+    settings = "tests.support.api_frameworks.bolt_settings"
+    return example_server(log_dir, BOLT, "/diag", settings)
 
 
 async def what_left_the_loop(http: httpx.AsyncClient, *requests: dict[str, Any]) -> dict[str, int]:
@@ -73,13 +86,25 @@ async def pages_until(http: httpx.AsyncClient, url: str, titles: list[str]) -> l
     return books
 
 
-async def add_books(http: httpx.AsyncClient, number: int) -> list[str]:
+async def add_books(http: httpx.AsyncClient, number: int, api: str = "/ninja") -> list[str]:
     """Adds books and returns their titles."""
     titles = [unique("Book") for _ in range(number)]
     for title in titles:
         book = {"title": title, "author": "Ada Lovelace"}
-        (await http.post("/ninja/books", json=book, headers=KEY)).raise_for_status()
+        (await http.post(f"{api}/books", json=book, headers=KEY)).raise_for_status()
     return titles
+
+
+async def pools_after(http: httpx.AsyncClient, url: str) -> int:
+    """The open pools once new connections have reached every worker, or after 200 of them."""
+    pools = 0
+    for _ in range(200):
+        async with httpx.AsyncClient(base_url=http.base_url, timeout=10) as client:
+            (await client.get(url)).raise_for_status()
+            pools = (await client.get("/diag")).json()["pools"]
+        if pools == 2:
+            break
+    return pools
 
 
 def ids_of(books: list[dict[str, Any]]) -> list[int]:

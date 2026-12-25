@@ -1,6 +1,6 @@
-# The same API with django-modern-rest, django-ninja and adrf
+# The same API with django-modern-rest, django-ninja, django-bolt and adrf
 
-The project behind [docs/guide/api-frameworks.md](../../docs/guide/api-frameworks.md), which explains the code. The API is served
+The project behind [docs/guide/api-frameworks.md](../../docs/guide/api-frameworks.md), which explains the code. Uvicorn serves the API
 three times: `/modern/books`, `/ninja/books` (documentation at `/ninja/docs`) and `/adrf/books`.
 
 From the root of the repository, with its PostgreSQL (`make db-up`) or your own (`library/settings.py`):
@@ -11,6 +11,9 @@ cd examples/api_frameworks
 uv run python -m django migrate --settings library.settings
 uv run uvicorn library.asgi:application --reload
 ```
+
+django-bolt has its own server, with `/bolt/books`:
+`uv run python -m django runbolt --settings library.bolt_settings --host 127.0.0.1 --port 8001`.
 
 Add a user and an API key in `uv run python -m django shell --settings library.settings`:
 
@@ -35,4 +38,4 @@ curl -X POST localhost:8000/ninja/books -H "Authorization: Bearer $KEY" -H "Cont
 curl localhost:8000/adrf/books
 ```
 
-`tests/e2e/test_api_frameworks.py` runs the project on the three databases (`make test-e2e`).
+`tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` run the project on the three databases (`make test-e2e`).

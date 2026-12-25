@@ -15,12 +15,12 @@ PostgreSQL). The numbers compare rows with each other on one machine and say not
   the class of an object whenever it copies a query, and CPython stops all threads for that ([below](#what-holds-the-threads-up)).
 - **They slow the declared queries of the same process too**, even afterwards: a server with eight threads that had answered requests with QuerySets gave 8,334 instead of 18,390 declared lists per second.
 
-**Recommendation:** run more processes. Threads are for a process whose requests build no QuerySets, or hardly any. Measure again when Django or Python changes.
+**Recommendation:** run more processes. Threads are for a process whose requests build no QuerySets at all. Measure again when Django or Python changes.
 
 ## Throughput
 
 The API of `bench/free_threading/app.py` on django-bolt 0.14, whose worker threads have an event loop each; 64 connections. Requests per second (median of five rounds), and the factor over one thread
-on 3.14t in the same round (median and range). Memory is the proportional set size of all processes of the server.
+on 3.14t in the same round (median and range). Memory is the proportional set size of all processes of the server, after the lists of Asyncopation.
 
 | Python | Server | `aobjects` | Declared | Declared, after `aobjects` | Django's async ORM | A count and a Python loop | Memory |
 |---|---|---|---|---|---|---|---|
@@ -32,7 +32,7 @@ on 3.14t in the same round (median and range). Memory is the proportional set si
 | 3.14t | 4 processes | 10,856, 3.3x (2.1-5.4) | 19,831, 2.9x (2.5-8.0) | 18,277, 3.3x (2.5-4.4) | 4,914, 2.7x (2.2-4.8) | 3,682, 3.2x (3.1-6.5) | 321 MiB |
 
 - The first four columns are the same list of 20 books. "After `aobjects`" is the declared list on a server that answered the `aobjects` list for four seconds before. We did not examine why the threads stay slower.
-- Other programs used the machine too. In round 1 the reference had about half its usual rate for the declared list, which gave the highest factors of that column. A range on both sides of 1.0x shows no direction.
+- Other programs used the machine too. In round 1 the reference had only about half its usual rates, which gave most of the highest factors. A range on both sides of 1.0x shows no direction.
 - Django's async ORM works in the threads of django-bolt here, not in the event loop, and with Django's own pool.
 
 ## What holds the threads up
@@ -79,7 +79,7 @@ A C extension that does not declare support switches the GIL back on for the pro
 - `make db-up && make bench-free-threading` (about 20 minutes) builds a Debian container with Python 3.14.3 and 3.14.3t and the versions of `uv.lock`, creates the database
   `asyncopation_free_threading` on the `postgres` service, and runs `correctness.py`, `stages.py` and `throughput.py`. The models are those of `examples/api_frameworks`.
 - Throughput: `wrk` for 3 s per cell after 1 s of warm-up. The lists of Asyncopation share a server (declared, `aobjects`, declared again); Django's list and the loop have one of their own. A cell is measured
-  again when the clock of the container was corrected during it. Every second round runs the rows backwards. `OPTIONS["pool"]` is 10 connections: Asyncopation has a pool of that size per event loop, and Django one
+  again when the clock of the container was corrected during it or no request was answered. Every second round runs the rows backwards. `OPTIONS["pool"]` is 10 connections: Asyncopation has a pool of that size per event loop, and Django one
   per process.
 - The three scripts ran one after another between 01:43 and 02:31, with corrections to the scripts in between, not in one call of `make`.
 - Machine: Apple M5 Pro, macOS 27.3.1, Docker with 15 CPUs. `wrk`, the server and PostgreSQL share them with other programs; the load average at the start and end of the scripts was between 7 and 18.

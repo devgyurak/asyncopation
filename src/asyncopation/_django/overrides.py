@@ -94,13 +94,13 @@ def bypassed(
     return None
 
 
-def refuse_own(model: Any, sync: str, advice: str) -> None:
-    """``NotImplementedError`` when the model overrides ``sync()`` or its ``a``-twin, which the port of
+def refuse_own(model: Any, sync: str, advice: str, *, what: str | None = None) -> None:
+    """``NotImplementedError`` for ``what`` (``a<sync>()``) when the model overrides ``sync()`` or its ``a``-twin, which the port of
     Django's method would bypass."""
     for name in (sync, f"a{sync}"):
         if nearest(model, name) is not None:
             raise NotImplementedError(
-                f"a{sync}() of a {model.__name__}: the model overrides {name}(), which"
+                f"{what or f'a{sync}()'} of a {model.__name__}: the model overrides {name}(), which"
                 f" asyncopation's port of Django's Model.{sync} would bypass; {advice}"
             )
 

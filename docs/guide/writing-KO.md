@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=7c469a220efc -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=6f6e2df5dd09 -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -109,6 +109,38 @@ class Article(models.Model):
 마찬가지로 `aupdate()`, `abulk_create()`, `abulk_update()`는 `save()`를 호출하지 않고 시그널도 보내지
 않는다.
 
+## 관계에 넣고 빼기
+
+related manager를 `aq()`로 감싸면 Django의 `add()`, `remove()`, `clear()`, `set()`를 async로 쓸 수 있다
+([ADR-0021](../adr/0021-related-manager-writes.md)).
+
+```python
+tags = aq(book.tags)
+await tags.aadd(tag, 7)  # 객체나 기본 키
+await tags.aremove(tag)
+await tags.aset(Tag.objects.filter(name__startswith="sf"))  # QuerySet은 비동기로 읽는다
+await tags.aclear()
+await tags.acreate(name="classic")  # 태그를 만들고 관계에 넣는다
+
+# through_defaults: through 모델의 나머지 필드
+await aq(person.clubs).aadd(club, through_defaults={"role": "member"})
+await aq(author.books).aadd(book)  # 역방향 외래 키: UPDATE 하나. bulk=False면 책을 하나씩 저장한다
+```
+
+Django와 같은 SQL 문을 같은 트랜잭션에서 실행하고, `m2m_changed`를 보내며, `async_atomic` 안에서도 동작한다. 알아둘 점은 다음과 같다.
+
+- 역방향 외래 키의 `aremove()`와 `aclear()`는 Django에서처럼 키가 nullable일 때만 있다(아니면 `AttributeError`). generic relation에서는
+  객체를 삭제한다.
+- **`m2m_changed` 리시버는 항상 트랜잭션 안에서 실행된다.** 직접 트랜잭션을 열지 않았어도 그렇다. Django ORM으로 쓰는 동기 리시버는
+  `TransactionEscapeError`를, 쿼리하는 `async def` 리시버는 `ConcurrentQueryError`를 내고 쓰기는 롤백된다.
+- **다대다 매니저를 거친 `acreate()`, `aget_or_create()`, `aupdate_or_create()`는** Django에서처럼 **트랜잭션이 두 개다.** 객체를 먼저 만들고 관계를 추가한다. 그 사이에 취소되면
+  관계가 없는 객체가 남는다. 이것이 중요하면 호출을 `async_atomic`으로 감싸라.
+- `through_defaults`에 넣은 callable은 이벤트 루프에서 실행되므로 쿼리하면 안 된다.
+- 다음은 `NotImplementedError`로 거부한다. 기본 매니저가 `bulk_create()`나 `delete()`를 오버라이드한 `through` 모델, 매니저가 `update()`나
+  `delete()`를 오버라이드한 관련 모델, `asave()`나 `adelete()`가 거부하는 모델에 쓰는 `bulk=False`.
+- 넘긴 객체의 키가 지연된 필드면 쿼리 하나로 모아 로드한다. 쓰기 라우터는 호출마다 한 번만 묻는다.
+- `bulk=False`일 때 저장·삭제 리시버는 `aremove()`나 `aclear()`가 읽은 객체의 관계를 지연 로드할 수 없다. `afetch()`를 써라.
+
 ## 쓰기에서 알아 둘 것
 
 - **시그널.** 직접 연 `async_atomic` 블록 안에서는 어떤 `post_save` 리시버도 그 블록의 트랜잭션을 쓸 수
@@ -132,8 +164,6 @@ class Article(models.Model):
   태스크의 행을 보지 못할 수 있고 그때는 `IntegrityError`가 그대로 난다.
 - **`aupdate_or_create()`는** 찾은 행을 자기 트랜잭션이 끝날 때까지, `async_atomic` 블록 안이라면 그 블록이
   끝날 때까지 잠근다.
-- **다대다** 매니저에는 아직 `acreate()`, `aget_or_create()`, `aupdate_or_create()`가 없고 `aadd()` /
-  `aset()`도 없다. 객체를 만든 다음 `through` 모델의 행을 만들라.
 - 이 메서드들이 돌려준 객체는 `aq()`로 로드한 객체처럼 지연 접근 시 예외를 낸다.
 
 ## 삭제하기

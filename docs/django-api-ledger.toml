@@ -453,6 +453,14 @@ signatures = { _chain = "(self)" }
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
+names = ["_has_filters"]
+used_by = ["src/asyncopation/_django/relations.py"]
+reason = "`remove()` of a many-to-many relation filters the through rows by a subquery when the target's default manager filters, asked where Django asks it; it reads `query.where` only (AST pinned in `REUSED`, #129)"
+verified_against = "6.1.3"
+signatures = { _has_filters = "(self)" }
+
+[[attribute]]
+owner = "django.db.models.query.QuerySet"
 names = [
     "_iterable_class",
     "_result_cache",
@@ -702,8 +710,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_default_manager"]
-used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/query/objects.py"]
-reason = "The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
+used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/_django/relations.py", "src/asyncopation/query/objects.py"]
+reason = "The through table of a many-to-many relation is read and written through it (ADR-0021). The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
 verified_against = "6.1.3"
 
 # --------------------------------------------------------------------------- ContentType cache priming (#18, ADR-0012)
@@ -744,8 +752,8 @@ signatures = { _add_to_cache = "(self, using, ct)", _get_opts = "(self, model, f
 [[internal]]
 module = "django.db.models.fields.related_descriptors"
 names = ["create_reverse_many_to_one_manager", "create_forward_many_to_many_manager"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/create.py"]
-reason = "`RelatedManager.get_prefetch_querysets` and `ManyRelatedManager.get_prefetch_querysets`, the many-valued relations of `prefetch_related` (#17, ADR-0010 Decision 6), split where they need the connection: the QuerySet up to `_filter_prefetch_queryset` (`_many_queryset`), the filter (`filter_many`), the rest (`finish_reverse_many`; `finish_many_to_many`, whose quoted columns and match values read the connection, runs inside `compile_scope`), the loaded objects' reverse cache in `after_evaluation`. The managers themselves are built and used as they are: the QuerySet each instance's cache holds is `_apply_rel_filters(lookup.queryset)` or `get_queryset()`, as in the ported `prefetch_one_level`; no I/O once the instance's keys are loaded, and the reverse foreign key's `_apply_rel_filters` reads a feature flag of `connections[alias]`, as every use of such a manager does. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py (`PORTED` the two methods, `REUSED` what is called); the classes are built inside these functions, so their attributes cannot be checked by name. `RelatedManager.create` is ported by `create_target` (ADR-0014 Decision 3), which tells the generated class by module and qualified name"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/create.py", "src/asyncopation/_django/relations.py", "src/asyncopation/relations/many.py", "src/asyncopation/relations/reverse.py"]
+reason = "`RelatedManager.get_prefetch_querysets` and `ManyRelatedManager.get_prefetch_querysets`, the many-valued relations of `prefetch_related` (#17, ADR-0010 Decision 6), split where they need the connection: the QuerySet up to `_filter_prefetch_queryset` (`_many_queryset`), the filter (`filter_many`), the rest (`finish_reverse_many`; `finish_many_to_many`, whose quoted columns and match values read the connection, runs inside `compile_scope`), the loaded objects' reverse cache in `after_evaluation`. The managers themselves are built and used as they are: the QuerySet each instance's cache holds is `_apply_rel_filters(lookup.queryset)` or `get_queryset()`, as in the ported `prefetch_one_level`; no I/O once the instance's keys are loaded, and the reverse foreign key's `_apply_rel_filters` reads a feature flag of `connections[alias]`, as every use of such a manager does. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py (`PORTED` the two methods, `REUSED` what is called); the classes are built inside these functions, so their attributes cannot be checked by name. `RelatedManager.create` is ported by `create_target` (ADR-0014 Decision 3), which tells the generated class by module and qualified name. `add`, `remove`, `clear` and `set` of both, and the many-to-many `create`, `get_or_create` and `update_or_create`, are ported in `_django/relations.py` (the synchronous stretches) and `asyncopation.relations` (ADR-0021); `_get_target_ids`, `_build_remove_filters`, `_remove_prefetched_objects` and, inside `compile_scope`, `_get_add_plan` are called as they are (no I/O)"
 verified_against = "6.1.3"
 ported = true
 
@@ -760,8 +768,8 @@ verified_against = "6.1.3"
 [[internal]]
 module = "django.contrib.contenttypes.fields"
 names = ["create_generic_related_manager"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/create.py"]
-reason = "`GenericRelatedObjectManager.get_prefetch_querysets`, the GenericRelation of `prefetch_related` (#17): it evaluates nothing itself; the ContentTypes it looks up are cached by the caller first (`relation_types`), and so is the one the manager's own `__init__` looks up per instance. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py. `GenericRelatedObjectManager.create` is ported by `create_target` (ADR-0014 Decision 3), which tells the generated class by module and qualified name"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/create.py", "src/asyncopation/_django/relations.py", "src/asyncopation/relations/reverse.py"]
+reason = "`GenericRelatedObjectManager.get_prefetch_querysets`, the GenericRelation of `prefetch_related` (#17): it evaluates nothing itself; the ContentTypes it looks up are cached by the caller first (`relation_types`), and so is the one the manager's own `__init__` looks up per instance. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py. `GenericRelatedObjectManager.create` is ported by `create_target` (ADR-0014 Decision 3), which tells the generated class by module and qualified name. Its `add`, `remove`, `clear` and `set` are ported beside the reverse foreign key's (ADR-0021)"
 verified_against = "6.1.3"
 ported = true
 
@@ -1411,8 +1419,8 @@ verified_against = "6.1.3"
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_base_manager"]
-used_by = ["src/asyncopation/_django/deletion.py"]
-reason = "The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013); so do the ported `GenericRelation.bulk_related_objects` and the query for the parents of children with deferred parent fields (Decision 9)"
+used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/relations.py"]
+reason = "`add(bulk=True)` of a reverse foreign key and a generic relation updates through it (ADR-0021). The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013); so do the ported `GenericRelation.bulk_related_objects` and the query for the parents of children with deferred parent fields (Decision 9)"
 verified_against = "6.1.3"
 
 [[attribute]]

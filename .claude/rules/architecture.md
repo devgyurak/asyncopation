@@ -19,6 +19,7 @@ and it is natively async. Never make `as_sql()` or any expression/lookup method 
 apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
+relations      the writes of related managers (aadd, aremove, aclear, aset; #129), composed of the two below
 deletion | writes   sans-I/O cores of the Collector; of save, create and bulk_create (neither imports the other)
 fetch          afetch() and its cores (#15); aprefetch_related_objects() (#131); the FETCH_RAISE_PEERS mode itself is in _django.fetch_modes
 engine         CompiledQuery, materializer (results_iter seam), sans-I/O runners (run_core, run_scopeless_core),
@@ -47,7 +48,8 @@ errors         (outside the stack) public exceptions such as ConcurrentQueryErro
   and every private attribute we access, inside `_django` or not, is a ledger `[[attribute]]`
   entry (ADR-0007).
 - Ported orchestration is a sans-I/O generator core driven by the `engine` runner - never an
-  `async def` copy of a Django function (ADR-0007). The `async_atomic` control cores live in
+  `async def` copy of a Django function (ADR-0007). Two exceptions compose coroutines and have no statement of their
+  own: `get_or_create()` and its relatives (ADR-0014 Decision 12) and the writes of related managers (ADR-0021 Decision 2). The `async_atomic` control cores live in
   `transaction` (below `engine`) and are driven by that layer's own loop with the same contract
   (ADR-0007 Decision 1 amendment, ADR-0011).
 
@@ -57,7 +59,7 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 `compile_scope`, 0009 manager-level `aobjects`, 0010 async fetch modes and `afetch()`,
 0011 `async_atomic` and awaitable `on_commit`, 0012 ContentType cache priming, 0013 async
 `Collector`, `aq(qs).adelete()` and the engine write requests (`docs/adr/`). Proposed: 0014 async
-writes (`asave(obj)` and the write methods of `aq(qs)`), implemented, acceptance to be confirmed. Code must follow them;
+writes (`asave(obj)` and the write methods of `aq(qs)`), implemented, acceptance to be confirmed. ADR-0021 (Proposed): the writes of related managers, implemented, acceptance to be confirmed. Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)

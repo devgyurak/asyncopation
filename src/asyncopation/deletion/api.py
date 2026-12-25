@@ -27,7 +27,9 @@ from asyncopation.deletion.delete import delete_core
 from asyncopation.deletion.plan import DeletionPlan
 from asyncopation.engine.runner import Core, run_core, run_scopeless_core
 
-__all__ = ["adelete", "delete_base", "delete_queryset"]
+__all__ = ["adelete", "delete_base", "delete_queryset", "refuse_own_delete"]
+
+refuse_own_delete = dd.refuse_own_delete
 
 
 def adelete(

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=63a851270e0f -->
+<!-- i18n: source=docs/design/plan.md source-sha256=e64ffab0711b -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -327,6 +327,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] `asave(obj)`, `acreate()`, `abulk_create()`. `pre_save` / `post_save`와 모델 자체 `save()`의 async 짝 포함 (#20, #23, [ADR-0014](../adr/0014-async-writes.md))
 - [x] `AsyncModel`(`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()`를 우리 연결로 실행)과 `arefresh_from_db(obj)` (#120, [ADR-0019](../adr/0019-async-model.md), Proposed)
 - [x] `aupdate()`, `abulk_update()`, `aget_or_create()`, `aupdate_or_create()`. Django의 경쟁 상황 처리 포함 (#21, [ADR-0014](../adr/0014-async-writes.md) Decision 12)
+- [x] related manager의 `aadd()`, `aremove()`, `aclear()`, `aset()`와 다대다 매니저를 거친 `acreate()` 계열. `m2m_changed` 포함 (#129, [ADR-0021](../adr/0021-related-manager-writes.md), Proposed)
 
 ### Phase 6 체크리스트 (벤치마크, 문서, 첫 릴리스)
 

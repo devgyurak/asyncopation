@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=3d3f75daad97 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=f9e73ef85bf3 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -43,6 +43,7 @@
 |---|---|
 | 읽기 | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
 | 쓰기 | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
+| related manager만 | `aq(book.tags)`의 [`aadd()`, `aremove()`, `aclear()`, `aset()`](writing-KO.md#관계에-넣고-빼기) |
 | `AsyncQuerySet`만 | `adelete()`, `async for`, 슬라이싱, `\|`, `&`, `^`, `.queryset`(안에 든 Django QuerySet) |
 
 행을 리스트로 돌려주는 `alist()`를 빼면 인자와 결과는 같은 이름의 Django 메서드와 같다. 나머지(`filter()`, `order_by()`,

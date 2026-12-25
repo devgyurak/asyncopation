@@ -43,6 +43,7 @@ with an underscore, is internal and may change without notice.
 |---|---|
 | Read | `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()`, `aiterator()` |
 | Write | `acreate()`, `abulk_create()`, `aget_or_create()`, `aupdate_or_create()`, `aupdate()`, `abulk_update()` |
+| Related managers only | [`aadd()`, `aremove()`, `aclear()`, `aset()`](writing.md#adding-to-a-relation) on `aq(book.tags)` |
 | `AsyncQuerySet` only | `adelete()`, `async for`, slicing, `\|`, `&`, `^`, `.queryset` (the Django QuerySet inside) |
 
 Except `alist()`, which returns the rows as a list, each has the arguments and the result of the

@@ -24,6 +24,9 @@ defaults, a generated field, `auto_now`) and its ordered lines `InvoiceLine`
 multi-table inheritance, `auto_now_add` at the top and the bottom) and `Houseboat` (two parents: `Vessel` and
 `Cabin`); `Stall`, whose base manager joins; `Article` (its own `save()` and the
 async twin); `Member` (`AbstractBaseUser`).
+Relation writes (#129, ADR-0021), empty in the seed: `Person` with a symmetrical many-to-many to itself, one
+to itself through `Admiration`, and one to `Club` through `Membership`, which has fields of its own and refers
+to a club by its unique `code`; the default manager of `Club` hides the closed ones.
 """
 
 from __future__ import annotations
@@ -610,3 +613,53 @@ class Member(AbstractBaseUser):
     email = models.EmailField(unique=True)
 
     USERNAME_FIELD = "email"
+
+
+class OpenClubManager(models.Manager):
+    def get_queryset(self) -> models.QuerySet[Any]:
+        return super().get_queryset().filter(closed=False)
+
+
+class Club(models.Model):
+    aobjects = AsyncObjects()
+
+    code = models.CharField(max_length=20, unique=True)
+    name = models.CharField(max_length=50, default="")
+    closed = models.BooleanField(default=False)
+
+    objects = OpenClubManager()
+
+
+class Person(models.Model):
+    aobjects = AsyncObjects()
+
+    name = models.CharField(max_length=50)
+    friends = models.ManyToManyField("self")
+    admires = models.ManyToManyField(
+        "self",
+        symmetrical=False,
+        through="Admiration",
+        through_fields=("fan", "idol"),
+        related_name="admirers",
+    )
+    clubs = models.ManyToManyField(Club, through="Membership", related_name="members")
+
+
+class Admiration(models.Model):
+    """A through table without a unique constraint: the same pair may be there twice."""
+
+    aobjects = AsyncObjects()
+
+    fan = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="+")
+    idol = models.ForeignKey(Person, null=True, on_delete=models.CASCADE, related_name="+")
+
+
+class Membership(models.Model):
+    aobjects = AsyncObjects()
+
+    person = models.ForeignKey(Person, on_delete=models.CASCADE)
+    club = models.ForeignKey(Club, to_field="code", on_delete=models.CASCADE)
+    role = models.CharField(max_length=20)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["person", "club"], name="one_membership")]

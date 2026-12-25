@@ -85,6 +85,7 @@ __all__ = [
     "protect_error",
     "raw_delete_query",
     "read_fields",
+    "refuse_own_delete",
     "reset_pks",
     "write_alias",
 ]
@@ -163,13 +164,7 @@ def check_deletable(obj: Any) -> None:
             f"adelete() deletes one model instance, not a {type(obj).__name__}; delete the rows of"
             " a QuerySet with aq(qs).adelete()"
         )
-    refuse_own(
-        type(obj),
-        "delete",
-        "call the model's own method instead (inside it,"
-        " aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
-        " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)",
-    )
+    refuse_own_delete(type(obj), "adelete()")
     _check_pk(obj)
 
 
@@ -185,6 +180,18 @@ def _check_pk(obj: Any) -> None:
             f"{obj._meta.object_name} object can't be deleted because its"
             f" {obj._meta.pk.attname} attribute is set to None."
         )
+
+
+def refuse_own_delete(model: Any, what: str) -> None:
+    """``NotImplementedError`` for ``what`` when the class ``model`` overrides ``delete()`` or ``adelete()``."""
+    refuse_own(
+        model,
+        "delete",
+        "call the model's own method instead (inside it,"
+        " aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
+        " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)",
+        what=what,
+    )
 
 
 def write_alias(obj: Any, using: str | None) -> str:

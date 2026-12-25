@@ -7,7 +7,7 @@ import re
 import pytest
 
 from asyncopation import aq, asave, asave_base, asave_override
-from harness.catalog.models import Article, Book
+from harness.catalog.models import Article
 from tests.support.writes.fake import named_owner
 from tests.support.writes.models import (
     BASE_MANAGER_MODELS,
@@ -200,15 +200,6 @@ def test_acreate_refuses_a_related_manager_whose_manager_class_overrides_it(
     # when / then
     with pytest.raises(NotImplementedError, match=r"overrides create\(\)"):
         aq(manager).acreate(name="n")
-
-
-@pytest.mark.parametrize("method", CREATING)
-def test_a_many_to_many_manager_creates_no_object(method):
-    # given
-    tags = Book(pk=1).tags
-    # when / then
-    with pytest.raises(NotImplementedError, match=rf"^{method}\(\) of a many-to-many"):
-        getattr(aq(tags), method)(name="n")
 
 
 # -- aupdate(), abulk_update(), aget_or_create() and aupdate_or_create() --------------------------------

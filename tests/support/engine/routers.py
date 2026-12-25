@@ -68,6 +68,16 @@ class WriteByInstanceRouter:
         return "other" if getattr(hints.get("instance"), "name", None) == "other" else "default"
 
 
+RELATING_PATH = "tests.support.engine.routers.RelatingRouter"
+
+
+class RelatingRouter(WriteByInstanceRouter):
+    """The same, and objects of different databases may be related."""
+
+    def allow_relation(self, first: Any, second: Any, **hints: Any) -> bool:
+        return True
+
+
 RAISING_WRITE_PATH = "tests.support.engine.routers.RaisingWriteRouter"
 
 

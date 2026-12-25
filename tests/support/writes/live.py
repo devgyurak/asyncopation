@@ -693,10 +693,10 @@ def _root(model_field: Any) -> Any:
     return model_field.model if model_field.primary_key else None
 
 
-def _raw_rows() -> dict[Any, list[dict[str, Any]]]:
+def _raw_rows(tables: tuple[Any, ...]) -> dict[Any, list[dict[str, Any]]]:
     return {
         model: list(model._base_manager.order_by("pk").values(*_attnames(model)))
-        for model in TABLES
+        for model in tables
     }
 
 
@@ -704,13 +704,13 @@ def _attnames(model: Any) -> list[str]:
     return [f.attname for f in model._meta.concrete_fields]
 
 
-async def _our_raw_rows() -> dict[Any, list[dict[str, Any]]]:
+async def _our_raw_rows(tables: tuple[Any, ...]) -> dict[Any, list[dict[str, Any]]]:
     """The same rows read inside our block."""
     from asyncopation import aq
 
     return {
         model: await aq(model._base_manager.order_by("pk").values(*_attnames(model))).alist()
-        for model in TABLES
+        for model in tables
     }
 
 
@@ -788,6 +788,9 @@ class SignalLog:
 
     def _add(self, name: str, sender: Any, instance: Any, kwargs: dict[str, Any]) -> None:
         kwargs.pop("signal")
+        if name == "m2m_changed":
+            # A key is compared like a pk when it is one.
+            kwargs["model"] = kwargs["model"]._meta.pk
         self.calls.append(
             {
                 "name": name,
@@ -799,7 +802,23 @@ class SignalLog:
             }
         )
 
+    def m2m(self, sender: Any, instance: Any, **kwargs: Any) -> None:
+        self._add("m2m_changed", sender, instance, kwargs)
+
+    def pre_delete(self, sender: Any, instance: Any, **kwargs: Any) -> None:
+        self._add(
+            "pre_delete", sender, instance, {**kwargs, "origin": type(kwargs["origin"]).__name__}
+        )
+
+    def post_delete(self, sender: Any, instance: Any, **kwargs: Any) -> None:
+        self._add(
+            "post_delete", sender, instance, {**kwargs, "origin": type(kwargs["origin"]).__name__}
+        )
+
     def named(self, names: Names) -> list[dict[str, Any]]:
+        return [_with_named_keys(call, names) for call in self._named(names)]
+
+    def _named(self, names: Names) -> list[dict[str, Any]]:
         return [
             {**call, "field": None, "pk": names.value(call["field"], call["pk"])}
             if call["pk"] is not True
@@ -808,18 +827,41 @@ class SignalLog:
         ]
 
 
+def _with_named_keys(call: dict[str, Any], names: Names) -> dict[str, Any]:
+    if call["name"] != "m2m_changed":
+        return call
+    keys = call["pk_set"]
+    target = call["model"]
+    return {
+        **call,
+        "model": target.model._meta.label,
+        "pk_set": None
+        if keys is None
+        else sorted(
+            repr(names.value(target, key) if isinstance(key, int) else key) for key in keys
+        ),
+    }
+
+
 @contextlib.contextmanager
 def _connected(log: SignalLog | None) -> Generator[None]:
     if log is None:
         yield
         return
-    signals.pre_save.connect(log.pre, dispatch_uid="writes-live-pre")
-    signals.post_save.connect(log.post, dispatch_uid="writes-live-post")
+    receivers: list[tuple[Any, Any]] = [
+        (signals.pre_save, log.pre),
+        (signals.post_save, log.post),
+        (signals.m2m_changed, log.m2m),
+        (signals.pre_delete, log.pre_delete),
+        (signals.post_delete, log.post_delete),
+    ]
+    for signal, receiver in receivers:
+        signal.connect(receiver, dispatch_uid="writes-live")
     try:
         yield
     finally:
-        signals.pre_save.disconnect(dispatch_uid="writes-live-pre")
-        signals.post_save.disconnect(dispatch_uid="writes-live-post")
+        for signal, _ in receivers:
+            signal.disconnect(dispatch_uid="writes-live")
 
 
 @dataclass(frozen=True)
@@ -881,7 +923,12 @@ def _side(
 
 
 def _django_side(
-    build: Build, known: dict[Any, list[Any]], *, receivers: bool, commit: bool
+    build: Build,
+    known: dict[Any, list[Any]],
+    tables: tuple[Any, ...],
+    *,
+    receivers: bool,
+    commit: bool,
 ) -> Side:
     log = SignalLog() if receivers else None
     result = error = None
@@ -899,7 +946,7 @@ def _django_side(
                     result = call.django()
             except Exception as exc:
                 error = exc
-        raw = _raw_rows()
+        raw = _raw_rows(tables)
         if not commit:
             transaction.set_rollback(True, using=ALIAS)
     # The MySQL client keeps no text of a failed statement: Django logs "None" for it.
@@ -932,7 +979,12 @@ class _Rollback(Exception):
 
 
 async def _our_side(
-    build: Build, known: dict[Any, list[Any]], *, receivers: bool, block: bool
+    build: Build,
+    known: dict[Any, list[Any]],
+    tables: tuple[Any, ...],
+    *,
+    receivers: bool,
+    block: bool,
 ) -> Side:
     from asyncopation import async_atomic, observe
 
@@ -951,7 +1003,7 @@ async def _our_side(
     raw: dict[Any, list[dict[str, Any]]] = {}
     if not block:
         await run()
-        raw = await in_sync(_raw_rows)
+        raw = await in_sync(lambda: _raw_rows(tables))
     else:
         with contextlib.suppress(_Rollback):
             async with async_atomic(ALIAS):
@@ -960,7 +1012,7 @@ async def _our_side(
                         await run()
                         if outcome[1] is not None:
                             raise _Rollback
-                raw = await _our_raw_rows()
+                raw = await _our_raw_rows(tables)
                 raise _Rollback
     return _side(call, outcome[1], outcome[0], raw, known, log, recorder.sqls)
 
@@ -974,16 +1026,24 @@ async def compare(name: str, *, receivers: bool = False, mode: str = "autocommit
     return await compare_build(CASES[name], receivers=receivers, mode=mode)
 
 
-async def compare_build(build: Build, *, receivers: bool = False, mode: str = "autocommit") -> Pair:
+async def compare_build(
+    build: Build,
+    *,
+    receivers: bool = False,
+    mode: str = "autocommit",
+    tables: tuple[Any, ...] = TABLES,
+) -> Pair:
     from harness.seed import reset
 
     await in_sync(_warm)
-    before = await in_sync(_raw_rows)
+    before = await in_sync(lambda: _raw_rows(tables))
     known = _pks(before)
     commit = mode == "committed"
-    django = await in_sync(lambda: _django_side(build, known, receivers=receivers, commit=commit))
+    django = await in_sync(
+        lambda: _django_side(build, known, tables, receivers=receivers, commit=commit)
+    )
     if commit:
         await in_sync(reset)
-        known = _pks(await in_sync(_raw_rows))
-    ours = await _our_side(build, known, receivers=receivers, block=mode == "in-block")
+        known = _pks(await in_sync(lambda: _raw_rows(tables)))
+    ours = await _our_side(build, known, tables, receivers=receivers, block=mode == "in-block")
     return Pair(django, ours, Names({}, {}).rows(before))

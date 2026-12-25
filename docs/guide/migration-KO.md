@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=5e7906fcb596 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=4b1d99274622 -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -24,7 +24,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 | `await Book.objects.aget(pk=1)` | `await Book.aobjects.aget(pk=1)` |
 | `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()` | `aq(qs)`나 `aobjects`의 같은 이름 |
 | `await sync_to_async(lambda: book.author)()` | `await afetch(book, "author")` |
-| `await aprefetch_related_objects(books, "tags")` | 그대로. `from asyncopation import aprefetch_related_objects`로 가져온다 |
+| `await aprefetch_related_objects(books, "tags")` | 그대로. `from asyncopation import aprefetch_related_objects`로 가져온다. QuerySet이 아니라 리스트를 넘긴다 |
 | `await Book.objects.acreate(...)` | `await Book.aobjects.acreate(...)` |
 | `abulk_create()`, `abulk_update()`, `aupdate()`, `aget_or_create()`, `aupdate_or_create()` | `aq(qs)`나 `aobjects`의 같은 이름 |
 | `await book.asave()` | `await asave(book)` |

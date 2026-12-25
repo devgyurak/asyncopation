@@ -25,7 +25,7 @@ one view at a time.
 | `await Book.objects.aget(pk=1)` | `await Book.aobjects.aget(pk=1)` |
 | `afirst()`, `alast()`, `aearliest()`, `alatest()`, `acount()`, `aexists()`, `acontains()`, `aaggregate()`, `ain_bulk()`, `aexplain()` | the same name on `aq(qs)` or `aobjects` |
 | `await sync_to_async(lambda: book.author)()` | `await afetch(book, "author")` |
-| `await aprefetch_related_objects(books, "tags")` | the same with `from asyncopation import aprefetch_related_objects` |
+| `await aprefetch_related_objects(books, "tags")` | the same with `from asyncopation import aprefetch_related_objects`; pass a list, not a QuerySet |
 | `await Book.objects.acreate(...)` | `await Book.aobjects.acreate(...)` |
 | `abulk_create()`, `abulk_update()`, `aupdate()`, `aget_or_create()`, `aupdate_or_create()` | the same name on `aq(qs)` or `aobjects` |
 | `await book.asave()` | `await asave(book)` |

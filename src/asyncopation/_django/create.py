@@ -21,22 +21,28 @@ from __future__ import annotations
 import operator
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from functools import reduce
 from typing import Any
 
 from django.db.models import AutoField, Field, Max, Q, QuerySet
 from django.db.models.constants import OnConflict
+from django.db.models.manager import BaseManager
 from django.db.models.sql.subqueries import InsertQuery
 from django.db.models.utils import resolve_callables  # ty: ignore[missing-module-member] - missing from django-types
 
-from asyncopation._django.managers import is_django_copy, manager_definitions
+from asyncopation._django.managers import is_django_copy
+from asyncopation._django.query import copy_filter_sticky
+from asyncopation._django.versions import has_version, refuse_unversioned
 
 __all__ = [
     "GENERIC",
     "MANY",
     "REVERSE",
     "BulkCreate",
+    "Layer",
     "Orders",
+    "adds_relation",
     "assign_orders",
     "assign_returned",
     "batches",
@@ -49,26 +55,31 @@ __all__ = [
     "new_instance",
     "next_orders",
     "prepare_bulk_create",
-    "refuse_overrides",
+    "queryset_version",
     "resolve_callables",
     "update_or_create_fields",
+    "version_layer",
+    "version_target",
     "write_alias",
 ]
 
 
 # -- what may not be created this way (ADR-0014 Decision 2) ---------------------------------------------
-# Per name: its two methods and the QuerySet methods Django's version runs on ``self``.
-_DJANGO_RUNS = {
-    name: {method: vars(QuerySet)[method] for method in (name, f"a{name}", *runs)}
-    for name, runs in {
-        "create": (),
-        "bulk_create": ("_insert", "_batched_insert"),
-        "update": (),
-        "bulk_update": ("update",),
-        "get_or_create": ("get", "create"),
-        "update_or_create": ("get_or_create", "get", "create"),
-        "delete": ("_raw_delete",),
-    }.items()
+# Per name: the internal steps Django's version runs on ``self``, which may not be overridden, and the public
+# methods it calls there, which may have an async version (ADR-0023).
+_STEPS: dict[str, tuple[str, ...]] = {
+    "create": (),
+    "bulk_create": ("_insert", "_batched_insert"),
+    "update": (),
+    "bulk_update": (),
+    "get_or_create": ("get",),
+    "update_or_create": ("get",),
+    "delete": ("_raw_delete",),
+}
+_CALLS: dict[str, tuple[str, ...]] = {
+    "bulk_update": ("update",),
+    "get_or_create": ("create",),
+    "update_or_create": ("get_or_create",),
 }
 # What a related manager defines itself: it adds its relation to the arguments.
 _RELATED = frozenset({"create", "get_or_create", "update_or_create"})
@@ -91,31 +102,77 @@ def manager_kind(manager: Any) -> tuple[str, str]:
     return type(manager).__module__, type(manager).__qualname__
 
 
-def refuse_overrides(manager: Any, queryset: Any, name: str, *, caller: str = "") -> None:
-    """``NotImplementedError`` for ``a<name>()`` when the QuerySet class, or the class of the
-    ``manager`` that ``aq()`` wrapped (None: a QuerySet), overrides what Django runs for ``name``.
-    ``caller`` is the method the application called when it is another one."""
-    queryset_class = type(queryset)
-    for method, django_s in _DJANGO_RUNS[name].items():
-        if getattr(queryset_class, method) is not django_s:
-            raise _override_error(queryset_class, method, name, caller)
-    if manager is None:
-        return
-    kind = manager_kind(manager)
-    for method in (name, f"a{name}"):
-        definitions = manager_definitions(manager, method)
-        if name in _RELATED and kind in (REVERSE, GENERIC, MANY):
-            definitions = definitions[1:]  # the related manager's own, which `create_target` ports
-        if definitions and not is_django_copy(definitions[0], method):
-            raise _override_error(type(manager), method, name, caller)
+class Layer(Enum):
+    """The class whose declared async version runs in place of the port."""
+
+    MANAGER = "manager"
+    QUERYSET = "queryset"
 
 
-def _override_error(owner: type, method: str, name: str, caller: str) -> NotImplementedError:
-    runs = f"{caller} runs " if caller else ""
-    return NotImplementedError(
-        f"{runs}a{name}() of a {owner.__qualname__}: the class overrides {method}(), which asyncopation's port"
-        f" of Django's {name}() would bypass"
-    )
+def version_layer(
+    manager: Any, queryset: Any, name: str, *, base: Any = None, caller: str = ""
+) -> Layer | None:
+    """Whose version of ``a<name>()`` runs, as Django goes from the manager class to the QuerySet class
+    (ADR-0023 Decision 2); None: the port. ``manager`` is what ``aq()`` wrapped (None: a QuerySet), ``base`` what
+    ``aq_base()`` did, whose own layer is left out; ``caller`` is the method the application called when it is
+    another one. ``NotImplementedError`` for code of the project that would be skipped."""
+    what = f"{caller} runs a{name}()" if caller else f"a{name}()"
+    if isinstance(base, BaseManager):
+        refuse_unversioned(_manager_classes(base), name, is_django_copy)
+    elif manager is not None and has_version(_manager_classes(manager), name, is_django_copy, what):
+        return Layer.MANAGER
+    if isinstance(base, QuerySet):
+        refuse_unversioned(type(queryset).__mro__, name, _is_django_s)
+    elif queryset_version(queryset, name, what):
+        return Layer.QUERYSET
+    for step in _STEPS[name]:
+        if getattr(type(queryset), step) is not vars(QuerySet)[step]:
+            raise NotImplementedError(
+                f"{what}: {type(queryset).__qualname__} overrides {step}(), which asyncopation's port of Django's"
+                f" {name}() would bypass; define `async def a{name}(self, ...)` there, decorated with"
+                " `@asyncopation.async_override`, that does the whole work itself"
+            )
+    _check_calls(queryset, name, what)
+    return None
+
+
+def _check_calls(queryset: Any, name: str, what: str) -> None:
+    for called in _CALLS.get(name, ()):
+        if not queryset_version(queryset, called, f"{what} runs a{called}()"):
+            _check_calls(queryset, called, what)
+
+
+def queryset_version(queryset: Any, name: str, what: str = "") -> bool:
+    """Whether the class of ``queryset`` has a declared ``a<name>()``; refuses what would be skipped."""
+    return has_version(type(queryset).__mro__, name, _is_django_s, what or f"a{name}()")
+
+
+def _manager_classes(manager: Any) -> tuple[type, ...]:
+    """The classes of the project: without the one Django generates for a related manager."""
+    classes = type(manager).__mro__
+    return classes[1:] if manager_kind(manager) in (REVERSE, GENERIC, MANY) else classes
+
+
+def _is_django_s(value: Any, name: str) -> bool:
+    return value is vars(QuerySet)[name]
+
+
+def version_target(manager: Any, queryset: Any, layer: Layer, using: str | None) -> Any:
+    """The object whose ``a<name>()`` is the version. ``using`` is the alias a related manager resolved for it
+    (its relation is in the arguments then); None: the manager or QuerySet itself."""
+    if using is None:
+        return manager if layer is Layer.MANAGER else queryset
+    if layer is Layer.QUERYSET:
+        lookup = queryset.using(using)
+        copy_filter_sticky(lookup, queryset)
+        return lookup
+    routed = manager.db_manager(using)
+    return super(type(routed), routed)
+
+
+def adds_relation(manager: Any, name: str) -> bool:
+    """Whether ``manager`` adds its relation to the arguments of ``name``."""
+    return name in _RELATED and manager_kind(manager) in (REVERSE, GENERIC, MANY)
 
 
 # -- QuerySet.create and the related managers' -----------------------------------------------------------

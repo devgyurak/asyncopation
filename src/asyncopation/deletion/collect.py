@@ -34,10 +34,11 @@ from typing import Any
 
 from django.db.models import ProtectedError
 
+from asyncopation._django import create as dc
 from asyncopation._django import deletion as dd
 from asyncopation._django import fetch
 from asyncopation._django.deletion import OnDelete
-from asyncopation._django.overrides import async_version, call_own
+from asyncopation._django.versions import async_version, call_own
 from asyncopation.deletion.plan import DeletionPlan, FieldUpdate, ModelDeletion
 from asyncopation.engine.content_types import content_type_core
 from asyncopation.engine.deferred import load_keys_core
@@ -293,29 +294,39 @@ class _Collect:
         elif kind is OnDelete.SET_NULL:
             _add_lazy_update(state, field, None, sub_objs)
         elif kind is OnDelete.SET_DEFAULT:
-            state.add_field_update(field, field.get_default(), sub_objs)
+            state.add_field_update(field, (yield from _default(field)), sub_objs)
         elif kind is OnDelete.SET_VALUE:
             _add_lazy_update(state, field, value, sub_objs)
         elif kind is OnDelete.SET_CALLABLE:
-            state.add_field_update(field, (yield from _own_code(value)), sub_objs)
+            _add_own_update(state, field, (yield from _own_code(value)), sub_objs)
         else:
             yield from self.own_handler(field.remote_field.on_delete, field, sub_objs)
 
     def own_handler(self, handler: Any, field: Any, sub_objs: Any) -> Core[None]:
-        """A handler of the project: its calls of the collector are carried out when it returned
-        (ADR-0023 Decision 5)."""
-        state = self.state
-        collector = dd.RecordingCollector(state)
-        yield from _own_code(handler, collector, field, sub_objs, state.using)
-        for name, args, kwargs in collector.calls:
+        """A handler of the project: its calls of the collector are carried out when it is done, also when it
+        raised (ADR-0023 Decision 5)."""
+        collector = dd.RecordingCollector(self.state)
+        try:
+            yield from _own_code(handler, collector, field, sub_objs, self.state.using)
+        except Exception:
+            yield from self.replay(collector)
+            raise
+        yield from self.replay(collector)
+
+    def replay(self, collector: dd.RecordingCollector) -> Core[None]:
+        for name, arguments in collector.seal():
             if name == "collect":
-                yield from self.collect(*args, **kwargs)
+                yield from self.collect(**arguments)
             elif name == "add_field_update":
-                yield from _add_own_update(state, *args, **kwargs)
+                _add_own_update(self.state, **arguments)
             elif name == "add_restricted_objects":
-                yield from _add_own_restricted(state, *args, **kwargs)
+                if dd.is_unevaluated(arguments["objs"]):
+                    yield Evaluate(
+                        arguments["objs"]
+                    )  # `if objs` of Collector.add_restricted_objects
+                self.state.add_restricted_objects(**arguments)
             else:
-                state.add_dependency(*args, **kwargs)
+                self.state.add_dependency(**arguments)
 
 
 def _own_code(function: Any, *args: Any) -> Core[Any]:
@@ -326,18 +337,20 @@ def _own_code(function: Any, *args: Any) -> Core[Any]:
     return (yield Await(lambda: version(*args)))
 
 
-def _add_own_update(state: Any, field: Any, value: Any, objs: Any) -> Core[None]:
+def _default(field: Any) -> Core[Any]:
+    """``field.get_default()``, whose function is code of the project."""
+    function = dd.default_function(field)
+    version = async_version(function)
+    if version is not None:
+        return dd.default_value(field, (yield Await(version)))
+    return call_own(field.get_default, name=function) if function else field.get_default()
+
+
+def _add_own_update(state: Any, field: Any, value: Any, objs: Any) -> None:
     if dd.is_unevaluated(objs):
         _add_lazy_update(state, field, value, objs)
     else:
         state.add_field_update(field, value, objs)
-    yield from ()
-
-
-def _add_own_restricted(state: Any, field: Any, objs: Any) -> Core[None]:
-    if dd.is_unevaluated(objs):
-        yield Evaluate(objs)  # `if objs` of Collector.add_restricted_objects
-    state.add_restricted_objects(field, objs)
 
 
 def _add_fast_delete(state: Any, queryset: Any) -> None:
@@ -354,14 +367,9 @@ def _add_fast_delete(state: Any, queryset: Any) -> None:
 
 
 def _add_lazy_update(state: Any, field: Any, value: Any, queryset: Any) -> None:
-    """Record the update of an unevaluated QuerySet (SET_NULL, ``SET(value)``); a QuerySet class
-    overriding ``update`` (which Django would call for it) is refused in the collect phase, before
-    any write (ADR-0013 Decision 1)."""
-    if dd.overrides_update(queryset):
-        raise NotImplementedError(
-            f"adelete() reaches a {type(queryset).__qualname__} of "
-            f"{queryset.model._meta.label} to set {field.name}: the class overrides update(), "
-            "which asyncopation's port of Collector.delete would bypass; call delete() instead "
-            "(#22)"
-        )
+    """Record the update of an unevaluated QuerySet (SET_NULL, ``SET(value)``), for which Django calls
+    ``update()``; a class that overrides it without an async version is refused in the collect phase, before any
+    write (ADR-0013 Decision 1, ADR-0023 Decision 8)."""
+    label = queryset.model._meta.label
+    dc.queryset_version(queryset, "update", f"adelete() reaches {label} to set {field.name}")
     state.add_field_update(field, value, queryset)

@@ -245,7 +245,7 @@ def test_a_missing_content_type_row_raises_before_any_write(alias):
         pytest.param("queryset", "TypeError", "aq(qs).adelete()", id="queryset"),
         pytest.param("class", "TypeError", "one model instance", id="class"),
         pytest.param("own-delete", "NotImplementedError", "overrides delete()", id="own-delete"),
-        pytest.param("own-adelete", "NotImplementedError", "overrides adelete()", id="own-adelete"),
+        pytest.param("own-adelete", "NotImplementedError", "not marked", id="own-adelete"),
     ],
 )
 def test_adelete_of_an_instance_refuses(kind, error, words):
@@ -256,11 +256,11 @@ def test_adelete_of_an_instance_refuses(kind, error, words):
     assert words in raised[1]
 
 
-def test_adelete_of_an_instance_with_its_own_delete_names_aupdate():
+def test_adelete_of_an_instance_with_its_own_delete_names_the_way_out():
     # when: called, not awaited
     raised = refusal("own-delete")
     # then
-    assert "aupdate(deleted_at=" in raised[1]
+    assert "await asyncopation.adelete_base(self" in raised[1]
 
 
 def test_an_unsaved_instance_is_refused_with_django_s_message():

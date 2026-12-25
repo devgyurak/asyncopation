@@ -15,7 +15,7 @@
 | `AsyncFetch()` | 모델에 `afetch = AsyncFetch()`를 두면 `await obj.afetch(name)`을 쓸 수 있다. `AsyncFetch.attach(Model)` |
 | `await asave(obj, *, force_insert, force_update, using, update_fields)` | [`obj.save()`](writing-KO.md) |
 | `await asave_base(obj, ...)` | 모델 자신의 `asave()`가 `super().save()` 대신 부르는 것 |
-| `@asave_override` | 모델의 `async def asave()`를 그 `save()`의 async 버전으로 표시한다. 없는 모델은 [`manage.py check`](writing-KO.md#save를-오버라이드한-모델)가 `asyncopation.W001`로 알려 준다 |
+| `@async_override` | 모델의 `async def asave()`를 그 `save()`의 async 버전으로 표시한다. 없는 모델은 [`manage.py check`](writing-KO.md#save를-오버라이드한-모델)가 `asyncopation.W001`로 알려 준다 |
 | `await arefresh_from_db(obj, *, using=None, fields=None, from_queryset=None)` | [`obj.refresh_from_db()`](writing-KO.md#인스턴스를-다시-읽기) |
 | `AsyncModel` | 믹스인. `class Book(AsyncModel, models.Model)`이면 [`obj.asave()`, `obj.adelete()`, `obj.arefresh_from_db()`](writing-KO.md#asyncmodel-django의-이름-그대로)가 Asyncopation의 연결을 쓴다. `async def` 버전이 없는 오버라이드는 `manage.py check`가 `asyncopation.W001`, `asyncopation.W002`로 알려 준다 |
 | `await adelete(obj, *, using=None, keep_parents=False)` | [`obj.delete()`](writing-KO.md#삭제하기) |

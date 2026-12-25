@@ -21,15 +21,17 @@ from typing import Any
 
 from asyncopation._django import deletion as dd
 from asyncopation._django import update as dupdate
+from asyncopation._django.create import version_layer
+from asyncopation._django.save import given_options
 from asyncopation.connection import lifecycle
 from asyncopation.deletion.collect import collect_core, collect_instance_core
 from asyncopation.deletion.delete import delete_core
 from asyncopation.deletion.plan import DeletionPlan
 from asyncopation.engine.runner import Core, run_core, run_scopeless_core
 
-__all__ = ["adelete", "delete_base", "delete_queryset", "refuse_own_delete"]
+__all__ = ["adelete", "adelete_base", "delete_queryset", "own_adelete"]
 
-refuse_own_delete = dd.refuse_own_delete
+own_adelete = dd.own_adelete
 
 
 def adelete(
@@ -42,17 +44,25 @@ def adelete(
     confused with Django's ``obj.adelete()``, which deletes on Django's own connection and raises
     ``TransactionEscapeError`` inside an ``async_atomic`` block.
 
-    Checked when called, before the coroutine exists, as ``aq(qs).adelete()``: a model that overrides
-    ``delete()`` or ``adelete()`` raises ``NotImplementedError``, because its own method would be
-    bypassed; an instance without a pk raises ``ValueError``."""
-    dd.check_deletable(obj)
+    A model that overrides ``delete()`` needs its async version, an ``adelete()`` marked with
+    :func:`asyncopation.async_override`, which this function then calls with the arguments that were given;
+    without one it raises ``NotImplementedError`` when called, before the coroutine exists. An instance without a
+    pk raises ``ValueError``."""
+    dd.check_instance(obj)
+    if dd.own_adelete(type(obj)):
+        return obj.adelete(**given_options({"using": using, "keep_parents": keep_parents}))
+    dd.check_deletable_base(obj)
     return _delete_instance(obj, using, keep_parents)
 
 
-def delete_base(
-    obj: Any, using: str | None, keep_parents: bool
+def adelete_base(
+    obj: Any, *, using: str | None = None, keep_parents: bool = False
 ) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
-    """``AsyncModel.adelete()`` (ADR-0019): the base implementation for a model's own ``adelete()``."""
+    """The base implementation of :func:`adelete`, for a model's own ``adelete()`` to call where its
+    ``delete()`` calls ``super().delete()``. Everyone else calls ``adelete(obj)``, which runs the override.
+    It raises ``NotImplementedError`` when another class of the model overrides ``delete()`` and has no async
+    version, because that one would be skipped."""
+    dd.check_instance(obj)
     dd.check_deletable_base(obj)
     return _delete_instance(obj, using, keep_parents)
 
@@ -69,8 +79,25 @@ async def _delete_instance(
     )
 
 
-async def delete_queryset(queryset: Any) -> tuple[int, dict[str, int]]:
-    """``queryset.delete()``: the number of deleted rows and the count per model label."""
+def delete_queryset(
+    queryset: Any, base: Any = None, deleted: Callable[[], None] = lambda: None
+) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
+    """``queryset.delete()``: the number of deleted rows and the count per model label; ``deleted`` is called
+    after it. The declared ``adelete()`` of its class runs instead (ADR-0023), unless it is the ``base`` that
+    ``aq_base()`` was given."""
+    if version_layer(None, queryset, "delete", base=base) is not None:
+        return _delete_with_version(queryset, deleted)
+    return _delete_rows(queryset, deleted)
+
+
+async def _delete_with_version(queryset: Any, deleted: Callable[[], None]) -> Any:
+    result = await queryset.adelete()
+    dupdate.clear_result_cache(queryset)  # the version may have worked on a clone
+    deleted()
+    return result
+
+
+async def _delete_rows(queryset: Any, deleted: Callable[[], None]) -> tuple[int, dict[str, int]]:
     del_query = dd.delete_query_of(queryset)
     using = del_query.db
     result = await _collect_and_delete(
@@ -81,6 +108,7 @@ async def delete_queryset(queryset: Any) -> tuple[int, dict[str, int]]:
     )
     # Clear the result cache, in case this QuerySet gets reused.
     dupdate.clear_result_cache(queryset)
+    deleted()
     return result
 
 

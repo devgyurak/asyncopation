@@ -41,7 +41,7 @@ from django.db import models
 from django.db.models import F
 from django.db.models.functions import Now
 
-from asyncopation import AsyncFetch, AsyncModel, AsyncObjects, asave_base, asave_override
+from asyncopation import AsyncFetch, AsyncModel, AsyncObjects, asave_base, async_override
 
 
 class PublisherManager(models.Manager):
@@ -599,7 +599,7 @@ class Article(models.Model):
         self.slug = self.title.lower().replace(" ", "-")
         super().save(*args, **kwargs)
 
-    @asave_override
+    @async_override
     async def asave(self, *args: Any, **kwargs: Any) -> None:
         self.slug = self.title.lower().replace(" ", "-")
         await asave_base(self, *args, **kwargs)

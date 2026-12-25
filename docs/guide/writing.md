@@ -52,7 +52,7 @@ your `async_atomic` block. It adds no field and needs no migration. Managers sta
   (`delete = None`), the method raises `NotImplementedError`, and `manage.py check` names the model
   (`asyncopation.W001`, `asyncopation.W002`).
 - **A base class you cannot change** that overrides `save()` only: do its work in your `asave()` and decorate that with
-  `@asave_override`. For `delete()`, do the work in your `adelete()` with `aq()` instead of `super()`; the check goes on naming
+  `@async_override`. For `delete()`, do the work in your `adelete()` with `aq()` instead of `super()`; the check goes on naming
   the model.
 - **Other code that calls `obj.asave()`** changes connection too. Inside Django's `transaction.atomic()`, and so in a `TestCase`, such a
   write is not part of that transaction ([testing](testing.md)).
@@ -89,7 +89,7 @@ and skipping it would lose what it does. Give the model its async twin, and `asa
 `aget_or_create()` and `aupdate_or_create()` call it:
 
 ```python
-from asyncopation import asave_base, asave_override
+from asyncopation import asave_base, async_override
 
 
 class Article(models.Model):
@@ -97,7 +97,7 @@ class Article(models.Model):
         self.slug = slugify(self.title)
         super().save(*args, **kwargs)
 
-    @asave_override
+    @async_override
     async def asave(self, *args, **kwargs):
         self.slug = slugify(self.title)
         await asave_base(self, *args, **kwargs)  # not super().asave(): Django's saves in a thread

@@ -57,7 +57,7 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers (`aad
   [allow it](transactions.md#leaving-the-block-on-purpose).
 - **A block that hides a failure raises.** `async_atomic` raises `TransactionManagementError` where
   Django rolls back silently ([transactions](transactions.md)).
-- **A model that overrides `save()`** is refused until you say what the async version is (`@asave_override`). One that
+- **A model that overrides `save()`** is refused until you say what the async version is (`@async_override`). One that
   overrides `delete()` is refused, unless it is an `AsyncModel` with an `adelete()` of its own ([writing](writing.md)).
 - **Tests.** Django's `TestCase` wraps a test in a transaction on Django's connection. Asyncopation does not see
   what the test created there, and what it writes is not rolled back. Use `TransactionTestCase`, or

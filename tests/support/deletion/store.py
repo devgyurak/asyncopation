@@ -42,6 +42,7 @@ from harness.catalog.models import (
     Spoke,
     Venue,
 )
+from tests.support.deletion import own_code
 from tests.support.deletion.models import (
     Anchor,
     Badge,
@@ -87,7 +88,6 @@ from tests.support.deletion.models import (
     Stake,
     Stamp,
     Stub,
-    Target,
     Ticket,
     Topic,
     Track,
@@ -292,7 +292,6 @@ def _others() -> list[Model]:
         ContentType(pk=BOOK_TYPE, app_label="catalog", model="book"),
         Comment(pk=1, content_type_id=BOOK_TYPE, object_id=1, body="on the book"),
         Comment(pk=2, content_type_id=BOOK_TYPE + 1, object_id=1, body="on something else"),
-        Target(pk=1, name="target"),
         CustomTarget(pk=1),
         LookalikeTarget(pk=1),
         # a self-reference: node 1 is its own parent; 2 under 1, 3 under 2; a leaf on 3
@@ -401,6 +400,7 @@ def seeded_store() -> Store:
             *_inheritance(),
             *_others(),
             *_review_rows(),
+            *own_code.rows(),
         ]
     )
 

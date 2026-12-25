@@ -242,7 +242,7 @@ part of `QuerySet.update`, inside `MarkForRollbackOnError`). Their Django halves
 
 Saving (#20, [ADR-0014](adr/0014-async-writes.md)): `asave(obj)` first refuses, when called, a model whose
 own `save()` or whose override of a step of it the port would skip; a model with an `asave()` marked by
-`@asave_override` is handed to that method. Otherwise `_django.save.plan` is `Model.save` up to
+`@async_override` is handed to that method. Otherwise `_django.save.plan` is `Model.save` up to
 `save_base` (outside any scope), and `writes.save.save_core`, driven by `run_core` on the alias of the save, is `save_base`: `SendSignal`
 (`pre_save`, only while it has receivers), the statements in `Atomic(savepoint=False)` for a multi-table model and in
 `MarkForRollbackOnError` otherwise, `SendSignal` (`post_save`). An INSERT, and an UPDATE that returns

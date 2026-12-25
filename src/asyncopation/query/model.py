@@ -69,7 +69,10 @@ class AsyncModel:
             self: Any, using: str | None = None, keep_parents: bool = False
         ) -> tuple[int, dict[str, int]]:
             """:func:`asyncopation.adelete` of this instance."""
-            return await deletion.delete_base(self, using, keep_parents)
+            if overrides.marked_behind_the_mixin(type(self), "delete"):
+                given = {"using": using, "keep_parents": keep_parents}
+                return await super().adelete(**ds.given_options(given))
+            return await deletion.adelete_base(self, using=using, keep_parents=keep_parents)
 
         adelete.alters_data = True
 

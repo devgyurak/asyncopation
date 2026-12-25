@@ -27,7 +27,7 @@ and ``delete_query_of`` is the preamble of ``QuerySet.delete``. No request, no `
 # Decision 10: the collected instances never lazy-load); `delete_query_of` also clears the delete
 # query's deferred loading, and `collect` keeps every field of a model whose instances may read one
 # while they are built (`can_defer`): Django would load such a field with one query per instance.
-# `Model.delete` stops at its `Collector` (`check_deletable`, `write_alias`).
+# `Model.delete` stops at its `Collector` (`check_deletable_base`, `write_alias`).
 # `bulk_related_objects` takes the ContentType the core looked up (`generic_targets`) and gives its
 # QuerySet what `related_objects` gives. The MTI parents Django reads through their descriptor are
 # built by `asyncopation._django.fetch`'s port, or loaded with `parents_queryset` (ADR-0013 Decision 9).
@@ -62,7 +62,7 @@ from django.db.models.sql.subqueries import DeleteQuery
 from asyncopation._django import contenttypes
 from asyncopation._django.apps import is_installed
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
-from asyncopation._django.overrides import refuse_bypassed, refuse_own
+from asyncopation._django.overrides import own_twin, refuse_bypassed
 from asyncopation._django.query import does_not_exist, set_fetch_mode
 
 __all__ = [
@@ -71,10 +71,12 @@ __all__ = [
     "RecordingCollector",
     "can_defer_constraint_checks",
     "candidate_relations",
-    "check_deletable",
     "check_deletable_base",
+    "check_instance",
     "classify_on_delete",
     "content_type_of",
+    "default_function",
+    "default_value",
     "delete_query",
     "delete_query_of",
     "filter_delete_chunk",
@@ -82,11 +84,11 @@ __all__ = [
     "is_django_generic_relation",
     "is_unevaluated",
     "missing_parent",
+    "own_adelete",
     "parents_by_key",
     "protect_error",
     "raw_delete_query",
     "read_fields",
-    "refuse_own_delete",
     "reset_pks",
     "write_alias",
 ]
@@ -155,33 +157,24 @@ def delete_query_of(queryset: Any) -> Any:
 
 
 # -- Model.delete --------------------------------------------------------------------------------
-def check_deletable(obj: Any) -> None:
-    """What ``obj.delete()`` checks before it collects (``ValueError`` without a pk), after the
-    refusals of ``adelete(obj)`` (ADR-0013 Decision 1): ``TypeError`` for anything but a model
-    instance, ``NotImplementedError`` for a model whose class overrides ``delete()`` or
-    ``adelete()``, which the ported ``Model.delete`` would bypass."""
+def check_instance(obj: Any) -> None:
+    """``TypeError`` for anything but a model instance."""
     if not isinstance(obj, Model):
         raise TypeError(
             f"adelete() deletes one model instance, not a {type(obj).__name__}; delete the rows of"
             " a QuerySet with aq(qs).adelete()"
         )
-    refuse_own_delete(type(obj))
-    _check_pk(obj)
 
 
-def refuse_own_delete(model: Any) -> None:
-    """``NotImplementedError`` when the class ``model`` overrides ``delete()`` or ``adelete()``."""
-    refuse_own(
-        model,
-        "delete",
-        "call the model's own method instead (inside it,"
-        " aq(Model.objects.filter(pk=self.pk)).adelete() deletes the row), or,"
-        " for a soft delete, set its field: aq(Model.objects.filter(pk=obj.pk)).aupdate(deleted_at=...)",
-    )
+def own_adelete(model: Any) -> bool:
+    """Whether deleting a ``model`` instance is its own ``adelete()``'s work (ADR-0023 Decision 3); refuses a
+    model with a ``delete()`` of its own that would be skipped."""
+    return own_twin(model, "delete", "adelete()")
 
 
 def check_deletable_base(obj: Any) -> None:
-    """The same for ``AsyncModel.adelete()`` (ADR-0019), which the model's own ``adelete()`` may call."""
+    """What the base implementation checks: ``AsyncModel.adelete()`` (ADR-0019) and ``adelete_base()``, which
+    the model's own ``adelete()`` calls."""
     refuse_bypassed(type(obj), "delete")
     _check_pk(obj)
 
@@ -606,7 +599,6 @@ class CollectorState:
 
 
 _DJANGO_RAW_DELETE = vars(QuerySet)["_raw_delete"]
-_DJANGO_UPDATE = vars(QuerySet)["update"]
 
 
 def overrides_raw_delete(queryset: Any) -> bool:
@@ -615,37 +607,103 @@ def overrides_raw_delete(queryset: Any) -> bool:
     return getattr(type(queryset), "_raw_delete", _DJANGO_RAW_DELETE) is not _DJANGO_RAW_DELETE
 
 
-def overrides_update(queryset: Any) -> bool:
-    """Whether the class of a lazy field update's QuerySet overrides ``update``, which Django's
-    ``Collector.delete`` calls for it and ``update_queryset_core`` would bypass (ADR-0013
-    Decision 1)."""
-    return getattr(type(queryset), "update", _DJANGO_UPDATE) is not _DJANGO_UPDATE
-
-
 class RecordingCollector:
     """The ``collector`` of a project's own ``on_delete`` handler (ADR-0023 Decision 5): it notes the calls, and
-    the collect core carries them out when the handler returned."""
+    the collect core carries them out when the handler is done. ``data`` can be read until the first of them, for
+    after it Django's collector would have changed."""
+
+    __slots__ = ("_calls", "_sealed", "_state")
 
     def __init__(self, state: CollectorState) -> None:
-        self.using = state.using
-        self.origin = state.origin
-        self.data = state.data
-        self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+        self._state = state
+        self._calls: list[tuple[str, dict[str, Any]]] = []
+        self._sealed = False
 
-    def collect(self, *args: Any, **kwargs: Any) -> None:
-        self.calls.append(("collect", args, kwargs))
+    @property
+    def using(self) -> str:
+        return self._state.using
 
-    def add_field_update(self, *args: Any, **kwargs: Any) -> None:
-        self.calls.append(("add_field_update", args, kwargs))
+    @property
+    def origin(self) -> Any:
+        return self._state.origin
 
-    def add_restricted_objects(self, *args: Any, **kwargs: Any) -> None:
-        self.calls.append(("add_restricted_objects", args, kwargs))
+    @property
+    def data(self) -> Any:
+        if self._calls:
+            raise NotImplementedError(
+                "collector.data was read after a call of the collector: asyncopation carries the calls of an"
+                " on_delete handler out when it returned, so `data` does not have them yet"
+            )
+        return self._state.data
 
-    def add_dependency(self, *args: Any, **kwargs: Any) -> None:
-        self.calls.append(("add_dependency", args, kwargs))
+    def collect(
+        self,
+        objs: Any,
+        source: Any = None,
+        nullable: bool = False,
+        collect_related: bool = True,
+        source_attr: str | None = None,
+        reverse_dependency: bool = False,
+        keep_parents: bool = False,
+        fail_on_restricted: bool = True,
+    ) -> None:
+        self._note(
+            "collect",
+            objs=_as_given(objs),
+            source=source,
+            nullable=nullable,
+            collect_related=collect_related,
+            source_attr=source_attr,
+            reverse_dependency=reverse_dependency,
+            keep_parents=keep_parents,
+            fail_on_restricted=fail_on_restricted,
+        )
+
+    def add_field_update(self, field: Any, value: Any, objs: Any) -> None:
+        self._note("add_field_update", field=field, value=value, objs=objs)
+
+    def add_restricted_objects(self, field: Any, objs: Any) -> None:
+        self._note("add_restricted_objects", field=field, objs=_as_given(objs))
+
+    def add_dependency(self, model: Any, dependency: Any, reverse_dependency: bool = False) -> None:
+        self._note(
+            "add_dependency",
+            model=model,
+            dependency=dependency,
+            reverse_dependency=reverse_dependency,
+        )
+
+    def _note(self, name: str, **arguments: Any) -> None:
+        if self._sealed:
+            raise RuntimeError(
+                f"collector.{name}() was called after the on_delete handler returned"
+            )
+        self._calls.append((name, arguments))
+
+    def seal(self) -> list[tuple[str, dict[str, Any]]]:
+        """The calls, in their order; there are no more."""
+        self._sealed = True
+        return self._calls
 
     def __getattr__(self, name: str) -> Any:
         raise NotImplementedError(
             f"collector.{name} is not available to an on_delete handler that asyncopation calls: it has collect(),"
             " add_field_update(), add_restricted_objects(), add_dependency(), using, origin and data"
         )
+
+
+def _as_given(objs: Any) -> Any:
+    """``objs`` as it is now: ``Collector`` reads it at once. (It keeps the objects of a field update.)"""
+    return objs if isinstance(objs, QuerySet) else list(objs)
+
+
+def default_function(field: Any) -> Any:
+    """The function a ``SET_DEFAULT`` field calls for its default; None for a plain value."""
+    return field.default if field.has_default() and callable(field.default) else None
+
+
+def default_value(field: Any, default: Any) -> Any:
+    """``ForeignKey.get_default()`` of a ``default`` that is known: an object becomes its key."""
+    if isinstance(default, field.remote_field.model):
+        return getattr(default, field.target_field.attname)
+    return default

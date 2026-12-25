@@ -11,7 +11,7 @@ from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelatio
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 
-from asyncopation import asave_base, asave_override
+from asyncopation import asave_base, async_override
 
 APP_LABEL = "relation_refusals"
 
@@ -143,7 +143,7 @@ class Twin(Named):
     def save(self, *args: Any, **kwargs: Any) -> None:
         raise AssertionError("save() ran")
 
-    @asave_override
+    @async_override
     async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
         self.name = self.name.upper()
         await asave_base(self, **kwargs)

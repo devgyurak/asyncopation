@@ -55,7 +55,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
   `TransactionEscapeError`를 낸다.
 - **실패를 숨긴 블록은 예외를 낸다.** Django가 조용히 롤백하는 곳에서 `async_atomic`은
   `TransactionManagementError`를 낸다([트랜잭션](transactions-KO.md)).
-- **`save()`를 오버라이드한 모델**은 async 버전이 무엇인지 알려줄 때까지(`@asave_override`) 거부된다. `delete()`를
+- **`save()`를 오버라이드한 모델**은 async 버전이 무엇인지 알려줄 때까지(`@async_override`) 거부된다. `delete()`를
   오버라이드한 모델은 거부된다. 단, 자신의 `adelete()`가 있는 `AsyncModel`은 예외다([쓰기](writing-KO.md)).
 - **테스트.** Django의 `TestCase`는 테스트를 Django 연결의 트랜잭션으로 감싼다. 테스트가 거기서 만든 데이터는 Asyncopation에
   보이지 않고, Asyncopation이 쓴 것은 롤백되지 않는다. `TransactionTestCase`나 커밋된 데이터를 쓴다([테스트](testing-KO.md)).

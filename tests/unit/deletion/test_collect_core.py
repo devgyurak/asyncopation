@@ -255,9 +255,6 @@ def test_collect_core_plan_holds_the_instances_it_evaluated(alias):
 @pytest.mark.parametrize(
     ("case", "words"),
     [
-        pytest.param("set-callable", ("#22", "ByCallable", "target"), id="set-callable"),
-        pytest.param("custom-handler", ("#22", "ByCustom", "target"), id="custom-handler"),
-        pytest.param("set-look-alike", ("#22", "ByLookalike", "target"), id="set-look-alike"),
         pytest.param(
             "own-generic-relation",
             ("Notice.readers", "OwnRelation", "bulk_related_objects()"),
@@ -286,7 +283,7 @@ def test_collect_core_plan_holds_the_instances_it_evaluated(alias):
         ),
         pytest.param(
             "update-set-null",
-            ("#22", " UpdatingQuerySet", "deletion_unit.Buoy", "pier", "update()", "call delete()"),
+            (" UpdatingQuerySet", "deletion_unit.Buoy", "pier", "update()", "async def aupdate"),
             id="update-set-null",
         ),
         # Django would raise the anchor's ProtectedError and never call update()
@@ -297,7 +294,7 @@ def test_collect_core_plan_holds_the_instances_it_evaluated(alias):
         ),
         pytest.param(
             "inherited-update-set-value",
-            ("#22", "InheritedUpdatingQuerySet", "deletion_unit.Bollard", "quay", "update()"),
+            ("InheritedUpdatingQuerySet", "deletion_unit.Bollard", "quay", "update()"),
             id="inherited-update-set-value",
         ),
     ],
@@ -308,24 +305,6 @@ def test_collect_core_refuses_an_unsupported_relation_or_model(alias, case, word
     # then
     assert type(run.error) is NotImplementedError
     assert missing_words(run.error, words) == []
-
-
-@pytest.mark.parametrize(
-    ("case", "label"),
-    [
-        pytest.param("set-callable", "deletion_unit.Target", id="set-callable"),
-        pytest.param("custom-handler", "deletion_unit.CustomTarget", id="custom-handler"),
-        pytest.param("set-look-alike", "deletion_unit.LookalikeTarget", id="set-look-alike"),
-    ],
-)
-def test_collect_core_refuses_a_handler_before_reading_its_rows_even_when_there_are_none(
-    alias, case, label
-):
-    # when: no row references the target
-    run = our_collect(case, alias)
-    # then: no BatchSize, no Evaluate of the related model
-    assert run.brief == [("Evaluate", label)]
-    assert type(run.error) is NotImplementedError
 
 
 @pytest.mark.parametrize(

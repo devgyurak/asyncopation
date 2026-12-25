@@ -5,7 +5,7 @@ re-implemented on top of native async drivers (psycopg3, asyncmy). See docs/arch
 
 ``setup`` / ``close`` / ``configure`` import ``asyncopation.connection`` when called, and ``observe``
 / ``intercept`` (ADR-0005), ``async_atomic`` / ``on_commit`` (ADR-0011), the query facade,
-``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``allow_django_connection`` (ADR-0016), ``asave`` / ``asave_base`` / ``asave_override`` (ADR-0014) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
+``aprime_content_types`` (ADR-0012), ``adelete`` (ADR-0013), ``allow_django_connection`` (ADR-0016), ``asave`` / ``asave_base`` (ADR-0014), ``async_override`` / ``async_version_of`` / ``adelete_base`` / ``aq_base`` (ADR-0023) and the fetch API (``afetch``, ``AsyncFetch``, ``AFETCH_ONE``,
 ``AFETCH_PEERS``; ADR-0010) load on first access, so that ``import asyncopation`` (which Django does
 before the app registry is ready) imports neither Django nor a database driver.
 """
@@ -25,14 +25,22 @@ from asyncopation.errors import (
 if TYPE_CHECKING:
     __version__: str
 
+    from asyncopation._django.versions import async_override, async_version_of
     from asyncopation.connection.django_guard import allow_django_connection
     from asyncopation.connection.hooks import intercept, observe
-    from asyncopation.deletion import adelete
+    from asyncopation.deletion import adelete, adelete_base
     from asyncopation.fetch import AFETCH_ONE, AFETCH_PEERS, AsyncFetch, afetch
-    from asyncopation.query import AsyncModel, AsyncObjects, AsyncQuerySet, aq, arefresh_from_db
+    from asyncopation.query import (
+        AsyncModel,
+        AsyncObjects,
+        AsyncQuerySet,
+        aq,
+        aq_base,
+        arefresh_from_db,
+    )
     from asyncopation.query.contenttypes import aprime_content_types
     from asyncopation.transaction import async_atomic, on_commit
-    from asyncopation.writes import asave, asave_base, asave_override
+    from asyncopation.writes import asave, asave_base
 
 __all__ = [
     "AFETCH_ONE",
@@ -46,15 +54,18 @@ __all__ = [
     "TransactionEscapeError",
     "TransactionEscapeWarning",
     "adelete",
+    "adelete_base",
     "afetch",
     "allow_django_connection",
     "aprime_content_types",
     "aq",
+    "aq_base",
     "arefresh_from_db",
     "asave",
     "asave_base",
-    "asave_override",
     "async_atomic",
+    "async_override",
+    "async_version_of",
     "close",
     "configure",
     "intercept",
@@ -68,7 +79,14 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
 
     def __getattr__(name: str) -> Any:
         """Load the Django-facing facade only when it is used (PEP 562)."""
-        if name in ("aq", "AsyncModel", "AsyncObjects", "AsyncQuerySet", "arefresh_from_db"):
+        if name in (
+            "aq",
+            "aq_base",
+            "AsyncModel",
+            "AsyncObjects",
+            "AsyncQuerySet",
+            "arefresh_from_db",
+        ):
             from asyncopation import query
 
             return getattr(query, name)
@@ -80,11 +98,15 @@ if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing nam
             from asyncopation import fetch
 
             return getattr(fetch, name)
-        if name == "adelete":
+        if name in ("adelete", "adelete_base"):
             from asyncopation import deletion
 
-            return deletion.adelete
-        if name in ("asave", "asave_base", "asave_override"):
+            return getattr(deletion, name)
+        if name in ("async_override", "async_version_of"):
+            from asyncopation._django import versions
+
+            return getattr(versions, name)
+        if name in ("asave", "asave_base"):
             from asyncopation import writes
 
             return getattr(writes, name)

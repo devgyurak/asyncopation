@@ -90,7 +90,7 @@ warnings.filterwarnings("error", category=asyncopation.TransactionEscapeWarning)
 grep -rnE "\.a(save|delete|create[a-z_]*|update[a-z_]*|bulk_[a-z]+|get_or_create|add|set|remove|clear)\(" --include="*.py" .
 ```
 
-`aq(...)`, `aobjects`, 모듈(`asyncopation.asave(obj)`)에서 부른 것과 `@asave_override`를 붙인 모델의 `asave()`, `AsyncModel`의 메서드는
+`aq(...)`, `aobjects`, 모듈(`asyncopation.asave(obj)`)에서 부른 것과 `@async_override`를 붙인 모델의 `asave()`, `AsyncModel`의 메서드는
 Asyncopation의 것이다. 모델, 매니저, QuerySet에서 부른 나머지는 모두 Django의 것이다.
 
 ## 한 번에 한 태스크

@@ -50,7 +50,7 @@ await book.adelete()
   `super()`를 부른다. `asave(self)`를 부르면 자기 자신을 다시 호출하게 된다. 데코레이터는 필요 없다. 기반 클래스까지 포함해,
   오버라이드한 클래스마다 하나씩 필요하다. 빠진 것이 있거나 메서드를 막아 두었으면(`delete = None`) 메서드가 `NotImplementedError`를 내고, `manage.py check`가 그 모델을
   알려 준다(`asyncopation.W001`, `asyncopation.W002`).
-- **고칠 수 없는 기반 클래스**가 `save()`만 오버라이드했다면, 그 일을 직접 만든 `asave()`에서 하고 `@asave_override`를 붙인다.
+- **고칠 수 없는 기반 클래스**가 `save()`만 오버라이드했다면, 그 일을 직접 만든 `asave()`에서 하고 `@async_override`를 붙인다.
   `delete()`라면 직접 만든 `adelete()`에서 `super()` 대신 `aq()`로 처리한다. 이때도 `manage.py check`는
   그 모델을 계속 알려 준다.
 - **`obj.asave()`를 부르는 다른 코드**도 연결이 바뀐다. Django의 `transaction.atomic()` 안에서, 따라서 `TestCase` 안에서 이렇게 쓴 것은
@@ -88,7 +88,7 @@ Django와 같이 지연되지 않은 필드를 모두 다시 읽고 캐시된 �
 `aupdate_or_create()`가 그것을 호출한다.
 
 ```python
-from asyncopation import asave_base, asave_override
+from asyncopation import asave_base, async_override
 
 
 class Article(models.Model):
@@ -96,7 +96,7 @@ class Article(models.Model):
         self.slug = slugify(self.title)
         super().save(*args, **kwargs)
 
-    @asave_override
+    @async_override
     async def asave(self, *args, **kwargs):
         self.slug = slugify(self.title)
         await asave_base(self, *args, **kwargs)  # super().asave()는 스레드에서 저장한다

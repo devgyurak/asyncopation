@@ -89,8 +89,8 @@ lint: ## ruff format --check + ruff check
 	uv run ruff format --check .
 	uv run ruff check .
 
-typecheck: ## ty
-	uv run ty check
+typecheck: ## ty (with the frameworks that the example tests import)
+	uv run --group examples ty check
 
 guard: ## Architecture/test/language guards (import-linter + tools/guards)
 	uv run lint-imports
@@ -133,7 +133,7 @@ test-proxysql: ## Proxy measurements + suite subset through ProxySQL, MySQL and 
 	done; exit $$status
 
 test-e2e: ## End-to-end tests against uvicorn (needs db-up)
-	uv run pytest tests/e2e $(PYTEST_ARGS)
+	uv run --group examples pytest tests/e2e $(PYTEST_ARGS)
 
 test: test-unit test-int test-e2e ## Unit + integration + e2e on $ASYNCOPATION_DB
 

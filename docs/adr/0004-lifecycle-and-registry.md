@@ -10,9 +10,9 @@
 - Amended: 2026-11-25 (#7, PR #70) - Decision 2 (the probe is the same pure synchronous function for every engine: MySQL/MariaDB read ~~`capabilities` and~~ `driver.server_data` only; no engine's probe runs a query), Decision 5 (asyncmy close sequence), Decision 6 (`PoolStats.waiting` differs per driver), Validation; approved by: maintainer (@devgyurak), 2026-11-25 (issue #7a design session); architect verdict: APPROVE WITH CHANGES (architect review 2026-11-25, changes applied); later rewrites of L82 (Decision 2) re-confirmed by maintainer (@devgyurak), 2026-11-30 in the PR #70 review
 - Amended: 2026-11-26 (#7, PR #70) - Decision 1 (the unsupported-ENGINE example no longer names MySQL/MariaDB: they have a driver); the Decision 2 summary of the 2026-11-25 line is aligned with its inline mark (`capabilities` struck); approved by: maintainer (@devgyurak), 2026-11-30 in the PR #70 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-11-30 of the working tree for PR #70; changes applied)
 - Amended: 2026-12-01 (#7, PR #96) - Validation (new item: the second-loop, probe, `configure()` and e2e lifespan items run on MySQL and MariaDB too, with the server info checked against the driver's `server_data` and a positive control for the zero sync connections); approved by: maintainer (@devgyurak), 2026-12-01 in the PR #96 review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-01, changes applied)
-- Amended: 2026-12-22 (#7, PR #109) - Decisions 3 and 5 (the asyncmy driver owns one worker task between `open()` and `close()` with `kill_on_cancel`; no other); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
-- Amended: 2026-12-25 (#115, PR #128) - Decision 5 (the asyncmy driver ends the borrows that wait for a connection before it waits for the borrowed ones); direction approved by: maintainer (@devgyurak), 2026-12-25, this text to be confirmed at the completion of the project; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
-- Amended: 2026-12-25 (#8, PR #116) - Implementation note (the pool sizes are decided in ADR-0001 Decision 8); approved by: to be confirmed at the completion of the project (developed under the maintainer's standing instruction of 2026-12-22); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
+- Amended: 2026-12-22 (#7, PR #109) - Decisions 3 and 5 (the asyncmy driver owns one worker task between `open()` and `close()` with `kill_on_cancel`; no other); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
+- Amended: 2026-12-25 (#115, PR #128) - Decision 5 (the asyncmy driver ends the borrows that wait for a connection before it waits for the borrowed ones); direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
+- Amended: 2026-12-25 (#8, PR #116) - Implementation note (the pool sizes are decided in ADR-0001 Decision 8); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -144,6 +144,8 @@ Prior art:
    an `aliases` argument. Both can be added later without breaking callers. To combine the
    wrapper with other startup/shutdown work, call `asyncopation.setup()` / `asyncopation.close()`
    from your own lifespan handler.*
+   *Clarified 2026-12-25 by [ADR-0018](0018-asgi-handler.md) (#119, PR #123): `LifespanApp` wraps the handler of
+   `asyncopation.asgi.get_asgi_application()` as it wraps Django's.*
 
 ## Consequences
 + No sync I/O on the SQL generation path, by construction. + One place owns pools.

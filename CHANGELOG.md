@@ -4,6 +4,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
 ### Changed
 - Loading a relation of many rows (`afetch()`, `prefetch_related()` over a foreign key or one-to-one field) builds the filter of the related rows without an expression per key: compiling the filter of 1000 keys (not the whole load) takes about a ninth of the CPU time. The SQL and the parameters are the same (#117).
 - Loading model instances is faster: a model that has no `__init__`, `from_db()` or `__setattr__` override, no `pre_init` / `post_init` receiver and no field with its own descriptor (such as `FileField`) is built without `Model.__init__`. 1000 rows take about 0.6 times the CPU time. The instances are the same, and every other model is built by Django as before (#118, ADR-0017).
@@ -32,6 +34,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   - The MySQL/MariaDB tests no longer read `information_schema.innodb_trx`, a cache that InnoDB refreshes only after nobody has read it for 0.1 s. A fast poll, or any other session reading it, kept it stale until a 10 s timeout (a deadlock-test flake seen on MariaDB). Transaction state now comes from `performance_schema.events_transactions_current` (MySQL) and `@@in_transaction` (MariaDB). Row-lock waits come from `performance_schema.data_lock_waits` (MySQL) and the transaction list of `SHOW ENGINE INNODB STATUS` (MariaDB).
 
 ### Added
+- The same small API with django-modern-rest, django-ninja, django-bolt and adrf: a guide page (`docs/guide/api-frameworks.md`) and the tested project behind it (`examples/api_frameworks`), with adapters to copy for the pagination of django-ninja and django-bolt and the generic views, pagination and serializer saves of adrf.
 - `aprefetch_related_objects(instances, *lookups)` (#131): `prefetch_related()` for objects that are loaded already, by `aq()` or by Django's own ORM. A QuerySet that would be read synchronously raises `SyncEvaluationError`. The objects it loads raise on lazy access.
 - Your own synchronous code in saves and deletes (#132, ADR-0023). `@async_override` marks the async version of `delete()` of a model and of `create()`, `bulk_create()`, `update()`, `bulk_update()`, `get_or_create()`, `update_or_create()` and `delete()` of a QuerySet or manager class, as it does for `save()`; every write that would run the method calls it, a relation write and a deletion included. `adelete_base(obj)` and `aq_base(queryset_or_manager)` are what `super()` is in the synchronous method. They go on behind the class the call is written in; `behind=` names it for a call from elsewhere. An override without a version is refused, as before.
 - `on_delete=SET(function)`, a function as the default of a `SET_DEFAULT` field and custom `on_delete` handlers work in `adelete()` (#132, ADR-0023). A function that queries declares its async version with `@async_version_of(function)`; without one the query raises `SynchronousOnlyOperation`, with a note that says so, before anything is deleted.

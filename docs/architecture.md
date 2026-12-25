@@ -25,23 +25,23 @@ instance is constructed: code in `__init__`, `pre_init` / `post_init` or a `from
 `super().from_db()` returns sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
 mark), and `afetch()` loads forward
 foreign keys / one-to-ones, reverse one-to-ones, generic foreign keys (with the ContentType rows a cold cache misses) and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL and MariaDB.
-ADR-0019 ([`AsyncModel`](adr/0019-async-model.md), #120, Proposed): `query.model.AsyncModel` puts Django's names
+ADR-0019 ([`AsyncModel`](adr/0019-async-model.md), #120): `query.model.AsyncModel` puts Django's names
 `asave()`, `adelete()` and `arefresh_from_db()` in front of `Model`'s and hands over to the same functions; `_django.overrides` finds
 a model's own methods, `_django.refresh` is the port of `refresh_from_db`, `query.refresh` its entry.
-ADR-0015 ([connection proxies](adr/0015-connection-proxies.md), #89, Proposed) decides which proxies are
+ADR-0015 ([connection proxies](adr/0015-connection-proxies.md), #89) decides which proxies are
 supported with which settings; the driver detects none.
-ADR-0020 ([declared queries](adr/0020-declared-queries.md), #121, Proposed): `declare(queryset)` keeps the compiled statement of a
+ADR-0020 ([declared queries](adr/0020-declared-queries.md), #121): `declare(queryset)` keeps the compiled statement of a
 QuerySet for each alias and transaction state and runs only the preparation of the `Param` values again; a query whose SQL may
 change for another reason is compiled every time.
-ADR-0016 ([Django's own connection inside an open block](adr/0016-django-connection-guard.md), Proposed): `configure()` puts a
+ADR-0016 ([Django's own connection inside an open block](adr/0016-django-connection-guard.md)): `configure()` puts a
 check in front of every statement of Django's connections (`_django.guard` hooks it in through `connection_created`,
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
 lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. It originates no statement
 and reads no `django.db.connections`.
-ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118, Proposed): the materializer builds the
+ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118): the materializer builds the
 instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field
 descriptors directly (`_django.instances`); every other model goes through Django's `from_db`.
-ADR-0018 ([an ASGI handler that starts a thread only when a request needs one](adr/0018-asgi-handler.md), #119, Proposed):
+ADR-0018 ([an ASGI handler that starts a thread only when a request needs one](adr/0018-asgi-handler.md), #119):
 `asyncopation.asgi.get_asgi_application()` returns `_django.handler.ASGIHandler`. It loads eight of Django's middlewares as subclasses
 that run on the event loop (`_django.middleware`) and calls `response.close()` in the request's thread (`_django.threads`, through
 Django's own adapter) only when synchronous code ran there or a foreign receiver, a cache or a closer needs it.
@@ -713,6 +713,7 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 | `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`; `DbDefaultChild`, DB_SET_DEFAULT, migration `0002`, #22), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
 | `harness/seed.py` | deterministic dataset |
 | `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; the ASGI app is wrapped in `LifespanApp` on every backend, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them: an `application_name` in `pg_stat_activity` on PostgreSQL, the processlist sessions of a per-server user, `ASYNCOPATION_DB_USER`, on MySQL/MariaDB) |
+| `examples/api_frameworks/`, `tests/support/api_frameworks/` | the API of `docs/guide/api-frameworks.md` with four frameworks and the adapters for them, served by `tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` from its own database |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |
 | `docker/pgbouncer/`, `docker/proxysql/`, `tests/support/proxy.py`, `tests/support/proxysql.py`, `tests/integration/proxy/` | connection-proxy measurements (PgBouncer session / transaction mode, `make test-proxy`; ProxySQL, `make test-proxysql`), recorded in `docs/proxy-measurements.md` |
 | `bench/` | micro-benchmarks, k6 load orchestrator, connections while requests wait (`external_wait.py`), comparison |

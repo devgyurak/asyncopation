@@ -17,12 +17,12 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 |---|---|
 | Install | `uv sync --group mysql-sync` (`make check` imports Django's real MySQL backend (the driver settings tests and the drift suite compare ported code with it), which needs mysqlclient: `brew install mysql-client pkg-config` / `apt install libmysqlclient-dev`; a plain `uv sync` removes it) |
 | Databases | `make db-up` / `make db-down` (docker compose: postgres 25432, mysql 23306, mariadb 23307) |
-| Fast gate | `make check` (ruff format check, ruff lint, ty, import-linter, guards, agents-check, unit tests) |
+| Fast gate | `make check` (ruff format check, ruff lint, ty with the `examples` group, import-linter, guards, agents-check, unit tests) |
 | Format | `make fmt` (ruff format + ruff check --fix) |
 | Integration | `make test-int` (`ASYNCOPATION_DB=postgresql\|mysql\|mariadb`) |
 | Pure-Python psycopg | `make test-compose-python` (PostgreSQL; `compose_sql` live and compile differential tests with `PSYCOPG_IMPL=python`; needs libpq and `make db-up`; checks that the pure-Python implementation is the one loaded) |
 | Proxies | `make proxy-up` / `make test-proxy` (PgBouncer session + transaction mode in front of PostgreSQL, ports 25433/25434, `ASYNCOPATION_DB_PROXY=pgbouncer-session\|pgbouncer-transaction`) and `make proxysql-up` / `make test-proxysql` (ProxySQL in front of MySQL and MariaDB, ports 23316/23317, `ASYNCOPATION_DB_PROXY=proxysql`): measurements in `tests/integration/proxy` plus a suite subset; results in `docs/proxy-measurements.md` |
-| E2E | `make test-e2e` (`ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |
+| E2E | `make test-e2e` (installs the `examples` group for the API framework examples; `ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |
 | Everything | `make check-all` |
 | Benchmarks | `make bench-micro`, `make bench`, `make bench-external-wait` (PostgreSQL: connections while requests wait for another service) |
 | Agent config | `make agents-sync` after editing `.agents/` |

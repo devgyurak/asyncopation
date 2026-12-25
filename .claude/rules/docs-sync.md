@@ -31,6 +31,7 @@ Update them **in the same commit/PR** as the change - never "docs later", never 
 | Guard codes in `tools/guards` | the module docstring, the matching `.agents/rules/*.md`, `architecture-guard` skill, `docs/workflow.md` enforcement table |
 | Hooks (`tools/hooks`, `.claude/settings.json`, `.codex/hooks.json`, `.pi/extensions/`) | `docs/workflow.md` section 1, `CLAUDE.md`, agent notes in `AGENTS.md` |
 | `.agents/` rules, skills or sub-agents | `make agents-sync`; the tables in `docs/workflow.md` when one is added, removed or renamed |
+| Code in `examples/api_frameworks`, or the versions of the `examples` group | the code blocks and versions of `docs/guide/api-frameworks.md` and its translation |
 | A setting in `DATABASES`, a known limitation, a difference from Django | `docs/guide/reference.md`, `docs/guide/migration.md`, the topic's page |
 | `Makefile` targets or day-to-day commands | `AGENTS.md` commands table, `README.md` development section, skills that quote the command |
 | `docker-compose.yml` services/ports, env vars in `harness/settings.py` | `test-db` skill, `AGENTS.md`, `README.md`, `bench/run.py` |

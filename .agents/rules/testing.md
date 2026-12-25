@@ -42,7 +42,7 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
 | `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB the `kill_on_cancel` tests create a user per driver through the root account, as e2e does |
 | `tests/integration/proxy/` | `make proxy-up` | connection-proxy measurements (issue #89; `proxysql/` needs `make proxysql-up`); skipped unless `ASYNCOPATION_DB_PROXY` is set (`make test-proxy`, `make test-proxysql`) |
-| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site; auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill); refuses `ASYNCOPATION_DB_PROXY` |
+| `tests/e2e/` | `make db-up` | boots uvicorn on the harness site, or on `examples/api_frameworks` (`test_api_frameworks.py`; `test_django_bolt.py` with bolt's own server); auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill); refuses `ASYNCOPATION_DB_PROXY` |
 | `tests/support/` | - | the only place for helper logic; has its own unit tests when non-trivial |
 
 ## Markers
@@ -71,6 +71,8 @@ Async connections cannot see the sync test transaction, so pytest-django's defau
 - Read-only tests use the `readonly_db` fixture: the deterministic seed (`harness/seed.py`)
   is committed once per session. Never write in these tests.
 - Tests that write use `writable_db`; it re-seeds (committed) after the test.
+- `tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` write through their server into a kept database of its own
+  (`test_asyncopation_examples`): unique names (`unique()`), and no assertion about the other rows.
 - Allowed alternative for write tests: a **scratch-table fixture**. The test creates and drops
   its own table through a `tests/support` helper (e.g. `create_scratch_table` /
   `drop_scratch_table` in `tests/support/drivers/admin.py`, wrapped by the `scratch` fixture in

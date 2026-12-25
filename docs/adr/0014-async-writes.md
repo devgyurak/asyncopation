@@ -1,10 +1,10 @@
 # ADR-0014: Async writes - `asave(obj)`, `acreate()`, `abulk_create()`
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-22
 - Deciders: maintainer (@devgyurak) - written and implemented under the maintainer's standing
   instruction of 2026-12-22 to finish the roadmap with the recommended options; acceptance of this ADR
-  is to be confirmed by the maintainer
+  was given by the maintainer on 2026-12-25
 - Architect review: 2026-12-22, APPROVE WITH CHANGES, 20 changes, all applied: the opt-in marker for a
   model's own `asave()` and the split into `asave` / `asave_base` (Decision 2), the MRO rule, the
   `AbstractBaseUser.save` port, the base managers' `_insert` / `_update`; the UPDATE answer and
@@ -16,9 +16,9 @@
   refusals in Decision 2, receivers in Decision 4, `auto_now_add` in Decision 6)
   2026-12-23, APPROVE WITH CHANGES, 7 changes, all applied, on the revised Decision 6 (nothing is loaded
   without a pk, descriptors that keep their value elsewhere, the list of differences, `abulk_create()`)
-- Amended: 2026-12-22 (#21, PR #107) - Decision 1 (the four methods of #21), Decision 2 (what their overrides refuse), Decision 3 (the related managers' `get_or_create` and `update_or_create`), Decision 8 (`filter()` of the batches of `abulk_update()` runs in the scope), Decision 12 (`aupdate` and `abulk_update` are cores; the alias is resolved once) and Validation (the items of #21); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
-- Amended: 2026-12-25 (#129, PR #134) - Decision 3 (a many-to-many manager is accepted) and Consequences; decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
-- Amended: 2026-12-25 (#132, PR #137) - Decision 1 (`async_override` instead of `asave_override`), Decisions 2 and 3 (declared versions of QuerySet and manager classes), Decision 12 (a core can await code of the project); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+- Amended: 2026-12-22 (#21, PR #107) - Decision 1 (the four methods of #21), Decision 2 (what their overrides refuse), Decision 3 (the related managers' `get_or_create` and `update_or_create`), Decision 8 (`filter()` of the batches of `abulk_update()` runs in the scope), Decision 12 (`aupdate` and `abulk_update` are cores; the alias is resolved once) and Validation (the items of #21); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
+- Amended: 2026-12-25 (#129, PR #134) - Decision 3 (a many-to-many manager is accepted) and Consequences; decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
+- Amended: 2026-12-25 (#132, PR #137) - Decision 1 (`async_override` instead of `asave_override`), Decisions 2 and 3 (declared versions of QuerySet and manager classes), Decision 12 (a core can await code of the project); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 - Amends: [ADR-0002](0002-pipeline-contracts.md) Decisions 2 and 3 (the `RETURNING` kind),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper keeps its manager; the implemented
   names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `Scopeless`, `#21`'s glue),
@@ -99,12 +99,15 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    **kwargs)`.* Django's own `Model.asave`, `QuerySet.acreate` and `QuerySet.abulk_create` are not touched (they run
    the sync ORM in a thread); the README says so.
    *Amended 2026-12-25 (#132, PR #137): `asave_override` is `async_override`, which marks the async version of every write method ([ADR-0023](0023-declared-async-overrides.md)).*
+   *Clarified 2026-12-25 by [ADR-0019](0019-async-model.md) (#120, PR #125): `obj.asave()` is the same save as a method, for models with the mixin `AsyncModel`.*
 2. **Overrides.** Checked when the function or method is called, before its coroutine exists; a refusal is
    a `NotImplementedError` that names the way out:
    - the model's twin is the `asave()` nearest in its MRO. It must be marked with `@asave_override` (an
      unmarked one probably ends in `super().asave()`), and no class below the one that defines it may define
      `save()` (that newer `save()` would be skipped). `asave(obj)` and `acreate()` then await it, and it
-     calls `asave_base(self, ...)`. Calling `asave()` there instead recurses, which is loud;
+     calls `asave_base(self, ...)`. Calling `asave()` there instead recurses, which is loud.
+     *Clarified 2026-12-25 by [ADR-0019](0019-async-model.md) (#120, PR #125): the mixin's own `asave()` is no twin, and a twin in a class that
+     derives from `AsyncModel` needs no mark, because its `super().asave()` is the mixin's;*
    - a model with its own `save()` and no such twin is refused by all three;
    - `AbstractBaseUser.save` does not count as an override: `asave_base` does what it does after
      `super().save()` (`password_changed()`, `_password = None`), so user models work;
@@ -151,6 +154,8 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    `Signal.asend` creates, so its query on the alias raises `ConcurrentQueryError` (ADR-0001 Decision 3, the
    owner rule). That work belongs in the caller's task: after `asave()` returned, or in the model's
    `@asave_override` twin after `asave_base()`. The README says so.
+   *Clarified 2026-12-25 by [ADR-0016](0016-django-connection-guard.md) (PR #114): in an open block, a sync receiver that writes on Django's connection is refused
+   (`TransactionEscapeError`) and one that reads there warns, unless `allow_django_connection()` is open.*
    A cancelled save of one table has no transaction of its own to roll back: the statement may still be
    committed (ADR-0001 Decision 6, ADR-0003 Decision 7), while the instance keeps `_state.adding = True` and has no pk. A
    multi-table save is rolled back, and its instance may keep the pks of the parent rows, as Django's does

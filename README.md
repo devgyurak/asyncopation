@@ -141,6 +141,7 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 | [Loading relations](docs/guide/relations.md) | `afetch()` |
 | [Writing and deleting](docs/guide/writing.md) | `asave()`, `acreate()`, bulk writes, signals, `adelete()` |
 | [Transactions](docs/guide/transactions.md) | `async_atomic`, `on_commit`, concurrency |
+| [API frameworks](docs/guide/api-frameworks.md) | django-modern-rest, django-ninja, django-bolt and adrf, with adapters for their pagination and generic views |
 | [MySQL and MariaDB](docs/guide/mysql.md) | mysqlclient, options, cancelled statements |
 | [Connection proxies](docs/guide/proxies.md) | PgBouncer, ProxySQL |
 | [Observing queries](docs/guide/observing.md) | logging, metrics, interceptors |
@@ -190,7 +191,7 @@ make check                  # ruff + ty + import-linter + guards + agent config 
 make test-int               # integration tests (ASYNCOPATION_DB=postgresql|mysql|mariadb)
 make proxy-up && make test-proxy  # PgBouncer session/transaction mode: measurements + suite subset
 make proxysql-up && make test-proxysql  # the same for ProxySQL in front of MySQL and MariaDB
-make test-e2e               # boots uvicorn on the harness site (ASYNCOPATION_DB as above)
+make test-e2e               # boots uvicorn on the harness site and the API framework examples (ASYNCOPATION_DB as above)
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation
 make bench-external-wait    # connections while requests wait for another service (PostgreSQL)

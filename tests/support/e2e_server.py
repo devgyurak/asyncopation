@@ -24,7 +24,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -175,10 +175,17 @@ def start_server(
     *,
     lifespan: str = "on",
     timeout: float = 30.0,
+    app: str = "harness.site.asgi:application",
+    command: Sequence[str] = (),
+    health: str = "/health/",
+    env: Mapping[str, str] | None = None,
 ) -> ServerProcess:
+    """`env` comes last: another `app` brings its own settings module and import path. `command`: the
+    arguments of Python for a server other than uvicorn, which gets `--host` and `--port`."""
     port = _free_port()
+    uvicorn = ("-m", "uvicorn", app, "--no-access-log", "--lifespan", lifespan)
     log_path = log_dir / f"server-{port}.log"
-    env = (
+    server_env = (
         os.environ
         | identity.env
         | {
@@ -186,32 +193,32 @@ def start_server(
             "ASYNCOPATION_APP_NAME": identity.tag,
             "PYTHONPATH": server_pythonpath(),
         }
+        | dict(env or {})
     )
     with log_path.open("w") as log:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "harness.site.asgi:application",
-             "--host", "127.0.0.1", "--port", str(port), "--no-access-log", "--lifespan", lifespan],
-            cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+            [sys.executable, *(command or uvicorn), "--host", "127.0.0.1", "--port", str(port)],
+            cwd=ROOT, env=server_env, stdout=log, stderr=subprocess.STDOUT,
         )  # fmt: skip
     server = ServerProcess(f"http://127.0.0.1:{port}", proc, log_path)
-    _wait_healthy(server, timeout)
+    _wait_healthy(server, timeout, health)
     return server
 
 
-def _wait_healthy(server: ServerProcess, timeout: float) -> None:
+def _wait_healthy(server: ServerProcess, timeout: float, health: str = "/health/") -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if server.proc.poll() is not None:
-            raise RuntimeError(f"uvicorn exited early:\n{server.log()}")
+            raise RuntimeError(f"the server exited early:\n{server.log()}")
         try:
-            if httpx.get(f"{server.url}/health/", timeout=1).status_code == 200:
+            if httpx.get(f"{server.url}{health}", timeout=1).status_code == 200:
                 return
         except httpx.TransportError:
             pass
         time.sleep(0.1)
     server.proc.kill()
     server.proc.wait(timeout=5)  # reap it: no zombie, and the log is complete
-    raise RuntimeError(f"uvicorn not healthy after {timeout}s:\n{server.log()}")
+    raise RuntimeError(f"the server is not healthy after {timeout}s:\n{server.log()}")
 
 
 class RecordingProc:

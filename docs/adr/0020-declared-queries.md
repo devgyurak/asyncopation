@@ -61,12 +61,13 @@ Option C.
    are not seen, and a query that can run code of the project while it is compiled. Code of the project may read anything, so the
    class decides, not the methods it overrides:
    - a field class of the project as the type of an expression (`Value`, `Cast`, a function) or of a column that is compared with
-     a constant, also behind a foreign key (at any depth) or in an array, and a JSON field with an encoder of the project;
+     a constant, also behind a relation (from either side, at any depth) or in an array, and a JSON field with an encoder of the project;
    - a relation class of the project that is joined (`get_extra_restriction()`), in both directions;
    - a compiler or a `Query` class of the project, which packages for common table expressions use.
 
-   Two uses of a project's field stay cheap: a column that is only selected, unless the field has a `select_format()` of its own, and
-   the column of a `Param`, whose code runs for every value in any case.
+   Three uses of a project's field stay cheap: a column that is only selected, unless the field has a `select_format()` of its own, a
+   column the rows are ordered by, and the column of a `Param`, whose code runs for every value in any case. Not looked at are
+   `db_type()` and `get_internal_type()`, which decide about casts: they describe the column and must not depend on the request.
 7. **No cache of results.** Only the SQL and the state that belongs to it are kept, one statement per alias and transaction state,
    without the values it was compiled with.
 8. **Methods.** The QuerySets of `aget()` and `afirst()` are built at their first call: Django refuses `first()` for some that it

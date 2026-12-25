@@ -16,7 +16,7 @@ from typing import Any
 
 from django.core.exceptions import EmptyResultSet, FieldError, FullResultSet
 from django.db.models import Q
-from django.db.models.expressions import BaseExpression, Col
+from django.db.models.expressions import BaseExpression, Col, OrderBy
 from django.db.models.fields import related_lookups
 from django.db.models.functions.datetime import TimezoneMixin
 from django.db.models.lookups import Exact, Lookup
@@ -330,7 +330,8 @@ def may_change(expression: Any) -> bool:
     one), is a subquery, which has a compiler of its own, or runs code that is not Django's: its own, or that of the
     field of a value, of a relation that is joined, or of the column a constant is compared with. Such code may read
     anything, so the class decides and not what it overrides. Only a column that is selected runs one known method
-    of its field, and the column of a ``Param`` runs its field's for every value anyway."""
+    of its field, an ordering has the type of what it orders by (which is seen itself) but runs nothing of it, and the
+    column of a ``Param`` runs its field's code for every value anyway."""
     if not _is_django_s(type(expression)) or isinstance(expression, (TimezoneMixin, Query)):
         return True
     if isinstance(expression, Join):
@@ -338,6 +339,8 @@ def may_change(expression: Any) -> bool:
         return not all(
             _is_django_s(type(f)) for f in (relation, getattr(relation, "field", relation))
         )
+    if isinstance(expression, OrderBy):
+        return False
     if isinstance(expression, Col):
         select_format = getattr(type(expression.output_field), "select_format", BaseExpression)
         return not _is_django_s(select_format)
@@ -367,8 +370,8 @@ def _has_own_encoder(field: Any) -> bool:
 
 
 def _behind(field: Any) -> Iterator[Any]:
-    """``field`` and the fields it hands a value on to: a relation to its key, which may be a relation itself, an
-    array to the field of its items. (The column of a generated field has the type of its expression already.)"""
+    """``field`` and the fields it hands a value on to: a relation, from either side, to the key it is compared with,
+    which may be a relation itself, an array to the field of its items. (The column of a generated field has the type of its expression already.)"""
     seen: list[Any] = []
     waiting = [field]
     while waiting:
@@ -378,4 +381,5 @@ def _behind(field: Any) -> Iterator[Any]:
         seen.append(one)
         yield one
         waiting.append(getattr(one, "base_field", None))
-        waiting += getattr(one, "foreign_related_fields", ())
+        path = getattr(one, "path_infos", None)
+        waiting += path[-1].target_fields if path else ()

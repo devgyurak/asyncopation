@@ -10,6 +10,7 @@ from asyncopation._django.params import Notes
 from harness.catalog.models import Author, Book
 from tests.support.compile_scope import make_wrapper
 from tests.support.declared import (
+    ORDERED,
     PREPARED_WITH,
     REFUSED,
     REFUSED_AS_AN_EXPRESSION,
@@ -25,6 +26,7 @@ from tests.support.declared import (
     compiled_with,
     compilers_left,
     compilers_left_after_errors,
+    compilers_of,
     empty_by_its_ordering,
     for_tenants,
     in_time_zones,
@@ -168,6 +170,14 @@ def test_the_code_of_a_project_s_field_runs_for_each_evaluation(name):
     # then
     assert ours == expected
     assert ours[0] != ours[1]
+
+
+@pytest.mark.parametrize("name", list(ORDERED))
+def test_ordering_by_a_column_of_a_project_s_field_keeps_the_sql(name):
+    # when
+    compilers = compilers_of(name, evaluations=3)
+    # then
+    assert compilers == 1
 
 
 def test_a_join_along_a_relation_of_the_project_is_noted_in_both_directions():

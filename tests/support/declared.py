@@ -7,6 +7,7 @@ import contextlib
 import datetime as dt
 import gc
 import json
+import sys
 import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,8 @@ from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 from unittest import mock
 
+from django.apps import AppConfig
+from django.apps.registry import Apps
 from django.contrib.contenttypes.prefetch import (  # ty: ignore[import-not-found] - not in the stubs
     GenericPrefetch,
 )
@@ -693,6 +696,43 @@ class OfAChild(models.Model):
         return str(self.pk)
 
 
+def _registry_with_an_app() -> Apps:
+    """A registry that lists its models: without an app config a model does not see the relations to it."""
+    registry = Apps()
+    config = AppConfig("declared_owners", sys.modules[__name__])
+    config.apps = registry
+    config.models = registry.all_models["declared_owners"]
+    registry.app_configs["declared_owners"] = config
+    return registry
+
+
+_owners = _registry_with_an_app()
+
+
+class Owner(models.Model):
+    class Meta:
+        app_label = "declared_owners"
+        apps = _owners
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class Owned(models.Model):
+    """Django's relations to `Owner`, which are compared with this key from the other side."""
+
+    key = ForTheTenant(max_length=10, primary_key=True)
+    owner = models.ForeignKey(Owner, models.CASCADE, related_name="items")
+    only_owner = models.OneToOneField(Owner, models.CASCADE, related_name="single")
+
+    class Meta:
+        app_label = "declared_owners"
+        apps = _owners
+
+    def __str__(self) -> str:
+        return self.key
+
+
 class CompilerForTheTenant(SQLCompiler):
     def as_sql(self, *args: Any, **kwargs: Any) -> Any:
         sql, given = super().as_sql(*args, **kwargs)
@@ -811,9 +851,52 @@ TENANTS: dict[str, Build] = {
     "constant-of-a-generated-field": lambda v: Generated.objects.filter(
         copied="k", pk=v("pk")
     ).values("pk"),
+    "constant-of-a-backward-relation": lambda v: Owner.objects.filter(items="k", pk=v("pk")).values(
+        "pk"
+    ),
+    "constants-of-a-backward-relation": lambda v: Owner.objects.filter(
+        items__in=["k", "l"], pk=v("pk")
+    ).values("pk"),
+    "constant-of-a-backward-one-to-one": lambda v: Owner.objects.filter(
+        single__gt="k", pk=v("pk")
+    ).values("pk"),
+    "constant-of-a-backward-relation-in-a-case": lambda v: (
+        Owner.objects.annotate(x=Case(When(items="k", then=1), default=2))
+        .filter(pk=v("pk"))
+        .values("x")
+    ),
+    "ordering": lambda v: (
+        Label.objects.order_by(Coalesce("empty_is_null", Value("k", output_field=ForTheTenant())))
+        .filter(pk=v("pk"))
+        .values("pk")
+    ),
     "query": lambda v: QuerySet(Label, RestrictsToTheTenant(Label)).filter(pk=v("pk")).values("pk"),
     "compiler": lambda v: QuerySet(Label, QueryForTheTenant(Label)).filter(pk=v("pk")).values("pk"),
 }
+
+
+# Queries that name a column of a project's field without running its code.
+ORDERED: dict[str, Build] = {
+    "ascending": lambda v: Keyed.objects.filter(pk=v("pk")).order_by("pk"),
+    "descending": lambda v: (
+        Label.objects.values("pk").filter(pk=v("pk")).order_by("-for_the_tenant")
+    ),
+    "nulls-last": lambda v: (
+        Label.objects.values("pk")
+        .filter(pk=v("pk"))
+        .order_by(F("for_the_tenant").asc(nulls_last=True))
+    ),
+    "along-a-relation": lambda v: Tagged.objects.filter(pk=v("pk")).order_by(
+        "label__for_the_tenant"
+    ),
+}
+
+
+def compilers_of(name: str, evaluations: int) -> int:
+    """How many times a declared query of `ORDERED` is compiled in so many evaluations."""
+    wrapper, declared = make_wrapper(ALIAS), declare(ORDERED[name](Param))
+    found = [compiled_with(wrapper, declared, {"pk": str(n)}) for n in range(evaluations)]
+    return len({id(statement.compiler) for (statement,) in found})
 
 
 def noted_joins() -> dict[str, bool]:

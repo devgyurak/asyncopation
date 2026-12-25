@@ -18,7 +18,7 @@ from asyncopation.connection import registry
 
 api = BoltAPI()
 counts = {"django_connections": 0}
-SHARED = Book.aobjects.select_related("author").order_by("-id")
+SHARED = Book.aobjects.select_related("author").order_by("-id")[:200]
 
 
 def _connected(**kwargs: Any) -> None:

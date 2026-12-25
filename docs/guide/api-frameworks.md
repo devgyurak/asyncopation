@@ -282,7 +282,7 @@ async def create_book(request, data: BookIn):
 ## django-bolt
 
 Bolt serves its API with a Rust server of its own (`python -m django runbolt`), not through ASGI. Its settings (`bolt_settings.py`) are those above with `"django_bolt"` in
-`INSTALLED_APPS` and `BOLT_API = ["library.bolt_api:api"]`; a module of their own, because the app also changes which thread `sync_to_async()` uses under ASGI. The adapter (`bolt_adapter.py`) is for the pagination, which fails with an `aq()` QuerySet and queries Django's in a thread:
+`INSTALLED_APPS` and `BOLT_API = ["library.bolt_api:api"]`; a module of their own, because the app also changes which threads `sync_to_async()` uses outside a request, in the ASGI server too. The adapter (`bolt_adapter.py`) is for the pagination, which fails with an `aq()` QuerySet and queries Django's in a thread:
 
 ```python
 from django_bolt.pagination import LimitOffsetPagination
@@ -386,10 +386,12 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
 - **Every worker thread has an event loop and so a pool of its own**: count `max_size` × `--workers` × `--processes` connections. The pool opens with the first
   query of the worker, which Asyncopation logs as a warning. `asyncopation.setup()` in bolt's `lifespan` does not help: that runs in another event loop. Bolt has no hook to close
   the pools either; at the end of the process, after its last requests, their connections end with it.
-- **Use `--processes` for more CPUs.** With the GIL, more `--workers` do not compute at the same time.
+- **Use `--processes` for more CPUs.** With the GIL, more `--workers` do not compute at the same time. Free-threaded Python can, and bolt
+  starts a worker per CPU there by default. That helps views that compute a lot in Python. But a QuerySet that a view builds makes all workers wait for each other: use only [declared queries](reading.md#queries-that-run-often-declare), or
+  `--workers 1` and more processes ([measurements](../free-threading.md)).
 - **Build the response yourself, as `BookOut.of()` does, or load every relation.** When a response type is a `Serializer` of bolt or a `Struct` with a nested one, bolt loads
   a relation that is missing with Django's ORM in a thread, for a `Serializer` once per row. The response does not show it. The pagination adapter loads what a `Serializer`
-  reads; for a nested `Struct` it raises `FieldFetchBlocked`.
+  reads (as in bolt itself, not together with `only()`, `defer()` or `union()`); for a nested `Struct` it raises `FieldFetchBlocked`.
 - `APIKeyAuthentication` takes a fixed set of keys, so the example has a dependency that asks the database. `JWTAuthentication` checks the token without a query, but
   `request.user` and `await request.auser()` read the user with Django's ORM; for `auser()`, override `get_user()` in a subclass.
 

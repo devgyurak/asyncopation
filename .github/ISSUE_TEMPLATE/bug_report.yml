@@ -1,0 +1,61 @@
+name: Bug report
+description: A wrong result, an error, a hang or a leaked connection
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look at the [known limitations](https://github.com/devgyurak/asyncopation/blob/develop/docs/guide/migration.md#known-limitations) first.
+        Issues are public: leave out passwords, host names and real data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens
+      description: With the whole traceback if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest models and code that show the problem.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: If you can, what Django's own ORM does with the same query (`objects` instead of `aobjects`).
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      multiple: true
+      options:
+        - PostgreSQL
+        - MySQL
+        - MariaDB
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      value: |
+        - Asyncopation:
+        - Python:
+        - Django:
+        - psycopg or asyncmy:
+        - Database server:
+        - ASGI server:
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: The `DATABASES` entry without credentials, and a connection proxy (PgBouncer, ProxySQL) if there is one.
+      render: python

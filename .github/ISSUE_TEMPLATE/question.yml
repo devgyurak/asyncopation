@@ -1,0 +1,11 @@
+name: Question
+description: How something works, or whether it is supported
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: The [guide](https://github.com/devgyurak/asyncopation/tree/develop/docs/guide) may have the answer. If not, say what you looked at.
+    validations:
+      required: true

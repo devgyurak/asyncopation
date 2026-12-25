@@ -1,0 +1,2 @@
+# People with write access can still open an issue without a template (the roadmap items).
+blank_issues_enabled: false

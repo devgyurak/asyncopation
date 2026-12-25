@@ -68,7 +68,8 @@ await tags.aset(Tag.objects.filter(name__startswith="sf"))  # QuerySet은 비동
 await tags.aclear()
 await tags.acreate(name="classic")  # 태그를 만들고 관계에 넣는다
 
-await aq(person.clubs).aadd(club, through_defaults={"role": "member"})  # through 모델의 나머지 필드
+# through_defaults: through 모델의 나머지 필드
+await aq(person.clubs).aadd(club, through_defaults={"role": "member"})
 await aq(author.books).aadd(book)  # 역방향 외래 키: UPDATE 하나. bulk=False면 책을 하나씩 저장한다
 ```
 

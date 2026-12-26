@@ -1,0 +1,13 @@
+# Settings of `make trivy` (CI: .github/workflows/trivy.yml). A finding of the severities below fails the
+# run. Update the package or correct the file; if neither is possible yet, name the finding in
+# `.trivyignore.yaml`.
+scan:
+  scanners: [vuln, misconfig, secret]
+  skip-dirs: ["**/.venv", "**/node_modules"]
+secret:
+  config: trivy-secret.yaml
+ignorefile: .trivyignore.yaml
+pkg:
+  include-dev-deps: true  # CI and the maintainer run the development packages
+severity: [HIGH, CRITICAL]
+exit-code: 1

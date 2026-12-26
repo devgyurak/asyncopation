@@ -143,6 +143,13 @@ check: lint typecheck guard agents-check test-unit ## Fast gate (no DB)
 
 check-all: check test-int test-e2e ## Full gate (needs db-up)
 
+.PHONY: trivy
+# By digest, so that a tag somebody moves changes nothing here. Update the tag and the digest together.
+TRIVY_IMAGE ?= aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+trivy: ## Known vulnerabilities, Dockerfile mistakes and secrets (needs docker; settings in trivy.yaml)
+	docker run --rm -v "$(CURDIR)":/src:ro -v asyncopation-trivy-cache:/root/.cache/trivy -w /src \
+	  $(TRIVY_IMAGE) fs --no-progress .
+
 # ------------------------------------------------------------------ benchmarks
 .PHONY: bench-micro bench bench-external-wait bench-free-threading bench-compare
 bench-micro: ## In-process micro-benchmarks (needs db-up)

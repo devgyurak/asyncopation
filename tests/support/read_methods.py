@@ -30,6 +30,7 @@ from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, Fie
 from tests.support.own_reads import Recording, SynchronousManager, WithVersions
 from tests.support.prefetch_trio import _async_statements, _sync_statements, in_sync
 from tests.support.snapshot import snapshot_row
+from tests.support.unions import union_of
 
 type Call = tuple[Callable[[], Any], str, tuple[Any, ...], dict[str, Any]]
 
@@ -94,9 +95,7 @@ CALLS: dict[str, Call] = {
     "contains-no-object": _call(books, "contains", 1),
     "contains-after-values": _call(lambda: Author.objects.values(), "contains", _author(0)),
     "contains-in-a-union": _call(
-        lambda: (
-            Author.objects.filter(pk=1).order_by().union(Author.objects.filter(pk=2).order_by())
-        ),
+        lambda: union_of(Author.objects.filter(pk=1), Author.objects.filter(pk=2)),
         "contains",
         _author(0),
     ),
@@ -358,9 +357,7 @@ ITERATIONS: dict[str, Callable[[], Any]] = {
         Book.objects.order_by("pages", "pk").values_list("title").distinct()
     ),
     "union": lambda: (
-        Tag.objects.filter(name__lt="tag-2")
-        .order_by()
-        .union(Tag.objects.filter(name__gt="tag-3").order_by())
+        union_of(Tag.objects.filter(name__lt="tag-2"), Tag.objects.filter(name__gt="tag-3"))
     ).order_by("pk"),
     "slice": lambda: books()[2:9],
     "none": lambda: books().none(),

@@ -302,6 +302,10 @@ CALLS: dict[str, _Call] = {
 }
 
 
+def _user() -> str:
+    return connections.settings["default"]["USER"].upper()
+
+
 class Admin:
     """The server's own view, through a connection of its administrator."""
 
@@ -319,14 +323,15 @@ class Admin:
     async def _sessions(self) -> set[Any]:
         return set(
             await self._database.fetchall(
-                "SELECT sid, serial# FROM v$session WHERE username = 'ASYNCOPATION'"
+                "SELECT sid, serial# FROM v$session WHERE username = :1", [_user()]
             )
         )
 
     async def wait_for_a_lock_wait(self) -> None:
         for _ in range(500):
             if await self._database.fetchall(
-                "SELECT 1 FROM v$session WHERE username = 'ASYNCOPATION' AND event LIKE 'enq: TX%'"
+                "SELECT 1 FROM v$session WHERE username = :1 AND event LIKE 'enq: TX%'",
+                [_user()],
             ):
                 return
             await asyncio.sleep(0.02)

@@ -41,7 +41,7 @@ make oracle-up                     # the image is ASYNCOPATION_ORACLE_IMAGE (def
 make test-oracle                   # the driver and the reads: tests/integration/oracle, relations and test_*.py without test_query_capture.py
 ```
 
-The run also logs in as `system` (`ASYNCOPATION_ORACLE_ADMIN_USER`): it looks at the sessions, and tells the listener how many there are
+The run also logs in as `system`, with the password of the test user: it looks at the sessions, and tells the listener how many there are
 (`informed_listener` in `tests/support/oracle_admin.py`). Without that login no test starts.
 
 The service name is `FREEPDB1` (`ASYNCOPATION_ORACLE_SERVICE`; `XEPDB1` for `gvenzl/oracle-xe:21-slim-faststart`). The other folders of

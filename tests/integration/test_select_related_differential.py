@@ -37,11 +37,12 @@ from tests.support.strategies import (
     build_rooted_queryset,
     rooted_select_related_specs,
 )
+from tests.support.unions import union_of
 
 
 def _union_with_select_related():
-    books = Book.objects.select_related("author").order_by()
-    return books.filter(pk__lt=5).union(books.filter(pk__gt=95)).order_by("pk")
+    books = Book.objects.select_related("author")
+    return union_of(books.filter(pk__lt=5), books.filter(pk__gt=95)).order_by("pk")
 
 
 RELATION_BUILDS = [

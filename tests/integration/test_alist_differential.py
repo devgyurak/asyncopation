@@ -33,10 +33,11 @@ from tests.support.strategies import (
     projected_specs,
     queryset_specs,
 )
+from tests.support.unions import union_of
 
 
 def _union():
-    return Book.objects.filter(pk__lt=5).order_by().union(Book.objects.filter(pk__gt=40).order_by())
+    return union_of(Book.objects.filter(pk__lt=5), Book.objects.filter(pk__gt=40))
 
 
 MODEL_BUILDS = [

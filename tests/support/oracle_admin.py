@@ -36,20 +36,29 @@ def informed_listener() -> Generator[None]:
     address, service = connections.settings["default"]["NAME"].rsplit("/", 1)
     root = oracledb.connect(**admin_login(), dsn=f"{address}/{service.removesuffix('PDB1')}")
     done = threading.Event()
+    failed: list[Exception] = []
 
     def tell() -> None:
         while not done.wait(0.2):
-            with root.cursor() as cursor:
-                cursor.execute("ALTER SYSTEM REGISTER")
+            try:
+                with root.cursor() as cursor:
+                    cursor.execute("ALTER SYSTEM REGISTER")
+            except oracledb.Error as exc:
+                failed.append(exc)
+                return
 
-    thread = threading.Thread(target=tell, name="informed-listener")
+    thread = threading.Thread(target=tell, name="informed-listener", daemon=True)
     thread.start()
     try:
         yield
     finally:
         done.set()
-        thread.join()
-        root.close()
+        thread.join(timeout=10)
+    if failed or thread.is_alive():
+        raise RuntimeError("the listener was no longer told the number of sessions") from next(
+            iter(failed), None
+        )
+    root.close()
 
 
 async def oracle_statements_running(token: str) -> int:

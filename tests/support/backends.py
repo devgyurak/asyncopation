@@ -15,7 +15,7 @@ POSTGRESQL_ONLY = pytest.mark.skipif(
 # cancelled statement on (ADR-0003 Decision 7, amended 2026-11-30). python-oracledb asks the server to stop, but
 # `DBMS_SESSION.SLEEP` of the slow statements goes on, so the driver gives the connection up (ADR-0024 Decision 7).
 SERVER_SIDE_CANCEL_ONLY = pytest.mark.skipif(
-    VENDOR != "postgresql", reason="only psycopg cancels a statement on the server"
+    VENDOR != "postgresql", reason="only psycopg stops every statement on the server, a sleep too"
 )
 NO_SERVER_SIDE_CANCEL_ONLY = pytest.mark.skipif(
     VENDOR == "postgresql",
@@ -30,12 +30,13 @@ PGCATALOG_ONLY = pytest.mark.skipif(
 )
 
 # Django's collector sets a nullable CASCADE foreign key to NULL before deleting the rows when the
-# backend cannot defer constraint checks (`features.can_defer_constraint_checks`: PostgreSQL only).
+# backend cannot defer constraint checks (`features.can_defer_constraint_checks`: PostgreSQL and Oracle can).
 DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
-    VENDOR != "postgresql", reason="deferred constraint checks are PostgreSQL-only"
+    VENDOR in ("mysql", "mariadb"), reason="MySQL and MariaDB check a constraint at once"
 )
 NO_DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
-    VENDOR == "postgresql", reason="PostgreSQL defers constraint checks (no NULL update first)"
+    VENDOR not in ("mysql", "mariadb"),
+    reason="PostgreSQL and Oracle defer constraint checks (no NULL update first)",
 )
 
 MYSQL_FAMILY_ONLY = pytest.mark.skipif(
@@ -44,12 +45,16 @@ MYSQL_FAMILY_ONLY = pytest.mark.skipif(
 PLAIN_VALUES_ONLY = pytest.mark.skipif(
     VENDOR == "postgresql", reason="psycopg takes aware datetimes and memoryviews as they are"
 )
-# Django refuses them on Oracle before anything is sent; tests/integration/oracle/test_reads_live.py has the errors.
+# Django refuses them on Oracle before anything is sent (tests/integration/oracle/test_reads_live.py).
 SLICED_LOCKS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Django refuses select_for_update() with a slice, and so exists()"
 )
 JSON_CONTAINS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Django refuses contains and contained_by of a JSONField"
+)
+EMPTY_STRING_IS_A_VALUE = pytest.mark.skipif(
+    VENDOR == "oracle",
+    reason="an empty string is NULL (tests/integration/oracle/test_reads_live.py)",
 )
 MYSQL_ONLY = pytest.mark.skipif(VENDOR != "mysql", reason="MySQL-specific SQL")
 MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific SQL")
@@ -65,7 +70,7 @@ SELF_SELECT_UPDATE_ONLY = pytest.mark.skipif(
 # asyncmy driver drains an unbuffered stream and drops the connection at a ROLLBACK
 # (`rollback_discards_open_streams`), psycopg closes a server-side cursor at once.
 DRAINS_STREAMS_ONLY = pytest.mark.skipif(
-    VENDOR == "postgresql",
+    VENDOR not in ("mysql", "mariadb"),
     reason="the asyncmy driver drains unbuffered streams and drops them at a ROLLBACK",
 )
 CLOSES_CURSORS_ONLY = pytest.mark.skipif(

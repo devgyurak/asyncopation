@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -17,8 +18,10 @@ from django.db.models import (
 from django.db.models.expressions import RawSQL
 
 from asyncopation import afetch, aq
+from asyncopation.connection.executor import pin
 from harness.catalog.models import (
     Author,
+    AuthorProfile,
     Book,
     BookEdition,
     Comment,
@@ -32,6 +35,7 @@ from tests.support.read_api import Pair, Reading, async_reading, sync_reading
 from tests.support.seeded import in_sync
 
 LONG = "long-"
+LAST = "behind-the-first-list"
 MORE_THAN_A_LIST = 1001
 
 
@@ -42,8 +46,11 @@ def many_authors_with_a_book() -> None:
     )
     Book.objects.bulk_create(
         Book(title=author.name, author=author, price=1, pages=1)
-        for author in Author.objects.filter(name__startswith=LONG)
+        for author in Author.objects.filter(name__startswith=LONG).order_by("pk")
     )
+    last = Author.objects.filter(name__startswith=LONG).latest("pk")
+    AuthorProfile.objects.create(author=last, bio=LAST)
+    Book.objects.get(author=last).tags.add(Tag.objects.create(name=LAST))
 
 
 def long_books(*lookups: str) -> QuerySet[Any]:
@@ -52,6 +59,13 @@ def long_books(*lookups: str) -> QuerySet[Any]:
 
 def long_authors(*lookups: str) -> QuerySet[Any]:
     return Author.objects.filter(name__startswith=LONG).prefetch_related(*lookups)
+
+
+async def relations_of_the_last_author() -> tuple[str, list[str]]:
+    """The profile, and the tags of the book, of the author whose key is not among the first 1000."""
+    authors = await aq(long_authors("profile", "books__tags").order_by("pk")).alist()
+    (book,) = authors[-1].books.all()
+    return authors[-1].profile.bio, [tag.name for tag in book.tags.all()]
 
 
 def books_by_pages() -> QuerySet[Any]:
@@ -97,6 +111,7 @@ async def django_s_forward_prefetch() -> Reading:
 
 
 # ------------------------------------------------------------------ what Oracle or Django refuses
+_DATABASE, _DJANGO = "django.db.utils.DatabaseError", "django.db.utils.NotSupportedError"
 REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "distinct-text": lambda: Comment.objects.order_by().values("body").distinct(),
     "grouped-text": lambda: Comment.objects.annotate(n=Count("content_type")),
@@ -108,11 +123,29 @@ REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "union-of-ordered-parts": lambda: Tag.objects.filter(pk=1).union(Tag.objects.filter(pk=2)),
     "comparison-with-a-long-text": lambda: FieldZoo.objects.filter(text="zero"),
     "json-contains": lambda: FieldZoo.objects.filter(json__contains={"a": 1}),
+    "json-contained-by": lambda: FieldZoo.objects.filter(json__contained_by={"a": 1}),
     "more-composite-keys-than-a-list-takes": lambda: BookEdition.objects.filter(
         pk__in=[(n, 1) for n in range(MORE_THAN_A_LIST)]
     ),
     "distinct-on": lambda: Book.objects.order_by("title").distinct("title"),
 }
+REFUSED_WITH: dict[str, tuple[str, str]] = {
+    "distinct-text": (_DATABASE, "ORA-22848"),
+    "grouped-text": (_DATABASE, "ORA-22848"),
+    "union-of-texts": (_DATABASE, "ORA-22848"),
+    "ordered-by-a-text": (_DATABASE, "ORA-22848"),
+    "group-with-a-value-in-an-expression": (_DATABASE, "ORA-00979"),
+    "union-of-ordered-parts": (_DATABASE, "ORA-00907"),
+    "comparison-with-a-long-text": (_DATABASE, "ORA-"),
+    "json-contains": (_DJANGO, "contains lookup is not supported"),
+    "json-contained-by": (_DJANGO, "contained_by lookup is not supported"),
+    "more-composite-keys-than-a-list-takes": (_DATABASE, "ORA-00906"),
+    "distinct-on": (_DJANGO, "DISTINCT ON fields is not supported"),
+}
+
+
+def sliced_lock() -> QuerySet[Any]:
+    return Book.objects.select_for_update().order_by("pk")[:1]
 
 
 # ------------------------------------------------------------------ an empty string is NULL
@@ -146,6 +179,9 @@ EMPTY_STRINGS: dict[str, Query] = {
         1,
     ),
 }  # fmt: skip
+COMPARED_TEXT = Query(
+    lambda v: FieldZoo.objects.filter(text=v("value")), ({"value": "zero"}, {"value": "one"}), 1
+)
 REFUSED_EMPTY_STRINGS: dict[str, Query] = {
     "negated-beside-an-annotation": Query(
         lambda v: Book.objects.annotate(n=Count("tags")).exclude(title=v("value")), _TITLES, 0
@@ -169,6 +205,10 @@ def store_empty_lobs() -> None:
         cursor.execute(
             'UPDATE "CATALOG_FIELDZOO" SET "TEXT" = EMPTY_CLOB(), "BINARY" = EMPTY_BLOB()'
         )
+
+
+async def stored_text_and_binary() -> set[Any]:
+    return set(await aq(FieldZoo.objects.values_list("text", "binary")).alist())
 
 
 async def empty_lobs() -> Pair:
@@ -212,3 +252,28 @@ async def lobs_of_an_expression(sql: str, field: Field) -> tuple[list[Any], list
 def _type_and_value(value: Any) -> tuple[str, Any]:
     """A LOB has to be read while Django's connection is open."""
     return type(value).__name__, value.read() if hasattr(value, "read") else value
+
+
+# ------------------------------------------------------------------ a cancelled read that computes
+_ROWS = "(SELECT LEVEL n FROM DUAL CONNECT BY LEVEL <= 5000)"
+_COMPUTE = (
+    f'SELECT 1 AS "ID", SUM(MOD(a.n * b.n, 7)) AS answer FROM {_ROWS} a, {_ROWS} b, {_ROWS} c'
+)
+_SESSION = """SELECT 1 AS "ID", SYS_CONTEXT('USERENV', 'SESSIONID') AS answer FROM DUAL"""
+
+
+async def _answer(statement: str) -> Any:
+    (row,) = await aq(Author.objects).raw(statement).alist()
+    return row.answer
+
+
+async def sessions_around_a_cancelled_computation_in_a_pin() -> tuple[bool, str, str]:
+    """Whether a read that computes was cut off, and the session of the pin before it and after it."""
+    async with pin("default"):
+        before = await _answer(_SESSION)
+        try:
+            async with asyncio.timeout(0.5):
+                await _answer(_COMPUTE)
+        except TimeoutError:
+            return True, before, await _answer(_SESSION)
+        return False, before, before

@@ -188,8 +188,8 @@ QUERIES: dict[str, Query] = {
     ),
     "foreign-key-to-a-field": Query(
         lambda v: Passport.objects.filter(author=v("email")),
-        ({"email": "author-0@example.com"}, {"email": "author-1@example.com"}, {"email": ""}),
-        1 if VENDOR == "oracle" else 2,  # `""` is NULL there: another statement, which is not kept
+        tuple({"email": f"author-{n}@example.com"} for n in (0, 1, 3)),
+        2,
     ),
     "join": Query(
         lambda v: Book.objects.filter(author__publisher__country=v("country")),
@@ -326,6 +326,11 @@ ZOO_FIELDS = (
     "slug",
     "ip",
     "nullable_char",
+)
+EMPTY_KEY = Query(
+    lambda v: Passport.objects.filter(author=v("email")),
+    ({"email": "author-0@example.com"}, {"email": ""}, {"email": "author-1@example.com"}),
+    2,
 )
 # Django compares the text of an NCLOB through `DBMS_LOB.SUBSTR`, which fails for every row when one has more than 4000 bytes.
 COMPARED_ZOO_FIELDS = tuple(name for name in ZOO_FIELDS if (VENDOR, name) != ("oracle", "text"))

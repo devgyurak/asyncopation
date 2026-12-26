@@ -5,10 +5,13 @@ from django.db.models import CharField, JSONField, TextField
 
 from tests.support.declared import compare_declared
 from tests.support.oracle_reads import (
+    COMPARED_TEXT,
     EMPTY_STRINGS,
+    LAST,
     MORE_THAN_A_LIST,
     REFUSED,
     REFUSED_EMPTY_STRINGS,
+    REFUSED_WITH,
     Loaded,
     books_by_pages,
     django_s_forward_prefetch,
@@ -21,10 +24,14 @@ from tests.support.oracle_reads import (
     long_authors,
     many_authors_with_a_book,
     refused_empty_string,
+    relations_of_the_last_author,
     rows_without_a_text,
+    sessions_around_a_cancelled_computation_in_a_pin,
+    sliced_lock,
     store_empty_lobs,
+    stored_text_and_binary,
 )
-from tests.support.read_api import compare
+from tests.support.read_api import compare, compare_in_transaction
 from tests.support.seeded import in_sync
 
 
@@ -56,7 +63,8 @@ async def test_django_cannot_prefetch_so_many(many_authors):
     # when: the one deliberate difference; without an error here it is none any more
     reading = await django_s_forward_prefetch()
     # then
-    assert reading.error is not None
+    assert reading.error_type == "django.db.utils.DatabaseError"
+    assert "ORA-01722" in reading.message
 
 
 @pytest.mark.parametrize("lookup", ["books", "books__tags", "profile"])
@@ -66,6 +74,13 @@ async def test_a_reverse_prefetch_of_so_many_matches_sync(many_authors, lookup):
     # then
     assert pair.sync.error is None
     assert pair.async_ == pair.sync
+
+
+async def test_a_reverse_prefetch_loads_what_belongs_to_the_last_key(many_authors):
+    # when
+    bio, tags = await relations_of_the_last_author()
+    # then
+    assert (bio, tags) == (LAST, [LAST])
 
 
 async def test_as_many_values_in_a_filter_of_the_project_match_sync(async_env):
@@ -82,7 +97,8 @@ async def test_a_query_that_oracle_or_django_refuses_raises_the_same_error(async
     # when
     pair = await compare(REFUSED[name], "alist")
     # then
-    assert pair.sync.error is not None
+    assert pair.sync.error_type == REFUSED_WITH[name][0]
+    assert REFUSED_WITH[name][1] in pair.sync.message
     assert pair.async_ == pair.sync
 
 
@@ -93,6 +109,24 @@ async def test_a_declared_query_finds_the_rows_of_filter_for_an_empty_string(emp
     # then
     assert compared.django_s[1].value != ("list", ())
     assert compared.declared == compared.django_s
+    assert compared.kept == EMPTY_STRINGS[name].kept
+
+
+async def test_a_declared_comparison_with_a_long_text_fails_as_in_django(async_env):
+    # when
+    compared = await compare_declared(COMPARED_TEXT)
+    # then
+    assert compared.errors == len(COMPARED_TEXT.values)
+    assert compared.declared == compared.django_s
+
+
+@pytest.mark.parametrize("op", ["alist", "aexists"])
+async def test_a_sliced_lock_in_a_transaction_is_refused_as_by_django(async_env, op):
+    # when
+    pair = await compare_in_transaction(sliced_lock, op)
+    # then
+    assert pair.sync.error_type == "django.db.utils.NotSupportedError"
+    assert pair.async_ == pair.sync
 
 
 @pytest.mark.parametrize("name", list(REFUSED_EMPTY_STRINGS))
@@ -109,6 +143,7 @@ async def test_an_empty_text_that_is_no_null_reads_as_in_django(async_env, writa
     # when
     pair = await empty_lobs()
     # then
+    assert await stored_text_and_binary() == {("", b"")}
     assert pair.sync.error is None
     assert pair.async_ == pair.sync
 
@@ -148,3 +183,11 @@ async def test_a_lob_of_an_expression(
     # then
     assert set(django_s) == {expected_django_s}
     assert set(ours) == {expected_ours}
+
+
+async def test_a_pin_keeps_its_session_after_a_cancelled_computation(async_env):
+    # when: unlike a sleep, a computation stops when the server is asked to
+    cut_off, before, after = await sessions_around_a_cancelled_computation_in_a_pin()
+    # then
+    assert cut_off
+    assert before == after

@@ -126,9 +126,12 @@ def test_a_thousand_keys_compile_as_django_s(backend, width):
 
 
 @pytest.mark.parametrize("backend", ["postgresql", "mysql-8.4", "mariadb-11.8", "oracle-19"])
-def test_more_than_a_thousand_keys_compile_as_django_s_where_django_can(backend):
+@pytest.mark.parametrize("width", [1, 2], ids=["one-column", "composite"])
+def test_more_than_a_thousand_keys_compile_as_django_s_where_django_can(backend, width):
+    # given
+    columns = ["integer", "composite"][width - 1]
     # when
-    ours, django_s = both("integer", many_keys(1001), backend)
+    ours, django_s = both(columns, many_keys(1001, width=width), backend)
     # then
     assert django_s[0] != "raises"
     assert ours == django_s
@@ -154,18 +157,32 @@ def test_oracle_gets_lists_of_at_most_a_thousand_keys(width, count, sizes):
     assert lists.joined == "(" + " OR ".join([f"{column} IN [...]"] * len(sizes)) + ")"
 
 
-def test_a_list_of_null_keys_only_is_left_out():
+@pytest.mark.parametrize(
+    ("columns", "first", "null", "last"),
+    [
+        pytest.param("integer", (1,), (None,), (2,), id="one-column"),
+        pytest.param("composite", (1, 1), (None, 1), (2, 1), id="composite"),
+    ],
+)
+def test_a_list_of_null_keys_only_is_left_out(columns, first, null, last):
     # given
-    keys = [(1,)] * 1000 + [(None,)] * 1000 + [(2,)]
+    keys = [first] * 1000 + [null] * 1000 + [last]
     # when
-    lists = lists_of("integer", keys)
+    lists = lists_of(columns, keys)
     # then
-    assert (lists.sizes, lists.params) == ([1000, 1], (*[1] * 1000, 2))
+    assert (lists.sizes, lists.params) == ([1000, 1], (*first * 1000, *last))
 
 
-def test_null_keys_in_every_list_find_nothing():
+@pytest.mark.parametrize(
+    ("columns", "null"),
+    [
+        pytest.param("integer", (None,), id="one-column"),
+        pytest.param("composite", (1, None), id="composite"),
+    ],
+)
+def test_null_keys_in_every_list_find_nothing(columns, null):
     # when
-    ours, _ = both("integer", [(None,)] * 1001, "oracle-23.26")
+    ours, _ = both(columns, [null] * 1001, "oracle-23.26")
     # then
     assert ours[:2] == ("raises", "EmptyResultSet")
 

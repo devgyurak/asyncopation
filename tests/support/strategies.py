@@ -52,6 +52,7 @@ from harness.catalog.models import (
 )
 from harness.settings import VENDOR
 from tests.support.differential import error_name
+from tests.support.unions import union_part
 
 _FILTERS: dict[str, st.SearchStrategy[Any]] = {
     "published": st.booleans(),
@@ -690,8 +691,7 @@ def build_queryset(spec: QuerySetSpec) -> QuerySet[Any]:
         # compound statement would only follow `Meta.ordering`; with a multi-valued column such as
         # `tags__name` that leaves ties the server breaks differently on every run. Order the
         # combined QuerySet itself, by the selected terms and the pk.
-        # The parts carry no ordering: Django would write it into each, which Oracle refuses.
-        qs = getattr(qs.order_by(), spec.combinator)(operand).order_by(*spec.order_by, "pk")
+        qs = getattr(union_part(qs), spec.combinator)(operand).order_by(*spec.order_by, "pk")
     if spec.window:
         qs = qs[spec.window[0] : spec.window[1]]
     if spec.none:

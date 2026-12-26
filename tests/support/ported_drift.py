@@ -50,6 +50,8 @@ from pathlib import Path
 
 import django
 
+from asyncopation._django.release import AFTER_6_1
+
 _DJANGO = Path(django.__file__).resolve().parent
 _ROOT = Path(__file__).resolve().parents[2]
 _SRC = _ROOT / "src" / "asyncopation"
@@ -198,6 +200,13 @@ PORTED: Pins = {
         "ccaa57c92e90c6ee",
     ),
     ("db/models/sql/query.py", "Query.explain"): ("4ac459ddc84f6177",),
+    # `aaggregate()` and `acount()` (`_django/aggregation.py`).
+    ("db/models/sql/query.py", "Query.get_aggregation"): (
+        "9562e46ab583df11",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): `self.extra = {}` is gone (775ec03); so it is
+        # from the port there (`_django.query.drop_extra`).
+        "a660a60a364c63f5",
+    ),
     ("db/models/sql/compiler.py", "SQLCompiler.explain_query"): ("34ed32c13c2cee63",),
     (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
     # The generic foreign key fetcher of `afetch()` (#15, PR 5; `_django/generic.py`,
@@ -354,6 +363,26 @@ PORTED: Pins = {
 # (`_django.fetch.uses_6_1_4_get()`): the installed digest must be the selected variant's, so a
 # release that reverted or changed the fix fails even though both digests are reviewed.
 GET_VARIANT_DIGESTS = {False: "e13b6e92a927a3fb", True: "7b00a12b8649a03f"}
+
+# The functions whose port has a branch per release (`_django.release.AFTER_6_1`): the installed digest must be the
+# one that branch was written for, so that a 6.1.x which takes the change over fails although both are reviewed.
+BY_RELEASE: tuple[tuple[str, str], ...] = (
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"),
+    ("db/models/sql/query.py", "Query.get_aggregation"),
+    ("db/models/query.py", "QuerySet.in_bulk"),
+    ("db/models/query.py", "QuerySet.contains"),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager.get_prefetch_querysets",
+    ),
+)
+
+
+def is_the_selected_release(key: tuple[str, str]) -> bool:
+    """Whether the installed ``key`` is the function that the branch of ``AFTER_6_1`` in use was written for."""
+    locked, *later = PORTED[key]
+    return function_digest(*key) in (later if AFTER_6_1 else [locked])
+
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
 REUSED: Pins = {
@@ -801,6 +830,7 @@ PORT_FILES = (
     "engine/deferred.py",
     "_django/query.py",
     "_django/reads.py",
+    "_django/aggregation.py",
     "_django/in_bulk.py",
     "engine/iterate.py",
     "_django/update.py",

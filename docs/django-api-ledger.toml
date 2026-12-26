@@ -551,7 +551,7 @@ verified_against = "6.1.3"
 owner = "django.db.models.sql.query.Query"
 names = ["selected", "extra_select", "values_select", "annotation_select"]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/in_bulk.py"]
-reason = "Column names of `values()` / `values_list(named=True)` rows, as ValuesIterable and NamedValuesListIterable compute them; `selected` is also copied before compiling, because `Query.clone()` shares that dict and `as_sql()` of a combined query adds `__orderbycol<N>` entries to it; (after 6.1 an `extra()` column is an annotation, told apart by `_partition_extra_annotation_select()`, `_django.query.selected_names`); the ported `in_bulk` (`_django.in_bulk.prepare`) reads all four as Django does to transform the flat `values_list()` back into `values_list('pk', attname)`"
+reason = "Column names of `values()` / `values_list(named=True)` rows, as ValuesIterable and NamedValuesListIterable compute them; `selected` is also copied before compiling, because `Query.clone()` shares that dict and `as_sql()` of a combined query adds `__orderbycol<N>` entries to it; the ported `in_bulk` (`_django.in_bulk.prepare`) reads them as Django does to transform the flat `values_list()` back into `values_list('pk', attname)`. After 6.1 an `extra()` column is an annotation, told apart by `_partition_extra_annotation_select()` (`_django.query.selected_names`)"
 verified_against = "6.1.3"
 
 [[attribute]]
@@ -1179,7 +1179,8 @@ inherited (`copy_context().run`, or Python 3.14's `thread_inherit_context`) is n
 the pins cover a copied context on 3.13 too (asgiref's thread-id tag on `_Storage` is moot \
 for a thread-critical `Local`; real 3.14 inheritance itself is not exercised on 3.13). \
 Also runtime behaviour, not imported (#22, ADR-0001 Decision 3 amendment): `sync_to_async` copies \
-the calling Context and writes the copy back when the sync call returns (`SyncToAsync.__call__` / \
+the calling Context and writes the copy back when the sync call returns (since 3.14 only once its thread has finished, so not after a cancellation \
+that leaves it running; a thread-critical `Local`'s value of a finished thread is dropped then; `SyncToAsync.__call__` / \
 `_restore_context`), which can overwrite the `pin()` mapping of a coroutine sharing that Context \
 (the async receivers of one `Signal.asend`); `connection/executor.py` keeps the owner's open pins \
 in `_live_pins` for that reason, pinned by tests/unit/connection/test_executor_shared_context.py \

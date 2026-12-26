@@ -220,6 +220,7 @@ def selected_names(query: Any) -> tuple[Any, Any]:
     """The names ``extra(select=...)`` and ``annotate()`` select. After 6.1 the first are annotations too,
     which Django tells apart (``Query.extra_select`` is empty there, and warns)."""
     if AFTER_6_1:
+        # Not in the ledger, whose drift test reads the locked 6.1: the function came with Django's next minor.
         return query._partition_extra_annotation_select()
     return query.extra_select, query.annotation_select
 

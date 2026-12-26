@@ -10,6 +10,7 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -53,7 +54,12 @@ class FakeCursor:
         self.input_sizes: Any = None
         self._rows: list[Any] = []
 
+    def var(self, _kind: Any, **_options: Any) -> Any:
+        return SimpleNamespace(getvalue=lambda: self.connection.returned)
+
     def setinputsizes(self, *args: Any, **kwargs: Any) -> None:
+        if self.connection.refuses is not None:
+            raise self.connection.refuses
         self.input_sizes = args or kwargs
 
     async def execute(self, sql: str, params: Any = None) -> None:
@@ -113,6 +119,8 @@ class FakeConnection:
         self.slow_breaks = (
             False  # every call that is under way ignores a break until the connection is closed
         )
+        self.returned: list[Any] = []  # the values of a variable of ``RETURNING ... INTO``
+        self.refuses: Exception | None = None  # what it says to every value
         self.unread = 0  # a cancelled "Q" ends at once, with so many answers still on their way
         self.owed: list[Any] = []  # the answers that nobody has read
         self.crosses_breaks = False  # the answer of a call was on its way when it was cancelled
@@ -318,6 +326,13 @@ async def waiting_query(connection: Any) -> None:
 
 async def waiting_in_a_transaction(connection: Any) -> None:
     await connection.begin()
+    await connection.execute("WAIT", None)
+
+
+async def waiting_after_a_commit(connection: Any) -> None:
+    await connection.begin()
+    await connection.execute("Q", None)
+    await connection.commit()
     await connection.execute("WAIT", None)
 
 
@@ -709,6 +724,20 @@ async def abandoned(driver: OracleDriver, raw: FakeConnection) -> int:
     await asyncio.sleep(0)
     await asyncio.sleep(0)
     return calls_under_way(driver)
+
+
+def fail_the_rollback(raw: FakeConnection) -> None:
+    raw.fails["ROLLBACK"] = oracle_error(1555)
+
+
+def hang_the_rollback(raw: FakeConnection) -> None:
+    raw.waits.add("ROLLBACK")
+    raw.answers_breaks = False
+
+
+async def refused_by_the_network(**kwargs: Any) -> Any:
+    """``connect_async()`` when the kernel gives up."""
+    raise TimeoutError("ETIMEDOUT")
 
 
 async def silent_server(**kwargs: Any) -> Any:

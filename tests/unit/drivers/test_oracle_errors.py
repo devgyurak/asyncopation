@@ -1,9 +1,14 @@
 """Errors of python-oracledb become Django's, and which of them mean a lost connection (ADR-0003 Decision 4)."""
 
 import pytest
-from django.db import DatabaseError, IntegrityError, InterfaceError, OperationalError
+from django.db import DatabaseError, Error, IntegrityError, InterfaceError, OperationalError
 
-from asyncopation.drivers.oracle.errors import django_error, ended_the_transaction, is_disconnect
+from asyncopation.drivers.oracle.errors import (
+    django_error,
+    ended_the_transaction,
+    is_disconnect,
+    raise_translated,
+)
 from tests.support.oracle_fakes import client_error, held_by_an_error, oracle_error
 
 PARENT_MISSING = (
@@ -59,6 +64,26 @@ def test_an_error_of_python_passes_unchanged():
 def test_a_lost_connection_is_recognised(error, expected):
     # when
     result = is_disconnect(error)
+    # then
+    assert result is expected
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("DPY-4011", True),
+        ("DPY-4033", True),
+        ("DPY-3008", True),
+        ("DPY-1001", True),
+        ("DPY-3002", False),
+    ],
+)
+def test_a_lost_connection_is_recognised_by_the_error_that_django_users_see(code, expected):
+    # given
+    with pytest.raises(Error, match=code) as caught:
+        raise_translated(client_error(code))
+    # when
+    result = is_disconnect(caught.value)
     # then
     assert result is expected
 

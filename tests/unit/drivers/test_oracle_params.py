@@ -79,6 +79,12 @@ def test_the_variables_of_returning_give_a_row_for_each_row_of_the_server():
     assert rows == [(1, "x"), (2, "y")]
 
 
+def test_variables_with_different_numbers_of_values_are_an_error():
+    # when / then
+    with pytest.raises(ValueError, match="shorter"):
+        returned_rows([bound("id", 1, 2), bound("title", "x")])
+
+
 @pytest.mark.parametrize(
     "params", [None, (), [1], {"a": 1}], ids=["none", "empty", "values", "names"]
 )

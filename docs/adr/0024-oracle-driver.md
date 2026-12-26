@@ -7,7 +7,7 @@
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
 - Amended: 2026-12-27 (#157, PR #163) - Decision 10 and Validation (a declared query compared with `""` is `IS NULL` now); approved by: maintainer (@devgyurak), 2026-12-27; architect verdict: APPROVE (architect review 2026-12-27 of the final text, after APPROVE WITH CHANGES at 05ded762, required changes applied)
 
-- Amended: 2026-12-27 (#157, PR #164) - Context (two rows of the measurements), Decision 1 (the installed version is checked; the nightly run comes with the last pull request), Decision 6 (`open()` has a time limit), Decision 7 (a question after each cancel, a second cancel of a call that is left behind, what `close()` does with calls that do not end), Consequences, Amendments of other ADRs and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-27 (#157, PR #164) - Context (two rows of the measurements), Decisions 1 and 2 (the installed version is checked, and a wrong one or Thick mode concerns this alias only; the nightly run comes with the last pull request), Decision 6 (`open()` has a time limit), Decision 7 (a question after each cancel, a second cancel of a call that is left behind, what `close()` does with calls that do not end), Consequences (options that fetch a token are refused, among others), Amendments of other ADRs and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
@@ -74,9 +74,11 @@ Not looked into further: values and errors would have to be matched with those o
    we rely on what a cancel does, so each minor version is taken by hand, with the cancel tests. Servers: Oracle 19c and later, as Django. CI runs
    23 (Oracle Free) for every pull request and 21 (XE) every night (*Amended 2026-12-27 (#157, PR #164): the nightly run comes with the last pull request of #157*). We have no 19c to test with, and the guide says so.
    The guards learn the driver: `oracledb` in `DRIVER_LIBS` (A104), Django's Oracle modules that re-export it, the import contract of the drivers.
-   *Amended 2026-12-27 (#157, PR #164): `open()` refuses another minor version with `ImproperlyConfigured`. A project that uses Oracle with Django has
-   python-oracledb without our extra, and what a cancel leaves behind differs between versions.*
-2. **Thick mode is refused.** `open()` raises `ImproperlyConfigured` in a process in Thick mode. The reverse, Django's connection asking for Thick
+   *Amended 2026-12-27 (#157, PR #164): another minor version is refused with `ImproperlyConfigured`, as is Thick mode: when the configuration is read,
+   so that `setup()` skips this alias and opens the others, and again in `open()`. A project that uses Oracle with Django has python-oracledb without
+   our extra, and what a cancel leaves behind differs between versions.*
+2. **Thick mode is refused.** `open()` raises `ImproperlyConfigured` in a process in Thick mode (*Amended 2026-12-27 (#157, PR #164): and so
+   does reading the configuration, as for a wrong version, Decision 1*). The reverse, Django's connection asking for Thick
    mode after ours, fails in python-oracledb; the guide names both. Thin mode has no native network encryption: use TLS.
 3. **Compile-only wrapper**, composed as on MySQL (ADR-0008 Decision 5): `CompileOnlyMixin`, Django's `BaseDatabaseWrapper`, the feature and
    operation classes of the Oracle backend, and its attributes ported with a drift pin. Django's real Oracle wrapper is not used, so the list of
@@ -94,7 +96,7 @@ Not looked into further: values and errors would have to be matched with those o
    `CONN_HEALTH_CHECKS` pings at a borrow; a connection idle longer than `max_idle` is replaced at a borrow, as on MySQL.
    A connection is opened by the borrow that needs it. Opening one, turn included, is bounded by `timeout`. `OPTIONS["pool"]` keeps its meaning for
    Django's connection. ADR-0001 Decision 8 rejected a pool of our own for asyncmy, whose pool can drop a closed connection; this one cannot.
-   *Amended 2026-12-27 (#157, PR #164): `open()` has the limit of a borrow, `timeout`, because python-oracledb ignores `tcp_connect_timeout` with asyncio.*
+   *Amended 2026-12-27 (#157, PR #164): `open()` has the limit of one borrow, `timeout`, for all `min_size` connections together, because python-oracledb ignores `tcp_connect_timeout` with asyncio.*
 7. **A cancel ends within a bound.** Every call that waits for the server (statement, fetch, commit, rollback, savepoint, session setup, health
    check) runs in a task of its own. The caller waits with `asyncio.wait()`, not `shield()`, and drops its reference to the task before an error leaves the frame
    (ADR-0003 Decision 4). When the caller is cancelled:
@@ -160,7 +162,8 @@ Not looked into further: values and errors would have to be matched with those o
   takes. An address, or a resolver on the same machine, avoids it. `loop.getaddrinfo()`, which psycopg uses, would not block, but python-oracledb
   would then get an address, and with TLS it checks the certificate against the host name. This is a known exception to rule 1 of
   `async-correctness`, accepted with this ADR. (*Amended 2026-12-27 (#157, PR #164): with a TNS alias in `NAME` it also
-  looks at `tnsnames.ora` at each connect, and reads it at the first one and after a change.*)
+  looks at `tnsnames.ora` at each connect, and reads it at the first one and after a change. Options that fetch a token with
+  code of a plugin or of the project, `extra_auth_params` and a function as `access_token`, are refused, because they would block too.*)
 - In rare cases (10 times in about 170,000 cancels) the server's data arrives in the same step of the loop as the cancel, and python-oracledb raises
   in `data_received()`. The loop closes the transport and reports it to its exception handler; the text differs between asyncio, TLS and uvloop.
   The call then ends with a connection error, so the connection is never used again.
@@ -190,8 +193,8 @@ They are written into those ADRs by the pull request that brings the code, and d
   transaction stays, and no task of ours leaves an unread error. The loop's exception handler may be
   called only for an error raised in python-oracledb's `data_received()`, and that connection is not lent again.
 - *Added 2026-12-27 (#157, PR #164):* unit: a cancel that leaves one or two answers unread closes the connection although the rollback succeeded; a call
-  that a closed transport does not end is cancelled; `open()` ends after `timeout` and refuses another minor version
-  (`tests/unit/drivers/test_oracle_driver.py`). On a server: cancels of `RETURNING ... INTO`, and of a query that fails after some rows, leave no wrong
+  that a closed transport does not end is cancelled; `open()` ends after `timeout`; another minor version is refused
+  (`tests/unit/drivers/test_oracle_driver.py`, `test_oracle_build_config.py`). On a server: cancels of `RETURNING ... INTO`, and of a query that fails after some rows, leave no wrong
   answer (`tests/integration/oracle/test_cancel_live.py`).
 - No reference cycle keeps the locals of the caller alive after an error, as for the other drivers.
 - E2E on Oracle, and a benchmark against Django's ORM.

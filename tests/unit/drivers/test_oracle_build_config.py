@@ -28,6 +28,22 @@ def test_without_a_port_the_name_is_the_address():
     assert result.conn_kwargs["dsn"] == "db:1521/FREEPDB1"
 
 
+def test_thick_mode_is_refused(monkeypatch):
+    # given
+    monkeypatch.setattr("oracledb.is_thin_mode", lambda: False)
+    # when / then
+    with pytest.raises(ImproperlyConfigured, match="Thin mode"):
+        config()
+
+
+def test_another_minor_version_of_python_oracledb_is_refused(monkeypatch):
+    # given
+    monkeypatch.setattr("oracledb.__version__", "26.3.0")
+    # when / then
+    with pytest.raises(ImproperlyConfigured, match=r"26\.3\.0 is installed"):
+        config()
+
+
 def test_the_password_is_not_in_the_text_of_the_configuration():
     # when
     text = repr(config())
@@ -57,6 +73,7 @@ def test_options_go_to_the_connection_but_for_those_of_django():
         pytest.param({"operation_callback": print}, "operation_callback", id="callback 2"),
         pytest.param({"round_trip_callback": print}, "round_trip_callback", id="callback 3"),
         pytest.param({"params": object()}, "params", id="object with callbacks"),
+        pytest.param({"extra_auth_params": {}}, "extra_auth_params", id="token plugin"),
         pytest.param({"access_token": lambda refresh: "x"}, "access_token", id="token function"),
     ],
 )

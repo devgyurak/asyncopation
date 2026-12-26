@@ -8,7 +8,7 @@ connection, which ends it.
 from __future__ import annotations
 
 import asyncio
-import itertools
+import secrets
 from collections.abc import Coroutine
 from contextlib import suppress
 from typing import Any
@@ -17,7 +17,6 @@ import oracledb
 from django.db import OperationalError
 
 _GRACE = 0.5  # seconds for the server to answer a break, and for what follows it
-_numbers = itertools.count(1)
 
 
 class Calls:
@@ -165,7 +164,7 @@ async def _rolled_back_and_in_step(raw: Any) -> bool:
     one for the values of ``RETURNING ... INTO``. The next call would then take that answer for its own, and each one after it
     the answer of the one before: a rollback, or a ping, sees nothing wrong."""
     await raw.rollback()
-    number = next(_numbers)
+    number = secrets.randbits(63)
     with raw.cursor() as cursor:
         await cursor.execute("SELECT :1 FROM DUAL", [number])
         return await cursor.fetchone() == (number,)

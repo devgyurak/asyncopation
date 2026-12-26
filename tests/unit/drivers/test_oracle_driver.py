@@ -3,27 +3,41 @@
 import oracledb
 import pytest
 from django.core.exceptions import ImproperlyConfigured
-from django.db import DatabaseError, IntegrityError, InterfaceError, OperationalError
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    InterfaceError,
+    NotSupportedError,
+    OperationalError,
+)
 
+from asyncopation._django.oracle_params import BoundVar
 from asyncopation.drivers.base import Capabilities, PoolStats
 from asyncopation.drivers.oracle import OracleDriver
 from asyncopation.drivers.oracle import pool as pool_module
+from harness.catalog.models import Book
 from tests.support.oracle_fakes import (
     SETTINGS,
+    OddError,
     abandoned,
     borrow_that_waits_for,
     calls_under_way,
     cancelled_in,
     cancelled_waiters,
+    client_error,
     closed_during_the_health_check,
     closed_under_a_call,
     closing_beside,
+    fail_the_rollback,
     grow_old,
+    hang_the_rollback,
     opened,
     oracle_error,
     order_of_turns,
+    refused_by_the_network,
     silent_server,
     wait_for_a_turn,
+    waiting_after_a_commit,
     waiting_commit,
     waiting_in_a_transaction,
     waiting_query,
@@ -70,20 +84,13 @@ async def test_min_size_connections_are_opened_at_once():
     assert (stats.idle, len(world.connections)) == (3, 3)
 
 
-async def test_thick_mode_is_refused(monkeypatch):
+async def test_a_switch_to_thick_mode_after_the_configuration_is_refused(monkeypatch):
     # given
+    driver = closed_driver()
     monkeypatch.setattr("oracledb.is_thin_mode", lambda: False)
     # when / then
     with pytest.raises(ImproperlyConfigured, match="Thin mode"):
-        await closed_driver().open()
-
-
-async def test_another_minor_version_of_python_oracledb_is_refused(monkeypatch):
-    # given
-    monkeypatch.setattr(oracledb, "__version__", "26.3.0")
-    # when / then
-    with pytest.raises(ImproperlyConfigured, match=r"26\.3\.0 is installed"):
-        await OracleDriver.from_settings("default", SETTINGS, use_tz=True).open()
+        await driver.open()
 
 
 async def test_a_server_that_says_nothing_ends_the_open_after_the_timeout_of_the_pool(monkeypatch):
@@ -94,6 +101,14 @@ async def test_a_server_that_says_nothing_ends_the_open_after_the_timeout_of_the
     # when / then
     with pytest.raises(OperationalError, match=r"timed out after 0\.01s"):
         await driver.open()
+
+
+async def test_a_timeout_of_the_network_is_not_taken_for_the_one_of_the_pool(monkeypatch):
+    # given
+    monkeypatch.setattr(oracledb, "connect_async", refused_by_the_network)
+    # when / then
+    with pytest.raises(TimeoutError, match="ETIMEDOUT"):
+        await closed_driver().open()
 
 
 async def test_a_failing_setup_closes_the_connection_and_leaves_the_driver_closed():
@@ -240,6 +255,27 @@ async def test_a_borrow_that_waits_too_long_raises():
     async with opened(max_size=1, timeout=0.01) as (driver, _world), driver.connection():
         # when / then
         with pytest.raises(OperationalError, match=r"timed out after 0\.01s"):
+            async with driver.connection():
+                pass
+
+
+async def test_a_borrow_passes_a_timeout_of_the_network_on(monkeypatch):
+    # given
+    async with opened() as (driver, _world):
+        grow_old(driver, 10_000)
+        monkeypatch.setattr(oracledb, "connect_async", refused_by_the_network)
+        # when / then
+        with pytest.raises(TimeoutError, match="ETIMEDOUT"):
+            async with driver.connection():
+                pass
+
+
+async def test_an_error_of_python_in_the_health_check_is_raised():
+    # given
+    async with opened(health_checks=True) as (driver, world):
+        world.connections[0].fails["PING"] = OddError("a bug")
+        # when / then
+        with pytest.raises(OddError):
             async with driver.connection():
                 pass
 
@@ -416,6 +452,90 @@ async def test_a_query_without_rows_has_its_columns():
     assert (statement.columns, statement.rows) == (None, None)
 
 
+async def test_the_values_of_returning_into_are_rows():
+    # given
+    key = BoundVar(Book._meta.pk)
+    async with opened() as (driver, world), driver.connection() as connection:
+        world.connections[0].returned = [7, 8]
+        # when
+        result = await connection.execute("UPDATE t SET n = %s RETURNING id INTO %s", [1, key])
+    # then
+    assert (result.rows, result.columns) == ([(7,), (8,)], None)
+
+
+async def test_a_value_that_python_oracledb_refuses_is_an_error_of_django():
+    # given
+    async with opened() as (driver, world), driver.connection() as connection:
+        world.connections[0].refuses = client_error("DPY-3002")
+        # when / then
+        with pytest.raises(NotSupportedError, match="DPY-3002"):
+            await connection.fetch_all("SELECT %s", [True])
+
+
+async def test_an_iterator_of_a_stream_that_is_used_too_late_raises_and_leaves_no_coroutine(
+    recwarn,
+):
+    # given
+    async with opened() as (driver, _world):
+        async with driver.connection() as connection, connection.stream("Q", None, 1) as chunks:
+            pass
+        # when
+        with pytest.raises(InterfaceError, match="returned to the pool"):
+            await anext(chunks)
+    # then
+    assert len(recwarn) == 0  # "was never awaited"
+
+
+async def test_a_savepoint_is_rolled_back_by_its_name():
+    # given
+    async with opened() as (driver, world), driver.connection() as connection:
+        await connection.begin()
+        # when
+        await connection.rollback_to_savepoint("s1")
+        sent = world.connections[0].statements
+    # then
+    assert sent == ['ROLLBACK TO SAVEPOINT "S1"']
+
+
+async def test_an_ended_transaction_is_not_rolled_back_again_and_a_later_cancel_keeps_the_connection():
+    # given
+    async with opened(grace=5) as (driver, world):
+        raw = world.connections[0]
+        raw.waits.add("WAIT")
+        # when
+        cancelled, terminated = await cancelled_in(driver, raw, waiting_after_a_commit, "WAIT")
+        sent = raw.statements[:3]
+    # then
+    assert (cancelled, terminated, sent) == (True, False, ["Q", "COMMIT", "WAIT"])
+
+
+async def test_a_failed_rollback_closes_the_connection():
+    # given
+    async with opened() as (driver, world), driver.connection() as connection:
+        raw = world.connections[0]
+        raw.fails["ROLLBACK"] = oracle_error(1555)
+        await connection.begin()
+        # when
+        with pytest.raises(DatabaseError, match="ORA-01555"):
+            await connection.rollback()
+    # then
+    assert raw.terminated is True
+
+
+@pytest.mark.parametrize("spoil", [fail_the_rollback, hang_the_rollback], ids=["fails", "hangs"])
+async def test_a_rollback_that_does_not_succeed_at_the_return_closes_the_connection(spoil):
+    # given
+    async with opened() as (driver, world):
+        spoil(world.connections[0])
+        # when
+        async with driver.connection() as connection:
+            await connection.begin()
+            await connection.execute("Q", None)
+        stats, terminated = driver.pool_stats(), world.connections[0].terminated
+    # then
+    assert (terminated, stats) == (True, PoolStats(in_use=0, idle=0, waiting=0))
+
+
 async def test_an_empty_batch_sends_nothing():
     # given
     async with opened() as (driver, world), driver.connection() as connection:
@@ -436,7 +556,7 @@ async def test_a_stream_reads_its_rows_in_chunks():
     # then
     assert (first, second) == ([(1,), (2,)], [(3,)])
     cursor = world.connections[0].cursors[-1]
-    assert (cursor.arraysize, cursor.prefetchrows, cursor.closed) == (2, 2, True)
+    assert (cursor.arraysize, cursor.prefetchrows, cursor.closed) == (2, 3, True)
 
 
 async def test_a_transaction_switches_autocommit_off_and_on_again():

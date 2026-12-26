@@ -7,7 +7,7 @@ MySQL. A cursor that is still open does not stop other statements.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, NoReturn
 
@@ -45,13 +45,13 @@ class OracleConnection:
     async def fetch_all(self, sql: str, params: Params) -> list[Row]:
         cursor = self._cursor()
         with cursor:
-            sql, bound = cursor.prepared(sql, params)
+            sql, bound = self._prepared(cursor.prepared, sql, params)
             return await self._run(_fetched(cursor.cursor, sql, bound))
 
     async def execute(self, sql: str, params: Params) -> ExecResult:
         cursor = self._cursor()
         with cursor:
-            statement, bound = cursor.prepared(sql, params)
+            statement, bound = self._prepared(cursor.prepared, sql, params)
             rows = await self._run(_fetched(cursor.cursor, statement, bound))
             description = cursor.cursor.description
             if description:
@@ -60,14 +60,14 @@ class OracleConnection:
             return ExecResult(rowcount=cursor.cursor.rowcount, rows=returned_rows(params))
 
     async def execute_many(self, sql: str, batch: Sequence[Params]) -> ExecResult:
-        """Array DML, in one round trip. An error leaves the rows before it in the open transaction; outside one they are
+        """Array DML, in one call of ``executemany()``. An error leaves the rows before it in the open transaction; outside one they are
         rolled back when the connection goes back to the pool."""
         batch = list(batch)
         if not batch:
             return ExecResult(rowcount=0)
         cursor = self._cursor()
         with cursor:
-            sql, bound = cursor.prepared_many(sql, batch)
+            sql, bound = self._prepared(cursor.prepared_many, sql, batch)
             await self._run(cursor.cursor.executemany(sql, bound))
             return ExecResult(rowcount=cursor.cursor.rowcount)
 
@@ -77,8 +77,11 @@ class OracleConnection:
     ) -> AsyncGenerator[AsyncIterator[list[Row]]]:
         cursor = self._cursor()
         with cursor:  # closing sends nothing: the server is told with the next statement
-            cursor.cursor.arraysize = cursor.cursor.prefetchrows = chunk
-            sql, bound = cursor.prepared(sql, params)
+            cursor.cursor.arraysize = chunk
+            cursor.cursor.prefetchrows = (
+                chunk + 1
+            )  # tells the end of `chunk` rows without a further round trip
+            sql, bound = self._prepared(cursor.prepared, sql, params)
             await self._run(cursor.cursor.execute(sql, bound))
             yield self._chunks(cursor.cursor, chunk)
 
@@ -139,6 +142,13 @@ class OracleConnection:
     def _cursor(self) -> Cursor:
         try:
             return Cursor(self._own().raw, self._features)  # ty: ignore[too-many-positional-arguments]
+        except Exception as exc:
+            self._fail(exc)
+
+    def _prepared(self, prepare: Callable[..., tuple[str, Any]], sql: str, params: Any) -> Any:
+        """python-oracledb may refuse a value here, before anything is sent."""
+        try:
+            return prepare(sql, params)
         except Exception as exc:
             self._fail(exc)
 

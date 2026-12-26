@@ -137,7 +137,8 @@ Prior art:
    that point (it was waiting in the pool) is marked closed on arrival.*
    *Amended 2026-12-27 (#157, PR #164): the Oracle driver ends the borrows that wait for a turn at once, waits 5 s for borrowed connections, logs the
    idle ones off (0.5 s each), terminates what is left, and waits up to 5 s for the tasks of Decision 3; those left are cancelled and
-   get 0.5 s more. With ten idle connections that is at most about 15.5 s, which `asyncopation.close(timeout)` does not shorten.*
+   get 0.5 s more. A connection that a borrow is opening meanwhile is not waited for: it is closed when the server
+   answers, at the latest after the `timeout` of that borrow. With ten idle connections that is at most about 15.5 s, which `asyncopation.close(timeout)` does not shorten.*
 6. **Registry:** process-global, owned by `asyncopation.connection`, keyed by `(alias, loop)` for
    drivers/pools and by `alias` for server info. Never in a contextvar (the transient `compile_scope` swap of ADR-0008 uses asgiref's contextvar-backed storage but carries no state across an `await`), never populated at import.
    It exposes read-only pool stats per entry (in use / idle / waiting) for tests and metrics.

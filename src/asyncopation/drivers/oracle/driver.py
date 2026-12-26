@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import oracledb
-from django.core.exceptions import ImproperlyConfigured
 from django.db import OperationalError
 
 from asyncopation._django.oracle_params import LIKE_TEST_SQL, ServerFeatures
@@ -17,10 +16,8 @@ from asyncopation.drivers.oracle.cursor import Cursor
 from asyncopation.drivers.oracle.errors import is_disconnect, raise_translated
 from asyncopation.drivers.oracle.pool import Pool
 from asyncopation.drivers.oracle.session import Calls, Session
-from asyncopation.drivers.oracle.settings import OracleConfig, build_config
+from asyncopation.drivers.oracle.settings import OracleConfig, build_config, check_library
 
-# As the `oracle` extra; each minor version is taken by hand (ADR-0024 Decision 1).
-_SUPPORTED = "26.2."
 _STATEMENT_CACHE_SIZE = 20  # as Django sets it
 
 
@@ -71,20 +68,11 @@ class OracleDriver:
         and answers what the compile-only wrapper has to know; it stays in the pool, with ``min_size`` in all."""
         if self._pool is not None:
             return
-        if not oracledb.is_thin_mode():
-            raise ImproperlyConfigured(
-                "asyncopation needs python-oracledb's Thin mode, and this process is in Thick mode"
-                " (oracledb.init_oracle_client() was called): its asyncio connections work in Thin mode only."
-            )
-        if not oracledb.__version__.startswith(_SUPPORTED):
-            raise ImproperlyConfigured(
-                f"asyncopation supports python-oracledb {_SUPPORTED}x, and {oracledb.__version__} is installed: what a"
-                " cancel leaves behind differs between versions. Install django-asyncopation[oracle]."
-            )
+        check_library()  # again: the project may have switched to Thick mode since
         config = self._config
         pool = Pool(config, self._calls, self._connect)
         opened: list[Session] = []
-        # python-oracledb has no limit of its own: it ignores `tcp_connect_timeout` with asyncio.
+        # For all of them together. python-oracledb has no limit of its own: it ignores `tcp_connect_timeout` with asyncio.
         deadline = asyncio.timeout(config.acquire_timeout)
         try:
             async with deadline:

@@ -345,6 +345,13 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] free-threaded Python 측정 (`docs/free-threading.md`). 아직 지원 버전은 아니다
 - [x] 사용자 문서 (#25), MySQL 설정 안내 (#37): `docs/guide/`의 사용자 가이드(영어와 한국어), 짧은 README, 예제를 컴파일하고 링크와 공개 이름을 확인하는 테스트
 
+### 0.2.0 체크리스트
+
+- [ ] python-oracledb를 쓰는 Oracle 지원 (#157, [ADR-0024](../adr/0024-oracle-driver.md))
+- [ ] 롤백되는 테스트: 테스트 케이스와 픽스처 (#158)
+- [ ] Asyncopation 연결을 쓰는 인증과 DB 세션 (#159)
+- [ ] 바뀌는 데이터베이스 비밀번호 (#160)
+
 ---
 
 ## 7. 먼저 읽을 코드

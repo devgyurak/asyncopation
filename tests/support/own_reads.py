@@ -20,6 +20,7 @@ from asyncopation import (
     aq,
     aq_base,
     arefresh_from_db,
+    asave,
     async_override,
     declare,
 )
@@ -526,7 +527,7 @@ class HidesAVersion(OnlyAVersion):
         raise AssertionError("not marked")
 
 
-class Shelf(Named):
+class Hammock(Named):
     next = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
     objects = HidesAVersion.as_manager()
 
@@ -536,8 +537,8 @@ class Shelf(Named):
 HIDDEN: dict[str, Callable[[], Awaitable[Any]]] = {
     "aearliest": lambda: aq(HidesAVersion(Room)).aearliest("pk"),
     "aget_or_create": lambda: aq(HidesAVersion(Room)).aget_or_create(name="a"),
-    "afetch": lambda: afetch(saved(Shelf(pk=1, name="a", next_id=2)), "next"),
-    "arefresh_from_db": lambda: arefresh_from_db(saved(Shelf(pk=1, name="a"))),
+    "afetch": lambda: afetch(saved(Hammock(pk=1, name="a", next_id=2)), "next"),
+    "arefresh_from_db": lambda: arefresh_from_db(saved(Hammock(pk=1, name="a"))),
 }
 
 
@@ -574,18 +575,37 @@ async def error_of_a_deferred_field(env: CompileEnv) -> str:
     raise AssertionError("no error")
 
 
-async def error_outlives_the_call(env: CompileEnv) -> bool:
-    """Whether the error of a version is still there without the garbage collector, once it was handled."""
+async def error_outlives_the_call(env: CompileEnv, name: str) -> bool:
+    """Whether the error of a version is still there without the garbage collector, once ``afetch(obj, name)``
+    raised it and it was handled."""
     obj = saved(Stool(pk=1, name="old", next_id=2))
+    del obj.__dict__["name"]
     kept: Any = None
     gc.collect()
     gc.disable()
     try:
         with _raises(lambda: None):
             try:
-                await ran(env, lambda: afetch(obj, "next"))
+                await ran(env, lambda: afetch(obj, name))
             except Stool.DoesNotExist as error:
                 kept = weakref.ref(error)
         return kept() is not None
     finally:
         gc.enable()
+
+
+# -- a save, whose `exists()` and `aggregate()` are ported ----------------------------------------------------
+class DeclaresExists(models.QuerySet):
+    @async_override
+    async def aexists(self) -> Any:
+        return await aq_base(self).aexists()
+
+
+class Cradle(Named):
+    objects = DeclaresExists.as_manager()
+
+    Meta = _meta(base_manager_name="objects", select_on_save=True)
+
+
+def saved_cradle() -> Awaitable[None]:
+    return asave(saved(Cradle(pk=1, name="a")))

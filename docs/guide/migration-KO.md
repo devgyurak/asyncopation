@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=42a9780e5aa7 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=8465b0d1a753 -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩

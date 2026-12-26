@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=41d3b1eb4f50 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=4ae7de646ccb -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -169,7 +169,7 @@ class BookQuerySet(models.QuerySet):
 - `aq_base(self).acount()`가 `super().count()`에 해당한다. `super().acount()`는 Django의 것을 스레드에서 실행한다. 나머지 규칙은 [쓰기](writing-KO.md#메서드를-오버라이드한-queryset과-매니저-클래스)와 같다.
 - `get`, `first`, `last`, `earliest`, `latest`, `count`, `exists`, `contains`, `aggregate`, `in_bulk`, `explain`에 적용되고, Django가 안에서 이 메서드를 호출하는 곳에도 적용된다. `acontains()`는 직접 만든 `aexists()`를,
   `aearliest()`, `alatest()`, `aget_or_create()`, `aupdate_or_create()`는 직접 만든 `aget()`을 실행한다. `afetch()`는 불러오는 모델의 base manager에 대해, `arefresh_from_db()`는 객체 모델의 base manager나 `from_queryset=`으로 준 QuerySet에 대해 그렇게 한다.
-- `only()`나 `defer()`로 미뤄 둔 키를 프리페치, 삭제, 쓰기가 읽어야 할 때는 모든 객체를 쿼리 하나로 읽는다. 직접 정의한 `get()`이나 `aget()`이 있는 base manager는 `aget()`에 표시를 했더라도 거기서 거부된다. 그 키를 함께 조회하거나 미리 `afetch(obj, "author_id")`로 불러온다.
+- `only()`나 `defer()`로 미뤄 둔 키를 프리페치, 삭제, 쓰기가 읽어야 할 때는 모든 객체를 쿼리 하나로 읽는다. 직접 정의한 `get()`이나 표시한 `aget()`이 있는 base manager는 거기서 거부된다. 그 키를 함께 조회하거나 미리 `afetch(obj, "author_id")`로 불러온다.
 - **매니저** 클래스에서만 오버라이드한 `count()`는 Django의 `acount()`에서처럼 호출되지 않는다. 매니저 클래스에 표시한 `acount()`는 호출된다.
 - [선언한 쿼리](#자주-실행하는-쿼리-declare)는 클래스에 직접 정의한 것이 있으면 `aget()`과 `afirst()`를 거부한다. 그때는 `aq(qs)`를 쓴다.
 

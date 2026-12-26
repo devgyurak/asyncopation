@@ -23,11 +23,11 @@ from tests.support.own_reads import (
     Couch,
     Echo,
     ExistsInACount,
+    Hammock,
     OwnStep,
     QuietAsync,
     Room,
     Seat,
-    Shelf,
     Stool,
     SynchronousManager,
     TwoManagers,
@@ -60,6 +60,7 @@ from tests.support.own_reads import (
     refreshed_name,
     reverse_through_a_version,
     row_missing,
+    saved_cradle,
     seats_of_a_room,
 )
 from tests.support.writes.fake import rows
@@ -367,7 +368,7 @@ async def test_afetch_of_a_deferred_field_refuses_an_in_bulk_without_a_version(c
         await deferred_names(compile_env, Couch)
 
 
-@pytest.mark.parametrize("model", [Bench, Stool, Shelf], ids=["get", "get-and-version", "hidden"])
+@pytest.mark.parametrize("model", [Bench, Stool, Hammock], ids=["get", "get-and-version", "hidden"])
 async def test_a_deferred_key_is_not_loaded_past_a_get_of_the_class(compile_env, model):
     # when / then: Django would call `get()` for each object
     with pytest.raises(NotImplementedError, match=r"^the deferred field 'next_id' has to be"):
@@ -436,8 +437,18 @@ async def test_afetch_of_a_deferred_field_raises_the_error_of_the_version(compil
     assert message == "said by the project"
 
 
-async def test_the_error_of_a_version_is_in_no_reference_cycle(compile_env):
+@pytest.mark.parametrize("name", ["next", "name"], ids=["relation", "deferred-field"])
+async def test_the_error_of_a_version_is_in_no_reference_cycle(compile_env, name):
     # when
-    outlives = await error_outlives_the_call(compile_env)
+    outlives = await error_outlives_the_call(compile_env, name)
     # then
     assert outlives is False
+
+
+async def test_a_save_refuses_a_version_of_the_exists_that_it_does_not_call(compile_env):
+    # when / then
+    with pytest.raises(
+        NotImplementedError, match=r"declares an aexists\(\), which a save does not"
+    ):
+        await saved_cradle()
+    assert compile_env.default.statements == []

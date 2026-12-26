@@ -3,7 +3,7 @@
 - Status: Proposed
 - Date: 2026-12-26
 - Deciders: maintainer (@devgyurak)
-- Architect review: APPROVE WITH CHANGES (2026-12-26, on the first draft); the required changes are in this text: the pool and `terminate()`,
+- Architect review: APPROVE WITH CHANGES (2026-12-26, two rounds); the required changes are in this text: the pool and `terminate()`,
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
 
 ## Context
@@ -20,7 +20,7 @@ driver behaves like Django's own connection (ADR-0003), and `src/` has no thread
 - Its cursor does work per statement: `%s` becomes `:argN`, parameters get input sizes (`OracleParam`), numbers are fetched as text and converted.
 - `RETURNING ... INTO` puts `BoundVar` objects into the parameters while compiling; values come back through them, not as rows.
 
-**python-oracledb 26.2.0** (measured on 2026-12-26 with Oracle Free 23.26 and Oracle XE 21.3 in GitHub Actions; both gave the same results):
+**python-oracledb 26.2.0** (measured on 2026-12-26 with Oracle Free 23.26 and Oracle XE 21.3 in GitHub Actions; both gave the same results unless a row says otherwise):
 
 | Question | Result |
 |---|---|
@@ -37,10 +37,13 @@ driver behaves like Django's own connection (ADR-0003), and `src/` has no thread
 | A cancelled task, the server computes | the server stops at once (2 ms); the session and its transaction survive |
 | A cancelled task, the server waits (a row lock, `DBMS_SESSION.SLEEP`) | **the task does not end until the server's wait does.** The driver sends a break and waits for the answer without a limit; asyncio connections have no out-of-band break. A lock wait lasted until the script's limit of 280 s |
 | `AsyncConnection.terminate()` in all these cases | closes at once, without an `await`. The pool of python-oracledb would lose the slot |
-| 34,660 cancels at random moments around the end of a short statement, each followed by a query with a value of its own | no wrong answer, no connection lost |
+| 169,972 cancels of a running `execute()`, fetch or insert with an answered break, at random steps of the event loop, each followed by a query with a value of its own | no wrong answer. By the way the steps were drawn, less than a tenth of them came before the statement was sent |
+| The same runs: calls that ended by themselves while they were cancelled | 15. The connection was closed each time. In 10 cases python-oracledb's protocol raised in `data_received()`, which asyncio reports to the loop's exception handler |
+| 2,721 cancels just after the end of a statement | no wrong answer, no connection lost |
+| 271 cancelled connects | ended within 0.5 s, no session left. On 23.26 another 14 connects of that run failed with DPY-6005; the cause was not examined |
 | Django 6.1.4: forward foreign key prefetch, and `pk__in` on a composite key, with 1001 keys | **fails on 23.26** (ORA-01722, ORA-00906), works on 21.3. Up to 1000 keys, and reverse prefetches, `pk__in` and `in_bulk()` with 1200, work on both |
 
-The runs are 51959777083, 51960133776, 51960977245, 51961320824 and 51962211202 of the workflow `oracle-spike`.
+The runs are 51959777083, 51960133776, 51960977245, 51961320824, 51962211202 and 51962888375 of the workflow `oracle-spike`.
 
 ## Options
 ### A - python-oracledb in Thin mode, a pool of our own
@@ -83,10 +86,11 @@ Not looked into further: values and errors would have to be matched with those o
 6. **A small pool of our own** in `drivers/oracle`, over `connect_async()`: a list of idle connections, the last returned lent first; turns in the
    order of asking; `min_size`, `max_size`, `timeout` and `max_waiting` with the names and defaults of the other drivers, in
    `DATABASES[alias]["ASYNCOPATION"]["pool"]` as on MySQL, because `OPTIONS["pool"]` would switch on Django's own. No background task.
+   `CONN_HEALTH_CHECKS` pings at a borrow; a connection idle longer than `max_idle` is replaced at a borrow, as on MySQL.
    A connection is opened by the borrow that needs it. Opening one, turn included, is bounded by `timeout`. `OPTIONS["pool"]` keeps its meaning for
    Django's connection. ADR-0001 Decision 8 rejected a pool of our own for asyncmy, whose pool can drop a closed connection; this one cannot.
-7. **A cancel ends within a bound.** Every call that waits for the server (statement, fetch, commit, rollback, savepoint, health check) runs in a
-   task of its own. The caller waits with `asyncio.wait()`, not `shield()`, and drops its reference to the task before an error leaves the frame
+7. **A cancel ends within a bound.** Every call that waits for the server (statement, fetch, commit, rollback, savepoint, session setup, health
+   check) runs in a task of its own. The caller waits with `asyncio.wait()`, not `shield()`, and drops its reference to the task before an error leaves the frame
    (ADR-0003 Decision 4). When the caller is cancelled:
    - A call that had already ended is not broken off; its result or error is read and dropped.
    - Otherwise the inner task is cancelled once, which sends the break, and gets 0.5 s.
@@ -95,7 +99,9 @@ Not looked into further: values and errors would have to be matched with those o
    - The break counts as answered only if the task was cancelled exactly once (`cancelling() == 1`) and ended as cancelled.
    - Between `begin()` and the end of the transaction the connection is always closed (ADR-0003 Decision 7), by a flag of our own. A cancelled
      `commit()` leaves its outcome unknown (ADR-0001 Decision 6c).
-   - Outside a transaction it goes back to the pool only after an answered break and a `rollback()` within 0.5 s. Otherwise it is closed.
+   - Outside a transaction it goes back to the pool after a call that had already ended without losing the connection, or after an answered break.
+     In both cases a `rollback()` has to succeed first, in a task of its own, within what is left of the 0.5 s. Otherwise, or when the caller is
+     cancelled again meanwhile, it is closed with `terminate()`. `asyncio.wait_for()` is not used: its timeout would wait for the server.
    - The caller gets its first `CancelledError`; no error of the cleanup replaces it.
 
    A cancelled fetch of a **stream** follows the same rules; a body cancelled between two fetches leaves nothing on the wire, so its cursor is
@@ -105,7 +111,8 @@ Not looked into further: values and errors would have to be matched with those o
    python-oracledb documents `terminate()` for connections whose event loop is gone. We use it while the loop runs; a test pins what it does.
 
    Measured: a computing query ended after 2 ms, a lock wait and a sleep after 0.5 s, each at once when cancelled twice, in a transaction and
-   outside. The task costs about 0.01 ms per statement (76 to 81 µs without, 87 to 96 µs with it).
+   outside. The task costs 0.01 to 0.02 ms per statement (76 to 81 µs without, 87 to 96 µs with it).
+   Commit, savepoint and the return of a connection were not measured under a cancel; the tests under Validation cover them.
 8. **What a cancel cannot do.** An abandoned session goes on until its wait ends. Until then its transaction keeps its locks; then it is rolled
    back. Outside a transaction a cancelled write that waited for a lock **is still written** when the lock is free (measured). MySQL without
    `kill_on_cancel` does the same (ADR-0003 Decision 7). Stopping the session on the server is not part of this ADR.
@@ -114,8 +121,10 @@ Not looked into further: values and errors would have to be matched with those o
    `Capabilities`: `server_side_cursors=True`, `rollback_discards_open_streams=False`.
 10. **Results are Django's**, including what Oracle does differently: empty strings are NULL, no `ignore_conflicts`, no `select_for_update()` with
     a slice. A declared query compared with `""` has to become `IS NULL` as in `filter()`; today it does not (ADR-0020).
-11. **One deliberate difference:** a forward foreign key prefetch with more than 1000 keys works on 23.4 and later, where Django 6.1.4 fails. We split
-    the keys. A `pk__in` the project writes itself goes through Django's compiler and fails as it does there.
+11. **One deliberate difference:** a forward foreign key prefetch with more than 1000 keys works where Django 6.1.4 fails: measured on 23.26, by
+    reading from 23.4 on (`supports_tuple_lookups`). Our key filter (`KeyIn`, `_django/lookups.py`) writes lists of at most `max_in_list_size()`
+    keys joined with `OR`, in the same single statement, so the number of queries stays Django's. Up to 1000 keys, and on other databases, the SQL
+    does not change. A `pk__in` the project writes itself goes through Django's compiler and fails as it does there.
 12. **Development and CI.** The image has 6.5 GB and the server took 2.1 GB of memory, so `make db-up` does not start it; it has its own target.
     Preparing the server took 75 s in CI.
 
@@ -124,7 +133,10 @@ Not looked into further: values and errors would have to be matched with those o
 - `asyncio.timeout()` around a statement that waits can take up to 0.5 s longer.
 - After cancels the server can hold more sessions than `max_size`; a profile with a limit needs room.
 - python-oracledb resolves the host name with a blocking call each time it opens a connection. That stops the event loop for as long as the lookup
-  takes. An address, or a resolver on the same machine, avoids it. Resolving it ourselves would need a thread.
+  takes. An address, or a resolver on the same machine, avoids it. `loop.getaddrinfo()`, which psycopg uses, would not block, but python-oracledb
+  would then get an address, and with TLS it checks the certificate against the host name. This is a known exception to rule 1 of
+  `async-correctness`, accepted with this ADR.
+- In rare cases a cancel makes python-oracledb log "Fatal error: protocol.data_received() call failed" through asyncio. The connection is closed.
 - The pool is ours to maintain. An upgrade of python-oracledb repeats the cancel tests.
 - Our driver code creates tasks: the inner ones of Decision 7. ADR-0004 Decision 3 allowed only the KILL worker.
 
@@ -135,6 +147,7 @@ They are written into those ADRs by the pull request that brings the code, and d
 - ADR-0004 Decision 3 (tasks of the driver) and 5 (bounded close).
 - ADR-0008 Decision 5 (the Oracle wrapper).
 - ADR-0020 (a declared query compared with `""`).
+- Rule 6 of `.agents/rules/async-correctness.md` (the inner tasks), with ADR-0004 in the first pull request that creates one.
 
 ## Validation
 - `tests/unit`: the compile-only wrapper for 19 and 23 opens no connection; parameters and values against Django's cursor; the refusals of
@@ -143,6 +156,6 @@ They are written into those ADRs by the pull request that brings the code, and d
   1001 keys on 23.
 - Cancels: once, twice and on every step of the loop, for every kind of call of Decision 7, inside and outside a transaction, and during acquire,
   return and `close()`; all tasks at once. The task ends within 1 s, the next statement of another task gives the right answer, nothing of the
-  transaction stays, and the loop's exception handler is not called.
+  transaction stays, and no task of ours leaves an unread error. python-oracledb's own rare "data_received() call failed" may be logged.
 - No reference cycle keeps the locals of the caller alive after an error, as for the other drivers.
 - E2E on Oracle, and a benchmark against Django's ORM.

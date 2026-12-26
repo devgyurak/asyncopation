@@ -6,32 +6,46 @@ from django.db.models import Q
 from asyncopation import Param, declare
 from asyncopation.compile.oracle import wrapper_for
 from asyncopation.compile.wrapper import CompileOnlyConnectionError
-from harness.catalog.models import Author, Book
+from harness.catalog.models import Artist, Author, Book
 from tests.support.compile_wrappers import make_wrapper, pg_info
 from tests.support.declared import compiled_with
 from tests.support.driver_imports import imported_driver_modules
 from tests.support.oracle_wrappers import (
-    CASES,
+    COMPILED,
     ORACLE_SETTINGS,
+    REFUSED,
     SERVERS,
+    City,
     compile_pair,
     compiled_text,
     filter_and_declared,
     fresh_wrapper,
     info_with,
+    on_another_alias,
     registered,
 )
+from tests.support.wrapper_timezone import wrappers_across
 
 SERVER = pytest.mark.parametrize("server", list(SERVERS))
 
 
 @SERVER
-@pytest.mark.parametrize("name", list(CASES))
+@pytest.mark.parametrize("name", COMPILED)
 def test_the_sql_is_the_one_of_djangos_own_wrapper(name, server):
     # when
     theirs, ours = compile_pair(name, server)
     # then
     assert ours == theirs
+    assert ours[0] == "sql"
+
+
+@SERVER
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_what_oracle_does_not_have_is_refused_as_django_does(name, server):
+    # when
+    theirs, ours = compile_pair(name, server)
+    # then
+    assert ours == theirs == ("raises", "NotSupportedError", REFUSED[name])
 
 
 @SERVER
@@ -100,6 +114,25 @@ def test_another_like_operator_makes_a_new_wrapper(alias):
     assert first.operators["contains"] != second.operators["contains"]
 
 
+def test_other_time_zone_settings_make_a_new_wrapper(alias):
+    # when
+    before, during, after = wrappers_across("oracle", alias, USE_TZ=False, TIME_ZONE="Asia/Seoul")
+    # then
+    assert during is not before
+    assert after is not during
+
+
+def test_the_wrapper_keeps_a_copy_of_the_settings(alias):
+    # given
+    settings = dict(ORACLE_SETTINGS)
+    first = wrapper_for(alias, settings, SERVERS["19"])
+    # when
+    settings["NAME"] = "mutated"
+    second = wrapper_for(alias, settings, SERVERS["19"])
+    # then
+    assert (first.settings_dict["NAME"], second.settings_dict["NAME"]) == ("x", "mutated")
+
+
 def test_the_facts_of_another_server_are_refused(alias):
     # when / then
     with pytest.raises(TypeError, match="expected OracleServerInfo, got PostgreSQLServerInfo"):
@@ -121,6 +154,10 @@ def test_the_compile_layer_does_not_load_the_driver_by_itself():
     assert loaded == "[]"
 
 
+EMPTY, A, B = {"value": ""}, {"value": "a"}, {"value": "b"}
+
+
+@pytest.mark.parametrize("values", [[EMPTY], [A, EMPTY], [EMPTY, A], [A, EMPTY, B]])
 @pytest.mark.parametrize(
     "build",
     [
@@ -129,36 +166,87 @@ def test_the_compile_layer_does_not_load_the_driver_by_itself():
         pytest.param(
             lambda v: Book.objects.filter(Q(author__name=v("value")) | Q(pages=1)), id="or"
         ),
+        pytest.param(
+            lambda v: City.objects.filter(home=v("value")).select_related("home"), id="key"
+        ),
     ],
 )
-def test_a_declared_query_compares_an_empty_string_as_filter_does_on_oracle(build):
-    # when
-    expected, found = filter_and_declared(build, "")
+def test_a_declared_query_compares_an_empty_string_as_filter_does_on_oracle(build, values):
+    # when: in this order
+    expected, found = filter_and_declared(build, *values)
     # then
     assert found == expected
-    assert "IS NULL" in str(found)
+    assert str(found).count("IS NULL") == 1
+
+
+@pytest.mark.parametrize(
+    "values",
+    [{"title": "", "name": "a"}, {"title": "a", "name": ""}, {"title": "", "name": ""}],
+    ids=["first", "second", "both"],
+)
+def test_one_of_several_values_is_an_empty_string_on_oracle(values):
+    # when
+    expected, found = filter_and_declared(
+        lambda v: Book.objects.filter(title=v("title"), author__name=v("name"), pages=1),
+        {"title": "a", "name": "b"},
+        values,
+    )
+    # then
+    assert found == expected
+
+
+def test_a_negated_declared_query_is_the_one_of_exclude_on_oracle():
+    # when
+    expected, found = filter_and_declared(lambda v: Book.objects.exclude(title=v("value")), A, B)
+    # then
+    assert found == expected
+    assert "IS NOT NULL" in str(found)
 
 
 @pytest.mark.parametrize(
     "build",
     [
-        pytest.param(lambda: Book.objects.exclude(title=Param("value")), id="negated"),
+        pytest.param(lambda v: Book.objects.exclude(title=v("value")), id="negated"),
         pytest.param(
-            lambda: Author.objects.filter(publisher__name=Param("value")),
-            id="relation-that-may-be-missing",
+            lambda v: Book.objects.filter(~(Q(pages=1) & (Q(title=v("value")) | Q(pages=2)))),
+            id="nested-negation",
         ),
         pytest.param(
-            lambda: Author.objects.filter(books__title=Param("value")), id="reverse-relation"
+            lambda v: Author.objects.filter(publisher__name=v("value")),
+            id="relation-that-may-be-missing",
+        ),
+        pytest.param(lambda v: Author.objects.filter(books__title=v("value")), id="reverse"),
+        pytest.param(
+            lambda v: Artist.objects.filter(songs__album__title=v("value")),
+            id="behind-a-relation-that-may-be-missing",
+        ),
+        pytest.param(
+            lambda v: City.objects.filter(country=v("value")).select_related("country"),
+            id="key-of-a-relation-that-may-be-missing",
+        ),
+        pytest.param(
+            lambda v: City.objects.filter(country__pk=v("value")).order_by("country__name"),
+            id="key-and-ordering",
         ),
     ],
 )
-@pytest.mark.parametrize("values", [[{"value": ""}], [{"value": "a"}, {"value": ""}]])
+@pytest.mark.parametrize("values", [[EMPTY], [A, EMPTY]])
 def test_an_empty_string_that_makes_another_query_on_oracle_is_refused(build, values):
-    # given: also when the SQL is there already
-    query = declare(build())
-    # when / then
-    with pytest.raises(ValueError, match="value is NULL"):
-        compiled_with(fresh_wrapper(SERVERS["23.26"]), query, *values)
+    # when / then: also when the SQL is there already
+    with pytest.raises(ValueError, match="value is an empty string, which is NULL on Oracle"):
+        filter_and_declared(build, *values)
+
+
+def test_the_default_alias_decides_whether_an_empty_string_is_null(alias):
+    # given: as in Django
+    oracle, postgresql = SERVERS["23.26"], make_wrapper("default")
+    # when
+    on_oracle = on_another_alias(postgresql, fresh_wrapper(oracle, alias), "")
+    on_postgresql = on_another_alias(fresh_wrapper(oracle), make_wrapper(alias), "")
+    # then
+    assert on_oracle[1] == on_oracle[0]
+    assert on_postgresql[1] == on_postgresql[0]
+    assert ("IS NULL" in str(on_oracle), "IS NULL" in str(on_postgresql)) == (False, True)
 
 
 def test_a_declared_query_takes_an_empty_string_elsewhere():

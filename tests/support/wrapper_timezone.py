@@ -7,12 +7,14 @@ from typing import Any
 
 from django.test import override_settings
 
-from asyncopation.compile import mysql, postgresql
+from asyncopation.compile import mysql, oracle, postgresql
 from tests.support.compile_wrappers import PG_SETTINGS, pg_info
 from tests.support.mysql_wrappers import MYSQL_SETTINGS, mysql_info
+from tests.support.oracle_wrappers import ORACLE_SETTINGS, SERVERS
 
 BUILDERS: dict[str, Callable[[str], Any]] = {
     "mysql": lambda alias: mysql.wrapper_for(alias, dict(MYSQL_SETTINGS), mysql_info()),
+    "oracle": lambda alias: oracle.wrapper_for(alias, dict(ORACLE_SETTINGS), SERVERS["23.26"]),
     "postgresql": lambda alias: postgresql.wrapper_for(alias, dict(PG_SETTINGS), pg_info()),
 }
 

@@ -393,6 +393,13 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.where.WhereNode"
+names = ["children", "negated"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "A declared query puts its values into the where tree (ADR-0020 Decision 3); `negated` tells whether Django would add `IS NOT NULL` to a comparison (Decision 4)"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.db.models.sql.where.WhereNode"
 names = ["split_having_qualify"]
 used_by = ["src/asyncopation/_django/aggregation.py"]
 reason = "Called by the ported get_aggregation to see whether the WHERE clause filters on aggregates or window functions"
@@ -692,14 +699,7 @@ verified_against = "6.1.4"
 ported = true
 
 # --------------------------------------------------------------------------- Oracle compile-only wrapper (#157, ADR-0024)
-# Importing these imports `oracledb` through Django (`oracle.operations` imports `oracle.base`).
-[[internal]]
-module = "django.db.backends.oracle.base"
-names = ["*"]
-used_by = ["src/asyncopation/_django/oracle.py"]
-reason = "Imported (not used) before `oracle.operations`: the two modules import each other, which works only when `oracle.base` comes first"
-verified_against = "6.1.4"
-
+# Importing these imports `oracledb` through Django (`oracle.base` needs it).
 [[internal]]
 module = "django.db.backends.oracle.features"
 names = ["DatabaseFeatures"]
@@ -708,10 +708,10 @@ reason = "Features of the composed Oracle compile-only wrapper (SQL shape decisi
 verified_against = "6.1.4"
 
 [[internal]]
-module = "django.db.backends.oracle.operations"
+module = "django.db.backends.oracle.base"
 names = ["DatabaseOperations"]
 used_by = ["src/asyncopation/_django/oracle.py"]
-reason = "Operations of the composed wrapper (quoting, lookups, limits, RETURNING INTO variables, converters)"
+reason = "Operations of the composed wrapper (quoting, lookups, limits, RETURNING INTO variables, converters). Taken from `base`, which imports it: the two modules import each other, which fails when `operations` comes first"
 verified_against = "6.1.4"
 
 [[internal]]

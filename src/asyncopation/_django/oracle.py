@@ -2,23 +2,23 @@
 
 Re-exports what the compile-only wrapper is composed of: Django's backend-neutral ``BaseDatabaseWrapper`` and the
 classes of its Oracle backend. Importing this module imports ``oracledb`` *through Django*
-(``django.db.backends.oracle.operations`` imports the backend's ``base``, which needs it and sets ``NLS_LANG`` and
+(``django.db.backends.oracle.base`` needs it and sets ``NLS_LANG`` and
 ``ORA_NCHAR_LITERAL_REPLACE`` in the environment, as Django does itself when it loads this ``ENGINE``); Asyncopation
 imports the driver only in ``asyncopation.drivers``. Django's real ``DatabaseWrapper`` is not used. Import it lazily,
-so that other installs never need ``oracledb``. Only ``compile/`` may use ``BaseWrapper``.
+so that other installs never need ``oracledb``. ``DatabaseOperations`` comes from ``base``: the two modules import each
+other, which fails when ``operations`` is imported first. Only ``compile/`` may use ``BaseWrapper``.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-import django.db.backends.oracle.base  # noqa: F401 - first: it and `oracle.operations` import each other
 from django.db.backends.base.base import BaseDatabaseWrapper as BaseWrapper
+from django.db.backends.oracle.base import DatabaseOperations  # ty: ignore[missing-module-member]
 from django.db.backends.oracle.client import DatabaseClient
 from django.db.backends.oracle.creation import DatabaseCreation
 from django.db.backends.oracle.features import DatabaseFeatures
 from django.db.backends.oracle.introspection import DatabaseIntrospection
-from django.db.backends.oracle.operations import DatabaseOperations
 
 __all__ = [
     "BaseWrapper",

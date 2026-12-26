@@ -134,13 +134,17 @@ def _is_null(query: Any, lookup: Any, value: Any) -> Any:
     return None if made.lookup_name == lookup.lookup_name else made
 
 
-def _only_the_lookup_differs(query: Any, where: Any, alias: str) -> bool:
+def _only_the_lookup_differs(query: Any, where: Any, column: Any) -> bool:
     """Whether ``filter()`` builds the same query for ``IS NULL`` as for a comparison, but for the lookup. It adds
     ``IS NOT NULL`` to a negated comparison only, and joins a relation that may be missing with an outer join
-    for ``IS NULL`` only."""
+    for ``IS NULL`` only. That also goes for the relation whose key ``column`` is: its join is not in the filter, but
+    another part of the query (``select_related()``, the ordering) takes it as the filter left it."""
     if _is_negated(query.where, where):
         return False
-    join = query.alias_map[alias]
+    for join in query.alias_map.values():
+        if join.parent_alias == column.alias and join.nullable and join.join_field is column.target:
+            return False
+    join = query.alias_map[column.alias]
     while join.parent_alias is not None:
         if join.nullable:
             return False
@@ -271,8 +275,11 @@ def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
             filled.append((name, own))
             is_null = _is_null(query, own, values[name])
             if is_null is not None:  # `own` stays without a note, so that nothing is reused
-                if not _only_the_lookup_differs(query, where, own.lhs.alias):
-                    raise _null(name)
+                if not _only_the_lookup_differs(query, where, own.lhs):
+                    raise ValueError(
+                        f"{name} is an empty string, which is NULL on Oracle: in this filter that is another query"
+                        " (use filter() for it)"
+                    )
                 where.children[index] = is_null
                 continue
             own.process_rhs = _noting(own.process_rhs, own, len(filled) - 1)

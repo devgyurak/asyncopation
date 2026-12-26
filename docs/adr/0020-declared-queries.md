@@ -57,8 +57,8 @@ Option C.
    unknown name raises `TypeError`.
    *Amended 2026-12-27 (#157): on Oracle an empty string is NULL and `filter(name="")` compiles to `IS NULL`. A declared query does the
    same: Django's `Query.build_lookup()` decides (by the features of the `default` alias, as for `filter()`), and that statement is not kept. Where `filter()` would build more than another lookup, the value
-   raises `ValueError` as `None` does: in a negated filter (Django adds `IS NOT NULL` to a comparison only) and through a relation that may be
-   missing (`IS NULL` needs an outer join). In both, the QuerySet that was declared has the joins and filters of a comparison already.*
+   raises `ValueError` as `None` does: in a negated filter (Django adds `IS NOT NULL` to a comparison only) and for a relation that may be
+   missing, its key included (`IS NULL` needs an outer join). In both, the QuerySet that was declared has the joins and filters of a comparison already.*
 5. **When a statement is used again.** For the same alias, the same compile-only wrapper (one per server) and the same answer to
    "is a transaction open" (`select_for_update()` reads it). The routers run for every evaluation.
 6. **What is compiled every time.** A query is evaluated correctly but gains nothing when its SQL may change without a `Param`

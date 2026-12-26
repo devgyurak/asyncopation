@@ -13,6 +13,8 @@ from dataclasses import replace
 from typing import Any, cast
 from unittest import mock
 
+import oracledb
+from django.db import models
 from django.db.backends.oracle.base import DatabaseWrapper
 from django.db.backends.oracle.features import DatabaseFeatures
 from django.db.backends.oracle.utils import BoundVar, Oracle_datetime  # ty: ignore[missing-module-member]
@@ -24,11 +26,11 @@ from asyncopation import Param, declare
 from asyncopation.compile.oracle import OracleCompileWrapper, wrapper_for
 from asyncopation.compile.scope import compile_scope
 from asyncopation.compile.server_info import OracleServerInfo
+from asyncopation.connection import lifecycle
 from harness.catalog.models import Author, Book, FieldZoo
 from tests.support import compile_cases as cases
 from tests.support import compile_differential as common
 from tests.support.compile_wrappers import PG_SETTINGS
-from tests.support.declared import compiled_with
 from tools.guards.archlint import Ledger
 
 ORACLE_SETTINGS: dict[str, Any] = {**PG_SETTINGS, "ENGINE": "django.db.backends.oracle"}
@@ -41,7 +43,8 @@ SERVERS: dict[str, OracleServerInfo] = {
 }
 
 # What the compile-only wrapper has from `oracle/base.py`: copied (the rows of the ledger), composed of Django's
-# classes, or left out, because only a connection needs it.
+# classes, or left out, because only a connection needs it (`__init__` applies the option `use_returning_into`,
+# which ADR-0024 Decision 5 refuses).
 COMPOSED = frozenset(
     {"Database", "client_class", "creation_class", "features_class", "introspection_class", "ops_class"}
 )  # fmt: skip
@@ -74,13 +77,30 @@ def info_with(server: str, **changes: Any) -> OracleServerInfo:
 
 
 def real_wrapper(info: OracleServerInfo, alias: str = "real") -> Any:
-    """Django's own wrapper as it is after ``init_connection_state()`` on such a server."""
+    """Django's own wrapper after its own ``init_connection_state()`` on a connection that answers as such a server."""
     wrapper: Any = DatabaseWrapper(dict(ORACLE_SETTINGS), alias)
-    wrapper.__dict__["oracle_version"] = info.version
-    kind = "_likec" if info.uses_likec else "_standard"
-    wrapper.__dict__["operators"] = getattr(wrapper, f"{kind}_operators")
-    wrapper.pattern_ops = getattr(wrapper, f"{kind}_pattern_ops")
+    wrapper.connection = mock.MagicMock(version=".".join(map(str, info.version)))
+    wrapper.connection.cursor.return_value.execute.side_effect = _server(info)
+    wrapper.ensure_connection = lambda: None  # it is connected (pytest-django forbids to ask)
+    wrapper.init_connection_state()
+    wrapper.oracle_version  # noqa: B018 - asks the connection, once
+    del wrapper.ensure_connection
+    wrapper.connection = None
+    wrapper.get_autocommit = lambda: False  # Django connects to answer
     return wrapper
+
+
+def _server(info: OracleServerInfo) -> Callable[..., None]:
+    """A server that knows the two statements Django sets a session up with and its test of ``LIKE``."""
+
+    def execute(sql: str, *args: Any) -> None:
+        if sql.startswith("ALTER SESSION SET NLS_"):
+            return
+        assert sql.startswith("SELECT 1 FROM DUAL WHERE DUMMY LIKE TRANSLATE("), sql
+        if info.uses_likec:
+            raise oracledb.DatabaseError("ORA-12704: character set mismatch")
+
+    return execute
 
 
 def _refuse(*args: Any, **kwargs: Any) -> Any:
@@ -127,20 +147,24 @@ def _observe(read: Callable[[], Any]) -> tuple[Any, ...]:
 
 def attribute_diffs(info: OracleServerInfo) -> dict[str, Any]:
     """The ported attributes, and those set from the server, that differ from Django's."""
+    real, ours = real_wrapper(info), fresh_wrapper(info)
     with connecting_forbidden():
-        real, ours = real_wrapper(info), fresh_wrapper(info)
-        pairs = {
-            name: (_observe(lambda n=name: getattr(real, n)), _observe(lambda n=name: getattr(ours, n)))
-            for name in [*ported_names() - {"get_database_version"}, "pattern_ops"]
-        }  # fmt: skip
-        pairs["get_database_version()"] = (real.get_database_version(), ours.get_database_version())
-        return {name: pair for name, pair in pairs.items() if _without_types(pair[0]) != _without_types(pair[1])}  # fmt: skip
+        names = [*ported_names() - {"get_database_version"}, "pattern_ops"]
+        theirs, mine = [_attributes(wrapper, names) for wrapper in (real, ours)]
+    assert unreadable(theirs) == []
+    return {name: (theirs[name], mine[name]) for name in theirs if theirs[name] != mine[name]}
 
 
-def _without_types(outcome: Any) -> Any:
+def _attributes(wrapper: Any, names: list[str]) -> dict[str, Any]:
+    found = {n: _functions_by_name(_observe(lambda n=n: getattr(wrapper, n))) for n in names}
+    return {**found, "get_database_version()": _observe(wrapper.get_database_version)}
+
+
+def _functions_by_name(outcome: Any) -> Any:
     """`data_types` with its one function by name."""
-    if isinstance(outcome, tuple) and isinstance(outcome[-1], dict):
-        return {k: v.__name__ if inspect.isfunction(v) else v for k, v in outcome[-1].items()}
+    kind, value = outcome
+    if isinstance(value, dict):
+        return kind, {k: v.__name__ if inspect.isfunction(v) else v for k, v in value.items()}
     return outcome
 
 
@@ -164,8 +188,9 @@ def feature_names() -> list[str]:
 
 
 def feature_outcomes(info: OracleServerInfo) -> tuple[dict[str, Any], dict[str, Any]]:
+    real = real_wrapper(info)
     with connecting_forbidden():
-        real, ours = real_wrapper(info), fresh_wrapper(info)
+        ours = fresh_wrapper(info)
         names = feature_names()
         return (
             {n: _observe(lambda n=n: getattr(real.features, n)) for n in names},
@@ -230,6 +255,15 @@ CASES: dict[str, Callable[[], Any]] = {
 }  # fmt: skip
 
 
+# What Oracle does not have: Django's message.
+REFUSED = {
+    "for_update_sliced_query": "LIMIT/OFFSET is not supported with select_for_update on this database backend.",
+    "json_contained_by_filter": "contained_by lookup is not supported on this database backend.",
+    "json_contains_filter": "contains lookup is not supported on this database backend.",
+}
+COMPILED = [name for name in CASES if name not in REFUSED]
+
+
 def _comparable(value: Any) -> Any:
     """Parameters by class and content: Django's variables for ``RETURNING`` compare by identity."""
     if isinstance(value, BoundVar):
@@ -255,9 +289,8 @@ def compile_pair(name: str, server: str, *, returning: bool = False) -> tuple[An
     """The statement of Django's wrapper and of ours, outside a transaction for ours alone: autocommit is off, as
     ``select_for_update()`` needs it."""
     info = SERVERS[server]
+    real = real_wrapper(info)
     with connecting_forbidden():
-        real = real_wrapper(info)
-        real.get_autocommit = lambda: False  # Django connects to answer
         theirs = _compiled(CASES[name], real, returning=returning)
         ours = fresh_wrapper(info)
         with compile_scope("default", ours, autocommit=False):
@@ -269,15 +302,57 @@ def compiled_text(name: str, server: str) -> str:
     return str(compile_pair(name, server)[1][1][0][1])
 
 
+class Country(models.Model):
+    code = models.CharField(max_length=2, primary_key=True)
+    name = models.CharField(max_length=10)
+
+    class Meta:
+        app_label = "oracle_tests"
+
+    def __str__(self) -> str:
+        return self.code
+
+
+class City(models.Model):
+    """A key that is text: compared with an empty string, alone or with a use of its relation."""
+
+    country = models.ForeignKey(Country, models.CASCADE, null=True, related_name="+")
+    home = models.ForeignKey(Country, models.CASCADE, related_name="+")
+
+    class Meta:
+        app_label = "oracle_tests"
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+type Values = dict[str, Any]
+type Build = Callable[[Callable[[str], Any]], Any]
+
+
 def filter_and_declared(
-    build: Callable[[Callable[[str], Any]], Any], value: str
-) -> tuple[Any, Any]:
-    """What ``filter()`` compiles for ``value`` on Oracle, and a declared query with a ``Param`` in its place:
-    the first evaluation and one after another value."""
-    wrapper = fresh_wrapper(SERVERS["23.26"])
-    with compile_scope("default", wrapper, autocommit=True):  # `filter()` reads the features itself
-        sql, params = build(lambda _name: value).query.get_compiler(connection=wrapper).as_sql()
-    first = compiled_with(wrapper, declare(build(Param)), {"value": value})
-    later = compiled_with(wrapper, declare(build(Param)), {"value": "a"}, {"value": value})
-    expected = (sql, tuple(params))
-    return [expected, expected], [(c.sql, tuple(c.params)) for c in (first[0], later[1])]
+    build: Build, *values: Values, alias: str = "default", wrapper: Any = None
+) -> tuple[list[Any], list[Any]]:
+    """What ``filter()`` compiles for each of ``values`` on Oracle, and what one declared query with ``Param``s in
+    their place does, evaluated in that order. Both are built where Django's checks see Oracle's features."""
+    wrapper = wrapper or fresh_wrapper(SERVERS["23.26"], alias)
+    with compile_scope(alias, wrapper, autocommit=True):
+        expected = [
+            build(given.__getitem__).query.get_compiler(connection=wrapper).as_sql()
+            for given in values
+        ]
+        declared: Any = declare(build(Param))
+    with mock.patch.object(lifecycle, "compile_wrapper", return_value=wrapper):
+        found = [declared._all.compile(given, alias, autocommit=True) for given in values]
+    return [(sql, tuple(params)) for sql, params in expected], [(c.sql, c.params) for c in found]
+
+
+def on_another_alias(default: Any, other: Any, value: str) -> tuple[list[Any], list[Any]]:
+    """`filter_and_declared` for the alias of the wrapper ``other`` while ``default`` is the default one."""
+    with compile_scope("default", default, autocommit=True):
+        return filter_and_declared(
+            lambda v: Book.objects.filter(title=v("value")),
+            {"value": value},
+            alias=other.alias,
+            wrapper=other,
+        )

@@ -14,7 +14,7 @@ Codes
     A103  banned blocking / loop-management call, ``__import__`` / ``eval`` / ``exec`` /
           ``compile``, ``__builtins__`` and the introspection attributes ``__globals__`` /
           ``__closure__`` / ``__wrapped__`` / ``__self__`` / ``__import__`` / ``__builtins__``
-    A104  driver library imported outside ``asyncopation.drivers``, including the psycopg names
+    A104  driver library imported outside ``asyncopation.drivers``, including the driver names
           Django's modules re-export (table in ``reexports``: ``psycopg_any``, ``postgresql.base``
           ``Database`` / ``sql`` / ``adapters``, ...), whether imported (``from M import n``) or
           reached as an attribute (``M.n``, ``getattr(M, "n")``) - one ``reexports.verdict`` rule -
@@ -704,10 +704,10 @@ def _driver_violation(
         )
     elif kind == reexports.DRIVER and not in_drivers:
         message = (
-            f"`.{name}` reaches the psycopg driver (the psycopg module itself or a name Django "
+            f"`.{name}` reaches the driver (the driver module itself or a name Django "
             "re-exports from it); it may only be used in asyncopation/drivers/"
             if attribute
-            else f"`{module}` re-exports the psycopg driver ({name}); it may only be used in "
+            else f"`{module}` re-exports the driver ({name}); it may only be used in "
             "asyncopation/drivers/"
         )
     elif kind == reexports.HELPER and path != reexports.ADAPTER_BOUNDARY:

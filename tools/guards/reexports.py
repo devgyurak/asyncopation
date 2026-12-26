@@ -1,9 +1,9 @@
-"""Names through which Django modules re-export psycopg (the driver) or Django's own driver helpers.
+"""Names through which Django modules re-export a driver (psycopg, MySQLdb, oracledb) or Django's own driver helpers.
 
-``drivers/`` is the only place that may use psycopg (non-negotiable 2, guard A104), so using
+``drivers/`` is the only place that may use a driver (non-negotiable 2, guard A104), so using
 these names anywhere else - ``from M import n``, ``M.n`` or ``getattr(M, "n")``, all judged by
 ``verdict`` - is A104. The table is pinned against the installed Django source by
-``tests/unit/django_drift`` (every psycopg name a Django module binds must be listed here).
+``tests/unit/django_drift`` (every driver name a Django module binds must be listed here).
 
 ``DRIVER_REEXPORTS`` maps a Django module to the re-exported names that are forbidden outside
 ``drivers/``; ``"*"`` means every name except ``ALLOWED_NAMES`` and ``ADAPTER_HELPERS``.

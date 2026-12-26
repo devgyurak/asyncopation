@@ -82,7 +82,7 @@ _DATA_TYPE_CHECK_CONSTRAINTS: dict[str, str] = {
 
 class _Database:
     """What Django reads from ``connection.Database`` while generating SQL: only ``Binary``
-    (``BinaryField.get_db_prep_value``); ``oracledb.Binary`` is ``bytes``."""
+    (``BinaryField.get_db_prep_value``); ``oracledb.Binary()`` returns ``bytes``."""
 
     Binary = bytes
 

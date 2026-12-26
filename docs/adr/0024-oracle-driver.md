@@ -3,7 +3,7 @@
 - Status: Proposed
 - Date: 2026-12-26
 - Deciders: maintainer (@devgyurak)
-- Architect review: APPROVE WITH CHANGES (2026-12-26, two rounds); the required changes are in this text: the pool and `terminate()`,
+- Architect review: APPROVE (2026-12-26, third round, after APPROVE WITH CHANGES twice); the required changes are in this text: the pool and `terminate()`,
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
 
 ## Context
@@ -38,7 +38,7 @@ driver behaves like Django's own connection (ADR-0003), and `src/` has no thread
 | A cancelled task, the server waits (a row lock, `DBMS_SESSION.SLEEP`) | **the task does not end until the server's wait does.** The driver sends a break and waits for the answer without a limit; asyncio connections have no out-of-band break. A lock wait lasted until the script's limit of 280 s |
 | `AsyncConnection.terminate()` in all these cases | closes at once, without an `await`. The pool of python-oracledb would lose the slot |
 | 169,972 cancels of a running `execute()`, fetch or insert with an answered break, at random steps of the event loop, each followed by a query with a value of its own | no wrong answer. By the way the steps were drawn, less than a tenth of them came before the statement was sent |
-| The same runs: calls that ended by themselves while they were cancelled | 15. The connection was closed each time. In 10 cases python-oracledb's protocol raised in `data_received()`, which asyncio reports to the loop's exception handler |
+| The same runs: calls that ended by themselves while they were cancelled | 15. The connection was closed each time. In the whole run, cancelled connects included, python-oracledb's protocol raised 10 times in `data_received()`, which asyncio reports to the loop's exception handler; the run did not record which calls these were |
 | 2,721 cancels just after the end of a statement | no wrong answer, no connection lost |
 | 271 cancelled connects | ended within 0.5 s, no session left. On 23.26 another 14 connects of that run failed with DPY-6005; the cause was not examined |
 | Django 6.1.4: forward foreign key prefetch, and `pk__in` on a composite key, with 1001 keys | **fails on 23.26** (ORA-01722, ORA-00906), works on 21.3. Up to 1000 keys, and reverse prefetches, `pk__in` and `in_bulk()` with 1200, work on both |
@@ -136,7 +136,9 @@ Not looked into further: values and errors would have to be matched with those o
   takes. An address, or a resolver on the same machine, avoids it. `loop.getaddrinfo()`, which psycopg uses, would not block, but python-oracledb
   would then get an address, and with TLS it checks the certificate against the host name. This is a known exception to rule 1 of
   `async-correctness`, accepted with this ADR.
-- In rare cases a cancel makes python-oracledb log "Fatal error: protocol.data_received() call failed" through asyncio. The connection is closed.
+- In rare cases (10 times in about 170,000 cancels) the server's data arrives in the same step of the loop as the cancel, and python-oracledb raises
+  in `data_received()`. The loop closes the transport and reports it to its exception handler; the text differs between asyncio, TLS and uvloop.
+  The call then ends with a connection error, so the connection is never used again.
 - The pool is ours to maintain. An upgrade of python-oracledb repeats the cancel tests.
 - Our driver code creates tasks: the inner ones of Decision 7. ADR-0004 Decision 3 allowed only the KILL worker.
 
@@ -156,6 +158,7 @@ They are written into those ADRs by the pull request that brings the code, and d
   1001 keys on 23.
 - Cancels: once, twice and on every step of the loop, for every kind of call of Decision 7, inside and outside a transaction, and during acquire,
   return and `close()`; all tasks at once. The task ends within 1 s, the next statement of another task gives the right answer, nothing of the
-  transaction stays, and no task of ours leaves an unread error. python-oracledb's own rare "data_received() call failed" may be logged.
+  transaction stays, and no task of ours leaves an unread error. The loop's exception handler may be
+  called only for an error raised in python-oracledb's `data_received()`, and that connection is not lent again.
 - No reference cycle keeps the locals of the caller alive after an error, as for the other drivers.
 - E2E on Oracle, and a benchmark against Django's ORM.

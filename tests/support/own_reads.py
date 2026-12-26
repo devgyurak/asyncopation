@@ -427,3 +427,8 @@ async def prefetched_by_a_deferred_key(env: CompileEnv) -> Any:
     obj = saved(Bench(pk=1, name="a"))
     del obj.__dict__["next_id"]
     return await ran(env, lambda: aprefetch_related_objects([obj], "next"))
+
+
+def seats_of_a_room() -> Awaitable[int]:
+    room: Any = Room(pk=1)
+    return aq(room.seats).acount()

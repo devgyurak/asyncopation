@@ -50,6 +50,7 @@ from tests.support.own_reads import (
     refreshed_name,
     reverse_through_a_version,
     row_missing,
+    seats_of_a_room,
 )
 from tests.support.writes.fake import rows
 
@@ -207,7 +208,7 @@ async def test_an_override_of_the_queryset_class_is_refused_through_a_manager(co
 
 @pytest.mark.parametrize(
     "count",
-    [lambda: Seat.aobjects.acount(), lambda: aq(Room(pk=1).seats).acount()],
+    [lambda: Seat.aobjects.acount(), seats_of_a_room],
     ids=["aobjects", "related-manager"],
 )
 async def test_aobjects_and_a_related_manager_run_the_same_versions(compile_env, count):

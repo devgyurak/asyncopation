@@ -39,6 +39,12 @@ DRIVER_REEXPORTS: dict[str, frozenset[str]] = {
     ),
     "django.db.backends.mysql.introspection": frozenset({"FIELD_TYPE"}),
     "django.contrib.gis.db.backends.mysql.introspection": frozenset({"FIELD_TYPE"}),
+    "django.db.backends.oracle.base": frozenset({"Database"}),
+    "django.db.backends.oracle.introspection": frozenset({"oracledb"}),
+    "django.db.backends.oracle.operations": frozenset({"Database"}),
+    "django.db.backends.oracle.utils": frozenset({"Database"}),
+    "django.contrib.gis.db.backends.oracle.adapter": frozenset({"oracledb"}),
+    "django.contrib.gis.db.backends.oracle.introspection": frozenset({"oracledb"}),
     "django.db.backends.postgresql.operations": frozenset(
         {"Inet", "Jsonb", "errors", "mogrify", "numeric"}
     ),
@@ -65,7 +71,9 @@ ADAPTER_HELPERS = frozenset({"get_adapters_template", "register_tzloader"})
 ADAPTER_BOUNDARY = "src/asyncopation/_django/postgresql_adapters.py"
 FORBIDDEN_EVERYWHERE = frozenset({"mogrify"})
 # Attributes (of any object: Django backend modules, wrapper classes) that are the driver module.
-DRIVER_ATTRIBUTES = frozenset({"Database", "psycopg", "psycopg2", "psycopg_pool", "MySQLdb"})
+DRIVER_ATTRIBUTES = frozenset(
+    {"Database", "psycopg", "psycopg2", "psycopg_pool", "MySQLdb", "oracledb"}
+)
 
 
 DRIVER = "driver"

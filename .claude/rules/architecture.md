@@ -33,7 +33,7 @@ drivers | compile
 _django        sole importer of non-public Django APIs (and the one reader of the app registry, `_django.apps`)
 errors         (outside the stack) public exceptions such as ConcurrentQueryError, SyncEvaluationError; imports nothing
 ```
-- `drivers/` is the **only** place that imports `psycopg`, `psycopg_pool`, `asyncmy`.
+- `drivers/` is the **only** place that imports `psycopg`, `psycopg_pool`, `asyncmy`, `oracledb`.
   Postgres and MySQL drivers never import each other.
 - `compile/` never performs I/O: no `async def`, no imports of drivers/connection/transaction.
   Server version/features are injected into it by `connection/` (ADR-0004); how Django's
@@ -91,8 +91,8 @@ deviating needs a superseding ADR.
 - `BaseWrapper` (the base class of the compile-only wrapper: Django's real PostgreSQL
   `DatabaseWrapper`, but for MySQL / MariaDB the backend-neutral `BaseDatabaseWrapper`, because
   `mysql.base` imports `MySQLdb`) outside `compile/` and `_django/` (the real `DatabaseWrapper`
-  is imported, as `BaseWrapper`, only by `_django/postgresql.py`; `_django/mysql.py` exports
-  `BaseDatabaseWrapper` under the same name; gis backends too);
+  is imported, as `BaseWrapper`, only by `_django/postgresql.py`; `_django/mysql.py` and
+  `_django/oracle.py` export `BaseDatabaseWrapper` under the same name; gis backends too);
   `BaseWrapper` is never renamed on import
   (`BaseWrapper as X`) or rebound (`X = BaseWrapper`), subclassed without `CompileOnlyMixin` first
   or called; the private swap `_django.connections.swapped` outside `compile/scope.py`;

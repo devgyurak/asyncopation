@@ -148,7 +148,7 @@ THREAD_ADAPTER_FILES = {
 }
 
 BANNED_METHODS = {"run_until_complete": "the library never drives the event loop"}
-DRIVER_LIBS = ("psycopg", "psycopg_pool", "asyncmy")
+DRIVER_LIBS = ("psycopg", "psycopg_pool", "asyncmy", "oracledb")
 _ASYNC_NODES = (ast.AsyncFunctionDef, ast.Await, ast.AsyncWith, ast.AsyncFor)
 
 

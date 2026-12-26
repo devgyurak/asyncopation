@@ -196,7 +196,7 @@ signatures = { "DatabaseOperations.compose_sql" = "(self, sql, params)" }
 [[internal]]
 module = "django.db.backends.base.base"
 names = ["BaseDatabaseWrapper"]
-used_by = ["src/asyncopation/_django/postgresql.py", "src/asyncopation/_django/mysql.py"]
+used_by = ["src/asyncopation/_django/postgresql.py", "src/asyncopation/_django/mysql.py", "src/asyncopation/_django/oracle.py"]
 reason = """`CompileOnlyMixin` (compile/wrapper.py) (also the backend-neutral base of the MySQL / MariaDB compile-only wrapper, `_django/mysql.py`) overrides these methods to make the wrapper incapable of I/O \
 (SQLCompiler.as_sql reaches `get_autocommit` -> `ensure_connection` -> `connect` for \
 select_for_update); the signatures are pinned so a changed upstream signature fails the drift \
@@ -688,6 +688,75 @@ module = "django.db.backends.mysql.operations"
 names = ["DatabaseOperations.quote_name"]
 used_by = ["src/asyncopation/drivers/mysql/connection.py"]
 reason = "Ported: savepoint identifier quoting"
+verified_against = "6.1.4"
+ported = true
+
+# --------------------------------------------------------------------------- Oracle compile-only wrapper (#157, ADR-0024)
+# Importing these imports `oracledb` through Django (`oracle.operations` imports `oracle.base`).
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = ["*"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "Imported (not used) before `oracle.operations`: the two modules import each other, which works only when `oracle.base` comes first"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.features"
+names = ["DatabaseFeatures"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "Features of the composed Oracle compile-only wrapper (SQL shape decisions; the ones that depend on the server read the injected `oracle_version`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.operations"
+names = ["DatabaseOperations"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "Operations of the composed wrapper (quoting, lookups, limits, RETURNING INTO variables, converters)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.client"
+names = ["DatabaseClient"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `client_class`"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.creation"
+names = ["DatabaseCreation"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `creation_class`"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.introspection"
+names = ["DatabaseIntrospection"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `introspection_class`; SQL generation reads only its `identifier_converter` (raw queries), which lower-cases names on Oracle"
+verified_against = "6.1.4"
+signatures = { "DatabaseIntrospection.identifier_converter" = "(self, name)" }
+
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = [
+    "DatabaseWrapper.vendor",
+    "DatabaseWrapper.display_name",
+    "DatabaseWrapper.data_types",
+    "DatabaseWrapper.data_type_check_constraints",
+    "DatabaseWrapper._limited_data_types",
+    "DatabaseWrapper.operators",
+    "DatabaseWrapper._standard_operators",
+    "DatabaseWrapper._likec_operators",
+    "DatabaseWrapper.pattern_esc",
+    "DatabaseWrapper._pattern_ops",
+    "DatabaseWrapper._standard_pattern_ops",
+    "DatabaseWrapper._likec_pattern_ops",
+    "DatabaseWrapper.get_database_version",
+    "DatabaseWrapper.oracle_version",
+    "_get_decimal_column",
+]
+used_by = ["src/asyncopation/compile/oracle.py", "src/asyncopation/_django/oracle.py"]
+reason = "Ported into the compile-only wrapper: the DatabaseWrapper attributes SQL generation reads. `oracle_version` and the choice of `operators` / `pattern_ops` are injected from OracleServerInfo instead of asked from a connection (ADR-0024 Decision 3)"
 verified_against = "6.1.4"
 ported = true
 
@@ -1263,14 +1332,16 @@ names = [
     "clear_where",
     "add_filter",
     "add_fields",
+    "build_lookup",
     "chain",
     "clear_select_clause",
     "order_by",
     "get_meta",
 ]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/params.py"]
-reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3)"
+reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, and `alias_map` whether the joins allow it (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
+signatures = { "build_lookup" = "(self, lookups, lhs, rhs)" }
 
 [[attribute]]
 owner = "django.db.models.sql.subqueries.UpdateQuery"
@@ -1302,9 +1373,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.datastructures.Join"
-names = ["join_field"]
+names = ["join_field", "nullable", "parent_alias"]
 used_by = ["src/asyncopation/_django/params.py"]
-reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020)"
+reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020); `nullable` along the `parent_alias` chain tells whether `IS NULL` would need an outer join (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]

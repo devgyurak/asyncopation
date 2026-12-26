@@ -10,13 +10,15 @@ import pytest
 
 from tools.guards.reexports import ADAPTER_HELPERS, ALLOWED_NAMES, DRIVER_REEXPORTS, PSYCOPG_ANY
 
-DRIVER_PACKAGES = ("psycopg", "psycopg2", "psycopg_pool", "MySQLdb")
+DRIVER_PACKAGES = ("psycopg", "psycopg2", "psycopg_pool", "MySQLdb", "oracledb")
 SCANNED = (
     "django.db.backends.postgresql",
     "django.contrib.postgres",
     "django.contrib.gis.db.backends.postgis",
     "django.db.backends.mysql",
     "django.contrib.gis.db.backends.mysql",
+    "django.db.backends.oracle",
+    "django.contrib.gis.db.backends.oracle",
 )
 
 

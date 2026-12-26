@@ -28,6 +28,7 @@ def test_the_compile_only_wrapper_is_among_the_classes_that_are_checked():
     # a new backend wrapper is added to this list on purpose
     assert found == [
         "asyncopation.compile.mysql.MySQLCompileWrapper",
+        "asyncopation.compile.oracle.OracleCompileWrapper",
         "asyncopation.compile.postgresql.PostgreSQLCompileWrapper",
     ]
 

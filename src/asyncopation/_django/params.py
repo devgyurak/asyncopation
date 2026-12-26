@@ -105,6 +105,8 @@ def bind(
     bound = list(params)
     for slot in slots:
         lookup = _lookup(slot.lookup_class, slot.lhs, slot.name, values[slot.name])
+        if _is_null(compiler.query, lookup, values[slot.name]) is not None:
+            return None
         try:
             sql, prepared = lookup.process_rhs(compiler, connection)
         except (EmptyResultSet, FullResultSet):
@@ -121,6 +123,39 @@ def _lookup(lookup_class: Any, lhs: Any, name: str, value: Any) -> Any:
     if lookup.rhs is None:  # `get_prep_value()` of a field may turn a value into NULL
         raise _null(name)
     return lookup
+
+
+def _is_null(query: Any, lookup: Any, value: Any) -> Any:
+    """The ``IS NULL`` Django makes of the comparison ``lookup`` with ``value``, or None: on Oracle an empty string
+    is NULL. ``Query.build_lookup()`` asks the features of the ``default`` alias, whatever the query runs on."""
+    if lookup.lookup_name != "exact" or lookup.rhs != "":
+        return None
+    made = query.build_lookup([lookup.lookup_name], lookup.lhs, value)
+    return None if made.lookup_name == lookup.lookup_name else made
+
+
+def _only_the_lookup_differs(query: Any, where: Any, alias: str) -> bool:
+    """Whether ``filter()`` builds the same query for ``IS NULL`` as for a comparison, but for the lookup. It adds
+    ``IS NOT NULL`` to a negated comparison only, and joins a relation that may be missing with an outer join
+    for ``IS NULL`` only."""
+    if _is_negated(query.where, where):
+        return False
+    join = query.alias_map[alias]
+    while join.parent_alias is not None:
+        if join.nullable:
+            return False
+        join = query.alias_map[join.parent_alias]
+    return True
+
+
+def _is_negated(node: Any, wanted: Any, negated: bool = False) -> bool:
+    """Whether ``wanted`` or a node of the where tree ``node`` above it is negated."""
+    negated = negated or node.negated
+    if node is wanted:
+        return negated
+    return any(
+        _is_negated(child, wanted, negated) for child in node.children if hasattr(child, "children")
+    )
 
 
 def _null(name: str) -> ValueError:
@@ -233,9 +268,15 @@ def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
         if _has_param(lookup):
             name = lookup.rhs.name
             own = _lookup(type(lookup), lookup.lhs, name, values[name])
-            own.process_rhs = _noting(own.process_rhs, own, len(filled))
-            where.children[index] = own
             filled.append((name, own))
+            is_null = _is_null(query, own, values[name])
+            if is_null is not None:  # `own` stays without a note, so that nothing is reused
+                if not _only_the_lookup_differs(query, where, own.lhs.alias):
+                    raise _null(name)
+                where.children[index] = is_null
+                continue
+            own.process_rhs = _noting(own.process_rhs, own, len(filled) - 1)
+            where.children[index] = own
     return filled
 
 

@@ -45,7 +45,7 @@ async def test_the_password_is_not_sent_as_clear_text_to_an_unverified_server(tm
         # when
         error = await login(server, options)
     # then
-    assert error.args[0] == 2059
+    assert error == 2059
     assert server.passwords == []
 
 
@@ -55,7 +55,7 @@ async def test_the_password_is_not_sent_as_clear_text_without_the_host_name_chec
         # when
         error = await login(server, {"ssl": {"ca": server.ca, "check_hostname": False}})
     # then
-    assert error.args[0] == 2059
+    assert error == 2059
     assert server.passwords == []
 
 

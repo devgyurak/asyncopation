@@ -9,7 +9,7 @@ import asyncio
 import datetime
 import ipaddress
 import ssl
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -127,7 +127,7 @@ def _certificates(folder: Path) -> tuple[str, ssl.SSLContext]:
 
 
 @asynccontextmanager
-async def cleartext_server(folder: Path) -> AsyncIterator[CleartextServer]:
+async def cleartext_server(folder: Path) -> AsyncGenerator[CleartextServer]:
     ca, context = _certificates(folder)
     state = CleartextServer(0, ca)
 
@@ -164,12 +164,12 @@ def context_for(ca: str, *, check_hostname: bool = True) -> ssl.SSLContext:
     return context
 
 
-async def login(server: CleartextServer, options: dict[str, Any]) -> BaseException | None:
-    """Log in with the arguments that the driver builds for `options`; the error, or None."""
+async def login(server: CleartextServer, options: dict[str, Any]) -> int | None:
+    """Log in with the arguments that the driver builds for `options`; the error number, or None."""
     config = my_config(options, HOST=HOST, PORT=server.port, PASSWORD=PASSWORD)
     try:
         connection = await asyncmy.connect(**config.conn_kwargs)
     except asyncmy.errors.OperationalError as exc:
-        return exc
+        return exc.args[0]
     connection.close()
     return None

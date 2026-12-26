@@ -1,8 +1,8 @@
 # ADR-0024: Oracle through python-oracledb's Thin mode
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-26
-- Deciders: maintainer (@devgyurak)
+- Deciders: maintainer (@devgyurak) - accepted on 2026-12-27 for PR #162, the host name lookup (Consequences) included
 - Architect review: APPROVE (2026-12-26, third round, after APPROVE WITH CHANGES twice); the required changes are in this text: the pool and `terminate()`,
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
 

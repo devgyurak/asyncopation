@@ -41,8 +41,9 @@ _EXPLAINED_WRITES = re.compile(r"\b(?:CREATE|REFRESH|EXECUTE)\b", re.IGNORECASE)
 _TABLE = re.compile(
     r"""(?:\bFROM|\A\s*TABLE)\s+("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""", re.IGNORECASE
 )
-# What Django reads about the server when it connects (`contrib.postgres`: the OIDs of hstore and citext).
-_CATALOG = re.compile(r"pg_|information_schema\b|performance_schema\b", re.IGNORECASE)
+# What Django reads about the server when it connects (`contrib.postgres`: the OIDs of hstore and citext), and Oracle's
+# table of one row for a `SELECT` without a table.
+_CATALOG = re.compile(r"pg_|information_schema\b|performance_schema\b|dual\Z", re.IGNORECASE)
 
 
 def _text(sql: Any) -> str | None:

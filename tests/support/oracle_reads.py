@@ -1,0 +1,168 @@
+"""Reads whose result or error is particular to Oracle, on the server (ADR-0024 Decisions 10 and 11)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from django.db import connection
+from django.db.models import Count, QuerySet
+
+from asyncopation import FETCH_PEERS, afetch, aq
+from harness.catalog.models import Author, AuthorProfile, Book, FieldZoo, Passport, Publisher, Tag
+from tests.support.declared import Query
+from tests.support.read_api import Pair, Reading, async_reading, sync_reading
+from tests.support.seeded import in_sync
+
+LONG = "long-"
+MORE_THAN_A_LIST = 1001
+
+
+def many_authors_with_a_book() -> None:
+    """More authors than one list takes keys, each with one book."""
+    Author.objects.bulk_create(
+        Author(name=f"{LONG}{n}", email=f"{LONG}{n}@example.com") for n in range(MORE_THAN_A_LIST)
+    )
+    Book.objects.bulk_create(
+        Book(title=author.name, author=author, price=1, pages=1)
+        for author in Author.objects.filter(name__startswith=LONG)
+    )
+
+
+def long_books(*lookups: str) -> QuerySet[Any]:
+    return Book.objects.filter(title__startswith=LONG).prefetch_related(*lookups)
+
+
+def long_authors(*lookups: str) -> QuerySet[Any]:
+    return Author.objects.filter(name__startswith=LONG).prefetch_related(*lookups)
+
+
+@dataclass(frozen=True)
+class Loaded:
+    books: int
+    with_their_author: int
+    queries: int
+
+
+def _loaded(reading: Reading, books: list[Any]) -> Loaded:
+    own = sum(book.title == book.author.name for book in books)
+    return Loaded(len(books), own, reading.queries[0][1])
+
+
+async def forward_prefetch() -> Loaded:
+    """The books with their authors, loaded by more keys than one list takes."""
+    books: list[Any] = []
+
+    async def read() -> None:
+        books.extend(await aq(long_books("author")).alist())
+
+    return _loaded(await async_reading(read), books)
+
+
+async def fetch_of_the_peers() -> Loaded:
+    """The author of one book, and so those of all books that were read with it."""
+    books: list[Any] = []
+
+    async def read() -> None:
+        books.extend(await aq(long_books().fetch_mode(FETCH_PEERS)).alist())
+        await afetch(books[0], "author")
+
+    return _loaded(await async_reading(read), books)
+
+
+async def django_s_forward_prefetch() -> Reading:
+    return await sync_reading(lambda: len(long_books("author")))
+
+
+# ------------------------------------------------------------------ what Oracle or Django refuses
+REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
+    "distinct-text": lambda: AuthorProfile.objects.distinct(),
+    "grouped-text": lambda: AuthorProfile.objects.annotate(n=Count("author__books")),
+    "union-of-texts": lambda: AuthorProfile.objects.order_by().union(
+        AuthorProfile.objects.order_by()
+    ),
+    "ordered-by-a-text": lambda: AuthorProfile.objects.order_by("bio"),
+    "union-of-ordered-parts": lambda: Tag.objects.filter(pk=1).union(Tag.objects.filter(pk=2)),
+    "comparison-with-a-long-text": lambda: FieldZoo.objects.filter(text="zero"),
+    "json-contains": lambda: FieldZoo.objects.filter(json__contains={"a": 1}),
+    "distinct-on": lambda: Book.objects.order_by("title").distinct("title"),
+}
+
+
+# ------------------------------------------------------------------ an empty string is NULL
+def rows_without_a_text() -> None:
+    """Rows with NULL where a text would be, and rows without the related object."""
+    publisher = Publisher.objects.create(name="", country="")
+    author = Author.objects.create(name="", email="nobody@example.com", publisher=publisher)
+    Author.objects.create(name="alone", email="alone@example.com")
+    Book.objects.create(title="", author=author, price=1, pages=1)
+
+
+_TITLES = ({"value": "book-1"}, {"value": ""}, {"value": "book-2"})
+_NAMES = ({"value": "publisher-1"}, {"value": ""}, {"value": "publisher-2"})
+EMPTY_STRINGS: dict[str, Query] = {
+    "column": Query(lambda v: Book.objects.filter(title=v("value")), _TITLES, 1),
+    "negated-column": Query(lambda v: Book.objects.exclude(title=v("value")), _TITLES, 1),
+    "missing-relation": Query(lambda v: Author.objects.filter(publisher__name=v("value")), _NAMES, 1),
+    "negated-missing-relation": Query(
+        lambda v: Author.objects.exclude(publisher__name=v("value")), _NAMES, 1
+    ),
+    "relation-behind-a-relation": Query(
+        lambda v: Book.objects.filter(author__publisher__name=v("value")), _NAMES, 1
+    ),
+    "reverse-relation": Query(lambda v: Author.objects.filter(books__title=v("value")), _TITLES, 1),
+    "two-columns": Query(
+        lambda v: Book.objects.exclude(title=v("value"), author__name=v("value")), _TITLES, 1
+    ),
+    "key": Query(
+        lambda v: Passport.objects.exclude(author=v("value")),
+        ({"value": "author-0@example.com"}, {"value": ""}, {"value": "author-3@example.com"}),
+        1,
+    ),
+}  # fmt: skip
+REFUSED_EMPTY_STRINGS: dict[str, Query] = {
+    "negated-beside-an-annotation": Query(
+        lambda v: Book.objects.annotate(n=Count("tags")).exclude(title=v("value")), _TITLES, 0
+    ),
+    "missing-relation-beside-an-annotation": Query(
+        lambda v: Author.objects.annotate(n=Count("books")).filter(publisher__name=v("value")),
+        _NAMES,
+        0,
+    ),
+}
+
+
+async def refused_empty_string(query: Query) -> Reading:
+    return await async_reading(lambda: query.declared().alist(value=""))
+
+
+# ------------------------------------------------------------------ an empty text or file that is no NULL
+def store_empty_lobs() -> None:
+    """Django stores NULL for an empty text. Another program may store an empty one."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'UPDATE "CATALOG_FIELDZOO" SET "TEXT" = EMPTY_CLOB(), "BINARY" = EMPTY_BLOB()'
+        )
+
+
+async def empty_lobs() -> Pair:
+    sync = await sync_reading(lambda: list(FieldZoo.objects.order_by("pk")))
+    return Pair(sync, await async_reading(aq(FieldZoo.objects.order_by("pk")).alist))
+
+
+_LOBS_OF_THE_PROJECT = 'SELECT "ID", EMPTY_CLOB() AS written, EMPTY_BLOB() AS sent, "TEXT" AS copied FROM "CATALOG_FIELDZOO" ORDER BY "ID"'
+
+
+async def empty_lobs_that_are_no_field() -> tuple[list[Any], list[Any]]:
+    """Columns of `raw()` that belong to no field: no converter of a field has seen them."""
+
+    def of(rows: Any) -> list[Any]:
+        return [(_read(row.written), _read(row.sent), _read(row.copied)) for row in rows]
+
+    django_s = await in_sync(lambda: of(FieldZoo.objects.raw(_LOBS_OF_THE_PROJECT)))
+    return django_s, of(await aq(FieldZoo.objects).raw(_LOBS_OF_THE_PROJECT).alist())
+
+
+def _read(value: Any) -> Any:
+    return value.read() if hasattr(value, "read") else value

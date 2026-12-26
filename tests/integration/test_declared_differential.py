@@ -9,8 +9,8 @@ from django.utils.connection import ConnectionDoesNotExist
 from asyncopation import Param, aq, declare
 from harness.catalog.models import Author, Book, Tag
 from tests.support.declared import (
+    COMPARED_ZOO_FIELDS,
     QUERIES,
-    ZOO_FIELDS,
     compare_declared,
     gathered_names,
     locked,
@@ -57,7 +57,7 @@ async def test_the_other_methods_give_the_object_or_the_error_of_django(async_en
     assert compared.declared == compared.django_s
 
 
-@pytest.mark.parametrize("field", ZOO_FIELDS)
+@pytest.mark.parametrize("field", COMPARED_ZOO_FIELDS)
 async def test_every_type_of_column_is_prepared_as_by_django(async_env, field):
     # given
     query = await zoo_query(field)

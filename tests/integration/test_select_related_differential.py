@@ -40,8 +40,8 @@ from tests.support.strategies import (
 
 
 def _union_with_select_related():
-    head = Book.objects.select_related("author").filter(pk__lt=5)
-    return head.union(Book.objects.select_related("author").filter(pk__gt=95)).order_by("pk")
+    books = Book.objects.select_related("author").order_by()
+    return books.filter(pk__lt=5).union(books.filter(pk__gt=95)).order_by("pk")
 
 
 RELATION_BUILDS = [

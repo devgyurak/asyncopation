@@ -6,6 +6,7 @@ from typing import Any
 
 from django.db.models import QuerySet
 
+from harness.settings import VENDOR
 from tests.support.differential import Outcome
 from tests.support.strategies import ProjectionKind, project
 
@@ -22,6 +23,11 @@ def pg_field_zoo(kind: ProjectionKind, *fields: str) -> QuerySet[Any]:
 
 def _holds_none(node: Any) -> bool:
     if node == "NoneType":  # snapshot_value(None) is ("NoneType", None)
+        return True
+    if VENDOR == "oracle" and node == (
+        "str",
+        "",
+    ):  # Django reads the NULL of a text column so there
         return True
     return isinstance(node, tuple) and any(_holds_none(item) for item in node)
 

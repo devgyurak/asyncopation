@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from typing import Any
 
 from django.core.exceptions import EmptyResultSet, FullResultSet
@@ -16,6 +18,7 @@ from asyncopation.compile.scope import compile_scope
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo, Invoice
 from tests.support.compile_wrappers import forget_compile_wrapper, make_wrapper, unique_alias
 from tests.support.mysql_wrappers import VERSIONS, make_mysql_wrapper
+from tests.support.oracle_wrappers import registered
 
 
 class PlaceholderField(models.IntegerField):
@@ -115,11 +118,12 @@ def _compiled(
     lookup_class: Any, model: Any, fields: Any, output_field: Any, keys: Any, backend: str
 ) -> tuple[Any, ...]:
     alias = unique_alias()
-    wrapper = (
-        make_wrapper(alias)
-        if backend == "postgresql"
-        else make_mysql_wrapper(alias, VERSIONS[backend])
-    )
+    if backend == "postgresql":
+        wrapper: Any = make_wrapper(alias)
+    elif backend.startswith("oracle-"):
+        wrapper = registered(alias, backend.removeprefix("oracle-"))
+    else:
+        wrapper = make_mysql_wrapper(alias, VERSIONS[backend])
     lhs = ColPairs(model._meta.db_table, fields, fields, output_field)
     try:
         with compile_scope(alias, wrapper, autocommit=True):
@@ -156,6 +160,37 @@ def prepared_keys(lookup_class: Any, keys: Any) -> list[Any]:
     model, fields = _custom(field)
     _compiled(lookup_class, model, fields, field, keys, "postgresql")
     return field.prepared
+
+
+@dataclass(frozen=True)
+class Lists:
+    """The filter over more keys than one list of Oracle takes."""
+
+    sizes: list[int]
+    """How many keys each `IN` list has."""
+    joined: str
+    """The filter with every list as `[...]`."""
+    params: tuple[Any, ...]
+
+
+def lists_of(columns: str, keys: Any, backend: str = "oracle-23.26") -> Lists:
+    sql, params, _types = compiled(KeyIn, columns, keys, backend)
+    where = sql.partition(" WHERE ")[2].partition(" ORDER BY ")[0]
+    key = r"\((?:%s|NULL)(?:, %s)*\)"
+    written = re.findall(rf"IN \(({key}(?:, {key})*)\)", where)
+    return Lists(
+        [len(re.findall(key, one)) for one in written],
+        re.sub(rf"IN \({key}(?:, {key})*\)", "IN [...]", where),
+        params,
+    )
+
+
+def many_keys(count: int, *, width: int = 1) -> list[tuple[int, ...]]:
+    return [tuple(range(n, n + width)) for n in range(1, count + 1)]
+
+
+def flat(keys: Any) -> tuple[Any, ...]:
+    return tuple(value for key in keys for value in key)
 
 
 def subquery_keys() -> Any:

@@ -11,9 +11,11 @@ import pytest
 from hypothesis import given
 
 from tests.support.backends import (
+    JSON_CONTAINS_ONLY,
     MARIADB_ONLY,
     MYSQL_FAMILY_ONLY,
     MYSQL_ONLY,
+    PLAIN_VALUES_ONLY,
     POSTGRESQL_SQL_ONLY,
     SELF_SELECT_UPDATE_ONLY,
 )
@@ -221,9 +223,9 @@ def test_search_headline_options_are_composed_into_the_parameters(readonly_db, o
         aware_datetime_filter,
         decimal_filter,
         duration_filter,
-        json_contains_filter,
+        pytest.param(json_contains_filter, marks=JSON_CONTAINS_ONLY),
         json_has_key_filter,
-        json_contained_by_filter,
+        pytest.param(json_contained_by_filter, marks=JSON_CONTAINS_ONLY),
         bulk_insert_ignore_conflicts,
         bulk_insert_update_conflicts,
     ],
@@ -277,7 +279,7 @@ def test_bytes_values_compile_identically(readonly_db, build):
     assert (result.verdict, result.only[0]) == (result.expected, "sql")
 
 
-@MYSQL_FAMILY_ONLY
+@PLAIN_VALUES_ONLY
 def test_bytes_values_reach_the_parameters_as_bytes(readonly_db):
     # when
     result = compare_compilation(binary_filter)
@@ -299,7 +301,7 @@ def test_a_timezone_override_reaches_the_generated_sql(readonly_db):
     assert "Asia/Seoul" in repr(result.only)
 
 
-@MYSQL_FAMILY_ONLY
+@PLAIN_VALUES_ONLY
 def test_an_aware_value_compiles_identically_after_the_timezone_settings_changed(readonly_db):
     """Detects a wrapper kept across a ``USE_TZ`` change on MySQL / MariaDB only.
 

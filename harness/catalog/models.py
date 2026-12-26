@@ -52,6 +52,7 @@ from asyncopation import (
     async_override,
     async_version_of,
 )
+from harness.catalog.fields import comparable_json
 
 
 class PublisherManager(models.Manager):
@@ -139,7 +140,7 @@ class Book(models.Model):
     pages = models.PositiveIntegerField()
     published = models.BooleanField(default=False)
     published_at = models.DateTimeField(null=True)
-    metadata = models.JSONField(default=dict)
+    metadata = comparable_json(default=dict)
     comments = GenericRelation("Comment", related_query_name="book")
 
     class Meta:

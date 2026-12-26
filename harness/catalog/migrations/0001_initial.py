@@ -3,6 +3,8 @@
 import django.db.models.deletion
 from django.db import migrations, models
 
+from harness.catalog.fields import comparable_json
+
 
 class Migration(migrations.Migration):
 
@@ -93,7 +95,7 @@ class Migration(migrations.Migration):
                 ('pages', models.PositiveIntegerField()),
                 ('published', models.BooleanField(default=False)),
                 ('published_at', models.DateTimeField(null=True)),
-                ('metadata', models.JSONField(default=dict)),
+                ('metadata', comparable_json(default=dict)),
                 ('author', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='books', to='catalog.author')),
                 ('tags', models.ManyToManyField(related_name='books', to='catalog.tag')),
             ],

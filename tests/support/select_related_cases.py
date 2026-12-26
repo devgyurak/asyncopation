@@ -48,7 +48,9 @@ def annotation_set_flags(outcome: Outcome, name: str) -> frozenset[bool]:
 
 def union_then_select_related() -> QuerySet[Any]:
     """select_related after a union (Django refuses it while building: NotSupportedError)."""
-    union = Book.objects.filter(pk__lt=5).union(Book.objects.filter(pk__gt=95))
+    union = (
+        Book.objects.filter(pk__lt=5).order_by().union(Book.objects.filter(pk__gt=95).order_by())
+    )
     return union.select_related("author")
 
 

@@ -36,7 +36,7 @@ from tests.support.strategies import (
 
 
 def _union():
-    return Book.objects.filter(pk__lt=5).union(Book.objects.filter(pk__gt=40))
+    return Book.objects.filter(pk__lt=5).order_by().union(Book.objects.filter(pk__gt=40).order_by())
 
 
 MODEL_BUILDS = [

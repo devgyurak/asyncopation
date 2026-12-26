@@ -16,6 +16,7 @@ from tests.support.backends import (
     NO_SERVER_SIDE_CANCEL_ONLY,
     POSTGRESQL_ONLY,
     SERVER_SIDE_CANCEL_ONLY,
+    SLICED_LOCKS_ONLY,
 )
 from tests.support.manager_models import attach_pass_through, pass_through_calls, restore_aobjects
 from tests.support.read_api import (
@@ -76,7 +77,8 @@ from tests.support.strategies import (
 
 
 def _union():
-    return Book.objects.filter(pk__lt=10).union(Book.objects.filter(pk__gt=5))
+    # Django writes the ordering of `Meta` into each part otherwise, which Oracle refuses.
+    return Book.objects.filter(pk__lt=10).order_by().union(Book.objects.filter(pk__gt=5).order_by())
 
 
 def _sliced():
@@ -168,7 +170,8 @@ async def test_aget_with_several_matches_reports_the_row_count_in_the_message(as
 async def test_aget_of_a_combinator_without_filters_matches_sync(async_env, book_pk):
     # given
     def build():
-        return Book.objects.filter(pk=book_pk).union(Book.objects.filter(pk=book_pk))
+        found = Book.objects.filter(pk=book_pk).order_by()
+        return found.union(found.all())
 
     # when
     pair = await compare(build, "aget")
@@ -394,9 +397,10 @@ async def test_aexists_matches_sync(async_env, build):
 
 
 # -- in async_atomic, in a pin alone, outside a pin ------------------------------------------------
+LOCKING_READS = ["acount", pytest.param("aexists", marks=SLICED_LOCKS_ONLY)]
 
 
-@pytest.mark.parametrize("op", ["acount", "aexists"])
+@pytest.mark.parametrize("op", LOCKING_READS)
 async def test_a_locking_read_in_async_atomic_matches_sync_in_a_transaction(async_env, op):
     # when
     pair = await compare_in_transaction(locked_sliced, op)
@@ -405,7 +409,7 @@ async def test_a_locking_read_in_async_atomic_matches_sync_in_a_transaction(asyn
     assert pair.async_ == pair.sync
 
 
-@pytest.mark.parametrize("op", ["acount", "aexists"])
+@pytest.mark.parametrize("op", LOCKING_READS)
 async def test_a_locking_read_inside_a_pin_alone_returns_the_sync_value_of_a_transaction(
     async_env, op
 ):
@@ -416,7 +420,7 @@ async def test_a_locking_read_inside_a_pin_alone_returns_the_sync_value_of_a_tra
     assert (pair.async_.value, pair.async_.error) == (pair.sync.value, pair.sync.error)
 
 
-@pytest.mark.parametrize("op", ["acount", "aexists"])
+@pytest.mark.parametrize("op", LOCKING_READS)
 async def test_a_locking_read_inside_a_pin_alone_runs_only_the_read(async_env, op):
     # when
     pair = await compare_in_pin(locked_sliced, op)

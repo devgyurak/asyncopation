@@ -230,7 +230,9 @@ async def concurrent_alists_on_one_wrapper() -> SharedWrapperOutcome:
 
 
 def _union_values() -> QuerySet[Book]:
-    union = Book.objects.filter(pk__lt=5).union(Book.objects.filter(pk__gt=40))
+    union = (
+        Book.objects.filter(pk__lt=5).order_by().union(Book.objects.filter(pk__gt=40).order_by())
+    )
     return union.values("title").order_by("pages", "pk")
 
 

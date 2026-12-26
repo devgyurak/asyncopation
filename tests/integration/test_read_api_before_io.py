@@ -13,7 +13,7 @@ from tests.support.read_api import compare
 
 
 def _union():
-    return Book.objects.filter(pk__lt=10).union(Book.objects.filter(pk__gt=5))
+    return Book.objects.filter(pk__lt=10).order_by().union(Book.objects.filter(pk__gt=5).order_by())
 
 
 def _sliced():

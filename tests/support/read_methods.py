@@ -94,7 +94,9 @@ CALLS: dict[str, Call] = {
     "contains-no-object": _call(books, "contains", 1),
     "contains-after-values": _call(lambda: Author.objects.values(), "contains", _author(0)),
     "contains-in-a-union": _call(
-        lambda: Author.objects.filter(pk=1).union(Author.objects.filter(pk=2)),
+        lambda: (
+            Author.objects.filter(pk=1).order_by().union(Author.objects.filter(pk=2).order_by())
+        ),
         "contains",
         _author(0),
     ),
@@ -356,7 +358,9 @@ ITERATIONS: dict[str, Callable[[], Any]] = {
         Book.objects.order_by("pages", "pk").values_list("title").distinct()
     ),
     "union": lambda: (
-        Tag.objects.filter(name__lt="tag-2").union(Tag.objects.filter(name__gt="tag-3"))
+        Tag.objects.filter(name__lt="tag-2")
+        .order_by()
+        .union(Tag.objects.filter(name__gt="tag-3").order_by())
     ).order_by("pk"),
     "slice": lambda: books()[2:9],
     "none": lambda: books().none(),

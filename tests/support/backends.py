@@ -12,12 +12,14 @@ POSTGRESQL_ONLY = pytest.mark.skipif(
 )
 
 # psycopg cancels a statement on the server; asyncmy only closes the socket, so MySQL/MariaDB run a
-# cancelled statement on (ADR-0003 Decision 7, amended 2026-11-30).
+# cancelled statement on (ADR-0003 Decision 7, amended 2026-11-30). python-oracledb asks the server to stop, but
+# `DBMS_SESSION.SLEEP` of the slow statements goes on, so the driver gives the connection up (ADR-0024 Decision 7).
 SERVER_SIDE_CANCEL_ONLY = pytest.mark.skipif(
     VENDOR != "postgresql", reason="only psycopg cancels a statement on the server"
 )
 NO_SERVER_SIDE_CANCEL_ONLY = pytest.mark.skipif(
-    VENDOR == "postgresql", reason="asyncmy closes the socket and sends no KILL QUERY"
+    VENDOR == "postgresql",
+    reason="asyncmy closes the socket and sends no KILL QUERY; Oracle does not interrupt a sleep",
 )
 POSTGRESQL_SQL_ONLY = pytest.mark.skipif(
     VENDOR != "postgresql", reason="PostgreSQL-only SQL (django.contrib.postgres full-text search)"
@@ -36,7 +38,19 @@ NO_DEFERRED_CONSTRAINT_CHECKS_ONLY = pytest.mark.skipif(
     VENDOR == "postgresql", reason="PostgreSQL defers constraint checks (no NULL update first)"
 )
 
-MYSQL_FAMILY_ONLY = pytest.mark.skipif(VENDOR == "postgresql", reason="MySQL/MariaDB-specific SQL")
+MYSQL_FAMILY_ONLY = pytest.mark.skipif(
+    VENDOR not in ("mysql", "mariadb"), reason="MySQL/MariaDB-specific SQL"
+)
+PLAIN_VALUES_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql", reason="psycopg takes aware datetimes and memoryviews as they are"
+)
+# Django refuses them on Oracle before anything is sent; tests/integration/oracle/test_reads_live.py has the errors.
+SLICED_LOCKS_ONLY = pytest.mark.skipif(
+    VENDOR == "oracle", reason="Django refuses select_for_update() with a slice, and so exists()"
+)
+JSON_CONTAINS_ONLY = pytest.mark.skipif(
+    VENDOR == "oracle", reason="Django refuses contains and contained_by of a JSONField"
+)
 MYSQL_ONLY = pytest.mark.skipif(VENDOR != "mysql", reason="MySQL-specific SQL")
 MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific SQL")
 DELETE_RETURNING_ONLY = pytest.mark.skipif(

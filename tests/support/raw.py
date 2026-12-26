@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from django.db import connection
 from django.db.models import Prefetch
 from django.db.models.query import RawQuerySet
 from django.db.models.sql.query import RawQuery
@@ -25,6 +26,7 @@ from tests.support.manager_models import BlockedItem
 from tests.support.prefetch_trio import Statements, _async_statements, _sync_statements, in_sync
 from tests.support.snapshot import snapshot_row
 
+NUMBER = connection.ops.quote_name("number")  # a reserved word on Oracle
 BOOKS = "SELECT * FROM catalog_book ORDER BY id"
 
 
@@ -93,7 +95,7 @@ ROWS: dict[str, Case] = {
     ),
     "a-date": Case(
         lambda: BookEdition.objects,
-        "SELECT * FROM catalog_bookedition WHERE released > %s ORDER BY book_id, number",
+        f"SELECT * FROM catalog_bookedition WHERE released > %s ORDER BY book_id, {NUMBER}",
         (datetime.date(2001, 1, 1),),
     ),
     "a-percent-sign-without-parameters": _books(
@@ -114,7 +116,7 @@ ROWS: dict[str, Case] = {
     ),
     "a-composite-key": Case(
         lambda: BookEdition.objects,
-        "SELECT * FROM catalog_bookedition ORDER BY book_id, number",
+        f"SELECT * FROM catalog_bookedition ORDER BY book_id, {NUMBER}",
     ),
     "a-child-model": Case(
         lambda: Restaurant.objects,

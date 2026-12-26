@@ -41,10 +41,11 @@ def create_table() -> None:
 
 
 def drop_table() -> None:
+    """Django removes the `/`, and would remove the last `;` without it."""
     django_sync(
         (
             f"BEGIN EXECUTE IMMEDIATE 'DROP TABLE {TABLE} PURGE';"
-            " EXCEPTION WHEN OTHERS THEN IF SQLCODE != -942 THEN RAISE; END IF; END;",
+            " EXCEPTION WHEN OTHERS THEN IF SQLCODE != -942 THEN RAISE; END IF; END;/",
             None,
         )
     )

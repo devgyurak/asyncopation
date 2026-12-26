@@ -44,7 +44,7 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 |---|---|---|
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
 | `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB the `kill_on_cancel` tests create a user per driver through the root account, as e2e does |
-| `tests/integration/oracle/` | `make oracle-up` | the Oracle driver (#157), skipped unless `ASYNCOPATION_DB=oracle` (`make test-oracle`); its own table with a random name, no seed |
+| `tests/integration/oracle/` | `make oracle-up` | the Oracle driver, on a table of its own, and the reads that differ on Oracle (#157); skipped unless `ASYNCOPATION_DB=oracle`. `make test-oracle` runs them with the other read tests |
 | `tests/integration/proxy/` | `make proxy-up` | connection-proxy measurements (issue #89; `proxysql/` needs `make proxysql-up`); skipped unless `ASYNCOPATION_DB_PROXY` is set (`make test-proxy`, `make test-proxysql`) |
 | `tests/e2e/` | `make db-up` | boots uvicorn on the harness site, or on `examples/api_frameworks` (`test_api_frameworks.py`; `test_django_bolt.py` with bolt's own server); auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill); refuses `ASYNCOPATION_DB_PROXY` |
 | `tests/support/` | - | the only place for helper logic; has its own unit tests when non-trivial |

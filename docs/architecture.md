@@ -460,8 +460,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   (ADR-0001 Decision 8). `open()` also runs Django's `mysql_server_data` `SELECT` once on its
   first direct connection and exposes the frozen `MySQLServerData` through the optional
   `SupportsServerData` protocol (ADR-0003 Decision 2).
-- **Oracle** (`drivers/oracle`, python-oracledb in Thin mode, [ADR-0024](adr/0024-oracle-driver.md); the ORM's reads and writes are not tested on a
-  server yet, #157). `_django/oracle_params.py` holds Django's own cursor class, which prepares statements and parameters and sends nothing;
+- **Oracle** (`drivers/oracle`, python-oracledb in Thin mode, [ADR-0024](adr/0024-oracle-driver.md); the reads are tested on a server, the writes
+  not yet, #157). `_django/oracle_params.py` holds Django's own cursor class, which prepares statements and parameters and sends nothing;
   `cursor.py` puts it around a cursor of an `AsyncConnection` and fetches LOB columns with their rows, as text and bytes. `session.py` is one
   physical connection and its cancel rule: each call runs in a task of its own, a cancel gets 0.5 s, then the connection is closed. `pool.py` is a
   small pool, because python-oracledb's cannot drop a connection at once. A transaction is autocommit switched off, which sends nothing.

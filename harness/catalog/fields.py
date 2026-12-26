@@ -16,6 +16,10 @@ class ShortJSONField(models.JSONField):
     def db_type(self, connection: Any) -> str:
         return "NVARCHAR2(2000)"
 
+    def db_check(self, connection: Any) -> None:
+        """No `IS JSON`: python-oracledb gives such a column as a dict, which Django turns off for an NCLOB only."""
+        return
+
 
 def comparable_json(**kwargs: Any) -> models.JSONField:
     """A `JSONField` whose model can be used in every query on every database."""

@@ -17,7 +17,7 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 |---|---|
 | Install | `uv sync --group mysql-sync` (`make check` imports Django's real MySQL backend (the driver settings tests and the drift suite compare ported code with it), which needs mysqlclient: `brew install mysql-client pkg-config` / `apt install libmysqlclient-dev`; a plain `uv sync` removes it) |
 | Databases | `make db-up` / `make db-down` (docker compose: postgres 25432, mysql 23306, mariadb 23307) |
-| Oracle | `make oracle-up` (21530; 7 GB of disk, 2 GB of memory, so not part of `make db-up`) and `make test-oracle` (`tests/integration/oracle`, the driver only so far, #157) |
+| Oracle | `make oracle-up` (21530; 7 GB of disk, 2 GB of memory, so not part of `make db-up`) and `make test-oracle` (the driver and the reads so far, #157) |
 | Fast gate | `make check` (ruff format check, ruff lint, ty with the `examples` group, import-linter, guards, agents-check, unit tests) |
 | Format | `make fmt` (ruff format + ruff check --fix) |
 | Integration | `make test-int` (`ASYNCOPATION_DB=postgresql\|mysql\|mariadb`) |

@@ -38,11 +38,14 @@ make db-psql / make db-mysql       # interactive shells
 
 ```bash
 make oracle-up                     # the image is ASYNCOPATION_ORACLE_IMAGE (default gvenzl/oracle-free:23-slim-faststart)
-make test-oracle                   # tests/integration/oracle: the driver, on tables of its own
+make test-oracle                   # the driver and the reads: tests/integration/oracle, relations and test_*.py
 ```
 
-The service name is `FREEPDB1` (`ASYNCOPATION_ORACLE_SERVICE`; `XEPDB1` for `gvenzl/oracle-xe:21-slim-faststart`). The rest of the integration suite does not
-run on it yet.
+The service name is `FREEPDB1` (`ASYNCOPATION_ORACLE_SERVICE`; `XEPDB1` for `gvenzl/oracle-xe:21-slim-faststart`). The other folders of
+the integration suite do not run on it yet.
+
+There is no separate test database: the tables go into the schema of the user `asyncopation`, because creating a user and a tablespace for them, as
+Django does by default, needs an administrator (`TEST` in `harness/settings.py`). They stay there after a run, and the next one fills them again.
 
 ## Connection proxies (issue #89)
 PgBouncer 1.26.1 in front of `postgres`, one service per pooling mode (compose profile `proxy`,

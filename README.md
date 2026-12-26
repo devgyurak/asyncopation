@@ -191,7 +191,7 @@ make check                  # ruff + ty + import-linter + guards + agent config 
 make test-int               # integration tests (ASYNCOPATION_DB=postgresql|mysql|mariadb)
 make proxy-up && make test-proxy  # PgBouncer session/transaction mode: measurements + suite subset
 make proxysql-up && make test-proxysql  # the same for ProxySQL in front of MySQL and MariaDB
-make oracle-up && make test-oracle  # Oracle Database Free (7 GB of disk): the driver tests
+make oracle-up && make test-oracle  # Oracle Database Free (7 GB of disk): the driver and the reads
 make test-e2e               # boots uvicorn on the harness site and the API framework examples (ASYNCOPATION_DB as above)
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation

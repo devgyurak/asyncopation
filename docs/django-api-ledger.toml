@@ -1104,7 +1104,7 @@ verified_against = "6.1.4"
 module = "django.db.models.fields.tuple_lookups"
 names = ["TupleIn"]
 used_by = ["src/asyncopation/_django/lookups.py"]
-reason = "Base class of `KeyIn`, the filter of the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` (the instances' keys as tuples): the same SQL and parameters as Django's, compared by tests/unit/compile/test_key_in.py (#117)"
+reason = "Base class of `KeyIn`, the filter of the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` (the instances' keys as tuples): the same SQL and parameters as Django's, compared by tests/unit/compile/test_key_in.py (#117). Where the database takes at most `max_in_list_size()` keys in a list (Oracle), `KeyIn.as_sql` writes several lists; Django 6.1 fails there (ADR-0024 Decision 11)"
 verified_against = "6.1.4"
 
 [[internal]]

@@ -175,7 +175,7 @@ async def prime_interrupted(env: CompileEnv, how: str) -> tuple[str, dict[str, A
 
 
 # The source of `ContentTypeManager.get_for_models` that `_django.contenttypes.plan_natural_keys`
-# was ported from (Django 6.1.3), as a digest of `ast.unparse` of its definition: comments and
+# was ported from (Django 6.1), as a digest of `ast.unparse` of its definition: comments and
 # formatting do not count, code and docstring changes do, and the value is the same on every
 # supported Python (`ast.dump` output differs between 3.12 and 3.13). A change upstream fails the
 # drift test, so the port is re-read (ledger `ported = true` entry).

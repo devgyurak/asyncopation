@@ -8,6 +8,7 @@ Ported from ``django/db/backends/mysql/base.py`` (``DatabaseWrapper.get_connecti
 from __future__ import annotations
 
 import inspect
+import ssl
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -34,6 +35,9 @@ _CONNECT_PARAMETERS = frozenset(inspect.signature(asyncmy.connect).parameters)
 # change returned types), `autocommit` is always on (ADR-0003), `cursor_cls` and `echo` belong to
 # the driver, `query_callback` would run sync code in the event loop.
 _DRIVER_OWNED_OPTIONS = frozenset({"conv", "autocommit", "cursor_cls", "echo", "query_callback"})
+
+# asyncmy's texts for an `ssl["verify_mode"]` that verifies (for a client, "optional" does too).
+_VERIFYING_MODES = frozenset({"required", "optional", "1", "true", "yes"})
 
 _ZERO_DATE_TYPES = (FIELD_TYPE.DATE, FIELD_TYPE.DATETIME, FIELD_TYPE.TIMESTAMP)
 
@@ -218,6 +222,9 @@ def build_config(
                 for part in (user_init_command.strip().rstrip(";"), f"SET sql_mode='{sql_mode}'")
                 if part.strip()
             )
+    # Some logins send the password as clear text (AWS IAM authentication, LDAP, PAM). asyncmy refuses
+    # them without this option, which mysqlclient would reject in OPTIONS too.
+    kwargs["enable_cleartext_plugin"] = _verifies_server(options.get("ssl"))
     kwargs.update(options)
     kwargs["autocommit"] = True
     asyncopation = _asyncopation_options(alias, settings_dict.get("ASYNCOPATION"))
@@ -240,6 +247,23 @@ def build_config(
     )
     kwargs["init_command"] = config.pooled_kwargs(sql_auto_is_null=False)["init_command"]
     return config
+
+
+def _verifies_server(tls: Any) -> bool:
+    """Whether ``OPTIONS["ssl"]`` makes asyncmy check the server's certificate and its host name; without
+    both, another server could ask for the password. False for a value that asyncmy rejects."""
+    if isinstance(tls, ssl.SSLContext):
+        return tls.verify_mode != ssl.CERT_NONE and tls.check_hostname
+    if tls is True:
+        return True
+    if not isinstance(tls, dict):
+        return False
+    mode, check_hostname = tls.get("verify_mode"), tls.get("check_hostname")
+    if isinstance(mode, str):
+        verified = mode.lower() in _VERIFYING_MODES
+    else:
+        verified = mode is None or bool(mode)
+    return verified and (check_hostname is None or bool(check_hostname))
 
 
 def _check_options(alias: str, options: Mapping[str, Any]) -> None:

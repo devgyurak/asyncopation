@@ -345,6 +345,13 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 - [x] Free-threaded Python measured (`docs/free-threading.md`); not a supported version yet
 - [x] User documentation (#25), MySQL setup notes (#37): the user guide in `docs/guide/` (English and Korean), a short README, tests that compile the examples and check links and public names
 
+### 0.2.0 checklist
+
+- [ ] Oracle through python-oracledb (#157, [ADR-0024](../adr/0024-oracle-driver.md))
+- [ ] Tests that roll back: a test case and a fixture (#158)
+- [ ] Authentication and database sessions on Asyncopation's connections (#159)
+- [ ] Database passwords that change (#160)
+
 ---
 
 ## 7. Code to read first

@@ -1,5 +1,6 @@
 # Python 3.14 with and without the GIL. psycopg has no wheel for the free-threaded build, so both build its C
-# implementation from source. The versions are those of the results in docs/free-threading.md.
+# implementation from source. The versions are those of the results in docs/free-threading.md, not
+# of uv.lock: Django 6.1.3 has known vulnerabilities and must not serve anything but this benchmark.
 FROM ghcr.io/astral-sh/uv:bookworm-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev libpq-dev wrk curl >/dev/null
 ENV UV_PYTHON_INSTALL_DIR=/opt/python

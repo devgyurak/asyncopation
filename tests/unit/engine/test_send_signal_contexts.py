@@ -258,8 +258,8 @@ async def test_a_pin_of_this_context_closed_before_the_send_stays_in_the_caller_
     assert type(after.query_error) is ConcurrentQueryError
 
 
-@PARALLEL_RECEIVERS
 # -- third review of #22 ---------------------------------------------------------------------------
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_raising_receiver_s_send_still_merges_the_caller_s_pins(compile_env, writer):
     # when: a receiver raises after its write-back put a sibling's closed pin back
@@ -344,8 +344,8 @@ async def test_limit_a_sibling_receiver_s_query_on_a_revived_closed_pin_raises(c
     assert type(seen.query_error) is ConcurrentQueryError
 
 
-@RECEIVER_TASKS
 # -- fourth review of #22 --------------------------------------------------------------------------
+@RECEIVER_TASKS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_send_s_receivers_see_the_caller_s_pin_under_a_stale_closed_entry(
     compile_env, writer

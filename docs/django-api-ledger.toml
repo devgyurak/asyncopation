@@ -1180,7 +1180,7 @@ the pins cover a copied context on 3.13 too (asgiref's thread-id tag on `_Storag
 for a thread-critical `Local`; real 3.14 inheritance itself is not exercised on 3.13). \
 Also runtime behaviour, not imported (#22, ADR-0001 Decision 3 amendment): `sync_to_async` copies \
 the calling Context and writes the copy back when the sync call returns (since 3.14 only once its thread has finished, so not after a cancellation \
-that leaves it running; a thread-critical `Local`'s value of a finished thread is dropped then; `SyncToAsync.__call__` / \
+that leaves it running; `SyncToAsync.__call__` / \
 `_restore_context`), which can overwrite the `pin()` mapping of a coroutine sharing that Context \
 (the async receivers of one `Signal.asend`); `connection/executor.py` keeps the owner's open pins \
 in `_live_pins` for that reason, pinned by tests/unit/connection/test_executor_shared_context.py \

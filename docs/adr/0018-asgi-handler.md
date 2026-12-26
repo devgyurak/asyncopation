@@ -10,7 +10,7 @@
   and [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 4 (no async copies of Django's functions: here
   the synchronous methods of Django's middlewares are called, not copied; ported are `ASGIHandler.handle`, `MiddlewareMixin.__acall__` and
   `HttpResponseBase.close` without its signal). The marks in those ADRs were added when this one was accepted (2026-12-25).
-- Amended: 2026-12-26 (#105) - Decision 4 (asgiref 3.14 was read as well); no decision changes; acceptance by the maintainer pending
+- Amended: 2026-12-26 (#105, PR #149) - Decision 4 (asgiref 3.14 was read as well); no decision changes; approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-26)
 
 ## Context
 Our queries need no thread, but the request around them does. Django's `ASGIHandler` gives every request a thread of its
@@ -79,7 +79,7 @@ Option C.
 
    The same module asks whether the request has a thread, by reading what `SyncToAsync.__call__` reads, from the objects that
    `adapt_method_mode()` returns for two functions which are never called (a second use of that method, which starts no
-   thread). It does so only with the asgiref series that were read (3.13; *amended 2026-12-26 (#105)*: and 3.14, since 0.1.1) and only when the attributes are there. With another
+   thread). It does so only with the asgiref series that were read (3.13; *amended 2026-12-26 (#105, PR #149)*: and 3.14, since 0.1.1) and only when the attributes are there. With another
    asgiref every request runs Django's path: right, but with a thread. The drift test fails when the project's own asgiref
    changes, so that the new one is read.
 5. **Not covered.** Middlewares of the project or of a package, and Django's others (locale, GZip, cache, ...), run as

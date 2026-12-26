@@ -19,7 +19,7 @@
 - Amended: 2026-12-22 (#21, PR #107) - Decision 1 (the four methods of #21), Decision 2 (what their overrides refuse), Decision 3 (the related managers' `get_or_create` and `update_or_create`), Decision 8 (`filter()` of the batches of `abulk_update()` runs in the scope), Decision 12 (`aupdate` and `abulk_update` are cores; the alias is resolved once) and Validation (the items of #21); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
 - Amended: 2026-12-25 (#129, PR #134) - Decision 3 (a many-to-many manager is accepted) and Consequences; decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
 - Amended: 2026-12-25 (#132, PR #137) - Decision 1 (`async_override` instead of `asave_override`), Decisions 2 and 3 (declared versions of QuerySet and manager classes), Decision 12 (a core can await code of the project); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
-- Amended: 2026-12-26 (#105) - the text on receivers in an open block says that it describes Django 6.1, and what its next minor does; no decision changes; acceptance by the maintainer pending
+- Amended: 2026-12-26 (#105, PR #149) - the text on receivers in an open block says that it describes Django 6.1, and what its next minor does; no decision changes; approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-26)
 - Amends: [ADR-0002](0002-pipeline-contracts.md) Decisions 2 and 3 (the `RETURNING` kind),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper keeps its manager; the implemented
   names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `Scopeless`, `#21`'s glue),
@@ -157,7 +157,7 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    `@asave_override` twin after `asave_base()`. The README says so.
    *Clarified 2026-12-25 by [ADR-0016](0016-django-connection-guard.md) (PR #114): in an open block, a sync receiver that writes on Django's connection is refused
    (`TransactionEscapeError`) and one that reads there warns, unless `allow_django_connection()` is open.*
-   *Amended 2026-12-26 (#105): this is Django 6.1. Its next minor awaits an async receiver in the task of the save, where it can use the block.*
+   *Amended 2026-12-26 (#105, PR #149): the sentence on async receivers is Django 6.1. Its development version (5af01c5) awaits one in the task of the save, where it can use the block.*
    A cancelled save of one table has no transaction of its own to roll back: the statement may still be
    committed (ADR-0001 Decision 6, ADR-0003 Decision 7), while the instance keeps `_state.adding = True` and has no pk. A
    multi-table save is rolled back, and its instance may keep the pks of the parent rows, as Django's does

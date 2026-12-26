@@ -21,6 +21,11 @@ class ShortJSONField(models.JSONField):
         return
 
 
+def comparable_text() -> models.Field:
+    """The same for a `TextField`. `Comment.body` and `FieldZoo.text` stay in an NCLOB."""
+    return models.CharField(max_length=2000) if VENDOR == "oracle" else models.TextField()
+
+
 def comparable_json(**kwargs: Any) -> models.JSONField:
     """A `JSONField` whose model can be used in every query on every database."""
     return ShortJSONField(**kwargs) if VENDOR == "oracle" else models.JSONField(**kwargs)

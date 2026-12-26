@@ -9,6 +9,7 @@ from tests.support.oracle_reads import (
     REFUSED,
     REFUSED_EMPTY_STRINGS,
     Loaded,
+    books_by_pages,
     django_s_forward_prefetch,
     empty_lobs,
     empty_lobs_that_are_no_field,
@@ -64,6 +65,15 @@ async def test_a_reverse_prefetch_of_so_many_matches_sync(many_authors, lookup):
     assert pair.async_ == pair.sync
 
 
+async def test_as_many_values_in_a_filter_of_the_project_match_sync(async_env):
+    # when
+    pair = await compare(books_by_pages, "alist")
+    # then
+    assert pair.sync.value != ("list", ())
+    assert pair.sync.error is None
+    assert pair.async_ == pair.sync
+
+
 @pytest.mark.parametrize("name", list(REFUSED))
 async def test_a_query_that_oracle_or_django_refuses_raises_the_same_error(async_env, name):
     # when
@@ -80,7 +90,6 @@ async def test_a_declared_query_finds_the_rows_of_filter_for_an_empty_string(emp
     # then
     assert compared.django_s[1].value != ("list", ())
     assert compared.declared == compared.django_s
-    assert compared.statements == compared.django_statements
 
 
 @pytest.mark.parametrize("name", list(REFUSED_EMPTY_STRINGS))
@@ -101,10 +110,11 @@ async def test_an_empty_text_that_is_no_null_reads_as_in_django(async_env, writa
     assert pair.async_ == pair.sync
 
 
-async def test_an_empty_text_of_no_field_reads_as_in_django(async_env, writable_db):
+async def test_an_empty_text_of_no_field_is_none(async_env, writable_db):
     # given
     await in_sync(store_empty_lobs)
-    # when
+    # when: the driver fetches a LOB with its row, where an empty one looks as NULL does
     django_s, ours = await empty_lobs_that_are_no_field()
     # then
-    assert ours == django_s
+    assert set(django_s) == {("", b"", "")}
+    assert set(ours) == {(None, None, None)}

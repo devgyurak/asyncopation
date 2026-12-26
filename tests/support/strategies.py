@@ -50,6 +50,7 @@ from harness.catalog.models import (
     Restaurant,
     Review,
 )
+from harness.settings import VENDOR
 from tests.support.differential import error_name
 
 _FILTERS: dict[str, st.SearchStrategy[Any]] = {
@@ -361,7 +362,12 @@ ROOTS: dict[RootName, tuple[type[Any], tuple[str, ...], tuple[str, ...]]] = {
         ("-released", "isbn"),
     ),
     "Category": (Category, ("parent", "parent__parent"), ("name", "-parent__name")),
-    "Comment": (Comment, ("content_type",), ("-object_id", "body")),
+    # Oracle does not order by an NCLOB.
+    "Comment": (
+        Comment,
+        ("content_type",),
+        ("-object_id", "created_at" if VENDOR == "oracle" else "body"),
+    ),
     "Place": (Place, ("owner", "restaurant", "owner__publisher"), ("name", "-owner__name")),
     "Restaurant": (
         Restaurant,

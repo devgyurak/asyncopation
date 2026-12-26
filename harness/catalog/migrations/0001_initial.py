@@ -3,7 +3,7 @@
 import django.db.models.deletion
 from django.db import migrations, models
 
-from harness.catalog.fields import comparable_json
+from harness.catalog.fields import comparable_json, comparable_text
 
 
 class Migration(migrations.Migration):
@@ -81,7 +81,7 @@ class Migration(migrations.Migration):
             name='AuthorProfile',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('bio', models.TextField()),
+                ('bio', comparable_text()),
                 ('website', models.URLField(blank=True)),
                 ('author', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='profile', to='catalog.author')),
             ],

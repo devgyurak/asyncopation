@@ -24,10 +24,8 @@ def pg_field_zoo(kind: ProjectionKind, *fields: str) -> QuerySet[Any]:
 def _holds_none(node: Any) -> bool:
     if node == "NoneType":  # snapshot_value(None) is ("NoneType", None)
         return True
-    if VENDOR == "oracle" and node == (
-        "str",
-        "",
-    ):  # Django reads the NULL of a text column so there
+    # Django reads the NULL of a text column as `""` there: `("str", "")`, or `(name, "str", "")` in a dict.
+    if VENDOR == "oracle" and isinstance(node, tuple) and node[-2:] == ("str", ""):
         return True
     return isinstance(node, tuple) and any(_holds_none(item) for item in node)
 

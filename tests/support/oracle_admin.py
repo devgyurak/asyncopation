@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+import threading
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
 import oracledb
@@ -24,6 +25,31 @@ async def admin_connection() -> AsyncGenerator[Any]:
         yield connection
     finally:
         await connection.close()
+
+
+@contextmanager
+def informed_listener() -> Generator[None]:
+    """Tell the listener the number of sessions five times a second, in a thread.
+
+    The tests open many connections in a short time. The listener counts them, and hears only once a minute how many have
+    ended: it then refuses new ones (ORA-12516) although the server has room. Only the root container can tell it."""
+    address, service = connections.settings["default"]["NAME"].rsplit("/", 1)
+    root = oracledb.connect(**admin_login(), dsn=f"{address}/{service.removesuffix('PDB1')}")
+    done = threading.Event()
+
+    def tell() -> None:
+        while not done.wait(0.2):
+            with root.cursor() as cursor:
+                cursor.execute("ALTER SYSTEM REGISTER")
+
+    thread = threading.Thread(target=tell, name="informed-listener")
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+        root.close()
 
 
 async def oracle_statements_running(token: str) -> int:

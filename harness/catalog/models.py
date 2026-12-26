@@ -52,7 +52,7 @@ from asyncopation import (
     async_override,
     async_version_of,
 )
-from harness.catalog.fields import comparable_json
+from harness.catalog.fields import comparable_json, comparable_text
 
 
 class PublisherManager(models.Manager):
@@ -100,7 +100,7 @@ class AuthorProfile(models.Model):
     aobjects = AsyncObjects()
 
     author = models.OneToOneField(Author, on_delete=models.CASCADE, related_name="profile")
-    bio = models.TextField()
+    bio = comparable_text()
     website = models.URLField(blank=True)
 
 

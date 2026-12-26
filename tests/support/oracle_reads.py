@@ -14,7 +14,16 @@ from django.db.models import (
 )
 
 from asyncopation import afetch, aq
-from harness.catalog.models import Author, AuthorProfile, Book, FieldZoo, Passport, Publisher, Tag
+from harness.catalog.models import (
+    Author,
+    Book,
+    BookEdition,
+    Comment,
+    FieldZoo,
+    Passport,
+    Publisher,
+    Tag,
+)
 from tests.support.declared import Query
 from tests.support.read_api import Pair, Reading, async_reading, sync_reading
 from tests.support.seeded import in_sync
@@ -40,6 +49,11 @@ def long_books(*lookups: str) -> QuerySet[Any]:
 
 def long_authors(*lookups: str) -> QuerySet[Any]:
     return Author.objects.filter(name__startswith=LONG).prefetch_related(*lookups)
+
+
+def books_by_pages() -> QuerySet[Any]:
+    """Filtered by more values than one list takes: Django splits the list of a plain column itself."""
+    return Book.objects.filter(pages__in=list(range(MORE_THAN_A_LIST)))
 
 
 @dataclass(frozen=True)
@@ -81,15 +95,16 @@ async def django_s_forward_prefetch() -> Reading:
 
 # ------------------------------------------------------------------ what Oracle or Django refuses
 REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
-    "distinct-text": lambda: AuthorProfile.objects.distinct(),
-    "grouped-text": lambda: AuthorProfile.objects.annotate(n=Count("author__books")),
-    "union-of-texts": lambda: AuthorProfile.objects.order_by().union(
-        AuthorProfile.objects.order_by()
-    ),
-    "ordered-by-a-text": lambda: AuthorProfile.objects.order_by("bio"),
+    "distinct-text": lambda: Comment.objects.order_by().values("body").distinct(),
+    "grouped-text": lambda: Comment.objects.annotate(n=Count("content_type")),
+    "union-of-texts": lambda: Comment.objects.order_by().union(Comment.objects.order_by()),
+    "ordered-by-a-text": lambda: Comment.objects.order_by("body"),
     "union-of-ordered-parts": lambda: Tag.objects.filter(pk=1).union(Tag.objects.filter(pk=2)),
     "comparison-with-a-long-text": lambda: FieldZoo.objects.filter(text="zero"),
     "json-contains": lambda: FieldZoo.objects.filter(json__contains={"a": 1}),
+    "more-composite-keys-than-a-list-takes": lambda: BookEdition.objects.filter(
+        pk__in=[(n, 1) for n in range(MORE_THAN_A_LIST)]
+    ),
     "distinct-on": lambda: Book.objects.order_by("title").distinct("title"),
 }
 
@@ -159,7 +174,7 @@ _LOBS_OF_THE_PROJECT = 'SELECT "ID", EMPTY_CLOB() AS written, EMPTY_BLOB() AS se
 
 
 async def empty_lobs_that_are_no_field() -> tuple[list[Any], list[Any]]:
-    """Columns of `raw()` that belong to no field: no converter of a field has seen them."""
+    """Columns of `raw()` that belong to no field, by Django and by us: no converter of a field has seen them."""
 
     def of(rows: Any) -> list[Any]:
         return [(_read(row.written), _read(row.sent), _read(row.copied)) for row in rows]

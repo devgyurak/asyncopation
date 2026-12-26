@@ -35,6 +35,7 @@ from tests.support.oracle_wrappers import (
 )
 
 EMPTY, A, B = {"value": ""}, {"value": "a"}, {"value": "b"}
+TITLE = Book._meta.get_field("title").get_col("catalog_book")
 FLAG = Case(When(~Q(country__size=1), then=Value(1)), default=Value(0))
 
 
@@ -156,6 +157,16 @@ def test_one_of_several_values_is_an_empty_string_on_oracle(values):
             lambda v: City.objects.filter(country=v("value")).filter(Exact(Upper(F("name")), "A")),
             id="function-of-another-column",
         ),
+        pytest.param(
+            lambda v: (
+                Book.objects.filter(pages=1) & Book.objects.exclude(title=v("value"), pages=2)
+            ),
+            id="negated-in-another-queryset",
+        ),
+        pytest.param(
+            lambda v: City.objects.filter(name="a") & City.objects.filter(country=v("value")),
+            id="missing-relation-in-another-queryset",
+        ),
         pytest.param(lambda v: Author.objects.filter(books__title=v("value")), id="reverse"),
         pytest.param(
             lambda v: Artist.objects.filter(songs__album__title=v("value")),
@@ -246,6 +257,33 @@ def test_every_plain_condition_on_the_relation_is_taken_on_oracle(condition):
     assert found == expected
 
 
+@pytest.mark.parametrize("backend", ["oracle", "postgresql"])
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda v: Book.objects.filter(Exact(TITLE, v("value"))), id="alone"),
+        pytest.param(
+            lambda v: Book.objects.filter(Exact(TITLE, v("value")), pages=1), id="with-another"
+        ),
+        pytest.param(lambda v: Book.objects.exclude(Exact(TITLE, v("value"))), id="negated"),
+        pytest.param(
+            lambda v: Book.objects.exclude(Exact(TITLE, v("value")), title__isnull=False),
+            id="negated-with-a-condition-like-djangos",
+        ),
+    ],
+)
+def test_a_comparison_built_by_hand_stays_what_filter_makes_of_it(build, backend):
+    # given: Django does not make IS NULL of an expression
+    wrapper = {
+        "oracle": fresh_wrapper(SERVERS["23.26"]),
+        "postgresql": make_wrapper("default"),
+    }[backend]
+    # when
+    expected, found = filter_and_declared(build, A, EMPTY, B, wrapper=wrapper)
+    # then
+    assert found == expected
+
+
 NEGATED_TWICE = (
     "AND",
     True,
@@ -267,6 +305,12 @@ NEGATED_TWICE = (
         pytest.param("filter", ("country__name__lt", "b"), id="text-by-size"),
         pytest.param("exclude", ("country", "a"), id="negated-key"),
         pytest.param("filter", NEGATED_TWICE, id="number-negated-twice"),
+        pytest.param("filter", ("country__size__range", (0, 2)), id="number-in-a-range"),
+        pytest.param("filter", ("country__size__in", [1, 2]), id="number-in-a-list"),
+        pytest.param("filter", ("country__rich", True), id="boolean"),
+        pytest.param("filter", ("country__area__gt", 1.0), id="float-by-size"),
+        pytest.param("exclude", ("country__area", 1.0), id="negated-number-that-may-be-null"),
+        pytest.param("exclude", ("country__area__lt", 2.0), id="negated-float-by-size"),
     ],
 )
 def test_a_condition_on_the_missing_relation_finds_the_rows_of_filter_on_oracle(kind, condition):
@@ -302,6 +346,7 @@ def test_the_rows_of_the_random_queries_have_the_relation_and_miss_it(model):
 
 
 NO_ANNOTATIONS = "annotate"
+TITLED = Book.objects.alias(t=F("title"))
 NO_CONSTRAINT = "not a foreign key with a constraint"
 NEVER_NULL = "a column that is never NULL"
 NOT_PLAIN = "an XOR, an expression, or a condition"
@@ -323,6 +368,28 @@ NOT_PLAIN = "an XOR, an expression, or a condition"
         ),
         pytest.param(
             NO_ANNOTATIONS,
+            lambda v: Book.objects.all() & TITLED.exclude(t=v("value")),
+            id="negated-alias-of-another-queryset",
+        ),
+        pytest.param(
+            NO_ANNOTATIONS,
+            lambda v: Book.objects.filter(pk=3) | TITLED.exclude(Q(t=v("value")), Q(pages=1)),
+            id="negated-alias-of-another-queryset-with-a-condition",
+        ),
+        pytest.param(
+            NO_ANNOTATIONS,
+            lambda v: Book.objects.all() & TITLED.exclude(Q(t=v("value")), Q(title__isnull=False)),
+            id="negated-alias-of-another-queryset-with-a-condition-like-djangos",
+        ),
+        pytest.param(
+            NO_ANNOTATIONS,
+            lambda v: (
+                City.objects.all() & City.objects.alias(n=F("country__name")).filter(n=v("value"))
+            ),
+            id="missing-relation-by-an-alias-of-another-queryset",
+        ),
+        pytest.param(
+            NO_ANNOTATIONS,
             lambda v: City.objects.filter(country=v("value")).annotate(flag=FLAG),
             id="condition-in-an-annotation",
         ),
@@ -341,6 +408,21 @@ NOT_PLAIN = "an XOR, an expression, or a condition"
                 r__name=v("value")
             ),
             id="filtered-relation",
+        ),
+        pytest.param(
+            NO_ANNOTATIONS,
+            lambda v: City.objects.filter(country=v("value")).annotate(
+                r=FilteredRelation("country")
+            ),
+            id="filtered-relation-after-the-filter",
+        ),
+        pytest.param(
+            NO_ANNOTATIONS,
+            lambda v: (
+                City.objects.all()
+                & City.objects.annotate(r=FilteredRelation("country")).filter(r__name=v("value"))
+            ),
+            id="filtered-relation-of-another-queryset",
         ),
         pytest.param(
             NO_CONSTRAINT,
@@ -385,6 +467,16 @@ NOT_PLAIN = "an XOR, an expression, or a condition"
             NOT_PLAIN,
             lambda v: City.objects.filter(country=v("value")).exclude(country__size=1),
             id="negated-number",
+        ),
+        pytest.param(
+            NOT_PLAIN,
+            lambda v: City.objects.filter(country=v("value")).exclude(country__size__range=(0, 2)),
+            id="negated-number-in-a-range",
+        ),
+        pytest.param(
+            NOT_PLAIN,
+            lambda v: City.objects.filter(country=v("value")).exclude(country__rich=True),
+            id="negated-boolean",
         ),
         pytest.param(
             NOT_PLAIN,

@@ -45,8 +45,8 @@ _LOOKUPS = frozenset({"exact", "gt", "gte", "lt", "lte"})
 _MODULES = frozenset({lookups.Exact.__module__, related_lookups.__name__})
 
 
-# The lookups whose conditions are false for a row that is missing. Not the ones that compare a number by size: for a
-# number the column cannot hold they are always true, without SQL.
+# The lookups whose conditions are false for a row that is missing. Not the ones that compare a whole number by size:
+# for a number the column cannot hold they are always true, without SQL.
 _PLAIN = frozenset(
     {
         lookups.Exact,
@@ -86,6 +86,14 @@ class Param(BaseExpression):
             raise ValueError(f"Param() takes a name to use as a keyword argument, not {name!r}")
         super().__init__(output_field=None)
         self.name = name
+        self.beside_columns_only = False
+
+    def resolve_expression(self, query: Any = None, *args: Any, **kwargs: Any) -> Any:
+        """``filter()`` calls this before it builds the comparison, with the query it is called on. Whether that one had
+        names that are no columns is noted here, because ``qs1 & qs2`` keeps the filters of ``qs2`` without them."""
+        resolved = super().resolve_expression(query, *args, **kwargs)
+        resolved.beside_columns_only = not (query.annotations or query._filtered_relations)
+        return resolved
 
     def __repr__(self) -> str:
         return f"Param({self.name!r})"
@@ -164,7 +172,9 @@ def _is_null(query: Any, lookup: Any, value: Any) -> Any:
     return None if made.lookup_name == lookup.lookup_name else made
 
 
-def _follow_is_null(query: Any, where: Any, index: int, name: str) -> tuple[Any, list[str], bool]:
+def _follow_is_null(
+    query: Any, where: Any, index: int, param: Param
+) -> tuple[Any, list[str], bool]:
     """What ``filter()`` builds otherwise around the ``IS NULL`` at ``index`` of ``where`` than around a comparison,
     which is what the query was built for: the condition of ``where`` that has to go, or None, the joins that may have
     to be outer ones, and whether a relation on the way may be missing.
@@ -184,9 +194,9 @@ def _follow_is_null(query: Any, where: Any, index: int, name: str) -> tuple[Any,
     negated = _is_negated(query.where, where)
     if not negated and not missing:
         return None, [], False
-    obstacle = _obstacle(query, column, missing, negated)
+    obstacle = _obstacle(query, param, column, missing, negated)
     if obstacle is not None:
-        raise _cannot_follow(name, obstacle)
+        raise _cannot_follow(param.name, obstacle)
     if not negated:
         return None, joins, True
     added = where.children[index + 1] if query.is_nullable(column.target) else None
@@ -211,10 +221,12 @@ def _cannot_follow(name: str, obstacle: str) -> ValueError:
     )
 
 
-def _obstacle(query: Any, column: Any, missing: set[str], negated: bool) -> str | None:
+def _obstacle(
+    query: Any, param: Param, column: Any, missing: set[str], negated: bool
+) -> str | None:
     """What keeps ``query`` from being one of the queries :func:`_follow_is_null` was read for, or None. ``missing``
     are the joins on the way to ``column`` that may find no row."""
-    if query.annotations or query._filtered_relations:
+    if query.annotations or query._filtered_relations or not param.beside_columns_only:
         # A filter on an alias of a column looks like one on the column, but Django adds nothing to it. A condition
         # in an annotation is built by the kind that the joins have at that moment.
         return "annotate(), alias() or an aggregate"
@@ -228,8 +240,8 @@ def _obstacle(query: Any, column: Any, missing: set[str], negated: bool) -> str 
         )
     if not _are_plain(query, query.where, missing):
         return (
-            "a relation that may be missing beside an XOR, an expression, or a condition on that relation that is no plain"
-            " comparison (a number that is negated or compared by size is none)"
+            "a relation that may be missing beside an XOR, an expression, or a condition on that relation that depends on"
+            " the kind of its join (such as a whole number compared by size, or a negated column that is never NULL)"
         )
     return None
 
@@ -420,11 +432,15 @@ def _check_lookup(lookup: Any) -> None:
 
 def _is_django_s_choice(lookup: Any) -> bool:
     """Whether ``filter(field__gte=...)`` built ``lookup``: with the column. The one of
-    ``filter(GreaterThanOrEqual(F("field"), ...))`` was built with an ``F``, which has no field to prepare a value. With
-    a column made by ``Field.get_col()`` it is only known by what ``resolve_expression()`` left, which a filter with a
-    keyword does not call."""
+    ``filter(GreaterThanOrEqual(F("field"), ...))`` was built with an ``F``, which has no field to prepare a value."""
     _path, args, _kwargs = lookup.deconstruct()
-    return bool(args) and isinstance(args[0], Col) and "is_summary" not in vars(lookup)
+    return bool(args) and isinstance(args[0], Col)
+
+
+def _is_built_by_hand(lookup: Any) -> bool:
+    """Whether ``lookup`` was given to ``filter()`` as an expression, with a column of ``Field.get_col()``. Django does
+    not make ``IS NULL`` of it, and adds nothing to it. Only an expression has what ``resolve_expression()`` leaves."""
+    return "is_summary" in vars(lookup)
 
 
 def fill(query: Any, values: Mapping[str, Any]) -> tuple[list[tuple[str, Any]], str | None]:
@@ -441,10 +457,11 @@ def fill(query: Any, values: Mapping[str, Any]) -> tuple[list[tuple[str, Any]], 
             name = lookup.rhs.name
             own = _lookup(type(lookup), lookup.lhs, name, values[name])
             filled.append((name, own))
-            is_null = _is_null(query, own, values[name])
+            by_hand = _is_built_by_hand(lookup)
+            is_null = None if by_hand else _is_null(query, own, values[name])
             if is_null is not None:  # `own` stays without a note, so that nothing is reused
                 where.children[index] = is_null
-                condition, joins, may_be_missing = _follow_is_null(query, where, index, name)
+                condition, joins, may_be_missing = _follow_is_null(query, where, index, lookup.rhs)
                 extra.append((where, condition))
                 outer += joins
                 missing = name if may_be_missing else missing

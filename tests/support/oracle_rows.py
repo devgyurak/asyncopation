@@ -24,6 +24,8 @@ class Country(models.Model):
     code = models.CharField(max_length=2, primary_key=True)
     name = models.CharField(max_length=10)
     size = models.IntegerField()
+    area = models.FloatField(null=True)
+    rich = models.BooleanField()
 
     class Meta:
         app_label = "oracle_tests"
@@ -198,6 +200,7 @@ ROOTS: dict[Model, Root] = {
             ("country__name__isnull", True), ("country__name__gt", "a"), ("country__name__in", ["a", "x"]),
             ("country__in", ["a", "b"]), ("country__size__isnull", True), ("home", "b"), ("home__isnull", False),
             ("home__name", "a"), ("home__size", 1), ("home__size__lt", HUGE), ("name", F("home__name")),
+            ("country__area", 1.0), ("country__area__gt", 1.0), ("country__area__in", [1.0, 2.0]), ("home__rich", True),
         ),
         relations=("country", "home"),
         refused_params=("home",),
@@ -205,6 +208,7 @@ ROOTS: dict[Model, Root] = {
             ("country__size", 1), ("country__size__gt", 1), ("country__size__lt", HUGE),
             ("name", F("country__name")), ("name", Coalesce(F("country__name"), Value("a"))),
             ("country__name", F("name")), ("home__size", F("country__size")), ("country__name__in", [F("name"), "a"]),
+            ("country__size__range", (0, 2)), ("country__size__in", [1, 2]), ("country__rich", True), ("country__rich", False),
         ),
     ),
     Street: Root(
@@ -305,14 +309,16 @@ def _queries(
 def _plain_queries(model: Model) -> st.SearchStrategy[Any]:
     root = ROOTS[model]
     tree = _conditions(root.params, root.plain, ("AND", "OR"))
-    return _queries(model, root.params, tree, ("filter", "exclude"))
+    return _queries(model, root.params, tree, ("filter", "exclude") * 3 + ("and", "or"))
 
 
 def _any_queries(model: Model) -> st.SearchStrategy[Any]:
     root = ROOTS[model]
     params = root.params + root.refused_params
     tree = _conditions(params, root.plain + root.others, ("AND", "OR", "AND", "OR", "XOR"))
-    kinds = ("filter", "exclude") * 8 + ("alias", "case", "count", "relation", "case_filter")
+    kinds = ("filter", "exclude") * 8 + (
+        "alias", "case", "count", "relation", "case_filter", "and", "or", "and_alias", "or_alias",
+    )  # fmt: skip
     return _queries(model, params, tree, kinds)
 
 
@@ -344,7 +350,13 @@ def _step(queryset: Any, number: int, kind: str, tree: Any, relation: str, v: An
         return queryset.filter(_q(tree, v))
     if kind == "exclude":
         return queryset.exclude(_q(tree, v))
+    if kind in ("and", "or"):  # another QuerySet, with a filter of its own
+        other = queryset.model._default_manager.exclude(_q(tree, v))
+        return queryset & other if kind == "and" else queryset | other
     name = f"extra{number}"
+    if kind in ("and_alias", "or_alias"):  # the alias is gone, and the filter on it stays
+        other = _step(queryset.model._default_manager.all(), number, "alias", tree, relation, v)
+        return queryset & other if kind == "and_alias" else queryset | other
     if kind == "alias":  # a filter on it looks like one on the column
         column = f"{relation}__name" if number % 2 else ROOTS[queryset.model].params[0]
         return queryset.alias(**{name: F(column)}).exclude(Q((name, v("empty"))) & _q(tree, v))
@@ -396,6 +408,10 @@ def _value(field: Any, number: int, rows: Rows, rnd: random.Random) -> Any:
         return CODES[number] if field.primary_key else rnd.choice(NAMES)
     if isinstance(field, models.GenericIPAddressField):
         return rnd.choice("ab")
+    if isinstance(field, models.BooleanField):
+        return rnd.randrange(2)
+    if field.null:
+        return rnd.choice((None, 1, 2))
     return number if field.primary_key else rnd.randrange(len(CODES))
 
 

@@ -602,14 +602,18 @@ REUSED: Pins = {
     ("db/models/lookups.py", "Range"): ("bd0d9bf1d1058b69",),
     ("db/models/lookups.py", "Regex"): ("07977201f528d31e",),
     ("db/models/lookups.py", "IRegex"): ("7b798abf51673ea1",),
-    # What tells a lookup that was built by hand: a filter with a keyword does not resolve its own.
+    # What tells a lookup that was built by hand: a filter with a keyword does not resolve its own. `Param` notes there
+    # what the query has when `resolve_lookup_value()` resolves it, before the comparison is built.
     ("db/models/expressions.py", "BaseExpression.resolve_expression"): ("bbc8a6689e5b9ac5",),
-    # The joins of `qs1 | qs2`, and those that are made while the query is compiled.
+    # A condition in an expression chooses its own joins, not those of the filters.
+    ("db/models/query_utils.py", "Q.resolve_expression"): ("625da59c57afff3c",),
+    # What `qs1 & qs2` keeps of `qs2`: its filters and joins, not its annotations.
     ("db/models/sql/query.py", "Query.combine"): (
         "057079d477098784",
         # Django main, reviewed 2026-12-27: only `extra()` is gone.
         "e6c5ba3d7300ce20",
     ),
+    # The joins that are made while the query is compiled.
     ("db/models/sql/compiler.py", "SQLCompiler.get_related_selections"): ("3a85b8cb3ef5f42c",),
     ("db/models/sql/compiler.py", "SQLCompiler.find_ordering_name"): (
         "7f1237708da7f6d2",

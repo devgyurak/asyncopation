@@ -9,7 +9,7 @@
   evaluations, not once for each) and Decision 5 (`declare()` is the later caching it announces, for declared queries only), and [ADR-0006](0006-public-api-attachment.md) (a third way to evaluate a QuerySet, beside
   `aq()` and `aobjects`). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-26 (#147, PR #150) - Decision 8 (a QuerySet or manager class with a `get()` or `first()` of its own is refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
-- Amended: 2026-12-27 (#157, PR #163) - Decision 4 and Consequences (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), and 2026-12-27 (only plain queries follow `""` in a negated filter and for a relation that may be missing; asked for in the session that wrote PR #163); architect verdict: APPROVE WITH CHANGES for a version that refused both (architect review 2026-12-27); the present rule: see the reviews of PR #163
+- Amended: 2026-12-27 (#157, PR #163) - Decision 4, Consequences and Validation (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), and 2026-12-27 (only plain queries follow `""` in a negated filter and for a relation that may be missing; asked for in the session that wrote PR #163); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27 of the plain-query rule at 05ded762, required changes applied)
 
 ## Context
 Building a QuerySet and compiling it is most of the CPU time of a small read: for `aget(pk=...)` more than the driver and the
@@ -67,23 +67,27 @@ Option C.
      and an inner join for a comparison, which would lose the rows without the related object. Django's `Query.promote_joins()` makes the
      joins on the way outer ones. A filter on the key has no join of its own, but `select_related()` or the ordering may use the one it left.*
 
-   *This was read and tested for plain queries only, so only they follow `""`. A filter that is not negated, on relations that are always
-   there, follows it in every query, because nothing but the lookup changes. In the other cases `ValueError` tells to use `filter()` for this value:*
-   - *A negated filter: no `annotate()`, `alias()`, aggregate or `FilteredRelation` in the query. A filter on an alias of a column looks like
-     one on the column, but Django adds nothing to it.*
-   - *A relation that may be missing: the same, and no `select_for_update()`, no XOR, no relation in the query but a `ForeignKey` or a
-     `OneToOneField` of Django with a constraint in the database (checked after the compilation, which adds the joins of
-     `select_related()` and of the ordering), and only conditions that compare a column with a value. A condition on that relation, or on its key,
-     is one that is false for a missing row: a comparison, a pattern, a range or a list for a text or a date, an equal key or number, or
-     `isnull`. A number that is negated or compared by size is none: Django adds `IS NOT NULL` to the first only if the join is an outer
-     one at that moment, and leaves the second out when the column cannot hold the number. Nor is another negated column that is never NULL.*
+   *A filter that is not negated, on relations that are always there, follows `""` in every query, because nothing but the lookup changes. The two
+   cases above were read and tested for plain queries only. In any other query they raise `ValueError`, which tells to use `filter()` for this value:*
+   - *A negated filter: no `annotate()`, `alias()`, aggregate or `FilteredRelation` in the query it was written in. A filter on an alias of a
+     column looks like one on the column, but Django adds nothing to it. `qs1 & qs2` keeps that filter of `qs2` without its alias, so `Param`
+     notes what the query had when the filter was built.*
+   - *A relation that may be missing: the same, and*
+     - *no `select_for_update()`: the outer join would lock other rows;*
+     - *no XOR, and only conditions that compare a column with a value;*
+     - *no relation in the query but a `ForeignKey` or a `OneToOneField` of Django with a constraint in the database. This is checked after the
+       compilation, which adds the joins of `select_related()` and of the ordering;*
+     - *no condition on that relation, or on its key, that depends on the kind of the join. Refused are a whole number or a key compared by size
+       (`__gt`, `__gte`, `__lt`, `__lte`): Django leaves the first out when the column cannot hold the number; and every negated comparison with a column that is
+       never NULL (a number, a date, a boolean), to which Django adds `IS NOT NULL` only if the join is an outer one at that moment. Followed are
+       the other comparisons, patterns, ranges and lists, also of numbers, and the negated ones of a column that may be NULL.*
 
    *The rows are those of `filter()`. The SQL may have another kind of join where that makes no difference to the rows, mostly an outer
    join for an inner one, which costs time, and an expression in `Meta.ordering` or `order_by()` may have an `IS NOT NULL` more. It is
-   assumed that a key with a constraint has its row.*
+   assumed that a key with a constraint has its row, and that a model with `managed = False` has the constraints its fields name.*
 
-   *A comparison built by hand with a column of `Field.get_col()` is refused by `declare()`, as the one with an `F()` is: Django does not turn
-   its `""` into `IS NULL`.*
+   *A comparison built by hand with a column of `Field.get_col()` stays `= ''` on Oracle, as with `filter()`: Django makes `IS NULL`
+   only of a filter with a keyword.*
 
    *Rejected: naming what is refused and following everything else (a version of PR #163). The reviews found six kinds of query
    with wrong rows and no error in it. A query that is refused without need can be allowed later. Also rejected: refusing `""` in every negated
@@ -120,8 +124,8 @@ Option C.
   and the compiler methods this rests on are pinned by AST and must be read again at every upgrade.
 - A project whose own field classes appear in constants or expressions gains nothing for those queries, also when the field reads
   nothing. A wrong row would be worse than a slow query.
-- *Added 2026-12-27 (#157, PR #163): with Oracle as the `default` database, a declared query that is not a plain one (Decision 4) raises
-  `ValueError` for `""`, while it works on the other databases. Other queries may be slower for `""` than with `filter()`, by an outer join.
+- *Added 2026-12-27 (#157, PR #163): with Oracle as the `default` database, a negated filter, or one on a relation that may be
+  missing, raises `ValueError` for `""` in a query that is not a plain one (Decision 4), while it works on the other databases. Other queries may be slower for `""` than with `filter()`, by an outer join.
   The rule rests on what `filter()` builds; the functions of Django that decide it are pinned.*
 - One more public API to keep. Support for lists is the first candidate to add.
 
@@ -132,7 +136,7 @@ Option C.
 - `tests/unit/query/test_declared.py`: what is refused, what is kept for what, the active time zone in every part of a query, every way
   of Decision 6 in which code of the project reads the context, eight threads that compile the same query, what is left in memory.
 - `tests/unit/django_drift`: the AST of what Decisions 2, 3, 4 and 6 rest on.
-- `tests/unit/compile/test_oracle_empty_strings.py`: `""` on Oracle against `filter()`: the SQL of each kind of filter, what is refused, and the
+- *Added 2026-12-27 (#157, PR #163):* `tests/unit/compile/test_oracle_empty_strings.py`: `""` on Oracle against `filter()`: the SQL of each kind of filter, what is refused, and the
   rows of random queries (the statements run on SQLite, on data with NULL for `""`): plain ones, which may not be refused, and others,
-  which may be, but may not find other rows.
+  which may be, but may not find other rows. No Oracle server has run these statements yet: ADR-0024 (Validation) asks for that.
 - `make bench-micro`, cases `declared_aget` and `declared_list20`.

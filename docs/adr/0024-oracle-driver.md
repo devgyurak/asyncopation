@@ -5,7 +5,7 @@
 - Deciders: maintainer (@devgyurak) - accepted on 2026-12-27 for PR #162, the host name lookup (Consequences) included
 - Architect review: APPROVE (2026-12-26, third round, after APPROVE WITH CHANGES twice); the required changes are in this text: the pool and `terminate()`,
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
-- Amended: 2026-12-27 (#157, PR #163) - Decision 10 (a declared query compared with `""` is `IS NULL` now); approved by: maintainer (@devgyurak), 2026-12-27; architect verdict: as in ADR-0020
+- Amended: 2026-12-27 (#157, PR #163) - Decision 10 and Validation (a declared query compared with `""` is `IS NULL` now); approved by: maintainer (@devgyurak), 2026-12-27; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27 of the plain-query rule at 05ded762, required changes applied)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
@@ -160,6 +160,8 @@ They are written into those ADRs by the pull request that brings the code, and d
   Decisions 2 and 5; the pool with waiters after several cancels; drift pins of everything reused, in `docs/django-api-ledger.toml`.
 - `tests/integration` with `ASYNCOPATION_DB=oracle`: the differential suite, writes, `async_atomic`, streams and `raw()`; a forward prefetch with
   1001 keys on 23.
+- *Added 2026-12-27 (#157, PR #163):* the same, in the pull request that brings the reads: declared queries compared with `""` find the rows of
+  `filter()` on the server, for negated filters, relations that may be missing and keys, and the refused ones raise.
 - Cancels: once, twice and on every step of the loop, for every kind of call of Decision 7, inside and outside a transaction, and during acquire,
   return and `close()`; all tasks at once. The task ends within 1 s, the next statement of another task gives the right answer, nothing of the
   transaction stays, and no task of ours leaves an unread error. The loop's exception handler may be

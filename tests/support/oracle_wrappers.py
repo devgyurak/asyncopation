@@ -56,6 +56,9 @@ NOT_PORTED = frozenset(
         "oracledb_version", "__init__",
     }
 )  # fmt: skip
+# Left out as well, but not in Django 6.1. Django main, reviewed 2026-12-27: `is_cluster` asks the server, for the list
+# of Django's own tests to skip.
+LATER_NOT_PORTED = frozenset({"is_cluster"})
 INJECTED = frozenset(
     {"oracle_version", "operators"}
 )  # pattern_ops is no class attribute of Django's
@@ -134,7 +137,7 @@ def ported_names() -> set[str]:
 
 
 def accounted_members() -> set[str]:
-    return ported_names() | COMPOSED | NOT_PORTED
+    return ported_names() | COMPOSED | NOT_PORTED | (LATER_NOT_PORTED & django_members())
 
 
 def _observe(read: Callable[[], Any]) -> tuple[Any, ...]:

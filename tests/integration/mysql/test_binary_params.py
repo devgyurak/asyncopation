@@ -76,6 +76,22 @@ async def test_bytes_after_an_introducer_round_trip_in_every_charset(
 
 
 @CHARSETS
+@MODES
+@pytest.mark.parametrize(
+    "sql", ["SELECT _binary %(a)s, %(a)s", "SELECT _binary%(a)s"], ids=["blank", "no-blank"]
+)
+async def test_named_bytes_after_an_introducer_round_trip_in_every_charset(
+    django_db_setup, options, charset, sql
+):
+    # when
+    result = await selected_back(
+        {**options, "charset": charset}, EVERY_BYTE_BEFORE_A_QUOTE, as_dict=True, sql=sql
+    )
+    # then
+    assert result == EVERY_BYTE_BEFORE_A_QUOTE
+
+
+@CHARSETS
 async def test_execute_many_stores_every_byte_in_front_of_a_quote(binary_table, charset):
     # given
     values = [EVERY_BYTE_BEFORE_A_QUOTE, b"\\"]
@@ -157,7 +173,7 @@ async def test_bytearray_and_memoryview_round_trip_as_bytes(django_db_setup, opt
 @MODES
 async def test_a_named_dict_parameter_round_trips(django_db_setup, options):
     # when
-    result = await selected_back(options, TRICKY, as_dict=True)
+    result = await selected_back(options, TRICKY, as_dict=True, sql="SELECT %(a)s")
     # then
     assert result == TRICKY
 

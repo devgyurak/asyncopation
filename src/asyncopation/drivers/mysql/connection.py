@@ -675,6 +675,7 @@ def _format(raw: Any, cursor: Any, sql: str, params: Params) -> bytes:
 # with any blanks, also none.
 _CONVERSION = re.compile(r"%%|(\b_binary\s*)?%[^%]", re.IGNORECASE)
 _INTRODUCED = re.compile(r"\b_binary\s*%", re.IGNORECASE)
+_NAMED_CONVERSION = re.compile(r"%%|\b_binary\s*(%\(([^()]*)\)s)", re.IGNORECASE)
 
 
 def _without_second_introducer(sql: str, prepared: Params) -> Params:
@@ -695,8 +696,24 @@ def _without_second_introducer(sql: str, prepared: Params) -> Params:
     return tuple(values)
 
 
+def _without_named_introducers(sql: str, prepared: dict[str, Any]) -> str:
+    """The same for named parameters. A name can occur with and without an introducer, so here the
+    statement loses its introducer and the binary value keeps its own."""
+
+    def conversion(match: re.Match[str]) -> str:
+        value = prepared.get(match[2]) if match[1] else None
+        introduced = type(value) is bytes or (
+            type(value) is SqlLiteral and value.text.startswith(_INTRODUCER)
+        )
+        return match[1] if introduced else match[0]
+
+    return _NAMED_CONVERSION.sub(conversion, sql)
+
+
 def _format_prepared(cursor: Any, sql: str, prepared: Params) -> str:
     try:
+        if isinstance(prepared, dict):
+            return cursor.mogrify(_without_named_introducers(sql, prepared), prepared)
         return cursor.mogrify(sql, _without_second_introducer(sql, prepared))
     except TypeError as exc:
         raise ProgrammingError(str(exc)) from exc

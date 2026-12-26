@@ -34,6 +34,7 @@ from tests.support.mysql_binary import (
     prepare,
     rendered,
     rendered_numbers,
+    without_named_introducers,
     without_second_introducer,
     wrap_in_dict,
     wrap_in_list,
@@ -182,6 +183,27 @@ def test_a_hexadecimal_literal_after_an_introducer_gets_no_second_one():
     result = without_second_introducer("VALUES (_binary %s, %s, _binary %s)", params)
     # then
     assert result == [" X'61'", "_binary X'62'", "_binary c"]
+
+
+@pytest.mark.parametrize("encoding", ["utf8", "gbk"])
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT _binary %(a)s, %(a)s", "SELECT %(a)s, %(a)s"),
+        ("SELECT _BINARY%(a)s", "SELECT %(a)s"),
+        ("SELECT _binary %(text)s, _binary %(list)s", "SELECT _binary %(text)s, _binary %(list)s"),
+        ("SELECT _binary %(missing)s", "SELECT _binary %(missing)s"),
+        ("SELECT x_binary %(a)s, '_binary %%(a)s'", "SELECT x_binary %(a)s, '_binary %%(a)s'"),
+    ],
+    ids=["twice", "no-blank", "not-binary", "missing", "no-introducer"],
+)
+def test_the_statement_loses_its_introducer_before_a_named_binary_value(encoding, sql, expected):
+    # when
+    result = without_named_introducers(
+        sql, {"a": b"x", "text": "_binary t", "list": [b"x"]}, encoding=encoding
+    )
+    # then
+    assert result == expected
 
 
 def test_default_mode_prepares_dict_values_by_key():

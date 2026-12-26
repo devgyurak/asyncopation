@@ -62,6 +62,13 @@ def format_with(value: Any, sql: str) -> str:
     return _format(FakeRaw(no_backslash_escapes=False), FakeCursor(), sql, [value]).decode()
 
 
+def without_named_introducers(sql: str, params: dict[str, Any], *, encoding: str = "utf8") -> str:
+    """The statement that the prepared named `params` are formatted into."""
+    from asyncopation.drivers.mysql.connection import _without_named_introducers
+
+    return _without_named_introducers(sql, prepare(params, encoding=encoding))
+
+
 def without_second_introducer(sql: str, params: Any) -> list[Any]:
     """The parameters as they are formatted into `sql`: the text of a literal, else the value."""
     from asyncopation.drivers.mysql.connection import _without_second_introducer
@@ -128,14 +135,11 @@ async def drop_binary_table() -> None:
 async def selected_back(
     options: dict[str, Any], value: Any, *, as_dict: bool = False, sql: str = "SELECT %s"
 ) -> Any:
-    """`SELECT <param>` (or `sql`) through the driver (positional, or a named dict parameter)."""
+    """`SELECT <param>` (or `sql`) through the driver; with `as_dict` the parameter is named `a`."""
     from tests.support.mysql_env import open_my_driver
 
     async with open_my_driver(options=options) as driver, driver.connection() as conn:
-        if as_dict:
-            rows = await conn.fetch_all("SELECT %(a)s", {"a": value})
-        else:
-            rows = await conn.fetch_all(sql, (value,))
+        rows = await conn.fetch_all(sql, {"a": value} if as_dict else (value,))
     return rows[0][0]
 
 

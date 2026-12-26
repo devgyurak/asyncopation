@@ -5,7 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Fixed
-- A declared query compared with `""` does what `filter()` does when Oracle is the project's `default` database, where an empty string is NULL: `IS NULL`, with the same rows. Only a filter on a relation that may be missing, in a query with an XOR (`^`), raises `ValueError` for `""`. Nothing changes for other projects (#157, #163).
+- A declared query compared with `""` does what `filter()` does when Oracle is the project's `default` database, where an empty string is NULL: `IS NULL`, with the same rows. A filter on a relation that may be missing raises `ValueError` for `""` if the query also has an XOR (`^`), or a negated condition on a column of that relation that is never NULL, such as a number. Nothing changes for other projects (#157, #163).
 
 ## [0.1.1] - 2026-12-26
 

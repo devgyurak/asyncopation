@@ -1315,13 +1315,6 @@ reason = "The chunk size of `delete_batch` / `update_batch` (100 pks per stateme
 verified_against = "6.1.4"
 
 [[internal]]
-module = "django.db.models.sql.constants"
-names = ["LOUTER"]
-used_by = ["src/asyncopation/_django/params.py"]
-reason = "The join type of a relation that may be missing: Django adds `IS NOT NULL` to a negated comparison behind one (ADR-0020 Decision 4)"
-verified_against = "6.1.4"
-
-[[internal]]
 module = "django.db.models.sql.query"
 names = ["Query"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/params.py"]
@@ -1382,9 +1375,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.datastructures.Join"
-names = ["join_field", "join_type", "nullable", "parent_alias", "table_alias"]
+names = ["join_field", "nullable", "parent_alias", "table_alias"]
 used_by = ["src/asyncopation/_django/params.py"]
-reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020); the `parent_alias` chain gives the joins that `IS NULL` needs as outer ones, `nullable` and `join_type` whether a row may be missing (ADR-0020 Decision 4)"
+reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020); the `parent_alias` chain gives the joins that `IS NULL` needs as outer ones, `nullable` whether a row may be missing (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]

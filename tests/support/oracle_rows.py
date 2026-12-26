@@ -13,6 +13,7 @@ from typing import Any
 
 from django.db import models
 from django.db.models import Q
+from hypothesis import reject
 from hypothesis import strategies as st
 
 from tests.support.oracle_wrappers import Build, filter_and_declared
@@ -21,6 +22,7 @@ from tests.support.oracle_wrappers import Build, filter_and_declared
 class Country(models.Model):
     code = models.CharField(max_length=2, primary_key=True)
     name = models.CharField(max_length=10)
+    size = models.IntegerField()
 
     class Meta:
         app_label = "oracle_tests"
@@ -59,6 +61,7 @@ class Host(models.Model):
 
     ip = models.GenericIPAddressField()
     name = models.CharField(max_length=10)
+    size = models.IntegerField()
     parent = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
 
     class Meta:
@@ -115,29 +118,32 @@ ROOTS: dict[type[models.Model], tuple[tuple[str, ...], Conditions, tuple[str, ..
     City: (
         ("name", "country", "country__name", "home", "home__name"),
         (("name", "a"), ("name__isnull", False), ("country", "a"), ("country__isnull", False), ("country__name", "a"),
-         ("country__name__isnull", True), ("home", "b"), ("home__isnull", False), ("home__name", "a")),
+         ("country__name__isnull", True), ("home", "b"), ("home__isnull", False), ("home__name", "a"),
+         ("country__size", 1), ("country__size__gt", 1), ("home__size", 1)),
         ("country", "home"),
     ),
     Street: (
         ("name", "city__name", "city__country", "city__country__name", "city__home"),
         (("name", "a"), ("city__name", "a"), ("city__name__isnull", False), ("city__country", "a"),
-         ("city__country__isnull", True), ("city__country__name", "a"), ("city__home__name", "b")),
+         ("city__country__isnull", True), ("city__country__name", "a"), ("city__home__name", "b"),
+         ("city__country__size", 1), ("city__country__size__isnull", True)),
         ("city__country", "city__home"),
     ),
     Host: (
         ("ip", "parent__ip", "name", "parent__name"),
         (("ip", "a"), ("ip__isnull", False), ("parent__ip", "a"), ("parent__ip__isnull", False), ("parent__name", "a"),
-         ("name__isnull", True)),
+         ("name__isnull", True), ("size", 1), ("parent__size", 1), ("parent__size__isnull", False),
+         ("parent__parent__size", 1)),
         ("parent",),
     ),
     Hut: (
         ("country", "country_code", "country__name"),
-        (("country_code", "a"), ("country__name", "a"), ("country_code__isnull", False)),
+        (("country_code", "a"), ("country__name", "a"), ("country__size", 1), ("country_code__isnull", False)),
         ("country",),
     ),
     Spot: (
         ("zone", "zone__country", "zone__country__name"),
-        (("zone__country", "a"), ("zone__country__name", "a"), ("zone__country__isnull", False)),
+        (("zone__country", "a"), ("zone__country__name", "a"), ("zone__country__size", 1), ("zone__country__isnull", False)),
         ("zone__country",),
     ),
 }  # fmt: skip
@@ -238,10 +244,13 @@ def _rows(connection: sqlite3.Connection, statement: tuple[str, tuple[Any, ...]]
 
 def rows_of_filter_and_declared(spec: Any, seeds: range) -> tuple[list[Any], list[Any]]:
     """For each of ``seeds``, the rows of ``filter()`` and of the declared query, which was evaluated with other
-    values before."""
-    expected, found = filter_and_declared(
-        build_of(spec), {"empty": "a", "full": "b"}, {"empty": "", "full": "a"}
-    )
+    values before. A query that is refused is no example: other tests say which ones are."""
+    try:
+        expected, found = filter_and_declared(
+            build_of(spec), {"empty": "a", "full": "b"}, {"empty": "", "full": "a"}
+        )
+    except ValueError:
+        reject()
     databases = [database(seed) for seed in seeds]
     try:
         return [_rows(db, expected[1]) for db in databases], [

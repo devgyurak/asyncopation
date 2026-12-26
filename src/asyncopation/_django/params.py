@@ -20,7 +20,6 @@ from django.db.models.expressions import BaseExpression, Col, OrderBy
 from django.db.models.fields import related_lookups
 from django.db.models.functions.datetime import TimezoneMixin
 from django.db.models.lookups import Exact, Lookup
-from django.db.models.sql.constants import LOUTER
 from django.db.models.sql.datastructures import Join
 from django.db.models.sql.query import Query
 
@@ -145,31 +144,47 @@ def _follow_is_null(query: Any, where: Any, index: int, name: str) -> tuple[Any,
       ``IS NULL`` needs an outer one. The relation whose key the column is counts too: its join is not in the filter,
       but another part of the query (``select_related()``, the ordering) takes it as the filter left it. An outer
       join is never wrong: every other condition that made Django choose an inner join is false for a missing row.
-      Not so in an XOR, where Django 6.1 chooses an inner join that loses rows.
+
+    ``ValueError`` where the conditions themselves depend on the kind of join (:func:`_depends_on_the_join`).
     """
     column = where.children[index].lhs
     joins = [*_joins_to(query, column.alias), *_joins_over(query, column.alias, column.target)]
-    if any(query.alias_map[alias].nullable for alias in joins) and _has_xor(query.where):
+    missing = {alias for alias in joins if query.alias_map[alias].nullable}
+    negated = _is_negated(query.where, where)
+    is_added = query.is_nullable(column.target)
+    if missing and (
+        (negated and not is_added) or _depends_on_the_join(query, query.where, missing)
+    ):
         raise ValueError(
             f"{name} is an empty string, which is NULL on Oracle: for a relation that may be missing, in a query with"
-            " an XOR, that is another query (use filter() for it)"
+            " an XOR or with a negated condition on a column of it that is never NULL, that is another query (use"
+            " filter() for it)"
         )
-    if not _is_negated(query.where, where):
+    if not negated:
         return None, joins
-    if query.is_nullable(column.target) or query.alias_map[column.alias].join_type == LOUTER:
-        for added in where.children[index + 1 : index + 2]:
-            if _is_not_null(added, column):
-                return added, []
-    return None, []
+    return (where.children[index + 1] if is_added else None), []
 
 
-def _is_not_null(node: Any, column: Any) -> bool:
-    return (
-        getattr(node, "lookup_name", None) == "isnull"
-        and node.rhs is False
-        and isinstance(node.lhs, Col)
-        and (node.lhs.alias, node.lhs.target.column) == (column.alias, column.target.column)
-    )
+def _depends_on_the_join(query: Any, node: Any, missing: set[str], negated: bool = False) -> bool:
+    """Whether Django builds the where tree ``node`` by the kind that the joins ``missing`` have at that moment. For an
+    XOR it chooses them by the number of conditions, and Django 6.1 loses rows. To a negated comparison with a
+    column that is never NULL it adds ``IS NOT NULL`` only behind a join that is an outer one just then."""
+    if node.connector == Q.XOR:  # ty: ignore[missing-attribute]
+        return True
+    negated = negated != node.negated
+    for child in node.children:
+        if hasattr(child, "children"):
+            if _depends_on_the_join(query, child, missing, negated):
+                return True
+        elif negated and getattr(child, "lookup_name", None) != "isnull":
+            for column in _flat(child):
+                if (
+                    isinstance(column, Col)
+                    and not query.is_nullable(column.target)
+                    and not missing.isdisjoint(_joins_to(query, column.alias))
+                ):
+                    return True
+    return False
 
 
 def _joins_to(query: Any, alias: str) -> Iterator[str]:
@@ -188,12 +203,6 @@ def _joins_over(query: Any, alias: str, field: Any) -> Iterator[str]:
                 if local is field:
                     yield join.table_alias
                     yield from _joins_over(query, join.table_alias, remote)
-
-
-def _has_xor(node: Any) -> bool:
-    return node.connector == Q.XOR or any(  # ty: ignore[missing-attribute]
-        _has_xor(child) for child in node.children if hasattr(child, "children")
-    )
 
 
 def _is_negated(node: Any, wanted: Any, negated: bool = False) -> bool:

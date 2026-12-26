@@ -68,8 +68,14 @@ Option C.
      joins on the way outer ones. A filter on the key has no join of its own, but `select_related()` or the ordering may use the one it left.*
 
    *The rows are those of `filter()`; the SQL may have an outer join where `filter()` has an inner one because of another condition. That
-   condition is false for a missing row, so the outer join only costs time. An XOR is the exception: Django 6.1 chooses an inner join there
-   that loses rows itself. `""` for a relation that may be missing, in a query with an XOR anywhere in its filters, raises `ValueError`.*
+   condition is false for a missing row, so the outer join only costs time.*
+
+   *For a relation that may be missing, `""` still raises `ValueError` in a query where Django builds the conditions by the kind the join
+   has at that moment, which the declared QuerySet no longer tells:*
+   - *An XOR anywhere in the filters. Django 6.1 chooses an inner join there that loses rows itself.*
+   - *A negated condition on a column of that relation that is never NULL, such as a number: `filter(country="").exclude(country__size=1)`.
+     Django adds `IS NOT NULL` to it only if the join is an outer one just then, and nested conditions change that on the way. Adding the
+     condition ourselves was rejected: the where tree does not tell a comparison from one with an annotation, to which Django adds nothing.*
 
    *Rejected: refusing `""` in both kinds of filter (the first version of PR #163). It broke queries that work on the other databases, for a
    value that users type often. Also rejected: copying the join counts of Django's `JoinPromoter` to get the same SQL.*
@@ -104,8 +110,9 @@ Option C.
   and the compiler methods this rests on are pinned by AST and must be read again at every upgrade.
 - A project whose own field classes appear in constants or expressions gains nothing for those queries, also when the field reads
   nothing. A wrong row would be worse than a slow query.
-- *Added 2026-12-27 (#157, PR #163): with Oracle as the `default` database, a declared query with an XOR and a relation that may be
-  missing raises `ValueError` for `""`, while it works on the other databases. Other queries may be slower for `""` than with `filter()`, by
+- *Added 2026-12-27 (#157, PR #163): with Oracle as the `default` database, a declared query on a relation that may be missing raises
+  `ValueError` for `""` when it also has an XOR, or a negated condition on a column of that relation that is never NULL, while it works on the
+  other databases. Other queries may be slower for `""` than with `filter()`, by
   an outer join. The repair rests on where Django puts the added condition and on `promote_joins()`; both are pinned.*
 - One more public API to keep. Support for lists is the first candidate to add.
 

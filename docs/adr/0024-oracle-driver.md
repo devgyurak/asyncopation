@@ -206,7 +206,7 @@ They are written into those ADRs by the pull request that brings the code, and d
   called only for an error raised in python-oracledb's `data_received()`, and that connection is not lent again.
 - *Added 2026-12-27 (#157, PR #165):* the read tests of the other databases run on Oracle, except for what it refuses: JSON `contains`,
   `select_for_update()` with a slice, the order that Django writes into the parts of a union, and in the random queries the order by an NCLOB and
-  `only()` or `defer()` beside some annotations. Two equal errors compare nothing. For the same reason the models that every query uses have JSON and one text in an `NVARCHAR2`
+  `only()` or `defer()` beside a `COUNT(DISTINCT ...)` and an expression with a value. Two equal errors compare nothing. For the same reason the models that every query uses have JSON and one text in an `NVARCHAR2`
   without a check there (`harness/catalog/fields.py`); `FieldZoo` and `Comment` keep the NCLOB. `tests/integration/oracle/test_reads_live.py` has the
   refused queries and compares the errors.
 - *Added 2026-12-27 (#157, PR #164):* unit: a cancel that leaves one or two answers unread closes the connection although the rollback succeeded; a call

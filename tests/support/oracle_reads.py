@@ -117,8 +117,8 @@ REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "grouped-text": lambda: Comment.objects.annotate(n=Count("content_type")),
     "union-of-texts": lambda: Comment.objects.order_by().union(Comment.objects.order_by()),
     "ordered-by-a-text": lambda: Comment.objects.order_by("body"),
-    "group-with-a-value-in-an-expression": lambda: Book.objects.only("title").annotate(
-        double_pages=F("pages") * 2, n_tags=Count("tags")
+    "distinct-count-beside-a-value-in-the-group": lambda: Book.objects.only("title").annotate(
+        double_pages=F("pages") * 2, n_tags=Count("tags", distinct=True)
     ),
     "union-of-ordered-parts": lambda: Tag.objects.filter(pk=1).union(Tag.objects.filter(pk=2)),
     "comparison-with-a-long-text": lambda: FieldZoo.objects.filter(text="zero"),
@@ -134,7 +134,7 @@ REFUSED_WITH: dict[str, tuple[str, str]] = {
     "grouped-text": (_DATABASE, "ORA-22848"),
     "union-of-texts": (_DATABASE, "ORA-22848"),
     "ordered-by-a-text": (_DATABASE, "ORA-22848"),
-    "group-with-a-value-in-an-expression": (_DATABASE, "ORA-00979"),
+    "distinct-count-beside-a-value-in-the-group": (_DATABASE, "ORA-00979"),
     "union-of-ordered-parts": (_DATABASE, "ORA-00907"),
     "comparison-with-a-long-text": (_DATABASE, "ORA-"),
     "json-contains": (_DJANGO, "contains lookup is not supported"),

@@ -91,6 +91,7 @@ class FakeCursor:
         return self
 
     def __exit__(self, *exc_info: object) -> None:
+        self.connection._verify_connected()  # python-oracledb's does, and `close()` does not
         self.close()
 
 

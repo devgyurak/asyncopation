@@ -129,7 +129,7 @@ async def cancelled_lock_wait(*, times: int, in_transaction: bool) -> LockWait:
             async with driver.connection() as connection:
                 rows = await connection.fetch_all("SELECT %s FROM DUAL", ["mine"])
         assert await admin.sessions_left() == 0
-    value = django_sync((f"SELECT whole FROM {TABLE}", None))[0][0][0]
+    ((value,),) = (await asyncio.to_thread(django_sync, (f"SELECT whole FROM {TABLE}", None)))[0]
     return LockWait(took, rows[0][0], value)
 
 
@@ -451,7 +451,7 @@ async def cancel_storm(
             if isinstance(outcome, asyncio.CancelledError):
                 storm.cancelled += 1
             elif outcome is not None:
-                storm.other_errors.append(repr(outcome))
+                storm.other_errors.append(f"{type(outcome).__name__}: {outcome}")
             async with driver.connection() as connection:
                 answer = await connection.fetch_all("SELECT %s FROM DUAL", [number])
             if answer != [(number,)]:

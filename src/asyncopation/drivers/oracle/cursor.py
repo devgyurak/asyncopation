@@ -19,7 +19,8 @@ _LONG_TYPES: dict[Any, Any] = {
 
 
 class Cursor(OracleCursor):
-    """Closed at the end of a ``with`` block, which sends nothing, and does nothing on a connection that is gone."""
+    """Closed at the end of a ``with`` block, which sends nothing. On a connection that is gone that does nothing, where
+    python-oracledb's own ``with`` raises DPY-1001 in place of the error, or the cancel, that ended the block."""
 
     lob_types = _LONG_TYPES
 

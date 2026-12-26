@@ -138,9 +138,9 @@ class OracleDriver:
         try:
             session.raw.autocommit = True
             session.raw.stmtcachesize = _STATEMENT_CACHE_SIZE
-            with session.raw.cursor() as cursor:
+            with Cursor(session.raw, self._features) as cursor:  # ty: ignore[too-many-positional-arguments]
                 for sql in self._config.session_sql:
-                    await session.run(cursor.execute(sql))
+                    await session.run(cursor.cursor.execute(sql))
         except BaseException:
             session.terminate()
             raise

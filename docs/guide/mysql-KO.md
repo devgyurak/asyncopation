@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=8a255f125c37 -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=d290c03ff8dd -->
 # MySQL과 MariaDB
 
 > **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
@@ -37,8 +37,8 @@
 애플리케이션과 서버 사이의 트래픽을 바꿀 수 있는 사람이 비밀번호를 알아내고 데이터를 읽을 수 있다.
 
 **비밀번호를 평문으로 보내는 로그인**에는 인증서와 호스트 이름을 검증하는 `ssl`이 필요하다. RDS와 Aurora의 AWS IAM 인증, 일부
-LDAP·PAM 로그인이 여기에 해당한다. RDS라면 `ca`에 AWS의 인증서 번들을 지정한다. `ssl`이 없거나 `verify_mode` 또는
-`check_hostname`을 끄면 오류 2059로 실패한다.
+LDAP·PAM 로그인이 여기에 해당한다. RDS라면 `ca`에 AWS의 인증서 번들을 지정한다. Unix 소켓에는 `ssl`이
+필요 없다. 그 밖에는 오류 2059로 실패한다.
 
 기본값 `utf8mb4`가 아닌 **다른 charset**은 `OPTIONS["charset"]`에 설정한다. `init_command`를 포함해 어디에서도
 **`SET NAMES`로 바꾸지 않는다.** 값은 드라이버가 아는 charset에 맞춰 이스케이프되므로, 서버만 `gbk` 같은 다른 charset이면 값이

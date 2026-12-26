@@ -1,5 +1,5 @@
-"""A local server that asks every login for its password as clear text (`mysql_clear_password`), as AWS
-RDS does for IAM authentication. It speaks TLS with a certificate of its own CA, and answers every
+"""A local server that asks every login for its password as clear text (`mysql_clear_password`, as AWS
+RDS does for IAM authentication, or `dialog`). It speaks TLS with a certificate of its own CA, and answers every
 command with OK. The docker test servers have no such plugin.
 """
 
@@ -8,9 +8,10 @@ from __future__ import annotations
 import asyncio
 import datetime
 import ipaddress
+import socket
 import ssl
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,9 @@ from tests.support.mysql_driver_drift import my_config
 
 HOST = "127.0.0.1"
 PASSWORD = "clear-secret"
+# The requests to switch to a method: its name, and for `dialog` a last prompt without echo.
+CLEAR_PASSWORD = b"\xfemysql_clear_password\x00"
+DIALOG = b"\xfedialog\x00\x05Password: "
 _CLIENT_SSL = 0x800
 # LONG_PASSWORD, FOUND_ROWS, CONNECT_WITH_DB, PROTOCOL_41, SSL, TRANSACTIONS, SECURE_CONNECTION,
 # MULTI_STATEMENTS, MULTI_RESULTS, PLUGIN_AUTH
@@ -32,7 +36,6 @@ _CAPABILITIES = (
     0x1 | 0x2 | 0x8 | 0x200 | _CLIENT_SSL | 0x2000 | 0x8000 | 0x10000 | 0x20000 | 0x80000
 )
 _OK = b"\x00\x00\x00\x02\x00\x00\x00"
-_AUTH_SWITCH = b"\xfemysql_clear_password\x00"
 _COM_QUIT = b"\x01"
 
 
@@ -63,6 +66,16 @@ def _handshake() -> bytes:
 async def _read(reader: asyncio.StreamReader) -> tuple[int, bytes]:
     header = await reader.readexactly(4)
     return header[3], await reader.readexactly(int.from_bytes(header[:3], "little"))
+
+
+async def _receive(sock: socket.socket, size: int) -> bytes:
+    data = b""
+    while len(data) < size:
+        chunk = await asyncio.get_running_loop().sock_recv(sock, size - len(data))
+        if not chunk:
+            raise ConnectionError("the client closed the connection")
+        data += chunk
+    return data
 
 
 def _write(writer: asyncio.StreamWriter, sequence: int, payload: bytes) -> None:
@@ -126,39 +139,63 @@ def _certificates(folder: Path) -> tuple[str, ssl.SSLContext]:
     return str(folder / "ca.pem"), context
 
 
-@asynccontextmanager
-async def cleartext_server(folder: Path) -> AsyncGenerator[CleartextServer]:
-    ca, context = _certificates(folder)
-    state = CleartextServer(0, ca)
+async def _greet(sock: socket.socket, context: ssl.SSLContext) -> tuple[int, Any, Any]:
+    """The handshake up to the client's login, with TLS if the client wants it: the number of its last
+    packet and the streams. Nothing past the TLS request is read before TLS takes over the socket
+    (`StreamWriter.start_tls` loses such bytes before Python 3.13.12 and 3.14.4)."""
+    loop = asyncio.get_running_loop()
+    greeting = _handshake()
+    await loop.sock_sendall(sock, len(greeting).to_bytes(3, "little") + b"\x00" + greeting)
+    header = await _receive(sock, 4)
+    payload = await _receive(sock, int.from_bytes(header[:3], "little"))
+    tls = context if int.from_bytes(payload[:4], "little") & _CLIENT_SSL else None
+    reader = asyncio.StreamReader()
+    protocol = asyncio.StreamReaderProtocol(reader)
+    transport, _ = await loop.connect_accepted_socket(lambda: protocol, sock, ssl=tls)
+    writer = asyncio.StreamWriter(transport, protocol, reader, loop)
+    sequence = (await _read(reader))[0] if tls else header[3]
+    return sequence, reader, writer
 
-    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+
+async def _serve_one(
+    listener: socket.socket, context: ssl.SSLContext, method: bytes, state: CleartextServer
+) -> None:
+    sock, _ = await asyncio.get_running_loop().sock_accept(listener)
+    with sock:
         try:
-            _write(writer, 0, _handshake())
-            sequence, payload = await _read(reader)
-            if int.from_bytes(payload[:4], "little") & _CLIENT_SSL:
-                await writer.start_tls(context)
-                sequence, _ = await _read(reader)
-            _write(writer, sequence + 1, _AUTH_SWITCH)
-            sequence, password = await _read(reader)
+            sequence, reader, writer = await _greet(sock, context)
+        except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
+            return  # the client refused the certificate
+        with suppress(asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
+            _write(writer, sequence + 1, method)
+            sequence, password = await _read(reader)  # ends here if the client refuses the method
             state.passwords.append(password)
             _write(writer, sequence + 1, _OK)
-            while (command := (await _read(reader))[1]) != _COM_QUIT:
-                assert command
+            while (await _read(reader))[1] != _COM_QUIT:
                 _write(writer, 1, _OK)
-        except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
-            pass  # the client refused the login and closed the connection
+        writer.close()
+        with suppress(ConnectionError, ssl.SSLError):
+            await writer.wait_closed()
+
+
+@asynccontextmanager
+async def cleartext_server(
+    folder: Path, method: bytes = CLEAR_PASSWORD
+) -> AsyncGenerator[CleartextServer]:
+    """A server for one login. Leaving the block waits for its end and raises its errors."""
+    ca, context = _certificates(folder)
+    with socket.create_server((HOST, 0)) as listener:
+        listener.setblocking(False)
+        state = CleartextServer(listener.getsockname()[1], ca)
+        serving = asyncio.create_task(_serve_one(listener, context, method, state))
+        try:
+            yield state
+            await asyncio.wait_for(serving, 5)
         finally:
-            writer.close()
-
-    server = await asyncio.start_server(serve, HOST, 0)
-    state.port = server.sockets[0].getsockname()[1]
-    try:
-        yield state
-    finally:
-        server.close()
+            serving.cancel()
 
 
-def context_for(ca: str, *, check_hostname: bool = True) -> ssl.SSLContext:
+def context_for(ca: str | None, *, check_hostname: bool = True) -> ssl.SSLContext:
     context = ssl.create_default_context(cafile=ca)
     context.check_hostname = check_hostname
     return context

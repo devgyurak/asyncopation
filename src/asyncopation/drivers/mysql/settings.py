@@ -223,7 +223,7 @@ def build_config(
                 if part.strip()
             )
     # Some logins send the password as clear text (AWS IAM authentication, LDAP, PAM). asyncmy refuses
-    # them without this option, which mysqlclient would reject in OPTIONS too.
+    # them without this option. It cannot be left to OPTIONS, which mysqlclient shares and would reject it.
     kwargs["enable_cleartext_plugin"] = _verifies_server(options.get("ssl"))
     kwargs.update(options)
     kwargs["autocommit"] = True
@@ -278,6 +278,10 @@ def _check_options(alias: str, options: Mapping[str, Any]) -> None:
         problems.append(
             "a true 'binary_prefix' has no effect with asyncmy (it accepts the key and ignores it; "
             "mysqlclient adds the `_binary` prefix)"
+        )
+    if options.get("enable_cleartext_plugin") and not _verifies_server(options.get("ssl")):
+        problems.append(
+            "a true 'enable_cleartext_plugin' needs 'ssl' that verifies the certificate and the host name"
         )
     if options.get("stmt_cache_size"):
         problems.append(

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=f710a5cd558c -->
+<!-- i18n: source=docs/workflow.md source-sha256=16061ffc1445 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -161,7 +161,7 @@ API를 깰 수 있고, 그때는 CHANGELOG의 **Breaking** 항목에 적는다. 
 README만 보여준다), 빌드하고, wheel을 한 번 설치해 보고, PyPI에 올린 뒤 GitHub
 릴리스를 만든다. 릴리스 본문은 CHANGELOG 섹션과 라벨별 머지된 PR 목록이다(`.github/release.yml`).
 
-**첫 릴리스 전에 한 번**, 다음 순서로:
+**첫 릴리스 전에 한 번**(2026-12-26에 마쳤다), 다음 순서로:
 1. GitHub에서 `pypi` 환경을 만들어 메인테이너의 검토를 필수로 걸고 `v*` 태그만 허용한다. 환경이 없으면
    GitHub이 아무 보호 없이 직접 만들어 버린다.
 2. PyPI에서 `django-asyncopation`의 trusted publisher를 추가한다(이 저장소, 워크플로 `release.yml`, 환경

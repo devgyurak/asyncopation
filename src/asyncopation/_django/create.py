@@ -80,14 +80,19 @@ _STEPS: dict[str, tuple[str, ...]] = {
     "bulk_create": ("_insert", "_batched_insert"),
     "update": (),
     "bulk_update": (),
-    "get_or_create": ("get",),
-    "update_or_create": ("get",),
+    "get_or_create": (),
+    "update_or_create": (),
     "delete": ("_raw_delete",),
+    "earliest": ("_earliest",),
+    "latest": ("_earliest",),
 }
 _CALLS: dict[str, tuple[str, ...]] = {
     "bulk_update": ("update",),
-    "get_or_create": ("create",),
+    "get_or_create": ("get", "create"),
     "update_or_create": ("get_or_create",),
+    "earliest": ("get",),
+    "latest": ("get",),
+    "contains": ("exists",),
 }
 # What a related manager defines itself: it adds its relation to the arguments.
 _RELATED = frozenset({"create", "get_or_create", "update_or_create"})
@@ -159,7 +164,7 @@ def version_layer(
             return Version(Layer.QUERYSET, goes_on(behind, queryset))
     elif queryset_version(queryset, name, what):
         return Version(Layer.QUERYSET)
-    for step in _STEPS[name]:
+    for step in _STEPS.get(name, ()):
         if getattr(type(queryset), step) is not vars(QuerySet)[step]:
             raise NotImplementedError(
                 f"{what}: {type(queryset).__qualname__} overrides {step}(), which asyncopation's port of Django's"

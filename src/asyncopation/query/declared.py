@@ -8,6 +8,7 @@ from typing import Any
 
 from asyncopation._django import params as dp
 from asyncopation._django import query as dq
+from asyncopation._django.own_reads import refuse_own_reads
 from asyncopation._django.params import Param
 from asyncopation.engine.declared import Declared
 from asyncopation.query.queryset import aq
@@ -41,6 +42,7 @@ class DeclaredQuery:
     # At the first call: Django refuses `get()` or `first()` of some QuerySets it evaluates.
     @cached_property
     def _get(self) -> tuple[Declared, int | None]:
+        refuse_own_reads(self._all.queryset, "get", "aget() of a declared query")
         clone = dq.get_clone(self._all.queryset, (), {})
         # On a server that cannot limit `SELECT ... FOR UPDATE` (none of ours) Django would leave it out.
         limit = dq.get_limit(clone, supports_limit=True)
@@ -48,6 +50,7 @@ class DeclaredQuery:
 
     @cached_property
     def _first(self) -> Declared:
+        refuse_own_reads(self._all.queryset, "first", "afirst() of a declared query")
         return Declared(dq.first_queryset(self._all.queryset)[:1])
 
     def __repr__(self) -> str:

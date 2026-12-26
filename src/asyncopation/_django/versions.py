@@ -45,6 +45,17 @@ _NAMES = frozenset(
         "abulk_update",
         "aget_or_create",
         "aupdate_or_create",
+        "aget",
+        "afirst",
+        "alast",
+        "aearliest",
+        "alatest",
+        "acount",
+        "aexists",
+        "acontains",
+        "aaggregate",
+        "ain_bulk",
+        "aexplain",
     }
 )
 type _Async = Callable[..., Coroutine[Any, Any, Any]]

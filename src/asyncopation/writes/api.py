@@ -255,7 +255,10 @@ async def _get_or_create_on(
     own_asave: bool,
 ) -> tuple[Any, bool]:
     model = queryset.model
+    own_get = dc.queryset_version(queryset, "get")
     try:
+        if own_get:
+            return await queryset.aget(**kwargs), False
         return await evaluate_get(queryset, (), kwargs), False
     except model.DoesNotExist:
         params = queryset._extract_model_params(defaults, **kwargs)
@@ -270,6 +273,8 @@ async def _get_or_create_on(
             return obj, True
         except IntegrityError:
             try:
+                if own_get:
+                    return await queryset.aget(**kwargs), False
                 return await evaluate_get(queryset, (), kwargs), False
             except model.DoesNotExist:
                 pass

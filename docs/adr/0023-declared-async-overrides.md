@@ -14,6 +14,8 @@
   [ADR-0014](0014-async-writes.md) Decisions 1, 2, 3 and 12 (`async_override` for every write; versions of QuerySet and manager classes; a core can await code of the project),
   [ADR-0019](0019-async-model.md) Decisions 3, 4 and 6 (`adelete(obj)` calls a model's own `adelete()`),
   [ADR-0021](0021-related-manager-writes.md) Decisions 5 and 8 (a relation write calls a declared version)
+- Amended: 2026-12-26 (#147) - Decision 1 (the mark is taken on the read methods too), Decision 4 (`get()` of `get_or_create()` is called like the others) and the new Decision 11 (read methods); written under the maintainer's
+  standing instruction of 2026-12-22, acceptance pending; it changes what a query of 0.1.0 does, which the maintainer put into 0.1.1 as the fix of a silently wrong result
 
 ## Context
 Issue #132. Django runs code of the project while it saves and deletes: `Model.save()` and `Model.delete()`, the methods of QuerySet and manager classes,
@@ -57,7 +59,7 @@ Option A.
    ```
 
    - It replaces `@asave_override`, which was never released. It takes the names Asyncopation calls and no other (`TypeError`): `asave`, `adelete` of a model; `acreate`, `abulk_create`, `aupdate`, `abulk_update`,
-     `aget_or_create`, `aupdate_or_create`, `adelete` of a QuerySet class, and the first six of those of a manager class.
+     `aget_or_create`, `aupdate_or_create`, `adelete` of a QuerySet class, and the first six of those of a manager class. *Amended 2026-12-26 (#147): and the read methods of Decision 11, of both.*
    - The rule is that of ADR-0014 Decision 2: within one layer (Decision 2) the nearest `a<name>()` counts, it must be marked, and no class below it may define `<name>()`. Otherwise the call is refused with
      `NotImplementedError` when it is made, before a coroutine exists. The mark is what is tested, not whether a function is a coroutine function.
    - The version is called with the arguments that were given, and its result is returned as it is.
@@ -87,6 +89,7 @@ Option A.
    - a version that calls `aq(self).a<name>()` or `adelete(self)` calls itself.
 4. **Inner calls.** Django's `get_or_create()` calls `self.create()`, `update_or_create()` calls `self.get_or_create()`, and `bulk_update()` calls `self.update()` per batch, all of the QuerySet class. The ports call the
    declared versions there, and refuse an override without one before the first statement. `get()` stays Asyncopation's: a QuerySet class that overrides it is refused by the two methods that call it.
+   *Amended 2026-12-26 (#147): `get()` too is called through its declared version, and refused without one.*
 5. **Custom handlers** are called on the event loop in the collect phase, with `(collector, field, sub_objs, using)`.
    - `sub_objs` is loaded already, with every field, unless the handler has `lazy_sub_objs`.
    - `collector` is a recorder. `collect()`, `add_field_update()`, `add_restricted_objects()` and `add_dependency()` have Django's signatures, and are carried out in their order when the handler is done, also when it raised:
@@ -123,6 +126,14 @@ Option A.
 10. **`Await(call)`**, a request of both runners. `call` is a callable without arguments; the runner awaits its result in the task of the run, outside any `compile_scope`, and answers with the result. An error is thrown into the core; a cancellation closes the core.
     In the collect phase the run holds no connection while it waits, unless the caller has a block open, whose connection the awaited code then uses. In the delete phase it runs inside `Atomic`: it sees the uncommitted rows, and an error or a cancellation rolls the
     delete back. ADR-0014 Decision 12 rejected such a request because `get_or_create()`, the only case then, reads better as a coroutine. Here the call is deep inside a recursion that is compared with Django's request by request, and which must not become a coroutine.
+11. **Read methods** (*added 2026-12-26, #147*). `aget`, `afirst`, `alast`, `aearliest`, `alatest`, `acount`, `aexists`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` follow Decisions 1 to 4. Django's `acount()` calls `count()` of the QuerySet class
+    in a thread; 0.1.0 skipped it, and the result could be wrong without an error.
+    - An override without a version is refused with `NotImplementedError` when the call is awaited (these methods are coroutines), before any statement. `aiterator()` is left out, and so are `alist()` and `async for`: Django's do not call an overridden `iterator()` either.
+    - **Inner calls** as Django's: `contains()` calls `exists()`, `earliest()` and `latest()` call `get()`. So do `afetch()` and `arefresh_from_db()`, which call `get()` of the base manager, or `in_bulk()` for a deferred field of several objects. The internal step `_earliest()` stays refused.
+    - **A manager class** has a layer only when it defines `a<name>()` itself: Django's `Manager.acount()` is the QuerySet's and does not call a `count()` of the manager, so that one is left out without an error, as in Django.
+    - A **declared query** (ADR-0020) cannot call a method per evaluation: `aget()` and `afirst()` of one whose class has such a method or version are refused, and name `aq(queryset)`.
+    - **No cache.** Every call compares the attributes of the class with Django's (two to six of them; about 0.1 microseconds, and nothing but one comparison for a plain `QuerySet`). A class that is patched after its first query is noticed.
+    - Rejected: a warning instead of the refusal, which leaves the wrong result; and to run the synchronous override on the event loop, which works for one that does not query and fails for `super().count()`.
 
 **What queries without a declaration** raises Django's `SynchronousOnlyOperation`, or `FieldFetchBlocked` for a deferred field, with a note that names the function and `@async_version_of`. Nothing of the deletion was written by then. What an earlier async
 version wrote (a sentinel row) stays, unless the caller opened a block, as with Django.
@@ -150,4 +161,5 @@ connection (ADR-0016 still refuses its writes in a block).
   an own `update()` reached by `SET_NULL`; soft-delete QuerySets and models, through a cascade and through relation writes: rows, results, errors, signals, statements. What a version wrote stays, or is rolled back with the caller's block.
 - Unit: the layers for each entry and each method, and classes with a version each, one behind the other (`tests/unit/writes/test_versions.py`); declarations, awaitables, notes and the recorder (`tests/unit/deletion/test_own_code.py`); `Await` on both runners, with an error and a cancellation
   (`tests/unit/engine/test_await_request.py`).
+- Read methods: unit (`tests/unit/query/test_own_reads.py`), and beside the synchronous ORM on the three databases (the `own-` cases of `tests/integration/test_read_methods_differential.py`).
 - Drift: the signatures of the four `Collector` methods, `lazy_sub_objs`, and the pins of the ported functions.

@@ -250,6 +250,9 @@ Declared async versions (#132, [ADR-0023](adr/0023-declared-async-overrides.md))
 `async_version_of` for a function) and finds the version of a method in a list of classes, or raises the refusal that names the way out. `_django.create.version_layer`
 gives a write its layers in Django's order (generated related manager, manager class, QuerySet class, port), and `aq_base()`, `asave_base()` and `adelete_base()` go on
 behind the class the call is written in, as `super()` does: `versions.next_version` finds the class by the code of the calling frame, or takes the one named with `behind=`, and looks for the next version behind it.
+The read methods have the same layers (#147, Decision 11): `_django.own_reads` first compares the methods of the class with Django's, which is all that a plain QuerySet costs, and
+asks `version_layer` only when one differs. The calls that Django makes inside a read (`get()` of `earliest()`, `afetch()` and `arefresh_from_db()`, `exists()` of `contains()`,
+`in_bulk()` for deferred fields) go through `own_read`; in a core they are an `Await`.
 
 Saving (#20, [ADR-0014](adr/0014-async-writes.md)): `asave(obj)` first refuses, when called, a model whose
 own `save()` or whose override of a step of it the port would skip; a model with an `asave()` marked by

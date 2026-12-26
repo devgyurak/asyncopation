@@ -152,6 +152,29 @@ loaded again, and what it loads raises on lazy access. Two differences from Djan
   Django runs a query: a relation that a property of yours reads, or a generic foreign key whose object is loaded but whose key
   has changed since.
 
+## QuerySet classes with their own `count()` or `get()`
+
+Django's `acount()` calls the `count()` of your QuerySet class in a thread. `aq(qs).acount()` cannot, so it raises `NotImplementedError` until the class says what the async version is:
+
+```python
+from asyncopation import aq_base, async_override
+
+
+class BookQuerySet(models.QuerySet):
+    def count(self):
+        return cache.get("books") or super().count()
+
+    @async_override
+    async def acount(self):
+        return await cache.aget("books") or await aq_base(self).acount()
+```
+
+- `aq_base(self).acount()` stands for `super().count()`; `super().acount()` would run Django's, in a thread. The other rules are those of [the writes](writing.md#queryset-and-manager-classes-with-their-own-methods).
+- It holds for `get`, `first`, `last`, `earliest`, `latest`, `count`, `exists`, `contains`, `aggregate`, `in_bulk` and `explain`, and where Django calls one of them inside: `acontains()` runs your `aexists()`;
+  `aearliest()`, `alatest()`, `aget_or_create()` and `aupdate_or_create()` run your `aget()`. `afetch()` and `arefresh_from_db()` do so when the class belongs to the model's base manager.
+- A `count()` that only a **manager** class overrides is not called, as with Django's `acount()`. A marked `acount()` of a manager class is.
+- A [declared query](#queries-that-run-often-declare) refuses `aget()` and `afirst()` when the class has its own: use `aq(qs)` there.
+
 ## Raw SQL: `raw()`
 
 ```python

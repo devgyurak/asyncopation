@@ -26,6 +26,7 @@ from django.db.models import (
 
 from asyncopation import afetch, aq, async_atomic, observe
 from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, FieldZoo, Tag
+from tests.support.own_reads import WithVersions
 from tests.support.prefetch_trio import _async_statements, _sync_statements, in_sync
 from tests.support.snapshot import snapshot_row
 
@@ -44,6 +45,10 @@ def books() -> Any:
 def _author(index: int) -> Callable[[], Any]:
     """An argument that is read from the database: the author at ``index``."""
     return lambda: Author.objects.order_by("pk")[index]
+
+
+def _book(index: int) -> Callable[[], Any]:
+    return lambda: books()[index]
 
 
 def _pks(*indexes: int, of: Any = Book) -> Callable[[], Any]:
@@ -164,6 +169,23 @@ CALLS: dict[str, Call] = {
         lambda: books().prefetch_related("author"), "in_bulk", _pks(0, 1, 2)
     ),
 }
+# The class overrides every read method, and its declared versions do the same (#147).
+_OWN = {
+    "first": [],
+    "last": [],
+    "earliest": ["pk"],
+    "latest": ["pk"],
+    "count": [],
+    "exists": [],
+    "contains": [_book(0)],
+    "aggregate": [Count("pk")],
+    "in_bulk": [_pks(0, 1)],
+}
+CALLS |= {
+    f"own-{name}": _call(lambda: WithVersions(Book), name, *given) for name, given in _OWN.items()
+}
+CALLS["own-get"] = _call(lambda: WithVersions(Book).filter(title="book-0"), "get")
+CALLS["own-get-or-create"] = _call(lambda: WithVersions(Tag), "get_or_create", name="tag-1")
 CALL_NAMES = list(CALLS)
 WITHOUT_ROWS = {
     "in-bulk-by-any-field",
@@ -197,6 +219,8 @@ def described(value: Any) -> Any:
         return [(described(key), described(item)) for key, item in value.items()]
     if isinstance(value, list):
         return [described(item) for item in value]
+    if isinstance(value, tuple):  # what an override of `own_reads` answers
+        return "tuple", [described(item) for item in value]
     return type(value).__name__, value
 
 

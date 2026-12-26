@@ -19,7 +19,7 @@ from typing import Any
 
 from asyncopation._django import deferred, fetch
 from asyncopation.engine.cores import in_bulk_core
-from asyncopation.engine.runner import Core
+from asyncopation.engine.runner import Await, Core
 
 __all__ = ["fetch_many_core", "load_keys_core"]
 
@@ -30,7 +30,10 @@ def fetch_many_core(fetcher: fetch.Fetcher, instances: Sequence[Any]) -> Core[No
     bulk = deferred.prepare_many(fetcher, instances)
     if bulk is None:
         return
-    value_by_pk = yield from in_bulk_core(bulk.in_bulk)
+    if bulk.in_bulk is None:
+        value_by_pk = yield Await(lambda: bulk.queryset.ain_bulk(bulk.pks))
+    else:
+        value_by_pk = yield from in_bulk_core(bulk.in_bulk)
     deferred.assign_many(fetcher, bulk, value_by_pk)
 
 

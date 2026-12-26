@@ -170,8 +170,8 @@ def test_a_mark_needs_an_async_method():
 
 def test_a_mark_needs_a_method_asyncopation_calls():
     # given
-    async def aexists(self): ...
+    async def alist(self): ...
 
     # when / then
-    with pytest.raises(TypeError, match=r"does not know aexists\(\)"):
-        async_override(aexists)
+    with pytest.raises(TypeError, match=r"does not know alist\(\)"):
+        async_override(alist)

@@ -6,6 +6,7 @@ from collections.abc import Coroutine, Iterable
 from typing import Any
 
 from asyncopation._django import overrides, refresh
+from asyncopation._django.own_reads import own_read
 from asyncopation._django.save import refuse_not_a_model
 from asyncopation.engine.read import evaluate_get
 from asyncopation.query.queryset import AsyncQuerySet
@@ -22,7 +23,7 @@ def arefresh_from_db(
 ) -> Coroutine[Any, Any, None]:
     """Reload the model instance ``obj``, as ``obj.refresh_from_db()`` with the same arguments: all fields
     that are not deferred, or ``fields``; ``from_queryset`` may also be an ``aq()`` QuerySet or an
-    ``aobjects`` (a ``get()`` of its own is not called, as with ``aq(qs).aget()``). Not to be
+    ``aobjects`` (its declared ``aget()`` is called, as with ``aq(qs).aget()``). Not to be
     confused with Django's ``obj.arefresh_from_db()``, which reads on Django's own connection.
 
     A model that overrides ``refresh_from_db()`` or ``arefresh_from_db()`` raises ``NotImplementedError``
@@ -42,4 +43,8 @@ async def refresh_base(
     if isinstance(queryset, AsyncQuerySet):  # of an `aq()` QuerySet or an `aobjects`
         queryset = queryset.queryset
     if queryset is not None:
-        refresh.write_back(obj, await evaluate_get(queryset, (), {}), left)
+        if own_read(queryset, "get", "arefresh_from_db()"):
+            loaded = await queryset.aget()
+        else:
+            loaded = await evaluate_get(queryset, (), {})
+        refresh.write_back(obj, loaded, left)

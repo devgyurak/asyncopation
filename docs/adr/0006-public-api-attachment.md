@@ -21,6 +21,7 @@
 - Amended: 2026-12-25 (#129, PR #134) - Decision 1 (the wrapper of a related manager takes a new QuerySet after a write) and Decision 2 (`aadd`, `aremove`, `aclear` and `aset` on it); decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
 - Amended: 2026-12-25 (#130, PR #136) - Decisions 1, 2 and 4 and Validation (`raw()` is implemented; a `RawQuerySet` is wrapped, given to `aq()` or returned by a proxied method); decided by [ADR-0022](0022-raw-queries.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0022, 2026-12-25, required changes applied)
 - Amended: 2026-12-25 (#132, PR #137) - Decisions 1 and 2 (`aq_base(obj)`, an `aq()` whose writes run the base implementation; the write methods call declared versions); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+- Amended: 2026-12-26 (#147) - Decision 2 (the read methods call declared versions too, and refuse an override without one); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; acceptance pending with it
 
 ## Context
 Plan §3 adds `aobjects` next to `objects` and §4.6 introduces `aq(qs)` for related managers. It
@@ -96,7 +97,7 @@ non-recursive `fetch()` (its silent null for unloaded associations is a counter-
    a later Django adds is refused.* *Amended 2026-12-25 (#129, PR #134): the wrapper of a related manager also has `aadd`, `aremove`,
    `aclear` and `aset` ([ADR-0021](0021-related-manager-writes.md)); another wrapper raises `AttributeError` for them, unless its QuerySet class has
    such a method, or `NotImplementedError` when its manager is a class of another package that has.* *Amended 2026-12-25 (#132, PR #137): the write methods call the
-   async versions that a QuerySet or manager class declares, and refuse only an override without one ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4).* *Amended
+   async versions that a QuerySet or manager class declares, and refuse only an override without one ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4).* *Amended 2026-12-26 (#147): so do the read methods (Decision 11 there).* *Amended
    2026-11-26 (#6, PR #65): the sync evaluators are every name of the `_SYNC_EVALUATORS` table:
    the list above plus `last`, `earliest`, `latest`, `contains`, `update_or_create`,
    `bulk_create`, `bulk_update` and `explain`; `pickle` (`__reduce__`) raises

@@ -10,6 +10,7 @@
   [ADR-0010](0010-async-fetch-modes-afetch.md) Decision 4 (the full `refresh_from_db()`, of which it ports one call). The
   marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-25 (#132, PR #137) - Decisions 3, 4 and 6 (`adelete(obj)` calls a model's own `adelete()`; the mark works for `adelete()` too); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+- Amended: 2026-12-26 (#147) - Decision 5 (a `get()` of the QuerySet class is called through its declared version); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; acceptance pending with it
 
 ## Context
 `await book.asave()`, `book.adelete()` and `book.arefresh_from_db()` are Django's documented names. They run the
@@ -66,6 +67,7 @@ Option C.
    `from_queryset` may be an `aq()` QuerySet or an `aobjects`. A `get()` of the project's own QuerySet class is not called, as with
    `aq(qs).aget()`. What a refresh writes is not checked against changes other tasks made while
    the query ran, as in Django; ADR-0010 Decision 8 is about loads nobody asked for by name.
+   *Amended 2026-12-26 (#147): the declared `aget()` of the QuerySet class is called, and a `get()` without one is refused ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 6. **System checks.** `asyncopation.W001` also covers `AsyncModel`s; `asyncopation.W002` names those whose `adelete()` or
    `arefresh_from_db()` is refused.
 7. **Migrations** write the class as `asyncopation.AsyncModel`.

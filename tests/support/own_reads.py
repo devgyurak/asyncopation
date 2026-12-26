@@ -1,0 +1,274 @@
+"""QuerySet and manager classes that override Django's read methods, with and without a declared async version
+(ADR-0023 Decision 11)."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+from unittest import mock
+
+from django.db import models
+from django.db.models import Count
+
+from asyncopation import (
+    AsyncObjects,
+    afetch,
+    aq,
+    aq_base,
+    arefresh_from_db,
+    async_override,
+    declare,
+)
+from tests.support.afetch_unit import saved
+from tests.support.engine.evaluate import CompileEnv
+from tests.support.relations.models import Named, _meta
+from tests.support.writes.fake import rows
+
+LOG: list[str] = []
+"""The versions that ran, in order."""
+
+
+def _own(name: str) -> Any:
+    """``<name>()`` as a project writes it: something of its own around ``super().<name>()``."""
+
+    def method(self: Any, *args: Any, **kwargs: Any) -> Any:
+        return "own", getattr(models.QuerySet, name)(self, *args, **kwargs)
+
+    method.__name__ = name
+    return method
+
+
+def _version(name: str, layer: str = "queryset") -> Any:
+    async def method(self: Any, *args: Any, **kwargs: Any) -> Any:
+        LOG.append(f"{layer} a{name}")
+        return "own", await getattr(aq_base(self), f"a{name}")(*args, **kwargs)
+
+    method.__name__ = f"a{name}"
+    return async_override(method)
+
+
+def _class(title: str, *bases: type, **attributes: Any) -> Any:
+    return type(title, bases, {"__module__": __name__, **attributes})
+
+
+NAMES = (
+    "get", "first", "last", "earliest", "latest", "count", "exists", "contains", "aggregate", "in_bulk", "explain",
+)  # fmt: skip
+OVERRIDES = {name: _own(name) for name in NAMES}
+VERSIONS = {f"a{name}": _version(name) for name in NAMES}
+
+WITHOUT = {
+    name: _class(f"Own_{name}", models.QuerySet, **{name: OVERRIDES[name]}) for name in NAMES
+}
+"""Per read: a class that overrides it and nothing else."""
+WithVersions = _class("WithVersions", models.QuerySet, **OVERRIDES, **VERSIONS)
+"""Every read with its version."""
+
+
+class Unmarked(models.QuerySet):
+    async def acount(self) -> Any:
+        return "own"
+
+
+class BelowTheVersion(WithVersions):
+    def count(self) -> Any:
+        return "below"
+
+
+class OwnStep(models.QuerySet):
+    def _earliest(self, *fields: Any) -> Any:
+        return "own"
+
+
+# -- managers -------------------------------------------------------------------------------------------------
+class SynchronousManager(models.Manager):
+    """Django's ``Manager.acount()`` is the QuerySet's: it does not call this."""
+
+    def count(self) -> Any:
+        return "own"
+
+
+VersionManager = _class(
+    "VersionManager",
+    models.Manager,
+    count=lambda self: "own",
+    acount=_version("count", "manager"),
+)
+UnmarkedManager = _class("UnmarkedManager", models.Manager, acount=Unmarked.acount)
+
+
+class Room(Named):
+    Meta = _meta()
+
+
+class Seat(Named):
+    """The base manager has the versions too: `refresh_from_db()` and the relations of Django call its `get()`."""
+
+    room = models.ForeignKey(Room, models.CASCADE, null=True, related_name="seats")
+    next = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
+    objects = VersionManager.from_queryset(WithVersions)()
+    aobjects = AsyncObjects()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+class Bench(Named):
+    """The same with an override that has no version."""
+
+    next = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
+    objects = WITHOUT["get"].as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+def seat(**values: Any) -> Any:
+    return saved(Seat(pk=1, name="a", **values))
+
+
+def bench(**values: Any) -> Any:
+    return saved(Bench(pk=1, name="a", **values))
+
+
+def managed(manager_class: Any, queryset_class: Any = models.QuerySet) -> Any:
+    manager = manager_class.from_queryset(queryset_class)()
+    manager.model = Room
+    return manager
+
+
+# -- calls ----------------------------------------------------------------------------------------------------
+ROOM = (1, "a")
+CALLS: dict[str, tuple[Callable[[Any], Awaitable[Any]], Any]] = {
+    "get": (lambda wrapper: wrapper.aget(pk=1), [ROOM]),
+    "first": (lambda wrapper: wrapper.afirst(), [ROOM]),
+    "last": (lambda wrapper: wrapper.alast(), [ROOM]),
+    "earliest": (lambda wrapper: wrapper.aearliest("pk"), [ROOM]),
+    "latest": (lambda wrapper: wrapper.alatest("pk"), [ROOM]),
+    "count": (lambda wrapper: wrapper.acount(), rows((3,))),
+    "exists": (lambda wrapper: wrapper.aexists(), rows((1,))),
+    "contains": (lambda wrapper: wrapper.acontains(saved(Room(pk=1, name="a"))), rows((1,))),
+    "aggregate": (lambda wrapper: wrapper.aaggregate(n=Count("pk")), rows((3,))),
+    "in_bulk": (lambda wrapper: wrapper.ain_bulk([1]), [ROOM]),
+    "explain": (lambda wrapper: wrapper.aexplain(), [("plan",)]),
+}
+"""Per read: the call, and what the driver answers."""
+
+INNER = {"earliest": "aget", "latest": "aget", "contains": "aexists"}
+"""What Django's method calls on the QuerySet, by its async name."""
+
+
+def expected_versions(name: str) -> list[str]:
+    inner = [f"queryset {INNER[name]}"] if name in INNER else []
+    return [f"queryset a{name}", *inner]
+
+
+async def ran(env: CompileEnv, call: Callable[[], Awaitable[Any]], *answers: Any) -> Any:
+    """The result of ``call()``; ``LOG`` has the versions that ran."""
+    LOG.clear()
+    env.default.queue(*answers)
+    return await call()
+
+
+async def read(env: CompileEnv, source: Any, name: str) -> Any:
+    call, answer = CALLS[name]
+    return await ran(env, lambda: call(aq(source)), answer)
+
+
+async def patched_later(env: CompileEnv) -> tuple[Any, Any]:
+    """The answer of a class before and after it gets a version (a library that patches it at start-up)."""
+    queryset_class = _class("Patched", models.QuerySet)
+    before = await read(env, queryset_class(Room), "count")
+    queryset_class.count, queryset_class.acount = OVERRIDES["count"], VERSIONS["acount"]
+    return before, await read(env, queryset_class(Room), "count")
+
+
+async def created_or_found(env: CompileEnv, *answers: Any) -> Any:
+    return await ran(env, lambda: aq(WithVersions(Room)).aget_or_create(name="a"), *answers)
+
+
+DECLARED: dict[str, Callable[[Any], Awaitable[Any]]] = {
+    "aget": lambda query: query.aget(),
+    "afirst": lambda query: query.afirst(),
+}
+
+
+async def of_a_declared_query(queryset_class: Any, method: str) -> Any:
+    return await DECLARED[method](declare(queryset_class(Room)))
+
+
+OF_AN_INSTANCE: dict[str, tuple[Callable[[Any], Awaitable[Any]], str]] = {
+    "arefresh_from_db": (arefresh_from_db, "arefresh_from_db() runs aget()"),
+    "afetch": (lambda obj: afetch(obj, "next"), "afetch() runs aget()"),
+}
+"""What reads an instance through the base manager: the call, and how its refusal begins."""
+
+
+class _Loaded(models.QuerySet):
+    """A version that needs no driver: it answers an object of its own."""
+
+    def get(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("get() ran on the event loop")
+
+    @async_override
+    async def aget(self, *args: Any, **kwargs: Any) -> Any:
+        LOG.append("queryset aget")
+        return saved(self.model(pk=2, name="loaded"))
+
+    def in_bulk(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("in_bulk() ran on the event loop")
+
+    @async_override
+    async def ain_bulk(self, id_list: Any = None, *, field_name: str = "pk") -> Any:
+        LOG.append("queryset ain_bulk")
+        return {pk: f"loaded {pk}" for pk in id_list}
+
+
+class Stool(Named):
+    next = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
+    objects = _Loaded.as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+async def refreshed_name(env: CompileEnv) -> str:
+    obj = saved(Stool(pk=2, name="old"))
+    await ran(env, lambda: arefresh_from_db(obj))
+    return obj.name
+
+
+async def fetched_name(env: CompileEnv) -> str:
+    obj = saved(Stool(pk=1, name="old", next_id=2))
+    return (await ran(env, lambda: afetch(obj, "next"))).name
+
+
+async def fetched_without_a_row(env: CompileEnv) -> tuple[str, str]:
+    """The error when the version finds nothing."""
+
+    async def nothing(self: Any, *args: Any, **kwargs: Any) -> Any:
+        raise self.model.DoesNotExist
+
+    obj = saved(Stool(pk=1, name="old", next_id=2))
+    with mock.patch.object(_Loaded, "aget", async_override(_named(nothing, "aget"))):
+        try:
+            await ran(env, lambda: afetch(obj, "next"))
+        except Stool.DoesNotExist as error:
+            return type(error).__name__, str(error)
+    raise AssertionError("no error")
+
+
+def _named(function: Any, name: str) -> Any:
+    function.__name__ = name
+    return function
+
+
+class Couch(Named):
+    objects = WITHOUT["in_bulk"].as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+async def deferred_names(env: CompileEnv, model: Any) -> list[str]:
+    """``afetch(first, "name")`` of two peers loaded without their name: the names of both."""
+    env.default.queue([(1,), (2,)])
+    objs = await aq(model.objects.only("pk")).alist()
+    await ran(env, lambda: afetch(objs[0], "name"))
+    return [obj.name for obj in objs]

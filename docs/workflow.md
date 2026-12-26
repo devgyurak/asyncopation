@@ -166,7 +166,7 @@ without the repository), builds, installs the wheel once, publishes to
 PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pull requests by label
 (`.github/release.yml`).
 
-**Once, before the first release**, in this order:
+**Once, before the first release** (done on 2026-12-26), in this order:
 1. On GitHub, create the environment `pypi`, require the maintainer's review and allow only tags `v*`. GitHub
    creates a missing environment by itself, without any protection.
 2. On PyPI, add a trusted publisher for `django-asyncopation` (this repository, workflow `release.yml`,

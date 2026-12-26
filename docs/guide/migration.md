@@ -58,8 +58,8 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers (`aad
   [allow it](transactions.md#leaving-the-block-on-purpose).
 - **A block that hides a failure raises.** `async_atomic` raises `TransactionManagementError` where
   Django rolls back silently ([transactions](transactions.md)).
-- **Your own `save()`, `delete()`, QuerySet and manager methods** are synchronous. A write that would call one is refused until you say what the
-  async version is (`@async_override`). An overridden read method of a QuerySet class, such as `count()`, is not called. `on_delete=SET(function)` with a function that queries needs `@async_version_of` ([writing](writing.md)).
+- **Your own `save()`, `delete()`, QuerySet and manager methods** are synchronous. A call that would skip one is refused until you say what the
+  async version is (`@async_override`), a read such as `acount()` too. `on_delete=SET(function)` with a function that queries needs `@async_version_of` ([writing](writing.md)).
 - **Tests.** Django's `TestCase` wraps a test in a transaction on Django's connection. Asyncopation does not see
   what the test created there, and what it writes is not rolled back. Use `TransactionTestCase`, or
   committed data ([testing](testing.md)).
@@ -75,11 +75,11 @@ Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either:
 - Databases: PostgreSQL, MySQL and MariaDB. SQLite and Oracle are not supported.
 - Django 6.1 only: Asyncopation uses internals of the ORM, so each Django minor needs its own release.
 - ASGI only (or the server of [django-bolt](api-frameworks.md#django-bolt)): a pool belongs to an event loop, and under WSGI every async view runs in a loop of its own.
-- Refused with `NotImplementedError`, because the async version would skip your code: overrides of `save()`, `delete()` and of the write methods of a QuerySet or
-  manager class without a [declared async version](writing.md#queryset-and-manager-classes-with-their-own-methods), overrides of internal steps, and relation
+- Refused with `NotImplementedError`, because the async version would skip your code: overrides of `save()` and `delete()`, and of the read and write methods of a QuerySet or
+  manager class, without a [declared async version](writing.md#queryset-and-manager-classes-with-their-own-methods), overrides of internal steps, and relation
   descriptors of your own.
-- Not called, without an error: overrides of the read methods of a QuerySet class, such as `count()`, `get()` or `exists()`. Django's `acount()` calls
-  your `count()`, ours does not. `get_queryset()` and chaining methods of your own apply.
+- Not called, without an error: a `count()` or another read method that a **manager** class overrides, and an `iterator()`. Django's `acount()` and `aiterator()` do not
+  call them either. `get_queryset()` and chaining methods of your own apply.
 - A custom `on_delete` handler gets a collector that records, which has [a part of Django's methods](writing.md#your-own-code-in-a-deletion).
 - A cancelled statement on MySQL and MariaDB goes on running on the server, unless you turn on
   `kill_on_cancel` ([MySQL](mysql.md)).

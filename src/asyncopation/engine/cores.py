@@ -30,8 +30,9 @@ from typing import Any
 
 from asyncopation._django import aggregation, in_bulk, reads
 from asyncopation._django import query as dq
+from asyncopation._django.own_reads import own_read
 from asyncopation.engine.compiled import ResultKind
-from asyncopation.engine.runner import BatchSize, Compile, Convert, Core, Evaluate, Execute
+from asyncopation.engine.runner import Await, BatchSize, Compile, Convert, Core, Evaluate, Execute
 
 __all__ = [
     "aggregation_core",
@@ -109,7 +110,14 @@ def get_core(
     raising, so a caller can tell the no-row outcome from a ``DoesNotExist`` raised while the rows
     were materialized. ``mode`` is the object's fetch mode instead of ``FETCH_RAISE_PEERS`` (the
     ContentType rows of a process-global cache). A select-for-update QuerySet raises ``NotImplementedError`` before any
-    request."""
+    request. The declared ``aget()`` of the QuerySet's class is an ``Await`` (ADR-0023 Decision 11)."""
+    if own_read(queryset, "get", "afetch()"):
+        try:
+            return (yield Await(lambda: queryset.aget(*args, **kwargs)))
+        except queryset.model.DoesNotExist:
+            if missing is None:
+                raise
+            return missing
     clone = dq.get_clone(queryset, args, kwargs)
     if dq.select_for_update(clone):
         raise NotImplementedError(

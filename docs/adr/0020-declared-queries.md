@@ -8,6 +8,7 @@
 - Clarifies: [ADR-0002](0002-pipeline-contracts.md) Decision 2 (the statement of a declared query is compiled once for many
   evaluations, not once for each) and Decision 5 (`declare()` is the later caching it announces, for declared queries only), and [ADR-0006](0006-public-api-attachment.md) (a third way to evaluate a QuerySet, beside
   `aq()` and `aobjects`). The marks in those ADRs were added when this one was accepted (2026-12-25).
+- Amended: 2026-12-26 (#147) - Decision 8 (a class with a `get()` or `first()` of its own is refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; acceptance pending with it
 
 ## Context
 Building a QuerySet and compiling it is most of the CPU time of a small read: for `aget(pk=...)` more than the driver and the
@@ -72,6 +73,7 @@ Option C.
    without the values it was compiled with.
 8. **Methods.** The QuerySets of `aget()` and `afirst()` are built at their first call: Django refuses `first()` for some that it
    evaluates (a slice without an ordering).
+   *Amended 2026-12-26 (#147): so is the refusal of a QuerySet class with a `get()` / `aget()` or `first()` / `afirst()` of its own, which one compiled statement cannot run ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 
 ## Consequences
 + In-process, on a busy machine: `aget(pk=...)` takes about 0.6 times and a filtered list of 20 rows about 0.5 times the CPU time.

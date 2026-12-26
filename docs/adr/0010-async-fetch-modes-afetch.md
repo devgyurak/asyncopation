@@ -115,7 +115,7 @@
   8) was corrected and the descent of Decision 8 added
 - Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-25 (#131, PR #133) - Decision 3 (the mode of what `aprefetch_related_objects()` loads), Decision 6 (the public function, what it refuses, what it reads of the caller's instances), Decision 7 (one more by-model ContentType lookup), Consequences (the divergences) and new Validation items; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0) (the maintainer asked for the function on 2026-12-25); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, 8 required changes applied)
-- Amended: 2026-12-26 (#147) - Decision 5 (the cores yield an `Await` for a declared `aget()` / `ain_bulk()`) and Decision 8 (its `DoesNotExist`); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; acceptance pending with it
+- Amended: 2026-12-26 (#147) - Decision 5 (the cores yield an `Await` for a declared `aget()` / `ain_bulk()`), Decision 6 (deferred keys of a class with its own `get()` are refused) and Decision 8 (its `DoesNotExist`); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -664,7 +664,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
      it as `alist()` evaluates any such QuerySet. The load of a deferred key keeps every refusal of a
      field load (Decision 2: a base manager that selects for update, a `DeferredAttribute` subclass
      that overrides a ported method, a class attribute that is no `DeferredAttribute`), in `alist()`
-     too.*
+     too.* *Amended 2026-12-26 (#147): and a base manager whose QuerySet class has its own `get()` or a declared
+     `aget()`, because one query stands for many `get()`s there ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 7. **GFK content types.** Every `get_content_type` call of the ported GFK code is preceded by an
    async load of what it would query on a cache miss, issued at the point and in the order Django
    issues that query, so the statement count and order match Django's on a cold cache too:

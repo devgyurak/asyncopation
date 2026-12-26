@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=927544b8f020 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=ae24a86714a0 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async

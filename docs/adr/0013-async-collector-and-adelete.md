@@ -47,6 +47,7 @@
   8 changes applied)
 - Amended: 2026-12-22 (#20, PR #106) - Decision 7 (`get_or_create` does not use `Atomic`; `mark_for_rollback_on_error` stays internal); decided by [ADR-0014](0014-async-writes.md) Decisions 9 and 12; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 - Amended: 2026-12-25 (#132, PR #137) - Decision 1 (declared versions of `delete()` and `update()` run), Decisions 4 and 5 (code of the project in the two phases), Decision 6 (`SET(callable)` and custom handlers run), Decision 7 (`Await`) and Decision 10; decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+- Amended: 2026-12-26 (#147) - Decision 9 (deferred keys of a class with its own `get()` are refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 
 ## Context
 Plan §4.4 lists `Collector.collect` among the Django code that runs queries while it builds its
@@ -402,7 +403,8 @@ in the engine, and one more `await` boundary between collecting and deleting tha
    deferred keys go through the ports of ADR-0010 and share their refusals and limits (Decisions 2
    and 4 there): a parent-link descriptor or a deferred field's descriptor that is not Django's
    own, and for the deferred keys a base manager that locks its rows, raise `NotImplementedError`,
-   and a `refresh_from_db()` override is not called.*
+   and a `refresh_from_db()` override is not called.* *Amended 2026-12-26 (#147): so does, for the deferred keys, a base manager
+   whose QuerySet class has its own `get()` or a declared `aget()` ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 
 10. **Divergences and limits** (documented in the README):
     - one more `await` boundary between the collect reads and the delete transaction (with no

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import itertools
 import random
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -329,15 +330,17 @@ async def cancel_storm(
 
 
 async def close_under_load() -> tuple[float, set[str], int]:
-    """``close()`` while eight tasks work and one connection is not given back: how long it took, what the tasks got, and
-    how many calls were left."""
-    driver = OracleDriver.from_settings("default", connections.settings["default"], use_tz=True)
+    """``close()`` while eight tasks share three connections and a fourth is not given back: how long it took, what the
+    tasks got, and how many calls were left."""
+    settings = {**connections.settings["default"], "ASYNCOPATION": {"pool": {"max_size": 4}}}
+    driver = OracleDriver.from_settings("default", settings, use_tz=True)
     await driver.open()
+    numbers = itertools.count(1)
 
     async def work() -> None:
         while True:
             async with driver.connection() as connection:
-                await _pair(connection, 1)
+                await _pair(connection, next(numbers))
 
     kept = driver.connection()
     await kept.__aenter__()
@@ -348,7 +351,11 @@ async def close_under_load() -> tuple[float, set[str], int]:
     took = time.perf_counter() - started
     outcomes = await asyncio.gather(*tasks, return_exceptions=True)
     await kept.__aexit__(None, None, None)
-    return took, {type(outcome).__name__ for outcome in outcomes}, calls_under_way(driver)
+    return (
+        took,
+        {f"{type(outcome).__name__}: {outcome}" for outcome in outcomes},
+        calls_under_way(driver),
+    )
 
 
 def half_done_transactions() -> list[Any]:

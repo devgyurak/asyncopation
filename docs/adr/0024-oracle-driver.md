@@ -41,7 +41,7 @@ driver behaves like Django's own connection (ADR-0003), and `src/` has no thread
 | 169,972 cancels of a running `execute()`, fetch or insert with an answered break, at random steps of the event loop, each followed by a query with a value of its own | no wrong answer. By the way the steps were drawn, less than a tenth of them came before the statement was sent |
 | The same runs: calls that ended by themselves while they were cancelled | 15. The connection was closed each time. In the whole run, cancelled connects included, python-oracledb's protocol raised 10 times in `data_received()`, which asyncio reports to the loop's exception handler; the run did not record which calls these were |
 | 2,721 cancels just after the end of a statement | no wrong answer, no connection lost |
-| 271 cancelled connects | ended within 0.5 s, no session left. On 23.26 another 14 connects of that run failed with DPY-6005; the cause was not examined |
+| 271 cancelled connects | ended within 0.5 s, no session left. On 23.26 another 14 connects of that run failed with DPY-6005; the cause was not examined (*2026-12-27, PR #164: the same error came when a run opened connections faster than the listener learns that old ones are gone, DPY-6000 or ORA-12516; `ALTER SYSTEM REGISTER` ended it*) |
 | Django 6.1.4: forward foreign key prefetch, and `pk__in` on a composite key, with 1001 keys | **fails on 23.26** (ORA-01722, ORA-00906), works on 21.3. Up to 1000 keys, and reverse prefetches, `pk__in` and `in_bulk()` with 1200, work on both |
 
 The runs are 51959777083, 51960133776, 51960977245, 51961320824, 51962211202 and 51962888375 of the workflow `oracle-spike`.
@@ -135,7 +135,8 @@ Not looked into further: values and errors would have to be matched with those o
 ## Consequences
 - A project that needs Thick mode cannot use Asyncopation on Oracle.
 - `asyncio.timeout()` around a statement that waits can take up to 0.5 s longer.
-- After cancels the server can hold more sessions than `max_size`; a profile with a limit needs room.
+- After cancels the server can hold more sessions than `max_size`; a profile with a limit needs room. Many cancels in a short time open
+  many connections, and the listener, whose count is up to a minute old, can refuse new ones for that long (*seen on 2026-12-27, PR #164*).
 - python-oracledb resolves the host name with a blocking call each time it opens a connection. That stops the event loop for as long as the lookup
   takes. An address, or a resolver on the same machine, avoids it. `loop.getaddrinfo()`, which psycopg uses, would not block, but python-oracledb
   would then get an address, and with TLS it checks the certificate against the host name. This is a known exception to rule 1 of

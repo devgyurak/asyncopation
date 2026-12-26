@@ -43,6 +43,10 @@ def test_cancels_while_a_connection_is_borrowed_leave_nothing(times, reconnect, 
 def test_closing_under_load_ends_and_leaves_no_call():
     # when
     took, outcomes, calls_left = asyncio.run(close_under_load())
-    # then: 5 s for the connection that is not given back
+    # then: 5 s for the connection that is not given back; the waiting tasks end first, then those with a connection
     assert (took < 7, calls_left) == (True, 0)
-    assert outcomes == {"OperationalError"}
+    assert outcomes == {
+        "OperationalError: the connection pool of 'default' is closed",
+        "RuntimeError: OracleDriver is not open",
+    }
+    assert half_done_transactions() == []

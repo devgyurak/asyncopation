@@ -72,6 +72,7 @@ jobs:
   oracle:
     name: oracle (23)
     runs-on: ubuntu-latest
+    needs: check
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5

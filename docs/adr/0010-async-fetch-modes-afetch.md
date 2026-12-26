@@ -116,7 +116,7 @@
 - Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-25 (#131, PR #133) - Decision 3 (the mode of what `aprefetch_related_objects()` loads), Decision 6 (the public function, what it refuses, what it reads of the caller's instances), Decision 7 (one more by-model ContentType lookup), Consequences (the divergences) and new Validation items; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0) (the maintainer asked for the function on 2026-12-25); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, 8 required changes applied)
 - Amended: 2026-12-26 (#105, PR #149) - Decision 9 (a gate for Django's next minor, `AFTER_6_1`, beside the one for patch releases; `in_bulk`, `contains` and `aiterator` hold on Django main); the chosen option is unchanged; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
-- Amended: 2026-12-26 (#147) - Decision 5 (the cores yield an `Await` for a declared `aget()` / `ain_bulk()`), Decision 6 (deferred keys of a class with its own `get()` are refused) and Decision 8 (its `DoesNotExist`); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
+- Amended: 2026-12-26 (#147, PR #150) - Decision 5 (the cores yield an `Await` for a declared `aget()` / `ain_bulk()`), Decision 6 (deferred keys of a class with its own `get()` are refused) and Decision 8 (its `DoesNotExist`); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -566,7 +566,7 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `get_prefetch_querysets`, `engine/prefetch.py` the generators, and `engine/deferred.py` the cores that load
    deferred attnames of several instances (`fetch_many_core`, moved from `fetch/field.py`, which
    still exports it, and `load_keys_core`), because the prefetch needs them below `fetch`.*
-   - **Where user code runs.** (*Amended 2026-12-26 (#147): and an `Await` for the declared `aget()` or `ain_bulk()` of
+   - **Where user code runs.** (*Amended 2026-12-26 (#147, PR #150): and an `Await` for the declared `aget()` or `ain_bulk()` of
      the base manager's QuerySet class, [ADR-0023](0023-declared-async-overrides.md) Decision 11.*) The `afetch` cores yield only `Evaluate` and `BatchSize` (ADR-0007
      Decision 1 amendment) and are driven by `engine.runner.run_scopeless_core(core)`, which takes
      no alias and runs their synchronous stretches, and the `close()` of a failed or cancelled run
@@ -665,7 +665,7 @@ Banned (non-negotiable 1; ADR-0007 option B).
      it as `alist()` evaluates any such QuerySet. The load of a deferred key keeps every refusal of a
      field load (Decision 2: a base manager that selects for update, a `DeferredAttribute` subclass
      that overrides a ported method, a class attribute that is no `DeferredAttribute`), in `alist()`
-     too.* *Amended 2026-12-26 (#147): and a base manager whose QuerySet class has its own `get()` or a declared
+     too.* *Amended 2026-12-26 (#147, PR #150): and a base manager whose QuerySet class has its own `get()` or a declared
      `aget()`, because one query stands for many `get()`s there ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 7. **GFK content types.** Every `get_content_type` call of the ported GFK code is preceded by an
    async load of what it would query on a cache miss, issued at the point and in the order Django
@@ -783,7 +783,7 @@ Banned (non-negotiable 1; ADR-0007 option B).
      propagates, as in Django. Only that outcome is re-checked: a related model's `DoesNotExist`
      raised while the rows are materialized (user `from_db()` code), `MultipleObjectsReturned` (a
      non-unique target, which Django's checks reject), `NotImplementedError`, driver errors and
-     cancellation propagate unchanged (*amended 2026-12-26 (#147): every `DoesNotExist` of that model from a declared `aget()` is the no-row outcome, because the two cannot be told apart
+     cancellation propagate unchanged (*amended 2026-12-26 (#147, PR #150): every `DoesNotExist` of that model from a declared `aget()` is the no-row outcome, because the two cannot be told apart
      there; after the re-check the error itself is raised*). The many-path needs no re-check (the single-level prefetch
      core caches `None` for a missing row and never raises it), nor does the reverse one-path (its
      `fetch_one` catches `DoesNotExist` itself, as Django's does, before the same re-check). The

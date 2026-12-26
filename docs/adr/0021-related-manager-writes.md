@@ -12,7 +12,7 @@
   [ADR-0016](0016-django-connection-guard.md) Consequences (many-to-many writes exist),
   [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (a second family of `async def` functions)
 - Amended: 2026-12-25 (#132, PR #137) - Decisions 5 and 8 (a declared version is called instead of a refusal, inside the relation's transaction); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
-- Amended: 2026-12-26 (#147) - Decision 6 (deferred keys of a class with its own `get()` are refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
+- Amended: 2026-12-26 (#147, PR #150) - Decision 6 (deferred keys of a class with its own `get()` are refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 
 ## Context
 Issue #129. ADR-0014 ported `create()` and its relatives and refused them for a many-to-many manager, because its `create()` also adds the
@@ -92,7 +92,7 @@ Option A.
      `bulk=False`, the declared `adelete()` of a model behind a generic relation. They run inside the relation's transaction, on the event loop (Decision 8) ([ADR-0023](0023-declared-async-overrides.md) Decision 8).*
 6. **Deferred keys.** Django reads the key of each given object, one query per object whose key is deferred, and raises for an object in `FETCH_RAISE`. Here they are loaded
    in one query per field and alias, whatever the mode of the object, as `adelete(obj)` does (ADR-0013 Decision 10).
-   *Amended 2026-12-26 (#147): a base manager whose QuerySet class has its own `get()` or a declared `aget()` is refused there ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
+   *Amended 2026-12-26 (#147, PR #150): a base manager whose QuerySet class has its own `get()` or a declared `aget()` is refused there ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 7. **The wrapper reads anew.** Django's manager builds a QuerySet per call, so it sees its own write. The wrapper holds a QuerySet, so after a write through
    a related manager (`acreate()` and its relatives included, and also after an error) it takes a new one from its manager, and `tags = aq(book.tags)` can be used before and
    after `await tags.aadd(...)`. The prefetched cache of the instance is dropped when Django drops it.

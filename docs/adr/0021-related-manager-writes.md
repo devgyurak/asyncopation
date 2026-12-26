@@ -12,7 +12,7 @@
   [ADR-0016](0016-django-connection-guard.md) Consequences (many-to-many writes exist),
   [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (a second family of `async def` functions)
 - Amended: 2026-12-25 (#132, PR #137) - Decisions 5 and 8 (a declared version is called instead of a refusal, inside the relation's transaction); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
-- Amended: 2026-12-26 (#147, PR #150) - Decision 6 (deferred keys of a class with its own `get()` are refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
+- Amended: 2026-12-26 (#147, PR #150) - Decision 6 (deferred keys of a class with its own `get()` are refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 
 ## Context
 Issue #129. ADR-0014 ported `create()` and its relatives and refused them for a many-to-many manager, because its `create()` also adds the

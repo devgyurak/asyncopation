@@ -228,6 +228,7 @@ def test_a_negated_declared_query_is_the_one_of_exclude_on_oracle():
             lambda v: City.objects.filter(country__pk=v("value")).order_by("country__name"),
             id="key-and-ordering",
         ),
+        pytest.param(lambda v: City.objects.filter(country=v("value")), id="key-alone"),
     ],
 )
 @pytest.mark.parametrize("values", [[EMPTY], [A, EMPTY]])

@@ -9,7 +9,7 @@
   evaluations, not once for each) and Decision 5 (`declare()` is the later caching it announces, for declared queries only), and [ADR-0006](0006-public-api-attachment.md) (a third way to evaluate a QuerySet, beside
   `aq()` and `aobjects`). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-26 (#147, PR #150) - Decision 8 (a QuerySet or manager class with a `get()` or `first()` of its own is refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
-- Amended: 2026-12-27 (#157) - Decision 4 (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), but for the refusal of a negated filter and of a relation that may be missing, which waits for the maintainer; architect verdict: not reviewed yet
+- Amended: 2026-12-27 (#157, PR #NNN) - Decision 4 and Consequences (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), but for the refusal of a negated filter and of a relation that may be missing, which waits for the maintainer; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
 ## Context
 Building a QuerySet and compiling it is most of the CPU time of a small read: for `aget(pk=...)` more than the driver and the
@@ -55,10 +55,21 @@ Option C.
 4. **Values.** `None` raises `ValueError`, also when the field's own preparation gives it: `= NULL` is never what was meant and
    `IS NULL` is another query. An expression, a QuerySet or a model instance raises `TypeError` (pass its key). A missing or an
    unknown name raises `TypeError`.
-   *Amended 2026-12-27 (#157): on Oracle an empty string is NULL and `filter(name="")` compiles to `IS NULL`. A declared query does the
-   same: Django's `Query.build_lookup()` decides (by the features of the `default` alias, as for `filter()`), and that statement is not kept. Where `filter()` would build more than another lookup, the value
-   raises `ValueError` as `None` does: in a negated filter (Django adds `IS NOT NULL` to a comparison only) and for a relation that may be
-   missing, its key included (`IS NULL` needs an outer join). In both, the QuerySet that was declared has the joins and filters of a comparison already.*
+   *Amended 2026-12-27 (#157, PR #NNN): on Oracle an empty string is NULL, and `filter(name="")` compiles to `IS NULL`. A declared query
+   does the same for `exact`. Django's `Query.build_lookup()` decides, by the features of the `default` alias, whatever alias the query
+   runs on. That statement is not kept for later evaluations.*
+
+   *Two kinds of filter refuse `""` with a `ValueError` when the query is evaluated, because `filter()` may build more there than
+   another lookup, and the declared QuerySet already has the joins and conditions of a comparison:*
+   - *A negated filter. Django adds `IS NOT NULL` to a negated comparison, but not to `IS NULL`. With only the lookup changed, the filter
+     would match every row.*
+   - *A filter on a relation that may be missing (a nullable or a reverse one), or on the key of a nullable one. Django uses an outer join
+     for `IS NULL` and an inner join for a comparison. With only the lookup changed, rows without the related object would be missing. A
+     filter on the key has no join of its own, but `select_related()` or the ordering may use the one it left.*
+
+   *The rule looks at the kind of filter, not at the whole query. So it also refuses some queries for which `filter()` would change only
+   the lookup, such as a nullable key whose relation nothing else uses. Repairing the joins and conditions ourselves was rejected: it
+   would copy part of Django's `build_filter()` and join promotion. Allowing more later breaks nothing.*
 5. **When a statement is used again.** For the same alias, the same compile-only wrapper (one per server) and the same answer to
    "is a transaction open" (`select_for_update()` reads it). The routers run for every evaluation.
 6. **What is compiled every time.** A query is evaluated correctly but gains nothing when its SQL may change without a `Param`
@@ -90,6 +101,9 @@ Option C.
   and the compiler methods this rests on are pinned by AST and must be read again at every upgrade.
 - A project whose own field classes appear in constants or expressions gains nothing for those queries, also when the field reads
   nothing. A wrong row would be worse than a slow query.
+- *Added 2026-12-27 (#157, PR #NNN): with Oracle as the `default` database, a declared query of the two kinds in Decision 4 raises
+  `ValueError` for `""`, while the same query works on the other databases. A view that passes on user input must check for `""` first,
+  or use `filter()`.*
 - One more public API to keep. Support for lists is the first candidate to add.
 
 ## Validation
@@ -98,5 +112,6 @@ Option C.
   that used an earlier statement is the expected one.
 - `tests/unit/query/test_declared.py`: what is refused, what is kept for what, the active time zone in every part of a query, every way
   of Decision 6 in which code of the project reads the context, eight threads that compile the same query, what is left in memory.
-- `tests/unit/django_drift`: the AST of what Decisions 2, 3 and 6 rest on.
+- `tests/unit/django_drift`: the AST of what Decisions 2, 3, 4 and 6 rest on.
+- `tests/unit/compile/test_oracle_wrapper.py`: `""` on Oracle against `filter()`, and what is refused.
 - `make bench-micro`, cases `declared_aget` and `declared_list20`.

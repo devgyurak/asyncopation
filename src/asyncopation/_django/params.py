@@ -135,7 +135,7 @@ def _is_null(query: Any, lookup: Any, value: Any) -> Any:
 
 
 def _only_the_lookup_differs(query: Any, where: Any, column: Any) -> bool:
-    """Whether ``filter()`` builds the same query for ``IS NULL`` as for a comparison, but for the lookup. It adds
+    """Whether ``filter()`` surely builds the same query for ``IS NULL`` as for a comparison, but for the lookup. It adds
     ``IS NOT NULL`` to a negated comparison only, and joins a relation that may be missing with an outer join
     for ``IS NULL`` only. That also goes for the relation whose key ``column`` is: its join is not in the filter, but
     another part of the query (``select_related()``, the ordering) takes it as the filter left it."""

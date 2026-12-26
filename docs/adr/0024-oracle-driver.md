@@ -5,6 +5,7 @@
 - Deciders: maintainer (@devgyurak) - accepted on 2026-12-27 for PR #162, the host name lookup (Consequences) included
 - Architect review: APPROVE (2026-12-26, third round, after APPROVE WITH CHANGES twice); the required changes are in this text: the pool and `terminate()`,
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
+- Amended: 2026-12-27 (#157, PR #NNN) - Decision 10 (a declared query compared with `""` is `IS NULL` now, or refused); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
@@ -121,8 +122,8 @@ Not looked into further: values and errors would have to be matched with those o
    `Capabilities`: `server_side_cursors=True`, `rollback_discards_open_streams=False`.
 10. **Results are Django's**, including what Oracle does differently: empty strings are NULL, no `ignore_conflicts`, no `select_for_update()` with
     a slice. A declared query compared with `""` has to become `IS NULL` as in `filter()`; today it does not (ADR-0020).
-    *Amended 2026-12-27 (#157, PR #NNN): it does now, except where `filter()` would build more than another lookup (a negated filter, a relation that
-    may be missing): there the value raises `ValueError` as `None` does (ADR-0020 Decision 4).*
+    *Amended 2026-12-27 (#157, PR #NNN): it does now, except in a negated filter and for a relation that may be missing, its key included. There
+    `""` raises `ValueError`, as `None` does everywhere (ADR-0020 Decision 4).*
 11. **One deliberate difference:** a forward foreign key prefetch with more than 1000 keys works where Django 6.1.4 fails: measured on 23.26, by
     reading from 23.4 on (`supports_tuple_lookups`). Our key filter (`KeyIn`, `_django/lookups.py`) writes lists of at most `max_in_list_size()`
     keys joined with `OR`, in the same single statement, so the number of queries stays Django's. Up to 1000 keys, and on other databases, the SQL

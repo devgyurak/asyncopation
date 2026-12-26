@@ -5,7 +5,7 @@
 ``asyncopation._django.aggregation`` (ported without its I/O). Each core yields ``Compile`` /
 ``Execute`` / ``Convert`` requests, so a runner decides how they run.
 
-``get_core`` is ``QuerySet.get`` as a scopeless core (one ``Evaluate``, driven by
+``get_core`` is ``QuerySet.get`` as a scopeless core (one ``Evaluate``, or an ``Await`` of the declared ``aget()``, driven by
 ``run_scopeless_core``), for the ``fetch_one`` of the ``afetch()`` fetchers (ADR-0010 Decision 8);
 its pure halves are ``_django.query.get_clone`` / ``get_limit`` / ``get_result``. ``in_bulk_core`` is
 ``QuerySet.in_bulk`` the same way, for ``ain_bulk()`` and the deferred-field ``fetch_many``.
@@ -18,9 +18,9 @@ its pure halves are ``_django.query.get_clone`` / ``get_limit`` / ``get_result``
 # Changes: `connections[self.db].ops.bulk_batch_size()` is a `BatchSize` request and each evaluation an
 # `Evaluate`; the rest lives in `_django/in_bulk.py`.
 # Ported from django/db/models/query.py::QuerySet.get @ 6.1.3
-# Changes: `len(clone)` is an `Evaluate` request; a select-for-update QuerySet is refused before it
+# Changes: the declared `aget()` of the class is an `Await` (ADR-0023 Decision 11); `len(clone)` is an `Evaluate` request; a select-for-update QuerySet is refused before it
 # (Django reads `connections[alias].features` for it, which a scopeless core cannot reach). With
-# `missing`, no row returns that sentinel instead of raising `DoesNotExist`, so the forward
+# `missing`, no row returns a `NoRow` instead of raising `DoesNotExist`, so the forward
 # `fetch_one` core can tell Django's no-row outcome from one raised while materializing (ADR-0010
 # Decision 8).
 

@@ -108,9 +108,13 @@ def _own(classes: tuple[type, ...], name: str, stop: _Stop) -> Iterator[tuple[in
             yield position, klass, value
 
 
-def has_version(classes: tuple[type, ...], name: str, stop: _Stop, what: str) -> bool:
+def has_version(
+    classes: tuple[type, ...], name: str, stop: _Stop, what: str, *, inner_read: bool = False
+) -> bool:
     """Whether ``classes``, the MRO of a QuerySet or manager class, have a marked ``a<name>()`` to call.
-    ``NotImplementedError`` when they have a ``<name>()`` or an ``a<name>()`` that would be skipped."""
+    ``NotImplementedError`` when they have a ``<name>()`` or an ``a<name>()`` that would be skipped.
+    ``inner_read``: Django calls ``<name>()`` here from a method of its own, so an ``a<name>()`` that is not
+    marked is none of its business."""
 
     def owner(klass: type) -> str:
         given = classes[0].__qualname__
@@ -123,6 +127,8 @@ def has_version(classes: tuple[type, ...], name: str, stop: _Stop, what: str) ->
             return False
         problem = f"{owner(own[1])} overrides {name}()"
     elif not is_marked(version[2]):
+        if own is None and inner_read:
+            return False
         problem = f"{owner(version[1])} defines an a{name}() that is not marked"
     elif own is not None and own[0] < version[0]:
         problem = f"{owner(own[1])} overrides {name}() below the class whose a{name}() it inherits"

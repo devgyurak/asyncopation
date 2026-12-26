@@ -7,7 +7,7 @@
 """
 
 # Ported from django/db/models/fields/related_descriptors.py::ForwardManyToOneDescriptor.fetch_one, ForwardManyToOneDescriptor.fetch_many, ForwardManyToOneDescriptor.get_object, ForwardOneToOneDescriptor.get_object @ 6.1.3
-# Changes: `qs.get()` is `get_core` (one `Evaluate`); the assignment after it, and its no-row
+# Changes: `qs.get()` is `get_core` (one `Evaluate`, or an `Await` of the declared `aget()`); the assignment after it, and its no-row
 # outcome (Django's `DoesNotExist`), re-check the relation and the key (ADR-0010 Decision 8: the
 # error is raised only when neither changed during the await); `fetch_one` returns whether it
 # assigned. `fetch_many` gets the missing instances from its caller

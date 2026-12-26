@@ -690,7 +690,7 @@ def aq(obj: Any) -> AsyncQuerySet:
 
 
 def aq_base(obj: Any, *, behind: type | None = None) -> AsyncQuerySet:
-    """The base implementation of the writes, for an ``@async_override`` method of a QuerySet or manager class
+    """The base implementation of the reads and writes, for an ``@async_override`` method of a QuerySet or manager class
     to call where the synchronous one calls ``super()``::
 
         class SluggedQuerySet(models.QuerySet):
@@ -705,7 +705,7 @@ def aq_base(obj: Any, *, behind: type | None = None) -> AsyncQuerySet:
     manager's method it then goes on to the QuerySet class; at the end stands Asyncopation's implementation.
     ``behind`` names the class for a call from outside: ``aq_base(qs, behind=SluggedQuerySet)`` is
     ``super(SluggedQuerySet, qs)``. Everything else, and what a chained method such as ``filter()`` returns, is as
-    with :func:`aq`. A write raises ``NotImplementedError`` when it would skip an override that has no async
+    with :func:`aq`. A method raises ``NotImplementedError`` when it would skip an override that has no async
     version, or a version because the call is written in none of the classes and names none."""
     if isinstance(obj, BaseManager):
         wrapper = aq(obj.get_queryset())

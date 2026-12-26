@@ -198,13 +198,18 @@ def _behind(classes: tuple[type, ...], name: str, stop: Any, base: Base) -> type
 
 def _check_calls(queryset: Any, name: str, what: str) -> None:
     for called in _CALLS.get(name, ()):
-        if not queryset_version(queryset, called, f"{what} runs a{called}()"):
+        inner_read = called == "get"
+        if not queryset_version(
+            queryset, called, f"{what} runs a{called}()", inner_read=inner_read
+        ):
             _check_calls(queryset, called, what)
 
 
-def queryset_version(queryset: Any, name: str, what: str = "") -> bool:
-    """Whether the class of ``queryset`` has a declared ``a<name>()``; refuses what would be skipped."""
-    return has_version(type(queryset).__mro__, name, _is_django_s, what or f"a{name}()")
+def queryset_version(queryset: Any, name: str, what: str = "", *, inner_read: bool = False) -> bool:
+    """Whether the class of ``queryset`` has a declared ``a<name>()``; refuses what would be skipped.
+    ``inner_read`` is that of ``has_version``."""
+    classes = type(queryset).__mro__
+    return has_version(classes, name, _is_django_s, what or f"a{name}()", inner_read=inner_read)
 
 
 def _manager_classes(manager: Any, name: str) -> tuple[type, ...]:

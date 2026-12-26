@@ -255,7 +255,7 @@ async def _get_or_create_on(
     own_asave: bool,
 ) -> tuple[Any, bool]:
     model = queryset.model
-    own_get = dc.queryset_version(queryset, "get")
+    own_get = dc.queryset_version(queryset, "get", inner_read=True)
     try:
         if own_get:
             return await queryset.aget(**kwargs), False

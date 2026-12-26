@@ -6,7 +6,7 @@ import re
 import pytest
 from django.db import models
 
-from asyncopation import aq
+from asyncopation import aq, declare
 from tests.support.own_reads import (
     ANSWERS,
     DUPLICATE,
@@ -14,6 +14,7 @@ from tests.support.own_reads import (
     FROM,
     LOG,
     NAMES,
+    NATIVE,
     OF_AN_INSTANCE,
     WITHOUT,
     BelowTheVersion,
@@ -21,6 +22,7 @@ from tests.support.own_reads import (
     Echo,
     ExistsInACount,
     OwnStep,
+    QuietAsync,
     Room,
     Seat,
     Stool,
@@ -32,6 +34,7 @@ from tests.support.own_reads import (
     WithVersions,
     bench,
     created_or_found,
+    declared_through_a_manager,
     deferred_names,
     described_answer,
     expected_versions,
@@ -41,6 +44,7 @@ from tests.support.own_reads import (
     forward_through_a_version,
     managed,
     of_a_declared_query,
+    past_an_unmarked_version,
     patched_later,
     prefetched_by_a_deferred_key,
     ran,
@@ -362,3 +366,38 @@ async def test_a_deferred_key_is_not_loaded_past_a_get_of_the_class(compile_env)
     with pytest.raises(NotImplementedError, match=r"^the deferred field 'next_id' .* Own_get has"):
         await prefetched_by_a_deferred_key(compile_env)
     assert compile_env.default.statements == []
+
+
+@pytest.mark.parametrize("name", list(NATIVE))
+async def test_an_unmarked_async_method_is_not_in_the_way_where_django_calls_the_other(
+    compile_env, name
+):
+    # when
+    answer = await past_an_unmarked_version(compile_env, name)
+    # then
+    assert answer in (1, (1, False), True)
+
+
+async def test_an_unmarked_async_method_is_refused_where_it_is_called(compile_env):
+    # when / then: Django would call it
+    with pytest.raises(NotImplementedError, match=r"QuietAsync defines an aget\(\) that is not"):
+        await aq(QuietAsync(Room)).aget(pk=1)
+    assert compile_env.default.statements == []
+
+
+async def test_a_declared_query_refuses_the_version_of_a_manager():
+    # when / then
+    with pytest.raises(NotImplementedError, match=r"ManagerWithAGet.* has a get"):
+        await declared_through_a_manager()
+
+
+async def test_a_declared_query_goes_past_a_patch_of_django_s_class_as_aq_does(
+    compile_env, monkeypatch
+):
+    # given: a library that replaced `QuerySet.get`
+    monkeypatch.setattr(models.QuerySet, "get", lambda self, *args, **kwargs: None)
+    compile_env.default.queue([(1, "a")])
+    # when
+    room = await declare(WITHOUT["count"](Room).filter(pk=1)).aget()
+    # then
+    assert room.pk == 1

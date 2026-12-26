@@ -6,7 +6,7 @@
 """
 
 # Ported from django/db/models/fields/related_descriptors.py::ReverseOneToOneDescriptor.fetch_one, ReverseOneToOneDescriptor.fetch_many @ 6.1.3
-# Changes: `get()` is `get_core` (one `Evaluate`); the assignment after it re-checks the relation
+# Changes: `get()` is `get_core` (one `Evaluate`, or an `Await` of the declared `aget()`); the assignment after it re-checks the relation
 # and the key (ADR-0010 Decision 8); `fetch_one` returns whether it assigned. `fetch_many` gets the
 # missing instances from its caller (`_django.fetch.missing_instances`, its first line) and passes
 # `FETCH_RAISE_PEERS` to the prefetch core (Decision 3).

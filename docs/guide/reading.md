@@ -171,7 +171,7 @@ class BookQuerySet(models.QuerySet):
 
 - `aq_base(self).acount()` stands for `super().count()`; `super().acount()` would run Django's, in a thread. The other rules are those of [the writes](writing.md#queryset-and-manager-classes-with-their-own-methods).
 - It holds for `get`, `first`, `last`, `earliest`, `latest`, `count`, `exists`, `contains`, `aggregate`, `in_bulk` and `explain`, and where Django calls one of them inside: `acontains()` runs your `aexists()`;
-  `aearliest()`, `alatest()`, `aget_or_create()` and `aupdate_or_create()` run your `aget()`. `afetch()` and `arefresh_from_db()` do so when the class belongs to the model's base manager.
+  `aearliest()`, `alatest()`, `aget_or_create()` and `aupdate_or_create()` run your `aget()`. `afetch()` does so for the base manager of the model it loads, `arefresh_from_db()` for that of the object's model or for the QuerySet in `from_queryset=`.
 - A prefetch, a delete or a save that has to load a key you deferred (`only()`, `defer()`) for several objects does it with one query. A base manager with a `get()` of its own is refused there: select the key.
 - A `count()` that only a **manager** class overrides is not called, as with Django's `acount()`. A marked `acount()` of a manager class is.
 - A [declared query](#queries-that-run-often-declare) refuses `aget()` and `afirst()` when the class has its own: use `aq(qs)` there.

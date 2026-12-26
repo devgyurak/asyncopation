@@ -20,6 +20,7 @@ from asyncopation._django.create import (
     version_target,
 )
 from asyncopation._django.managers import BaseManager, is_django_copy
+from asyncopation._django.versions import is_marked
 
 __all__ = ["READS", "own_read", "read_version", "refuse_own_get", "refuse_own_reads"]
 
@@ -70,29 +71,42 @@ def _has_none(manager: Any, name: str) -> bool:
 
 def own_read(queryset: Any, name: str, what: str) -> bool:
     """Whether the class of ``queryset`` has a declared version of the read ``name``, which ``what`` calls where
-    Django calls ``name``. ``NotImplementedError`` for an override without one."""
+    Django calls ``name``. ``NotImplementedError`` for an override without one. (An unmarked ``a<name>()`` alone
+    is not looked at: Django calls ``name`` there.)"""
     if _is_django_s(type(queryset), name):
         return False
-    return queryset_version(queryset, name, f"{what} runs a{name}()")
+    return queryset_version(queryset, name, f"{what} runs a{name}()", inner_read=True)
 
 
-def refuse_own_reads(queryset: Any, name: str, what: str) -> None:
-    """``NotImplementedError`` when ``what``, which cannot call it, would skip a ``name()`` or a declared
-    ``a<name>()`` of the class of ``queryset``."""
-    if not _is_django_s(type(queryset), name):
+def refuse_own_reads(manager: Any, queryset: Any, name: str, what: str) -> None:
+    """``NotImplementedError`` when ``what``, which cannot call it, would skip a ``name()`` or an ``a<name>()`` of
+    the class of ``queryset``, or the ``a<name>()`` of that of ``manager`` (None: it comes from none)."""
+    queryset_class = type(queryset)
+    own = None
+    if manager is not None and not _has_none(manager, name):
+        own = type(manager)
+    elif not _is_today_s(queryset_class, name) or not _is_today_s(queryset_class, f"a{name}"):
+        own = queryset_class
+    if own is not None:
         raise NotImplementedError(
-            f"{what}: {type(queryset).__qualname__} has a {name}() or a{name}() of its own, which a query that"
-            f" is compiled once cannot run; call aq(queryset).a{name}() instead"
+            f"{what}: {own.__qualname__} has a {name}() or a{name}() of its own, which a query that"
+            f" is compiled once cannot run; call aq(queryset).a{name}() (or aq(manager)) instead"
         )
 
 
 def refuse_own_get(queryset: Any, attname: str) -> None:
-    """``NotImplementedError`` for a class with a ``get()`` or ``aget()`` of its own, before one query loads the
-    deferred ``attname`` of several objects (a key that a prefetch, a delete or a save reads): Django would call
-    ``get()`` for each object."""
-    if not _is_django_s(type(queryset), "get"):
+    """``NotImplementedError`` for a class with a ``get()`` or a declared ``aget()`` of its own, before one query
+    loads the deferred ``attname`` of several objects (a key that a prefetch, a delete or a save reads): Django
+    would call ``get()`` for each object."""
+    queryset_class = type(queryset)
+    if not _is_today_s(queryset_class, "get") or is_marked(queryset_class.aget):
         raise NotImplementedError(
-            f"the deferred field {attname!r} has to be loaded here, and {type(queryset).__qualname__} has a get() or"
-            " aget() of its own, which Django calls for each object and this query would skip; select the field"
-            " with the objects, or load it with afetch() before"
+            f"the deferred field {attname!r} has to be loaded here, and {queryset_class.__qualname__} has a get()"
+            " or aget() of its own, which Django calls for each object and this query would skip; select the"
+            " field with the objects, or load it with afetch() before"
         )
+
+
+def _is_today_s(queryset_class: Any, attribute: str) -> bool:
+    """Whether the class has the ``attribute`` that ``QuerySet`` has now, which a library may have patched."""
+    return getattr(queryset_class, attribute) is vars(QuerySet)[attribute]

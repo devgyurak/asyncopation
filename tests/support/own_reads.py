@@ -23,7 +23,7 @@ from asyncopation import (
 )
 from asyncopation.engine.cores import get_core
 from asyncopation.engine.runner import run_scopeless_core
-from tests.support.afetch_unit import saved
+from tests.support.afetch_unit import peered, saved
 from tests.support.engine.evaluate import CompileEnv
 from tests.support.relations.models import Named, _meta
 from tests.support.writes.fake import rows
@@ -432,3 +432,81 @@ async def prefetched_by_a_deferred_key(env: CompileEnv) -> Any:
 def seats_of_a_room() -> Awaitable[int]:
     room: Any = Room(pk=1)
     return aq(room.seats).acount()
+
+
+# -- an `a<name>()` that is not marked, where Django calls `<name>()` ------------------------------------------
+class NativeAsync(models.QuerySet):
+    async def aget(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("Django does not call aget() here")
+
+    async def aexists(self) -> Any:
+        raise AssertionError("Django does not call aexists() here")
+
+    async def ain_bulk(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("Django does not call ain_bulk() here")
+
+
+class Lamp(Named):
+    next = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
+    objects = NativeAsync.as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+async def _fetched_lamp() -> Any:
+    return await afetch(saved(Lamp(pk=5, name="old", next_id=1)), "next")
+
+
+async def _refreshed_lamp() -> Any:
+    lamp = saved(Lamp(pk=1, name="old", next_id=None))
+    await arefresh_from_db(lamp)
+    return lamp
+
+
+async def _lamp_with_a_loaded_name() -> Any:
+    lamps = [saved(Lamp(pk=1)), saved(Lamp(pk=2))]
+    for lamp in lamps:
+        del lamp.__dict__["name"]
+    peered(lamps)
+    await afetch(lamps[0], "name")
+    return lamps[0]
+
+
+async def _prefetched_by_a_deferred_key() -> Any:
+    lamp = saved(Lamp(pk=1, name="a"))
+    del lamp.__dict__["next_id"]
+    await aprefetch_related_objects([lamp], "next")
+    return lamp
+
+
+NATIVE: dict[str, tuple[Callable[[], Awaitable[Any]], Any]] = {
+    "aget_or_create": (lambda: aq(NativeAsync(Room)).aget_or_create(name="a"), [(1, "a")]),
+    "aearliest": (lambda: aq(NativeAsync(Room)).aearliest("pk"), [(1, "a")]),
+    "alatest": (lambda: aq(NativeAsync(Room)).alatest("pk"), [(1, "a")]),
+    "acontains": (lambda: aq(NativeAsync(Room)).acontains(Room(pk=1)), rows((1,))),
+    "afetch": (_fetched_lamp, [(1, "a", None)]),
+    "arefresh_from_db": (_refreshed_lamp, [(1, "a", None)]),
+    "deferred-peers": (_lamp_with_a_loaded_name, [(1, "a"), (2, "b")]),
+    "deferred-key": (_prefetched_by_a_deferred_key, [(1, None)]),
+}
+
+
+async def past_an_unmarked_version(env: CompileEnv, name: str) -> Any:
+    """What the call gives for a class whose own ``aget()`` Django would not call."""
+    call, answer = NATIVE[name]
+    return described_answer(await ran(env, call, answer))
+
+
+class QuietAsync(models.QuerySet):
+    async def aget(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("refused")
+
+
+class ManagerWithAGet(models.Manager):
+    @async_override
+    async def aget(self, *args: Any, **kwargs: Any) -> Any:
+        return "own"
+
+
+async def declared_through_a_manager() -> Any:
+    return await declare(managed(ManagerWithAGet)).aget()

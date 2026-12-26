@@ -76,10 +76,10 @@ Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either:
 - Django 6.1 only: Asyncopation uses internals of the ORM, so each Django minor needs its own release.
 - ASGI only (or the server of [django-bolt](api-frameworks.md#django-bolt)): a pool belongs to an event loop, and under WSGI every async view runs in a loop of its own.
 - Refused with `NotImplementedError`, because the async version would skip your code: overrides of `save()` and `delete()`, and of the read and write methods of a QuerySet or
-  manager class, without a [declared async version](writing.md#queryset-and-manager-classes-with-their-own-methods), overrides of internal steps, and relation
+  manager class, without a [declared async version](writing.md#queryset-and-manager-classes-with-their-own-methods), overrides of the internal steps `_insert()`, `_batched_insert()`, `_raw_delete()` and `_earliest()`, and relation
   descriptors of your own.
-- Not called, without an error: a `count()` or another read method that a **manager** class overrides, and an `iterator()`. Django's `acount()` and `aiterator()` do not
-  call them either. `get_queryset()` and chaining methods of your own apply.
+- Not called, without an error: a `count()` or another read method that a **manager** class overrides, and an `iterator()`: Django's `acount()` and `aiterator()` do not
+  call them either. Also an override of `_fetch_all()` or `__iter__()` and a method set on a QuerySet instance, which **Django does call**: check the packages that you use for them. `get_queryset()` and chaining methods of your own apply.
 - A custom `on_delete` handler gets a collector that records, which has [a part of Django's methods](writing.md#your-own-code-in-a-deletion).
 - A cancelled statement on MySQL and MariaDB goes on running on the server, unless you turn on
   `kill_on_cancel` ([MySQL](mysql.md)).

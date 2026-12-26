@@ -35,11 +35,14 @@ decode as they do with mysqlclient (`TIME` as `datetime.time`, zero dates as `No
 
 **TLS:** asyncmy uses TLS only if `OPTIONS` has `ssl`; mysqlclient uses it whenever the server offers it. Between hosts, set
 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`, which both drivers accept. asyncmy then verifies the certificate and the host
-name. For a server with its own self-signed certificate, `{"ssl": {"verify_mode": False}}` encrypts without verifying. Without
-TLS, someone who can change the traffic between the application and the server can learn the password and read the data.
+name. This does not work with the certificate that MySQL generates for itself: Python 3.13 and later refuse it even with its
+`ca.pem`. For such a server `{"ssl": {"verify_mode": False}}` encrypts without verifying, or give the server a proper
+certificate. Without a verified certificate, someone who can change the traffic between the application and the server can
+learn the password and read the data.
 
-**Another charset** than the default `utf8mb4` belongs in `OPTIONS["charset"]`, not in a `SET NAMES` of `init_command`: values
-are escaped for the charset the driver knows.
+**Another charset** than the default `utf8mb4` belongs in `OPTIONS["charset"]`. **Never use `SET NAMES` for it**, not in
+`init_command` either: values are escaped for the charset the driver knows, and with another one such as `gbk` on the server,
+a value can run as SQL.
 
 Asyncopation's own settings have a separate key, because Django passes every `OPTIONS` key to `MySQLdb.connect`:
 

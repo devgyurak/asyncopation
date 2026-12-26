@@ -10,6 +10,7 @@ from tests.support.mysql_binary import (
     NO_BACKSLASH_ESCAPES,
     TRICKY,
     big_blob_stored_length,
+    comparison_results,
     selected_back,
     stored_and_read_back,
     stored_and_read_back_by_mysqlclient,
@@ -54,6 +55,18 @@ async def test_execute_many_stores_every_byte_in_front_of_a_quote(binary_table, 
     stored = await stored_by_execute_many({"charset": charset}, binary_table, values)
     # then
     assert stored == values
+
+
+@CHARSETS
+@MODES
+@pytest.mark.parametrize("params", [(1, b"1"), (1, [b"1", b"2"])], ids=["alone", "in-a-list"])
+async def test_a_bytes_parameter_compared_with_a_number_matches_mysqlclient(
+    readonly_db, options, charset, params
+):
+    # when: a bare `X'31'` would be the number 49 on MySQL
+    ours, reference = await comparison_results({**options, "charset": charset}, params)
+    # then
+    assert ours == reference == 1
 
 
 @MODES

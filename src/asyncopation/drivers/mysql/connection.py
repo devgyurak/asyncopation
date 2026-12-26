@@ -515,6 +515,7 @@ _BINARY_TYPES = (bytes, bytearray, memoryview)
 _SET_TYPES = (set, frozenset)
 _SEQUENCE_TYPES = (tuple, list, *_SET_TYPES)
 _NO_BACKSLASH_ESCAPES = SERVER_STATUS_NO_BACKSLASH_ESCAPES
+_INTRODUCER = "_binary "
 _UTF8 = "utf8"  # asyncmy's name of the Python codec for utf8mb4 and utf8mb3
 # The exact types asyncmy's encoders know (it looks encoders up by `type(value)`, so a subclass
 # such as an `IntegerChoices` member is not found and would be escaped as a string).
@@ -536,7 +537,7 @@ def _prepare_params(params: Params, raw: Any) -> Params:
     escaping of raw bytes is right only while the session has no ``sql_mode``
     ``NO_BACKSLASH_ESCAPES`` and its charset is UTF-8, where a quote or a backslash is never part
     of another character. In every other session the values are rendered here as literals
-    (``SqlLiteral``): ``X'..'`` for binary values, which reads the same in every charset and mode,
+    (``SqlLiteral``): ``_binary X'..'`` for binary values, which reads the same in every charset and mode,
     and the connection's own escaping, which follows the mode, for strings. With UTF-8 a binary
     value stays a quoted literal (``encode_bytes``), because a hex literal doubles the wire size, so
     a blob close to ``max_allowed_packet`` would stop fitting. A container without such values is
@@ -640,7 +641,7 @@ def _render(raw: Any, value: Any) -> str:
         _check_finite(value)
     if kind not in _EXACT_LITERAL_TYPES:
         if isinstance(value, _BINARY_TYPES):
-            return f"X'{bytes(value).hex()}'"
+            return f"{_INTRODUCER}X'{bytes(value).hex()}'"  # bare, MySQL reads it as a number
         if kind in _SET_TYPES:
             return raw.literal(_strict(raw, _set_text(value)))
         if kind in _SEQUENCE_TYPES:
@@ -673,15 +674,19 @@ _INTRODUCED = re.compile(r"\b_binary\s*%", re.IGNORECASE)
 
 
 def _without_second_introducer(sql: str, prepared: Params) -> Params:
-    """``encode_bytes`` renders ``bytes`` as ``_binary'..'``; after an introducer in the statement that is a
-    syntax error, so there the value is the bare literal, as mysqlclient renders it."""
+    """A binary value is rendered with ``_binary`` in front; after an introducer in the statement that is
+    a syntax error, so there the value is the bare literal, as mysqlclient renders it."""
     if not isinstance(prepared, tuple | list) or not _INTRODUCED.search(sql):
         return prepared
     values = list(prepared)
     conversions = [match for match in _CONVERSION.finditer(sql) if match[0] != "%%"]
     for position, (match, value) in enumerate(zip(conversions, prepared, strict=False)):
-        if match[1] and type(value) is bytes:
+        if not match[1]:
+            continue
+        if type(value) is bytes:
             values[position] = SqlLiteral(quoted_bytes(value))
+        elif type(value) is SqlLiteral:  # a string literal starts with a quote
+            values[position] = SqlLiteral(value.text.removeprefix(_INTRODUCER))
     return tuple(values)
 
 

@@ -111,7 +111,11 @@ def test_no_backslash_escapes_renders_a_set_of_strings_as_one_literal(value):
 @pytest.mark.parametrize("encoding", ["gbk", "big5", "sjis", "cp932", "latin1"])
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [(b"a'", "X'6127'"), ([b"a'"], "(X'6127')"), (bytearray(b"a'"), "X'6127'")],
+    [
+        (b"a'", "_binary X'6127'"),
+        ([b"a'"], "(_binary X'6127')"),
+        (bytearray(b"a'"), "_binary X'6127'"),
+    ],
     ids=["bytes", "in-a-list", "bytearray"],
 )
 def test_binary_values_are_hexadecimal_in_every_charset_but_utf8(encoding, value, expected):
@@ -162,6 +166,15 @@ def test_bytes_after_an_introducer_get_no_second_one(sql, params, expected):
     assert result == expected
 
 
+def test_a_hexadecimal_literal_after_an_introducer_gets_no_second_one():
+    # given: a session where binary values are hexadecimal
+    params = prepare((b"a", b"b", "_binary c"), encoding="gbk")
+    # when
+    result = without_second_introducer("VALUES (_binary %s, %s, _binary %s)", params)
+    # then
+    assert result == ["X'61'", "_binary X'62'", "_binary c"]
+
+
 def test_default_mode_prepares_dict_values_by_key():
     # when
     result = prepare({"a": [1], "b": 2})
@@ -189,7 +202,7 @@ def test_no_backslash_escapes_renders_binary_values_as_hex_literals(value):
     result = prepare((value,), no_backslash_escapes=True)
     # then
     assert kinds(result) == ["SqlLiteral"]
-    assert literal_texts(result) == [f"X'{bytes(value).hex()}'"]
+    assert literal_texts(result) == [f"_binary X'{bytes(value).hex()}'"]
 
 
 def test_no_backslash_escapes_renders_a_sequence_value_with_the_connections_own_literals():
@@ -203,8 +216,8 @@ def test_no_backslash_escapes_renders_a_sequence_value_with_the_connections_own_
 @pytest.mark.parametrize(
     ("value", "text"),
     [
-        pytest.param(["a", b"b"], "(<a>,X'62')", id="list"),
-        pytest.param(("a", ("b", [b"c"])), "(<a>,(<b>,(X'63')))", id="nested"),
+        pytest.param(["a", b"b"], "(<a>,_binary X'62')", id="list"),
+        pytest.param(("a", ("b", [b"c"])), "(<a>,(<b>,(_binary X'63')))", id="nested"),
         pytest.param((), "()", id="empty"),
     ],
 )
@@ -220,7 +233,7 @@ def test_no_backslash_escapes_leaves_scalars_and_prepares_dict_values():
     result = prepare({"a": 1, "b": "s", "c": b"x"}, no_backslash_escapes=True)
     # then
     assert kinds(result) == ["int", "str", "SqlLiteral"]
-    assert literal_texts(result) == [1, "s", "X'78'"]
+    assert literal_texts(result) == [1, "s", "_binary X'78'"]
 
 
 @pytest.mark.parametrize(
@@ -253,7 +266,7 @@ def test_render_renders_binary_values_as_hex_and_sequences_recursively():
     # when
     result = rendered((b"a", [Weird(), 1]))
     # then
-    assert result == f"(X'61',('E<{WEIRD_TEXT}>',L(1)))"
+    assert result == f"(_binary X'61',('E<{WEIRD_TEXT}>',L(1)))"
 
 
 def test_number_subclasses_become_their_text_like_mysqlclient_in_the_default_mode():

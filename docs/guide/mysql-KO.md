@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=2acb397bfc53 -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=c4a04d88b4d1 -->
 # MySQL과 MariaDB
 
 > **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
@@ -32,11 +32,13 @@
 
 **TLS:** mysqlclient는 서버가 지원하면 언제나 TLS를 쓰지만, asyncmy는 `OPTIONS`에 `ssl`이 있을 때만 쓴다. 서버가 다른 호스트에
 있으면 두 드라이버가 모두 받는 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`을 설정한다. 그러면 asyncmy가 인증서와 호스트
-이름을 검증한다. 서버가 자체 서명 인증서를 쓰면 `{"ssl": {"verify_mode": False}}`로 검증 없이 암호화만 할 수 있다. TLS가 없으면
+이름을 검증한다. MySQL이 스스로 만든 인증서로는 되지 않는다. Python 3.13 이상은 그 `ca.pem`을 주어도 거부한다. 그런 서버에는
+`{"ssl": {"verify_mode": False}}`로 검증 없이 암호화만 하거나, 서버에 제대로 발급한 인증서를 둔다. 인증서를 검증하지 않으면
 애플리케이션과 서버 사이의 트래픽을 바꿀 수 있는 사람이 비밀번호를 알아내고 데이터를 읽을 수 있다.
 
-기본값 `utf8mb4`가 아닌 **다른 charset**은 `init_command`의 `SET NAMES`가 아니라 `OPTIONS["charset"]`에 설정한다. 값은
-드라이버가 아는 charset에 맞춰 이스케이프된다.
+기본값 `utf8mb4`가 아닌 **다른 charset**은 `OPTIONS["charset"]`에 설정한다. `init_command`를 포함해 어디에서도
+**`SET NAMES`로 바꾸지 않는다.** 값은 드라이버가 아는 charset에 맞춰 이스케이프되므로, 서버만 `gbk` 같은 다른 charset이면 값이
+SQL로 실행될 수 있다.
 
 Django는 모든 `OPTIONS` 키를 `MySQLdb.connect`에 넘기므로 Asyncopation의 설정은 별도의 키에 둔다.
 

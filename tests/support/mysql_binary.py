@@ -174,6 +174,17 @@ async def stored_and_read_back_by_mysqlclient(
 EVERY_BYTE_BEFORE_A_QUOTE = b"".join(bytes([byte]) + b"'\\" for byte in range(256))
 
 
+async def comparison_results(options: dict[str, Any], params: tuple[Any, Any]) -> tuple[Any, Any]:
+    """Whether the first parameter equals the second (or is in it): the driver's and mysqlclient's answer."""
+    from tests.support.mysql_env import open_my_driver
+    from tests.support.mysql_reference import sync_rows
+
+    sql = "SELECT %s IN %s" if isinstance(params[1], list) else "SELECT %s = %s"
+    async with open_my_driver(options=options) as driver, driver.connection() as conn:
+        rows = await conn.fetch_all(sql, params)
+    return rows[0][0], (await sync_rows(options, sql, params))[0][0]
+
+
 async def text_selected_back(options: dict[str, Any], value: str) -> tuple[Any, Any]:
     """`SELECT <text>` through the driver and through mysqlclient, with the same options."""
     from tests.support.mysql_reference import sync_rows

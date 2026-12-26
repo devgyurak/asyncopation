@@ -92,7 +92,7 @@ ECHO_SHAPES = ("top", "tuple", "list", "dict", "dict-tuple")
 
 def expected_differences(hex_mode: bool) -> set[tuple[str, str]]:
     """(value, shape) pairs whose outcome differs from mysqlclient's. Inside a sequence `bytes`
-    are a plain quoted literal in the default mode (as mysqlclient), `X'..'` under
+    are a plain quoted literal in the default mode (as mysqlclient), `_binary X'..'` under
     NO_BACKSLASH_ESCAPES; at the top level and as a dict value asyncmy's `_binary'..'` stays."""
     bytes_shapes = ECHO_SHAPES if hex_mode else ("top", "dict")
     pairs = {(name, shape) for name in ("bytes", "bytearray") for shape in bytes_shapes}

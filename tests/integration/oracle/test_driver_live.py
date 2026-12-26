@@ -11,9 +11,12 @@ from asyncopation._django.oracle_params import BoundVar
 from harness.catalog.models import Book
 from tests.support.oracle_live import (
     TABLE,
+    after_a_killed_session,
+    cancelled_computation,
     cancelled_lock_wait,
     cancelled_queries,
     django_sync,
+    failed_batch_outside_a_transaction,
     live_driver,
     ours,
     rows_of_both,
@@ -167,19 +170,49 @@ def test_a_stream_gives_its_rows_in_chunks_beside_other_statements():
     assert found == ([(1,), (2,)], [(1,)], [(3,), (4,)], [(5,)])
 
 
-@pytest.mark.parametrize("in_transaction", [False, True], ids=["autocommit", "transaction"])
-@pytest.mark.parametrize("times", [1, 2])
-def test_a_cancelled_lock_wait_ends_within_a_second(times, in_transaction):
-    # given
-    async def body():
-        async with live_driver() as driver:
-            return await cancelled_lock_wait(driver, times=times, in_transaction=in_transaction)
+def test_a_query_without_rows_has_its_columns():
+    # when
+    result = ours(lambda connection: connection.execute(f"SELECT id, name FROM {TABLE}", None))
+    # then
+    assert (result.columns, result.rows) == (("ID", "NAME"), [])
 
+
+def test_a_failed_batch_outside_a_transaction_leaves_no_rows():
+    # when: the next borrower of the connection commits a row of its own
+    asyncio.run(failed_batch_outside_a_transaction())
+    # then
+    assert django_sync((f"SELECT name FROM {TABLE}", None))[0] == [("next",)]
+
+
+@pytest.mark.parametrize(
+    ("in_transaction", "value"),
+    [pytest.param(False, 2, id="autocommit"), pytest.param(True, None, id="transaction")],
+)
+@pytest.mark.parametrize(
+    ("times", "at_least"), [pytest.param(1, 0.4, id="once"), pytest.param(2, 0, id="twice")]
+)
+def test_a_cancelled_lock_wait_ends_within_a_second(times, at_least, in_transaction, value):
+    # given
     django_sync((f"INSERT INTO {TABLE} (name) VALUES (%s)", ["locked"]))
     # when
-    took, answer = asyncio.run(body())
+    result = asyncio.run(cancelled_lock_wait(times=times, in_transaction=in_transaction))
+    # then: outside a transaction the server still writes when it gets the lock (ADR-0024 Decision 8)
+    assert at_least <= result.took < 1
+    assert (result.answer_of_the_next, result.value) == ("mine", value)
+
+
+def test_a_cancelled_computation_ends_and_keeps_its_connection():
+    # when
+    took, same_connection, answer = asyncio.run(cancelled_computation())
     # then
-    assert (took < 1, answer) == (True, "mine")
+    assert (took < 1, same_connection, answer) == (True, True, [("mine",)])
+
+
+def test_a_connection_whose_session_was_killed_is_replaced():
+    # when
+    other_connection, answer = asyncio.run(after_a_killed_session())
+    # then
+    assert (other_connection, answer) == (True, [("mine",)])
 
 
 def test_a_connection_that_is_used_after_a_cancel_gives_the_right_answer():
@@ -189,6 +222,6 @@ def test_a_connection_that_is_used_after_a_cancel_gives_the_right_answer():
             return await cancelled_queries(driver, 600)
 
     # when
-    wrong = asyncio.run(body())
+    cancelled, wrong = asyncio.run(body())
     # then
-    assert wrong == []
+    assert (cancelled > 200, wrong) == (True, [])

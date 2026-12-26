@@ -1,23 +1,28 @@
 """The Oracle driver without a server: its pool, its transactions, and what a cancel does (ADR-0024)."""
 
+import oracledb
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError, IntegrityError, InterfaceError, OperationalError
 
-from asyncopation.drivers.base import PoolStats
+from asyncopation.drivers.base import Capabilities, PoolStats
 from asyncopation.drivers.oracle import OracleDriver
 from asyncopation.drivers.oracle import pool as pool_module
 from tests.support.oracle_fakes import (
     SETTINGS,
+    abandoned,
     borrow_that_waits_for,
     calls_under_way,
     cancelled_in,
     cancelled_waiters,
+    closed_during_the_health_check,
+    closed_under_a_call,
     closing_beside,
     grow_old,
     opened,
     oracle_error,
     order_of_turns,
+    silent_server,
     wait_for_a_turn,
     waiting_commit,
     waiting_in_a_transaction,
@@ -73,6 +78,24 @@ async def test_thick_mode_is_refused(monkeypatch):
         await closed_driver().open()
 
 
+async def test_another_minor_version_of_python_oracledb_is_refused(monkeypatch):
+    # given
+    monkeypatch.setattr(oracledb, "__version__", "26.3.0")
+    # when / then
+    with pytest.raises(ImproperlyConfigured, match=r"26\.3\.0 is installed"):
+        await OracleDriver.from_settings("default", SETTINGS, use_tz=True).open()
+
+
+async def test_a_server_that_says_nothing_ends_the_open_after_the_timeout_of_the_pool(monkeypatch):
+    # given
+    monkeypatch.setattr(oracledb, "connect_async", silent_server)
+    settings = {**SETTINGS, "ASYNCOPATION": {"pool": {"timeout": 0.01}}}
+    driver = OracleDriver.from_settings("default", settings, use_tz=True)
+    # when / then
+    with pytest.raises(OperationalError, match=r"timed out after 0\.01s"):
+        await driver.open()
+
+
 async def test_a_failing_setup_closes_the_connection_and_leaves_the_driver_closed():
     # given
     context = opened()
@@ -108,8 +131,9 @@ async def test_a_connection_commits_by_itself_and_keeps_twenty_statements():
     # when
     async with opened() as (_driver, world):
         raw = world.connections[0]
+        autocommit = raw.autocommit
     # then
-    assert (raw.autocommit, raw.stmtcachesize) == (True, 20)
+    assert (autocommit, raw.stmtcachesize) == (True, 20)
 
 
 @pytest.mark.parametrize(
@@ -128,9 +152,33 @@ async def test_a_boolean_is_a_number_before_23(version, expected):
     assert type(sent[":arg0"]) is type(expected)
 
 
-async def test_what_the_server_told_is_forgotten_with_close_and_asked_again_with_open():
+async def test_the_capabilities_are_those_the_executors_ask_for():
+    # when
+    async with opened() as (driver, _world):
+        capabilities = driver.capabilities
+    # then
+    assert capabilities == Capabilities(
+        server_version=(23, 26, 0, 0, 0),
+        server_side_cursors=True,
+        atomic_execute_many=False,
+        rollback_discards_open_streams=False,
+    )
+
+
+async def test_the_driver_knows_its_lost_connections():
+    # when
+    async with opened() as (driver, _world):
+        lost, other = (
+            driver.is_disconnect(oracle_error(3113)),
+            driver.is_disconnect(oracle_error(1)),
+        )
+    # then
+    assert (lost, other) == (True, False)
+
+
+async def test_what_the_server_told_is_forgotten_with_close():
     # given
-    async with opened() as (driver, world):
+    async with opened() as (driver, _world):
         # when
         await driver.close()
         # then
@@ -140,9 +188,17 @@ async def test_what_the_server_told_is_forgotten_with_close_and_asked_again_with
             _ = driver.capabilities
         with pytest.raises(RuntimeError, match="not open"):
             driver.connection()
+
+
+async def test_a_closed_driver_opens_again_and_asks_the_server_again():
+    # given
+    async with opened() as (driver, world):
+        await driver.close()
+        # when
         await driver.open()
-        assert driver.capabilities.server_version == (23, 26, 0, 0, 0)
-        assert len(world.connections) == 2
+        version = driver.capabilities.server_version
+    # then
+    assert (version, len(world.connections)) == ((23, 26, 0, 0, 0), 2)
 
 
 # ------------------------------------------------------------------ the pool
@@ -186,6 +242,33 @@ async def test_a_borrow_that_waits_too_long_raises():
         with pytest.raises(OperationalError, match=r"timed out after 0\.01s"):
             async with driver.connection():
                 pass
+
+
+async def test_a_borrow_whose_connection_does_not_open_in_time_raises():
+    # given
+    async with opened(timeout=0.02) as (driver, world):
+        grow_old(driver, 10_000)
+        world.lets_in.clear()
+        # when / then
+        with pytest.raises(OperationalError, match=r"timed out after 0\.02s"):
+            async with driver.connection():
+                pass
+        stats = driver.pool_stats()
+    # then
+    assert stats == PoolStats(in_use=0, idle=0, waiting=0)
+
+
+async def test_a_connection_that_is_being_opened_counts_as_in_use():
+    # given
+    async with opened(min_size=0, max_size=2) as (driver, world):
+        world.lets_in.clear()
+        # when
+        waiting = await wait_for_a_turn(driver)
+        await world.asked_again.wait()
+        stats = driver.pool_stats()
+        waiting.cancel()
+    # then
+    assert (stats.in_use, stats.idle) == (1, 0)
 
 
 async def test_a_connection_that_was_idle_for_too_long_is_replaced():
@@ -244,6 +327,16 @@ async def test_closing_ends_a_borrow_that_waits(connect):
     assert type(outcome) is OperationalError
     assert "is closed" in str(outcome)
     assert world.connections[-1].terminated is True
+
+
+async def test_a_connection_whose_health_check_ends_after_the_close_is_not_lent():
+    # given
+    async with opened(health_checks=True) as (driver, world):
+        raw = world.connections[0]
+        # when
+        outcome = await closed_during_the_health_check(driver, raw)
+    # then
+    assert (type(outcome), raw.terminated) == (OperationalError, True)
 
 
 async def test_closing_waits_for_a_borrowed_connection_and_does_not_keep_it():
@@ -310,6 +403,17 @@ async def test_placeholders_are_named_and_equal_values_share_one():
         "SELECT :arg0, :arg1, :arg0",
         {":arg0": 1, ":arg1": "a"},
     )
+
+
+async def test_a_query_without_rows_has_its_columns():
+    # given
+    async with opened() as (driver, _world), driver.connection() as connection:
+        # when
+        query = await connection.execute("SELECT n FROM t", None)
+        statement = await connection.execute("DELETE", None)
+    # then
+    assert (query.columns, query.rows) == (("N",), [])
+    assert (statement.columns, statement.rows) == (None, None)
 
 
 async def test_an_empty_batch_sends_nothing():
@@ -433,7 +537,7 @@ async def test_a_connection_that_went_back_can_no_longer_be_used():
 # ------------------------------------------------------------------ cancels
 async def test_a_cancelled_statement_whose_break_is_answered_keeps_the_connection():
     # given
-    async with opened() as (driver, world):
+    async with opened(grace=5) as (driver, world):
         raw = world.connections[0]
         raw.waits.add("WAIT")
         # when
@@ -441,7 +545,61 @@ async def test_a_cancelled_statement_whose_break_is_answered_keeps_the_connectio
         stats, sent = driver.pool_stats(), raw.statements
     # then
     assert (cancelled, terminated, stats.idle) == (True, False, 1)
-    assert sent == ["WAIT", "ROLLBACK"]
+    assert sent == ["WAIT", "ROLLBACK", "SELECT :1 FROM DUAL"]
+
+
+@pytest.mark.parametrize("unread", [1, 2])
+async def test_a_cancel_that_leaves_an_answer_unread_closes_the_connection(unread):
+    # given: python-oracledb waits for the values of RETURNING without sending a break when it is cancelled
+    async with opened(grace=5) as (driver, world):
+        raw = world.connections[0]
+        raw.waits.add("Q")
+        raw.unread = unread
+        # when
+        cancelled, terminated = await cancelled_in(driver, raw, waiting_query, "Q")
+        sent = raw.statements
+    # then: the rollback saw nothing wrong
+    assert (cancelled, terminated) == (True, True)
+    assert sent == ["Q", "ROLLBACK", "SELECT :1 FROM DUAL"]
+
+
+async def test_a_call_whose_caller_is_closed_does_not_go_back_to_the_pool():
+    # given
+    async with opened() as (driver, world):
+        raw = world.connections[0]
+        raw.waits.add("WAIT")
+        # when
+        calls = await abandoned(driver, raw)
+        stats, terminated = driver.pool_stats(), raw.terminated
+    # then
+    assert (calls, terminated, stats.idle) == (0, True, 0)
+
+
+async def test_a_call_that_a_closed_transport_does_not_end_is_cancelled(monkeypatch):
+    # given: with data left to send, asyncio keeps the socket of a closed transport
+    async with opened() as (driver, world):
+        raw = world.connections[0]
+        raw.waits.add("WAIT")
+        raw.answers_breaks = False
+        monkeypatch.setattr(raw, "terminate", lambda: None)
+        # when
+        cancelled, _terminated = await cancelled_in(driver, raw, waiting_statement, "WAIT")
+        calls = calls_under_way(driver)
+    # then
+    assert (cancelled, calls) == (True, 0)
+
+
+async def test_a_call_that_is_under_way_when_the_driver_closes_ends_with_an_error(monkeypatch):
+    # given: neither the borrower nor the closed transport ends it
+    monkeypatch.setattr(pool_module, "_CLOSE_TIMEOUT", 0.01)
+    async with opened() as (driver, world):
+        raw = world.connections[0]
+        raw.waits.add("WAIT")
+        monkeypatch.setattr(raw, "terminate", lambda: None)
+        # when
+        outcome, calls = await closed_under_a_call(driver, raw)
+    # then
+    assert (type(outcome), calls) == (OperationalError, 0)
 
 
 @pytest.mark.parametrize("times", [1, 2, 3])

@@ -33,13 +33,16 @@ class Pool:
         self._borrowed: set[Session] = set()
         self._turns = asyncio.Semaphore(config.max_size)
         self._waiting = 0
+        self._taking = 0  # borrows with a turn that open or check a connection
         self._closed = False
         self._empty = (
             asyncio.Event()
         )  # set when the last borrowed connection is back after `close()`
 
     def stats(self) -> PoolStats:
-        return PoolStats(in_use=len(self._borrowed), idle=len(self._idle), waiting=self._waiting)
+        return PoolStats(
+            in_use=len(self._borrowed) + self._taking, idle=len(self._idle), waiting=self._waiting
+        )
 
     def add(self, session: Session) -> None:
         """An idle connection."""
@@ -59,11 +62,14 @@ class Pool:
                 await (
                     self._turns.acquire()
                 )  # gives the turn back itself when the wait is interrupted
+                self._taking += 1
                 try:
                     session = await self._take()
                 except BaseException:
                     self._turns.release()
                     raise
+                finally:
+                    self._taking -= 1
                 # No `await` from here on: a cancel cannot come between taking the connection and handing it over.
                 self._borrowed.add(session)
         except TimeoutError as exc:
@@ -90,16 +96,18 @@ class Pool:
                 continue
             if config.health_checks and not await self._answers(session):
                 continue
+            self._check_open(session)
             return session
         self._check_open()
         session = await self._connect()
-        if self._closed:  # closed while this one was opened
-            session.terminate()
-        self._check_open()
+        self._check_open(session)
         return session
 
-    def _check_open(self) -> None:
+    def _check_open(self, session: Session | None = None) -> None:
+        """Raises when the pool was closed, also while ``session`` was opened or pinged, which ``close()`` does not know."""
         if self._closed:
+            if session is not None:
+                session.terminate()
             raise OperationalError(f"the connection pool of {self._config.alias!r} is closed")
 
     @staticmethod
@@ -131,7 +139,7 @@ class Pool:
         """Refuse new borrows, wait for the borrowed connections, and close all of them."""
         self._closed = True
         # A borrow that waits for a turn raises "the pool is closed" now, and passes this one on. It is one turn too
-        # many, which is safe because nothing is lent any more.
+        # many, which is safe because `_take()` lends nothing any more.
         self._turns.release()
         idle, self._idle = self._idle, []
         try:

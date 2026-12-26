@@ -48,6 +48,8 @@ def test_an_error_of_python_passes_unchanged():
         pytest.param(oracle_error(28), True, id="session killed"),
         pytest.param(client_error("DPY-1001"), True, id="closed"),
         pytest.param(client_error("DPY-4011"), True, id="closed by the network"),
+        pytest.param(client_error("DPY-4033"), True, id="idle for too long"),
+        pytest.param(client_error("DPY-3008"), True, id="ended by the server"),
         pytest.param(oracle_error(1), False, id="unique"),
         pytest.param(oracle_error(1013), False, id="cancelled"),
         pytest.param(ValueError("x"), False, id="python"),

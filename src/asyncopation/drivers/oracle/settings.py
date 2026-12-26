@@ -15,10 +15,10 @@ from asyncopation.drivers.pool_options import pool_options
 
 _CONNECT_PARAMETERS = frozenset(inspect.signature(oracledb.connect_async).parameters)
 # Keys that would replace what the driver sets, take a connection from a pool of python-oracledb, or run synchronous code
-# of the project in the event loop.
+# of the project in the event loop. `params` can hold all of them.
 _DRIVER_OWNED_OPTIONS = frozenset(
     {
-        "dsn", "user", "password", "pool_alias", "conn_class",
+        "dsn", "user", "password", "params", "pool_alias", "conn_class",
         "on_connect_callback", "operation_callback", "round_trip_callback",
     }
 )  # fmt: skip
@@ -59,6 +59,8 @@ def build_config(alias: str, settings_dict: dict[str, Any], *, use_tz: bool) -> 
         )
     unknown = sorted(str(key) for key in options if key not in _CONNECT_PARAMETERS)
     owned = sorted(str(key) for key in options if key in _DRIVER_OWNED_OPTIONS)
+    if callable(options.get("access_token")):  # python-oracledb would call it in the event loop
+        owned.append("access_token (a function)")
     if unknown or owned:
         raise ImproperlyConfigured(
             f"DATABASES[{alias!r}]['OPTIONS'] cannot be used with asyncopation: keys python-oracledb does not accept"

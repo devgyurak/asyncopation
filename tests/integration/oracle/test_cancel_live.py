@@ -5,24 +5,54 @@ import asyncio
 import pytest
 
 from tests.support.oracle_live import (
-    CALLS,
     cancel_storm,
     close_under_load,
     half_done_transactions,
+    half_written_batches,
 )
 
 pytestmark = pytest.mark.usefixtures("table")
 
+# Each kind of call, and the methods that a cancel must have hit at least once.
+PARTS = {
+    "statement": {"execute"},
+    "returning": {"execute"},
+    "PL/SQL": {"execute"},
+    "rows": {"fetch_all"},
+    "stream": {"stream"},
+    "transaction": {"execute", "savepoint", "rollback_to_savepoint", "commit"},
+    "rollback": {"execute", "rollback"},
+    "return with an open transaction": {"execute", "return"},
+}
+
 
 @pytest.mark.parametrize("times", [1, 2], ids=["once", "twice"])
-@pytest.mark.parametrize("call", list(CALLS))
-def test_cancels_leave_no_wrong_answer_no_half_transaction_and_no_call(call, times):
+@pytest.mark.parametrize(("call", "parts"), list(PARTS.items()), ids=list(PARTS))
+def test_cancels_leave_no_wrong_answer_no_half_transaction_and_no_call(call, parts, times):
     # when
     storm = asyncio.run(cancel_storm(call, times=times))
     # then
     assert storm.damage == {}
     assert storm.cancelled > 20
+    assert parts - storm.hit.keys() == set()
     assert half_done_transactions() == []
+
+
+@pytest.mark.parametrize("call", ["statement", "returning", "rows", "stream"])
+def test_a_cancel_outside_a_transaction_can_keep_the_connection(call):
+    # when
+    storm = asyncio.run(cancel_storm(call, times=1))
+    # then
+    assert (storm.damage, storm.kept > 0) == ({}, True)
+
+
+@pytest.mark.parametrize("times", [1, 2], ids=["once", "twice"])
+def test_a_cancelled_batch_writes_all_its_rows_or_none(times):
+    # when
+    storm = asyncio.run(cancel_storm("batch", times=times))
+    # then
+    assert (storm.damage, storm.hit["execute_many"] > 20) == ({}, True)
+    assert half_written_batches() == []
 
 
 @pytest.mark.parametrize("times", [1, 2], ids=["once", "twice"])
@@ -44,7 +74,7 @@ def test_closing_under_load_ends_and_leaves_no_call():
     # when
     took, outcomes, calls_left = asyncio.run(close_under_load())
     # then: 5 s for the connection that is not given back; the waiting tasks end first, then those with a connection
-    assert (took < 7, calls_left) == (True, 0)
+    assert (5 <= took < 7, calls_left) == (True, 0)
     assert outcomes == {
         "OperationalError: the connection pool of 'default' is closed",
         "RuntimeError: OracleDriver is not open",

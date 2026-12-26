@@ -5,7 +5,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation._django.oracle_params import SESSION_SQL, SESSION_SQL_UTC
 from asyncopation.drivers.oracle.settings import build_config
-from tests.support.oracle_fakes import SETTINGS
+from tests.support.oracle_fakes import SETTINGS, session_sql_of_django
 
 DSN = "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=db)(PORT=1521))(CONNECT_DATA=(SID=FREE)))"
 
@@ -51,12 +51,26 @@ def test_options_go_to_the_connection_but_for_those_of_django():
         pytest.param({"pool_alias": "p"}, "pool_alias", id="pool of python-oracledb"),
         pytest.param({"on_connect_callback": print}, "on_connect_callback", id="callback"),
         pytest.param({"user": "x"}, "user", id="login"),
+        pytest.param({"password": "x"}, "password", id="password"),
+        pytest.param({"dsn": "x"}, "dsn", id="address"),
+        pytest.param({"conn_class": object}, "conn_class", id="class"),
+        pytest.param({"operation_callback": print}, "operation_callback", id="callback 2"),
+        pytest.param({"round_trip_callback": print}, "round_trip_callback", id="callback 3"),
+        pytest.param({"params": object()}, "params", id="object with callbacks"),
+        pytest.param({"access_token": lambda refresh: "x"}, "access_token", id="token function"),
     ],
 )
 def test_options_we_cannot_honour_are_refused_by_name(options, message):
     # when / then
     with pytest.raises(ImproperlyConfigured, match=message):
         config(OPTIONS=options)
+
+
+def test_a_token_that_is_text_is_passed_on():
+    # when
+    result = config(OPTIONS={"access_token": "token"})
+    # then
+    assert result.conn_kwargs["access_token"] == "token"
 
 
 @pytest.mark.parametrize(
@@ -67,6 +81,16 @@ def test_the_session_is_in_utc_only_with_use_tz(use_tz, expected):
     result = config(use_tz=use_tz)
     # then
     assert result.session_sql == expected
+
+
+@pytest.mark.parametrize("use_tz", [True, False], ids=["on", "off"])
+def test_the_session_is_set_up_with_the_statements_of_django(settings, use_tz):
+    # given
+    settings.USE_TZ = use_tz
+    # when
+    expected = session_sql_of_django()
+    # then
+    assert config(use_tz=use_tz).session_sql == expected
 
 
 def test_a_time_zone_without_use_tz_is_refused_as_django_refuses_it():

@@ -15,6 +15,7 @@ from unittest import mock
 
 import oracledb
 from django.db import DatabaseError
+from django.db.backends.oracle.base import DatabaseWrapper
 from oracledb import errors
 
 from asyncopation._django.oracle_params import SESSION_SQL
@@ -22,6 +23,7 @@ from asyncopation.drivers.oracle import OracleDriver
 from asyncopation.drivers.oracle import driver as driver_module
 from asyncopation.drivers.oracle import session as session_module
 
+ASK_A_NUMBER = "SELECT :1 FROM DUAL"  # what the driver asks after a cancel
 SETTINGS: dict[str, Any] = {
     "USER": "scott",
     "PASSWORD": "tiger",
@@ -55,19 +57,24 @@ class FakeCursor:
         self.input_sizes = args or kwargs
 
     async def execute(self, sql: str, params: Any = None) -> None:
-        await self.connection.call(sql, params)
-        self._rows = list(self.connection.rows)
-        self.description = [("N",)] if self._rows else None
+        asks_a_number = sql == ASK_A_NUMBER
+        answer = [tuple(params)] if asks_a_number else list(self.connection.rows)
+        self._rows = await self.connection.call(sql, params, answer)
+        is_query = asks_a_number or bool(self._rows) or sql.startswith("SELECT")
+        self.description = [("N",)] if is_query else None
 
     async def executemany(self, sql: str, params: Any) -> None:
         try:
             await self.connection.call(sql, params)
         except oracledb.Error:
-            self.connection.transaction_in_progress = (
+            self.connection._transaction_in_progress = (
                 True  # the rows before the error, also with autocommit
             )
             raise
         self.rowcount = len(params)
+
+    async def fetchone(self) -> Any:
+        return self._rows[0] if self._rows else None
 
     async def fetchall(self) -> list[Any]:
         return self._rows
@@ -92,11 +99,11 @@ class FakeConnection:
         self.world = world
         self.version = world.version
         self.cursors: list[FakeCursor] = []
-        self.autocommit = False
-        self.stmtcachesize = 0
-        self.transaction_in_progress = False
-        self.healthy = True
         self.terminated = False
+        self._autocommit = False
+        self._transaction_in_progress = False
+        self.stmtcachesize = 0
+        self.healthy = True
         self.rows: list[Any] = []
         self.sent: list[tuple[str, Any]] = []
         self.fails: dict[str, Exception | Callable[[], Exception]] = {}
@@ -105,14 +112,35 @@ class FakeConnection:
         self.slow_breaks = (
             False  # every call that is under way ignores a break until the connection is closed
         )
+        self.unread = 0  # a cancelled "Q" ends at once, with so many answers still on their way
+        self.owed: list[Any] = []  # the answers that nobody has read
         self.crosses_breaks = False  # the answer of a call was on its way when it was cancelled
         self.busy = 0
         self.arrived: dict[str, asyncio.Event] = defaultdict(asyncio.Event)
         self._gone = asyncio.Event()
 
-    async def call(self, name: str, params: Any = None) -> None:
+    def _verify_connected(self) -> None:
         if self.terminated:
             raise client_error("DPY-1001")
+
+    @property
+    def autocommit(self) -> bool:
+        self._verify_connected()
+        return self._autocommit
+
+    @autocommit.setter
+    def autocommit(self, value: bool) -> None:
+        self._verify_connected()
+        self._autocommit = value
+
+    @property
+    def transaction_in_progress(self) -> bool:
+        self._verify_connected()
+        return self._transaction_in_progress
+
+    async def call(self, name: str, params: Any = None, answer: Any = ()) -> Any:
+        """The answer of the server: the oldest one that nobody has read."""
+        self._verify_connected()
         self.sent.append((name, params))
         self.arrived[name].set()
         self.busy += 1
@@ -120,18 +148,25 @@ class FakeConnection:
             await self._answer(name)
         finally:
             self.busy -= 1
-        if name == "Q" and not self.autocommit:
-            self.transaction_in_progress = True
+        if name == "Q" and not self._autocommit:
+            self._transaction_in_progress = True
+        self.owed.append(answer)
+        return self.owed.pop(0)
 
     async def _answer(self, name: str) -> None:
         try:
             await asyncio.sleep(0)
             if name in self.waits:
                 await self._gone.wait()
+                if not self.terminated:
+                    return
                 raise oracle_error(3113, "end-of-file on communication channel")
         except asyncio.CancelledError:
             if self.crosses_breaks and name == "Q":
                 return
+            if self.unread and name == "Q":
+                self.owed += [[("an answer of the cancelled one",)]] * self.unread
+                raise
             if self.slow_breaks or (name in self.waits and not self.answers_breaks):
                 with suppress(
                     asyncio.CancelledError
@@ -143,16 +178,17 @@ class FakeConnection:
             raise failure if isinstance(failure, Exception) else failure()
 
     def cursor(self) -> FakeCursor:
+        self._verify_connected()
         self.cursors.append(FakeCursor(self))
         return self.cursors[-1]
 
     async def commit(self) -> None:
         await self.call("COMMIT")
-        self.transaction_in_progress = False
+        self._transaction_in_progress = False
 
     async def rollback(self) -> None:
         await self.call("ROLLBACK")
-        self.transaction_in_progress = False
+        self._transaction_in_progress = False
 
     async def ping(self) -> None:
         await self.call("PING")
@@ -162,6 +198,9 @@ class FakeConnection:
 
     def is_healthy(self) -> bool:
         return self.healthy
+
+    def answer_what_waits(self) -> None:
+        self._gone.set()
 
     def terminate(self) -> None:
         self.terminated = True
@@ -465,14 +504,22 @@ class Swept:
     """What cancelling a call at each step of the loop left behind."""
 
     steps: int = 0
+    cost_the_connection: int = 0
     lent_in_a_transaction: list[int] = field(default_factory=list)
     lent_with_a_call: list[int] = field(default_factory=list)
     turns_lost: list[int] = field(default_factory=list)
+    swallowed: list[int] = field(default_factory=list)
+    never_closed: list[int] = field(default_factory=list)
     reported: list[str] = field(default_factory=list)
 
 
 async def cancelled_at_every_step(
-    call: str, times: int, answers: bool, empty_pool: bool = False
+    call: str,
+    times: int,
+    answers: bool,
+    *,
+    empty_pool: bool = False,
+    health_checks: bool = False,
 ) -> Swept:
     """Borrow, run ``call`` and give the connection back, cancelled ``times`` times after 0, 1, 2, ... steps of the loop
     until it ends by itself; each on a new server. ``answers``: the server answers a break."""
@@ -488,7 +535,8 @@ async def cancelled_at_every_step(
 
     ended = False
     while not ended:
-        async with opened(max_size=1, timeout=2, grace=0.001) as (driver, world):
+        grace = 5 if answers else 0.001
+        async with opened(health_checks, grace, max_size=1, timeout=10) as (driver, world):
             if empty_pool:
                 grow_old(driver, 10_000)
             for raw in world.connections:
@@ -497,13 +545,16 @@ async def cancelled_at_every_step(
             task = asyncio.create_task(run(driver))
             for _ in range(swept.steps):
                 await asyncio.sleep(0)
+            ended = task.done()
             for _ in range(times):
                 task.cancel()
                 await asyncio.sleep(0)
             outcome = (await asyncio.gather(task, return_exceptions=True))[0]
-            ended = not isinstance(outcome, asyncio.CancelledError)
-            if ended and outcome is not None:
+            if not ended and not isinstance(outcome, asyncio.CancelledError):
+                swept.swallowed.append(swept.steps)
+            if isinstance(outcome, Exception):
                 raise outcome
+            swept.cost_the_connection += world.connections[0].terminated
             async with driver.connection() as connection:
                 raw: Any = connection._session and connection._session.raw
                 if raw.transaction_in_progress or not raw.autocommit:
@@ -512,10 +563,61 @@ async def cancelled_at_every_step(
                     swept.lent_with_a_call.append(swept.steps)
             if driver.pool_stats().in_use or driver.pool_stats().waiting:
                 swept.turns_lost.append(swept.steps)
+        if not all(raw.terminated for raw in world.connections):
+            swept.never_closed.append(swept.steps)
         swept.steps += 1
     gc.collect()  # an error that nobody read is reported when its task goes
     await asyncio.sleep(0)
     return swept
+
+
+async def left_open_by_a_cancelled_open() -> tuple[int, list[int]]:
+    """Cancel ``open()`` at every step. How many there are, and those that left a connection open."""
+    left, steps, ended = [], 0, False
+    while not ended:
+        context = opened(min_size=2)
+        task = asyncio.create_task(context.__aenter__())
+        for _ in range(steps):
+            await asyncio.sleep(0)
+        ended = task.done()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if ended:
+            await context.__aexit__(None, None, None)
+        if not all(raw.terminated for raw in context.world.connections):
+            left.append(steps)
+        steps += 1
+    return steps, left
+
+
+async def left_open_by_a_cancelled_close() -> tuple[int, list[int]]:
+    """Cancel ``close()`` at every step until it waits for a connection that is not given back, and while it does."""
+    left, steps = [], 12
+    for step in range(steps):
+        async with opened(min_size=3) as (driver, world):
+            borrow = driver.connection()
+            await borrow.__aenter__()
+            closing = asyncio.create_task(driver.close())
+            for _ in range(step):
+                await asyncio.sleep(0)
+            closing.cancel()
+            await asyncio.gather(closing, return_exceptions=True)
+            if step and not all(raw.terminated for raw in world.connections):
+                left.append(step)
+            await borrow.__aexit__(None, None, None)
+    return steps, left
+
+
+def session_sql_of_django() -> tuple[str, ...]:
+    """What Django sends to set a new session up."""
+    wrapper: Any = DatabaseWrapper(dict(SETTINGS), "session")
+    wrapper.connection = mock.MagicMock(version="23.26.0.0.0")
+    wrapper.ensure_connection = lambda: None  # it is connected (pytest-django forbids to ask)
+    sent: list[str] = []
+    cursor = wrapper.connection.cursor.return_value
+    cursor.execute.side_effect = lambda sql, *_args: sent.append(sql)
+    wrapper.init_connection_state()
+    return tuple(sql for sql in sent if sql.startswith("ALTER SESSION"))
 
 
 async def closing_beside(driver: OracleDriver, body: Callable[[], Awaitable[Any]]) -> Any:
@@ -560,6 +662,57 @@ async def borrow_that_waits_for(driver: OracleDriver, world: World, *, connect: 
 
 def calls_under_way(driver: OracleDriver) -> int:
     return len(driver._calls._tasks)
+
+
+async def closed_during_the_health_check(driver: OracleDriver, raw: FakeConnection) -> Any:
+    """``close()`` while a borrow waits for the answer of its ping, which then comes. What the borrow raises or gives."""
+
+    async def borrow() -> str:
+        async with driver.connection():
+            return "lent"
+
+    raw.waits.add("PING")
+    waiting = asyncio.create_task(borrow())
+    await _reached(raw, "PING")
+    closing = asyncio.create_task(driver.close())
+    await asyncio.sleep(0)
+    raw.answer_what_waits()
+    async with asyncio.timeout(5):
+        await closing
+        return (await asyncio.gather(waiting, return_exceptions=True))[0]
+
+
+async def closed_under_a_call(driver: OracleDriver, raw: FakeConnection) -> tuple[Any, int]:
+    """``close()`` while a borrower's call is under way on a connection whose transport does not end it. What the borrower
+    gets, and the calls left."""
+    borrower = asyncio.create_task(_borrow_and_wait(driver))
+    await _reached(raw, "WAIT")
+    await driver.close()
+    async with asyncio.timeout(5):
+        outcome = (await asyncio.gather(borrower, return_exceptions=True))[0]
+    return outcome, calls_under_way(driver)
+
+
+async def _borrow_and_wait(driver: OracleDriver) -> None:
+    async with driver.connection() as connection:
+        await waiting_statement(connection)
+
+
+async def abandoned(driver: OracleDriver, raw: FakeConnection) -> int:
+    """The coroutine of a caller is closed, not cancelled, while its call is under way. The calls left."""
+    async with driver.connection() as connection:
+        call = connection.execute("WAIT", None)
+        call.send(None)
+        await _reached(raw, "WAIT")
+        call.close()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    return calls_under_way(driver)
+
+
+async def silent_server(**kwargs: Any) -> Any:
+    """``connect_async()`` of a server that accepts the connection and says nothing."""
+    await asyncio.Event().wait()
 
 
 async def wait_for_a_turn(driver: OracleDriver) -> asyncio.Task[Any]:

@@ -7,9 +7,9 @@ sizes and converts numbers. All of that is synchronous and sends nothing, so it 
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 from django.db.backends.oracle.base import FormatStylePlaceholderCursor
 from django.db.backends.oracle.utils import BoundVar, dsn  # ty: ignore[missing-module-member]
@@ -56,6 +56,20 @@ class ServerFeatures:
 # Changes: they return what is sent instead of sending it; the caller checks for an empty batch.
 class OracleCursor(FormatStylePlaceholderCursor):
     """Django's cursor around one of an ``AsyncConnection``: prepares statements, and never runs one."""
+
+    lob_types: ClassVar[Mapping[Any, Any]] = {}
+    """The types the driver fetches LOB columns as."""
+
+    @classmethod
+    def _output_type_handler(
+        cls, cursor: Any, name: Any, default_type: Any, length: Any, precision: Any, scale: Any
+    ) -> Any:
+        """Django's, but for the ``lob_types``. (Bound to the class: bound to ``self`` it would be a reference cycle.)"""
+        lob_type = cls.lob_types.get(default_type)
+        if lob_type is not None:
+            return cursor.var(lob_type, arraysize=cursor.arraysize)
+        django: Any = FormatStylePlaceholderCursor
+        return django._output_type_handler(cursor, name, default_type, length, precision, scale)
 
     def prepared(self, sql: str, params: Any) -> tuple[str, Any]:
         """The statement and the parameters for ``execute()``; the cursor has the input sizes."""

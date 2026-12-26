@@ -21,16 +21,7 @@ _LONG_TYPES: dict[Any, Any] = {
 class Cursor(OracleCursor):
     """Closed at the end of a ``with`` block, which sends nothing, and does nothing on a connection that is gone."""
 
-    @staticmethod
-    def _output_type_handler(
-        cursor: Any, name: Any, default_type: Any, length: Any, precision: Any, scale: Any
-    ) -> Any:
-        long_type = _LONG_TYPES.get(default_type)
-        if long_type is not None:
-            return cursor.var(long_type, arraysize=cursor.arraysize)
-        return OracleCursor._output_type_handler(  # ty: ignore[missing-attribute]
-            cursor, name, default_type, length, precision, scale
-        )
+    lob_types = _LONG_TYPES
 
     def __enter__(self) -> Cursor:
         return self

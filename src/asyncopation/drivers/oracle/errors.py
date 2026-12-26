@@ -13,8 +13,9 @@ _ROLLED_BACK = (
     2091  # ORA-02091: the server rolled the transaction back, and names the reason in the text
 )
 # DPY-4011: the server or the network closed the connection; python-oracledb gives this code to some thirty errors of the
-# server. DPY-1001: the connection was closed on this side, also by `terminate()`.
-_DISCONNECT_CODES = frozenset({"DPY-4011", "DPY-1001"})
+# server. DPY-4033 and DPY-3008: it said so between two statements (idle for too long, and others). DPY-1001: the connection
+# was closed on this side, also by `terminate()`.
+_DISCONNECT_CODES = frozenset({"DPY-4011", "DPY-4033", "DPY-3008", "DPY-1001"})
 
 
 def _details(exc: BaseException) -> Any:

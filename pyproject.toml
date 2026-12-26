@@ -185,6 +185,12 @@ protected_modules = ["asyncopation._django.threads"]
 allowed_importers = ["asyncopation._django.handler", "asyncopation._django.middleware"]
 
 [[tool.importlinter.contracts]]
+name = "only the Oracle driver prepares statements with Django's Oracle cursor (ADR-0024)"
+type = "protected"
+protected_modules = ["asyncopation._django.oracle_params"]
+allowed_importers = ["asyncopation.drivers.oracle"]
+
+[[tool.importlinter.contracts]]
 name = "public errors import nothing (import asyncopation stays light)"
 type = "forbidden"
 source_modules = ["asyncopation.errors"]

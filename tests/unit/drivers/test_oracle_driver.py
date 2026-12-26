@@ -18,6 +18,7 @@ from asyncopation.drivers.oracle import pool as pool_module
 from harness.catalog.models import Book
 from tests.support.oracle_fakes import (
     SETTINGS,
+    WITH_A_VALUE,
     OddError,
     abandoned,
     borrow_that_waits_for,
@@ -463,13 +464,14 @@ async def test_the_values_of_returning_into_are_rows():
     assert (result.rows, result.columns) == ([(7,), (8,)], None)
 
 
-async def test_a_value_that_python_oracledb_refuses_is_an_error_of_django():
+@pytest.mark.parametrize("call", list(WITH_A_VALUE.values()), ids=list(WITH_A_VALUE))
+async def test_a_value_that_python_oracledb_refuses_is_an_error_of_django(call):
     # given
     async with opened() as (driver, world), driver.connection() as connection:
         world.connections[0].refuses = client_error("DPY-3002")
         # when / then
         with pytest.raises(NotSupportedError, match="DPY-3002"):
-            await connection.fetch_all("SELECT %s", [True])
+            await call(connection)
 
 
 async def test_an_iterator_of_a_stream_that_is_used_too_late_raises_and_leaves_no_coroutine(
@@ -511,15 +513,17 @@ async def test_an_ended_transaction_is_not_rolled_back_again_and_a_later_cancel_
 
 async def test_a_failed_rollback_closes_the_connection():
     # given
-    async with opened() as (driver, world), driver.connection() as connection:
+    async with opened() as (driver, world):
         raw = world.connections[0]
         raw.fails["ROLLBACK"] = oracle_error(1555)
-        await connection.begin()
         # when
-        with pytest.raises(DatabaseError, match="ORA-01555"):
-            await connection.rollback()
+        async with driver.connection() as connection:
+            await connection.begin()
+            with pytest.raises(DatabaseError, match="ORA-01555"):
+                await connection.rollback()
+        stats, terminated = driver.pool_stats(), raw.terminated
     # then
-    assert raw.terminated is True
+    assert (terminated, stats.idle) == (True, 0)
 
 
 @pytest.mark.parametrize("spoil", [fail_the_rollback, hang_the_rollback], ids=["fails", "hangs"])

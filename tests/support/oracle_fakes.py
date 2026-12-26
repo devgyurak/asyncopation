@@ -740,6 +740,20 @@ async def refused_by_the_network(**kwargs: Any) -> Any:
     raise TimeoutError("ETIMEDOUT")
 
 
+async def _stream_with_a_value(connection: Any) -> None:
+    async with connection.stream("SELECT %s", [True], 2):
+        pass
+
+
+# Every method that takes parameters, with one that has an input size.
+WITH_A_VALUE: dict[str, Callable[[Any], Awaitable[Any]]] = {
+    "fetch_all": lambda connection: connection.fetch_all("SELECT %s", [True]),
+    "execute": lambda connection: connection.execute("SELECT %s", [True]),
+    "execute_many": lambda connection: connection.execute_many("INSERT %s", [[True]]),
+    "stream": _stream_with_a_value,
+}
+
+
 async def silent_server(**kwargs: Any) -> Any:
     """``connect_async()`` of a server that accepts the connection and says nothing."""
     await asyncio.Event().wait()

@@ -465,8 +465,8 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   `cursor.py` puts it around a cursor of an `AsyncConnection` and fetches LOB columns with their rows, as text and bytes. `session.py` is one
   physical connection and its cancel rule: each call runs in a task of its own, a cancel gets 0.5 s, then the connection is closed. `pool.py` is a
   small pool, because python-oracledb's cannot drop a connection at once. A transaction is autocommit switched off, which sends nothing.
-  `RETURNING ... INTO` comes back through variables among the parameters and is given as rows. `open()` refuses a process in Thick mode,
-  and `OPTIONS["use_returning_into"] = False`. Each new connection resolves the host name with a blocking call of python-oracledb.
+  `RETURNING ... INTO` comes back through variables among the parameters and is given as rows. Reading the configuration refuses Thick mode,
+  another minor version of python-oracledb and `OPTIONS["use_returning_into"] = False`, so `setup()` skips such an alias; `open()` checks the first two again. Each new connection resolves the host name with a blocking call of python-oracledb.
 - **Open fails fast.** `open()` first connects once directly, so bad credentials or a failing
   `assume_role` raise the same Django exception as the sync backend and leave no pool behind;
   only then is the pool opened (the pool object is built earlier, without I/O, only to validate

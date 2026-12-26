@@ -11,6 +11,7 @@ from asyncopation import aq, asave
 from asyncopation.writes.deferred import load_core
 from harness.catalog.models import Place
 from tests.support.writes.fake import (
+    A_QUERY_OF_A_RECEIVER,
     CREATORS,
     auto_created_row,
     bulk,
@@ -346,14 +347,15 @@ async def test_the_sender_of_a_proxy_s_save_is_the_proxy(compile_env, sender, ev
     assert received == events
 
 
-async def test_a_receiver_cannot_query_the_alias_of_the_block_it_is_sent_from(compile_env):
-    # when: Django runs an async receiver in a task of its own
-    saved = await run(compile_env, saved_in_a_block_with_a_querying_receiver(), rows((7,)))
-    # then: ADR-0014 Decision 4
-    assert (saved.error, saved.statements) == (
-        "ConcurrentQueryError",
-        ["begin", "INSERT", "rollback"],
+async def test_a_receiver_queries_the_alias_of_its_block_only_from_the_task_of_the_save(
+    compile_env,
+):
+    # when
+    saved = await run(
+        compile_env, saved_in_a_block_with_a_querying_receiver(), rows((7,)), rows((1,))
     )
+    # then: refused on 6.1, where Django runs an async receiver in a task of its own (ADR-0014 Decision 4)
+    assert (saved.error, saved.statements) == A_QUERY_OF_A_RECEIVER
 
 
 async def test_an_auto_created_row_sends_no_signal(compile_env):

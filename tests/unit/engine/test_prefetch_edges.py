@@ -17,6 +17,7 @@ from tests.support.engine.prefetch_edges import (
     level_below_an_unnamed_reverse_many_to_many,
     lookup_of_a_property,
     lookups_run_before_the_back_pointers,
+    many_to_many_by_release,
     many_to_many_on_a_deferred_key,
     many_to_many_rekeyed_while_its_alias_opens,
     many_valued_level,
@@ -24,6 +25,7 @@ from tests.support.engine.prefetch_edges import (
     notes_with_text_object_ids,
     prefetch_done_after_alist,
     prefetch_done_of_a_related_queryset,
+    refusal_of_an_object_without_a_key,
     reverse_relation_of_a_child_without_its_parent_pk,
     sliced_level_scopes,
     tags_of_two_books,
@@ -283,3 +285,25 @@ async def test_a_call_in_scope_outside_a_block_sees_autocommit(compile_env):
     call = await call_in_scope(compile_env, lambda wrapper: wrapper.get_autocommit())
     # then
     assert call.answer is True
+
+
+@pytest.mark.parametrize("after_6_1", [False, True], ids=["6.1", "after-6.1"])
+async def test_a_many_to_many_prefetch_finds_its_rows_with_the_branch_of_each_release(
+    compile_env, after_6_1
+):
+    # when
+    tags = await many_to_many_by_release(compile_env, after_6_1=after_6_1)
+    # then
+    assert tags == [[7], [8]]
+
+
+@pytest.mark.parametrize(
+    ("after_6_1", "what"),
+    [(False, "unsaved objects"), (True, "objects without a primary key")],
+    ids=["6.1", "after-6.1"],
+)
+def test_contains_refuses_an_object_without_a_key_in_the_words_of_the_release(after_6_1, what):
+    # when
+    message = refusal_of_an_object_without_a_key(after_6_1=after_6_1)
+    # then
+    assert message == f"QuerySet.contains() cannot be used on {what}."

@@ -42,6 +42,7 @@ from django.db.models.sql.compiler import SQLUpdateCompiler
 from django.db.models.sql.query import Query
 from django.db.models.sql.subqueries import UpdateQuery
 
+from asyncopation._django.query import drop_extra
 from asyncopation._django.save import deferred_among
 
 __all__ = [
@@ -158,7 +159,7 @@ def pre_select(
     query = self.query.chain(klass=Query)
     query.select_related = False
     query.clear_ordering(force=True)
-    query.extra = {}
+    drop_extra(query)
     query.select = []
     meta = query.get_meta()
     fields = [meta.pk.name]

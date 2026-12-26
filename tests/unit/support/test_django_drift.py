@@ -19,6 +19,7 @@ from tests.support.django_drift import (
     signature_problem,
     used_by_problem,
 )
+from tests.support.ported_drift import MOVED
 
 SAMPLE = "tests.support.drift_samples"
 
@@ -212,6 +213,21 @@ def test_ported_check_finds_methods_annotations_and_module_level_names(name):
     problem = ported_problem(SAMPLE, name)
     # then
     assert problem is None
+
+
+@pytest.mark.parametrize(
+    ("moved_to", "found"),
+    [("middleware/csrf.py", True), ("middleware/no_such_file.py", False)],
+    ids=["there", "gone-from-both"],
+)
+def test_ported_check_follows_a_function_that_moved(monkeypatch, moved_to, found):
+    # given: a name that is not at the place the ledger has
+    key = ("utils/deprecation.py", "no_such_function")
+    monkeypatch.setitem(MOVED, key, (moved_to, "CsrfViewMiddleware"))
+    # when
+    problem = ported_problem("django.utils.deprecation", "no_such_function")
+    # then
+    assert (problem is None) is found
 
 
 def test_raw_entry_count_counts_every_written_name():

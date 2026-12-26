@@ -23,13 +23,24 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+import pytest
 from asgiref.sync import sync_to_async
 from django.dispatch import Signal
 
+from asyncopation._django.release import AFTER_6_1
 from asyncopation.connection.executor import current_executor
 from tests.support.executors.fakes import GatedDriver
 
-WRITERS = ["nested_asend", "sync_to_async"]
+# After Django 6.1 `asend()` awaits its async receivers one by one in the task of the caller: it copies no Context.
+WRITERS = ["sync_to_async"] if AFTER_6_1 else ["nested_asend", "sync_to_async"]
+PARALLEL_RECEIVERS = pytest.mark.skipif(
+    AFTER_6_1, reason="Django awaits the async receivers of a signal one after the other after 6.1"
+)
+"""For the tests in which two receivers of one send are under way at the same time."""
+RECEIVER_TASKS = pytest.mark.skipif(
+    AFTER_6_1, reason="After 6.1 a receiver runs in the task of the caller and may use its pin"
+)
+"""For the tests of what a receiver in a task of its own sees."""
 UPDATE = "UPDATE t SET x = 1"
 THREAD_WAIT = 30.0
 """Upper bound of the sync function's wait (a failing scenario must not keep the thread)."""

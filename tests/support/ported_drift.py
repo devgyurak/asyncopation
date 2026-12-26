@@ -33,6 +33,10 @@ the Django ``uv.lock`` pins (so a lock bump fails until the ledger and the pins 
   ``REUSED`` function calls (``_run_parallel`` behind ``Signal.asend``) has no ledger entry of its
   own: ``CALLED_BY`` names the function whose entry covers it.
 
+A port that takes one of two branches by the release (``_django.release.AFTER_6_1``) is in
+``BY_RELEASE`` too. ``ABSENT`` is the digest of a function that a reviewed version no longer has, and
+``MOVED`` has the new place of one that main keeps in another module.
+
 Known gap: a digest covers the function's own AST, not the module-level names it uses (an upstream
 change that only rebinds an imported name, as 816ea69cb8d2 rebound ``cached_property``, would not
 move it); read the module's import changes when reviewing a diff.
@@ -50,6 +54,8 @@ from pathlib import Path
 
 import django
 
+from asyncopation._django.release import AFTER_6_1
+
 _DJANGO = Path(django.__file__).resolve().parent
 _ROOT = Path(__file__).resolve().parents[2]
 _SRC = _ROOT / "src" / "asyncopation"
@@ -63,6 +69,17 @@ _CONTENT_TYPES = "contrib/contenttypes/models.py"
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
 type Pins = dict[tuple[str, str], tuple[str, ...]]
+
+ABSENT = "absent"
+"""The digest of a function the installed Django does not have. In a pin set: read, and harmless."""
+
+# Where Django main keeps a function that is pinned (and ledgered) by its place in the locked release.
+MOVED: dict[tuple[str, str], tuple[str, str]] = {
+    ("utils/deprecation.py", "MiddlewareMixin.__acall__"): (
+        "middleware/__init__.py",
+        "MiddlewareMixin.__acall__",
+    ),
+}
 
 # (path below the django package, qualified name) -> the reviewed digests of its AST, the ledger's
 # `verified_against` version first.
@@ -93,7 +110,12 @@ PORTED: Pins = {
     ("db/models/sql/subqueries.py", "DeleteQuery.delete_batch"): ("2af8db7dba3d6d75",),
     ("db/models/sql/subqueries.py", "DeleteQuery.do_query"): ("d5eb9a0150dee377",),
     ("db/models/sql/subqueries.py", "UpdateQuery.update_batch"): ("a4b159e19d2e2cbf",),
-    ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"): ("4514db359f38d2b7",),
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"): (
+        "4514db359f38d2b7",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): `query.extra = {}` is gone (775ec03); so it is
+        # from the port there (`_django.query.drop_extra`).
+        "1e39afe8f215be48",
+    ),
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.execute_sql"): ("e7866e42f4c6657b",),
     ("db/transaction.py", "mark_for_rollback_on_error"): ("97fafcb60e9d6bdf",),
     # The async Collector and `aq(qs).adelete()` of #22 (ADR-0013 Decisions 1 to 9): the pure half
@@ -156,20 +178,52 @@ PORTED: Pins = {
     (_QUERY_UTILS, "DeferredAttribute.fetch_one"): ("74c2007e5ebdfc3e",),
     (_QUERY_UTILS, "DeferredAttribute.fetch_many"): ("637931d7efc09554",),
     ("db/models/base.py", "Model.refresh_from_db"): ("0069ebaa6af9ec14",),
-    # The read methods of `_django/reads.py`, `_django/in_bulk.py` and `engine/iterate.py`. Reviewed on
-    # Django main 2026-12-22 (75c356457b9c); three differ there and are to be adapted with the next
-    # minor, so their main digests are not listed: `in_bulk` (the `extra()` columns come from
-    # `_partition_extra_annotation_select`), `contains` (another message for an object without a
-    # pk) and `aiterator` (`chunk_size=None`, deprecated after `prefetch_related()`).
-    ("db/models/query.py", "QuerySet.in_bulk"): ("92897af0c210b2c5",),
+    # The read methods of `_django/reads.py`, `_django/in_bulk.py` and `engine/iterate.py`.
+    ("db/models/query.py", "QuerySet.in_bulk"): (
+        "92897af0c210b2c5",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): the `extra()` columns come from
+        # `_partition_extra_annotation_select()`, in the port too (`_django.query.selected_names`).
+        "9aab5c4cd8dbc9d3",
+    ),
     ("db/models/query.py", "QuerySet.last"): ("bfb60236d483eb19",),
     ("db/models/query.py", "QuerySet._earliest"): ("ababc192f768d75e",),
     ("db/models/query.py", "QuerySet.earliest"): ("6208157aa599ae52",),
     ("db/models/query.py", "QuerySet.latest"): ("86be092034e3dceb",),
-    ("db/models/query.py", "QuerySet.contains"): ("f833ba3b51bdadb3",),
+    ("db/models/query.py", "QuerySet.contains"): (
+        "f833ba3b51bdadb3",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): another message for an object without a pk
+        # (9e2e5a3); the port has both.
+        "9326eab3c9e8cd94",
+    ),
     ("db/models/query.py", "QuerySet.aggregate"): ("5c25050c8ae25a96",),
-    ("db/models/query.py", "QuerySet.aiterator"): ("df0b43e9e8550af8",),
+    ("db/models/query.py", "QuerySet.aiterator"): (
+        "df0b43e9e8550af8",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): `chunk_size=None` means 2000, with a deprecation
+        # after `prefetch_related()`; ours is 2000 by default and warns of nothing (the rows are the same). The
+        # iterator is closed with `aclosing`, which `iterate()` does with its stream already. An explicit `None` still raises here, as in 6.1.
+        "ccaa57c92e90c6ee",
+    ),
     ("db/models/sql/query.py", "Query.explain"): ("4ac459ddc84f6177",),
+    ("db/models/query.py", "ModelIterable.__iter__"): ("cb6c4e695d18c42e",),
+    # The rows of `values()` and `values_list(named=True)` (`_django/query.py`, `engine/materialize.py`).
+    ("db/models/query.py", "ValuesIterable.__iter__"): (
+        "15ec5e6cea88768f",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): the `extra()` columns come from
+        # `_partition_extra_annotation_select()`, in the port too (`_django.query.selected_names`).
+        "7caada5705098912",
+    ),
+    ("db/models/query.py", "NamedValuesListIterable.__iter__"): (
+        "c99e2568f7d81596",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): as `ValuesIterable`.
+        "bad8dae951d233cd",
+    ),
+    # `aaggregate()` and `acount()` (`_django/aggregation.py`).
+    ("db/models/sql/query.py", "Query.get_aggregation"): (
+        "9562e46ab583df11",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): `self.extra = {}` is gone (775ec03); so it is
+        # from the port there (`_django.query.drop_extra`).
+        "a660a60a364c63f5",
+    ),
     ("db/models/sql/compiler.py", "SQLCompiler.explain_query"): ("34ed32c13c2cee63",),
     (_RELATED, "ForeignObject.get_instance_value_for_fields"): ("265db6bf3cb5f541",),
     # The generic foreign key fetcher of `afetch()` (#15, PR 5; `_django/generic.py`,
@@ -195,7 +249,7 @@ PORTED: Pins = {
         "63fb3e2c4cdb8e30",
         # Django main, reviewed 2026-12-22 (main at 75c356457b9c): the through table's columns are
         # annotated as `Col(join_table, f)` instead of `extra(select=...)`: the same names and
-        # values, another place in the SELECT list. The port keeps 6.1's `extra` until the pin moves.
+        # values, another place in the SELECT list. The port has both (2026-12-26).
         "0fe3dfcb6316e3e2",
     ),
     (
@@ -327,8 +381,44 @@ PORTED: Pins = {
 # release that reverted or changed the fix fails even though both digests are reviewed.
 GET_VARIANT_DIGESTS = {False: "e13b6e92a927a3fb", True: "7b00a12b8649a03f"}
 
+# The functions whose port has a branch per release (`_django.release.AFTER_6_1`): the installed digest must be the
+# one that branch was written for, so that a 6.1.x which takes the change over fails although both are reviewed.
+BY_RELEASE: tuple[tuple[str, str], ...] = (
+    ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"),
+    ("db/models/sql/query.py", "Query.get_aggregation"),
+    ("db/models/query.py", "ValuesIterable.__iter__"),
+    ("db/models/query.py", "NamedValuesListIterable.__iter__"),
+    ("db/models/query.py", "QuerySet.in_bulk"),
+    ("db/models/query.py", "QuerySet.contains"),
+    (
+        _DESCRIPTORS,
+        "create_forward_many_to_many_manager.ManyRelatedManager.get_prefetch_querysets",
+    ),
+)
+
+
+def is_the_selected_release(key: tuple[str, str]) -> bool:
+    """Whether the installed ``key`` is the function that the branch of ``AFTER_6_1`` in use was written for."""
+    locked, *later = PORTED[key]
+    return function_digest(*key) in (later if AFTER_6_1 else [locked])
+
+
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
 REUSED: Pins = {
+    # The order of the columns of a row, which `values()` and the many-to-many prefetch rely on.
+    ("db/models/sql/compiler.py", "SQLCompiler.get_select"): (
+        "c238c105cb9bee8c",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): an `extra()` column comes first only for a
+        # `values()` without names, otherwise behind the columns of the model; both read it by its name.
+        "f85471518ee670ed",
+    ),
+    # Wraps the middlewares: an error response is built in a thread (docs/guide/api-frameworks.md).
+    ("core/handlers/exception.py", "convert_exception_to_response"): (
+        "08a5e5170cf1f218",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): `thread_sensitive=True` instead of False, the
+        # thread of the request. `request_has_a_thread()` sees that one, so the end of the request uses it too.
+        "02dc3e0c75a77e3c",
+    ),
     # Called on the event loop by the ASGI handler, except where `_django/middleware.py` uses the
     # thread (ADR-0018 Decision 2): they read and write headers, cookies and attributes.
     ("http/request.py", "HttpRequest.close"): ("519d86e1f61fff02",),
@@ -342,9 +432,17 @@ REUSED: Pins = {
     ("middleware/csp.py", "ContentSecurityPolicyMiddleware.process_request"): ("578c979261f2d39a",),
     ("middleware/csp.py", "ContentSecurityPolicyMiddleware.process_response"): (
         "27c610c25b863199",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): the nonce of a streaming response is made
+        # before the header is built (3d3d943): a random string, no I/O.
+        "b1eea5f0c541e864",
     ),
     ("middleware/csrf.py", "CsrfViewMiddleware.process_request"): ("78c4b65f7ed579aa",),
-    ("middleware/csrf.py", "CsrfViewMiddleware.process_view"): ("46164be9049b38ba",),
+    ("middleware/csrf.py", "CsrfViewMiddleware.process_view"): (
+        "46164be9049b38ba",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): QUERY is a safe method (5c13b5a). `check_view` runs
+        # it in the thread, as it does what it does not know.
+        "136757af8953bca3",
+    ),
     ("middleware/csrf.py", "CsrfViewMiddleware.process_response"): ("3fff28a8bed0cc28",),
     ("contrib/sessions/middleware.py", "SessionMiddleware.process_request"): ("8d3cd3cb79611eaa",),
     ("contrib/sessions/middleware.py", "SessionMiddleware.process_response"): ("c0e04d2ef912bad2",),
@@ -373,7 +471,11 @@ REUSED: Pins = {
     ("contrib/sessions/backends/file.py", "SessionStore.__init__"): ("89100974c833c6fa",),
     ("contrib/sessions/backends/db.py", "SessionStore.__init__"): ("bef1a5d194fa2546",),
     ("contrib/messages/storage/base.py", "BaseStorage.__init__"): ("192423f063683775",),
-    ("contrib/messages/storage/cookie.py", "CookieStorage.__init__"): ("9081c44af84ae965",),
+    ("contrib/messages/storage/cookie.py", "CookieStorage.__init__"): (
+        "9081c44af84ae965",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): `signer` is called `_signer`.
+        "e033986b2e18b7f3",
+    ),
     ("contrib/messages/storage/fallback.py", "FallbackStorage.__init__"): ("c279e733d2ece194",),
     ("contrib/messages/storage/session.py", "SessionStorage.__init__"): ("b6dac869161029e4",),
     # What the handler leaves to Django: loading the middlewares, and the thread of the request.
@@ -452,13 +554,32 @@ REUSED: Pins = {
     # all; `_run_parallel` runs the async receivers as `TaskGroup` children sharing ONE copy of the
     # caller's Context, copied back into the caller's context afterwards (`_restore_context`), so
     # `pin()` must never set a mapping read before an await (review M1).
-    ("dispatch/dispatcher.py", "Signal.asend"): ("4058b8143e42e5fd",),
-    ("dispatch/dispatcher.py", "_run_parallel"): ("a6479c1ea7bcf23b",),
+    ("dispatch/dispatcher.py", "Signal.asend"): (
+        "4058b8143e42e5fd",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): the async receivers are awaited one after the
+        # other in the context of the caller (5af01c5), so `_run_parallel` and `_restore_context` are gone. What we
+        # rely on holds: no receiver, no thread; the synchronous ones in one `sync_to_async` call before them.
+        "3d5852cbcea01f66",
+    ),
+    ("dispatch/dispatcher.py", "_run_parallel"): (
+        "a6479c1ea7bcf23b",
+        # Django main: see `Signal.asend`.
+        ABSENT,
+    ),
     # The delete core yields SendSignal only while `has_listeners(model)` (ADR-0013 Decision 5).
     ("dispatch/dispatcher.py", "Signal.has_listeners"): ("174d2a13803c037b",),
     # A plain model's instance is built without sending (ADR-0017): without a receiver it calls nothing.
-    ("dispatch/dispatcher.py", "Signal.send"): ("fc3b21c229d2e006",),
-    ("dispatch/dispatcher.py", "_restore_context"): ("3a85a820bb82e978",),
+    ("dispatch/dispatcher.py", "Signal.send"): (
+        "fc3b21c229d2e006",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): as `Signal.asend`; without a receiver it calls
+        # nothing.
+        "3276f81933250d15",
+    ),
+    ("dispatch/dispatcher.py", "_restore_context"): (
+        "3a85a820bb82e978",
+        # Django main: see `Signal.asend`.
+        ABSENT,
+    ),
     # A declared query (#121, ADR-0020) runs only `process_rhs` again for another value: outside it, the SQL of
     # these lookups reads the value for a boolean column only. The active time zone is read by `get_tzname` and,
     # for `__year` of a `TimezoneMixin`, by `year_lookup_bounds_for_datetime_field`; `compile` sees every
@@ -560,7 +681,12 @@ REUSED: Pins = {
     ("contrib/contenttypes/fields.py", "GenericForeignKey.get_filter_kwargs_for_object"): (
         "f4a4ba5b51fc0232",
     ),
-    ("db/models/base.py", "Model._prepare_related_fields_for_save"): ("82ea60a6f38c7fe6",),
+    ("db/models/base.py", "Model._prepare_related_fields_for_save"): (
+        "82ea60a6f38c7fe6",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): a database default in the attname is replaced by the
+        # pk of the related object too (cef2346): it reads two attributes, no I/O.
+        "c130d66c0ba1cc63",
+    ),
     ("db/models/base.py", "Model._validate_force_insert"): ("eafb75ab0d304ab9",),
     ("db/models/base.py", "Model._assign_returned_values"): ("d411abd61c35ab32",),
     ("db/models/query.py", "QuerySet._prepare_for_bulk_create"): ("2ecb7777876ba341",),
@@ -608,6 +734,10 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("core/handlers/exception.py", "convert_exception_to_response"): (
+        "core/handlers/base.py",
+        "BaseHandler",
+    ),
     ("db/models/lookups.py", "YearLookup.as_sql"): ("db/models/lookups.py", "Lookup.process_rhs"),
     ("db/models/lookups.py", "YearLookup.year_lookup_bounds"): (
         "db/models/lookups.py",
@@ -737,6 +867,8 @@ PORT_FILES = (
     "engine/deferred.py",
     "_django/query.py",
     "_django/reads.py",
+    "_django/aggregation.py",
+    "engine/materialize.py",
     "_django/in_bulk.py",
     "engine/iterate.py",
     "_django/update.py",
@@ -771,10 +903,12 @@ PORT_FILES = (
 _HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
 
 
-def _find(module: ast.Module, qualname: str) -> ast.AST:
-    node: ast.AST = module
+def _find(module: ast.Module, qualname: str) -> ast.AST | None:
+    node: ast.AST | None = module
     for part in qualname.split("."):
-        node = next(child for child in _definitions(node) if child.name == part)
+        if node is None:
+            return None
+        node = next((child for child in _definitions(node) if child.name == part), None)
     return node
 
 
@@ -790,10 +924,16 @@ def _definitions(node: ast.AST) -> Iterator[ast.FunctionDef | ast.AsyncFunctionD
 
 def function_digest(path: str, qualname: str, root: Path | None = None) -> str:
     """The digest of ``qualname``'s AST in ``<root>/<path>``; ``root`` is a ``django`` package
-    directory, the installed one by default (another one: a scratch copy of Django main)."""
-    module = ast.parse(((root or _DJANGO) / path).read_text(encoding="utf-8"))
-    dump = ast.dump(_find(module, qualname), include_attributes=False, **_DUMP_OPTIONS)
-    return hashlib.sha256(dump.encode()).hexdigest()[:16]
+    directory, the installed one by default (another one: a scratch copy of Django main). ``ABSENT``
+    when it is neither there nor where ``MOVED`` says."""
+    places = [(path, qualname), *([MOVED[path, qualname]] if (path, qualname) in MOVED else [])]
+    for file, name in places:
+        source = (root or _DJANGO) / file
+        found = _find(ast.parse(source.read_text("utf-8")), name) if source.is_file() else None
+        if found is not None:
+            dump = ast.dump(found, include_attributes=False, **_DUMP_OPTIONS)
+            return hashlib.sha256(dump.encode()).hexdigest()[:16]
+    return ABSENT
 
 
 def installed_digests(pins: Pins) -> dict[tuple[str, str], str]:
@@ -806,6 +946,11 @@ def unreviewed(pins: Pins) -> dict[tuple[str, str], str]:
     that digest (empty when every one is reviewed)."""
     current = installed_digests(pins)
     return {key: digest for key, digest in current.items() if digest not in pins[key]}
+
+
+def first_digests(pins: Pins) -> set[str]:
+    """The digest of the locked version of each function of ``pins``."""
+    return {reviewed[0] for reviewed in pins.values()}
 
 
 def without_the_installed_digest(pins: Pins) -> Pins:
@@ -861,6 +1006,18 @@ def copy_with_one_change(key: tuple[str, str], root: Path, old: str, new: str) -
         raise LookupError(f"{old!r} is not in django/{key[0]}")
     target.write_text(source.replace(old, new, 1), encoding="utf-8")
     return root
+
+
+def digests_of_a_moved_function(root: Path) -> tuple[str, str]:
+    """The installed digest of a function of ``MOVED``, and the one of a Django that has it at the new place only."""
+    (old, new), *_ = MOVED.items()
+    installed = next(
+        _DJANGO / file for file, name in (new, old) if function_digest(file, name) != ABSENT
+    )
+    target = root / new[0]
+    target.parent.mkdir(parents=True)
+    target.write_text(installed.read_text(encoding="utf-8"), encoding="utf-8")
+    return function_digest(*old), function_digest(*old, root=root)
 
 
 def ledger_version_of(pins: Pins) -> str:

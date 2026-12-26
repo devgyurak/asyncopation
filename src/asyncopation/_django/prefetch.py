@@ -67,7 +67,7 @@ from django.core import exceptions
 from django.db import DEFAULT_DB_ALIAS, models
 from django.db.models import QuerySet
 from django.db.models.constants import LOOKUP_SEP
-from django.db.models.expressions import ColPairs  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.expressions import Col, ColPairs  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.fields.related import ForeignObject
 from django.db.models.fields.related_descriptors import (
     ForwardManyToOneDescriptor,
@@ -92,6 +92,7 @@ from asyncopation._django.fetch import (
 )
 from asyncopation._django.lookups import KeyIn
 from asyncopation._django.query import select_for_update
+from asyncopation._django.release import AFTER_6_1
 
 __all__ = [
     "LOOKUP_SEP",
@@ -749,13 +750,21 @@ def finish_many_to_many(many: ManyPrepared, queryset: Any, alias: str, connectio
     fk = self.through._meta.get_field(self.source_field_name)
     keys = ConnectionKeys(alias, fk)
     join_table = fk.model._meta.db_table
-    qn = connection.ops.quote_name
-    queryset = queryset.extra(
-        select={
-            f"_prefetch_related_val_{f.attname}": f"{qn(join_table)}.{qn(f.column)}"
-            for f in fk.local_related_fields
-        }
-    )
+    if AFTER_6_1:
+        queryset = queryset.annotate(
+            **{
+                f"_prefetch_related_val_{f.attname}": Col(join_table, f)
+                for f in fk.local_related_fields
+            }
+        )
+    else:
+        qn = connection.ops.quote_name
+        queryset = queryset.extra(
+            select={
+                f"_prefetch_related_val_{f.attname}": f"{qn(join_table)}.{qn(f.column)}"
+                for f in fk.local_related_fields
+            }
+        )
     # Restore subsequent cloning operations.
     if many.cloning_disabled:
         queryset._enable_cloning()

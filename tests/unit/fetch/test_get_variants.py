@@ -6,6 +6,7 @@ Django's variant once; both are tested here on the locked Django."""
 import pytest
 
 from asyncopation._django import fetch
+from asyncopation._django.release import release
 from harness.catalog.models import Author, Book
 from tests.support.afetch_unit import GET_VARIANTS, book_with_cached_author
 
@@ -57,7 +58,7 @@ def test_the_selected_variant_is_the_one_the_gate_names():
 )
 def test_the_release_of_a_django_version_string_is_three_integers(version, expected):
     # when
-    parsed = fetch.release(version)
+    parsed = release(version)
     # then
     assert parsed == expected
 
@@ -65,4 +66,4 @@ def test_the_release_of_a_django_version_string_is_three_integers(version, expec
 def test_a_string_that_is_no_version_is_refused():
     # when / then
     with pytest.raises(ValueError, match="not a Django version"):
-        fetch.release("main")
+        release("main")

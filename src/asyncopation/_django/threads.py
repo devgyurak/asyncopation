@@ -18,7 +18,7 @@ __all__ = ["as_django_runs_it", "request_has_a_thread"]
 
 _HANDLER: Any = BaseHandler()
 # The series whose `SyncToAsync.__call__` was read. Another one may look for the thread somewhere else.
-_READ = "3.13."
+_READ = ("3.13.", "3.14.")
 
 
 def as_django_runs_it(function: Callable[..., Any]) -> Callable[..., Awaitable[Any]]:

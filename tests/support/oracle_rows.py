@@ -145,7 +145,32 @@ class Tent(models.Model):
         return str(self.pk)
 
 
-MODELS: tuple[type[models.Model], ...] = (Country, City, Street, Walk, Host, Hut, Zone, Spot)
+class Camp(models.Model):
+    """Its relation has no constraint: the key may refer to no row."""
+
+    name = models.CharField(max_length=10)
+    country = models.ForeignKey(Country, models.DO_NOTHING, db_constraint=False, related_name="+")
+
+    class Meta:
+        app_label = "oracle_tests"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Guest(models.Model):
+    camp = models.ForeignKey(Camp, models.CASCADE, null=True, related_name="+")
+
+    class Meta:
+        app_label = "oracle_tests"
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+MODELS: tuple[type[models.Model], ...] = (
+    Country, City, Street, Walk, Host, Hut, Tent, Camp, Guest, Zone, Spot,
+)  # fmt: skip
 CODES = "abcde"
 NAMES = (None, "a", "b")
 HUGE = 10**12  # more than the column holds: `<` is always true, and Django writes no SQL
@@ -227,7 +252,21 @@ ROOTS: dict[Model, Root] = {
         plain=(("country_code__isnull", False),),
         relations=("country",),
         refused_params=("country", "country__name"),
-        others=(("country_code", "a"), ("country__name", "a"), ("country__size", 1)),
+        others=(("country_code", "a"), ("country", "a"), ("country__name", "a"), ("country__size", 1)),
+    ),
+    Tent: Root(
+        params=("country__name",),
+        plain=(("country__isnull", False),),
+        relations=("country",),
+        refused_params=("country",),
+        others=(("country", "gone"), ("country__name", "a")),
+    ),
+    Guest: Root(
+        params=("camp__name",),
+        plain=(("camp", 1), ("camp__isnull", False), ("camp__name", "a")),
+        relations=("camp__country",),
+        refused_params=("camp__country",),
+        others=(("camp__country", "a"), ("camp__country__name", "a")),
     ),
 }  # fmt: skip
 
@@ -273,12 +312,12 @@ def _any_queries(model: Model) -> st.SearchStrategy[Any]:
     root = ROOTS[model]
     params = root.params + root.refused_params
     tree = _conditions(params, root.plain + root.others, ("AND", "OR", "AND", "OR", "XOR"))
-    kinds = ("filter", "exclude") * 3 + ("alias", "case", "count", "relation", "case_filter")
+    kinds = ("filter", "exclude") * 8 + ("alias", "case", "count", "relation", "case_filter")
     return _queries(model, params, tree, kinds)
 
 
 # A declared query of the first kind is never refused. One of the second may be, and may not find other rows.
-# `Hut` has no query of the first kind: its relation has no constraint.
+# The others have a relation without a constraint.
 PLAIN_QUERIES = st.sampled_from([City, Street, Walk, Host, Spot]).flatmap(_plain_queries)
 ANY_QUERIES = st.sampled_from(list(ROOTS)).flatmap(_any_queries)
 
@@ -343,13 +382,17 @@ type Rows = dict[Any, list[Any]]
 
 
 def _value(field: Any, number: int, rows: Rows, rnd: random.Random) -> Any:
-    """A key refers to a row that is there, as a constraint would have it."""
+    """A key refers to a row that is there where a constraint says so."""
     if field.remote_field:
         keys = [key for key in rows[field.target_field] if key is not None]
+        if not field.db_constraint:
+            keys = [*keys, "gone"]
         if field.unique:  # each key once
             keys = [keys[number]]
         return rnd.choice([*keys, None] if field.null else keys)
     if isinstance(field, models.CharField):
+        if field.name == "country_code":  # the key of a relation without a constraint
+            return rnd.choice([*CODES, None, "gone"])
         return CODES[number] if field.primary_key else rnd.choice(NAMES)
     if isinstance(field, models.GenericIPAddressField):
         return rnd.choice("ab")

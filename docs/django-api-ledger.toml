@@ -526,6 +526,13 @@ verified_against = "6.1.4"
 signatures = { populate = "(self, row, from_obj)" }
 
 [[attribute]]
+owner = "django.db.models.fields.related.ForeignKey"
+names = ["db_constraint"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "Without a constraint a key may refer to no row, and a declared query does not follow an empty string on Oracle (ADR-0020 Decision 4)"
+verified_against = "6.1.4"
+
+[[attribute]]
 owner = "django.db.models.fields.related.ForeignObject"
 names = ["from_fields"]
 used_by = ["src/asyncopation/engine/materialize.py"]
@@ -1148,8 +1155,8 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.db.models.fields.reverse_related.ForeignObjectRel"
 names = ["multiple", "parent_link", "get_accessor_name", "accessor_name", "related_model", "cache_name", "field"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/reverse.py", "src/asyncopation/_django/fetch_modes.py"]
-reason = "Read by the ported fetchers and `get_prefetch_querysets`: `multiple` tells a foreign key (`ManyToOneRel`, True) from a one-to-one, whose reverse cache is set on each loaded object; `parent_link` selects `ForwardOneToOneDescriptor.get_object`'s branch that builds the MTI parent from the child's columns; `get_accessor_name()` is the lookup of the reverse one-to-one `fetch_many`, `accessor_name` the name in its `RelatedObjectDoesNotExist` message and in the `afetch()` note; `related_model.DoesNotExist` is what its `fetch_one` turns into None; `cache_name` is where `prefetch_one_level` caches it; `field` is the forward field of a reverse one-to-one, whose values, filters and cache its ported `__get__`, `fetch_one` and `get_prefetch_querysets` read"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/reverse.py", "src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/params.py"]
+reason = "`field` gives a declared query the foreign key of a relation from its other side (ADR-0020 Decision 4). Read by the ported fetchers and `get_prefetch_querysets`: `multiple` tells a foreign key (`ManyToOneRel`, True) from a one-to-one, whose reverse cache is set on each loaded object; `parent_link` selects `ForwardOneToOneDescriptor.get_object`'s branch that builds the MTI parent from the child's columns; `get_accessor_name()` is the lookup of the reverse one-to-one `fetch_many`, `accessor_name` the name in its `RelatedObjectDoesNotExist` message and in the `afetch()` note; `related_model.DoesNotExist` is what its `fetch_one` turns into None; `cache_name` is where `prefetch_one_level` caches it; `field` is the forward field of a reverse one-to-one, whose values, filters and cache its ported `__get__`, `fetch_one` and `get_prefetch_querysets` read"
 signatures = { get_accessor_name = "(self, model=None)" }
 verified_against = "6.1.4"
 
@@ -1342,7 +1349,7 @@ names = [
     "_filtered_relations",
 ]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/params.py"]
-reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, `alias_map` which joins lead to its column, `promote_joins` makes them outer joins, `is_nullable` whether Django added a condition, and `_filtered_relations` whether the query is not a plain one (ADR-0020 Decision 4)"
+reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, `alias_map` which joins lead to its column, `promote_joins` makes them outer joins, `is_nullable` whether Django added a condition, and `_filtered_relations`, `annotations` and `select_for_update` whether the query is not a plain one (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 signatures = { "build_lookup" = "(self, lookups, lhs, rhs)", "is_nullable" = "(self, field)", "promote_joins" = "(self, aliases)" }
 
@@ -1398,8 +1405,8 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["connection", "query"]
-used_by = ["src/asyncopation/_django/update.py"]
-reason = "The ported pre_sql_setup runs on a probe compiler: its `query` (a clone) and its `connection`, checked to be the compile-only wrapper of the scope before its features are read (ADR-0013 Decision 8)"
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/engine/declared.py"]
+reason = "A declared query checks the joins of the compiled `query` (ADR-0020 Decision 4). The ported pre_sql_setup runs on a probe compiler: its `query` (a clone) and its `connection`, checked to be the compile-only wrapper of the scope before its features are read (ADR-0013 Decision 8)"
 verified_against = "6.1.4"
 
 # -- #22 async Collector and aq().adelete() (ADR-0013 Decisions 1-6) -------------------------------
@@ -1930,7 +1937,7 @@ verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.lookups"
-names = ["*", "Exact", "IExact", "In", "IsNull", "Lookup", "PatternLookup"]
+names = ["*", "Exact", "IExact", "In", "IRegex", "IsNull", "Lookup", "PatternLookup", "Range", "Regex"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "`_PLAIN` lists the lookups whose condition is false for a row that is missing: only beside them does a declared query follow an empty string on Oracle (ADR-0020 Decision 4). The comparisons a `Param` can be in are the ones of this module: their SQL reads the value in `process_rhs`, which is run for every value, and otherwise only for a boolean column, which is refused (AST pinned in `REUSED`)"
 verified_against = "6.1.4"

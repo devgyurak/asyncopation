@@ -599,6 +599,25 @@ REUSED: Pins = {
     ("db/models/lookups.py", "IsNull"): ("e9180bfcdcd90af8",),
     ("db/models/lookups.py", "IExact"): ("9327488950d4f12c",),
     ("db/models/lookups.py", "PatternLookup"): ("699428c659b51ae8",),
+    ("db/models/lookups.py", "Range"): ("bd0d9bf1d1058b69",),
+    ("db/models/lookups.py", "Regex"): ("07977201f528d31e",),
+    ("db/models/lookups.py", "IRegex"): ("7b798abf51673ea1",),
+    # What tells a lookup that was built by hand: a filter with a keyword does not resolve its own.
+    ("db/models/expressions.py", "BaseExpression.resolve_expression"): ("bbc8a6689e5b9ac5",),
+    # The joins of `qs1 | qs2`, and those that are made while the query is compiled.
+    ("db/models/sql/query.py", "Query.combine"): (
+        "057079d477098784",
+        # Django main, reviewed 2026-12-27: only `extra()` is gone.
+        "e6c5ba3d7300ce20",
+    ),
+    ("db/models/sql/compiler.py", "SQLCompiler.get_related_selections"): ("3a85b8cb3ef5f42c",),
+    ("db/models/sql/compiler.py", "SQLCompiler.find_ordering_name"): (
+        "7f1237708da7f6d2",
+        # Django main, reviewed 2026-12-27: another way to split the name.
+        "b36a228ddb3eba47",
+    ),
+    ("db/models/sql/compiler.py", "SQLCompiler._setup_joins"): ("ca082f1fa97c4e92",),
+    ("db/models/sql/compiler.py", "SQLCompiler.get_order_by"): ("a1a277b6d2e90b3f",),
     ("db/models/fields/related_lookups.py", "RelatedIn"): (
         "748ac82c8e1d3904",
         # Django main, reviewed 2026-12-27: prepares its list once.

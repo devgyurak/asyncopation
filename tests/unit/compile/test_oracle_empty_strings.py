@@ -3,7 +3,7 @@
 import pytest
 from django.db.models import BooleanField, Case, Count, F, FilteredRelation, Q, Value, When
 from django.db.models.expressions import RawSQL
-from django.db.models.functions import Coalesce, Upper
+from django.db.models.functions import Coalesce, Lower, Upper
 from django.db.models.lookups import Exact
 from hypothesis import given
 
@@ -15,6 +15,7 @@ from tests.support.oracle_rows import (
     ANY_QUERIES,
     PLAIN_QUERIES,
     City,
+    Guest,
     Host,
     Hut,
     Post,
@@ -34,6 +35,7 @@ from tests.support.oracle_wrappers import (
 )
 
 EMPTY, A, B = {"value": ""}, {"value": "a"}, {"value": "b"}
+FLAG = Case(When(~Q(country__size=1), then=Value(1)), default=Value(0))
 
 
 @pytest.mark.parametrize(
@@ -146,6 +148,14 @@ def test_one_of_several_values_is_an_empty_string_on_oracle(values):
             lambda v: City.objects.filter(country=v("value")).order_by(F("name").desc()),
             id="column-in-the-ordering",
         ),
+        pytest.param(
+            lambda v: City.objects.filter(country=v("value")).order_by(FLAG, Lower("name")),
+            id="expressions-in-the-ordering",
+        ),
+        pytest.param(
+            lambda v: City.objects.filter(country=v("value")).filter(Exact(Upper(F("name")), "A")),
+            id="function-of-another-column",
+        ),
         pytest.param(lambda v: Author.objects.filter(books__title=v("value")), id="reverse"),
         pytest.param(
             lambda v: Artist.objects.filter(songs__album__title=v("value")),
@@ -199,6 +209,43 @@ def test_the_conditions_and_joins_follow_an_empty_string_on_oracle(build, values
     assert found == expected
 
 
+@pytest.mark.parametrize(
+    "condition",
+    [
+        ("exact", "a"),
+        ("iexact", "a"),
+        ("gt", "a"),
+        ("gte", "a"),
+        ("lt", "a"),
+        ("lte", "a"),
+        ("in", ["a", "b"]),
+        ("contains", "a"),
+        ("icontains", "a"),
+        ("startswith", "a"),
+        ("istartswith", "a"),
+        ("endswith", "a"),
+        ("iendswith", "a"),
+        ("isnull", False),
+        ("range", ("a", "b")),
+        ("regex", "a"),
+        ("iregex", "a"),
+    ],
+    ids=lambda condition: condition[0],
+)
+def test_every_plain_condition_on_the_relation_is_taken_on_oracle(condition):
+    # given
+    lookup, value = condition
+    # when
+    expected, found = filter_and_declared(
+        lambda v: City.objects.filter(
+            Q(country=v("value")) | Q((f"country__name__{lookup}", value))
+        ),
+        EMPTY,
+    )
+    # then
+    assert found == expected
+
+
 NEGATED_TWICE = (
     "AND",
     True,
@@ -248,16 +295,16 @@ def test_a_declared_query_never_finds_other_rows_than_filter_for_an_empty_string
 
 @pytest.mark.parametrize("model", [City, Street, Walk, Host, Spot])
 def test_the_rows_of_the_random_queries_have_the_relation_and_miss_it(model):
-    # when / then
-    assert has_missing_relations(model, range(4))
+    # when
+    found = has_missing_relations(model, range(4))
+    # then
+    assert found
 
 
 NO_ANNOTATIONS = "annotate"
-NO_ORDER = "an expression in order_by"
-NO_CONSTRAINT = "no constraint in the database"
+NO_CONSTRAINT = "not a foreign key with a constraint"
 NEVER_NULL = "a column that is never NULL"
-NOT_PLAIN = "an XOR, an expression, or a number"
-FLAG = Case(When(~Q(country__size=1), then=Value(1)), default=Value(0))
+NOT_PLAIN = "an XOR, an expression, or a condition"
 
 
 @pytest.mark.parametrize("values", [[EMPTY], [A, EMPTY]], ids=["first", "after-another"])
@@ -296,11 +343,6 @@ FLAG = Case(When(~Q(country__size=1), then=Value(1)), default=Value(0))
             id="filtered-relation",
         ),
         pytest.param(
-            NO_ORDER,
-            lambda v: City.objects.filter(country=v("value")).order_by(FLAG),
-            id="condition-in-the-ordering",
-        ),
-        pytest.param(
             NO_CONSTRAINT,
             lambda v: Hut.objects.exclude(country=v("value")).order_by("country__name"),
             id="relation-over-another-column",
@@ -309,6 +351,18 @@ FLAG = Case(When(~Q(country__size=1), then=Value(1)), default=Value(0))
             NO_CONSTRAINT,
             lambda v: Tent.objects.filter(country=v("value")),
             id="key-without-a-constraint",
+        ),
+        pytest.param(
+            NO_CONSTRAINT,
+            lambda v: Guest.objects.exclude(camp__name=v("value")).select_related("camp__country"),
+            id="selected-without-a-constraint",
+        ),
+        pytest.param(
+            NO_CONSTRAINT,
+            lambda v: Guest.objects.filter(camp__name=v("value"), camp=1).order_by(
+                "camp__country__name"
+            ),
+            id="ordered-without-a-constraint",
         ),
         pytest.param(
             NEVER_NULL,
@@ -346,6 +400,16 @@ FLAG = Case(When(~Q(country__size=1), then=Value(1)), default=Value(0))
         ),
         pytest.param(
             NOT_PLAIN,
+            lambda v: City.objects.filter(country=v("value"), country__size__gt=-(10**12)),
+            id="number-by-size-greater",
+        ),
+        pytest.param(
+            NOT_PLAIN,
+            lambda v: City.objects.filter(country=v("value")).filter(name=F("country__name")),
+            id="column-of-the-relation-as-value",
+        ),
+        pytest.param(
+            NOT_PLAIN,
             lambda v: Host.objects.filter(parent__name=v("value")).filter(parent__lt=10**12),
             id="key-by-size",
         ),
@@ -362,14 +426,6 @@ FLAG = Case(When(~Q(country__size=1), then=Value(1)), default=Value(0))
                 Exact(Upper(F("country__name")), "A")
             ),
             id="function-of-the-relation",
-        ),
-        pytest.param(
-            "a negated condition that is an expression",
-            lambda v: City.objects.exclude(
-                Q(Exact(City._meta.get_field("name").get_col(City._meta.db_table), v("value")))
-                & Q(home="b")
-            ),
-            id="column-made-by-hand",
         ),
         pytest.param(
             NOT_PLAIN,

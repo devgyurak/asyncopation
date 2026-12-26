@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.core.exceptions import EmptyResultSet, FieldError, FullResultSet
-from django.db.models import F, ForeignKey, OneToOneField, Q, Transform, lookups
+from django.db.models import ForeignKey, OneToOneField, Q, Transform, Value, lookups
 from django.db.models.expressions import BaseExpression, Col, OrderBy
 from django.db.models.fields import related_lookups
 from django.db.models.fields.reverse_related import ForeignObjectRel
@@ -30,6 +30,7 @@ __all__ = [
     "Param",
     "Slot",
     "bind",
+    "check_joins",
     "check_value",
     "end_fill",
     "fill",
@@ -63,6 +64,9 @@ _PLAIN = frozenset(
         lookups.EndsWith,
         lookups.IEndsWith,
         lookups.IsNull,
+        lookups.Range,
+        lookups.Regex,
+        lookups.IRegex,
         related_lookups.RelatedExact,
         related_lookups.RelatedIn,
         related_lookups.RelatedIsNull,
@@ -160,10 +164,10 @@ def _is_null(query: Any, lookup: Any, value: Any) -> Any:
     return None if made.lookup_name == lookup.lookup_name else made
 
 
-def _follow_is_null(query: Any, where: Any, index: int, name: str) -> tuple[Any, list[str]]:
+def _follow_is_null(query: Any, where: Any, index: int, name: str) -> tuple[Any, list[str], bool]:
     """What ``filter()`` builds otherwise around the ``IS NULL`` at ``index`` of ``where`` than around a comparison,
-    which is what the query was built for: the condition of ``where`` that has to go, or None, and the joins that may
-    have to be outer ones.
+    which is what the query was built for: the condition of ``where`` that has to go, or None, the joins that may have
+    to be outer ones, and whether a relation on the way may be missing.
 
     - In a negated filter Django adds ``IS NOT NULL`` to a comparison, right after it.
     - A comparison finds no row through a relation that may be missing, so Django joins it with an inner join, and
@@ -179,19 +183,32 @@ def _follow_is_null(query: Any, where: Any, index: int, name: str) -> tuple[Any,
     missing = {alias for alias in joins if query.alias_map[alias].nullable}
     negated = _is_negated(query.where, where)
     if not negated and not missing:
-        return None, []
-    added = None
+        return None, [], False
     obstacle = _obstacle(query, column, missing, negated)
-    if obstacle is None and negated and query.is_nullable(column.target):
-        added = next(iter(where.children[index + 1 : index + 2]), None)
-        if not _is_not_null(added, column):
-            obstacle = "a negated condition that is an expression"
     if obstacle is not None:
-        raise ValueError(
-            f"{name} is an empty string, which is NULL on Oracle. A declared query cannot follow that with {obstacle}:"
-            " use filter() for this value"
+        raise _cannot_follow(name, obstacle)
+    if not negated:
+        return None, joins, True
+    added = where.children[index + 1] if query.is_nullable(column.target) else None
+    return added, [], bool(missing)
+
+
+def check_joins(query: Any, name: str | None) -> None:
+    """Refuse the compiled ``query`` when it follows ``name`` for a relation that may be missing (:func:`fill`) and has a
+    relation whose key may refer to no row: whether such a row is found depends on the kind of the joins. After the
+    compilation, because ``select_related()`` and the ordering join theirs in it."""
+    if name is not None and not all(map(_refers_to_a_row, query.alias_map.values())):
+        raise _cannot_follow(
+            name,
+            "a relation that is not a foreign key with a constraint in the database, where one may be missing",
         )
-    return added, [] if negated else joins
+
+
+def _cannot_follow(name: str, obstacle: str) -> ValueError:
+    return ValueError(
+        f"{name} is an empty string, which is NULL on Oracle. A declared query cannot follow that with {obstacle}:"
+        " use filter() for this value"
+    )
 
 
 def _obstacle(query: Any, column: Any, missing: set[str], negated: bool) -> str | None:
@@ -205,20 +222,14 @@ def _obstacle(query: Any, column: Any, missing: set[str], negated: bool) -> str 
         return None
     if query.select_for_update:
         return "select_for_update() and a relation that may be missing"
-    if not all(
-        isinstance(part, (str, OrderBy, F)) for order in query.order_by for part in _flat(order)
-    ):
-        return "an expression in order_by() and a relation that may be missing"
-    if not all(map(_refers_to_a_row, query.alias_map.values())):
-        return "a relation that has no constraint in the database, where one may be missing"
     if negated and not query.is_nullable(column.target):
         return (
             "a negated condition on a column that is never NULL, of a relation that may be missing"
         )
     if not _are_plain(query, query.where, missing):
         return (
-            "a relation that may be missing beside an XOR, an expression, or a number of that relation that is negated or"
-            " compared by size"
+            "a relation that may be missing beside an XOR, an expression, or a condition on that relation that is no plain"
+            " comparison (a number that is negated or compared by size is none)"
         )
     return None
 
@@ -251,7 +262,7 @@ def _is_plain(query: Any, lookup: Any, missing: set[str], negated: bool) -> bool
     if not isinstance(lookup, lookups.Lookup) or _has_more_than_values(lookup):
         return False
     parts = [part for part in _flat(lookup) if part is not lookup]
-    if not all(isinstance(part, (Col, Transform, Param)) for part in parts):
+    if not all(isinstance(part, (Col, Transform, Param, Value)) for part in parts):
         return False
     if not any(isinstance(part, Col) and _is_of(query, part, missing) for part in parts):
         return True
@@ -283,15 +294,6 @@ def _is_of(query: Any, column: Any, missing: set[str]) -> bool:
     """Whether ``column`` is behind one of the joins ``missing``, or the key of one."""
     joins = [*_joins_to(query, column.alias), *_joins_over(query, column.alias, column.target)]
     return not missing.isdisjoint(joins)
-
-
-def _is_not_null(node: Any, column: Any) -> bool:
-    return (
-        isinstance(node, lookups.IsNull)
-        and node.rhs is False
-        and isinstance(node.lhs, Col)
-        and (node.lhs.alias, node.lhs.target.column) == (column.alias, column.target.column)
-    )
 
 
 def _joins_to(query: Any, alias: str) -> Iterator[str]:
@@ -418,17 +420,21 @@ def _check_lookup(lookup: Any) -> None:
 
 def _is_django_s_choice(lookup: Any) -> bool:
     """Whether ``filter(field__gte=...)`` built ``lookup``: with the column. The one of
-    ``filter(GreaterThanOrEqual(F("field"), ...))`` was built with an ``F``, which has no field to prepare a value."""
+    ``filter(GreaterThanOrEqual(F("field"), ...))`` was built with an ``F``, which has no field to prepare a value. With
+    a column made by ``Field.get_col()`` it is only known by what ``resolve_expression()`` left, which a filter with a
+    keyword does not call."""
     _path, args, _kwargs = lookup.deconstruct()
-    return bool(args) and isinstance(args[0], Col)
+    return bool(args) and isinstance(args[0], Col) and "is_summary" not in vars(lookup)
 
 
-def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
+def fill(query: Any, values: Mapping[str, Any]) -> tuple[list[tuple[str, Any]], str | None]:
     """Put ``values`` in the place of the ``Param``s of ``query`` (a private copy): the lookup Django builds
-    for each. The filled lookups mark their parameters, which :func:`slots_of` reads back."""
+    for each. The filled lookups mark their parameters, which :func:`slots_of` reads back. The name is one that is
+    NULL for a relation that may be missing, for :func:`check_joins` after the compilation."""
     filled: list[tuple[str, Any]] = []
     extra: list[tuple[Any, Any]] = []
     outer: list[str] = []
+    missing: str | None = None
     for where, index in list(_places(query.where)):
         lookup = where.children[index]
         if _has_param(lookup):
@@ -438,9 +444,10 @@ def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
             is_null = _is_null(query, own, values[name])
             if is_null is not None:  # `own` stays without a note, so that nothing is reused
                 where.children[index] = is_null
-                condition, joins = _follow_is_null(query, where, index, name)
+                condition, joins, may_be_missing = _follow_is_null(query, where, index, name)
                 extra.append((where, condition))
                 outer += joins
+                missing = name if may_be_missing else missing
                 continue
             own.process_rhs = _noting(own.process_rhs, own, len(filled) - 1)
             where.children[index] = own
@@ -448,7 +455,7 @@ def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
     for where, condition in extra:
         where.children[:] = [child for child in where.children if child is not condition]
     query.promote_joins(outer)
-    return filled
+    return filled, missing
 
 
 def _noting(process_rhs: Any, lookup: Any, slot: int) -> Any:

@@ -14,7 +14,6 @@ from typing import Any, cast
 from unittest import mock
 
 import oracledb
-from django.db import models
 from django.db.backends.oracle.base import DatabaseWrapper
 from django.db.backends.oracle.features import DatabaseFeatures
 from django.db.backends.oracle.utils import BoundVar, Oracle_datetime  # ty: ignore[missing-module-member]
@@ -303,67 +302,6 @@ def compile_pair(name: str, server: str, *, returning: bool = False) -> tuple[An
 def compiled_text(name: str, server: str) -> str:
     """The SQL of our wrapper."""
     return str(compile_pair(name, server)[1][1][0][1])
-
-
-class Country(models.Model):
-    code = models.CharField(max_length=2, primary_key=True)
-    name = models.CharField(max_length=10)
-
-    class Meta:
-        app_label = "oracle_tests"
-
-    def __str__(self) -> str:
-        return self.code
-
-
-class City(models.Model):
-    """A key that is text: compared with an empty string, alone or with a use of its relation."""
-
-    country = models.ForeignKey(Country, models.CASCADE, null=True, related_name="+")
-    home = models.ForeignKey(Country, models.CASCADE, related_name="+")
-
-    class Meta:
-        app_label = "oracle_tests"
-
-    def __str__(self) -> str:
-        return str(self.pk)
-
-
-class Hut(models.Model):
-    """A relation over a column that is a field of its own."""
-
-    country_code = models.CharField(max_length=2)
-    country = models.ForeignObject(
-        Country, models.DO_NOTHING, from_fields=["country_code"], to_fields=["code"], related_name="+", null=True
-    )  # fmt: skip
-
-    class Meta:
-        app_label = "oracle_tests"
-
-    def __str__(self) -> str:
-        return self.country_code
-
-
-class Zone(models.Model):
-    country = models.OneToOneField(Country, models.CASCADE, null=True, related_name="+")
-
-    class Meta:
-        app_label = "oracle_tests"
-
-    def __str__(self) -> str:
-        return str(self.pk)
-
-
-class Spot(models.Model):
-    """Its key is the key of a relation of the row it refers to."""
-
-    zone = models.ForeignKey(Zone, models.CASCADE, to_field="country", related_name="+")
-
-    class Meta:
-        app_label = "oracle_tests"
-
-    def __str__(self) -> str:
-        return str(self.pk)
 
 
 type Values = dict[str, Any]

@@ -393,9 +393,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.where.WhereNode"
-names = ["children", "negated"]
+names = ["children", "connector", "negated"]
 used_by = ["src/asyncopation/_django/params.py"]
-reason = "A declared query puts its values into the where tree (ADR-0020 Decision 3); `negated` tells whether Django would add `IS NOT NULL` to a comparison (Decision 4)"
+reason = "A declared query puts its values into the where tree (ADR-0020 Decision 3); `negated` tells whether Django added `IS NOT NULL` to a comparison, which goes for an empty string on Oracle; `connector` tells whether there is an XOR (Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]
@@ -1315,6 +1315,13 @@ reason = "The chunk size of `delete_batch` / `update_batch` (100 pks per stateme
 verified_against = "6.1.4"
 
 [[internal]]
+module = "django.db.models.sql.constants"
+names = ["LOUTER"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The join type of a relation that may be missing: Django adds `IS NOT NULL` to a negated comparison behind one (ADR-0020 Decision 4)"
+verified_against = "6.1.4"
+
+[[internal]]
 module = "django.db.models.sql.query"
 names = ["Query"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/params.py"]
@@ -1337,11 +1344,13 @@ names = [
     "clear_select_clause",
     "order_by",
     "get_meta",
+    "is_nullable",
+    "promote_joins",
 ]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/params.py"]
-reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, and `alias_map` whether the joins allow it (ADR-0020 Decision 4)"
+reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, `alias_map` which joins lead to its column, `promote_joins` makes them outer joins, and `is_nullable` whether Django added a condition (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
-signatures = { "build_lookup" = "(self, lookups, lhs, rhs)" }
+signatures = { "build_lookup" = "(self, lookups, lhs, rhs)", "is_nullable" = "(self, field)", "promote_joins" = "(self, aliases)" }
 
 [[attribute]]
 owner = "django.db.models.sql.subqueries.UpdateQuery"
@@ -1373,9 +1382,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.datastructures.Join"
-names = ["join_field", "nullable", "parent_alias", "table_alias"]
+names = ["join_field", "join_type", "nullable", "parent_alias", "table_alias"]
 used_by = ["src/asyncopation/_django/params.py"]
-reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020); `nullable` along the `parent_alias` chain tells whether `IS NULL` would need an outer join (ADR-0020 Decision 4)"
+reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020); the `parent_alias` chain gives the joins that `IS NULL` needs as outer ones, `nullable` and `join_type` whether a row may be missing (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]

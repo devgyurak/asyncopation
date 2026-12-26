@@ -20,6 +20,7 @@ from django.db.models.expressions import BaseExpression, Col, OrderBy
 from django.db.models.fields import related_lookups
 from django.db.models.functions.datetime import TimezoneMixin
 from django.db.models.lookups import Exact, Lookup
+from django.db.models.sql.constants import LOUTER
 from django.db.models.sql.datastructures import Join
 from django.db.models.sql.query import Query
 
@@ -134,41 +135,70 @@ def _is_null(query: Any, lookup: Any, value: Any) -> Any:
     return None if made.lookup_name == lookup.lookup_name else made
 
 
-def _only_the_lookup_differs(query: Any, where: Any, column: Any) -> bool:
-    """Whether ``filter()`` surely builds the same query for ``IS NULL`` as for a comparison, but for the lookup. It adds
-    ``IS NOT NULL`` to a negated comparison only, and joins a relation that may be missing with an outer join
-    for ``IS NULL`` only. That also goes for the relation whose key ``column`` is: its join is not in the filter, but
-    another part of the query (``select_related()``, the ordering) takes it as the filter left it."""
-    if _is_negated(query.where, where):
-        return False
-    if _is_key_of_a_missing_relation(query, column.alias, column.target):
-        return False
-    join = query.alias_map[column.alias]
-    while join.parent_alias is not None:
-        if join.nullable:
-            return False
-        join = query.alias_map[join.parent_alias]
-    return True
+def _follow_is_null(query: Any, where: Any, index: int, name: str) -> tuple[Any, list[str]]:
+    """What ``filter()`` builds otherwise around the ``IS NULL`` at ``index`` of ``where`` than around a comparison,
+    which is what the query was built for: the condition of ``where`` that has to go, or None, and the joins that may
+    have to be outer ones.
+
+    - In a negated filter Django adds ``IS NOT NULL`` to a comparison, right after it.
+    - A comparison finds no row through a relation that is missing, so Django joins it with an inner join, and
+      ``IS NULL`` needs an outer one. The relation whose key the column is counts too: its join is not in the filter,
+      but another part of the query (``select_related()``, the ordering) takes it as the filter left it. An outer
+      join is never wrong: every other condition that made Django choose an inner join is false for a missing row.
+      Not so in an XOR, where Django 6.1 chooses an inner join that loses rows.
+    """
+    column = where.children[index].lhs
+    joins = [*_joins_to(query, column.alias), *_joins_over(query, column.alias, column.target)]
+    if any(query.alias_map[alias].nullable for alias in joins) and _has_xor(query.where):
+        raise ValueError(
+            f"{name} is an empty string, which is NULL on Oracle: for a relation that may be missing, in a query with"
+            " an XOR, that is another query (use filter() for it)"
+        )
+    if not _is_negated(query.where, where):
+        return None, joins
+    if query.is_nullable(column.target) or query.alias_map[column.alias].join_type == LOUTER:
+        for added in where.children[index + 1 : index + 2]:
+            if _is_not_null(added, column):
+                return added, []
+    return None, []
 
 
-def _is_key_of_a_missing_relation(query: Any, alias: str, field: Any) -> bool:
-    """Whether a join from ``alias`` over the column ``field`` may find no row, or one from there over the same key."""
+def _is_not_null(node: Any, column: Any) -> bool:
+    return (
+        getattr(node, "lookup_name", None) == "isnull"
+        and node.rhs is False
+        and isinstance(node.lhs, Col)
+        and (node.lhs.alias, node.lhs.target.column) == (column.alias, column.target.column)
+    )
+
+
+def _joins_to(query: Any, alias: str) -> Iterator[str]:
+    """The joins that lead to ``alias``."""
+    while query.alias_map[alias].parent_alias is not None:
+        yield alias
+        alias = query.alias_map[alias].parent_alias
+
+
+def _joins_over(query: Any, alias: str, field: Any) -> Iterator[str]:
+    """The joins from ``alias`` over its column ``field``, and those from there over the same key."""
     for join in query.alias_map.values():
-        if join.parent_alias != alias:
-            continue
-        for local, remote in getattr(
-            join.join_field, "related_fields", ()
-        ):  # none from the other side
-            if local is field and (
-                join.nullable or _is_key_of_a_missing_relation(query, join.table_alias, remote)
-            ):
-                return True
-    return False
+        if join.parent_alias == alias:
+            # A relation seen from its other side has no `related_fields`.
+            for local, remote in getattr(join.join_field, "related_fields", ()):
+                if local is field:
+                    yield join.table_alias
+                    yield from _joins_over(query, join.table_alias, remote)
+
+
+def _has_xor(node: Any) -> bool:
+    return node.connector == Q.XOR or any(  # ty: ignore[missing-attribute]
+        _has_xor(child) for child in node.children if hasattr(child, "children")
+    )
 
 
 def _is_negated(node: Any, wanted: Any, negated: bool = False) -> bool:
-    """Whether ``wanted`` or a node of the where tree ``node`` above it is negated."""
-    negated = negated or node.negated
+    """Whether the node ``wanted`` of the where tree ``node`` is negated, by itself and those above it."""
+    negated = negated != node.negated
     if node is wanted:
         return negated
     return any(
@@ -281,6 +311,8 @@ def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
     """Put ``values`` in the place of the ``Param``s of ``query`` (a private copy): the lookup Django builds
     for each. The filled lookups mark their parameters, which :func:`slots_of` reads back."""
     filled: list[tuple[str, Any]] = []
+    extra: list[tuple[Any, Any]] = []
+    outer: list[str] = []
     for where, index in list(_places(query.where)):
         lookup = where.children[index]
         if _has_param(lookup):
@@ -289,15 +321,17 @@ def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
             filled.append((name, own))
             is_null = _is_null(query, own, values[name])
             if is_null is not None:  # `own` stays without a note, so that nothing is reused
-                if not _only_the_lookup_differs(query, where, own.lhs):
-                    raise ValueError(
-                        f"{name} is an empty string, which is NULL on Oracle: in this filter that is another query"
-                        " (use filter() for it)"
-                    )
                 where.children[index] = is_null
+                condition, joins = _follow_is_null(query, where, index, name)
+                extra.append((where, condition))
+                outer += joins
                 continue
             own.process_rhs = _noting(own.process_rhs, own, len(filled) - 1)
             where.children[index] = own
+    # At the end: the places above are indexes, and the joins tell what Django added when they were built.
+    for where, condition in extra:
+        where.children[:] = [child for child in where.children if child is not condition]
+    query.promote_joins(outer)
     return filled
 
 

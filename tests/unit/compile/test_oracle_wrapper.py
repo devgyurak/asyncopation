@@ -2,6 +2,7 @@
 
 import pytest
 from django.db.models import Q
+from hypothesis import example, given
 
 from asyncopation import Param, declare
 from asyncopation.compile.oracle import wrapper_for
@@ -10,14 +11,12 @@ from harness.catalog.models import Artist, Author, Book
 from tests.support.compile_wrappers import make_wrapper, pg_info
 from tests.support.declared import compiled_with
 from tests.support.driver_imports import imported_driver_modules
+from tests.support.oracle_rows import QUERIES, City, Host, Hut, Spot, rows_of_filter_and_declared
 from tests.support.oracle_wrappers import (
     COMPILED,
     ORACLE_SETTINGS,
     REFUSED,
     SERVERS,
-    City,
-    Hut,
-    Spot,
     compile_pair,
     compiled_text,
     filter_and_declared,
@@ -197,25 +196,41 @@ def test_one_of_several_values_is_an_empty_string_on_oracle(values):
     assert found == expected
 
 
-def test_a_negated_declared_query_is_the_one_of_exclude_on_oracle():
-    # when
-    expected, found = filter_and_declared(lambda v: Book.objects.exclude(title=v("value")), A, B)
-    # then
-    assert found == expected
-    assert "IS NOT NULL" in str(found)
-
-
+@pytest.mark.parametrize("values", [[A, B], [EMPTY], [A, EMPTY, B]])
 @pytest.mark.parametrize(
     "build",
     [
         pytest.param(lambda v: Book.objects.exclude(title=v("value")), id="negated"),
         pytest.param(
+            lambda v: Book.objects.exclude(title=v("value"), title__isnull=False),
+            id="negated-with-a-condition-like-djangos",
+        ),
+        pytest.param(
+            lambda v: Host.objects.exclude(ip=v("value"), ip__isnull=False),
+            id="negated-with-only-a-condition-like-djangos",
+        ),
+        pytest.param(
+            lambda v: Host.objects.exclude(Q(ip=v("value")) | Q(ip__isnull=False)),
+            id="negated-or-with-a-condition-like-djangos",
+        ),
+        pytest.param(
+            lambda v: Author.objects.exclude(publisher__name=v("value")).filter(
+                publisher__name="x"
+            ),
+            id="negated-with-an-inner-join",
+        ),
+        pytest.param(
             lambda v: Book.objects.filter(~(Q(pages=1) & (Q(title=v("value")) | Q(pages=2)))),
             id="nested-negation",
         ),
+        pytest.param(lambda v: Book.objects.filter(~~Q(title=v("value"))), id="negated-twice"),
         pytest.param(
             lambda v: Author.objects.filter(publisher__name=v("value")),
             id="relation-that-may-be-missing",
+        ),
+        pytest.param(
+            lambda v: Author.objects.filter(~~Q(publisher__name=v("value"))),
+            id="negated-twice-and-a-relation-that-may-be-missing",
         ),
         pytest.param(lambda v: Author.objects.filter(books__title=v("value")), id="reverse"),
         pytest.param(
@@ -239,10 +254,43 @@ def test_a_negated_declared_query_is_the_one_of_exclude_on_oracle():
             lambda v: Spot.objects.filter(zone__country=v("value")).select_related("zone__country"),
             id="key-that-is-a-key-again",
         ),
+        pytest.param(
+            lambda v: Book.objects.filter(Q(title=v("value")) ^ Q(author__name="x")), id="xor"
+        ),
     ],
 )
+def test_the_conditions_and_joins_follow_an_empty_string_on_oracle(build, values):
+    # when
+    expected, found = filter_and_declared(build, *values)
+    # then
+    assert found == expected
+
+
+@given(spec=QUERIES)
+@example(spec=(Host, (True, ("parent__ip", ["empty"])), [], "", "parent"))
+def test_a_declared_query_finds_the_rows_of_filter_for_an_empty_string(spec):
+    # when: the SQL may have an outer join where filter() has an inner one
+    expected, found = rows_of_filter_and_declared(spec, range(8))
+    # then
+    assert found == expected
+
+
 @pytest.mark.parametrize("values", [[EMPTY], [A, EMPTY]])
-def test_an_empty_string_that_makes_another_query_on_oracle_is_refused(build, values):
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(
+            lambda v: Author.objects.filter(Q(publisher__name=v("value")) ^ Q(name="x")), id="xor"
+        ),
+        pytest.param(
+            lambda v: City.objects.exclude(Q(name="x") ^ Q(country__name="y")).filter(
+                country=v("value")
+            ),
+            id="beside-a-negated-xor",
+        ),
+    ],
+)
+def test_an_empty_string_beside_an_xor_and_a_missing_relation_is_refused_on_oracle(build, values):
     # when / then: also when the SQL is there already
     with pytest.raises(ValueError, match="value is an empty string, which is NULL on Oracle"):
         filter_and_declared(build, *values)

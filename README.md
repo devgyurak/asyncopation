@@ -57,7 +57,7 @@ await books[0].afetch("author")  # loads the authors of all these books in one q
 
 ## Quick start
 
-**1. Install it.** You need Python 3.12+, Django 6.1, asgiref 3.13+ and an ASGI server.
+**1. Install it.** You need Python 3.12+, Django 6.1 (6.1.4 or later), asgiref 3.13+ and an ASGI server.
 
 ```bash
 pip install "django-asyncopation[postgresql]"  # or [mysql], for MySQL and MariaDB

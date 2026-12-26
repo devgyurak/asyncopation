@@ -427,10 +427,6 @@ def read_queryset_specs(draw: st.DrawFn) -> QuerySetSpec:
 
     A projection is applied after only()/defer() and an `extra` ordering is only added when the
     rows keep their extra select.
-
-    Known limit: a minority of the combinator examples end in Django 6.1's own
-    `TypeError: 'NoneType' object does not support item assignment` (raised on both sides, so they
-    compare the exception but no rows); the shape is not filtered out.
     """
     base = draw(queryset_specs())
     projection = draw(st.none() | _projections(base.annotations))

@@ -27,7 +27,8 @@ the Django ``uv.lock`` pins (so a lock bump fails until the ledger and the pins 
   tell the maintainer.
 - The ledger's ``verified_against`` moves to a new Django version (an upgrade): re-read the ports
   against the diff, then keep only the new version's digest in each set (reviewed main digests go
-  too; the canary reports main again and it is reviewed against the new base).
+  too, unless the function is the same in both versions; the canary reports main again and it is reviewed
+  against the new base).
 - Port or rely on another function: add its pin here, list the module that carries its
   ``# Ported from`` header in ``PORT_FILES``, and record it in the ledger. A private helper that a
   ``REUSED`` function calls (``_run_parallel`` behind ``Signal.asend``) has no ledger entry of its
@@ -149,18 +150,7 @@ PORTED: Pins = {
     # The relation fetchers of `afetch()` (#15, PR 3; `_django/fetch.py`, `fetch/`).
     ("db/models/fetch_modes.py", "FetchPeers.fetch"): ("d85aed872e9725d2",),
     (_DESCRIPTORS, "_traverse_ancestors"): ("e81342348d84da9e",),
-    (_DESCRIPTORS, "ForwardManyToOneDescriptor.__get__"): (
-        "e13b6e92a927a3fb",
-        # Django main and stable/6.1.x (6.1.4), reviewed 2026-11-30 (main at 7028aa69a231):
-        # c67d872765e0 "Fixed #37513 -- Raised DoesNotExist for missing non-nullable FKs with
-        # FETCH_PEERS" (backport 0ad3aec64111). After `fetch()`, `__get__` no longer returns the
-        # cached value as it is: it goes through the null check, so a non-null relation that
-        # `fetch_many` cached as None (a dangling key) raises `RelatedObjectDoesNotExist` on the
-        # first access too. Not harmless as such: the port holds on both because it is adapted
-        # (`_django.fetch._FIXED_37513` selects `forward_after_fetch_614` on 6.1.4+); the digest
-        # of the selected variant is tied to the installed one (GET_VARIANT_DIGESTS).
-        "7b00a12b8649a03f",
-    ),
+    (_DESCRIPTORS, "ForwardManyToOneDescriptor.__get__"): ("7b00a12b8649a03f",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.fetch_one"): ("10d1730ae548c295",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.fetch_many"): ("0b17df4a0ce276cb",),
     (_DESCRIPTORS, "ForwardManyToOneDescriptor.get_object"): ("fd1b31549cdb8ecd",),
@@ -217,6 +207,9 @@ PORTED: Pins = {
         # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): as `ValuesIterable`.
         "bad8dae951d233cd",
     ),
+    # `acount()` and `aexists()` (`engine/cores.py`). The same digests on 6.1.3 and 6.1.4, checked 2026-12-26.
+    ("db/models/sql/query.py", "Query.get_count"): ("1a19a80e3f3b878b",),
+    ("db/models/sql/query.py", "Query.has_results"): ("59869b86cfd8d896",),
     # `aaggregate()` and `acount()` (`_django/aggregation.py`).
     ("db/models/sql/query.py", "Query.get_aggregation"): (
         "9562e46ab583df11",
@@ -375,11 +368,6 @@ PORTED: Pins = {
     # a default with a declared async version (#132, ADR-0023)
     ("db/models/fields/related.py", "ForeignKey.get_default"): ("a89efb9c3e7133b0",),
 }
-
-# The `ForwardManyToOneDescriptor.__get__` digest each variant of the version-gated port follows
-# (`_django.fetch.uses_6_1_4_get()`): the installed digest must be the selected variant's, so a
-# release that reverted or changed the fix fails even though both digests are reviewed.
-GET_VARIANT_DIGESTS = {False: "e13b6e92a927a3fb", True: "7b00a12b8649a03f"}
 
 # The functions whose port has a branch per release (`_django.release.AFTER_6_1`): the installed digest must be the
 # one that branch was written for, so that a 6.1.x which takes the change over fails although both are reviewed.
@@ -858,6 +846,7 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
+    "engine/cores.py",
     "_django/prefetch.py",
     "_django/lookups.py",
     "_django/instances.py",

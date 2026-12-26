@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import contextlib
 import inspect
+import tomllib
 from collections.abc import Callable, Generator
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, cast
 from unittest import mock
 
@@ -31,8 +33,8 @@ from harness.catalog.models import Author, Book, FieldZoo
 from tests.support import compile_cases as cases
 from tests.support import compile_differential as common
 from tests.support.compile_wrappers import PG_SETTINGS
-from tools.guards.archlint import Ledger
 
+_LEDGER = Path(__file__).resolve().parents[2] / "docs" / "django-api-ledger.toml"
 ORACLE_SETTINGS: dict[str, Any] = {**PG_SETTINGS, "ENGINE": "django.db.backends.oracle"}
 SERVERS: dict[str, OracleServerInfo] = {
     "19": OracleServerInfo((19, 3, 0, 0, 0)),
@@ -128,11 +130,16 @@ def django_members() -> set[str]:
 
 
 def ported_names() -> set[str]:
-    """The rows of the ledger for ``DatabaseWrapper`` of ``oracle.base``."""
+    """The names of ``DatabaseWrapper`` of ``oracle.base`` that the ledger has as ported into the wrapper. (The driver
+    ports others.)"""
+    ledger = tomllib.loads(_LEDGER.read_text(encoding="utf-8"))["internal"]
     return {
         name.removeprefix("DatabaseWrapper.")
-        for module, name in Ledger.load().ported
-        if module == DatabaseWrapper.__module__ and name.startswith("DatabaseWrapper.")
+        for entry in ledger
+        if entry.get("ported") and "src/asyncopation/compile/oracle.py" in entry["used_by"]
+        if entry["module"] == DatabaseWrapper.__module__
+        for name in entry["names"]
+        if name.startswith("DatabaseWrapper.")
     }
 
 

@@ -15,6 +15,7 @@ pytestmark = pytest.mark.usefixtures("table")  # lets Django connect too
 
 async def test_setup_asks_the_server_what_django_asks():
     # given
+    asyncopation.configure()
     await asyncopation.setup()
     # when
     wrapper = compile_wrapper("default")
@@ -25,6 +26,8 @@ async def test_setup_asks_the_server_what_django_asks():
 
 
 async def test_a_query_reaches_the_server():
+    # given
+    asyncopation.configure()
     # when / then: this schema has no tables of the project
     with pytest.raises(DatabaseError, match="ORA-00942"):
         await aq(Tag.objects.filter(name="a")).alist()

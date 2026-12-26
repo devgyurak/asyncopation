@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+import oracledb
 from django.db import connections
 
 from asyncopation.drivers.oracle import OracleDriver
@@ -195,6 +196,54 @@ CALLS: dict[str, _Call] = {
 }
 
 
+class Admin:
+    """The server's own view, through connections of its administrator.
+
+    A cancel that is not answered in time costs a connection. A storm of them opens more than the server has processes for by
+    the count of its listener, which is a minute old: it then refuses connections (DPY-6000, ORA-12516) although the old ones
+    are gone. ``ALTER SYSTEM REGISTER`` tells it the present count."""
+
+    def __init__(self) -> None:
+        self._root: Any = None
+        self._database: Any = None
+        self._task: asyncio.Task[None] | None = None
+
+    async def __aenter__(self) -> Admin:
+        address, service = connections.settings["default"]["NAME"].rsplit("/", 1)
+        login = {"user": "system", "password": connections.settings["default"]["PASSWORD"]}
+        self._root = await oracledb.connect_async(
+            **login, dsn=f"{address}/{service.removesuffix('PDB1')}"
+        )
+        self._database = await oracledb.connect_async(**login, dsn=f"{address}/{service}")
+        await self._root.execute("ALTER SYSTEM REGISTER")
+        self._task = asyncio.create_task(self._keep_the_listener_informed())
+        return self
+
+    async def _keep_the_listener_informed(self) -> None:
+        while True:
+            await asyncio.sleep(0.2)
+            await self._root.execute("ALTER SYSTEM REGISTER")
+
+    async def sessions_left(self) -> int:
+        """The sessions of the tests that have not ended 5 s after the last one was closed."""
+        for _ in range(50):
+            ((count,),) = await self._database.fetchall(
+                "SELECT COUNT(*) FROM v$session WHERE username = 'ASYNCOPATION'"
+            )
+            if not count:
+                return 0
+            await asyncio.sleep(0.1)
+        return count
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        assert self._task is not None
+        self._task.cancel()
+        await asyncio.gather(self._task, return_exceptions=True)
+        await self._root.execute("ALTER SYSTEM REGISTER")
+        await self._root.close()
+        await self._database.close()
+
+
 @dataclass
 class Storm:
     """What many cancels at random moments left behind."""
@@ -205,6 +254,7 @@ class Storm:
     other_errors: list[str] = field(default_factory=list)
     reported: list[str] = field(default_factory=list)
     calls_left: int = 0
+    sessions_left: int = 0
 
     @property
     def damage(self) -> dict[str, Any]:
@@ -264,13 +314,15 @@ async def cancel_storm(
             if answer != [(number,)]:
                 storm.wrong_answers.append((number, answer))
 
-    try:
-        async with asyncio.TaskGroup() as group:
-            for start in range(1, 9):
-                group.create_task(worker(range(start, count + 1, 8)))
-    finally:
-        await driver.close()
-    storm.calls_left = calls_under_way(driver)
+    async with Admin() as admin:
+        try:
+            async with asyncio.TaskGroup() as group:
+                for start in range(1, 9):
+                    group.create_task(worker(range(start, count + 1, 8)))
+        finally:
+            await driver.close()
+        storm.calls_left = calls_under_way(driver)
+        storm.sessions_left = await admin.sessions_left()
     gc.collect()  # an error that nobody read is reported when its task goes
     await asyncio.sleep(0)
     return storm

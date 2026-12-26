@@ -76,7 +76,7 @@ A C extension that does not declare support switches the GIL back on for the pro
 
 ## Method and limits
 
-- `make db-up && make bench-free-threading` (about 20 minutes) builds a Debian container with Python 3.14.3 and 3.14.3t and the versions of `uv.lock`, creates the database
+- `make db-up && make bench-free-threading` (about 20 minutes) builds a Debian container with Python 3.14.3 and 3.14.3t and the versions named in `bench/free_threading/Dockerfile`, creates the database
   `asyncopation_free_threading` on the `postgres` service, and runs `correctness.py`, `stages.py` and `throughput.py`. The models are those of `examples/api_frameworks`.
 - Throughput: `wrk` for 3 s per cell after 1 s of warm-up. The lists of Asyncopation share a server (declared, `aobjects`, declared again); Django's list and the loop have one of their own. A cell is measured
   again when the clock of the container was corrected during it or no request was answered. Every second round runs the rows backwards. `OPTIONS["pool"]` is 10 connections: Asyncopation has a pool of that size per event loop, and Django one

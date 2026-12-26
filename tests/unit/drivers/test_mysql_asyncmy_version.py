@@ -1,4 +1,4 @@
-"""The asyncmy range the driver is written against (pyproject: `>=0.2.18,<0.3`)."""
+"""The asyncmy range the driver is written against (pyproject: `>=0.3.0,<0.4`)."""
 
 from tests.support.mysql_env import installed_asyncmy_in_range
 

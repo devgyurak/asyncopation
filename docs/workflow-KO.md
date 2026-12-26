@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=f710a5cd558c -->
+<!-- i18n: source=docs/workflow.md source-sha256=b138c8df3af8 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -104,8 +104,9 @@ bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에�
 | 언어: 영어 + 번역본 (L1xx/L2xx) | `tools/guards` | 위와 동일 |
 | 에이전트 설정 불일치 | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
 | 정합성 | 3개 백엔드에서 pytest 차등 테스트, `compose_sql`은 순수 Python psycopg로도, drift 스위트(`tests/unit/django_drift`)와 MySQL wrapper 단위 테스트(`tests/unit/compile`, "`MySQLdb`가 로드되지 않음"을 확인하는 subprocess 검사 포함)는 mysqlclient가 설치된 integration job에서도 실행하며 `ASYNCOPATION_REQUIRE_MYSQLDB=1`이면 건너뛰던 MySQL wrapper drift 테스트가 실패로 바뀐다; 단위 테스트(`tests/unit`)는 integration job의 PostgreSQL 칸에서 Python 3.12와 3.14로도 실행(`check` job은 기본 Python으로 실행) | `make test-int`, `make test-compose-python`, `make test-unit`, CI 매트릭스 |
-| 업스트림 drift | `tests/unit/django_drift` (ledger, asgiref 핀) | `make test-unit`, CI; `django-main` canary job이 `django_pin` 테스트를 제외하고 이를 `tests/unit/compile`(mysqlclient 설치, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; `ci.yml`의 step `django-drift` / `integration-drift`는 `test_pin_marker.py`가 id로 찾아 `name`을 제외하고 통째로 비교)과 함께 실행하고, `tests/integration`도 Django main에서 실행 |
+| 업스트림 drift | `tests/unit/django_drift` (ledger, asgiref 핀) | `make test-unit`, CI; `django-main` canary job이 `django_pin` 테스트를 제외하고 이를 `tests/unit/compile`(mysqlclient 설치, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; `ci.yml`의 step `django-drift` / `integration-drift`는 `test_pin_marker.py`가 id로 찾아 `name`을 제외하고 통째로 비교)과 함께 실행하고, 나머지 `tests/unit`과 `tests/integration`도 Django main에서 실행 |
 | E2E | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB) |
+| 보안 | Trivy: `uv.lock`의 알려진 취약점, Dockerfile 실수, 비밀 값 (HIGH와 CRITICAL이면 실패; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: 모든 PR과 푸시, `develop`은 매주) |
 | 성능 | micro + k6 하네스 | `make bench-micro` / `make bench`, CI (수동 / 야간) |
 | 브랜치 흐름 | GitHub 설정과 ruleset + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | 모든 푸시, PR, 태그 |
 
@@ -161,7 +162,7 @@ API를 깰 수 있고, 그때는 CHANGELOG의 **Breaking** 항목에 적는다. 
 README만 보여준다), 빌드하고, wheel을 한 번 설치해 보고, PyPI에 올린 뒤 GitHub
 릴리스를 만든다. 릴리스 본문은 CHANGELOG 섹션과 라벨별 머지된 PR 목록이다(`.github/release.yml`).
 
-**첫 릴리스 전에 한 번**, 다음 순서로:
+**첫 릴리스 전에 한 번**(2026-12-26에 마쳤다), 다음 순서로:
 1. GitHub에서 `pypi` 환경을 만들어 메인테이너의 검토를 필수로 걸고 `v*` 태그만 허용한다. 환경이 없으면
    GitHub이 아무 보호 없이 직접 만들어 버린다.
 2. PyPI에서 `django-asyncopation`의 trusted publisher를 추가한다(이 저장소, 워크플로 `release.yml`, 환경

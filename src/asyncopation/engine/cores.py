@@ -5,7 +5,7 @@
 ``asyncopation._django.aggregation`` (ported without its I/O). Each core yields ``Compile`` /
 ``Execute`` / ``Convert`` requests, so a runner decides how they run.
 
-``get_core`` is ``QuerySet.get`` as a scopeless core (one ``Evaluate``, driven by
+``get_core`` is ``QuerySet.get`` as a scopeless core (one ``Evaluate``, or an ``Await`` of the declared ``aget()``, driven by
 ``run_scopeless_core``), for the ``fetch_one`` of the ``afetch()`` fetchers (ADR-0010 Decision 8);
 its pure halves are ``_django.query.get_clone`` / ``get_limit`` / ``get_result``. ``in_bulk_core`` is
 ``QuerySet.in_bulk`` the same way, for ``ain_bulk()`` and the deferred-field ``fetch_many``.
@@ -18,29 +18,52 @@ its pure halves are ``_django.query.get_clone`` / ``get_limit`` / ``get_result``
 # Changes: `connections[self.db].ops.bulk_batch_size()` is a `BatchSize` request and each evaluation an
 # `Evaluate`; the rest lives in `_django/in_bulk.py`.
 # Ported from django/db/models/query.py::QuerySet.get @ 6.1.3
-# Changes: `len(clone)` is an `Evaluate` request; a select-for-update QuerySet is refused before it
+# Changes: the declared `aget()` of the class is an `Await` (ADR-0023 Decision 11); `len(clone)` is an `Evaluate` request; a select-for-update QuerySet is refused before it
 # (Django reads `connections[alias].features` for it, which a scopeless core cannot reach). With
-# `missing`, no row returns that sentinel instead of raising `DoesNotExist`, so the forward
+# `missing`, no row returns a `NoRow` instead of raising `DoesNotExist`, so the forward
 # `fetch_one` core can tell Django's no-row outcome from one raised while materializing (ADR-0010
 # Decision 8).
 
 from __future__ import annotations
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, NoReturn
 
 from asyncopation._django import aggregation, in_bulk, reads
 from asyncopation._django import query as dq
+from asyncopation._django.own_reads import own_read
 from asyncopation.engine.compiled import ResultKind
-from asyncopation.engine.runner import BatchSize, Compile, Convert, Core, Evaluate, Execute
+from asyncopation.engine.runner import Await, BatchSize, Compile, Convert, Core, Evaluate, Execute
 
 __all__ = [
+    "NoRow",
     "aggregation_core",
     "count_core",
     "exists_core",
     "explain_core",
     "get_core",
     "in_bulk_core",
+    "raise_no_row",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class NoRow:
+    """``get()`` found no row; ``model`` is its QuerySet's (Django's ``DoesNotExist`` is that
+    model's, which a ``get_queryset`` override may make a proxy)."""
+
+    model: Any
+    error: BaseException | None = None
+    """What the project's own ``aget()`` raised."""
+
+
+def raise_no_row(outcome: NoRow) -> NoReturn:
+    """The ``DoesNotExist`` of ``outcome``: the project's own, or Django's with its message."""
+    error = outcome.error or dq.does_not_exist(outcome.model)
+    try:
+        raise error
+    finally:
+        del outcome, error  # the traceback holds this frame
 
 
 def aggregation_core(query: Any, aggregate_exprs: dict[str, Any]) -> Core[dict[str, Any]]:
@@ -101,22 +124,30 @@ def get_core(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     *,
-    missing: object = None,
+    missing: NoRow | None = None,
     mode: Any = None,
 ) -> Core[Any]:
     """``QuerySet.get(*args, **kwargs)``: the one matching object, or Django's ``DoesNotExist`` /
-    ``MultipleObjectsReturned``. With ``missing`` (a sentinel), no row returns it instead of
+    ``MultipleObjectsReturned``. With ``missing``, no row returns it instead of
     raising, so a caller can tell the no-row outcome from a ``DoesNotExist`` raised while the rows
     were materialized. ``mode`` is the object's fetch mode instead of ``FETCH_RAISE_PEERS`` (the
     ContentType rows of a process-global cache). A select-for-update QuerySet raises ``NotImplementedError`` before any
-    request."""
-    clone = dq.get_clone(queryset, args, kwargs)
-    if dq.select_for_update(clone):
+    request. The declared ``aget()`` of the QuerySet's class is an ``Await`` (ADR-0023 Decision 11): a
+    ``DoesNotExist`` of it is the no-row outcome, and ``missing`` keeps it."""
+    if dq.select_for_update(queryset):
         raise NotImplementedError(
             "get() of a select_for_update() QuerySet is not supported here: Django reads the"
             " connection's features for it (a base manager that selects for update cannot be"
             " used by afetch())"
         )
+    if own_read(queryset, "get", "loading a relation or a deferred field"):
+        try:
+            return (yield Await(lambda: queryset.aget(*args, **kwargs)))
+        except queryset.model.DoesNotExist as error:
+            if missing is None:
+                raise
+            return NoRow(missing.model, error)
+    clone = dq.get_clone(queryset, args, kwargs)
     if mode is not None:
         dq.set_fetch_mode(clone, mode)
     limit = dq.get_limit(clone, supports_limit=None)

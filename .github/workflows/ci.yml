@@ -141,7 +141,13 @@ jobs:
         env:
           ASYNCOPATION_REQUIRE_MYSQLDB: "1"
         run: uv run --no-sync pytest tests/unit/django_drift tests/unit/compile -m "not django_pin"
-      # The steps below run even when the drift step fails, so integration results are not hidden.
+      # The steps below run even when the drift step fails, so their results are not hidden.
+      - if: ${{ !cancelled() }}
+        env:
+          ASYNCOPATION_REQUIRE_MYSQLDB: "1"
+        run: >-
+          uv run --no-sync pytest tests/unit -m "not django_pin"
+          --ignore=tests/unit/django_drift --ignore=tests/unit/compile
       - if: ${{ !cancelled() }}
         run: make db-up SERVICES=postgres
       - if: ${{ !cancelled() }}

@@ -23,6 +23,7 @@ from asyncopation._django import query as dq
 from asyncopation._django.create import Base
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS, is_raising
 from asyncopation._django.managers import BaseManager
+from asyncopation._django.own_reads import read_version
 from asyncopation._django.raw import RawQuerySet
 from asyncopation._django.versions import caller_of
 from asyncopation.deletion.api import delete_queryset
@@ -152,48 +153,85 @@ class AsyncQuerySet:
         """
         return await evaluate_list(self._queryset)
 
+    def _own(self, name: str) -> Any:
+        """The QuerySet or manager whose declared ``a<name>()`` runs instead of the port (ADR-0023 Decision 11)."""
+        return read_version(self._manager, self._queryset, name, self._base)
+
     async def aget(self, *args: Any, **kwargs: Any) -> Any:
         """The one object matching the arguments; ``DoesNotExist`` / ``MultipleObjectsReturned`` as Django's ``get()``."""
+        version = self._own("get")
+        if version is not None:
+            return await version.aget(*args, **kwargs)
         return await evaluate_get(self._queryset, args, kwargs)
 
     async def afirst(self) -> Any:
         """The first object (ordered by ``pk`` when the QuerySet has no ordering), or ``None``."""
+        version = self._own("first")
+        if version is not None:
+            return await version.afirst()
         return await evaluate_first(self._queryset)
 
     async def acount(self) -> int:
         """The number of rows: the result cache's length when it is filled, else ``COUNT(*)``."""
+        version = self._own("count")
+        if version is not None:
+            return await version.acount()
         return await evaluate_count(self._queryset)
 
     async def aexists(self) -> bool:
         """Whether the QuerySet has any row (a ``LIMIT 1`` query unless the result cache is filled)."""
+        version = self._own("exists")
+        if version is not None:
+            return await version.aexists()
         return await evaluate_exists(self._queryset)
 
     async def alast(self) -> Any:
         """The last object (by ``pk`` when the QuerySet has no ordering), or ``None``."""
+        version = self._own("last")
+        if version is not None:
+            return await version.alast()
         return await evaluate_last(self._queryset)
 
     async def aearliest(self, *fields: Any) -> Any:
         """The first object by ``fields``, or by the model's ``Meta.get_latest_by``."""
+        version = self._own("earliest")
+        if version is not None:
+            return await version.aearliest(*fields)
         return await evaluate_earliest(self._queryset, fields)
 
     async def alatest(self, *fields: Any) -> Any:
         """The last object by ``fields``, or by the model's ``Meta.get_latest_by``."""
+        version = self._own("latest")
+        if version is not None:
+            return await version.alatest(*fields)
         return await evaluate_latest(self._queryset, fields)
 
     async def acontains(self, obj: Any) -> bool:
         """Whether the QuerySet has ``obj`` (a ``LIMIT 1`` query unless the result cache is filled)."""
+        version = self._own("contains")
+        if version is not None:
+            return await version.acontains(obj)
         return await evaluate_contains(self._queryset, obj)
 
     async def aaggregate(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         """The aggregates over the rows, by name, as Django's ``aggregate()``."""
+        version = self._own("aggregate")
+        if version is not None:
+            return await version.aaggregate(*args, **kwargs)
         return await evaluate_aggregate(self._queryset, args, kwargs)
 
     async def ain_bulk(self, id_list: Any = None, *, field_name: str = "pk") -> dict[Any, Any]:
         """The objects by ``field_name`` (a unique field): those of ``id_list``, or every one."""
+        version = self._own("in_bulk")
+        if version is not None:
+            return await version.ain_bulk(id_list, field_name=field_name)
         return await evaluate_in_bulk(self._queryset, id_list, field_name)
 
     async def aexplain(self, *, format: str | None = None, **options: Any) -> str:
         """The database's EXPLAIN output for the query (``analyze=True`` runs it)."""
+        version = self._own("explain")
+        if version is not None:
+            return await version.aexplain(format=format, **options)
         return await evaluate_explain(self._queryset, format, options)
 
     def adelete(self) -> Coroutine[Any, Any, tuple[int, dict[str, int]]]:
@@ -652,7 +690,7 @@ def aq(obj: Any) -> AsyncQuerySet:
 
 
 def aq_base(obj: Any, *, behind: type | None = None) -> AsyncQuerySet:
-    """The base implementation of the writes, for an ``@async_override`` method of a QuerySet or manager class
+    """The base implementation of the reads and writes, for an ``@async_override`` method of a QuerySet or manager class
     to call where the synchronous one calls ``super()``::
 
         class SluggedQuerySet(models.QuerySet):
@@ -667,7 +705,7 @@ def aq_base(obj: Any, *, behind: type | None = None) -> AsyncQuerySet:
     manager's method it then goes on to the QuerySet class; at the end stands Asyncopation's implementation.
     ``behind`` names the class for a call from outside: ``aq_base(qs, behind=SluggedQuerySet)`` is
     ``super(SluggedQuerySet, qs)``. Everything else, and what a chained method such as ``filter()`` returns, is as
-    with :func:`aq`. A write raises ``NotImplementedError`` when it would skip an override that has no async
+    with :func:`aq`. A method raises ``NotImplementedError`` when it would skip an override that has no async
     version, or a version because the call is written in none of the classes and names none."""
     if isinstance(obj, BaseManager):
         wrapper = aq(obj.get_queryset())

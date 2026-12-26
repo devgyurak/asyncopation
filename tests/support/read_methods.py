@@ -11,6 +11,7 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
+from asgiref.sync import async_to_sync
 from django.db.models import (
     FETCH_PEERS,  # ty: ignore[missing-module-member] - missing from django-types
     Avg,
@@ -24,8 +25,9 @@ from django.db.models import (
     Sum,
 )
 
-from asyncopation import afetch, aq, async_atomic, observe
+from asyncopation import afetch, aq, arefresh_from_db, async_atomic, observe
 from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, FieldZoo, Tag
+from tests.support.own_reads import Recording, SynchronousManager, WithVersions
 from tests.support.prefetch_trio import _async_statements, _sync_statements, in_sync
 from tests.support.snapshot import snapshot_row
 
@@ -44,6 +46,10 @@ def books() -> Any:
 def _author(index: int) -> Callable[[], Any]:
     """An argument that is read from the database: the author at ``index``."""
     return lambda: Author.objects.order_by("pk")[index]
+
+
+def _book(index: int) -> Callable[[], Any]:
+    return lambda: books()[index]
 
 
 def _pks(*indexes: int, of: Any = Book) -> Callable[[], Any]:
@@ -164,6 +170,23 @@ CALLS: dict[str, Call] = {
         lambda: books().prefetch_related("author"), "in_bulk", _pks(0, 1, 2)
     ),
 }
+# The class overrides every read method, and its declared versions do the same (#147).
+_OWN = {
+    "first": [],
+    "last": [],
+    "earliest": ["pk"],
+    "latest": ["pk"],
+    "count": [],
+    "exists": [],
+    "contains": [_book(0)],
+    "aggregate": [Count("pk")],
+    "in_bulk": [_pks(0, 1)],
+}
+CALLS |= {
+    f"own-{name}": _call(lambda: WithVersions(Book), name, *given) for name, given in _OWN.items()
+}
+CALLS["own-get"] = _call(lambda: WithVersions(Book).filter(title="book-0"), "get")
+CALLS["own-get-or-create"] = _call(lambda: WithVersions(Tag), "get_or_create", name="tag-1")
 CALL_NAMES = list(CALLS)
 WITHOUT_ROWS = {
     "in-bulk-by-any-field",
@@ -197,6 +220,8 @@ def described(value: Any) -> Any:
         return [(described(key), described(item)) for key, item in value.items()]
     if isinstance(value, list):
         return [described(item) for item in value]
+    if isinstance(value, tuple):  # what an override of `own_reads` answers
+        return "tuple", [described(item) for item in value]
     return type(value).__name__, value
 
 
@@ -457,3 +482,24 @@ async def _name_of_the_error(awaitable: Any) -> str:
     except Exception as exc:
         return type(exc).__name__
     return "none"
+
+
+async def counts_of_a_manager_with_its_own_count() -> tuple[int, int, int]:
+    """Django's ``manager.acount()``, ours, and the number of books."""
+    manager: Any = SynchronousManager()
+    manager.model = Book
+
+    async def acount() -> int:
+        return await manager.acount()
+
+    django = await in_sync(lambda: async_to_sync(acount)())
+    return django, await aq(manager).acount(), await aq(Book.objects.all()).acount()
+
+
+async def refreshed_through_a_version() -> tuple[str, str]:
+    """The title of a book, and what ``arefresh_from_db()`` with a QuerySet class that has its own ``aget()``
+    writes over a changed one."""
+    book = await aq(books()).afirst()
+    title, book.title = book.title, "changed"
+    await arefresh_from_db(book, from_queryset=Recording(Book))
+    return title, book.title

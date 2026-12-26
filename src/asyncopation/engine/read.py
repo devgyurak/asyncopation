@@ -15,6 +15,7 @@ from typing import Any
 
 from asyncopation._django import in_bulk, reads
 from asyncopation._django import query as dq
+from asyncopation._django.own_reads import own_read
 from asyncopation.connection import lifecycle
 from asyncopation.engine.cores import (
     aggregation_core,
@@ -94,18 +95,29 @@ async def evaluate_last(queryset: Any) -> Any:
 
 async def evaluate_earliest(queryset: Any, fields: tuple[Any, ...]) -> Any:
     """``QuerySet.earliest(*fields)``."""
-    return await evaluate_get(reads.earliest_queryset(queryset, *fields), (), {})
+    return await _the_one(reads.earliest_queryset(queryset, *fields), "aearliest()")
 
 
 async def evaluate_latest(queryset: Any, fields: tuple[Any, ...]) -> Any:
     """``QuerySet.latest(*fields)``."""
-    return await evaluate_get(reads.latest_queryset(queryset, *fields), (), {})
+    return await _the_one(reads.latest_queryset(queryset, *fields), "alatest()")
+
+
+async def _the_one(queryset: Any, what: str) -> Any:
+    """``queryset.get()``, which Django calls here: the declared version of the class when it has one."""
+    if own_read(queryset, "get", what):
+        return await queryset.aget()
+    return await evaluate_get(queryset, (), {})
 
 
 async def evaluate_contains(queryset: Any, obj: Any) -> bool:
     """``QuerySet.contains(obj)``: from the result cache when it is filled, else a ``LIMIT 1`` query."""
     answer = reads.contains_queryset(queryset, obj)
-    return answer if isinstance(answer, bool) else await evaluate_exists(answer)
+    if isinstance(answer, bool):
+        return answer
+    if own_read(answer, "exists", "acontains()"):
+        return await answer.aexists()
+    return await evaluate_exists(answer)
 
 
 async def evaluate_aggregate(

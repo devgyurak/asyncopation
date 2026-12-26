@@ -9,7 +9,7 @@ keys with it too. Both are driven by ``engine.runner.run_scopeless_core``; their
 
 # Ported from django/db/models/query_utils.py::DeferredAttribute.fetch_one @ 6.1.3
 # Changes: `fetch_one` runs the `refresh_from_db` subset of `_django.deferred` around `get_core`
-# (one `Evaluate`); its no-row outcome (Django's `DoesNotExist`) and its write-back re-check the
+# (one `Evaluate`, or an `Await` of the declared `aget()`); its no-row outcome (Django's `DoesNotExist`) and its write-back re-check the
 # attname and the pk (ADR-0010 Decision 8: the error is raised, and the values written, only when
 # neither changed during the await); it returns the write-back's `WriteBack` (the relation fields
 # its loop processed), or False when it skipped it.
@@ -22,11 +22,9 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from asyncopation._django import deferred, fetch
-from asyncopation._django import query as dq
-from asyncopation.engine.cores import get_core
+from asyncopation.engine.cores import NoRow, get_core, raise_no_row
 from asyncopation.engine.deferred import fetch_many_core
 from asyncopation.engine.runner import Core
-from asyncopation.fetch.forward import NoRow
 
 __all__ = ["fetch_many_core", "fetch_one_core"]
 
@@ -50,6 +48,9 @@ def fetch_one_core(
             # meanwhile; `afetch` reads it through `__get__` or loads the new pk.
             return False
         # Django's `get()` raises here: its QuerySet model's `DoesNotExist`, with its message.
-        raise dq.does_not_exist(db_instance.model)
+        try:
+            raise_no_row(db_instance)
+        finally:
+            del db_instance  # it may hold the error, whose traceback holds this frame
     written = deferred.write_back(fetcher, instance, db_instance, key)
     return False if written is None else written

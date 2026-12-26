@@ -38,7 +38,7 @@ from django.db.models.sql.subqueries import InsertQuery, UpdateQuery
 
 from asyncopation._django.managers import is_django_copy, manager_definitions
 from asyncopation._django.overrides import Own, bypassed, is_async_model, nearest
-from asyncopation._django.versions import is_marked
+from asyncopation._django.versions import declares_version, is_marked
 
 __all__ = [
     "SavePlan",
@@ -168,6 +168,15 @@ def refuse_steps(model: Any, what: str) -> None:
                     model,
                     f"{queryset_class.__qualname__}, the QuerySet class of {table.__name__}'s base"
                     f" manager, overrides {name}()",
+                )
+            if not name.startswith("_") and declares_version(
+                queryset_class.__mro__, name, lambda value, name: value is vars(QuerySet)[name]
+            ):
+                raise _step_error(
+                    what,
+                    model,
+                    f"{queryset_class.__qualname__}, the QuerySet class of {table.__name__}'s base"
+                    f" manager, declares an a{name}(), which a save does not call",
                 )
         # Django calls `_insert` on the manager itself.
         definitions = manager_definitions(manager, "_insert")

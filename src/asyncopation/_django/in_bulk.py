@@ -26,7 +26,7 @@ from django.db.models.query import (
     ValuesListIterable,
 )
 
-from asyncopation._django.query import own_clone, raise_on_fetch
+from asyncopation._django.query import own_clone, raise_on_fetch, selected_names
 
 __all__ = ["InBulk", "batches", "prepare", "result", "whole"]
 
@@ -74,12 +74,13 @@ def prepare(self: Any, id_list: Any = None, *, field_name: str = "pk") -> InBulk
     get_obj: Callable[[Any], Any] = _same
     get_key: Callable[[Any], Any]
 
+    extra_select, annotation_select = selected_names(self.query)
     selected_fields = tuple(
         self.query.selected
         or (
-            *self.query.extra_select,
+            *extra_select,
             *self.query.values_select,
-            *self.query.annotation_select,
+            *annotation_select,
         )
     )
 

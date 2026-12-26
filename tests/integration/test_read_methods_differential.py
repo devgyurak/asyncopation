@@ -10,6 +10,7 @@ from tests.support.read_methods import (
     ITERATIONS_WITH_ROWS,
     book_counts,
     compared,
+    counts_of_a_manager_with_its_own_count,
     explained,
     fetched_while_iterating,
     filled_cache_answers,
@@ -18,6 +19,7 @@ from tests.support.read_methods import (
     iterated,
     left_early,
     read_on_after_the_block,
+    refreshed_through_a_version,
 )
 
 
@@ -145,3 +147,17 @@ async def test_afetch_in_the_loop_batches_as_fetch_peers_over_an_iterator(async_
     # then: one author query per chunk that needs one
     assert outcome.ours.value == outcome.django.value
     assert outcome.ours.statements == outcome.django.statements
+
+
+async def test_a_count_of_a_manager_class_is_left_out_as_django_s_acount_does(async_env):
+    # when
+    django, ours, books = await counts_of_a_manager_with_its_own_count()
+    # then
+    assert django == ours == books
+
+
+async def test_a_refresh_reads_through_the_version_of_the_queryset(async_env):
+    # when
+    title, refreshed = await refreshed_through_a_version()
+    # then
+    assert refreshed == title

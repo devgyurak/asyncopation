@@ -10,7 +10,7 @@ pip install "django-asyncopation[mysql]"        # asyncmy, for MySQL and MariaDB
 psycopg needs the PostgreSQL client library (libpq) on the machine; `pip install "psycopg[binary]"` brings its own.
 On MySQL and MariaDB Django needs `mysqlclient` as before, see [MySQL and MariaDB](mysql.md).
 
-Requirements: Python 3.12+, Django 6.1, asgiref 3.13+, an ASGI server that sends lifespan events (uvicorn,
+Requirements: Python 3.12+, Django 6.1 (6.1.4 or later), asgiref 3.13+, an ASGI server that sends lifespan events (uvicorn,
 hypercorn, granian) or [django-bolt](api-frameworks.md#django-bolt). The `ENGINE` in `DATABASES` stays Django's own.
 
 Use such a server in development too: `uvicorn mysite.asgi:application --reload`. Django's `manage.py runserver` is WSGI: each
@@ -48,7 +48,7 @@ authentication and message middlewares on the event loop. `MIDDLEWARE` stays as 
 - another middleware that is synchronous or a plain `MiddlewareMixin`, or a receiver of `request_started` or `request_finished`
   of your own or of a package.
 
-With an `asgiref` other than 3.13 every request gets its thread, as under Django, until a release of Asyncopation supports it.
+With an `asgiref` other than 3.13 and 3.14 every request gets its thread, as under Django, until a release of Asyncopation supports it.
 
 A package that hooks the loading of middlewares, such as a tracing one, sees `asyncopation._django.middleware.…` instead of
 Django's paths.

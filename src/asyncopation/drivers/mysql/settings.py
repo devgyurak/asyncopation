@@ -8,6 +8,7 @@ Ported from ``django/db/backends/mysql/base.py`` (``DatabaseWrapper.get_connecti
 from __future__ import annotations
 
 import inspect
+import ssl
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -35,6 +36,9 @@ _CONNECT_PARAMETERS = frozenset(inspect.signature(asyncmy.connect).parameters)
 # the driver, `query_callback` would run sync code in the event loop.
 _DRIVER_OWNED_OPTIONS = frozenset({"conv", "autocommit", "cursor_cls", "echo", "query_callback"})
 
+# asyncmy's texts for an `ssl["verify_mode"]` that verifies (for a client, "optional" does too).
+_VERIFYING_MODES = frozenset({"required", "optional", "1", "true", "yes"})
+
 _ZERO_DATE_TYPES = (FIELD_TYPE.DATE, FIELD_TYPE.DATETIME, FIELD_TYPE.TIMESTAMP)
 
 
@@ -61,13 +65,24 @@ class SqlLiteral:
 def encode_literal(value: SqlLiteral, mapping: Any = None) -> str:
     """The literal text of a ``SqlLiteral``.
 
-    asyncmy escapes ``bytes`` and strings inside a sequence with backslash rules whatever the
-    server's ``sql_mode`` is, so with ``NO_BACKSLASH_ESCAPES`` (settable through
-    ``OPTIONS["init_command"]`` or ``OPTIONS["sql_mode"]``) a quote in a value would end the string
-    literal early (SQL injection). The connection renders those values itself (binary values as a
-    hex literal, a binary string in both modes) and hands the text through this encoder.
+    Which escaping is right depends on the session: its ``sql_mode`` (``NO_BACKSLASH_ESCAPES`` is
+    settable through ``OPTIONS["init_command"]`` or ``OPTIONS["sql_mode"]``) and its charset. The
+    connection renders the values that need care itself and hands the text through this encoder.
     """
     return value.text
+
+
+def quoted_bytes(value: bytes) -> str:
+    """``value`` as a quoted literal with backslash escapes; bytes that are not ASCII are carried as
+    surrogates (the connection encodes the statement with ``surrogateescape``). Only for a UTF-8
+    or latin1 session without ``NO_BACKSLASH_ESCAPES``: elsewhere the connection writes
+    ``_binary X'..'``."""
+    return f"'{asyncmy.converters.escape_string(value.decode('ascii', 'surrogateescape'))}'"
+
+
+def encode_bytes(value: bytes, mapping: Any = None) -> str:
+    """asyncmy's own encoder writes ``_binary X'..'``, twice the size on the wire."""
+    return f"_binary{quoted_bytes(value)}"
 
 
 def build_conversions() -> dict[Any, Any]:
@@ -75,10 +90,12 @@ def build_conversions() -> dict[Any, Any]:
 
     asyncmy's ``conv`` replaces its whole table, so this starts from ``asyncmy.converters``:
     ``TIME`` is ``typecast_time`` (Django's ``django_conversions``) and the date types return
-    ``None`` for zero dates like mysqlclient. Every other decoder and every encoder is asyncmy's.
+    ``None`` for zero dates like mysqlclient. Every other decoder is asyncmy's, and so is every
+    encoder but the one for ``bytes``.
     """
     conversions = dict(asyncmy.converters.conversions)
     conversions[SqlLiteral] = encode_literal
+    conversions[bytes] = encode_bytes
     conversions[FIELD_TYPE.TIME] = typecast_time
     for field_type in _ZERO_DATE_TYPES:
         conversions[field_type] = _none_when_invalid(conversions[field_type])
@@ -155,7 +172,14 @@ def build_config(
         raise ImproperlyConfigured(
             f"Connection '{alias}' cannot set TIME_ZONE because USE_TZ is False."
         )
-    kwargs: dict[str, Any] = {"conv": build_conversions(), "charset": "utf8mb4"}
+    # Without TLS, asyncmy asks a MySQL server for its public key only if this is allowed; otherwise a
+    # login that the server has not cached (after its restart, a new password) fails with error 2061.
+    # The option cannot be left to OPTIONS, which mysqlclient shares and would reject it.
+    kwargs: dict[str, Any] = {
+        "conv": build_conversions(),
+        "charset": "utf8mb4",
+        "allow_public_key_retrieval": True,
+    }
     if settings_dict["USER"]:
         kwargs["user"] = settings_dict["USER"]
     if settings_dict["NAME"]:
@@ -198,6 +222,9 @@ def build_config(
                 for part in (user_init_command.strip().rstrip(";"), f"SET sql_mode='{sql_mode}'")
                 if part.strip()
             )
+    # Some logins send the password as clear text (AWS IAM authentication, LDAP, PAM). asyncmy refuses
+    # them without this option. It cannot be left to OPTIONS, which mysqlclient shares and would reject it.
+    kwargs["enable_cleartext_plugin"] = _verifies_server(options.get("ssl"))
     kwargs.update(options)
     kwargs["autocommit"] = True
     asyncopation = _asyncopation_options(alias, settings_dict.get("ASYNCOPATION"))
@@ -222,6 +249,23 @@ def build_config(
     return config
 
 
+def _verifies_server(tls: Any) -> bool:
+    """Whether ``OPTIONS["ssl"]`` makes asyncmy check the server's certificate and its host name; without
+    both, another server could ask for the password. False for a value that asyncmy rejects."""
+    if isinstance(tls, ssl.SSLContext):
+        return tls.verify_mode != ssl.CERT_NONE and tls.check_hostname
+    if tls is True:
+        return True
+    if not isinstance(tls, dict):
+        return False
+    mode, check_hostname = tls.get("verify_mode"), tls.get("check_hostname")
+    if isinstance(mode, str):
+        verified = mode.lower() in _VERIFYING_MODES
+    else:
+        verified = mode is None or bool(mode)
+    return verified and (check_hostname is None or bool(check_hostname))
+
+
 def _check_options(alias: str, options: Mapping[str, Any]) -> None:
     unknown = sorted(str(key) for key in options if key not in _CONNECT_PARAMETERS)
     owned = sorted(str(key) for key in options if key in _DRIVER_OWNED_OPTIONS)
@@ -234,6 +278,10 @@ def _check_options(alias: str, options: Mapping[str, Any]) -> None:
         problems.append(
             "a true 'binary_prefix' has no effect with asyncmy (it accepts the key and ignores it; "
             "mysqlclient adds the `_binary` prefix)"
+        )
+    if options.get("enable_cleartext_plugin") and not _verifies_server(options.get("ssl")):
+        problems.append(
+            "a true 'enable_cleartext_plugin' needs 'ssl' that verifies the certificate and the host name"
         )
     if options.get("stmt_cache_size"):
         problems.append(

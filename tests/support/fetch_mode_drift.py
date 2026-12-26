@@ -43,14 +43,14 @@ MODE_NAMES = frozenset(
 )
 _COMPARISONS = (ast.Is, ast.IsNot, ast.Eq, ast.NotEq, ast.In, ast.NotIn)
 
-# Where Django 6.1.3 reads `track_peers`, and how often.
+# Where Django 6.1 reads `track_peers`, and how often.
 TRACK_PEERS_READERS = {
     ("db/models/query.py", "ModelIterable.__iter__"): 1,
     ("db/models/query.py", "RawModelIterable.__iter__"): 1,
     ("db/models/query.py", "RelatedPopulator.populate"): 1,
 }
 
-# The classes of Django 6.1.3's `fetch_modes.py`: bases and class-body names. A new hook on a base
+# The classes of Django 6.1's `fetch_modes.py`: bases and class-body names. A new hook on a base
 # class (next to `track_peers`) or a new mode shows up here.
 FETCH_MODE_CLASSES = {
     "FetchMode": ((), ("__slots__", "fetch", "track_peers")),

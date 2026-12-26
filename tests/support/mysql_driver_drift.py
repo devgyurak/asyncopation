@@ -28,7 +28,16 @@ MY_DRIFT_SETTINGS: dict[str, Any] = {
 }
 
 # Differences from Django's `get_connection_params` that ADR-0003 documents.
-DOCUMENTED_DIFFERENCES = frozenset({"autocommit", "init_command", "conv", "sql_mode"})
+DOCUMENTED_DIFFERENCES = frozenset(
+    {
+        "autocommit",
+        "init_command",
+        "conv",
+        "sql_mode",
+        "allow_public_key_retrieval",
+        "enable_cleartext_plugin",
+    }
+)
 
 
 def my_drift_settings(options: dict[str, Any] | None = None, **extra: Any) -> dict[str, Any]:

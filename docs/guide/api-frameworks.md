@@ -17,7 +17,7 @@ REST framework 3.18) on PostgreSQL, MySQL and MariaDB.
 | adrf | works | generic views and viewsets with the adapter below | 3 times: the start of the view with authentication, permissions and throttles (async ones come back to the loop), the rendering, closing the response; up to 2 more in a viewset |
 
 No request of this page opens a connection of Django's; the tests check that. The numbers are for successful requests with the ASGI handler of the
-[setup](setup.md#configure) and asgiref 3.13. Django logs a 4xx response in one more.
+[setup](setup.md#configure) and asgiref 3.13 or 3.14. Django logs a 4xx response in one more.
 
 ## What they share
 

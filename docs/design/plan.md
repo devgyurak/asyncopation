@@ -213,7 +213,7 @@ await afetch(books[0], "title", mode=AFETCH_ONE)  # free function; deferred fiel
   - for reference, SQLAlchemy separated `awaitable_attrs` and `lazy="raise"` for the same reason.
 - `afetch` follows the semantics of Django 6.1 fetch modes (`AFETCH_ONE` / `AFETCH_PEERS`): it returns or raises what the attribute access returns under `FETCH_ONE` / `FETCH_PEERS`; the objects it loads are `FETCH_RAISE_PEERS`.
 - The fetchers' `fetch_one` / `fetch_many` do sync I/O in the middle, so they are ported as sans-I/O cores (ADR-0007); the peers path needs a **single-level prefetch core**, built in Phase 3 (#15) and extended to the whole of `prefetch_related_objects` in Phase 4 (#17). `Evaluate` requests and the by-id ContentType loads of the GFK fetch arrive with it; the natural-key ContentType priming shipped in #18 (`aprime_content_types()`, ADR-0012) and #15 extends its `_django.contenttypes` halves.
-- Version pinning: the `django>=6.1,<6.2` pin, the ledger and the drift suite (with AST pins of every ported Django function, also run by the `django-main` canary); no per-version test matrix (ADR-0010 Decision 9).
+- Version pinning: the `django>=6.1.4,<6.2` pin, the ledger and the drift suite (with AST pins of every ported Django function, also run by the `django-main` canary); no per-version test matrix (ADR-0010 Decision 9).
 
 ### 4.6 Eager loading
 
@@ -334,7 +334,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 ### Phase 6 checklist (benchmarks, docs, first release)
 
 - [x] Release pipeline (#26): tag-driven workflow, version from the tag, versioning policy and CHANGELOG process (`docs/workflow.md` section 8), release-note categories
-- [ ] First release `0.1.0` (#26): the PyPI trusted publisher, the GitHub environment and the tag are the maintainer's
+- [x] First release `0.1.0` (#26), 2026-12-26, on PyPI and GitHub
 - [x] First PostgreSQL benchmark baseline (#8; from a busy machine, a quiet one is still missing), benchmark report (`docs/benchmarks.md`) and README comparison table (#24)
 - [x] Relation loads build the `IN` list of a one-column key directly, with Django's SQL (#117)
 - [x] Instances of a plain model are built without `Model.__init__` (#118, [ADR-0017](../adr/0017-plain-model-instances.md))

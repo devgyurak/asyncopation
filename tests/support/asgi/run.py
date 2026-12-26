@@ -21,11 +21,16 @@ from django.http import HttpRequest
 from django.middleware.clickjacking import XFrameOptionsMiddleware
 from django.test import override_settings
 from django.urls import get_urlconf
-from django.utils.deprecation import MiddlewareMixin
+from django.utils.module_loading import import_string
 
 from asyncopation._django.handler import ASGIHandler
+from asyncopation._django.release import AFTER_6_1
 from tests.support.asgi import site
 from tests.support.lifecycle_scripts import _HEAD
+
+MiddlewareMixin: Any = import_string(
+    "django.middleware.MiddlewareMixin" if AFTER_6_1 else "django.utils.deprecation.MiddlewareMixin"
+)
 
 HANDLERS: dict[str, Any] = {"django": DjangoHandler, "ours": ASGIHandler}
 

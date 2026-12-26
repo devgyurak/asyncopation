@@ -4,6 +4,30 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+**A security release.** Update if you use MySQL or MariaDB with one of the character sets under Security. It also needs Django 6.1.4, which fixes vulnerabilities of Django itself. Read the four changes under Breaking first.
+
+```bash
+pip install --upgrade "django-asyncopation[postgresql]==0.1.1"  # or [mysql]
+```
+
+### Security
+- **MySQL and MariaDB: update if you set `OPTIONS["charset"]` to `gbk`, `gb18030`, `big5`, `sjis`, `cp932` or `ujis`.** Values were not escaped correctly in these charsets. The default `utf8mb4` and PostgreSQL are not affected. If you cannot update yet, remove `charset` from `OPTIONS`, so that the connection uses `utf8mb4`. In every charset but UTF-8 and `latin1`, a binary value now takes twice its size on the wire, which counts against `max_allowed_packet`. The `mysql` extra now needs asyncmy 0.3, which has [more security fixes](https://github.com/long2ice/asyncmy/blob/v0.3.0/CHANGELOG.md).
+
+### Breaking
+- **A read method that a QuerySet class overrides is no longer skipped.** `aq(qs).acount()` ignored a `count()` of your own QuerySet class and ran Django's query, so the result could be wrong without an error. It now raises `NotImplementedError` until the class has an async version, `async def acount(self)` marked with `@async_override`, as the writes already do. The same holds for `get`, `first`, `last`, `earliest`, `latest`, `exists`, `contains`, `aggregate`, `in_bulk` and `explain`, and for the calls that use them inside, such as `afetch()` and `arefresh_from_db()` for `get()` ([how to write one](https://github.com/devgyurak/asyncopation/blob/v0.1.1/docs/guide/reading.md#queryset-classes-with-their-own-count-or-get)). It is in a patch release because it fixes a wrong result. An `async def aget(self)` of your own without the mark is refused where you call it (`aq(qs).aget()`), and so are `aearliest()` and `alatest()` of a class that overrides `_earliest()`. `aq_base(x).acount()` and the other reads now go on behind the class that calls them, as the writes do. Two things that cannot call your `get()` refuse a class that has one: a deferred key that a prefetch, a delete or a write has to load, and `aget()` / `afirst()` of a declared query. Nothing changes for classes that define none of these methods (#147).
+- **MySQL and MariaDB: `OPTIONS["ssl"]` now verifies the server's certificate and host name**, also without a `ca`. This comes with asyncmy 0.3, which this release needs for its security fixes. A connection to a server with a self-signed certificate can fail: set `OPTIONS["ssl"] = {"verify_mode": False}` to encrypt without verifying, or give the server a certificate that Python accepts ([TLS](https://github.com/devgyurak/asyncopation/blob/v0.1.1/docs/guide/mysql.md#driver-and-options)).
+- **MySQL and MariaDB: a login that sends the password as clear text now needs TLS that verifies the server.** This concerns AWS IAM authentication for RDS and Aurora and some LDAP or PAM logins. Set `OPTIONS["ssl"]` with the `ca` of the server, and leave `verify_mode` and `check_hostname` on; otherwise the login fails with error 2059. A Unix socket needs no `ssl`. Logins with other methods work as before ([TLS](https://github.com/devgyurak/asyncopation/blob/v0.1.1/docs/guide/mysql.md#driver-and-options)).
+- **Django 6.1.4 is the minimum.** A project that stays on an earlier 6.1 release stays on Asyncopation 0.1.0 and gets no later fixes. Django 6.1.4 fixes [known vulnerabilities](https://docs.djangoproject.com/en/6.1/releases/6.1.4/) of the earlier 6.1 releases. With it, `afetch()` of a foreign key whose row is gone raises `RelatedObjectDoesNotExist` also on the first access when several objects load together, as Django does.
+
+### Fixed
+- The ASGI handler starts no thread for a request that needs none with asgiref 3.14 too. Until now it did so only with 3.13; with 3.14, which `pip` installs today, every request got a thread, as in Django (#105).
+
+### Changed
+- Tested with Django 6.1.4, psycopg 3.3.11 and psycopg_pool 3.3.4.
+- The ports of Django's code also hold on Django's development version (the next minor), so its CI job passes again (#105). The supported version is still Django 6.1.
+
 ## [0.1.0] - 2026-12-26
 
 **The first release of Asyncopation: truly asynchronous execution for the Django ORM.** Django still builds the SQL; Asyncopation runs it on native async drivers (psycopg 3, asyncmy) instead of a thread with `sync_to_async`.

@@ -115,6 +115,9 @@
   8) was corrected and the descent of Decision 8 added
 - Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-25 (#131, PR #133) - Decision 3 (the mode of what `aprefetch_related_objects()` loads), Decision 6 (the public function, what it refuses, what it reads of the caller's instances), Decision 7 (one more by-model ContentType lookup), Consequences (the divergences) and new Validation items; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0) (the maintainer asked for the function on 2026-12-25); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, 8 required changes applied)
+- Amended: 2026-12-26 (#105, PR #149) - Decision 9 (a gate for Django's next minor, `AFTER_6_1`, beside the one for patch releases; `in_bulk`, `contains` and `aiterator` hold on Django main); the chosen option is unchanged; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
+- Amended: 2026-12-26 (#147, PR #150) - Decision 5 (the cores yield an `Await` for a declared `aget()` / `ain_bulk()`), Decision 6 (deferred keys of a class with its own `get()` are refused) and Decision 8 (its `DoesNotExist`); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
+- Amended: 2026-12-26 (PR #152) - Decision 9 (the lock and the floor move to Django 6.1.4, a security release, so the 6.1.3 variant of `ForwardManyToOneDescriptor.__get__` and its gate are gone, as its 2026-12-01 mark announced), Context and Decision 8 (sentences about 6.1.3) and Validation (the checks of both variants and of the gate are dropped with them); the chosen option is unchanged; approved by: maintainer (@devgyurak, 2026-12-26; asked for the new Django version on 2026-12-26); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -191,7 +194,7 @@ Further facts that shape the port:
   upcoming Django 6.1.4 (Django ticket #37513; c67d872765e0 on main, backported to stable/6.1.x as
   0ad3aec64111) applies the null check after the fetch too, so the first access raises
   `RelatedObjectDoesNotExist`. Decision 2's Result follows the installed Django (Decision 9's
-  mark).*
+  mark).* *Amended 2026-12-26 (PR #152): 6.1.4 is out and the minimum, so the first access always raises.*
 - **Usable as-is from async code** (no I/O): the descriptors' `get_queryset(instance=)`,
   `get_forward_related_filter` / `get_reverse_related_filter`, `get_local_related_value` /
   `get_foreign_related_value` (only when the attnames are loaded), `FieldCacheMixin`
@@ -564,7 +567,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
    `get_prefetch_querysets`, `engine/prefetch.py` the generators, and `engine/deferred.py` the cores that load
    deferred attnames of several instances (`fetch_many_core`, moved from `fetch/field.py`, which
    still exports it, and `load_keys_core`), because the prefetch needs them below `fetch`.*
-   - **Where user code runs.** The `afetch` cores yield only `Evaluate` and `BatchSize` (ADR-0007
+   - **Where user code runs.** (*Amended 2026-12-26 (#147, PR #150): and an `Await` for the declared `aget()` or `ain_bulk()` of
+     the base manager's QuerySet class, [ADR-0023](0023-declared-async-overrides.md) Decision 11.*) The `afetch` cores yield only `Evaluate` and `BatchSize` (ADR-0007
      Decision 1 amendment) and are driven by `engine.runner.run_scopeless_core(core)`, which takes
      no alias and runs their synchronous stretches, and the `close()` of a failed or cancelled run
      (with the existing note rules), **outside** `compile_scope`; it rejects a `Compile`, `Execute`
@@ -662,7 +666,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
      it as `alist()` evaluates any such QuerySet. The load of a deferred key keeps every refusal of a
      field load (Decision 2: a base manager that selects for update, a `DeferredAttribute` subclass
      that overrides a ported method, a class attribute that is no `DeferredAttribute`), in `alist()`
-     too.*
+     too.* *Amended 2026-12-26 (#147, PR #150): and a base manager whose QuerySet class has its own `get()` or a declared
+     `aget()`, because one query stands for many `get()`s there ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 7. **GFK content types.** Every `get_content_type` call of the ported GFK code is preceded by an
    async load of what it would query on a cache miss, issued at the point and in the order Django
    issues that query, so the statement count and order match Django's on a cold cache too:
@@ -771,7 +776,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
      unchanged), `afetch` reads it through the pre-checks of a new iteration (null check included,
      no query) instead of the post-fetch read, which answers only for a relation the call's own load
      cached (Django 6.1.3's unchecked read after `fetch()` keeps its first-access `None` for the
-     many-path only). The forward one-path re-checks the no-row outcome of its `get()` (Django's
+     many-path only; *amended 2026-12-26 (PR #152): with 6.1.4 as the minimum that read has the null check too*).
+     The forward one-path re-checks the no-row outcome of its `get()` (Django's
      `DoesNotExist`; `get_core` returns a sentinel for it) the same way before raising it: when the
      relation became cached or the key changed during the await, the core drops the error and leaves
      the instance as it is, so `afetch` returns the cached relation or runs `__get__` again for the
@@ -779,7 +785,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
      propagates, as in Django. Only that outcome is re-checked: a related model's `DoesNotExist`
      raised while the rows are materialized (user `from_db()` code), `MultipleObjectsReturned` (a
      non-unique target, which Django's checks reject), `NotImplementedError`, driver errors and
-     cancellation propagate unchanged. The many-path needs no re-check (the single-level prefetch
+     cancellation propagate unchanged (*amended 2026-12-26 (#147, PR #150): every `DoesNotExist` of that model from a declared `aget()` is the no-row outcome, because the two cannot be told apart
+     there; after the re-check the error itself is raised*). The many-path needs no re-check (the single-level prefetch
      core caches `None` for a missing row and never raises it), nor does the reverse one-path (its
      `fetch_one` catches `DoesNotExist` itself, as Django's does, before the same re-check). The
      one-path's re-check reads the relation cache that `__get__`'s pre-checks read (the field's or
@@ -912,6 +919,14 @@ Banned (non-negotiable 1; ADR-0007 option B).
    are not imported: the dispatch relies on their subclassing `ReverseManyToOneDescriptor`, which a
    drift test pins (`tests/unit/django_drift/test_fetch_dispatch_drift.py`), so they have no
    `[[internal]]` entry (superseded by the #17 mark below).*
+   *Amended 2026-12-26 (#105, PR #149): a second gate is for Django's next minor: `AFTER_6_1` in `_django/release.py`,
+   which every port asks that differs there. `BY_RELEASE` in `tests/support/ported_drift.py` lists those functions and a
+   drift test ties their installed digest to the branch in use. The 6.1 branches go when the floor is raised to that
+   minor. The supported version stays 6.1.*
+   *Amended 2026-12-26 (PR #152): the change the first mark describes. Django 6.1.4 fixes known vulnerabilities of 6.1.3,
+   so `uv.lock` and the floor (`django>=6.1.4,<6.2`) moved to it; the 6.1.3 variant, its gate, `GET_VARIANT_DIGESTS` and
+   the tie test are gone. All other pinned functions are the same in both versions. Only such unchanged functions
+   keep their reviewed digests of Django main; a changed one keeps the newer digest alone, as the first mark says.*
    *Amended 2026-12-01 (#15, PR #95): the deferred fields add `ported = true` entries and AST pins
    for `DeferredAttribute.__get__`, `_check_parent_chain` (ported, which settles the "if ported" above),
    `fetch_one` and `fetch_many`, the `Model.refresh_from_db` subset, the `QuerySet.in_bulk` flat branch
@@ -938,7 +953,7 @@ Banned (non-negotiable 1; ADR-0007 option B).
    attributes it reads are listed for that module instead of `_django/deferred.py`. Its AST differs
    on Django main (the `extra()` columns come from another helper there), so the canary reports it,
    with `QuerySet.contains` and `QuerySet.aiterator`, until the ports are adapted with the next
-   Django minor.*
+   Django minor.* *Amended 2026-12-26 (#105, PR #149): they are adapted or reviewed now, and the canary passes.*
    *Amended 2026-12-22 (#15, PR #100): the GFK adds `ported = true` entries and AST pins for
    `GenericForeignKeyDescriptor.__get__`, `fetch_one`, `fetch_many` and `get_prefetch_querysets`,
    `GenericForeignKey.get_content_type`, and `ContentTypeManager.get_for_id` and `get_for_model`.
@@ -1154,6 +1169,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
   the ported `ForwardManyToOneDescriptor.__get__` on the locked Django and the version parsing of
   the gate; drift (`tests/unit/django_drift/test_fetch_dispatch_drift.py`): the installed digest is
   the selected variant's, and the descriptor subclassing the dispatch relies on.
+  *Amended 2026-12-26 (PR #152): one variant is left (`tests/unit/fetch/test_forward_after_fetch.py`); the version parsing
+  is tested in `tests/unit/django_drift/test_release.py`.*
 - *Added 2026-12-01 (#15, PR #91):* until `asyncopation.testing.assert_num_queries` lands (#9, PR
   #79), the differential compares the statements' SQL and parameters through
   `asyncopation.observe()` and Django's `execute_wrapper`. *Amended 2026-12-01 (#9, PR #79): it

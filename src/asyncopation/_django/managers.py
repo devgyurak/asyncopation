@@ -6,7 +6,8 @@ copy shares that one code object, which nothing else (``functools.wraps``, a use
 new ``from_queryset`` class) changes, so it is how a copy is told from a method the manager class
 defines itself. The code object is read once from ``Manager.filter``; if Django ever changes the
 copies, ``MANAGER_METHOD_CODE`` is ``None`` and every name is taken from the manager, which is
-always correct (one QuerySet clone more). Nothing here runs I/O.
+always correct for `aobjects` (one QuerySet clone more); `is_django_copy` then takes no method for a
+copy, and reads and writes through a manager are refused until the port is adapted. Nothing here runs I/O.
 """
 
 from __future__ import annotations

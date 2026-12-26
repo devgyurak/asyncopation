@@ -427,10 +427,6 @@ def read_queryset_specs(draw: st.DrawFn) -> QuerySetSpec:
 
     A projection is applied after only()/defer() and an `extra` ordering is only added when the
     rows keep their extra select.
-
-    Known limit: a minority of the combinator examples end in Django 6.1's own
-    `TypeError: 'NoneType' object does not support item assignment` (raised on both sides, so they
-    compare the exception but no rows); the shape is not filtered out.
     """
     base = draw(queryset_specs())
     projection = draw(st.none() | _projections(base.annotations))
@@ -640,6 +636,12 @@ def _shaped_queryset(spec: QuerySetSpec) -> QuerySet[Any]:
         qs = qs.distinct()
     qs = qs.order_by(*spec.order_by, "pk")
     return project(qs, spec.projection)
+
+
+def has_extra_column(qs: Any) -> bool:
+    """Whether ``build_queryset`` gave ``qs`` its ``extra()`` column, selected or not (an annotation after 6.1)."""
+    columns = {**qs.query.annotations, **vars(qs.query).get("extra", {})}
+    return not _EXTRA_SELECT.keys().isdisjoint(columns)
 
 
 def project(

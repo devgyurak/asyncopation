@@ -262,6 +262,8 @@ async def run_core[T](core: Core[T], alias: str) -> T:
                 return advance(*args)
             except StopIteration as stop:
                 return _Done(stop.value)
+            finally:
+                del args  # an error that was thrown in: its traceback holds this frame
 
     try:
         request = step(next, core)
@@ -388,6 +390,8 @@ async def run_scopeless_core[T](core: Core[T]) -> T:
             return advance(*args)
         except StopIteration as stop:
             return _Done(stop.value)
+        finally:
+            del args  # an error that was thrown in: its traceback holds this frame
 
     try:
         request = step(next, core)

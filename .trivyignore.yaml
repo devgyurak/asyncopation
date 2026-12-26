@@ -1,0 +1,6 @@
+# Findings we accept for now, each with a `statement` that says why and an `expired_at` date:
+#   vulnerabilities:
+#     - id: CVE-0000-00000
+#       statement: why it does not affect us yet
+#       expired_at: 2027-01-31
+vulnerabilities: []

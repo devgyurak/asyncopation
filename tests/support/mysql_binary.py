@@ -26,9 +26,8 @@ class FakeCursor:
 class FakeRaw:
     """The two things `_prepare_params` reads from a connection."""
 
-    _encoding = "utf8"
-
-    def __init__(self, *, no_backslash_escapes: bool) -> None:
+    def __init__(self, *, no_backslash_escapes: bool, encoding: str = "utf8") -> None:
+        self._encoding = encoding
         self.server_status = (
             512 if no_backslash_escapes else 0
         )  # SERVER_STATUS_NO_BACKSLASH_ESCAPES
@@ -43,11 +42,12 @@ class FakeRaw:
         return f"E<{value}>"
 
 
-def prepare(params: Any, *, no_backslash_escapes: bool = False) -> Any:
-    """`_prepare_params` for a session with or without `NO_BACKSLASH_ESCAPES`."""
+def prepare(params: Any, *, no_backslash_escapes: bool = False, encoding: str = "utf8") -> Any:
+    """`_prepare_params` for a session with or without `NO_BACKSLASH_ESCAPES`, in a charset."""
     from asyncopation.drivers.mysql.connection import _prepare_params
 
-    return _prepare_params(params, FakeRaw(no_backslash_escapes=no_backslash_escapes))
+    raw = FakeRaw(no_backslash_escapes=no_backslash_escapes, encoding=encoding)
+    return _prepare_params(params, raw)
 
 
 def expected_subclass_text(value: Any, no_backslash_escapes: bool) -> list[str]:
@@ -60,6 +60,13 @@ def format_with(value: Any, sql: str) -> str:
     from asyncopation.drivers.mysql.connection import _format
 
     return _format(FakeRaw(no_backslash_escapes=False), FakeCursor(), sql, [value]).decode()
+
+
+def without_named_introducers(sql: str, params: dict[str, Any], *, encoding: str = "utf8") -> str:
+    """The statement that the prepared named `params` are formatted into."""
+    from asyncopation.drivers.mysql.connection import _without_named_introducers
+
+    return _without_named_introducers(sql, prepare(params, encoding=encoding))
 
 
 def without_second_introducer(sql: str, params: Any) -> list[Any]:
@@ -125,15 +132,14 @@ async def drop_binary_table() -> None:
     await admin_query(f"DROP TABLE IF EXISTS {_table()}")
 
 
-async def selected_back(options: dict[str, Any], value: Any, *, as_dict: bool = False) -> Any:
-    """`SELECT <param>` through the driver (positional, or a named dict parameter)."""
+async def selected_back(
+    options: dict[str, Any], value: Any, *, as_dict: bool = False, sql: str = "SELECT %s"
+) -> Any:
+    """`SELECT <param>` (or `sql`) through the driver; with `as_dict` the parameter is named `a`."""
     from tests.support.mysql_env import open_my_driver
 
     async with open_my_driver(options=options) as driver, driver.connection() as conn:
-        if as_dict:
-            rows = await conn.fetch_all("SELECT %(a)s", {"a": value})
-        else:
-            rows = await conn.fetch_all("SELECT %s", (value,))
+        rows = await conn.fetch_all(sql, {"a": value} if as_dict else (value,))
     return rows[0][0]
 
 
@@ -169,14 +175,41 @@ async def stored_and_read_back_by_mysqlclient(
     return (await sync_rows(options, f"SELECT b, v FROM {table}"))[0]
 
 
+# Every byte in front of a quote and of a backslash: in a multi-byte charset some of them are the first half
+# of a character.
+EVERY_BYTE_BEFORE_A_QUOTE = b"".join(bytes([byte]) + b"'\\" for byte in range(256))
+
+
+async def comparison_results(options: dict[str, Any], params: tuple[Any, Any]) -> tuple[Any, Any]:
+    """Whether the first parameter equals the second (or is in it): the driver's and mysqlclient's answer."""
+    from tests.support.mysql_env import open_my_driver
+    from tests.support.mysql_reference import sync_rows
+
+    sql = "SELECT %s IN %s" if isinstance(params[1], list) else "SELECT %s = %s"
+    async with open_my_driver(options=options) as driver, driver.connection() as conn:
+        rows = await conn.fetch_all(sql, params)
+    return rows[0][0], (await sync_rows(options, sql, params))[0][0]
+
+
+async def text_selected_back(options: dict[str, Any], value: str) -> tuple[Any, Any]:
+    """`SELECT <text>` through the driver and through mysqlclient, with the same options."""
+    from tests.support.mysql_reference import sync_rows
+
+    ours = await selected_back(options, value)
+    return ours, (await sync_rows(options, "SELECT %s", (value,)))[0][0]
+
+
 BIG_BLOB_SIZE = 9 * 1024 * 1024  # a hex literal (2x) would exceed MariaDB's 16 MiB packet limit
 
 
-async def big_blob_stored_length(table: str) -> int:
+async def big_blob_stored_length(table: str, charset: str) -> int:
     """Insert a 9 MiB blob through `execute` with the default sql_mode; the stored length."""
     from tests.support.mysql_env import open_my_driver
 
-    async with open_my_driver() as driver, driver.connection() as conn:
+    async with (
+        open_my_driver(options={"charset": charset}) as driver,
+        driver.connection() as conn,
+    ):
         await conn.execute(f"INSERT INTO {table} (b) VALUES (%s)", (b"\x01" * BIG_BLOB_SIZE,))
         rows = await conn.fetch_all(f"SELECT LENGTH(b) FROM {table}", None)
     return rows[0][0]

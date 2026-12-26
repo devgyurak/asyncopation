@@ -6,10 +6,11 @@ upgrade breaks in one place. Nothing in this module runs I/O: the compiler is on
 state that ``as_sql()`` has already computed.
 """
 
-# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate, ValuesIterable.__iter__, NamedValuesListIterable.__iter__ @ 6.1.3
 # Changes: the part of get() / first() before the evaluation, without `connections[...]` (get_clone,
 # first_queryset), and get()'s part after it (get_result); see engine/read.py and engine/cores.py
-# (get_core) for the evaluation. RelatedPopulator.populate (`_populate`) is
+# (get_core) for the evaluation. Of the two `values` iterables only the names of a row are here (values_names),
+# read by engine/materialize.py. RelatedPopulator.populate (`_populate`) is
 # installed only on the populators of a model that overrides from_db() (deprecated or not), and a
 # None that from_db() returns is not added to the peers list: Django's raises TypeError
 # (`weak_ref(None)`) under a mode that tracks peers, while the None passes through, cached on the
@@ -44,6 +45,7 @@ from django.utils.connection import ConnectionDoesNotExist
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation._django.instances import plain_from_db
+from asyncopation._django.release import AFTER_6_1
 
 __all__ = [
     "MAX_GET_RESULTS",
@@ -58,6 +60,7 @@ __all__ = [
     "compile_copy",
     "copy_filter_sticky",
     "does_not_exist",
+    "drop_extra",
     "first_queryset",
     "from_db_callable",
     "get_clone",
@@ -79,6 +82,7 @@ __all__ = [
     "runs_a_query",
     "select",
     "select_for_update",
+    "selected_names",
     "set_cached_result",
     "set_fetch_mode",
     "set_peers",
@@ -209,7 +213,23 @@ def values_names(query: Any) -> list[str]:
     if query.selected:
         return list(query.selected)
     # extra(select=...) cols are always at the start of the row.
-    return [*query.extra_select, *query.values_select, *query.annotation_select]
+    extra, annotations = selected_names(query)
+    return [*extra, *query.values_select, *annotations]
+
+
+def selected_names(query: Any) -> tuple[Any, Any]:
+    """The names ``extra(select=...)`` and ``annotate()`` select. After 6.1 the first are annotations too,
+    which Django tells apart (``Query.extra_select`` is empty there, and warns)."""
+    if AFTER_6_1:
+        # Not in the ledger, whose drift test reads the locked 6.1: the function came with Django's next minor.
+        return query._partition_extra_annotation_select()
+    return query.extra_select, query.annotation_select
+
+
+def drop_extra(query: Any) -> None:
+    """``query.extra = {}``, a line Django has only in 6.1: the attribute cannot be set after it."""
+    if not AFTER_6_1:
+        query.extra = {}
 
 
 def namedtuple_class(*names: str) -> Any:

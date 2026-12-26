@@ -30,6 +30,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import Version
 
 from tests.support.lifecycle_scripts import run_isolated
+from tests.support.ported_drift import ABSENT, MOVED, function_digest
 
 CLASSIFIER_PREFIX = "Framework :: Django :: "
 _MAX_MINOR_SPAN = 50
@@ -332,6 +333,9 @@ def ported_problem(module: str, name: str) -> str | None:
     if source is None:
         return f"{module}: no source file"
     if _defines(ast.parse(source).body, name.split(".")):
+        return None
+    path = module.removeprefix("django.").replace(".", "/") + ".py"
+    if (path, name) in MOVED and function_digest(path, name) != ABSENT:
         return None
     return f"{module}.{name}: not defined in the module source"
 

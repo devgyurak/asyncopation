@@ -108,11 +108,6 @@ def cached_pks(instances: list[Any], name: str) -> tuple[Any, ...]:
     return tuple(getattr(obj, "pk", obj) for obj in (cached(i, name) for i in instances))
 
 
-# The variants of the ported `ForwardManyToOneDescriptor.__get__` after `fetch()`, by
-# `fetch.uses_6_1_4_get()`.
-GET_VARIANTS = {False: fetch.forward_after_fetch_613, True: fetch.forward_after_fetch_614}
-
-
 def book_with_cached_author(author: Author | None) -> tuple[fetch.Fetcher, Book]:
     """A book with a non-null key whose relation cache holds ``author``, and its fetcher."""
     book = saved(Book(pk=1, author_id=99))

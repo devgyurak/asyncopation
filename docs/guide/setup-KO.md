@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=f7aa6293c71c -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=a4a96e8b5d48 -->
 # 설정
 
 ## 설치
@@ -12,7 +12,7 @@ psycopg에는 머신에 설치된 PostgreSQL 클라이언트 라이브러리(lib
 라이브러리를 포함한다. MySQL과 MariaDB에서는 전과 같이 Django에 `mysqlclient`가 필요하다. [MySQL과 MariaDB](mysql-KO.md)를
 보라.
 
-요구 사항: Python 3.12+, Django 6.1, asgiref 3.13+, lifespan 이벤트를 보내는 ASGI 서버(uvicorn, hypercorn, granian) 또는 [django-bolt](api-frameworks-KO.md#django-bolt).
+요구 사항: Python 3.12+, Django 6.1(6.1.4 이상), asgiref 3.13+, lifespan 이벤트를 보내는 ASGI 서버(uvicorn, hypercorn, granian) 또는 [django-bolt](api-frameworks-KO.md#django-bolt).
 `DATABASES`의 `ENGINE`은 Django의 것을 그대로 쓴다.
 
 개발할 때도 이런 서버를 쓴다: `uvicorn mysite.asgi:application --reload`. Django의 `manage.py runserver`는 WSGI라서 요청마다 자기
@@ -46,7 +46,7 @@ Django의 security, common, CSRF, X-Frame-Options, CSP, session, authentication,
 - Memcached나 Redis처럼 자기 `close()`가 있는 캐시 백엔드를 사용한 요청, 직접 만든 세션 엔진이나 메시지 저장소
 - 동기이거나 `MiddlewareMixin`만 상속한 다른 미들웨어, 직접 만들었거나 패키지에 있는 `request_started` / `request_finished` 리시버
 
-`asgiref`가 3.13이 아니면 Asyncopation의 릴리스가 지원할 때까지 Django처럼 모든 요청이 스레드를 쓴다.
+`asgiref`가 3.13이나 3.14가 아니면 Asyncopation의 릴리스가 지원할 때까지 Django처럼 모든 요청이 스레드를 쓴다.
 
 추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다.
 

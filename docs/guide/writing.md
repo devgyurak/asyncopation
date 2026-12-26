@@ -138,6 +138,7 @@ a foreign key for `update()`. As in Django, a cascade does not call `delete()` o
   Without it the call raises `NotImplementedError`, because a version would be skipped. The same holds in a method under a decorator that hides it (one without `functools.wraps`, or `functools.partialmethod`). `asave_base()` and `adelete_base()` take `behind=` too.
 - Only the write itself skips your version: `aq_base(self).filter(...)` is a normal `aq()` again.
 - An override without a version is refused with `NotImplementedError` before anything is written, and so is a version in a base class of the one that overrides.
+- All of this holds for [the methods that read](reading.md#queryset-classes-with-their-own-count-or-get), such as `count()` and `acount()`, too.
 
 ## Adding to a relation
 

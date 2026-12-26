@@ -50,6 +50,8 @@ class OnTheLoop:
     """Before a ``MiddlewareMixin`` in the bases: runs its two methods on the event loop."""
 
     get_response: Any
+    # Django's own classes are False after 6.1, so that a chain of them needs one thread and not one per method.
+    async_capable = True
 
     def in_thread_before(self, request: Any) -> bool:
         """Whether ``process_request`` may block for this request."""

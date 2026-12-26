@@ -104,8 +104,9 @@ pull requests labelled `proxy`: label one that touches `drivers/`, `connection/`
 | Language: English + translations (L1xx/L2xx) | `tools/guards` | same |
 | Agent config drift | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
 | Correctness | pytest differential tests on 3 backends; `compose_sql` also against the pure-Python psycopg; the drift suite (`tests/unit/django_drift`) and the MySQL wrapper unit tests (`tests/unit/compile`, which include the "no `MySQLdb` loaded" subprocess checks) also in the integration job, where mysqlclient is installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1` turns the skipped MySQL wrapper drift test into a failure; the unit tests (`tests/unit`) also on Python 3.12 and 3.14, in the integration job's PostgreSQL legs (the `check` job runs them on the default Python) | `make test-int`, `make test-compose-python`, `make test-unit`, CI matrix |
-| Upstream drift | `tests/unit/django_drift` (ledger, asgiref pin) | `make test-unit`, CI; the `django-main` canary job runs it (minus `django_pin` tests) together with `tests/unit/compile` (mysqlclient installed, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; the steps `django-drift` / `integration-drift` in `ci.yml` are found by id and compared whole, except `name`, by `test_pin_marker.py`) and `tests/integration` against Django main |
+| Upstream drift | `tests/unit/django_drift` (ledger, asgiref pin) | `make test-unit`, CI; the `django-main` canary job runs it (minus `django_pin` tests) together with `tests/unit/compile` (mysqlclient installed, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; the steps `django-drift` / `integration-drift` in `ci.yml` are found by id and compared whole, except `name`, by `test_pin_marker.py`), the rest of `tests/unit` and `tests/integration` against Django main |
 | End to end | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL and MariaDB) |
+| Security | Trivy: known vulnerabilities in `uv.lock`, Dockerfile mistakes, secrets (HIGH and CRITICAL fail; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: every PR and push, and `develop` weekly) |
 | Performance | micro + k6 harness | `make bench-micro` / `make bench`, CI (manual / nightly) |
 | Branch flow | GitHub settings and rulesets + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | every push, PR and tag |
 
@@ -166,7 +167,7 @@ without the repository), builds, installs the wheel once, publishes to
 PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pull requests by label
 (`.github/release.yml`).
 
-**Once, before the first release**, in this order:
+**Once, before the first release** (done on 2026-12-26), in this order:
 1. On GitHub, create the environment `pypi`, require the maintainer's review and allow only tags `v*`. GitHub
    creates a missing environment by itself, without any protection.
 2. On PyPI, add a trusted publisher for `django-asyncopation` (this repository, workflow `release.yml`,

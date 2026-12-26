@@ -10,14 +10,20 @@ port).
 """
 
 import django
+import pytest
 
 from tests.support.ported_drift import (
+    ABSENT,
+    BY_RELEASE,
     PORTED,
     REUSED,
     copy_with_one_change,
+    digests_of_a_moved_function,
+    first_digests,
     function_digest,
     header_names,
     installed_digests,
+    is_the_selected_release,
     ledger_version_of,
     locked_django_version,
     stale_first_digests,
@@ -101,6 +107,45 @@ def test_function_digest_reads_the_django_package_it_is_given(tmp_path):
     # then
     assert digests[0] != installed_digests(REUSED)[key]
     assert digests[1] == installed_digests(REUSED)[key]
+
+
+def test_a_function_that_is_gone_has_the_digest_that_says_so(tmp_path):
+    # given
+    key = ("db/models/query.py", "get_prefetcher")
+    without = copy_with_one_change(key, tmp_path, "def get_prefetcher(", "def another_name(")
+    # when
+    digest = function_digest(*key, root=without)
+    # then: what a review of its removal adds to the pin
+    assert digest == ABSENT
+
+
+def test_a_moved_function_that_is_at_neither_place_has_that_digest_too(tmp_path):
+    # when
+    digest = function_digest("utils/deprecation.py", "MiddlewareMixin.__acall__", root=tmp_path)
+    # then
+    assert digest == ABSENT
+
+
+@pytest.mark.parametrize("key", BY_RELEASE, ids=lambda key: key[1])
+def test_the_branch_a_port_takes_is_the_one_of_the_installed_function(key):
+    # when
+    selected = is_the_selected_release(key)
+    # then
+    assert selected is True
+
+
+def test_a_function_that_moved_is_read_from_its_new_place(tmp_path):
+    # when
+    installed, moved = digests_of_a_moved_function(tmp_path)
+    # then
+    assert installed == moved != ABSENT
+
+
+def test_a_function_that_is_gone_is_never_the_locked_version_of_a_pin():
+    # when
+    first = first_digests({**PORTED, **REUSED})
+    # then
+    assert ABSENT not in first
 
 
 def test_every_function_named_in_a_port_header_is_pinned():

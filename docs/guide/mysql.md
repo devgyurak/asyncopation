@@ -40,6 +40,10 @@ name. This does not work with the certificate that MySQL generates for itself: P
 certificate. Without a verified certificate, someone who can change the traffic between the application and the server can
 learn the password and read the data.
 
+**A login that sends the password as clear text**, such as AWS IAM authentication for RDS and Aurora and some LDAP or PAM
+logins, needs `ssl` with the certificate and the host name verified: for RDS, set `ca` to the certificate bundle of AWS. A Unix socket needs no `ssl`.
+Otherwise it fails with error 2059.
+
 **Another charset** than the default `utf8mb4` belongs in `OPTIONS["charset"]`. **Never use `SET NAMES` for it**, not in
 `init_command` either: values are escaped for the charset the driver knows, and with another one such as `gbk` on the server,
 a value can run as SQL.

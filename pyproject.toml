@@ -8,6 +8,7 @@ license = "BSD-3-Clause"
 # The licences of the code adapted from Django and asyncmy (and PyMySQL) require their text in every
 # distribution.
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+keywords = ["django", "orm", "async", "asyncio", "asgi", "postgresql", "psycopg", "mysql", "mariadb", "asyncmy"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -24,9 +25,10 @@ classifiers = [
 # We port Django internals (ModelIterable, prefetch_one_level, fetch modes ...), so the
 # minor version is pinned. Widening the range requires re-validating docs/django-api-ledger.toml
 # and updating the `Framework :: Django :: X.Y` classifiers (the drift test checks them).
-dependencies = ["django>=6.1,<6.2", "asgiref>=3.13"]
+dependencies = ["django>=6.1.4,<6.2", "asgiref>=3.13"]
 
 [project.urls]
+Documentation = "https://github.com/devgyurak/asyncopation#guide"
 Repository = "https://github.com/devgyurak/asyncopation"
 Issues = "https://github.com/devgyurak/asyncopation/issues"
 Changelog = "https://github.com/devgyurak/asyncopation/blob/main/CHANGELOG.md"

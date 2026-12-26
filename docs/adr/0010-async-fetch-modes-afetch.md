@@ -117,6 +117,7 @@
 - Amended: 2026-12-25 (#131, PR #133) - Decision 3 (the mode of what `aprefetch_related_objects()` loads), Decision 6 (the public function, what it refuses, what it reads of the caller's instances), Decision 7 (one more by-model ContentType lookup), Consequences (the divergences) and new Validation items; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0) (the maintainer asked for the function on 2026-12-25); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, 8 required changes applied)
 - Amended: 2026-12-26 (#105, PR #149) - Decision 9 (a gate for Django's next minor, `AFTER_6_1`, beside the one for patch releases; `in_bulk`, `contains` and `aiterator` hold on Django main); the chosen option is unchanged; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 - Amended: 2026-12-26 (#147, PR #150) - Decision 5 (the cores yield an `Await` for a declared `aget()` / `ain_bulk()`), Decision 6 (deferred keys of a class with its own `get()` are refused) and Decision 8 (its `DoesNotExist`); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
+- Amended: 2026-12-26 (PR #NNN) - Decision 9 (the lock and the floor move to Django 6.1.4, a security release, so the 6.1.3 variant of `ForwardManyToOneDescriptor.__get__` and its gate are gone) and Validation; the chosen option is unchanged; the maintainer (@devgyurak) asked for the new Django version on 2026-12-26, the approval of this text is the merge of the PR; architect verdict: VVV
 
 ## Context
 Plan §4.5 makes lazy loading explicit: Python attribute access cannot be awaited, so `aobjects` /
@@ -921,6 +922,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
    which every port asks that differs there. `BY_RELEASE` in `tests/support/ported_drift.py` lists those functions and a
    drift test ties their installed digest to the branch in use. The 6.1 branches go when the floor is raised to that
    minor. The supported version stays 6.1.*
+   *Amended 2026-12-26 (PR #NNN): the change the first mark describes. Django 6.1.4 fixes known vulnerabilities of 6.1.3,
+   so `uv.lock` and the floor (`django>=6.1.4,<6.2`) moved to it; the 6.1.3 variant, its gate, `GET_VARIANT_DIGESTS` and
+   the tie test are gone. All other pinned functions are the same in both versions, so they keep the digests of
+   Django main that were reviewed on 2026-12-26.*
    *Amended 2026-12-01 (#15, PR #95): the deferred fields add `ported = true` entries and AST pins
    for `DeferredAttribute.__get__`, `_check_parent_chain` (ported, which settles the "if ported" above),
    `fetch_one` and `fetch_many`, the `Model.refresh_from_db` subset, the `QuerySet.in_bulk` flat branch
@@ -1163,6 +1168,8 @@ Banned (non-negotiable 1; ADR-0007 option B).
   the ported `ForwardManyToOneDescriptor.__get__` on the locked Django and the version parsing of
   the gate; drift (`tests/unit/django_drift/test_fetch_dispatch_drift.py`): the installed digest is
   the selected variant's, and the descriptor subclassing the dispatch relies on.
+  *Amended 2026-12-26 (PR #NNN): one variant is left (`tests/unit/fetch/test_forward_after_fetch.py`); the version parsing
+  is tested in `tests/unit/django_drift/test_release.py`.*
 - *Added 2026-12-01 (#15, PR #91):* until `asyncopation.testing.assert_num_queries` lands (#9, PR
   #79), the differential compares the statements' SQL and parameters through
   `asyncopation.observe()` and Django's `execute_wrapper`. *Amended 2026-12-01 (#9, PR #79): it

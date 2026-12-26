@@ -7,7 +7,7 @@ paths:
 ---
 # Django porting rules
 
-1. **Read the installed source, not memory.** Django is pinned (`django>=6.1,<6.2`); read
+1. **Read the installed source, not memory.** Django is pinned (`django>=6.1.4,<6.2`); read
    `.venv/lib/python*/site-packages/django/...` for the exact version (`uv run python -c
    "import django; print(django.__version__)"`). Delegate large reads to `django-researcher`.
 2. **Port, don't paraphrase.** Keep the ported function's structure, names and branch order

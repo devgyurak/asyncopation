@@ -6,11 +6,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ### Breaking
 - **A read method that a QuerySet class overrides is no longer skipped.** `aq(qs).acount()` ignored a `count()` of your own QuerySet class and ran Django's query, so the result could be wrong without an error. It now raises `NotImplementedError` until the class has an async version, `async def acount(self)` marked with `@async_override`, as the writes already do. The same holds for `get`, `first`, `last`, `earliest`, `latest`, `exists`, `contains`, `aggregate`, `in_bulk` and `explain`, and for the calls that use them inside, such as `afetch()` and `arefresh_from_db()` for `get()` ([how to write one](docs/guide/reading.md#queryset-classes-with-their-own-count-or-get)). It is in a patch release because it fixes a wrong result. An `async def aget(self)` of your own without the mark is refused where you call it (`aq(qs).aget()`), and so are `aearliest()` and `alatest()` of a class that overrides `_earliest()`. `aq_base(x).acount()` and the other reads now go on behind the class that calls them, as the writes do. Two things that cannot call your `get()` refuse a class that has one: a deferred key that a prefetch, a delete or a write has to load, and `aget()` / `afirst()` of a declared query. Nothing changes for classes that define none of these methods (#147).
+- **Django 6.1.4 is the minimum.** Django 6.1.4 fixes [known vulnerabilities](https://docs.djangoproject.com/en/6.1/releases/6.1.4/) of the earlier 6.1 releases. With it, `afetch()` of a foreign key whose row is gone raises `RelatedObjectDoesNotExist` also on the first access when several objects load together, as Django does.
 
 ### Fixed
 - The ASGI handler starts no thread for a request that needs none with asgiref 3.14 too. Until now it did so only with 3.13; with 3.14, which `pip` installs today, every request got a thread, as in Django (#105).
 
 ### Changed
+- Tested with Django 6.1.4, psycopg 3.3.11 and psycopg_pool 3.3.4.
 - The ports of Django's code also hold on Django's development version (the next minor), so its CI job passes again (#105). The supported version is still Django 6.1.
 
 ## [0.1.0] - 2026-12-26

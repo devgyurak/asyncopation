@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=57b1e4c922e6 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=dad605981134 -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -213,7 +213,7 @@ await afetch(books[0], "title", mode=AFETCH_ONE)  # 자유 함수; deferred 필�
   - 참고: SQLAlchemy도 같은 이유로 `awaitable_attrs`와 `lazy="raise"`를 분리했다.
 - `afetch`는 Django 6.1 fetch modes의 의미를 따른다 (`AFETCH_ONE` / `AFETCH_PEERS`). `FETCH_ONE` / `FETCH_PEERS`에서 속성 접근이 돌려주거나 내는 것을 그대로 돌려주거나 내며, 읽어 온 객체는 `FETCH_RAISE_PEERS`다.
 - fetcher의 `fetch_one` / `fetch_many`는 중간에 sync I/O를 하므로 sans-I/O 코어로 포팅한다(ADR-0007). peers 경로에는 **단일 레벨 prefetch 코어**가 필요하며, Phase 3(#15)에서 만들고 Phase 4(#17)에서 `prefetch_related_objects` 전체로 확장한다. `Evaluate` 요청과 GFK fetch의 id 기준 ContentType 읽기도 이때 함께 들어온다. 자연 키 기준 ContentType 캐시 채우기는 #18에서 들어왔고(`aprime_content_types()`, ADR-0012), #15는 그 `_django.contenttypes` 절반을 확장한다.
-- 버전 고정: `django>=6.1,<6.2` 핀, ledger, drift 스위트(포팅한 Django 함수마다 AST 고정 포함, `django-main` canary에서도 실행)로 충분하며 버전별 테스트 매트릭스는 두지 않는다(ADR-0010 Decision 9).
+- 버전 고정: `django>=6.1.4,<6.2` 핀, ledger, drift 스위트(포팅한 Django 함수마다 AST 고정 포함, `django-main` canary에서도 실행)로 충분하며 버전별 테스트 매트릭스는 두지 않는다(ADR-0010 Decision 9).
 
 ### 4.6 Eager loading
 

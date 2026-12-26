@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/relations.md source-sha256=73df0c1b7cac -->
+<!-- i18n: source=docs/guide/relations.md source-sha256=49b76ad5989f -->
 # 관계 로드하기: `afetch()`
 
 `aq()` / `aobjects`가 로드하지 않은 관계나 지연된 필드를 읽으면 `FieldFetchBlocked`가 난다. `afetch()`로 로드하면
@@ -56,8 +56,8 @@ MTI 부모)는 자기 것만 로드한다.
 
 Django와 같다.
 
-- **외래 키:** 혼자이면 `DoesNotExist`. peer가 있으면 관계가 None으로 캐시된다. Django 6.1.3은 그 읽기에서 None을 돌려주고
-  다음 읽기에서 예외를 내며, 6.1.4는 두 번 모두 예외를 낸다.
+- **외래 키:** 혼자이면 `DoesNotExist`. peer가 있으면 관계가 None으로 캐시되고, 그 읽기와 다음
+  읽기가 모두 `RelatedObjectDoesNotExist`를 낸다.
 - **generic foreign key:** None이며 `DoesNotExist`를 내지 않는다. `ContentType` 행이 없으면 `ContentType.DoesNotExist`를
   내고, 만들지는 않는다.
 - **지연된 필드:** `DoesNotExist`. 행이 사라진 peer는 지연된 채로 남는다.

@@ -45,7 +45,7 @@
 #   names = ["ModelIterable", "RelatedPopulator"]
 #   used_by = ["src/asyncopation/query/iterables.py"]
 #   reason = "Instance construction logic ported from ModelIterable.__iter__"
-#   verified_against = "6.1.3"
+#   verified_against = "6.1.4"
 #   # optional: signatures = { "Name.method" = "(self, ...)" }  or  ported = true (not both)
 #
 #   [[attribute]]
@@ -53,7 +53,7 @@
 #   names = ["_fetch_mode"]
 #   used_by = ["src/asyncopation/query/queryset.py"]
 #   reason = "Read to decide fetch-mode behaviour"
-#   verified_against = "6.1.3"
+#   verified_against = "6.1.4"
 #
 #   [[dependency]]
 #   package = "asgiref"
@@ -83,7 +83,7 @@ module = "django.db.backends.postgresql.psycopg_any"
 names = ["get_adapters_template"]
 used_by = ["src/asyncopation/_django/postgresql_adapters.py", "src/asyncopation/drivers/postgresql/settings.py"]
 reason = "Adapters template (jsonb/inet as text, range dumper, tz-aware timestamptz loader) passed as the connection `context`, exactly like Django's get_connection_params"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { get_adapters_template = "(use_tz, timezone)" }
 
 # Ported (never imported at runtime, `ported = true`). tests/unit/django_drift checks that each name
@@ -98,7 +98,7 @@ module = "django.db.utils"
 names = ["DatabaseErrorWrapper.__exit__"]
 used_by = ["src/asyncopation/drivers/errors.py"]
 reason = "Ported: ordered isinstance walk mapping a DB-API module's exceptions to django.db classes (drivers/errors.py::map_exception)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -113,7 +113,7 @@ used_by = [
     "src/asyncopation/drivers/mysql/settings.py",
 ]
 reason = "Ported: `timezone` / `timezone_name` (settings.resolve_timezone) and the USE_TZ / TIME_ZONE check (settings.build_config)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -132,7 +132,7 @@ used_by = [
     "src/asyncopation/drivers/postgresql/driver.py",
 ]
 reason = "Ported: get_connection_params (settings.build_config), _configure_timezone/_configure_role/get_new_connection (driver._configure_session), create_cursor and ServerSideCursor (connection.py)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -148,7 +148,7 @@ used_by = [
     "src/asyncopation/drivers/postgresql/driver.py",
 ]
 reason = "Ported: quote_name for savepoint ids (connection._quote; compared with Django in test_postgresql_ports.py::test_quote_matches_django_quote_name); max_name_length (the 63-character NAME limit in settings.build_config; covered by test_build_config.py, not compared with Django); compose_sql (SET ROLE literal via AsyncClientCursor.mogrify in driver._configure_session; no direct comparison test - only the integration test test_assume_role_option_matches_sync_backend exercises its effect)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -156,7 +156,7 @@ module = "django.contrib.postgres.signals"
 names = ["register_type_handlers", "get_type_oids", "get_hstore_oids", "get_citext_oids"]
 used_by = ["src/asyncopation/drivers/postgresql/contrib_types.py"]
 reason = "Ported: the hstore/citext handler registration of `contrib.postgres` (contrib_types.register_contrib_types) and its pg_type OID query (contrib_types.fetch_contrib_oids, awaited and run once per open() instead of Django's per-process lru_cache), so `django.contrib.postgres`'s sync `connection_created` handler is never needed (ADR-0003 Decision 2); get_hstore_oids/get_citext_oids are the lru_cached entry points replaced by the per-open() fetch; compared with Django by tests/integration/drivers/test_postgresql_contrib_types.py"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 # --- ADR-0008: compile-only wrapper and compile_scope ---------------------------------------
@@ -169,7 +169,7 @@ reason = """Base class of the compile-only PostgreSQL wrapper, re-exported to co
 in construction; server info injected into the instance `__dict__`). The wrapper redefines `chunked_cursor`, \
 `get_new_connection` and `create_cursor`, which `CompileOnlyMixin` overrides again; the \
 signatures are pinned as an alarm."""
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { "DatabaseWrapper.chunked_cursor" = "(self)", "DatabaseWrapper.get_new_connection" = "(self, conn_params)", "DatabaseWrapper.create_cursor" = "(self, name=None)" }
 
 [[internal]]
@@ -190,7 +190,7 @@ rejected with them) and every subclass, since the two psycopg implementations di
 subclasses and an overridden __str__ would put arbitrary text into the SQL; a NUL character is a \
 ValueError (live: DataError); tests/integration compares both (`make test-compose-python` for \
 the pure-Python one)."""
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { "DatabaseOperations.compose_sql" = "(self, sql, params)" }
 
 [[internal]]
@@ -202,7 +202,7 @@ reason = """`CompileOnlyMixin` (compile/wrapper.py) (also the backend-neutral ba
 select_for_update); the signatures are pinned so a changed upstream signature fails the drift \
 test instead of silently diverging. (`ensure_connection` is not pinned: pytest-django's DB \
 blocker replaces it with `(*args, **kwargs)` during tests.)"""
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { "BaseDatabaseWrapper.get_autocommit" = "(self)", "BaseDatabaseWrapper.connect" = "(self)", "BaseDatabaseWrapper._cursor" = "(self, name=None)", "BaseDatabaseWrapper.cursor" = "(self)", "BaseDatabaseWrapper.chunked_cursor" = "(self)", "BaseDatabaseWrapper.get_new_connection" = "(self, conn_params)", "BaseDatabaseWrapper.create_cursor" = "(self, name=None)" }
 
 [[attribute]]
@@ -214,7 +214,7 @@ alias, default)` peeks the current context's wrapper without creating a real one
 semantics are what `compile_scope` relies on; they are recorded in the asgiref [[dependency]] row \
 (src imports only asgiref's version, so it has no [[internal]] row) and pinned by \
 tests/unit/django_drift."""
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.utils.connection.BaseConnectionHandler"
@@ -226,21 +226,21 @@ reason = """A cached property (Django's `cached_property` on 6.1, `functools.cac
 pytest-django later renames `NAME` in the same dict. `configured_databases()` copies its dict/list structure (leaves shared: `copy.deepcopy` fails in `ready()` on an `ssl.SSLContext`) so \
 `configure()` (ADR-0004) gets the configured dict `wrapper_for` requires without porting Django's \
 defaulting logic; tests/unit/django_drift pins that the defaults are present."""
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.transaction"
 names = ["TransactionManagementError"]
 used_by = ["src/asyncopation/_django/transaction.py", "src/asyncopation/connection/executor.py", "src/asyncopation/transaction/atomic.py"]
 reason = "Raised for later statements on a pinned connection whose transaction is broken (a statement was cancelled inside it, ADR-0001 Decision 6c), as Django's sync `atomic` does; by the `async_atomic` rollback gate while the transaction is marked for rollback (ADR-0011 Decision 8, Django's `validate_no_broken_transaction`); and when a marked or broken `async_atomic` block exits without an exception (ADR-0011 Decision 7, D3: Django passes silently there, except after a lost connection in a block not marked for rollback, where its failed COMMIT raises - the PR #79 amendment); and by `PinnedExecutor.close_streams()` when, past `STREAM_CLOSE_WAIT` in a cancelling task, it gave up waiting for another task's stream close before a savepoint request or the COMMIT and ended the transaction (ADR-0001 Decision 7 (2)); the broken-state error is raised from the failure that broke the transaction (Decision 7 (5)); defined only in django.db.transaction, so users catching Django's error keep working. Nothing else of that module is used (guard A101 allows exactly this name in _django/transaction.py)."
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.transaction"
 names = ["Atomic", "Atomic.__enter__", "Atomic.__exit__", "atomic"]
 used_by = ["src/asyncopation/transaction/core.py", "src/asyncopation/transaction/atomic.py"]
 reason = "Ported (ADR-0011): `enter_core` / `exit_core` are `Atomic.__enter__` / `__exit__` as sans-I/O cores with the same structure and branch order (durable check and message, savepoint stack, needs_rollback propagation, COMMIT -> ROLLBACK and savepoint error handling); `AsyncAtomic` keeps `Atomic`'s context-manager / decorator duality (a fresh block per decorated call) and `async_atomic()` keeps `atomic()`'s callable `using` form. Dropped: `_from_testcase`, the non-autocommit entry branch, `connection.close()` after a failed ROLLBACK; a broken executor takes the `closed_in_transaction` branch."
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -257,7 +257,7 @@ names = [
 ]
 used_by = ["src/asyncopation/transaction/core.py", "src/asyncopation/transaction/atomic.py", "src/asyncopation/connection/executor.py"]
 reason = "Ported (ADR-0011): hook registration with savepoint-id sets and the callable `TypeError`, run-now outside a transaction, the FIFO hook run with robust logging (logger `django.db.backends.base`, both messages), hook pruning on savepoint rollback, hooks and needs_rollback cleared on rollback / close, the savepoint id counter (`s_x{n}` instead of `s{thread}_x{n}`); `validate_no_broken_transaction` is the `PinnedExecutor` rollback gate in `connection/executor.py` (message, chained from `rollback_exc`). Dropped: `on_commit`'s manual-transaction branch (`TransactionManagementError` outside autocommit): there is no public manual transaction API, and a raw `pin()` without a block runs the callback now. tests/unit/django_drift/test_transaction_drift.py pins the messages and the logger name."
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[attribute]]
@@ -265,7 +265,7 @@ owner = "django.db.backends.postgresql.base.DatabaseWrapper"
 names = ["pg_version"]
 used_by = ["src/asyncopation/_django/postgresql.py"]
 reason = "A cached property (Django's `cached_property` on 6.1, `functools.cached_property` on Django main) that connects on first read; both are non-data descriptors, so server info is injected into the instance `__dict__` instead."
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # --------------------------------------------------------------------------- Evaluation engine (#6)
 [[internal]]
@@ -282,7 +282,7 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/read.py", "src/asyncopation/_django/in_bulk.py"]
 reason = "`MAX_GET_RESULTS` bounds the `get()` query (`aget`); the iterable classes classify `QuerySet._iterable_class` by exact identity (an unknown or subclassed iterable is refused), and `FlatValuesListIterable` selects the branch of the ported `in_bulk` the deferred-field `fetch_many` reaches (`_django.in_bulk.prepare`, ADR-0010 Decision 4); `_get_from_db` binds the fetch mode to `Model.from_db` (deprecated-override shim; `_django/query.py` relies on its return shape, a `functools.partial` unless the override does not accept `fetch_mode`, pinned by `tests/unit/django_drift/test_from_db_binding_drift.py`; remove with `RemovedInDjango2028Warning`) and `get_related_populators` builds the `select_related` populators, both used by the ported materializer (ADR-0002)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { _get_from_db = "(model_cls, fetch_mode)", get_related_populators = "(klass_info, select, db, fetch_mode)" }
 
 [[internal]]
@@ -290,14 +290,14 @@ module = "django.utils.connection"
 names = ["ConnectionDoesNotExist"]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/engine/evaluate.py", "src/asyncopation/testing/capture.py"]
 reason = "Raised by `alist()` and by `capture_queries()` / `assert_num_queries()` for an alias that is not configured, as `connections[alias]` does in the sync ORM, so error handling carries over"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.utils"
 names = ["create_namedtuple_class"]
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "Builds the namedtuple class of `values_list(named=True)` rows, as NamedValuesListIterable does"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { create_namedtuple_class = "(*names)" }
 
 [[internal]]
@@ -311,7 +311,7 @@ names = [
 ]
 used_by = ["src/asyncopation/engine/materialize.py"]
 reason = "Ported: the code after `execute_sql` in each iterable; rows come from the execute stage and go through `compiler.results_iter(results=[rows])` (ADR-0002 Decision 4)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -319,28 +319,28 @@ module = "django.db.models.expressions"
 names = ["Ref"]
 used_by = ["src/asyncopation/_django/aggregation.py"]
 reason = "Used by the ported Query.get_aggregation to make aggregates refer to each other and to inner-query columns"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.subqueries"
 names = ["AggregateQuery"]
 used_by = ["src/asyncopation/_django/aggregation.py"]
 reason = "The outer query of a subquery aggregation (sliced / distinct / already aggregated QuerySets), built by the ported Query.get_aggregation"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.compiler"
 names = ["SQLAggregateCompiler"]
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "The compiler of the outer query of a subquery aggregation: it never runs `pre_sql_setup()`, so it has no `has_extra_select` (`has_extra_select()` checks for it by class instead of guessing with a default)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.query"
 names = ["Query.get_aggregation", "Query.get_count", "Query.has_results"]
 used_by = ["src/asyncopation/_django/aggregation.py", "src/asyncopation/engine/cores.py"]
 reason = "Ported: get_aggregation without its execute_sql(SINGLE) (the engine's sans-I/O core yields Compile / Execute / Convert around it); get_count and has_results as cores (ADR-0008 Decision 4); `Query.exists` is called, not ported"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -348,7 +348,7 @@ module = "django.db.models.query"
 names = ["QuerySet.get", "QuerySet.first", "QuerySet.count", "QuerySet.exists", "RelatedPopulator.populate"]
 used_by = ["src/asyncopation/engine/read.py", "src/asyncopation/_django/query.py", "src/asyncopation/engine/cores.py", "src/asyncopation/fetch/forward.py"]
 reason = "Ported: aget / afirst / acount / aexists follow these methods; `engine.cores.get_core` is `get()` as a scopeless core for the `afetch()` fetchers (one `Evaluate`, or the declared `aget()` of the class, ADR-0023 Decision 11; a select-for-update QuerySet is refused, ADR-0010 Decision 2; with `missing`, no row returns that sentinel instead of raising, and the forward `fetch_one` core raises `get()`'s no-row error itself after its Decision 8 re-check (`_django.query.does_not_exist`), ADR-0010 Decision 8) (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut). `RelatedPopulator.populate` (`_django.query._populate`) replaces the method on the populators of a model that overrides `from_db()` so that a None it returns is not added to the peers list (Django's raises TypeError under a mode that tracks peers; #15, ADR-0006 Decision 4)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[attribute]]
@@ -389,21 +389,21 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/in_bulk.py", "src/asyncopation/engine/cores.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/_django/params.py"]
 reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `delete_query_of` clears the delete query's deferred loading, ADR-0013 Decision 1; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does; the ported `in_bulk` (`_django.in_bulk`) reads `is_sliced` as Django does and takes its `field_name` out of `deferred_loading`, the ported `_earliest` (`_django.reads`) replaces the ordering, `explain_info` is set for `aexplain()` and read back by `engine.cores.explain_core`, and the deferred-field loads refuse a base manager whose QuerySet has `select_for_update` set (ADR-0010 Decision 2); `annotations`, `combinator` and `where` are read to find every `Param` of a declared query (ADR-0020 Decision 3)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.where.WhereNode"
 names = ["split_having_qualify"]
 used_by = ["src/asyncopation/_django/aggregation.py"]
 reason = "Called by the ported get_aggregation to see whether the WHERE clause filters on aggregates or window functions"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["get_converters", "apply_converters", "has_composite_fields", "composite_fields_to_tuples"]
 used_by = ["src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/raw.py"]
 reason = "The conversion of the aggregation row after execution, as get_aggregation does it, and of the rows of a raw query, as RawModelIterable does it (converters / composite fields; no I/O)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.expressions.BaseExpression"
@@ -419,28 +419,28 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/aggregation.py"]
 reason = "Expression introspection by the ported get_aggregation (which aggregates refer to what, what an empty set yields, which expressions force grouping); `contains_subquery`, `contains_over_clause` and `set_returning` are read with `getattr(..., default)` because not every expression defines them"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.Field"
 names = ["get_col"]
 used_by = ["src/asyncopation/_django/aggregation.py"]
 reason = "The ported get_aggregation selects the primary key column of the inner query (`pk.get_col(alias)`) when the inner query would select nothing or must group by the pk"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.backends.base.features.BaseDatabaseFeatures"
 names = ["supports_select_for_update_with_limit"]
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "`aget` bounds a `select_for_update()` query only when the backend supports FOR UPDATE with LIMIT, as `QuerySet.get` reads `connections[alias].features`; read from the compile-only wrapper through `supports_select_for_update_with_limit()`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_check_ordering_first_last_queryset_aggregation"]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/reads.py"]
 reason = "Called by `first_queryset` / `last_queryset` exactly where QuerySet.first() / last() call it: refuses them on an unordered aggregating QuerySet"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { _check_ordering_first_last_queryset_aggregation = "(self, method)" }
 
 [[attribute]]
@@ -448,7 +448,7 @@ owner = "django.db.models.query.QuerySet"
 names = ["_chain"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/query.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/in_bulk.py"]
 reason = "Called by `delete_query_of` exactly where QuerySet.delete() calls it (ADR-0013). Called by `get_clone` for a combinator, exactly where QuerySet.get() calls it (not `all()`, which a QuerySet subclass may override to return itself): the clone `aget` limits and makes FETCH_RAISE_PEERS must never be the wrapper's own QuerySet. Also the fallback of `own_clone`, which `get_clone` (after `filter()`) and `first_queryset` (after `order_by('pk')`) use when a subclass returns the shared QuerySet itself; the ported `prefetch_one_level` copies the given QuerySet once per instance with it (#17); the ported `_earliest` calls it as Django does, and `in_bulk()` without an id list evaluates such a clone"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { _chain = "(self)" }
 
 [[attribute]]
@@ -456,7 +456,7 @@ owner = "django.db.models.query.QuerySet"
 names = ["_has_filters"]
 used_by = ["src/asyncopation/_django/relations.py"]
 reason = "`remove()` of a many-to-many relation filters the through rows by a subquery when the target's default manager filters, asked where Django asks it; it reads `query.where` only (AST pinned in `REUSED`, #129)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { _has_filters = "(self)" }
 
 [[attribute]]
@@ -472,21 +472,21 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/in_bulk.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py"]
 reason = "Read (and `_result_cache` written, as `QuerySet._fetch_all` does, and reset by `_django.update.clear_result_cache` after an update or delete, ADR-0013; `_fetch_mode` written in place for a Manager's own fresh QuerySet in `aq()`, where `fetch_mode()` would clone and consume the sticky filter, and on the clones `aget` / a querying `afirst` build (`raise_on_fetch`: saves one clone, the clone is ours and not shared); `_fetch_mode` and `_prefetch_related_lookups` written in place on the delete query and on each related QuerySet the deletion collector builds, both its own clones (ADR-0013 Decision 1)) by the evaluation engine: which iterable to run, whether a cache or prefetch lookups exist, the fetch mode and the known related objects of the ported ModelIterable; `_prefetch_done` tells `evaluate_list` whether the lookups still have to run and is set once they did, as `_fetch_all` / `_prefetch_related_objects` do; `_django/prefetch.py` moves the lookups of a level's QuerySet into the current run and fills the QuerySet of each instance's many-valued cache (`_result_cache`, `_prefetch_done`), as the ported `prefetch_one_level` does (#17); `_django/in_bulk.py` reads `_iterable_class` as `in_bulk` does, `_django/reads.py` the result cache and `_fields` as `contains` does"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["select", "klass_info", "annotation_col_map", "col_count", "has_extra_select"]
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "State `as_sql()` computes (`setup_query`); the compile stage reads `col_count` / `has_extra_select` and the materializer reads the rest, exactly as ModelIterable reads them after `execute_sql`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["results_iter", "as_sql"]
 used_by = ["src/asyncopation/engine/compiled.py", "src/asyncopation/engine/materialize.py"]
 reason = "`as_sql()` is called exactly once by the compile stage (it mutates `select`, `klass_info`, `col_count`); `results_iter(results=[rows], tuple_expected=...)` applies the converters to the rows the execute stage fetched (ADR-0002 Decisions 2 and 4). The signatures are pinned: `results` is the parameter that replaces `execute_sql`. Keys of `compiler.klass_info` read by the materializer (not attributes, so pinned by tests/unit/django_drift/test_klass_info_drift.py): `model`, `select_fields`, `related_klass_infos`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { as_sql = "(self, with_limits=True, with_col_aliases=False)", results_iter = "(self, results=None, tuple_expected=False, chunked_fetch=False, chunk_size=100)" }
 
 [[attribute]]
@@ -500,7 +500,7 @@ used_by = [
     "src/asyncopation/_django/deletion.py",
 ]
 reason = "`get_compiler` builds the compiler inside `compile_scope`, with the alias the evaluation resolved once (`using=`), as the iterables do with `queryset.db`; the compile stage runs it on a `clone()` of the QuerySet's Query, because `as_sql()` mutates the Query and two evaluations of one QuerySet can overlap (PR #65), and `Query.get_count()` / the ported get_aggregation clone before mutating (PR #67); `elide_empty=` is passed by the aggregation cores (the signature pins the parameter)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { get_compiler = "(self, using=None, connection=None, elide_empty=True)", clone = "(self)" }
 
 [[attribute]]
@@ -508,14 +508,14 @@ owner = "django.db.models.sql.query.Query"
 names = ["filter_is_sticky"]
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "Read and written to carry the pending sticky filter of a many-to-many related manager over a clone (`QuerySet._chain` consumes it): `aq(tag.books.all()).filter(...)` and `aq(tag.books).all().filter(...)` must reuse the relation's join exactly as Django's do (PR #65)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query.RelatedPopulator"
 names = ["populate"]
 used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/query.py"]
 reason = "Called per row for every `select_related` populator, as ModelIterable does; replaced on the populators of a model that overrides `from_db()` by the ported `_django.query._populate` (#15)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { populate = "(self, row, from_obj)" }
 
 [[attribute]]
@@ -523,14 +523,14 @@ owner = "django.db.models.fields.related.ForeignObject"
 names = ["from_fields"]
 used_by = ["src/asyncopation/engine/materialize.py"]
 reason = "Attribute names of the foreign-key columns the known related objects of a related manager are matched on (ModelIterable)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.mixins.FieldCacheMixin"
 names = ["is_cached", "get_cached_value", "set_cached_value", "delete_cached_value", "cache_name"]
 used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/refresh.py", "src/asyncopation/_django/generic.py"]
 reason = "Whether a relation is already cached (a `select_related` object wins over the known related object), as ModelIterable checks it; the relation cache the ported fetchers and `get_prefetch_querysets` read and fill (forward fields, `OneToOneRel`, the MTI parent link of `_traverse_ancestors`), and the forward field's `cache_name` the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` returns, exactly as Django's do; the ported `refresh_from_db` write-back copies or deletes them as Django's does; `_django.fetch.detach_copy` deletes the entry the requester's own key write-back copied, when that write-back covered the relation's field (`WriteBack.covers`) (ADR-0010 Decision 2's nested load) and `restore_copy` sets it back on an error exit. `get_cached_value`, `is_cached`, `set_cached_value` and `delete_cached_value` are AST pinned in `REUSED`; `get_cached_value` has no `signatures` entry because its default is a sentinel object whose repr differs per process: its AST pin covers the signature"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { is_cached = "(self, instance)", set_cached_value = "(self, instance, value)", delete_cached_value = "(self, instance)" }
 
 [[attribute]]
@@ -538,35 +538,35 @@ owner = "django.db.models.fetch_modes.FetchMode"
 names = ["track_peers"]
 used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/query.py"]
 reason = "Decides whether the instances of one evaluation share a peers list (FETCH_PEERS and our FETCH_RAISE_PEERS, ADR-0010); `FetchRaisePeers` overrides it (`track_peers = True`), so a rename would silently disable its peers; the ported `RelatedPopulator.populate` (`_django.query._populate`) reads it as Django's does"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.expressions.Col"
 names = ["target"]
 used_by = ["src/asyncopation/engine/materialize.py"]
 reason = "The model field behind a selected column; `attname`s of the selected columns become the `init_list` of `Model.from_db`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.query.Query"
 names = ["selected", "extra_select", "values_select", "annotation_select"]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/in_bulk.py"]
 reason = "Column names of `values()` / `values_list(named=True)` rows, as ValuesIterable and NamedValuesListIterable compute them; `selected` is also copied before compiling, because `Query.clone()` shares that dict and `as_sql()` of a combined query adds `__orderbycol<N>` entries to it; the ported `in_bulk` (`_django.in_bulk.prepare`) reads them as Django does to transform the flat `values_list()` back into `values_list('pk', attname)`. After 6.1 an `extra()` column is an annotation, told apart by `_partition_extra_annotation_select()` (`_django.query.selected_names`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.base.ModelState"
 names = ["peers"]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/fetch.py"]
 reason = "The shared peers list FETCH_PEERS evaluation attaches to each instance (ModelIterable); `_django.fetch.live_peers` dereferences it as `FetchPeers.fetch` does (the `AFETCH_PEERS` dispatch, ADR-0010 Decision 2)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.base.ModelState"
 names = ["fetch_mode"]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/instances.py"]
 reason = "Written on each instance of a `from_db()` override that does not accept `fetch_mode` (deprecated in Django 6.1): `_get_from_db` binds it without the mode, so Django leaves the instance in `FETCH_ONE`; the materializer gives it the QuerySet's mode, replacing one the override set itself, so `aq()` instances keep raising (#81, ADR-0006 Decision 4). The ported `ForwardOneToOneDescriptor.get_object` copies it onto the MTI parent it builds, then `afetch()` sets `FETCH_RAISE_PEERS` (ADR-0010 Decision 3); written on the state of a plain model's instance, as `Model.from_db` does (ADR-0017)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query.RelatedPopulator"
@@ -587,7 +587,7 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "`from_db` (what `_get_from_db` bound in `__init__`) is replaced, on every populator and recursively through `related_populators`, when it is the deprecated binding without `fetch_mode`, so `select_related` instances keep the QuerySet's mode (#81); `model_cls` tells a model that overrides `from_db()`, whose populators get the ported `populate` that keeps a None `from_db()` result out of the peers list; it reads the others (#15)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # --------------------------------------------------------------------------- MySQL / MariaDB compile-only wrapper (#6)
 # Reused (imported at runtime through _django.mysql). None of these modules imports MySQLdb in
@@ -597,35 +597,35 @@ module = "django.db.backends.mysql.features"
 names = ["DatabaseFeatures"]
 used_by = ["src/asyncopation/_django/mysql.py"]
 reason = "Features of the composed MySQL / MariaDB compile-only wrapper (SQL shape decisions; it reads the injected server data lazily)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.backends.mysql.operations"
 names = ["DatabaseOperations"]
 used_by = ["src/asyncopation/_django/mysql.py"]
 reason = "Operations of the composed wrapper (quoting, lookups, `for_update_sql`, `compiler_module` = django.db.backends.mysql.compiler, loaded by name)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.backends.mysql.client"
 names = ["DatabaseClient"]
 used_by = ["src/asyncopation/_django/mysql.py"]
 reason = "BaseDatabaseWrapper.__init__ instantiates `client_class`; the MySQL one does not import MySQLdb (Django 6.1.3)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.backends.mysql.creation"
 names = ["DatabaseCreation"]
 used_by = ["src/asyncopation/_django/mysql.py"]
 reason = "BaseDatabaseWrapper.__init__ instantiates `creation_class`; the MySQL one does not import MySQLdb (Django 6.1.3)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.backends.base.introspection"
 names = ["BaseDatabaseIntrospection"]
 used_by = ["src/asyncopation/_django/mysql.py"]
 reason = "Stand-in for `mysql.introspection.DatabaseIntrospection` (which imports MySQLdb). SQL generation reads only `identifier_converter` from it (`RawQuery` and the raw-query column names), which MySQL does not override, so the base one is equivalent; the signature is pinned so a change upstream fails the drift test"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { "BaseDatabaseIntrospection.identifier_converter" = "(self, name)" }
 
 [[internal]]
@@ -651,7 +651,7 @@ names = [
 ]
 used_by = ["src/asyncopation/compile/mysql.py", "src/asyncopation/_django/mysql.py"]
 reason = "Ported into the compile-only wrapper (PR #68; mysql.base imports MySQLdb, so it is never imported; the asyncmy driver's own ports of mysql.base are the rows below): the DatabaseWrapper attributes SQL generation reads; `mysql_server_data` is injected from MySQLServerInfo instead of queried, `server_version_re` is a plain re.compile and `cached_property` is functools' (Django's django.utils.functional one is deprecated on main) (ADR-0008 Decision 5)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 # --------------------------------------------------------------------------- MySQL / MariaDB driver (#7a)
@@ -660,7 +660,7 @@ module = "django.db.backends.utils"
 names = ["typecast_time"]
 used_by = ["src/asyncopation/_django/mysql.py"]
 reason = "Django's TIME decoder (`django_conversions`): the asyncmy decoder shim returns datetime.time like Django's mysqlclient backend"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { typecast_time = "(s)" }
 
 [[internal]]
@@ -672,7 +672,7 @@ names = [
 ]
 used_by = ["src/asyncopation/drivers/mysql/settings.py"]
 reason = "Ported: connection parameters (charset, FOUND_ROWS, isolation level default and validation, OPTIONS), the session assignments and the TIME decoder override"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -680,7 +680,7 @@ module = "django.db.backends.mysql.base"
 names = ["CursorWrapper.codes_for_integrityerror", "CursorWrapper.execute"]
 used_by = ["src/asyncopation/_django/mysql.py", "src/asyncopation/drivers/mysql/errors.py"]
 reason = "Ported: OperationalError with a code in codes_for_integrityerror is re-raised as IntegrityError"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -688,7 +688,7 @@ module = "django.db.backends.mysql.operations"
 names = ["DatabaseOperations.quote_name"]
 used_by = ["src/asyncopation/drivers/mysql/connection.py"]
 reason = "Ported: savepoint identifier quoting"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 # --------------------------------------------------------------------------- Manager-level aobjects (#72)
@@ -697,7 +697,7 @@ module = "django.db.models.manager"
 names = ["BaseManager"]
 used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/query/objects.py"]
 reason = "`BaseManager.all` / `BaseManager.get_queryset` are Django's own manager methods that return a fresh `get_queryset()` result, which the manager-level `aobjects` switches to FETCH_RAISE_PEERS in place (ADR-0009 Decision 4, ADR-0010 Decision 1); `_get_queryset_methods` names the copies (see the [[attribute]] row); a `BaseManager` a proxied manager method returns (`db_manager()`, also of a default manager built with `BaseManager.from_queryset`, which is not a `Manager`) is re-bound, never handed out"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { "BaseManager.all" = "(self)", "BaseManager.get_queryset" = "(self)" }
 
 [[attribute]]
@@ -705,14 +705,14 @@ owner = "django.db.models.manager.BaseManager"
 names = ["_get_queryset_methods"]
 used_by = ["src/asyncopation/_django/managers.py"]
 reason = "Its nested `manager_method` is the one code object every QuerySet method copied onto a manager shares (`getattr(self.get_queryset(), name)(...)`); `aobjects` routes a copy straight to `aq(manager)` and checks the copy's `co_qualname` against this method's `__qualname__`; if Django changes the copies, every name is taken from the manager (ADR-0009 Decision 6; pinned by tests/unit/django_drift/test_manager_methods_drift.py)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_default_manager"]
 used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/_django/relations.py", "src/asyncopation/query/objects.py"]
 reason = "The through table of a many-to-many relation is read and written through it (ADR-0021). The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # --------------------------------------------------------------------------- ContentType cache priming (#18, ADR-0012)
 # #18 is the first consumer of the entries ADR-0010 lists for the GFK loads of #15; #15 extends
@@ -722,7 +722,7 @@ module = "django.contrib.contenttypes.models"
 names = ["ContentType"]
 used_by = ["src/asyncopation/_django/contenttypes.py", "src/asyncopation/_django/generic.py"]
 reason = "`ContentType.objects` is the manager whose process-global cache `aprime_content_types` fills, so that Django's generic-relation descriptors and joins find their ContentType without a synchronous query (ADR-0012). Not `[public]`: importing the module without `django.contrib.contenttypes` installed raises RuntimeError, so the one import is gated inside `_django.contenttypes.manager()`. The generic foreign key loads of `afetch()` call `model_class()` and `get_all_objects_for_this_type()` on the cached rows (no I/O; AST pinned in tests/support/ported_drift.py `REUSED`, with `get_object_for_this_type`, whose QuerySet `_django.generic.one_queryset` builds: ADR-0010 Decision 7)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { "ContentType.model_class" = "(self)", "ContentType.get_all_objects_for_this_type" = "(self, **kwargs)" }
 
 [[internal]]
@@ -730,7 +730,7 @@ module = "django.contrib.contenttypes.models"
 names = ["ContentTypeManager.get_for_id", "ContentTypeManager.get_for_model"]
 used_by = ["src/asyncopation/_django/contenttypes.py"]
 reason = "`by_id` and `for_model` port their cache lookup for the generic foreign key loads of `afetch()`: a miss returns the lookup to run (`engine.content_types.content_type_core` evaluates it), the alias is resolved once, and a missing row is never created (ADR-0010 Decision 7)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -738,7 +738,7 @@ module = "django.contrib.contenttypes.models"
 names = ["ContentTypeManager.get_for_models"]
 used_by = ["src/asyncopation/_django/contenttypes.py"]
 reason = "`plan_natural_keys` ports its grouping of uncached models into one `Q(app_label=..., model__in=...) | ...` condition, without the result dict, without creating missing rows (a write; the helper raises ContentType.DoesNotExist instead) and with the alias resolved once (ADR-0012 Decisions 2, 3 and 5). The port keeps Django's `Q(..., _connector=Q.OR)` call, so it also relies on Q's private `_connector` keyword (pinned with the AST digest of `get_for_models` in tests/unit/django_drift/test_contenttypes_drift.py)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[attribute]]
@@ -746,7 +746,7 @@ owner = "django.contrib.contenttypes.models.ContentTypeManager"
 names = ["_cache", "_add_to_cache", "_get_opts"]
 used_by = ["src/asyncopation/_django/contenttypes.py"]
 reason = "`_cache` (`{alias: {(app_label, model_name) | id: ContentType}}`, shared by every `db_manager()` copy) is read to skip models already cached; `_add_to_cache(using, ct)` writes both keys of a loaded row without I/O; `_get_opts(model, for_concrete_model)` computes the key exactly as `get_for_model(s)` does (proxies, instances). Pinned by tests/unit/django_drift/test_contenttypes_drift.py (ADR-0012)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { _add_to_cache = "(self, using, ct)", _get_opts = "(self, model, for_concrete_model)" }
 # --------------------------------------------------------------------------- Async fetch modes (#15)
 [[internal]]
@@ -754,7 +754,7 @@ module = "django.db.models.fields.related_descriptors"
 names = ["create_reverse_many_to_one_manager", "create_forward_many_to_many_manager"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/create.py", "src/asyncopation/_django/relations.py", "src/asyncopation/relations/many.py", "src/asyncopation/relations/reverse.py"]
 reason = "`RelatedManager.get_prefetch_querysets` and `ManyRelatedManager.get_prefetch_querysets`, the many-valued relations of `prefetch_related` (#17, ADR-0010 Decision 6), split where they need the connection: the QuerySet up to `_filter_prefetch_queryset` (`_many_queryset`), the filter (`filter_many`), the rest (`finish_reverse_many`; `finish_many_to_many`, whose quoted columns and match values read the connection, runs inside `compile_scope`), the loaded objects' reverse cache in `after_evaluation`. The managers themselves are built and used as they are: the QuerySet each instance's cache holds is `_apply_rel_filters(lookup.queryset)` or `get_queryset()`, as in the ported `prefetch_one_level`; no I/O once the instance's keys are loaded, and the reverse foreign key's `_apply_rel_filters` reads a feature flag of `connections[alias]`, as every use of such a manager does. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py (`PORTED` the two methods, `REUSED` what is called); the classes are built inside these functions, so their attributes cannot be checked by name. `RelatedManager.create` is ported by `create_target` (ADR-0014 Decision 3), which tells the generated class by module and qualified name. `add`, `remove`, `clear` and `set` of both, and the many-to-many `create`, `get_or_create` and `update_or_create`, are ported in `_django/relations.py` (the synchronous stretches) and `asyncopation.relations` (ADR-0021); `_get_target_ids`, `_build_remove_filters`, `_remove_prefetched_objects` and, inside `compile_scope`, `_get_add_plan` are called as they are (no I/O)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -763,14 +763,14 @@ names = ["_filter_prefetch_queryset"]
 signatures = { _filter_prefetch_queryset = "(queryset, field_name, instances)" }
 used_by = ["src/asyncopation/_django/prefetch.py"]
 reason = "Called as it is by `filter_many`: no I/O; for a sliced QuerySet it reads the features and compiles the ordering, so the caller opens `compile_scope` first (#17). AST pinned (tests/support/ported_drift.py `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.contrib.contenttypes.fields"
 names = ["create_generic_related_manager"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/create.py", "src/asyncopation/_django/relations.py", "src/asyncopation/relations/reverse.py"]
 reason = "`GenericRelatedObjectManager.get_prefetch_querysets`, the GenericRelation of `prefetch_related` (#17): it evaluates nothing itself; the ContentTypes it looks up are cached by the caller first (`relation_types`), and so is the one the manager's own `__init__` looks up per instance. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py. `GenericRelatedObjectManager.create` is ported by `create_target` (ADR-0014 Decision 3), which tells the generated class by module and qualified name. Its `add`, `remove`, `clear` and `set` are ported beside the reverse foreign key's (ADR-0021)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -778,7 +778,7 @@ module = "django.db.models.fields.related"
 names = ["ForeignObject"]
 used_by = ["src/asyncopation/_django/prefetch.py"]
 reason = "`get_instance_value_for_fields`, a static method, computes the key a level's instances are re-checked by after the await (ADR-0010 Decision 8); no I/O once the attnames are loaded. AST pinned (tests/support/ported_drift.py `PORTED`, with `deferred_read`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fetch_modes"
@@ -794,14 +794,14 @@ returns the global name so instances pickle the mode by reference. `isinstance(m
 tests/unit/django_drift/test_fetch_modes_drift.py (pickle path, no identity comparison with a \
 `FETCH_*` singleton in Django's source, `track_peers` read only by the two iterables and the \
 populator; the class bodies of Django's fetch modes)"""
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.query_utils"
 names = ["DeferredAttribute"]
 used_by = ["src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/instances.py"]
 reason = "`attribute_name` names the attname (`author_id`, not Django's `field.name`) in the `afetch()` note of a blocked deferred-field load (ADR-0010 Decision 1); `_django.prefetch.is_concrete_field` recognises a concrete field named in a prefetch lookup (the last part raises Django's ValueError without loading its value, an earlier part is loaded for every instance first); `_django.fetch.resolve` recognises a field or attname given to `afetch()` (its subclasses `ForeignKeyDeferredAttribute` and `FileDescriptor` too) and loads it (ADR-0010 Decision 4), unless the subclass overrides `fetch_one`, `fetch_many` or `_check_parent_chain`, which the port replaces (`refuse_overrides` compares them with this class's); `refuse_nested_target` refuses, before any I/O, a nested load whose attname's class attribute is not one (Django would call that descriptor); `__get__` and `__set__` overrides are honoured (`getattr` / `setattr`). The ported methods are the `ported` entry below"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # The prefetch core (#15 PR 2 for one level, #17 for the rest; ADR-0010 Decisions 5, 6 and 8).
 [[internal]]
@@ -810,14 +810,14 @@ names = ["get_prefetcher", "normalize_prefetch_lookups"]
 signatures = { get_prefetcher = "(instance, through_attr, to_attr)", normalize_prefetch_lookups = "(lookups, prefix=None)" }
 used_by = ["src/asyncopation/_django/prefetch.py"]
 reason = "Called as they are by the ported `prefetch_related_objects`. `normalize_prefetch_lookups` runs no I/O; `get_prefetcher` looks the descriptor up on the class and reads the attribute on the instance only when the class attribute has no `get_prefetch_querysets`: a related manager is built (no I/O: the core loads the deferred keys and the ContentType it reads first), a property runs user code, and a concrete field was loaded before (or raised Django's ValueError, as the last part). AST pinned (tests/support/ported_drift.py `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.constants"
 names = ["LOOKUP_SEP"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/refresh.py"]
 reason = "Splits a prefetch lookup into its levels, as `prefetch_related_objects` does and tells whether a level is the last one; the ported `refresh_from_db` refuses a field name containing it, as Django does"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fields.related_descriptors"
@@ -825,7 +825,7 @@ names = ["ForwardManyToOneDescriptor", "ForwardOneToOneDescriptor", "ManyToManyD
 signatures = { "ForwardManyToOneDescriptor.get_queryset" = "(self, *, instance)", "ForwardManyToOneDescriptor.is_cached" = "(self, instance)", "ReverseOneToOneDescriptor.get_queryset" = "(self, *, instance)", "ReverseOneToOneDescriptor.is_cached" = "(self, instance)" }
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch_modes.py"]
 reason = """The fetchers `afetch()` and the prefetch port dispatch on (ADR-0010 Decisions 2, 5 and 6). `_django.fetch.resolve` dispatches on them with `isinstance`: the forward one (`ForwardOneToOneDescriptor` subclasses it, the MTI parent link included; it is imported for the parent-link branch of the ported `get_object` and as the base a subclass's overrides are compared with) and the reverse one-to-one are loaded, unless a subclass overrides a method the port replaces (`_django.fetch.refuse_overrides`); `ReverseManyToOneDescriptor` (reverse foreign keys, and through their subclasses `ManyToManyDescriptor` and contenttypes' `ReverseGenericManyToOneDescriptor`: tests/unit/django_drift/test_fetch_dispatch_drift.py pins the subclassing) raises TypeError pointing to `aq()`; the prefetch port tells the three apart to know the key fields (`key_fields`) and which manager's `get_prefetch_querysets` it ports (#17), and refuses a subclass that overrides `__get__` or `related_manager_cls`. `get_queryset(instance=)`, `is_cached` and `RelatedObjectDoesNotExist` are called as they are (no I/O; AST pinned in tests/support/ported_drift.py `REUSED`); `__get__`, `fetch_one`, `fetch_many`, `get_object` and `get_prefetch_querysets` are ported (the `ported` entry below). `attribute_name` names the reverse one-to-one accessor (`related.accessor_name`, not the related query name Django's message uses) in the `afetch()` note of a blocked load (ADR-0010 Decision 1)"""
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fields.related_descriptors"
@@ -848,8 +848,8 @@ used_by = [
     "src/asyncopation/fetch/forward.py",
     "src/asyncopation/fetch/reverse.py",
 ]
-reason = """Ported for `afetch()` (ADR-0010 Decisions 2, 5 and 8), split at their I/O: each `__get__` around `fetch_mode.fetch()` (`_django.fetch.*_before_fetch` / `*_after_fetch`), `fetch_one` / `get_object` around `qs.get()` (the `fetch/` cores yield `engine.cores.get_core`; the assignment, with Decision 8's re-checks, is in `_django/fetch.py`; the forward `fetch_one` core applies the same re-check to the no-row outcome of its `get()`, Django's `DoesNotExist`, before raising it), `fetch_many` on the prefetch core, and both `get_prefetch_querysets` before their evaluation (`_django/prefetch.py`, the plain FK included). `ForwardManyToOneDescriptor.__get__` is version-gated: Django 6.1.4 (c67d872765e0, #37513) applies the null check after the fetch too; `_django.fetch` selects the variant of the installed Django once and the drift test ties the installed AST digest to it (both reviewed digests are pinned). AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"""
-verified_against = "6.1.3"
+reason = """Ported for `afetch()` (ADR-0010 Decisions 2, 5 and 8), split at their I/O: each `__get__` around `fetch_mode.fetch()` (`_django.fetch.*_before_fetch` / `*_after_fetch`), `fetch_one` / `get_object` around `qs.get()` (the `fetch/` cores yield `engine.cores.get_core`; the assignment, with Decision 8's re-checks, is in `_django/fetch.py`; the forward `fetch_one` core applies the same re-check to the no-row outcome of its `get()`, Django's `DoesNotExist`, before raising it), `fetch_many` on the prefetch core, and both `get_prefetch_querysets` before their evaluation (`_django/prefetch.py`, the plain FK included). `ForwardManyToOneDescriptor.__get__` is the one of Django 6.1.4 (c67d872765e0, #37513), which applies the null check after the fetch too. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"""
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -857,7 +857,7 @@ module = "django.db.models.fetch_modes"
 names = ["FetchPeers.fetch"]
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/api.py"]
 reason = "Ported: the dispatch of `AFETCH_PEERS` (ADR-0010 Decision 2): the live peers of `instance._state.peers` (`_django.fetch.live_peers`), the many-path when more than one is alive, else the one-path (`fetch.api._load`), whatever the instance's own mode. AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 # Deferred fields and the nested attname loads of `afetch()` (#15, PR 4; ADR-0010 Decisions 2, 4, 8).
@@ -871,7 +871,7 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/engine/deferred.py", "src/asyncopation/fetch/field.py", "src/asyncopation/writes/deferred.py"]
 reason = "Ported for `afetch()` of a deferred field and for the deferred fields a save reads (`writes.deferred.load_core`, ADR-0014 Decision 6), split at their I/O: `__get__` around `fetch_mode.fetch()` (`_django.deferred.field_before_fetch` / `field_after_fetch`, which read the value back through the class attribute so `FileDescriptor` wraps it), `_check_parent_chain` returning `LoadAttname` for a deferred link attname (Decision 2's nested load), `fetch_one` as the `fetch.field` core over the `refresh_from_db` subset, `fetch_many` around the `in_bulk` evaluation (the pks recorded when the id list is built; Decision 8's re-checks at assignment). AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -879,7 +879,7 @@ module = "django.db.models.base"
 names = ["Model.refresh_from_db"]
 used_by = ["src/asyncopation/_django/refresh.py", "src/asyncopation/fetch/field.py"]
 reason = "Ported (ADR-0019): split around `db_instance_qs.get()` into `refresh_queryset` and `write_back`. `arefresh_from_db()` uses all of it; `DeferredAttribute.fetch_one` its `fields=[attname]` call, whose write-back `_django.deferred` skips as one unit when the attname appeared or the pk changed during the await (ADR-0010 Decision 8). `Model.refresh_from_db` and `Model.arefresh_from_db` are also compared by identity, to find a model's own (`_django.overrides`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -887,7 +887,7 @@ module = "django.db.models.query"
 names = ["QuerySet.in_bulk"]
 used_by = ["src/asyncopation/_django/in_bulk.py", "src/asyncopation/engine/cores.py"]
 reason = "Ported whole, split at its I/O, for `ain_bulk()` and `DeferredAttribute.fetch_many`: the checks and the per-iterable key and object getters (`prepare`), the batch size as a `BatchSize` request (`bulk_batch_size([opts.pk], id_list)` of the compile-only wrapper), one `Evaluate` per `<field_name>__in` batch (or one of the whole QuerySet), the dictionary (`result`). AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -895,7 +895,7 @@ module = "django.db.models.query"
 names = ["QuerySet.last", "QuerySet._earliest", "QuerySet.earliest", "QuerySet.latest", "QuerySet.contains", "QuerySet.aggregate"]
 used_by = ["src/asyncopation/_django/reads.py"]
 reason = "Ported up to their evaluation, which `engine/read.py` runs: `alast`, `aearliest`, `alatest` (through the ported `get()` or the declared `aget()` of the class), `acontains` (through the ported `exists()` or the declared `aexists()`) and `aaggregate` (through the ported `get_aggregation`). AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -903,7 +903,7 @@ module = "django.db.models.query"
 names = ["QuerySet.aiterator"]
 used_by = ["src/asyncopation/engine/iterate.py"]
 reason = "Ported: the chunks come from an executor stream and are materialized one by one (a peers list per chunk); the prefetch of each chunk is the ported `prefetch_related_objects`; with lookups on a pinned connection the rows are fetched first. AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -911,7 +911,7 @@ module = "django.db.models.sql.query"
 names = ["Query.explain"]
 used_by = ["src/asyncopation/_django/reads.py"]
 reason = "Ported for `aexplain()`: the option name check and the clone with its `explain_info`, without the compiler run. AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -919,14 +919,14 @@ module = "django.db.models.sql.query"
 names = ["EXPLAIN_OPTIONS_PATTERN", "ExplainInfo"]
 used_by = ["src/asyncopation/_django/reads.py"]
 reason = "The option name pattern and the `explain_info` value the ported `Query.explain` uses"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.compiler"
 names = ["SQLCompiler.explain_query"]
 used_by = ["src/asyncopation/_django/reads.py"]
 reason = "Ported for `aexplain()`: the plan's rows flattened into lines, from the rows the engine executed. AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[attribute]]
@@ -934,7 +934,7 @@ owner = "django.db.models.query.QuerySet"
 names = ["_validate_values_are_expressions"]
 used_by = ["src/asyncopation/_django/reads.py"]
 reason = "The check `aggregate()` starts with, called where Django calls it"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { _validate_values_are_expressions = "(values, method_name)" }
 
 [[attribute]]
@@ -942,14 +942,14 @@ owner = "django.db.models.options.Options"
 names = ["total_unique_constraints", "get_latest_by"]
 used_by = ["src/asyncopation/_django/in_bulk.py", "src/asyncopation/_django/reads.py"]
 reason = "Read by the ported `in_bulk` (is `field_name` unique) and `_earliest` (the default ordering)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fields.related"
 names = ["ForeignObject.get_instance_value_for_fields"]
 used_by = ["src/asyncopation/_django/fetch.py"]
 reason = "Ported: only its choice of the attname it reads for each field (`instance.pk`'s for a primary key without a usable parent link, else the field's), as `_django.fetch.deferred_read`: the first one not loaded is the nested load Django's read would run (ADR-0010 Decision 2), and `Fetcher.key` returns `DEFERRED` instead of reading it. Django's own function stays called through `get_local_related_value` / `get_foreign_related_value` once nothing is deferred. AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[attribute]]
@@ -957,28 +957,28 @@ owner = "django.db.models.fields.files.ImageField"
 names = ["width_field", "height_field"]
 used_by = ["src/asyncopation/_django/fetch.py"]
 reason = "`_django.fetch.refuse_image_field` refuses `afetch()` of an `ImageField` with dimension fields on both paths (ADR-0010 Decision 2): `contribute_to_class` connects `update_dimension_fields` to `post_init` only then, and that handler reads the deferred dimension fields of `refresh_from_db`'s instance (nested sync loads, or the image file); without dimension fields it returns before any read (its `has_dimension_fields` early return, which `refuse_image_field`'s condition mirrors); a save that reads such a field while it is deferred loads it alone (`writes.deferred`, ADR-0014 Decision 6). `contribute_to_class` and `update_dimension_fields` are AST pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.related_descriptors.ForeignKeyDeferredAttribute"
 names = ["field"]
 used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/fetch.py"]
 reason = "A foreign key attname's `DeferredAttribute` subclass (`book.author_id`), whose `field` the deferred-field fetcher reads like any `DeferredAttribute`'s (a nested key load goes through it); its `__set__` (it drops the cached relation when the value changes, no I/O) runs through the many-path's `setattr` and the one-path write-back's, as in Django, so a reloaded key clears the relation it no longer matches. AST pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.files.FileDescriptor"
 names = ["field"]
 used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/fetch.py"]
 reason = "A `FileField`'s `DeferredAttribute` subclass, whose `field` the deferred-field fetcher reads like any `DeferredAttribute`'s; its `__get__` (the `FieldFile` wrapping, no I/O: it builds the file object, never opens it) runs through `getattr` once the value is loaded, and `ImageFileDescriptor.__set__` (the `update_dimension_fields(force=True)` call only when a previous value was in `__dict__`, never for a deferred load; refused `ImageField`s aside) through the write-back's `setattr`. `FileDescriptor.__get__` and `__set__` (a plain `__dict__` write, run by the write-back's `setattr` of a `FileField`) and `ImageFileDescriptor.__set__` are AST pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.files.ImageFileDescriptor"
 names = ["field"]
 used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/fetch.py"]
 reason = "An `ImageField`'s descriptor (a `FileDescriptor` subclass), read like any `DeferredAttribute`'s by the deferred-field fetcher when the field has no dimension fields (with them it is refused); its `__set__`, run by the write-back's `setattr`, is AST pinned in `REUSED` (see the `FileDescriptor` entry)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.contrib.contenttypes.fields"
@@ -986,21 +986,21 @@ names = ["GenericForeignKeyDescriptor", "GenericForeignKey", "ReverseGenericMany
 signatures = { "GenericForeignKeyDescriptor.is_cached" = "(self, instance)" }
 used_by = ["src/asyncopation/_django/fetch.py"]
 reason = "`_django.fetch.resolve` recognises a GenericForeignKey given to `afetch()`, and `refuse_overrides` compares a subclass's methods with the two classes' (the descriptor's `fetch_one`, `fetch_many`, `get_prefetch_querysets`, the field's `get_content_type`); `is_generic_relation` recognises a GenericRelation, whose manager looks a ContentType up when it is built (#17); imported inside the function and only when `django.contrib.contenttypes` is installed (`_django.apps.is_installed`): the module imports the contenttypes models, which raise when the app is absent (ADR-0010 Decision 2)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.contrib.contenttypes.fields.GenericForeignKey"
 names = ["ct_field", "fk_field", "for_concrete_model"]
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/generic.py", "src/asyncopation/engine/prefetch.py", "src/asyncopation/fetch/generic.py"]
 reason = "The names of the two fields a generic foreign key's query is built from, and whether its match check looks up the concrete model's ContentType, as the ported `GenericForeignKeyDescriptor` methods read them (ADR-0010 Decision 7)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.contrib.contenttypes.fields.GenericForeignKeyDescriptor"
 names = ["field"]
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/fetch/generic.py"]
 reason = "The GenericForeignKey behind the descriptor (its relation cache, key fields and name), read as the ported methods read it"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.contrib.contenttypes.fields"
@@ -1013,7 +1013,7 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/generic.py", "src/asyncopation/fetch/generic.py", "src/asyncopation/engine/prefetch.py"]
 reason = "The generic foreign key fetcher of `afetch()` (ADR-0010 Decisions 5 to 8), split at each query: the match check of a cached object, `fetch_one`'s content type and target, one ContentType and one target query per content type of the many-path, and `gfk_key`'s lookups during the assignment. The `querysets` branch (`GenericPrefetch`) looks each QuerySet's ContentType up the same way (#17)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1021,21 +1021,21 @@ module = "django.db.models.expressions"
 names = ["ColPairs"]
 used_by = ["src/asyncopation/_django/prefetch.py"]
 reason = "Built by the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` for its `KeyIn` (`TupleIn`) filter over the related columns, exactly as Django builds it"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fields.tuple_lookups"
 names = ["TupleIn"]
 used_by = ["src/asyncopation/_django/lookups.py"]
 reason = "Base class of `KeyIn`, the filter of the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` (the instances' keys as tuples): the same SQL and parameters as Django's, compared by tests/unit/compile/test_key_in.py (#117)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fields.tuple_lookups"
 names = ["TupleIn.process_rhs"]
 used_by = ["src/asyncopation/_django/lookups.py"]
 reason = "Ported for a key of one column: the SQL is written without a `Tuple` and a `Value` expression per key; every other case calls Django's method. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py (#117)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1043,7 +1043,7 @@ module = "django.db.models.expressions"
 names = ["Value.as_sql", "Func.as_sql"]
 used_by = ["src/asyncopation/_django/lookups.py"]
 reason = "Ported: the text and the parameters of a one-column key, which `KeyIn` writes itself (`(%s)`, or `(NULL)` for a key prepared to None). AST pinned by tests/unit/django_drift/test_ported_functions_drift.py (#117)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1051,7 +1051,7 @@ module = "django.db.models.query"
 names = ["prefetch_related_objects", "prefetch_one_level"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/engine/prefetch.py"]
 reason = "Ported whole (#17), split at every query: the lookup loop is `engine.prefetch.prefetch_core`, which yields the loads Django runs implicitly (deferred keys, ContentTypes) before the code that reads them; `prepare_objects` is the preparation loop with its `_prefetched_objects_cache = {}` side effect, `prepare_level` the part of `prefetch_one_level` before `list(rel_qs)` (an `Evaluate` request), `assign_level` the rest of `get_prefetch_querysets` (the loaded objects' reverse cache) and the assignment, with the ADR-0010 Decision 8 re-checks (relation cached, key changed). AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[attribute]]
@@ -1060,21 +1060,21 @@ names = ["get_current_prefetch_to", "get_current_to_attr", "get_current_queryset
 signatures = { get_current_prefetch_to = "(self, level)", get_current_to_attr = "(self, level)", get_current_querysets = "(self, level)" }
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/engine/prefetch.py"]
 reason = "`normalize_prefetch_lookups` turns every lookup into a `Prefetch`; the port calls these as Django's loop does (`GenericPrefetch` overrides the last one) and reads its `prefetch_through`, `prefetch_to` and `queryset` (#17). `get_current_querysets` is AST pinned (tests/support/ported_drift.py `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.base.Model"
 names = ["_prefetched_objects_cache"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/refresh.py"]
 reason = "Set to `{}` on every instance the prefetch prepares, as Django's `prefetch_related_objects` does (`prepare_objects`, which `afetch()` also runs before a missing peer's nested key load, ADR-0010 Decision 2); filled with the QuerySet of a many-valued relation by `assign_level`; by the ported `refresh_from_db` (`_django.refresh.refresh_queryset`) set to `{}` when every field is reloaded, else read, and the entries named in `fields` deleted"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.base.ModelState"
 names = ["fields_cache"]
 used_by = ["src/asyncopation/_django/prefetch.py"]
 reason = "The relation cache `prefetch_one_level` assigns a single-valued relation to when `get_prefetch_querysets` returns a cache name (the plain foreign key)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.reverse_related.ForeignObjectRel"
@@ -1082,7 +1082,7 @@ names = ["multiple", "parent_link", "get_accessor_name", "accessor_name", "relat
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/reverse.py", "src/asyncopation/_django/fetch_modes.py"]
 reason = "Read by the ported fetchers and `get_prefetch_querysets`: `multiple` tells a foreign key (`ManyToOneRel`, True) from a one-to-one, whose reverse cache is set on each loaded object; `parent_link` selects `ForwardOneToOneDescriptor.get_object`'s branch that builds the MTI parent from the child's columns; `get_accessor_name()` is the lookup of the reverse one-to-one `fetch_many`, `accessor_name` the name in its `RelatedObjectDoesNotExist` message and in the `afetch()` note; `related_model.DoesNotExist` is what its `fetch_one` turns into None; `cache_name` is where `prefetch_one_level` caches it; `field` is the forward field of a reverse one-to-one, whose values, filters and cache its ported `__get__`, `fetch_one` and `get_prefetch_querysets` read"
 signatures = { get_accessor_name = "(self, model=None)" }
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.backends.base.operations.BaseDatabaseOperations"
@@ -1090,7 +1090,7 @@ names = ["bulk_batch_size"]
 signatures = { bulk_batch_size = "(self, fields, objs)" }
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/update.py"]
 reason = "Answers a `BatchSize` request from the compile-only wrapper's `ops` (`_django.query.bulk_batch_size`; reads only `len(objs)`, the fields and settings or class attributes), for the batched `in_bulk` of the deferred-field `afetch()` (ADR-0010 Decision 4); and sizes the batches of the ported `bulk_update` (ADR-0014 Decision 12)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.related.ForeignObject"
@@ -1098,28 +1098,28 @@ names = ["local_related_fields", "foreign_related_fields", "get_local_related_va
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deletion.py"]
 reason = "`foreign_related_fields` also gives the referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`, ADR-0013). The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `key_fields`; the prefetch core loads those `deferred_read` finds deferred, in one query for every instance) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one or foreign key, the ones a many-to-many's through table refers to; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
 signatures = { get_local_related_value = "(self, instance)", get_foreign_related_value = "(self, instance)" }
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.related_descriptors.ForwardManyToOneDescriptor"
 names = ["field"]
 used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/forward.py"]
 reason = "The foreign key or one-to-one a forward descriptor manages, read by the ported `__get__`, `fetch_one`, `get_object` and `get_prefetch_querysets`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.related_descriptors.ReverseOneToOneDescriptor"
 names = ["related"]
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/fetch/reverse.py", "src/asyncopation/_django/fetch_modes.py"]
 reason = "The `OneToOneRel` a reverse one-to-one descriptor manages, read by its ported `__get__`, `fetch_one`, `fetch_many` and `get_prefetch_querysets` and by `attribute_name`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.related.RelatedField"
 names = ["get_forward_related_filter", "get_reverse_related_filter"]
 used_by = ["src/asyncopation/fetch/forward.py", "src/asyncopation/fetch/reverse.py"]
 reason = "The `get()` filters of the ported forward `get_object` and reverse one-to-one `fetch_one` (no I/O once the attnames are loaded; AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { get_forward_related_filter = "(self, obj)", get_reverse_related_filter = "(self, obj)" }
 
 [[attribute]]
@@ -1127,7 +1127,7 @@ owner = "django.db.models.base.Model"
 names = ["_is_pk_set", "get_deferred_fields", "_base_manager"]
 used_by = ["src/asyncopation/_django/deferred.py", "src/asyncopation/_django/refresh.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/save.py", "src/asyncopation/_django/create.py", "src/asyncopation/_django/update.py"]
 reason = "The unsaved check of the ported `Model.delete`, the unsaved-parent check of the ported `ReverseOneToOneDescriptor.__get__` (None cached, no fetch) and of the ported `DeferredAttribute.__get__` / `fetch_many` (AST pinned in `REUSED`); `get_deferred_fields` (reads `__dict__` only; AST pinned in `REUSED`) is what the ported `refresh_from_db` write-back skips and the MTI parent-link branch checks; `_base_manager` builds the QuerySets of the ported `refresh_from_db` subset and `fetch_many`, and of the generic foreign key's `fetch_one` (`ContentType.get_object_for_this_type`), as Django's do; the ported `contains` refuses an unsaved object; `_save_table` and `bulk_create` choose UPDATE or INSERT with the first, and save through the base manager (ADR-0014); the ported `bulk_update` refuses objects without a pk with the first (ADR-0014 Decision 12)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { _is_pk_set = "(self, meta=None)", get_deferred_fields = "(self)" }
 
 [[attribute]]
@@ -1135,14 +1135,14 @@ owner = "django.db.models.base.ModelState"
 names = ["db", "adding"]
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/refresh.py", "src/asyncopation/_django/generic.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/engine/content_types.py", "src/asyncopation/fetch/generic.py", "src/asyncopation/_django/instances.py"]
 reason = "Copied from the child onto the MTI parent the ported `ForwardOneToOneDescriptor.get_object` builds from the child's columns; `db` is the alias of the deferred-field `fetch_many` (the first live peer's) and is copied from `refresh_from_db`'s instance by the ported write-back, and is the alias of the generic foreign key's target and ContentType lookups, as the ported `GenericForeignKeyDescriptor` methods read it; both written on the state of a plain model's instance, as `Model.from_db` does (ADR-0017)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.options.Options"
 names = ["get_ancestor_link", "concrete_fields", "fields", "related_objects", "private_fields", "pk_fields"]
 used_by = ["src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/refresh.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/_django/save.py", "src/asyncopation/_django/create.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/instances.py"]
 reason = "The parent link the ported `_traverse_ancestors` walks (a value cached on an MTI ancestor is returned without a query; AST pinned in `REUSED`) and the ported `_check_parent_chain` reads, and the parent's concrete fields the ported `ForwardOneToOneDescriptor.get_object` copies from the child's columns; `fields`, `related_objects` and `private_fields` are what the ported `refresh_from_db` write-back walks (`private_fields` with `bulk_related_objects`, GenericRelation, is also read by the ported Collector, ADR-0013); `pk_fields` are the attnames `instance.pk` reads (`_django.fetch.deferred_read`); `save` and `bulk_create` walk the concrete and pk fields (ADR-0014); `bulk_update` refuses the `pk_fields` of the model and its parents (ADR-0014 Decision 12); `concrete_fields` are the fields `Model.__init__` walks, so the names of a plain model's values (ADR-0017)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { get_ancestor_link = "(self, ancestor)" }
 
 [[attribute]]
@@ -1150,7 +1150,7 @@ owner = "django.db.models.query.QuerySet"
 names = ["_add_hints", "_db", "_disable_cloning", "_enable_cloning"]
 used_by = ["src/asyncopation/_django/prefetch.py"]
 reason = "Called by the ported `get_prefetch_querysets` exactly where Django calls them (the router hint of a given queryset; the in-place filter of the descriptor's own fresh QuerySet; the alias a many-valued prefetch reads)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { _add_hints = "(self, **hints)", _disable_cloning = "(self)", _enable_cloning = "(self)" }
 
 [[attribute]]
@@ -1158,7 +1158,7 @@ owner = "django.db.models.sql.query.Query"
 names = ["resolve_ref"]
 used_by = ["src/asyncopation/_django/prefetch.py"]
 reason = "Called by the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` for the related columns of its `TupleIn` filter, exactly as Django calls it (its `clear_ordering` is the entry of the ported get()/get_aggregation attributes)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { resolve_ref = "(self, name, allow_joins=True, reuse=None, summarize=False)" }
 
 # --------------------------------------------------------------------------- Runtime dependencies (#49)
@@ -1197,7 +1197,7 @@ module = "django.db.models.query"
 names = ["QuerySet.update", "QuerySet._raw_delete"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/engine/write.py"]
 reason = "Ported (ADR-0013 Decision 8): `update_query` is QuerySet.update up to its `mark_for_rollback_on_error` / `execute_sql(ROW_COUNT)` (checks, `_for_write`, ordering-annotation inlining, `clear_select_clause`), `update_queryset_core` the rest as requests; `raw_delete_query` / `raw_delete_core` are `_raw_delete` split at its `execute_sql`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1205,7 +1205,7 @@ module = "django.db.models.sql.compiler"
 names = ["SQLUpdateCompiler.pre_sql_setup", "SQLUpdateCompiler.execute_sql"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/engine/write.py"]
 reason = "Ported (ADR-0013 Decision 8): `pre_select` runs pre_sql_setup on a probe clone up to its pk SELECT, which `update_core` yields only when it does I/O (related updates, or several tables without `update_can_self_select`), and returns before building the pk query on the subquery path, which Django's own pre_sql_setup then runs at compile time; `prepared_update` applies its rows to a copy compiled with only the base alias referenced and no related updates, so Django's own pre_sql_setup returns early at compile time; execute_sql's related-update loop and count rule are in `update_core`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1213,7 +1213,7 @@ module = "django.db.models.sql.subqueries"
 names = ["DeleteQuery.delete_batch", "DeleteQuery.do_query", "UpdateQuery.update_batch"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/update.py", "src/asyncopation/engine/write.py"]
 reason = "Ported (ADR-0013 Decision 8): the chunk loops (GET_ITERATOR_CHUNK_SIZE) are `delete_batch_core` / `update_batch_core`, each chunk's query is built by `filter_delete_chunk` / `filter_chunk`; `execute_sql` is a request (update_batch uses ROWCOUNT and discards the count where Django uses NO_RESULTS)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1221,7 +1221,7 @@ module = "django.db.transaction"
 names = ["mark_for_rollback_on_error"]
 used_by = ["src/asyncopation/transaction/atomic.py"]
 reason = "Ported (ADR-0013 Decision 7, ADR-0011 Decision 1 amendment): marks the `async_atomic` state of the pinned executor (`needs_rollback`, `rollback_exc`) when an Exception leaves it, only for the task that owns the pin; served to the engine's MarkForRollbackOnError request; not exported"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1229,28 +1229,28 @@ module = "django.db.models.sql.subqueries"
 names = ["DeleteQuery", "UpdateQuery"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/save.py"]
 reason = "The write queries the ported `_raw_delete` / `delete_batch` / `QuerySet.update` / `update_batch` build (ADR-0013 Decision 8); and the UPDATE of the ported `_do_update` (ADR-0014)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.compiler"
 names = ["SQLUpdateCompiler"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "`super(SQLUpdateCompiler, compiler).pre_sql_setup()`: the ported pre_sql_setup calls the next class in the compiler's MRO exactly as Django's `super()` does (the MySQL subclass included)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.constants"
 names = ["GET_ITERATOR_CHUNK_SIZE"]
 used_by = ["src/asyncopation/_django/query.py"]
 reason = "The chunk size of `delete_batch` / `update_batch` (100 pks per statement)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.query"
 names = ["Query"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/params.py"]
 reason = "`query.chain(klass=Query)`: the pk SELECT of the ported pre_sql_setup is a plain Query; a declared query recognizes the queries inside its expressions by the class (ADR-0020)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.query.Query"
@@ -1270,63 +1270,63 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/params.py"]
 reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.subqueries.UpdateQuery"
 names = ["related_updates", "related_ids", "get_related_updates", "add_update_values"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "The MTI ancestor updates of the ported pre_sql_setup / execute_sql: `related_ids` from the pk SELECT, `get_related_updates()` for the ancestor UPDATEs, `related_updates` emptied on the compiled copy (ADR-0013 Decision 8)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_not_support_combined_queries", "_for_write", "_clone"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/save.py", "src/asyncopation/_django/create.py"]
 reason = "QuerySet.update's and QuerySet.delete's combined-query check and write flag, ported in `update_query` and `delete_query_of` (`contains_queryset` makes the same check for QuerySet.contains); `update_alias` reads the write router's alias through a `_clone()` so the caller's QuerySet is not touched (ADR-0013 Decision 8; `_result_cache`, reset by `clear_result_cache`, is in the QuerySet entry above); `create` / `bulk_create` set `_for_write` where Django sets it, and the write router is asked through it (ADR-0014)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.backends.base.features.BaseDatabaseFeatures"
 names = ["update_can_self_select"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "The ported pre_sql_setup decides whether its pk SELECT must run (`must_pre_select`, MySQL) from the compile-only wrapper's features, which carry the server's (`mysql_is_mariadb` after `ensure_driver`; ADR-0013 Decision 8)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.options.Options"
 names = ["get_path_to_parent", "is_composite_pk"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "The ported pre_sql_setup: which ancestor pks the pk SELECT reads (the pk chain to each related update's model) and whether a row is the pk itself (composite pk)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.datastructures.Join"
 names = ["join_field"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.reverse_related.ForeignObjectRel"
 names = ["path_infos"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The last step's `target_fields` hold the key that prepares a constant compared with the relation, here from the other side (`RelatedLookupMixin.get_prep_lookup`, pinned); `ForeignObject` has the same attribute for its own side: its class decides whether a declared query is kept (ADR-0020)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query_utils.PathInfo"
 names = ["join_field"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "The ported pre_sql_setup: whether the path to an ancestor is a primary-key chain (then the child's pk is the ancestor's)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["connection", "query"]
 used_by = ["src/asyncopation/_django/update.py"]
 reason = "The ported pre_sql_setup runs on a probe compiler: its `query` (a clone) and its `connection`, checked to be the compile-only wrapper of the scope before its features are read (ADR-0013 Decision 8)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # -- #22 async Collector and aq().adelete() (ADR-0013 Decisions 1-6) -------------------------------
 [[internal]]
@@ -1354,7 +1354,7 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py"]
 reason = "Ported (ADR-0013 Decisions 3-6): `CollectorState` holds the Collector's state and its methods without I/O; `collect_core` is `collect` with Evaluate / BatchSize requests and the built-in handlers run inline (recognised by `classify_on_delete`, never called), and a handler of the project gets a `RecordingCollector` whose `collect`, `add_field_update`, `add_restricted_objects` and `add_dependency` have Django's signatures (ADR-0023 Decision 5); `delete_core` is `delete` with MarkForRollbackOnError / Atomic / SendSignal requests and the engine's write cores; `force_collection` is not ported"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1362,7 +1362,7 @@ module = "django.db.models.base"
 names = ["Model.delete"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
 reason = "Ported (ADR-0013 Decision 1): `check_deletable_base` and `write_alias` are its checks and its alias, `deletion.adelete` the rest around the collect and delete cores. `Model.delete` and `Model.adelete` are also compared by identity (`_django.overrides`): a model that overrides either without a declared async version is refused, because the port would bypass it (ADR-0023)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1370,7 +1370,7 @@ module = "django.db.models.fields.related"
 names = ["ForeignKey.get_default"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "Ported (ADR-0023 Decision 6): `default_value` is its rule for a default that a declared async version answered; a field class with another `get_default` is refused (`refuse_own_get_default`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1378,14 +1378,14 @@ module = "django.contrib.contenttypes.fields"
 names = ["GenericRelation"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "`is_django_generic_relation` compares a private field's `bulk_related_objects` with the class's own by identity: another one is refused, because the port would bypass it (ADR-0013 Decision 9). Imported inside the function and only when `django.contrib.contenttypes` is installed"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.contrib.contenttypes.fields"
 names = ["GenericRelation.bulk_related_objects"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "Ported (ADR-0013 Decision 9): `generic_targets` builds its QuerySet with the ContentType the collect core looked up asynchronously (`content_type_of`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1393,7 +1393,7 @@ module = "django.db.models.query"
 names = ["QuerySet.delete"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/api.py"]
 reason = "Its `queryset_only` marker: see the `[[attribute]]` row below (pinned for the canary by tests/unit/django_drift/test_deletion_drift.py). Ported (ADR-0013 Decision 1): `delete_query_of` is its preamble (checks and the delete query, which also drops `prefetch_related` lookups), `delete_queryset` the rest around the collect and delete cores"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[attribute]]
@@ -1401,28 +1401,28 @@ owner = "django.db.models.query.QuerySet"
 names = ["_earliest", "_insert", "_batched_insert"]
 used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/_django/own_reads.py"]
 reason = "Identity, not a port: `aearliest()` / `alatest()` and `abulk_create()` refuse a QuerySet class whose internal step is not Django's own function object, because the ports would bypass it (ADR-0014 Decision 2, ADR-0023 Decision 11)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["delete", "_raw_delete", "update"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/managers.py", "src/asyncopation/query/queryset.py"]
 reason = "Identity and markers, not a port (the ports are the rows above): `aq(qs).adelete()` refuses a QuerySet class whose `delete` / `adelete` / `_raw_delete` is not Django's own function object, and the collect core refuses a fast-delete QuerySet whose class overrides `_raw_delete` and a SET_NULL / SET(value) relation whose QuerySet class overrides `update`, because Django's delete would call the override the ports bypass (ADR-0013 Decision 1); `_django.managers.is_queryset_only` reads the `queryset_only` markers of `delete` / `adelete`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.deletion"
 names = ["SKIP_COLLECTION", "get_candidate_relations_to_delete"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "`SKIP_COLLECTION` (DO_NOTHING and Django 6.1's DB_CASCADE / DB_SET_NULL / DB_SET_DEFAULT) recognises the handlers the collector skips, so a new member is a drift failure, not a silent skip (ADR-0013 Decision 6); `get_candidate_relations_to_delete` is reused as it is (pure, reads `_meta`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query_utils.Q"
 names = ["create"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "The OR predicate of the ported `Collector.related_objects`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { create = "(children=None, connector=None, negated=False)" }
 
 [[attribute]]
@@ -1430,35 +1430,35 @@ owner = "django.db.models.options.Options"
 names = ["parents", "all_parents", "concrete_model", "auto_created"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/deletion/delete.py", "src/asyncopation/_django/save.py", "src/asyncopation/_django/create.py", "src/asyncopation/writes/save.py", "src/asyncopation/_django/update.py"]
 reason = "Read by the ported Collector (and `concrete_model` by the ported `contains`) as Django reads them: the parent links of a multi-table model (ADR-0013 Decision 9), `keep_parents`, the concrete models of the dependency graph, the auto-created models that get no signals; the ported `save_base` / `_save_parents` and `bulk_create`'s multi-table check (ADR-0014); `bulk_update` refuses the pk fields of `all_parents` (ADR-0014 Decision 12)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_base_manager"]
 used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/_django/relations.py"]
 reason = "`add(bulk=True)` of a reverse foreign key and a generic relation updates through it (ADR-0021). The ported `Collector.related_objects` builds the related QuerySet through the related model's base manager, as Django does (ADR-0013); so do the ported `GenericRelation.bulk_related_objects` and the query for the parents of children with deferred parent fields (Decision 9)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.backends.base.features.BaseDatabaseFeatures"
 names = ["can_return_columns_from_insert", "can_return_rows_from_bulk_insert", "can_return_rows_from_update", "requires_casted_case_in_updates"]
 used_by = ["src/asyncopation/_django/returning.py", "src/asyncopation/_django/create.py", "src/asyncopation/_django/save.py", "src/asyncopation/_django/update.py"]
 reason = "Read from the compile-only wrapper where Django's INSERT and UPDATE compilers, `_save_table`, `bulk_create` and `bulk_update` read them: whether the statement returns the generated columns, and whether the `CASE` of a `bulk_update` needs a cast (ADR-0014)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.backends.base.features.BaseDatabaseFeatures"
 names = ["can_defer_constraint_checks"]
 used_by = ["src/asyncopation/_django/deletion.py"]
 reason = "CASCADE's nullable-FK `None` update on MySQL / MariaDB, read once from the compile-only wrapper by the deletion entry function (ADR-0013 Decision 4)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.manager.Manager"
 names = ["_queryset_class"]
 used_by = ["src/asyncopation/_django/managers.py"]
 reason = "The QuerySet class `BaseManager.from_queryset()` builds a manager class from: Django keeps its `queryset_only` methods off the manager (`is_queryset_only`, ADR-0013 Decision 1)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # Reused as is: the engine's SendSignal request awaits `Signal.asend` (ADR-0013 Decision 7). Its AST
 # and those of the private helpers it calls (`_run_parallel`, `_restore_context`, covered by this
@@ -1468,7 +1468,7 @@ owner = "django.dispatch.dispatcher.Signal"
 names = ["asend", "has_listeners"]
 used_by = ["src/asyncopation/engine/runner.py", "src/asyncopation/deletion/delete.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/instances.py"]
 reason = "`has_listeners(sender)` (pinned in `REUSED` too) is what the delete core checks per instance before it yields a SendSignal, and what the ported `can_fast_delete` reads; it is `asend`'s own no-live-receiver test (ADR-0013 Decision 5). SendSignal relies on `Signal.asend`'s behaviour (ADR-0013 Decisions 7 and 10): it returns `[]` before any thread hop when no receiver is connected; the sync receivers run as one group in a single `sync_to_async` call (the only thread hop) before the async ones; the async receivers run in `_run_parallel`, `TaskGroup` children that share ONE copy of the caller's Context, copied back into the caller's context afterwards by `_restore_context` (so a receiver's `async_atomic` pin is visible to its sibling receivers, and a closed pin must never be left in it; after 6.1 they are awaited one by one in the caller's task, 5af01c5); a model with a receiver of `pre_init` or `post_init` is not plain (ADR-0017): without one `Signal.send` (pinned in `REUSED`) calls nothing"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # -- #20 writes (ADR-0014) -------------------------------------------------------------------------
 [[internal]]
@@ -1476,7 +1476,7 @@ module = "django.db.models.base"
 names = ["Model.save", "Model.save_base", "Model._save_parents", "Model._save_table", "Model._do_update", "Model._do_insert"]
 used_by = ["src/asyncopation/_django/save.py", "src/asyncopation/writes/save.py"]
 reason = "Ported (ADR-0014 Decision 4): `plan` is `save` up to `save_base`, `save_core` the rest as a generator whose signals, blocks and statements are requests. `Model.save` and `Model.asave` are also compared by identity, to find a model's own (`_django.overrides`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1484,7 +1484,7 @@ module = "django.contrib.auth.base_user"
 names = ["AbstractBaseUser.save"]
 used_by = ["src/asyncopation/_django/save.py"]
 reason = "Ported as `after_save`: what it does once `super().save()` returned (ADR-0014 Decision 2). Told by module and qualified name, never imported"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1492,14 +1492,14 @@ module = "django.contrib.auth.password_validation"
 names = ["password_changed"]
 used_by = ["src/asyncopation/_django/save.py"]
 reason = "Called by `after_save` where `AbstractBaseUser.save` calls it; imported there, for a model that has that `save`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.query"
 names = ["QuerySet.create", "QuerySet.bulk_create"]
 used_by = ["src/asyncopation/_django/create.py"]
 reason = "Ported (ADR-0014 Decisions 3 and 7): `create_target` + `new_instance` are `create` before its `save()`; `bulk_create` is cut at the `_order` query and each INSERT"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1507,7 +1507,7 @@ module = "django.db.models.query"
 names = ["QuerySet.get_or_create"]
 used_by = ["src/asyncopation/writes/api.py"]
 reason = "Ported as a coroutine (ADR-0014 Decision 12): the read, the savepoint, the creation and the second read after an IntegrityError"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1515,7 +1515,7 @@ module = "django.db.models.query"
 names = ["QuerySet.update_or_create"]
 used_by = ["src/asyncopation/writes/api.py", "src/asyncopation/_django/create.py"]
 reason = "Ported as a coroutine (ADR-0014 Decision 12); `update_or_create_fields` is its choice of `update_fields`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1523,7 +1523,7 @@ module = "django.db.models.query"
 names = ["QuerySet.bulk_update"]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/writes/bulk.py"]
 reason = "Ported (ADR-0014 Decision 12): the checks, the batch size from the compile-only wrapper, the CASE expressions, and one `update_queryset_core` per batch in an `Atomic`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1531,7 +1531,7 @@ module = "django.db.models.utils"
 names = ["resolve_callables"]
 used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/writes/api.py"]
 reason = "Called by the ported `get_or_create` / `update_or_create` where Django calls it: it runs the callables of `defaults` (user code)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 signatures = { resolve_callables = "(mapping)" }
 
 [[internal]]
@@ -1539,7 +1539,7 @@ module = "django.db.models.query"
 names = ["QuerySet._handle_order_with_respect_to", "QuerySet._batched_insert"]
 used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/writes/bulk.py"]
 reason = "Ported (ADR-0014 Decision 7): `next_orders` / `assign_orders` around the query; `batches` and the loop in `writes/bulk.py`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1547,7 +1547,7 @@ module = "django.db.models.query"
 names = ["QuerySet._insert"]
 used_by = ["src/asyncopation/_django/save.py", "src/asyncopation/_django/create.py"]
 reason = "Ported: the `InsertQuery` it builds, without running it (`insert_query`, `bulk_insert_query`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1555,7 +1555,7 @@ module = "django.db.models.query"
 names = ["QuerySet._update"]
 used_by = ["src/asyncopation/_django/save.py"]
 reason = "Ported: the `UpdateQuery` it builds, without running it (`update_query`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1563,7 +1563,7 @@ module = "django.db.models.sql.compiler"
 names = ["SQLInsertCompiler.execute_sql", "SQLUpdateCompiler.execute_returning_sql"]
 used_by = ["src/asyncopation/_django/returning.py"]
 reason = "Ported (ADR-0014 Decision 5): split around `cursor.execute()` into `statement` and `returned_rows`; one statement, as all our backends have `has_bulk_insert`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1571,77 +1571,77 @@ module = "django.db.models.sql.subqueries"
 names = ["InsertQuery"]
 used_by = ["src/asyncopation/_django/save.py", "src/asyncopation/_django/create.py", "src/asyncopation/_django/returning.py"]
 reason = "The query the ported `_insert` builds; `returning` tells an INSERT from an UPDATE by it"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.constants"
 names = ["OnConflict"]
 used_by = ["src/asyncopation/_django/create.py"]
 reason = "Whether a `bulk_create` INSERT returns columns depends on its conflict option (ported `_batched_insert`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.expressions"
 names = ["DatabaseDefault"]
 used_by = ["src/asyncopation/_django/save.py"]
 reason = "A pk with a database default is not set by the ported `_save_table`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.base.Model"
 names = ["_prepare_related_fields_for_save", "_validate_force_insert", "_assign_returned_values", "_get_pk_val"]
 used_by = ["src/asyncopation/_django/save.py", "src/asyncopation/writes/save.py", "src/asyncopation/_django/update.py"]
 reason = "Called on the instance exactly where `save` / `save_base` / `_save_table` call them (an override is honoured, ADR-0014 Decision 2); no I/O, AST pinned in `REUSED`; the first also by the ported `bulk_update`, for the fields it writes (ADR-0014 Decision 12)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.options.Options"
 names = ["_non_pk_concrete_field_names", "_reverse_one_to_one_field_names", "db_returning_fields", "local_concrete_fields", "auto_field", "order_with_respect_to", "select_on_save"]
 used_by = ["src/asyncopation/_django/save.py", "src/asyncopation/_django/create.py", "src/asyncopation/writes/save.py"]
 reason = "Read by the ported `save`, `_save_table`, `_do_update`, `create` and `bulk_create` as Django reads them"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"
 names = ["_prepare_for_bulk_create", "_check_bulk_create_options", "_extract_model_params"]
 used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/writes/bulk.py", "src/asyncopation/writes/api.py"]
 reason = "Called as they are: the first two by the `bulk_create` cores (the second inside `compile_scope`: it reads the connection's features), the third by the ported `get_or_create`; no I/O, AST pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLInsertCompiler"
 names = ["returning_fields"]
 used_by = ["src/asyncopation/_django/returning.py"]
 reason = "Set before `as_sql()` as `execute_sql` sets it, and read back to convert the returned rows"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.Field"
 names = ["pre_save", "get_filter_kwargs_for_object"]
 used_by = ["src/asyncopation/_django/save.py"]
 reason = "`read_by` and `order_attnames` name the attributes these methods read on the instance, so that a deferred one is loaded before Django calls them (ADR-0014 Decision 6): `get_filter_kwargs_for_object` of `GenericForeignKey` too. AST pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.DateField"
 names = ["pre_save"]
 used_by = ["src/asyncopation/_django/save.py"]
 reason = "Sets an `auto_now` / `auto_now_add` value without reading it, else `Field.pre_save`: `read_by` leaves such a field out (ADR-0014 Decision 6). AST pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.DateTimeField"
 names = ["pre_save"]
 used_by = ["src/asyncopation/_django/save.py"]
 reason = "Sets an `auto_now` / `auto_now_add` value without reading it, else `Field.pre_save`: `read_by` leaves such a field out (ADR-0014 Decision 6). AST pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.TimeField"
 names = ["pre_save"]
 used_by = ["src/asyncopation/_django/save.py"]
 reason = "Sets an `auto_now` / `auto_now_add` value without reading it, else `Field.pre_save`: `read_by` leaves such a field out (ADR-0014 Decision 6). AST pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # -- Django's own connections inside an open block (ADR-0016) ---------------------------------------
 [[internal]]
@@ -1649,14 +1649,14 @@ module = "django.db.backends.signals"
 names = ["connection_created"]
 used_by = ["src/asyncopation/_django/guard.py"]
 reason = "Documented signal of a module that is not. It hands over each `DatabaseWrapper` Django connects, in the connecting thread and before the first statement, so the check on Django's connections needs no `django.db.connections` (ADR-0016 Decision 1)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.backends.base.base.BaseDatabaseWrapper"
 names = ["execute_wrappers"]
 used_by = ["src/asyncopation/_django/guard.py"]
 reason = "The list behind the public `connection.execute_wrapper()`, whose exit pops the LAST entry and whose first entry is the outermost: the check is inserted at index 0 (ADR-0016 Decision 2). Both facts are pinned with Django's own connection in tests/unit/connection/test_django_guard.py"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # -- Instances of a plain model (#118, ADR-0017) -----------------------------------------------------
 [[internal]]
@@ -1664,14 +1664,14 @@ module = "django.db.models.base"
 names = ["ModelState"]
 used_by = ["src/asyncopation/_django/instances.py"]
 reason = "The `_state` of an instance built without `Model.__init__`, which creates it the same way; `adding`, `db` and `fetch_mode` are set as `Model.from_db` sets them"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.base"
 names = ["Model.__init__", "Model.from_db"]
 used_by = ["src/asyncopation/_django/instances.py"]
 reason = "Ported for an instance built from a row of a model on which nothing can observe the difference (`_is_plain`): `_state`, then the loaded values in field order. Both are also compared by identity to tell an override. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1679,7 +1679,7 @@ module = "django.db.models.fields.related_descriptors"
 names = ["ForeignKeyDeferredAttribute"]
 used_by = ["src/asyncopation/_django/instances.py"]
 reason = "With `DeferredAttribute`, the only field descriptors of a plain model: on a new instance, whose relation cache is empty, its `__set__` (AST pinned in `REUSED`) writes `__dict__` and, for a value that is not None, creates the empty `_state.fields_cache` by asking it"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # -- ASGI handler and middlewares (#119, ADR-0018) ---------------------------------------------------
 [[internal]]
@@ -1687,14 +1687,14 @@ module = "django.core.handlers.asgi"
 names = ["ASGIHandler", "get_script_prefix"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "Base class of our handler, and the helper the ported `handle` calls"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.core.handlers.asgi"
 names = ["ASGIHandler.handle"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "Ported: `request_started`, `request_finished` and `response.close()` start a thread only when a connection of Django, another receiver, a cache or something to close needs it. AST pinned by tests/unit/django_drift/test_ported_functions_drift.py"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1702,14 +1702,14 @@ module = "django.http.response"
 names = ["HttpResponseBase"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "`close` by identity: an overridden or replaced one runs in the thread"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.http.response"
 names = ["HttpResponseBase.close"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "Ported without its signal (`_close_here`), whose receivers have nothing to do then. AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[attribute]]
@@ -1717,63 +1717,63 @@ owner = "django.http.response.HttpResponseBase"
 names = ["_resource_closers", "_handler_class"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "What `close()` closes (`request.close` only, otherwise the thread) and the sender of `request_finished`, both set by `BaseHandler`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.http.request.HttpRequest"
 names = ["_files"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "Set once a form was parsed: `HttpRequest.close()` closes the uploaded files in it, which may be temporary files, so a request with one is closed in the thread"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.dispatch.dispatcher.Signal"
 names = ["_live_receivers"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.core.signals"
 names = ["*"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "`request_started` / `request_finished`, documented signals of a module that is not"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.core.cache"
 names = ["caches"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "`caches.all(initialized_only=True)`: the caches of the request, whose `close()` runs at its end"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.core.cache.backends.base"
 names = ["BaseCache"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "`close` by identity: a backend that overrides it is closed in the thread"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.urls"
 names = ["set_script_prefix", "set_urlconf"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "What `handle` and the `reset_urlconf` receiver call"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.core.handlers.base"
 names = ["BaseHandler"]
 used_by = ["src/asyncopation/_django/threads.py"]
 reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's, called with `settings.MIDDLEWARE` replaced for the call"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.utils.deprecation"
 names = ["MiddlewareMixin.__acall__"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Ported: `process_request` and `process_response` run on the event loop unless the class says that they may block. AST pinned"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 ported = true
 
 [[internal]]
@@ -1781,70 +1781,70 @@ module = "django.middleware.security"
 names = ["SecurityMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Base class of ours, whose methods run on the event loop: headers only (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.middleware.common"
 names = ["CommonMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Base class of ours, whose methods run on the event loop: headers and the URLconf (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.middleware.csrf"
 names = ["CsrfViewMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Base class of ours, whose methods run on the event loop: cookies; the check of an unsafe method runs in the thread (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.middleware.clickjacking"
 names = ["XFrameOptionsMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Base class of ours, whose methods run on the event loop: a header (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.middleware.csp"
 names = ["ContentSecurityPolicyMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Base class of ours, whose methods run on the event loop: headers (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.contrib.sessions.middleware"
 names = ["SessionMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.contrib.messages.middleware"
 names = ["MessageMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Base class of ours, whose methods run on the event loop: creates the storage without reading it; storing runs in the thread (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.http.request.HttpRequest"
 names = ["_stream"]
 used_by = ["src/asyncopation/_django/handler.py"]
 reason = "The body, which `ASGIRequest.close()` closes: a `SpooledTemporaryFile` whose `_rolled` says that it is a file on disk, as `ASGIHandler.read_body` reads it; then it is closed in the thread"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.contrib.messages.storage.base.BaseStorage"
 names = ["used", "added_new"]
 used_by = ["src/asyncopation/_django/middleware.py"]
 reason = "Whether `update()` has something to store; a storage that is not Django's always runs in the thread"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.contrib.auth.middleware"
 names = ["AuthenticationMiddleware"]
 used_by = ["src/asyncopation/_django/auth_middleware.py"]
 reason = "Base class of ours: `request.user` and `request.auser` are prepared, not loaded (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 # -- Declared queries (#121, ADR-0020) ---------------------------------------------------------------
 [[internal]]
@@ -1852,63 +1852,63 @@ module = "django.db.models.expressions"
 names = ["BaseExpression", "Col", "OrderBy"]
 used_by = ["src/asyncopation/_django/params.py", "src/asyncopation/_django/prefetch.py"]
 reason = "`Col(join_table, field)` is the join key a many-to-many prefetch selects after Django 6.1, as Django does there (6.1: `extra(select=...)`, #105). An `OrderBy` has the type of what it orders by and runs none of its field's code. `Param` is an expression, so that `filter()` keeps it; a `Param` is only compared with a `Col`. The SQL of Django's own expressions depends on the expression, the server and nothing else, but for `TimezoneMixin` and queries with a compiler of their own"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.lookups"
 names = ["Exact", "Lookup"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The comparisons a `Param` can be in are the ones of this module: their SQL reads the value in `process_rhs`, which is run for every value, and otherwise only for a boolean column, which is refused (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fields.related_lookups"
 names = ["*"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The comparisons of a foreign key, as above (AST pinned in `REUSED`)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.datastructures"
 names = ["Join"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "A join calls `get_extra_restriction()` of its relation when it is compiled: a declared query that joins along a relation class of the project is compiled at every evaluation"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.functions.datetime"
 names = ["TimezoneMixin"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "Its SQL names the active time zone: a declared query with one is compiled at every evaluation"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.expressions.BaseExpression"
 names = ["_output_field_or_none"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The field whose methods compiling the expression calls: a query that runs those of a project's field is compiled at every evaluation (ADR-0020 Decision 6)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.query.Query"
 names = ["combined_queries"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The arms of a union, read to find every `Param` when a query is declared (ADR-0020 Decision 3)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["compile", "qualify"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "`compile` is replaced on one compiler during its `as_sql()`, to see every expression it compiles; those of an inner query go through another compiler, so a query with a filter on a window function (`qualify`) or a `combinator` is compiled at every evaluation (ADR-0020 Decision 6). AST of `compile` and `get_qualify_sql` pinned in `REUSED`"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.query"
 names = ["RawQuerySet"]
 used_by = ["src/asyncopation/_django/raw.py", "src/asyncopation/_django/query.py"]
 reason = "`aq()` recognises and clones the object `raw()` returns (`_clone()`, the fetch mode set in place on the clone, ADR-0022); `runs_a_query` recognises one among the objects given to `aprefetch_related_objects()`: iterating it would run its query synchronously (ADR-0010 Decision 6)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.query"
@@ -1916,18 +1916,18 @@ names = ["RawModelIterable"]
 used_by = ["src/asyncopation/_django/raw.py"]
 reason = "`RawModelIterable.__iter__`, `RawQuerySet.resolve_model_init_order`, `RawQuerySet.columns` and `RawQuerySet.model_fields` are ported in `instances`, around the driver's rows and column names (ADR-0022)"
 ported = true
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.sql.query"
 names = ["RawQuery"]
 used_by = ["src/asyncopation/_django/raw.py"]
 reason = "`RawQuery._execute_query` (the adaptation of the parameters) and `RawQuery.get_columns` are ported in `statement` and `instances`; the class is imported to refuse a subclass, and the object never executes (ADR-0022)"
-verified_against = "6.1.3"
+verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.query.RawQuerySet"
 names = ["_result_cache", "_prefetch_done", "_prefetch_related_lookups", "_fetch_mode", "_clone"]
 used_by = ["src/asyncopation/_django/raw.py", "src/asyncopation/_django/query.py"]
 reason = "Read and written as those of a QuerySet: the rows, the lookups that still have to run, the mode of the instances (ADR-0022); `_clone()` drops the mode, so it is set on the clone; `runs_a_query` reads them as `RawQuerySet._fetch_all` does"
-verified_against = "6.1.3"
+verified_against = "6.1.4"

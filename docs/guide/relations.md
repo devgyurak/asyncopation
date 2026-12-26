@@ -57,8 +57,8 @@ Reverse foreign keys, many-to-many and `GenericRelation` raise `TypeError`: eval
 
 As in Django:
 
-- **A foreign key:** alone, `DoesNotExist`. With peers the relation is cached as None: Django 6.1.3 returns
-  None on that read and raises on the next, 6.1.4 raises on both.
+- **A foreign key:** alone, `DoesNotExist`. With peers the relation is cached as None, and
+  that read and the next ones raise `RelatedObjectDoesNotExist`.
 - **A generic foreign key:** None, never `DoesNotExist`. A missing `ContentType` row raises `ContentType.DoesNotExist`; it is
   not created.
 - **A deferred field:** `DoesNotExist`. A peer whose row is gone stays deferred.

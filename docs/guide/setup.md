@@ -10,7 +10,7 @@ pip install "django-asyncopation[mysql]"        # asyncmy, for MySQL and MariaDB
 psycopg needs the PostgreSQL client library (libpq) on the machine; `pip install "psycopg[binary]"` brings its own.
 On MySQL and MariaDB Django needs `mysqlclient` as before, see [MySQL and MariaDB](mysql.md).
 
-Requirements: Python 3.12+, Django 6.1, asgiref 3.13+, an ASGI server that sends lifespan events (uvicorn,
+Requirements: Python 3.12+, Django 6.1 (6.1.4 or later), asgiref 3.13+, an ASGI server that sends lifespan events (uvicorn,
 hypercorn, granian) or [django-bolt](api-frameworks.md#django-bolt). The `ENGINE` in `DATABASES` stays Django's own.
 
 Use such a server in development too: `uvicorn mysite.asgi:application --reload`. Django's `manage.py runserver` is WSGI: each

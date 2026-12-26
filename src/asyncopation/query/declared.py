@@ -8,6 +8,7 @@ from typing import Any
 
 from asyncopation._django import params as dp
 from asyncopation._django import query as dq
+from asyncopation._django.own_reads import refuse_own_reads
 from asyncopation._django.params import Param
 from asyncopation.engine.declared import Declared
 from asyncopation.query.queryset import aq
@@ -25,22 +26,25 @@ def declare(queryset: Any) -> DeclaredQuery:
 
     ``queryset`` is a QuerySet, a manager or what ``aq()`` / ``aobjects`` give. It is copied and stays as it is
     now: a manager whose ``get_queryset()`` depends on the request does so only for this call."""
-    return DeclaredQuery(copy.copy(aq(queryset)).queryset)
+    wrapper = copy.copy(aq(queryset))
+    return DeclaredQuery(wrapper.queryset, wrapper._manager)
 
 
 class DeclaredQuery:
     """What :func:`declare` returns. Every method takes one keyword argument for each ``Param`` and gives what the
     method of the same name gives for the QuerySet with those values; nothing is cached but the SQL."""
 
-    def __init__(self, queryset: Any) -> None:
+    def __init__(self, queryset: Any, manager: Any = None) -> None:
         dq.iterable_kind(queryset)  # refuse unsupported iterables before any I/O
         self._names = dp.param_names(queryset)
         self._model = queryset.model
         self._all = Declared(queryset)
+        self._manager = manager
 
     # At the first call: Django refuses `get()` or `first()` of some QuerySets it evaluates.
     @cached_property
     def _get(self) -> tuple[Declared, int | None]:
+        refuse_own_reads(self._manager, self._all.queryset, "get", "aget() of a declared query")
         clone = dq.get_clone(self._all.queryset, (), {})
         # On a server that cannot limit `SELECT ... FOR UPDATE` (none of ours) Django would leave it out.
         limit = dq.get_limit(clone, supports_limit=True)
@@ -48,6 +52,7 @@ class DeclaredQuery:
 
     @cached_property
     def _first(self) -> Declared:
+        refuse_own_reads(self._manager, self._all.queryset, "first", "afirst() of a declared query")
         return Declared(dq.first_queryset(self._all.queryset)[:1])
 
     def __repr__(self) -> str:

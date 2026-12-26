@@ -58,6 +58,7 @@ __all__ = [
     "bulk_insert_query",
     "check_bulk_create",
     "create_target",
+    "inner_steps",
     "insert_fields",
     "manager_kind",
     "new_instance",
@@ -72,21 +73,24 @@ __all__ = [
 ]
 
 
-# -- what may not be created this way (ADR-0014 Decision 2) ---------------------------------------------
+# -- what a call of the project's own code would skip (ADR-0014 Decision 2, ADR-0023) --------------------
 # Per name: the internal steps Django's version runs on ``self``, which may not be overridden, and the public
-# methods it calls there, which may have an async version (ADR-0023).
+# methods it calls there, which may have an async version and are looked at before anything runs. (The port of a
+# read looks at the ``get()`` or ``exists()`` it calls when it gets there: Django may raise or answer before.)
 _STEPS: dict[str, tuple[str, ...]] = {
     "create": (),
     "bulk_create": ("_insert", "_batched_insert"),
     "update": (),
     "bulk_update": (),
-    "get_or_create": ("get",),
-    "update_or_create": ("get",),
+    "get_or_create": (),
+    "update_or_create": (),
     "delete": ("_raw_delete",),
+    "earliest": ("_earliest",),
+    "latest": ("_earliest",),
 }
 _CALLS: dict[str, tuple[str, ...]] = {
     "bulk_update": ("update",),
-    "get_or_create": ("create",),
+    "get_or_create": ("get", "create"),
     "update_or_create": ("get_or_create",),
 }
 # What a related manager defines itself: it adds its relation to the arguments.
@@ -104,6 +108,11 @@ GENERIC = (
     "django.contrib.contenttypes.fields",
     "create_generic_related_manager.<locals>.GenericRelatedObjectManager",
 )
+
+
+def inner_steps(name: str) -> tuple[str, ...]:
+    """The internal steps of Django's ``<name>()`` that a QuerySet class may not override."""
+    return _STEPS.get(name, ())
 
 
 def manager_kind(manager: Any) -> tuple[str, str]:
@@ -159,7 +168,7 @@ def version_layer(
             return Version(Layer.QUERYSET, goes_on(behind, queryset))
     elif queryset_version(queryset, name, what):
         return Version(Layer.QUERYSET)
-    for step in _STEPS[name]:
+    for step in inner_steps(name):
         if getattr(type(queryset), step) is not vars(QuerySet)[step]:
             raise NotImplementedError(
                 f"{what}: {type(queryset).__qualname__} overrides {step}(), which asyncopation's port of Django's"
@@ -189,13 +198,18 @@ def _behind(classes: tuple[type, ...], name: str, stop: Any, base: Base) -> type
 
 def _check_calls(queryset: Any, name: str, what: str) -> None:
     for called in _CALLS.get(name, ()):
-        if not queryset_version(queryset, called, f"{what} runs a{called}()"):
+        inner_read = called == "get"
+        if not queryset_version(
+            queryset, called, f"{what} runs a{called}()", inner_read=inner_read
+        ):
             _check_calls(queryset, called, what)
 
 
-def queryset_version(queryset: Any, name: str, what: str = "") -> bool:
-    """Whether the class of ``queryset`` has a declared ``a<name>()``; refuses what would be skipped."""
-    return has_version(type(queryset).__mro__, name, _is_django_s, what or f"a{name}()")
+def queryset_version(queryset: Any, name: str, what: str = "", *, inner_read: bool = False) -> bool:
+    """Whether the class of ``queryset`` has a declared ``a<name>()``; refuses what would be skipped.
+    ``inner_read`` is that of ``has_version``."""
+    classes = type(queryset).__mro__
+    return has_version(classes, name, _is_django_s, what or f"a{name}()", inner_read=inner_read)
 
 
 def _manager_classes(manager: Any, name: str) -> tuple[type, ...]:

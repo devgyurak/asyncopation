@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/writing.md source-sha256=133e9eaa109c -->
+<!-- i18n: source=docs/guide/writing.md source-sha256=6e800ed0e4ad -->
 # 쓰기와 삭제
 
 ## 만들고 저장하기
@@ -137,6 +137,7 @@ class SoftDeleteQuerySet(models.QuerySet):
   적지 않으면 버전을 건너뛰게 되므로 `NotImplementedError`가 난다. 메서드를 가리는 데코레이터(`functools.wraps`가 없는 것, `functools.partialmethod`) 아래의 메서드에서도 마찬가지다. `asave_base()`와 `adelete_base()`도 `behind=`를 받는다.
 - 직접 만든 버전을 건너뛰는 것은 그 쓰기뿐이다. `aq_base(self).filter(...)`는 다시 보통의 `aq()`다.
 - 버전이 없는 오버라이드는 아무것도 쓰기 전에 `NotImplementedError`로 거부된다. 오버라이드한 클래스보다 위의 기반 클래스에만 버전이 있어도 그렇다.
+- `count()`와 `acount()` 같은 [읽기 메서드](reading-KO.md#count나-get을-오버라이드한-queryset-클래스)에도 모두 똑같이 적용된다.
 
 ## 관계에 넣고 빼기
 

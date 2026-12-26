@@ -10,7 +10,7 @@
   and [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 4 (no async copies of Django's functions: here
   the synchronous methods of Django's middlewares are called, not copied; ported are `ASGIHandler.handle`, `MiddlewareMixin.__acall__` and
   `HttpResponseBase.close` without its signal). The marks in those ADRs were added when this one was accepted (2026-12-25).
-- Amended: 2026-12-26 (#105, PR #149) - Decision 4 (asgiref 3.14 was read as well); no decision changes; approved by: to be confirmed in the PR review; architect verdict: APPROVE (architect review 2026-12-26)
+- Amended: 2026-12-26 (#105, PR #149) - Decision 4 (asgiref 3.14 was read as well); no decision changes; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE (architect review 2026-12-26)
 
 ## Context
 Our queries need no thread, but the request around them does. Django's `ASGIHandler` gives every request a thread of its

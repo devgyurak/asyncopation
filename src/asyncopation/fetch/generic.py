@@ -2,13 +2,13 @@
 
 ``fetch_one_core`` is ``GenericForeignKeyDescriptor.fetch_one`` (the content type on a cold cache,
 then the target) and ``fetch_many_core`` its ``fetch_many`` (the prefetch core: one
-query per content type). Both yield only ``Evaluate`` and are driven by
+query per content type). Both yield only ``Evaluate`` (and an ``Await`` for the project's own ``aget()``) and are driven by
 ``engine.runner.run_scopeless_core``; their pure halves live in ``asyncopation._django.generic``.
 """
 
 # Ported from django/contrib/contenttypes/fields.py::GenericForeignKeyDescriptor.fetch_one, GenericForeignKeyDescriptor.fetch_many @ 6.1.3
 # Changes: `get_content_type` is `content_type_core` (one `Evaluate` on a cache miss) and
-# `ct.get_object_for_this_type` is `get_core` (one `Evaluate`); the target's own ContentType is
+# `ct.get_object_for_this_type` is `get_core` (one `Evaluate`, or an `Await` of the declared `aget()`); the target's own ContentType is
 # cached on its alias before the assignment (Decision 7); the assignment re-checks the key and the
 # cache entry (Decision 8), and `fetch_one` returns whether it assigned. `fetch_many` gets the
 # missing instances from its caller and passes `FETCH_RAISE_PEERS` to the prefetch core (Decision 3).

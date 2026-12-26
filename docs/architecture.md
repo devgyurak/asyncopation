@@ -200,7 +200,7 @@ runs the `refresh_from_db` subset's `get()` and its write-back (which replaces o
 relation caches it covers even when another task set them during the await, ADR-0010 Decision 8's
 exception; the value is then read through the class attribute, so `FileDescriptor` wraps it). For a relation: `fetch_many_core` (the prefetch core over the live
 peers whose relation is missing) when `AFETCH_PEERS` finds more than one live peer, else
-`fetch_one_core` (one `get_core`). The statements run on `current_executor` of the QuerySet's alias.
+`fetch_one_core` (one `get_core`; the project's own `aget()` or `ain_bulk()` is an `Await`). The statements run on `current_executor` of the QuerySet's alias.
 After the many-path, or a one-path load that assigned, the cache is read as Django's `__get__` reads
 it after `fetch()`; when another task changed the instance's key during the await (the load then
 left it uncached, or that task cached a relation for the new key), or cached the relation during a
@@ -250,6 +250,9 @@ Declared async versions (#132, [ADR-0023](adr/0023-declared-async-overrides.md))
 `async_version_of` for a function) and finds the version of a method in a list of classes, or raises the refusal that names the way out. `_django.create.version_layer`
 gives a write its layers in Django's order (generated related manager, manager class, QuerySet class, port), and `aq_base()`, `asave_base()` and `adelete_base()` go on
 behind the class the call is written in, as `super()` does: `versions.next_version` finds the class by the code of the calling frame, or takes the one named with `behind=`, and looks for the next version behind it.
+The read methods have the same layers (#147, Decision 11): `_django.own_reads` first compares the methods of the class with Django's, which is all that a plain QuerySet costs, and
+asks `version_layer` only when one differs. The deferred keys that a prefetch or a write loads with one query refuse a class with its own `get()`. The calls that Django makes inside a read (`get()` of `earliest()`, `afetch()` and `arefresh_from_db()`, `exists()` of `contains()`,
+`in_bulk()` for deferred fields) go through `own_read`; in a core they are an `Await`.
 
 Saving (#20, [ADR-0014](adr/0014-async-writes.md)): `asave(obj)` first refuses, when called, a model whose
 own `save()` or whose override of a step of it the port would skip; a model with an `asave()` marked by
@@ -308,8 +311,8 @@ never runs; partially superseding ADR-0009 Decision 3 step 4), and
 `adelete()` on the wrapper of a manager itself (`aq(Model.objects)`) raises `AttributeError`.
 `engine.cores` holds the cores of `Query.get_count` / `has_results` / `get_aggregation`, whose
 Django-side halves are ported without their I/O in `_django.aggregation` (split at the I/O seam,
-ADR-0007 Decision 5), and `get_core`, `QuerySet.get` as a scopeless core (one `Evaluate`; with a
-`missing` sentinel, no row returns it instead of raising `DoesNotExist`; the pure halves
+ADR-0007 Decision 5), and `get_core`, `QuerySet.get` as a scopeless core (one `Evaluate`, or an `Await` of the declared `aget()` of the class; with a
+`NoRow` as `missing`, no row returns one instead of raising `DoesNotExist`; the pure halves
 `get_clone` / `get_limit` / `get_result` / `does_not_exist` in `_django.query`, shared with
 `engine.read` and `fetch.forward`);
 `engine.read` follows `QuerySet.get` / `first` / `count` / `exists` (result-cache

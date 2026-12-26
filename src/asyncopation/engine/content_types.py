@@ -15,12 +15,10 @@ from django.db.models import FETCH_ONE  # ty: ignore[missing-module-member] - mi
 
 from asyncopation._django import contenttypes
 from asyncopation._django.contenttypes import LoadContentType
-from asyncopation.engine.cores import get_core
+from asyncopation.engine.cores import NoRow, get_core
 from asyncopation.engine.runner import Core
 
 __all__ = ["cache_target_types", "content_type_core"]
-
-_MISSING = object()
 
 
 def content_type_core(found: Any) -> Core[Any]:
@@ -29,7 +27,7 @@ def content_type_core(found: Any) -> Core[Any]:
     if not isinstance(found, LoadContentType):
         return found
     ct = yield from _load(found)
-    if ct is _MISSING:
+    if isinstance(ct, NoRow):
         raise contenttypes.missing_row(found)
     return contenttypes.store(found, ct)
 
@@ -42,13 +40,11 @@ def cache_target_types(targets: Iterable[Any], for_concrete_model: bool) -> Core
         found = contenttypes.for_model(alias, model, for_concrete_model)
         if isinstance(found, LoadContentType):
             ct = yield from _load(found)
-            if ct is not _MISSING:
+            if not isinstance(ct, NoRow):
                 contenttypes.store(found, ct)
 
 
 def _load(load: LoadContentType) -> Core[Any]:
-    return (
-        yield from get_core(
-            load.content_types.get_queryset(), (), load.lookup, missing=_MISSING, mode=FETCH_ONE
-        )
-    )
+    queryset = load.content_types.get_queryset()
+    missing = NoRow(queryset.model)
+    return (yield from get_core(queryset, (), load.lookup, missing=missing, mode=FETCH_ONE))

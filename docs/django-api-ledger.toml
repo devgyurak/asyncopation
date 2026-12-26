@@ -347,7 +347,7 @@ ported = true
 module = "django.db.models.query"
 names = ["QuerySet.get", "QuerySet.first", "QuerySet.count", "QuerySet.exists", "RelatedPopulator.populate"]
 used_by = ["src/asyncopation/engine/read.py", "src/asyncopation/_django/query.py", "src/asyncopation/engine/cores.py", "src/asyncopation/fetch/forward.py"]
-reason = "Ported: aget / afirst / acount / aexists follow these methods; `engine.cores.get_core` is `get()` as a scopeless core for the `afetch()` fetchers (one `Evaluate`; a select-for-update QuerySet is refused, ADR-0010 Decision 2; with `missing`, no row returns that sentinel instead of raising, and the forward `fetch_one` core raises `get()`'s no-row error itself after its Decision 8 re-check (`_django.query.does_not_exist`), ADR-0010 Decision 8) (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut). `RelatedPopulator.populate` (`_django.query._populate`) replaces the method on the populators of a model that overrides `from_db()` so that a None it returns is not added to the peers list (Django's raises TypeError under a mode that tracks peers; #15, ADR-0006 Decision 4)"
+reason = "Ported: aget / afirst / acount / aexists follow these methods; `engine.cores.get_core` is `get()` as a scopeless core for the `afetch()` fetchers (one `Evaluate`, or the declared `aget()` of the class, ADR-0023 Decision 11; a select-for-update QuerySet is refused, ADR-0010 Decision 2; with `missing`, no row returns that sentinel instead of raising, and the forward `fetch_one` core raises `get()`'s no-row error itself after its Decision 8 re-check (`_django.query.does_not_exist`), ADR-0010 Decision 8) (get(): MAX_GET_RESULTS limit, `select_for_update` limit decision and the DoesNotExist / MultipleObjectsReturned messages; first(): pk ordering; count / exists: the result-cache shortcut). `RelatedPopulator.populate` (`_django.query._populate`) replaces the method on the populators of a model that overrides `from_db()` so that a None it returns is not added to the peers list (Django's raises TypeError under a mode that tracks peers; #15, ADR-0006 Decision 4)"
 verified_against = "6.1.3"
 ported = true
 
@@ -894,7 +894,7 @@ ported = true
 module = "django.db.models.query"
 names = ["QuerySet.last", "QuerySet._earliest", "QuerySet.earliest", "QuerySet.latest", "QuerySet.contains", "QuerySet.aggregate"]
 used_by = ["src/asyncopation/_django/reads.py"]
-reason = "Ported up to their evaluation, which `engine/read.py` runs: `alast`, `aearliest`, `alatest` (through the ported `get()`), `acontains` (through the ported `exists()`) and `aaggregate` (through the ported `get_aggregation`). AST pinned"
+reason = "Ported up to their evaluation, which `engine/read.py` runs: `alast`, `aearliest`, `alatest` (through the ported `get()` or the declared `aget()` of the class), `acontains` (through the ported `exists()` or the declared `aexists()`) and `aaggregate` (through the ported `get_aggregation`). AST pinned"
 verified_against = "6.1.3"
 ported = true
 
@@ -1395,6 +1395,13 @@ used_by = ["src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/ap
 reason = "Its `queryset_only` marker: see the `[[attribute]]` row below (pinned for the canary by tests/unit/django_drift/test_deletion_drift.py). Ported (ADR-0013 Decision 1): `delete_query_of` is its preamble (checks and the delete query, which also drops `prefetch_related` lookups), `delete_queryset` the rest around the collect and delete cores"
 verified_against = "6.1.3"
 ported = true
+
+[[attribute]]
+owner = "django.db.models.query.QuerySet"
+names = ["_earliest", "_insert", "_batched_insert"]
+used_by = ["src/asyncopation/_django/create.py", "src/asyncopation/_django/own_reads.py"]
+reason = "Identity, not a port: `aearliest()` / `alatest()` and `abulk_create()` refuse a QuerySet class whose internal step is not Django's own function object, because the ports would bypass it (ADR-0014 Decision 2, ADR-0023 Decision 11)"
+verified_against = "6.1.3"
 
 [[attribute]]
 owner = "django.db.models.query.QuerySet"

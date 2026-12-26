@@ -74,7 +74,8 @@ branch only gets a failed check (`pr-target.yml`):
 CI (`ci.yml`) runs on every pull
 request and on pushes to `develop` and `main`, so back-merges and bypass merges are checked too. Its `proxy` job
 (measurements and part of the suite behind PgBouncer and ProxySQL, ADR-0015) runs on those pushes and on
-pull requests labelled `proxy`: label one that touches `drivers/`, `connection/` or the proxy services. Commit/PR titles use one prefix:
+pull requests labelled `proxy`: label one that touches `drivers/`, `connection/` or the proxy services. Its `oracle` job
+runs the Oracle driver tests on Oracle Database Free 23 (ADR-0024). Commit/PR titles use one prefix:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (the `commit` skill).
 
 ## 3. Sub-agents

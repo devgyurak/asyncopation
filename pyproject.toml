@@ -36,6 +36,7 @@ Changelog = "https://github.com/devgyurak/asyncopation/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 postgresql = ["psycopg[pool]>=3.3"]
 mysql = ["asyncmy>=0.3.0,<0.4", "cryptography>=44"]
+oracle = ["oracledb>=26.2,<26.3"]
 
 [dependency-groups]
 dev = [
@@ -173,15 +174,21 @@ source_modules = ["asyncopation.compile"]
 forbidden_modules = ["asyncopation.drivers", "asyncopation.connection", "asyncopation.transaction"]
 
 [[tool.importlinter.contracts]]
-name = "postgresql and mysql drivers are independent"
+name = "the drivers are independent"
 type = "independence"
-modules = ["asyncopation.drivers.postgresql", "asyncopation.drivers.mysql"]
+modules = ["asyncopation.drivers.postgresql", "asyncopation.drivers.mysql", "asyncopation.drivers.oracle"]
 
 [[tool.importlinter.contracts]]
 name = "only the ASGI handler sends a call to the thread of the request (ADR-0018)"
 type = "protected"
 protected_modules = ["asyncopation._django.threads"]
 allowed_importers = ["asyncopation._django.handler", "asyncopation._django.middleware"]
+
+[[tool.importlinter.contracts]]
+name = "only the Oracle driver prepares statements with Django's Oracle cursor (ADR-0024)"
+type = "protected"
+protected_modules = ["asyncopation._django.oracle_params"]
+allowed_importers = ["asyncopation.drivers.oracle"]
 
 [[tool.importlinter.contracts]]
 name = "public errors import nothing (import asyncopation stays light)"

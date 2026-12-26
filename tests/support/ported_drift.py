@@ -66,6 +66,7 @@ _RELATED = "db/models/fields/related.py"
 _QUERY_UTILS = "db/models/query_utils.py"
 _GENERIC = "contrib/contenttypes/fields.py"
 _CONTENT_TYPES = "contrib/contenttypes/models.py"
+_ORACLE = "db/backends/oracle/base.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
@@ -85,6 +86,18 @@ MOVED: dict[tuple[str, str], tuple[str, str]] = {
 # (path below the django package, qualified name) -> the reviewed digests of its AST, the ledger's
 # `verified_against` version first.
 PORTED: Pins = {
+    # The Oracle driver (ADR-0024, `_django/oracle_params.py`, `drivers/oracle/`).
+    (_ORACLE, "FormatStylePlaceholderCursor.execute"): ("32d9b079c9663ba1",),
+    (_ORACLE, "FormatStylePlaceholderCursor.executemany"): ("ee09b7dfb794e2ce",),
+    (_ORACLE, "DatabaseWrapper.init_connection_state"): ("6b42fb3219e31d26",),
+    (_ORACLE, "DatabaseWrapper.get_connection_params"): ("8e801e80241918c3",),
+    (_ORACLE, "DatabaseWrapper.get_new_connection"): ("e8378a41b0fba4a1",),
+    (_ORACLE, "wrap_oracle_errors"): ("79cc9cbb9df52a18",),
+    ("db/backends/oracle/operations.py", "DatabaseOperations.fetch_returned_rows"): (
+        "334fc67a16f909bb",
+    ),
+    ("db/backends/oracle/operations.py", "DatabaseOperations.quote_name"): ("523873211306a5e7",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.check_settings"): ("973e7318d7ed532a",),
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
     # `KeyIn` writes the SQL of a one-column key itself (#117, `_django/lookups.py`).
@@ -393,6 +406,12 @@ def is_the_selected_release(key: tuple[str, str]) -> bool:
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
 REUSED: Pins = {
+    # The Oracle driver's parameters and values (ADR-0024 Decision 4): nothing in them may send.
+    (_ORACLE, "FormatStylePlaceholderCursor"): ("7bf3848dd6e95e34",),
+    (_ORACLE, "OracleParam"): ("8efeef6af85e4234",),
+    ("db/backends/oracle/utils.py", "BoundVar"): ("29f2a9cd85a0d686",),
+    ("db/backends/oracle/utils.py", "dsn"): ("3fb353def9f62207",),
+    ("db/backends/utils.py", "truncate_name"): ("cf380b9dbaa3480f",),
     # The order of the columns of a row, which `values()` and the many-to-many prefetch rely on.
     ("db/models/sql/compiler.py", "SQLCompiler.get_select"): (
         "c238c105cb9bee8c",
@@ -788,6 +807,7 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    (_ORACLE, "OracleParam"): (_ORACLE, "FormatStylePlaceholderCursor"),
     # `Query._add_q` counts the joins of the filters with it, for the `filter()` that `build_filter` is a part of.
     ("db/models/sql/query.py", "JoinPromoter"): ("db/models/sql/query.py", "Query.build_filter"),
     # It puts the condition that `build_filter` adds right after the comparison.
@@ -916,6 +936,9 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
+    "_django/oracle_params.py",
+    "drivers/oracle/errors.py",
+    "drivers/oracle/settings.py",
     "engine/cores.py",
     "_django/prefetch.py",
     "_django/lookups.py",

@@ -31,7 +31,7 @@ _django        sole importer of non-public Django APIs (and the one reader of th
 errors         (outside the stack) public exceptions such as ConcurrentQueryError, SyncEvaluationError; imports nothing
 ```
 - `drivers/` is the **only** place that imports `psycopg`, `psycopg_pool`, `asyncmy`, `oracledb`.
-  Postgres and MySQL drivers never import each other.
+  The drivers never import each other; what two of them share is in `drivers/` itself (`pool_options.py`, `errors.py`).
 - `compile/` never performs I/O: no `async def`, no imports of drivers/connection/transaction.
   Server version/features are injected into it by `connection/` (ADR-0004); how Django's
   compilers reach it is ADR-0008 (Accepted): a synchronous `compile_scope` swap

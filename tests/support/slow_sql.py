@@ -49,7 +49,7 @@ _RUNNING_SQL = {
         "SELECT COUNT(*) FROM information_schema.processlist"
         " WHERE info LIKE %s AND id <> CONNECTION_ID()"
     ),
-}[VENDOR]
+}
 
 
 async def statements_running(token: str) -> int:
@@ -60,11 +60,11 @@ async def statements_running(token: str) -> int:
     if PROXY is not None:
         from tests.support.live_backend import admin_scalar
 
-        return int(await admin_scalar(_RUNNING_SQL, [f"%'{token}'%"]))
+        return int(await admin_scalar(_RUNNING_SQL[VENDOR], [f"%'{token}'%"]))
 
     def count() -> int:
         with connection.cursor() as cursor:
-            cursor.execute(_RUNNING_SQL, [f"%'{token}'%"])
+            cursor.execute(_RUNNING_SQL[VENDOR], [f"%'{token}'%"])
             (running,) = cursor.fetchone() or (0,)
             return int(running)
 

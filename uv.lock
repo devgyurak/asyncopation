@@ -315,6 +315,9 @@ mysql = [
     { name = "asyncmy" },
     { name = "cryptography" },
 ]
+oracle = [
+    { name = "oracledb" },
+]
 postgresql = [
     { name = "psycopg", extra = ["pool"] },
 ]
@@ -359,9 +362,10 @@ requires-dist = [
     { name = "asyncmy", marker = "extra == 'mysql'", specifier = ">=0.3.0,<0.4" },
     { name = "cryptography", marker = "extra == 'mysql'", specifier = ">=44" },
     { name = "django", specifier = ">=6.1.4,<6.2" },
+    { name = "oracledb", marker = "extra == 'oracle'", specifier = ">=26.2,<26.3" },
     { name = "psycopg", extras = ["pool"], marker = "extra == 'postgresql'", specifier = ">=3.3" },
 ]
-provides-extras = ["postgresql", "mysql"]
+provides-extras = ["postgresql", "mysql", "oracle"]
 
 [package.metadata.requires-dev]
 dev = [

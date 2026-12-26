@@ -111,6 +111,7 @@ names = [
 used_by = [
     "src/asyncopation/drivers/postgresql/settings.py",
     "src/asyncopation/drivers/mysql/settings.py",
+    "src/asyncopation/drivers/oracle/settings.py",
 ]
 reason = "Ported: `timezone` / `timezone_name` (settings.resolve_timezone) and the USE_TZ / TIME_ZONE check (settings.build_config)"
 verified_against = "6.1.4"
@@ -2019,3 +2020,53 @@ names = ["_result_cache", "_prefetch_done", "_prefetch_related_lookups", "_fetch
 used_by = ["src/asyncopation/_django/raw.py", "src/asyncopation/_django/query.py"]
 reason = "Read and written as those of a QuerySet: the rows, the lookups that still have to run, the mode of the instances (ADR-0022); `_clone()` drops the mode, so it is set on the clone; `runs_a_query` reads them as `RawQuerySet._fetch_all` does"
 verified_against = "6.1.4"
+
+# The Oracle driver (ADR-0024): Django's parameter and value code, which sends nothing. Importing these imports `oracledb`.
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = ["FormatStylePlaceholderCursor"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Subclassed around a cursor of an `AsyncConnection`: the placeholders, `OracleParam`, the input sizes and the number converters are Django's; `execute()` and `executemany()` are ported without the call"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.db.backends.oracle.base.FormatStylePlaceholderCursor"
+names = ["_fix_for_params", "_guess_input_sizes", "_param_generator", "_format_params", "_output_type_handler"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Called on our subclass by the ported `execute()` and `executemany()`; `_output_type_handler` is overridden for LOB columns and calls Django's for the rest. The whole class is pinned by its digest (`tests/support/ported_drift.py`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.utils"
+names = ["BoundVar", "dsn"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "`BoundVar` holds a value of `RETURNING ... INTO`, which the driver reads after the statement (`fetch_returned_rows`, ported); `dsn` builds the address from the settings"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.utils"
+names = ["truncate_name"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Used by the ported `DatabaseOperations.quote_name` for the names of savepoints"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = [
+    "DatabaseWrapper.init_connection_state",
+    "DatabaseWrapper.get_connection_params",
+    "DatabaseWrapper.get_new_connection",
+    "wrap_oracle_errors",
+]
+used_by = ["src/asyncopation/_django/oracle_params.py", "src/asyncopation/drivers/oracle/settings.py", "src/asyncopation/drivers/oracle/errors.py"]
+reason = "Ported into the Oracle driver: the session settings and the `LIKE` test, the arguments of a connection, and the integrity errors behind ORA-02091 (ADR-0024 Decision 4)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.db.backends.oracle.operations"
+names = ["DatabaseOperations.fetch_returned_rows", "DatabaseOperations.quote_name"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Ported into the Oracle driver: the rows of `RETURNING ... INTO`, the names of savepoints"
+verified_against = "6.1.4"
+ported = true

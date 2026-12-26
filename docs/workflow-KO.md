@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=2b720bed74c2 -->
+<!-- i18n: source=docs/workflow.md source-sha256=e9aa811b6404 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -74,7 +74,7 @@ AGENTS.md 인덱스 블록                               Codex, Pi (Claude는 CL
 CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돌기 때문에 back-merge와
 bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에서 도는 측정과 스위트 일부, ADR-0015)은
 그 푸시와 `proxy` 라벨이 붙은 PR에서만 돈다. `drivers/`, `connection/`, 프록시 서비스를 건드리는 PR에는 라벨을
-붙인다. 커밋/PR 제목은 접두사 하나를 쓴다:
+붙인다. `oracle` 잡은 Oracle Database Free 23에서 Oracle 드라이버 테스트를 돌린다(ADR-0024). 커밋/PR 제목은 접두사 하나를 쓴다:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (`commit` 스킬).
 
 ## 3. 서브 에이전트

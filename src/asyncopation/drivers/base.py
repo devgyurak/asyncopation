@@ -64,8 +64,8 @@ class PoolStats:
     counts as in use until the replacement is idle). Tests therefore wait for the pool to settle.
 
     ``waiting`` differs per driver (ADR-0004 Decision 6): psycopg_pool counts requests queued for a
-    connection; the asyncmy driver counts acquires in progress, which includes a task that is
-    itself opening a new connection.
+    connection; the asyncmy and Oracle drivers count acquires in progress, which includes a task
+    that is itself opening a new connection.
     """
 
     in_use: int

@@ -20,7 +20,7 @@ from asyncopation._django.create import (
     version_target,
 )
 from asyncopation._django.managers import BaseManager, is_django_copy
-from asyncopation._django.versions import is_marked
+from asyncopation._django.versions import declares_version
 
 __all__ = ["READS", "own_read", "read_version", "refuse_own_get", "refuse_own_reads"]
 
@@ -99,7 +99,9 @@ def refuse_own_get(queryset: Any, attname: str) -> None:
     loads the deferred ``attname`` of several objects (a key that a prefetch, a delete or a save reads): Django
     would call ``get()`` for each object."""
     queryset_class = type(queryset)
-    if not _is_today_s(queryset_class, "get") or is_marked(queryset_class.aget):
+    if not _is_today_s(queryset_class, "get") or declares_version(
+        queryset_class.__mro__, "get", lambda value, name: value is vars(QuerySet)[name]
+    ):
         raise NotImplementedError(
             f"the deferred field {attname!r} has to be loaded here, and {queryset_class.__qualname__} has a get()"
             " or aget() of its own, which Django calls for each object and this query would skip; select the"

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -422,9 +424,9 @@ def filled(queryset_class: Any) -> Any:
     return queryset
 
 
-async def prefetched_by_a_deferred_key(env: CompileEnv) -> Any:
-    """A prefetch that has to load the deferred key of a ``Bench``, whose class has its own ``get()``."""
-    obj = saved(Bench(pk=1, name="a"))
+async def prefetched_by_a_deferred_key(env: CompileEnv, model: Any) -> Any:
+    """A prefetch that has to load the deferred key of an object of ``model``."""
+    obj = saved(model(pk=1, name="a"))
     del obj.__dict__["next_id"]
     return await ran(env, lambda: aprefetch_related_objects([obj], "next"))
 
@@ -510,3 +512,80 @@ class ManagerWithAGet(models.Manager):
 
 async def declared_through_a_manager() -> Any:
     return await declare(managed(ManagerWithAGet)).aget()
+
+
+# -- an unmarked `aget()` in front of a marked one --------------------------------------------------------------
+class OnlyAVersion(models.QuerySet):
+    @async_override
+    async def aget(self, *args: Any, **kwargs: Any) -> Any:
+        return await aq_base(self).aget(*args, **kwargs)
+
+
+class HidesAVersion(OnlyAVersion):
+    async def aget(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("not marked")
+
+
+class Shelf(Named):
+    next = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
+    objects = HidesAVersion.as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+HIDDEN: dict[str, Callable[[], Awaitable[Any]]] = {
+    "aearliest": lambda: aq(HidesAVersion(Room)).aearliest("pk"),
+    "aget_or_create": lambda: aq(HidesAVersion(Room)).aget_or_create(name="a"),
+    "afetch": lambda: afetch(saved(Shelf(pk=1, name="a", next_id=2)), "next"),
+    "arefresh_from_db": lambda: arefresh_from_db(saved(Shelf(pk=1, name="a"))),
+}
+
+
+# -- the error of a version ----------------------------------------------------------------------------------
+def _raises(then: Callable[[], None]) -> Any:
+    async def aget(self: Any, *args: Any, **kwargs: Any) -> Any:
+        LOG.append("queryset aget")
+        if LOG.count("queryset aget") > 1:
+            return saved(Stool(pk=3, name="of the new key"))
+        then()
+        raise self.model.DoesNotExist("said by the project")
+
+    return mock.patch.object(_Loaded, "aget", async_override(_named(aget, "aget")))
+
+
+async def fetched_after_the_key_changed(env: CompileEnv) -> tuple[str, int]:
+    """``afetch()`` of a relation whose key changes while the version finds no row for the old one: the name of
+    what was loaded, and the calls of the version."""
+    obj: Any = saved(Stool(pk=1, name="old", next_id=2))
+    with _raises(lambda: setattr(obj, "next_id", 3)):
+        found: Any = await ran(env, lambda: afetch(obj, "next"))
+    return found.name, len(LOG)
+
+
+async def error_of_a_deferred_field(env: CompileEnv) -> str:
+    """What ``afetch()`` of the deferred name of one object raises when the version finds no row."""
+    obj = saved(Stool(pk=1))
+    del obj.__dict__["name"]
+    with _raises(lambda: None):
+        try:
+            await ran(env, lambda: afetch(obj, "name"))
+        except Stool.DoesNotExist as error:
+            return str(error)
+    raise AssertionError("no error")
+
+
+async def error_outlives_the_call(env: CompileEnv) -> bool:
+    """Whether the error of a version is still there without the garbage collector, once it was handled."""
+    obj = saved(Stool(pk=1, name="old", next_id=2))
+    kept: Any = None
+    gc.collect()
+    gc.disable()
+    try:
+        with _raises(lambda: None):
+            try:
+                await ran(env, lambda: afetch(obj, "next"))
+            except Stool.DoesNotExist as error:
+                kept = weakref.ref(error)
+        return kept() is not None
+    finally:
+        gc.enable()

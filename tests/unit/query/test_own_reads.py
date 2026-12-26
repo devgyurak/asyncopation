@@ -12,12 +12,14 @@ from tests.support.own_reads import (
     DUPLICATE,
     FOUND,
     FROM,
+    HIDDEN,
     LOG,
     NAMES,
     NATIVE,
     OF_AN_INSTANCE,
     WITHOUT,
     BelowTheVersion,
+    Bench,
     Couch,
     Echo,
     ExistsInACount,
@@ -25,6 +27,7 @@ from tests.support.own_reads import (
     QuietAsync,
     Room,
     Seat,
+    Shelf,
     Stool,
     SynchronousManager,
     TwoManagers,
@@ -37,7 +40,10 @@ from tests.support.own_reads import (
     declared_through_a_manager,
     deferred_names,
     described_answer,
+    error_of_a_deferred_field,
+    error_outlives_the_call,
     expected_versions,
+    fetched_after_the_key_changed,
     fetched_name,
     fetched_without_a_row,
     filled,
@@ -361,10 +367,11 @@ async def test_afetch_of_a_deferred_field_refuses_an_in_bulk_without_a_version(c
         await deferred_names(compile_env, Couch)
 
 
-async def test_a_deferred_key_is_not_loaded_past_a_get_of_the_class(compile_env):
+@pytest.mark.parametrize("model", [Bench, Stool, Shelf], ids=["get", "get-and-version", "hidden"])
+async def test_a_deferred_key_is_not_loaded_past_a_get_of_the_class(compile_env, model):
     # when / then: Django would call `get()` for each object
-    with pytest.raises(NotImplementedError, match=r"^the deferred field 'next_id' .* Own_get has"):
-        await prefetched_by_a_deferred_key(compile_env)
+    with pytest.raises(NotImplementedError, match=r"^the deferred field 'next_id' has to be"):
+        await prefetched_by_a_deferred_key(compile_env, model)
     assert compile_env.default.statements == []
 
 
@@ -401,3 +408,36 @@ async def test_a_declared_query_goes_past_a_patch_of_django_s_class_as_aq_does(
     room = await declare(WITHOUT["count"](Room).filter(pk=1)).aget()
     # then
     assert room.pk == 1
+
+
+@pytest.mark.parametrize("name", list(HIDDEN))
+async def test_an_unmarked_async_method_does_not_hide_a_version_behind_it(compile_env, name):
+    # when / then
+    with pytest.raises(
+        NotImplementedError, match=r"HidesAVersion.* defines an aget\(\) that is not"
+    ):
+        await HIDDEN[name]()
+    assert compile_env.default.statements == []
+
+
+async def test_afetch_loads_the_new_key_when_it_changed_while_the_version_found_nothing(
+    compile_env,
+):
+    # when
+    fetched = await fetched_after_the_key_changed(compile_env)
+    # then
+    assert fetched == ("of the new key", 2)
+
+
+async def test_afetch_of_a_deferred_field_raises_the_error_of_the_version(compile_env):
+    # when
+    message = await error_of_a_deferred_field(compile_env)
+    # then
+    assert message == "said by the project"
+
+
+async def test_the_error_of_a_version_is_in_no_reference_cycle(compile_env):
+    # when
+    outlives = await error_outlives_the_call(compile_env)
+    # then
+    assert outlives is False

@@ -488,7 +488,11 @@ async def counts_of_a_manager_with_its_own_count() -> tuple[int, int, int]:
     """Django's ``manager.acount()``, ours, and the number of books."""
     manager: Any = SynchronousManager()
     manager.model = Book
-    django = await in_sync(lambda: async_to_sync(manager.acount)())
+
+    async def acount() -> int:
+        return await manager.acount()
+
+    django = await in_sync(lambda: async_to_sync(acount)())
     return django, await aq(manager).acount(), await aq(Book.objects.all()).acount()
 
 

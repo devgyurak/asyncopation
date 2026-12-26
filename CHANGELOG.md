@@ -5,7 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Fixed
-- A declared query compared with `""` does what `filter()` does when Oracle is the project's `default` database, where an empty string is NULL: `IS NULL`, or a `ValueError` where that would be another query. Nothing changes for other projects (#157).
+- A declared query compared with `""` does what `filter()` does when Oracle is the project's `default` database, where an empty string is NULL: `IS NULL`, or a `ValueError` where that would be another query. Nothing changes for other projects (#157, #163).
 
 ## [0.1.1] - 2026-12-26
 

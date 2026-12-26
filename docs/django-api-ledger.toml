@@ -196,7 +196,7 @@ signatures = { "DatabaseOperations.compose_sql" = "(self, sql, params)" }
 [[internal]]
 module = "django.db.backends.base.base"
 names = ["BaseDatabaseWrapper"]
-used_by = ["src/asyncopation/_django/postgresql.py", "src/asyncopation/_django/mysql.py"]
+used_by = ["src/asyncopation/_django/postgresql.py", "src/asyncopation/_django/mysql.py", "src/asyncopation/_django/oracle.py"]
 reason = """`CompileOnlyMixin` (compile/wrapper.py) (also the backend-neutral base of the MySQL / MariaDB compile-only wrapper, `_django/mysql.py`) overrides these methods to make the wrapper incapable of I/O \
 (SQLCompiler.as_sql reaches `get_autocommit` -> `ensure_connection` -> `connect` for \
 select_for_update); the signatures are pinned so a changed upstream signature fails the drift \
@@ -389,6 +389,13 @@ names = [
 ]
 used_by = ["src/asyncopation/_django/query.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/in_bulk.py", "src/asyncopation/engine/cores.py", "src/asyncopation/_django/aggregation.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/deferred.py", "src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/deletion/collect.py", "src/asyncopation/_django/params.py"]
 reason = "Read by `get()` / `first()` logic (`_django.query`), by the ported get_aggregation (`_django.aggregation`) and by the ported QuerySet.update / pre_sql_setup / delete_batch (`_django.update`, `_django.deletion`, ADR-0013; `delete_query_of` clears the delete query's deferred loading, ADR-0013 Decision 1; `deletion/collect.py` reads `select_related` of a related QuerySet, as `collect` does); the ported bodies are pinned by their `ported` entries, these are the attributes they touch directly; the ported `get_prefetch_querysets` (`_django.prefetch`) calls `clear_ordering` as Django does; the ported `in_bulk` (`_django.in_bulk`) reads `is_sliced` as Django does and takes its `field_name` out of `deferred_loading`, the ported `_earliest` (`_django.reads`) replaces the ordering, `explain_info` is set for `aexplain()` and read back by `engine.cores.explain_core`, and the deferred-field loads refuse a base manager whose QuerySet has `select_for_update` set (ADR-0010 Decision 2); `annotations`, `combinator` and `where` are read to find every `Param` of a declared query (ADR-0020 Decision 3)"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.db.models.sql.where.WhereNode"
+names = ["children", "negated"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "A declared query puts its values into the where tree (ADR-0020 Decision 3); `negated` tells whether Django would add `IS NOT NULL` to a comparison (Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]
@@ -688,6 +695,68 @@ module = "django.db.backends.mysql.operations"
 names = ["DatabaseOperations.quote_name"]
 used_by = ["src/asyncopation/drivers/mysql/connection.py"]
 reason = "Ported: savepoint identifier quoting"
+verified_against = "6.1.4"
+ported = true
+
+# --------------------------------------------------------------------------- Oracle compile-only wrapper (#157, ADR-0024)
+# Importing these imports `oracledb` through Django (`oracle.base` needs it).
+[[internal]]
+module = "django.db.backends.oracle.features"
+names = ["DatabaseFeatures"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "Features of the composed Oracle compile-only wrapper (SQL shape decisions; the ones that depend on the server read the injected `oracle_version`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = ["DatabaseOperations"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "Operations of the composed wrapper (quoting, lookups, limits, RETURNING INTO variables, converters). Taken from `base`, which imports it: the two modules import each other, which fails when `operations` comes first"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.client"
+names = ["DatabaseClient"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `client_class`"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.creation"
+names = ["DatabaseCreation"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `creation_class`"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.introspection"
+names = ["DatabaseIntrospection"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `introspection_class`; SQL generation reads only its `identifier_converter` (raw queries), which lower-cases names on Oracle"
+verified_against = "6.1.4"
+signatures = { "DatabaseIntrospection.identifier_converter" = "(self, name)" }
+
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = [
+    "DatabaseWrapper.vendor",
+    "DatabaseWrapper.display_name",
+    "DatabaseWrapper.data_types",
+    "DatabaseWrapper.data_type_check_constraints",
+    "DatabaseWrapper._limited_data_types",
+    "DatabaseWrapper.operators",
+    "DatabaseWrapper._standard_operators",
+    "DatabaseWrapper._likec_operators",
+    "DatabaseWrapper.pattern_esc",
+    "DatabaseWrapper._pattern_ops",
+    "DatabaseWrapper._standard_pattern_ops",
+    "DatabaseWrapper._likec_pattern_ops",
+    "DatabaseWrapper.get_database_version",
+    "DatabaseWrapper.oracle_version",
+    "_get_decimal_column",
+]
+used_by = ["src/asyncopation/compile/oracle.py", "src/asyncopation/_django/oracle.py"]
+reason = "Ported into the compile-only wrapper: the DatabaseWrapper attributes SQL generation reads. `oracle_version` and the choice of `operators` / `pattern_ops` are injected from OracleServerInfo instead of asked from a connection (ADR-0024 Decision 3)"
 verified_against = "6.1.4"
 ported = true
 
@@ -1094,9 +1163,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.related.ForeignObject"
-names = ["local_related_fields", "foreign_related_fields", "get_local_related_value", "get_foreign_related_value"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deletion.py"]
-reason = "`foreign_related_fields` also gives the referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`, ADR-0013). The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `key_fields`; the prefetch core loads those `deferred_read` finds deferred, in one query for every instance) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one or foreign key, the ones a many-to-many's through table refers to; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
+names = ["local_related_fields", "foreign_related_fields", "related_fields", "get_local_related_value", "get_foreign_related_value"]
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/params.py"]
+reason = "`related_fields` pairs the columns of a join, by which a declared query finds the relations its column is the key of (ADR-0020 Decision 4). `foreign_related_fields` also gives the referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`, ADR-0013). The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `key_fields`; the prefetch core loads those `deferred_read` finds deferred, in one query for every instance) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one or foreign key, the ones a many-to-many's through table refers to; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
 signatures = { get_local_related_value = "(self, instance)", get_foreign_related_value = "(self, instance)" }
 verified_against = "6.1.4"
 
@@ -1263,14 +1332,16 @@ names = [
     "clear_where",
     "add_filter",
     "add_fields",
+    "build_lookup",
     "chain",
     "clear_select_clause",
     "order_by",
     "get_meta",
 ]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/params.py"]
-reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3)"
+reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, and `alias_map` whether the joins allow it (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
+signatures = { "build_lookup" = "(self, lookups, lhs, rhs)" }
 
 [[attribute]]
 owner = "django.db.models.sql.subqueries.UpdateQuery"
@@ -1302,9 +1373,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.datastructures.Join"
-names = ["join_field"]
+names = ["join_field", "nullable", "parent_alias", "table_alias"]
 used_by = ["src/asyncopation/_django/params.py"]
-reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020)"
+reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020); `nullable` along the `parent_alias` chain tells whether `IS NULL` would need an outer join (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]

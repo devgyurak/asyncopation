@@ -575,6 +575,24 @@ REUSED: Pins = {
     # no part of the filter's structure depends on the value of these lookups but None.
     ("db/models/sql/query.py", "Query.build_lookup"): ("2b196c53056d44ec",),
     ("db/models/sql/query.py", "Query.resolve_lookup_value"): ("4ca508fd14a48a06",),
+    # Where a declared query may write `IS NULL` for an empty string on Oracle (#157, ADR-0020 Decision 4): how
+    # `filter()` treats the two in a negated filter and in the joins. Not ported: another rule here could turn an
+    # accepted query into wrong rows.
+    ("db/models/sql/query.py", "Query.build_filter"): (
+        "1c7a118e45ebe820",
+        # Django main, reviewed 2026-12-27 (main at bb4be85f88aa): `in` and a negated `isnull` have branches of their
+        # own; `exact` and `isnull=True` without a negation do the same.
+        "ca1894c556fb7dd8",
+    ),
+    ("db/models/sql/query.py", "Query.trim_joins"): ("d0c16b0c85ea23eb",),
+    ("db/models/sql/query.py", "Query.promote_joins"): ("44ee371d97181eaf",),
+    ("db/models/sql/query.py", "Query.demote_joins"): ("db85137514197a5e",),
+    ("db/models/sql/query.py", "Query.is_nullable"): ("efe443c5d5add082",),
+    ("db/models/sql/query.py", "JoinPromoter"): (
+        "98f4eb858e18ec59",
+        # Django main, reviewed 2026-12-27: only the joins of an XOR differ, which may be outer in more cases.
+        "d34a5577f83ca410",
+    ),
     ("db/models/sql/where.py", "WhereNode.as_sql"): ("9aabf33902709ddb",),
     ("db/models/expressions.py", "BaseExpression.select_format"): ("cc19d1a0a7ea857e",),
     ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
@@ -722,6 +740,8 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    # `Query._add_q` counts the joins of the filters with it, for the `filter()` that `build_filter` is a part of.
+    ("db/models/sql/query.py", "JoinPromoter"): ("db/models/sql/query.py", "Query.build_filter"),
     ("core/handlers/exception.py", "convert_exception_to_response"): (
         "core/handlers/base.py",
         "BaseHandler",

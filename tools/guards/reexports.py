@@ -1,9 +1,9 @@
-"""Names through which Django modules re-export psycopg (the driver) or Django's own driver helpers.
+"""Names through which Django modules re-export a driver (psycopg, MySQLdb, oracledb) or Django's own driver helpers.
 
-``drivers/`` is the only place that may use psycopg (non-negotiable 2, guard A104), so using
+``drivers/`` is the only place that may use a driver (non-negotiable 2, guard A104), so using
 these names anywhere else - ``from M import n``, ``M.n`` or ``getattr(M, "n")``, all judged by
 ``verdict`` - is A104. The table is pinned against the installed Django source by
-``tests/unit/django_drift`` (every psycopg name a Django module binds must be listed here).
+``tests/unit/django_drift`` (every driver name a Django module binds must be listed here).
 
 ``DRIVER_REEXPORTS`` maps a Django module to the re-exported names that are forbidden outside
 ``drivers/``; ``"*"`` means every name except ``ALLOWED_NAMES`` and ``ADAPTER_HELPERS``.
@@ -39,6 +39,12 @@ DRIVER_REEXPORTS: dict[str, frozenset[str]] = {
     ),
     "django.db.backends.mysql.introspection": frozenset({"FIELD_TYPE"}),
     "django.contrib.gis.db.backends.mysql.introspection": frozenset({"FIELD_TYPE"}),
+    "django.db.backends.oracle.base": frozenset({"Database"}),
+    "django.db.backends.oracle.introspection": frozenset({"oracledb"}),
+    "django.db.backends.oracle.operations": frozenset({"Database"}),
+    "django.db.backends.oracle.utils": frozenset({"Database"}),
+    "django.contrib.gis.db.backends.oracle.adapter": frozenset({"oracledb"}),
+    "django.contrib.gis.db.backends.oracle.introspection": frozenset({"oracledb"}),
     "django.db.backends.postgresql.operations": frozenset(
         {"Inet", "Jsonb", "errors", "mogrify", "numeric"}
     ),
@@ -65,7 +71,9 @@ ADAPTER_HELPERS = frozenset({"get_adapters_template", "register_tzloader"})
 ADAPTER_BOUNDARY = "src/asyncopation/_django/postgresql_adapters.py"
 FORBIDDEN_EVERYWHERE = frozenset({"mogrify"})
 # Attributes (of any object: Django backend modules, wrapper classes) that are the driver module.
-DRIVER_ATTRIBUTES = frozenset({"Database", "psycopg", "psycopg2", "psycopg_pool", "MySQLdb"})
+DRIVER_ATTRIBUTES = frozenset(
+    {"Database", "psycopg", "psycopg2", "psycopg_pool", "MySQLdb", "oracledb"}
+)
 
 
 DRIVER = "driver"

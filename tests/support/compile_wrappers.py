@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 from asyncopation._django.postgresql import BaseWrapper
-from asyncopation.compile import mysql, postgresql
+from asyncopation.compile import mysql, oracle, postgresql
 from asyncopation.compile.postgresql import PostgreSQLCompileWrapper, wrapper_for
 from asyncopation.compile.server_info import PostgreSQLServerInfo
 from tests.support import connection_entry as boundary
@@ -40,6 +40,7 @@ def forget_compile_wrapper(alias: str) -> None:
     ``wrapper_for`` builds it anew and nothing an earlier test cached on it survives."""
     postgresql._WRAPPERS.pop(alias, None)
     mysql._WRAPPERS.pop(alias, None)
+    oracle._WRAPPERS.pop(alias, None)
 
 
 def clear_alias(alias: str) -> None:
@@ -77,7 +78,7 @@ def default_wrapper_packages() -> list[str]:
 # Imports the models of an app the test settings do not install. Its own import is checked by
 # `tests.support.django_drift.import_problem` and `tests/unit/asgi`.
 NEEDS_AN_APP = frozenset({"asyncopation._django.auth_middleware"})
-DRIVER_LIBRARIES = frozenset({"psycopg", "psycopg2", "MySQLdb"})
+DRIVER_LIBRARIES = frozenset({"psycopg", "psycopg2", "MySQLdb", "oracledb"})
 
 
 def _missing_driver(exc: BaseException) -> bool:

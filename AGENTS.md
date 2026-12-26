@@ -40,7 +40,7 @@ saying why (prefer the stack in the plan; otherwise justify in the PR).
    what may block to the request's thread with Django's `adapt_method_mode`, ADR-0018 D4, allowed by the
    maintainer on 2026-12-24). The list above is closed: no further exceptions, and guards A101/A102 are never narrowed for one (maintainer decision, 2026-11-25).
    SQL generation stays sync; I/O is async.
-2. **Layering** is enforced (`make guard`). Drivers are the only importers of psycopg/asyncmy.
+2. **Layering** is enforced (`make guard`). Drivers are the only importers of psycopg/asyncmy/oracledb.
 3. **Tests:** Given/When/Then markers and **zero control flow** (`for/while/if/try/match/
    comprehensions/ternaries`) in test modules. Logic goes to `tests/support/`.
 4. **Differential correctness:** read APIs must match the sync ORM (values, types, order,

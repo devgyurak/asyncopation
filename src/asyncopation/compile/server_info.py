@@ -45,3 +45,16 @@ class MySQLServerInfo(ServerInfo):
     sql_auto_is_null: bool
     lower_case_table_names: bool
     has_zoneinfo_database: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OracleServerInfo(ServerInfo):
+    """What Django's Oracle backend learns from a connection before it can write SQL (ADR-0024).
+
+    ``version`` is ``DatabaseWrapper.oracle_version``: the numbers of the driver's ``connection.version``
+    (``(23, 26, 4, 0, 0)``). ``uses_likec`` is the outcome of Django's one test query: true when the server
+    refuses its ``LIKE TRANSLATE(...)`` and pattern lookups have to use ``LIKEC``.
+    """
+
+    version: tuple[int, ...]
+    uses_likec: bool = False

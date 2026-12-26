@@ -9,7 +9,7 @@ P = pytest.param
 QUERY = "src/asyncopation/query/x.py"
 DRIVERS = "src/asyncopation/drivers/postgresql/x.py"
 BOUNDARY = "src/asyncopation/_django/postgresql_adapters.py"
-REEXPORT = "re-exports the psycopg"
+REEXPORT = "re-exports the driver"
 ANY = "from django.db.backends.postgresql.psycopg_any import"
 BASE = "from django.db.backends.postgresql.base import"
 LEAK = ["A104", "A201", "A203"]
@@ -63,6 +63,10 @@ def test_a_star_import_of_a_reexporting_module_is_rejected(module):
         P("from django.db.backends.mysql.base import Database\n",
           "src/asyncopation/drivers/mysql/x.py", ["A101", "A201", "A203"], False,
           id="mysql-inside-drivers"),
+        P("from django.db.backends.oracle.base import Database\n", QUERY, LEAK, True,
+          id="oracle-database"),
+        P("from django.db.backends.oracle.introspection import oracledb\n", QUERY, LEAK, True,
+          id="oracle-introspection-oracledb"),
         P("from django.db.backends.postgresql.operations import Jsonb\n", QUERY, LEAK, True,
           id="operations-jsonb"),
         P("from django.db.backends.postgresql.operations import errors\n", QUERY, LEAK, True,
@@ -151,7 +155,7 @@ def test_the_adapter_boundary_module_may_import_the_helpers():
 )  # fmt: skip
 def test_the_database_attribute_is_the_psycopg_module_outside_drivers(source, path, codes, flagged):
     # when
-    outcome = rule_outcome(source, path, "A104", "psycopg module itself")
+    outcome = rule_outcome(source, path, "A104", "driver module itself")
     # then
     assert outcome == (codes, flagged)
 

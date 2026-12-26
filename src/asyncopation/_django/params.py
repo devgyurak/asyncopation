@@ -15,11 +15,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.core.exceptions import EmptyResultSet, FieldError, FullResultSet
-from django.db.models import Q
+from django.db.models import ForeignKey, OneToOneField, Q, Transform, Value, lookups
 from django.db.models.expressions import BaseExpression, Col, OrderBy
 from django.db.models.fields import related_lookups
+from django.db.models.fields.reverse_related import ForeignObjectRel
 from django.db.models.functions.datetime import TimezoneMixin
-from django.db.models.lookups import Exact, Lookup
 from django.db.models.sql.datastructures import Join
 from django.db.models.sql.query import Query
 
@@ -30,6 +30,7 @@ __all__ = [
     "Param",
     "Slot",
     "bind",
+    "check_joins",
     "check_value",
     "end_fill",
     "fill",
@@ -41,7 +42,36 @@ __all__ = [
 _LOOKUPS = frozenset({"exact", "gt", "gte", "lt", "lte"})
 # The modules whose comparisons were read: outside `process_rhs`, their SQL reads the value only for a
 # boolean column.
-_MODULES = frozenset({Exact.__module__, related_lookups.__name__})
+_MODULES = frozenset({lookups.Exact.__module__, related_lookups.__name__})
+
+
+# The lookups whose conditions are false for a row that is missing. Not the ones that compare a whole number by size:
+# for a number the column cannot hold they are always true, without SQL.
+_PLAIN = frozenset(
+    {
+        lookups.Exact,
+        lookups.IntegerFieldExact,  # ty: ignore[missing-attribute]
+        lookups.IExact,
+        lookups.GreaterThan,
+        lookups.GreaterThanOrEqual,
+        lookups.LessThan,
+        lookups.LessThanOrEqual,
+        lookups.In,
+        lookups.Contains,
+        lookups.IContains,
+        lookups.StartsWith,
+        lookups.IStartsWith,
+        lookups.EndsWith,
+        lookups.IEndsWith,
+        lookups.IsNull,
+        lookups.Range,
+        lookups.Regex,
+        lookups.IRegex,
+        related_lookups.RelatedExact,
+        related_lookups.RelatedIn,
+        related_lookups.RelatedIsNull,
+    }
+)
 
 
 class Param(BaseExpression):
@@ -51,11 +81,20 @@ class Param(BaseExpression):
     books = await by_author.alist(author=1, pages=100)
     """
 
+    beside_columns_only = False  # also for one that an earlier version pickled
+
     def __init__(self, name: str) -> None:
         if not isinstance(name, str) or not name.isidentifier():
             raise ValueError(f"Param() takes a name to use as a keyword argument, not {name!r}")
         super().__init__(output_field=None)
         self.name = name
+
+    def resolve_expression(self, query: Any = None, *args: Any, **kwargs: Any) -> Any:
+        """``filter()`` calls this before it builds the comparison, with the query it is called on. Whether that one had
+        names that are no columns is noted here, because ``qs1 & qs2`` keeps the filters of ``qs2`` without them."""
+        resolved = super().resolve_expression(query, *args, **kwargs)
+        resolved.beside_columns_only = not (query.annotations or query._filtered_relations)
+        return resolved
 
     def __repr__(self) -> str:
         return f"Param({self.name!r})"
@@ -105,6 +144,8 @@ def bind(
     bound = list(params)
     for slot in slots:
         lookup = _lookup(slot.lookup_class, slot.lhs, slot.name, values[slot.name])
+        if _is_null(compiler.query, lookup, values[slot.name]) is not None:
+            return None
         try:
             sql, prepared = lookup.process_rhs(compiler, connection)
         except (EmptyResultSet, FullResultSet):
@@ -121,6 +162,179 @@ def _lookup(lookup_class: Any, lhs: Any, name: str, value: Any) -> Any:
     if lookup.rhs is None:  # `get_prep_value()` of a field may turn a value into NULL
         raise _null(name)
     return lookup
+
+
+def _is_null(query: Any, lookup: Any, value: Any) -> Any:
+    """The ``IS NULL`` Django makes of the comparison ``lookup`` with ``value``, or None: on Oracle an empty string
+    is NULL. ``Query.build_lookup()`` asks the features of the ``default`` alias, whatever the query runs on."""
+    if lookup.lookup_name != "exact" or lookup.rhs != "":
+        return None
+    made = query.build_lookup([lookup.lookup_name], lookup.lhs, value)
+    return None if made.lookup_name == lookup.lookup_name else made
+
+
+def _follow_is_null(
+    query: Any, where: Any, index: int, param: Param
+) -> tuple[Any, list[str], bool]:
+    """What ``filter()`` builds otherwise around the ``IS NULL`` at ``index`` of ``where`` than around a comparison,
+    which is what the query was built for: the condition of ``where`` that has to go, or None, the joins that may have
+    to be outer ones, and whether a relation on the way may be missing.
+
+    - In a negated filter Django adds ``IS NOT NULL`` to a comparison, right after it.
+    - A comparison finds no row through a relation that may be missing, so Django joins it with an inner join, and
+      ``IS NULL`` needs an outer one. The relation whose key the column is counts too: its join is not in the filter,
+      but another part of the query (``select_related()``, the ordering) takes it as the filter left it. The outer
+      join may stay where another condition makes Django choose an inner one: that condition is false for a missing row.
+
+    That holds for the queries that were read for it, and :func:`_obstacle` names what is in no such query. Everything
+    else is refused: a wrong guess would be a wrong row, without an error.
+    """
+    column = where.children[index].lhs
+    joins = [*_joins_to(query, column.alias), *_joins_over(query, column.alias, column.target)]
+    missing = {alias for alias in joins if query.alias_map[alias].nullable}
+    negated = _is_negated(query.where, where)
+    if not negated and not missing:
+        return None, [], False
+    obstacle = _obstacle(query, param, column, missing, negated)
+    if obstacle is not None:
+        raise _cannot_follow(param.name, obstacle)
+    if not negated:
+        return None, joins, True
+    added = where.children[index + 1] if query.is_nullable(column.target) else None
+    return added, [], bool(missing)
+
+
+def check_joins(query: Any, name: str | None) -> None:
+    """Refuse the compiled ``query`` when it follows ``name`` for a relation that may be missing (:func:`fill`) and has a
+    relation whose key may refer to no row: whether such a row is found depends on the kind of the joins. After the
+    compilation, because ``select_related()`` and the ordering join theirs in it."""
+    if name is not None and not all(map(_refers_to_a_row, query.alias_map.values())):
+        raise _cannot_follow(
+            name,
+            "a relation that is not a foreign key with a constraint in the database, where one may be missing",
+        )
+
+
+def _cannot_follow(name: str, obstacle: str) -> ValueError:
+    return ValueError(
+        f"{name} is an empty string, which is NULL on Oracle. A declared query cannot follow that with {obstacle}:"
+        " use filter() for this value"
+    )
+
+
+def _obstacle(
+    query: Any, param: Param, column: Any, missing: set[str], negated: bool
+) -> str | None:
+    """What keeps ``query`` from being one of the queries :func:`_follow_is_null` was read for, or None. ``missing``
+    are the joins on the way to ``column`` that may find no row."""
+    if query.annotations or query._filtered_relations or not param.beside_columns_only:
+        # A filter on an alias of a column looks like one on the column, but Django adds nothing to it. A condition
+        # in an annotation is built by the kind that the joins have at that moment.
+        return "annotate(), alias() or an aggregate"
+    if not missing:
+        return None
+    if query.select_for_update:
+        return "select_for_update() and a relation that may be missing"
+    if negated and not query.is_nullable(column.target):
+        return (
+            "a negated condition on a column that is never NULL, of a relation that may be missing"
+        )
+    if not _are_plain(query, query.where, missing):
+        return (
+            "a relation that may be missing beside an XOR, an expression, or a condition on that relation that depends on"
+            " the kind of its join (such as a whole number compared by size, or a negated column that is never NULL)"
+        )
+    return None
+
+
+def _refers_to_a_row(join: Any) -> bool:
+    """Whether a key of the relation of ``join`` that is not NULL surely has its row."""
+    if join.parent_alias is None:
+        return True
+    field = join.join_field
+    if isinstance(field, ForeignObjectRel):
+        field = field.field
+    return type(field) in (ForeignKey, OneToOneField) and field.db_constraint
+
+
+def _are_plain(query: Any, node: Any, missing: set[str], negated: bool = False) -> bool:
+    """Whether Django builds every condition of the where tree ``node`` in the same way whatever kind the joins
+    ``missing`` have, and those on them are false for a missing row, or not NULL when they are negated."""
+    if node.connector == Q.XOR:  # ty: ignore[missing-attribute]
+        return False  # its joins are chosen by the number of conditions, and Django 6.1 loses rows
+    negated = negated != node.negated
+    return all(
+        _are_plain(query, child, missing, negated)
+        if hasattr(child, "children")
+        else _is_plain(query, child, missing, negated)
+        for child in node.children
+    )
+
+
+def _is_plain(query: Any, lookup: Any, missing: set[str], negated: bool) -> bool:
+    if not isinstance(lookup, lookups.Lookup) or _has_more_than_values(lookup):
+        return False
+    parts = [part for part in _flat(lookup) if part is not lookup]
+    if not all(isinstance(part, (Col, Transform, Param, Value)) for part in parts):
+        return False
+    if not any(isinstance(part, Col) and _is_of(query, part, missing) for part in parts):
+        return True
+    if type(lookup) not in _PLAIN:
+        return False
+    if not all(part is lookup.lhs or isinstance(part, Param) for part in parts):
+        return False
+    # Django adds `IS NOT NULL` to a negated comparison: for a column that is never NULL only if the join is an outer
+    # one just then, which conditions around it change on the way.
+    return (
+        not negated
+        or lookup.lookup_name == "isnull"
+        or missing.isdisjoint(_joins_to(query, lookup.lhs.alias))
+        or query.is_nullable(lookup.lhs.target)
+    )
+
+
+def _has_more_than_values(lookup: Any) -> bool:
+    """Whether the list of ``lookup`` has an expression in it, which is no source expression of the lookup, or None,
+    for which Django 6.2 adds ``IS NULL`` (and keeps only ``rhs_contains_none``)."""
+    values = lookup.rhs
+    return getattr(lookup, "rhs_contains_none", False) or (
+        isinstance(values, (list, tuple, set, frozenset))
+        and any(item is None or hasattr(item, "resolve_expression") for item in values)
+    )
+
+
+def _is_of(query: Any, column: Any, missing: set[str]) -> bool:
+    """Whether ``column`` is behind one of the joins ``missing``, or the key of one."""
+    joins = [*_joins_to(query, column.alias), *_joins_over(query, column.alias, column.target)]
+    return not missing.isdisjoint(joins)
+
+
+def _joins_to(query: Any, alias: str) -> Iterator[str]:
+    """The joins that lead to ``alias``."""
+    while query.alias_map[alias].parent_alias is not None:
+        yield alias
+        alias = query.alias_map[alias].parent_alias
+
+
+def _joins_over(query: Any, alias: str, field: Any) -> Iterator[str]:
+    """The joins from ``alias`` over its column ``field``, and those from there over the same key."""
+    for join in query.alias_map.values():
+        if join.parent_alias == alias:
+            # A relation seen from its other side has no `related_fields`.
+            for local, remote in getattr(join.join_field, "related_fields", ()):
+                if local is field:
+                    yield join.table_alias
+                    yield from _joins_over(query, join.table_alias, remote)
+
+
+def _is_negated(node: Any, wanted: Any, negated: bool = False) -> bool:
+    """Whether the node ``wanted`` of the where tree ``node`` is negated, by itself and those above it."""
+    negated = negated != node.negated
+    if node is wanted:
+        return negated
+    return any(
+        _is_negated(child, wanted, negated) for child in node.children if hasattr(child, "children")
+    )
 
 
 def _null(name: str) -> ValueError:
@@ -192,7 +406,7 @@ def _mentions(node: Any) -> bool:
 
 
 def _has_param(node: Any) -> bool:
-    return isinstance(node, Lookup) and isinstance(node.rhs, Param)
+    return isinstance(node, lookups.Lookup) and isinstance(node.rhs, Param)
 
 
 def _check_lookup(lookup: Any) -> None:
@@ -224,19 +438,42 @@ def _is_django_s_choice(lookup: Any) -> bool:
     return bool(args) and isinstance(args[0], Col)
 
 
-def fill(query: Any, values: Mapping[str, Any]) -> list[tuple[str, Any]]:
+def _is_built_by_hand(lookup: Any) -> bool:
+    """Whether ``lookup`` was given to ``filter()`` as an expression, with a column of ``Field.get_col()``. Django does
+    not make ``IS NULL`` of it, and adds nothing to it. Only an expression has what ``resolve_expression()`` leaves."""
+    return "is_summary" in vars(lookup)
+
+
+def fill(query: Any, values: Mapping[str, Any]) -> tuple[list[tuple[str, Any]], str | None]:
     """Put ``values`` in the place of the ``Param``s of ``query`` (a private copy): the lookup Django builds
-    for each. The filled lookups mark their parameters, which :func:`slots_of` reads back."""
+    for each. The filled lookups mark their parameters, which :func:`slots_of` reads back. The name is one that is
+    NULL for a relation that may be missing, for :func:`check_joins` after the compilation."""
     filled: list[tuple[str, Any]] = []
+    extra: list[tuple[Any, Any]] = []
+    outer: list[str] = []
+    missing: str | None = None
     for where, index in list(_places(query.where)):
         lookup = where.children[index]
         if _has_param(lookup):
             name = lookup.rhs.name
             own = _lookup(type(lookup), lookup.lhs, name, values[name])
-            own.process_rhs = _noting(own.process_rhs, own, len(filled))
-            where.children[index] = own
             filled.append((name, own))
-    return filled
+            by_hand = _is_built_by_hand(lookup)
+            is_null = None if by_hand else _is_null(query, own, values[name])
+            if is_null is not None:  # `own` stays without a note, so that nothing is reused
+                where.children[index] = is_null
+                condition, joins, may_be_missing = _follow_is_null(query, where, index, lookup.rhs)
+                extra.append((where, condition))
+                outer += joins
+                missing = name if may_be_missing else missing
+                continue
+            own.process_rhs = _noting(own.process_rhs, own, len(filled) - 1)
+            where.children[index] = own
+    # At the end: the places above are indexes, and the joins tell what Django added when they were built.
+    for where, condition in extra:
+        where.children[:] = [child for child in where.children if child is not condition]
+    query.promote_joins(outer)
+    return filled, missing
 
 
 def _noting(process_rhs: Any, lookup: Any, slot: int) -> Any:
@@ -344,7 +581,7 @@ def may_change(expression: Any) -> bool:
     if isinstance(expression, Col):
         select_format = getattr(type(expression.output_field), "select_format", BaseExpression)
         return not _is_django_s(select_format)
-    if isinstance(expression, Lookup):
+    if isinstance(expression, lookups.Lookup):
         # A filled lookup has its own `process_rhs`.
         return "process_rhs" not in vars(expression) and _runs_project_code(expression.lhs)
     return _runs_project_code(expression)

@@ -502,6 +502,8 @@ REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "function": lambda: Book.objects.filter(title=Lower(Param("title"))),
 }
 _PAGES_OF_A_BOOK: Any = F("pages")
+
+
 REFUSED_AS_AN_EXPRESSION: dict[str, Callable[[], QuerySet[Any]]] = {
     "exact": lambda: Book.objects.filter(Exact(_PAGES_OF_A_BOOK, Param("pages"))),
     "gte": lambda: Book.objects.filter(GreaterThanOrEqual(_PAGES_OF_A_BOOK, Param("pages"))),

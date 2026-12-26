@@ -42,6 +42,7 @@ dev = [
     "psycopg[binary,pool]>=3.3",
     "asyncmy>=0.3.0,<0.4",
     "cryptography>=44",
+    "oracledb>=26.2,<26.3",
     "pytest>=9.0",
     "pytest-asyncio>=1.5",
     "pytest-django>=4.14",

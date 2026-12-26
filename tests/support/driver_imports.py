@@ -11,7 +11,7 @@ def imported_driver_modules(module: str) -> str:
     code = (
         "import importlib, sys\n"
         f"importlib.import_module({module!r})\n"
-        "drivers = ('psycopg', 'psycopg2', 'psycopg_pool', 'asyncmy', 'MySQLdb')\n"
+        "drivers = ('psycopg', 'psycopg2', 'psycopg_pool', 'asyncmy', 'MySQLdb', 'oracledb')\n"
         "print(sorted(m for m in sys.modules if m.split('.')[0] in drivers))\n"
     )
     done = subprocess.run(

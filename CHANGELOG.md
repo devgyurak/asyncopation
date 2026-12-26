@@ -4,6 +4,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Fixed
+- A declared query compared with `""` does what `filter()` does when Oracle is the project's `default` database, where an empty string is NULL: `IS NULL`, with the same rows. A negated filter in a query with annotations raises `ValueError` for `""`, and so does a filter on a relation that may be missing in a query with annotations, expressions, an XOR and the like. Nothing changes for other projects (#157, #163).
+
 ## [0.1.1] - 2026-12-26
 
 **A security release.** Update if you use MySQL or MariaDB with one of the character sets under Security. It also needs Django 6.1.4, which fixes vulnerabilities of Django itself. Read the four changes under Breaking first.

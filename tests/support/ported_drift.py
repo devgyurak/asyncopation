@@ -575,6 +575,72 @@ REUSED: Pins = {
     # no part of the filter's structure depends on the value of these lookups but None.
     ("db/models/sql/query.py", "Query.build_lookup"): ("2b196c53056d44ec",),
     ("db/models/sql/query.py", "Query.resolve_lookup_value"): ("4ca508fd14a48a06",),
+    # Where a declared query may write `IS NULL` for an empty string on Oracle (#157, ADR-0020 Decision 4): how
+    # `filter()` treats the two in a negated filter and in the joins. Not ported: another rule here could turn an
+    # accepted query into wrong rows.
+    ("db/models/sql/query.py", "Query.build_filter"): (
+        "1c7a118e45ebe820",
+        # Django main, reviewed 2026-12-27 (main at bb4be85f88aa): `in` and a negated `isnull` have branches of their
+        # own; `exact` and `isnull=True` do the same, negated or not, and so does `in` without None.
+        "ca1894c556fb7dd8",
+    ),
+    # Where it puts the condition it adds, and which joins it starts with.
+    ("db/models/sql/query.py", "Query.add_q"): ("a55df4374aeb455c",),
+    ("db/models/sql/query.py", "Query._add_q"): ("11d1ba24d2e6ebb7",),
+    ("db/models/sql/query.py", "Query.join"): ("dea1118f5cadda3e",),
+    ("db/models/sql/query.py", "Query.setup_joins"): ("165a65cd4fbb901e",),
+    ("utils/tree.py", "Node.add"): ("ffb33b54bcead6a6",),
+    # The other conditions of such a query, which are false for a missing row (`params._PLAIN`).
+    ("db/models/lookups.py", "In"): (
+        "dd7da63aba08f7a7",
+        # Django main, reviewed 2026-12-27: None in the list also means `IS NULL`; such a list is refused.
+        "55943b592977d4b7",
+    ),
+    ("db/models/lookups.py", "IsNull"): ("e9180bfcdcd90af8",),
+    ("db/models/lookups.py", "IExact"): ("9327488950d4f12c",),
+    ("db/models/lookups.py", "PatternLookup"): ("699428c659b51ae8",),
+    ("db/models/lookups.py", "Range"): ("bd0d9bf1d1058b69",),
+    ("db/models/lookups.py", "Regex"): ("07977201f528d31e",),
+    ("db/models/lookups.py", "IRegex"): ("7b798abf51673ea1",),
+    # What tells a lookup that was built by hand: a filter with a keyword does not resolve its own. `Param` notes there
+    # what the query has when `resolve_lookup_value()` resolves it, before the comparison is built.
+    ("db/models/expressions.py", "BaseExpression.resolve_expression"): ("bbc8a6689e5b9ac5",),
+    # A condition in an expression chooses its own joins, not those of the filters.
+    ("db/models/query_utils.py", "Q.resolve_expression"): ("625da59c57afff3c",),
+    # What `qs1 & qs2` keeps of `qs2`: its filters and joins, not its annotations.
+    ("db/models/sql/query.py", "Query.combine"): (
+        "057079d477098784",
+        # Django main, reviewed 2026-12-27: only `extra()` is gone.
+        "e6c5ba3d7300ce20",
+    ),
+    # The note of `Param`: only these two give a filter a name that is no column, and a QuerySet that becomes an inner query
+    # keeps its own filters, with their notes.
+    ("db/models/sql/query.py", "Query.solve_lookup_type"): ("c44da47ceee3a4db",),
+    ("db/models/sql/query.py", "Query.resolve_expression"): ("c799622a54f34a5a",),
+    ("db/models/sql/where.py", "WhereNode._resolve_node"): ("e03e2280d5dd9a6b",),
+    # The joins that are made while the query is compiled.
+    ("db/models/sql/compiler.py", "SQLCompiler.get_related_selections"): ("3a85b8cb3ef5f42c",),
+    ("db/models/sql/compiler.py", "SQLCompiler.find_ordering_name"): (
+        "7f1237708da7f6d2",
+        # Django main, reviewed 2026-12-27: another way to split the name.
+        "b36a228ddb3eba47",
+    ),
+    ("db/models/sql/compiler.py", "SQLCompiler._setup_joins"): ("ca082f1fa97c4e92",),
+    ("db/models/sql/compiler.py", "SQLCompiler.get_order_by"): ("a1a277b6d2e90b3f",),
+    ("db/models/fields/related_lookups.py", "RelatedIn"): (
+        "748ac82c8e1d3904",
+        # Django main, reviewed 2026-12-27: prepares its list once.
+        "99295948e8b2b997",
+    ),
+    ("db/models/sql/query.py", "Query.trim_joins"): ("d0c16b0c85ea23eb",),
+    ("db/models/sql/query.py", "Query.promote_joins"): ("44ee371d97181eaf",),
+    ("db/models/sql/query.py", "Query.demote_joins"): ("db85137514197a5e",),
+    ("db/models/sql/query.py", "Query.is_nullable"): ("efe443c5d5add082",),
+    ("db/models/sql/query.py", "JoinPromoter"): (
+        "98f4eb858e18ec59",
+        # Django main, reviewed 2026-12-27: only the joins of an XOR differ, which may be outer in more cases.
+        "d34a5577f83ca410",
+    ),
     ("db/models/sql/where.py", "WhereNode.as_sql"): ("9aabf33902709ddb",),
     ("db/models/expressions.py", "BaseExpression.select_format"): ("cc19d1a0a7ea857e",),
     ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
@@ -722,6 +788,10 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    # `Query._add_q` counts the joins of the filters with it, for the `filter()` that `build_filter` is a part of.
+    ("db/models/sql/query.py", "JoinPromoter"): ("db/models/sql/query.py", "Query.build_filter"),
+    # It puts the condition that `build_filter` adds right after the comparison.
+    ("utils/tree.py", "Node.add"): ("db/models/sql/query.py", "Query.build_filter"),
     ("core/handlers/exception.py", "convert_exception_to_response"): (
         "core/handlers/base.py",
         "BaseHandler",

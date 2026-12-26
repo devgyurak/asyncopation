@@ -73,7 +73,7 @@ class Declared:
         query = dq.compile_copy(self.queryset)
         # In the scope, because a field may read the connection while it prepares its value.
         with compile_scope(alias, wrapper, autocommit=autocommit):
-            filled = dp.fill(query, values)
+            filled, missing = dp.fill(query, values)
         notes = dp.Notes()
         try:
             compiled = compile_statement(
@@ -85,6 +85,7 @@ class Declared:
                 values_names=names_of(self.queryset, query),
                 watch=notes.watch,
             )
+            dp.check_joins(compiled.compiler.query, missing)
             sent, blank, slots = dp.slots_of(filled, compiled.params)
         finally:
             notes.end()

@@ -5,6 +5,7 @@
 - Deciders: maintainer (@devgyurak) - accepted on 2026-12-27 for PR #162, the host name lookup (Consequences) included
 - Architect review: APPROVE (2026-12-26, third round, after APPROVE WITH CHANGES twice); the required changes are in this text: the pool and `terminate()`,
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
+- Amended: 2026-12-27 (#157, PR #163) - Decision 10 and Validation (a declared query compared with `""` is `IS NULL` now); approved by: maintainer (@devgyurak), 2026-12-27; architect verdict: APPROVE (architect review 2026-12-27 of the final text, after APPROVE WITH CHANGES at 05ded762, required changes applied)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
@@ -121,6 +122,9 @@ Not looked into further: values and errors would have to be matched with those o
    `Capabilities`: `server_side_cursors=True`, `rollback_discards_open_streams=False`.
 10. **Results are Django's**, including what Oracle does differently: empty strings are NULL, no `ignore_conflicts`, no `select_for_update()` with
     a slice. A declared query compared with `""` has to become `IS NULL` as in `filter()`; today it does not (ADR-0020).
+    *Amended 2026-12-27 (#157, PR #163): it does now, and finds the rows of `filter()`. In a negated filter it does
+    so without annotations only, and for a relation that may be missing in a plain query only; the others raise `ValueError` for `""`
+    (ADR-0020 Decision 4).*
 11. **One deliberate difference:** a forward foreign key prefetch with more than 1000 keys works where Django 6.1.4 fails: measured on 23.26, by
     reading from 23.4 on (`supports_tuple_lookups`). Our key filter (`KeyIn`, `_django/lookups.py`) writes lists of at most `max_in_list_size()`
     keys joined with `OR`, in the same single statement, so the number of queries stays Django's. Up to 1000 keys, and on other databases, the SQL
@@ -156,6 +160,8 @@ They are written into those ADRs by the pull request that brings the code, and d
   Decisions 2 and 5; the pool with waiters after several cancels; drift pins of everything reused, in `docs/django-api-ledger.toml`.
 - `tests/integration` with `ASYNCOPATION_DB=oracle`: the differential suite, writes, `async_atomic`, streams and `raw()`; a forward prefetch with
   1001 keys on 23.
+- *Added 2026-12-27 (#157, PR #163):* the same, in the pull request that brings the reads: declared queries compared with `""` find the rows of
+  `filter()` on the server, for negated filters, relations that may be missing and keys, and the refused ones raise.
 - Cancels: once, twice and on every step of the loop, for every kind of call of Decision 7, inside and outside a transaction, and during acquire,
   return and `close()`; all tasks at once. The task ends within 1 s, the next statement of another task gives the right answer, nothing of the
   transaction stays, and no task of ours leaves an unread error. The loop's exception handler may be

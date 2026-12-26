@@ -52,19 +52,17 @@ class ServerFeatures:
         return self
 
 
+# Ported from django/db/backends/oracle/base.py::FormatStylePlaceholderCursor.execute, FormatStylePlaceholderCursor.executemany @ 6.1.4
+# Changes: they return what is sent instead of sending it; the caller checks for an empty batch.
 class OracleCursor(FormatStylePlaceholderCursor):
     """Django's cursor around one of an ``AsyncConnection``: prepares statements, and never runs one."""
 
-    # Ported from django/db/backends/oracle/base.py::FormatStylePlaceholderCursor.execute @ 6.1.4
-    # Changes: returns what is sent instead of sending it.
     def prepared(self, sql: str, params: Any) -> tuple[str, Any]:
         """The statement and the parameters for ``execute()``; the cursor has the input sizes."""
         sql, wrapped = self._fix_for_params(sql, params, unify_by_values=True)
         self._guess_input_sizes([wrapped])
         return sql, self._param_generator(wrapped)
 
-    # Ported from django/db/backends/oracle/base.py::FormatStylePlaceholderCursor.executemany @ 6.1.4
-    # Changes: returns what is sent instead of sending it; the caller checks for an empty batch.
     def prepared_many(self, sql: str, batch: Iterable[Any]) -> tuple[str, list[Any]]:
         """The same for ``executemany()``. ``batch`` has at least one set of parameters."""
         sets = iter(batch)

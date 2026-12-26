@@ -1,25 +1,33 @@
 """The Oracle driver without a server: its pool, its transactions, and what a cancel does (ADR-0024)."""
 
-import asyncio
-
 import pytest
 from django.core.exceptions import ImproperlyConfigured
-from django.db import IntegrityError, InterfaceError, OperationalError
+from django.db import DatabaseError, IntegrityError, InterfaceError, OperationalError
 
 from asyncopation.drivers.base import PoolStats
 from asyncopation.drivers.oracle import OracleDriver
 from asyncopation.drivers.oracle import pool as pool_module
 from tests.support.oracle_fakes import (
     SETTINGS,
+    borrow_that_waits_for,
+    calls_under_way,
     cancelled_in,
     cancelled_waiters,
+    closing_beside,
     grow_old,
     opened,
     oracle_error,
     order_of_turns,
+    wait_for_a_turn,
     waiting_commit,
     waiting_in_a_transaction,
+    waiting_query,
     waiting_statement,
+)
+
+LIKE_TEST = (
+    "SELECT 1 FROM DUAL WHERE DUMMY LIKE TRANSLATE(:arg0 USING NCHAR_CS)"
+    " ESCAPE TRANSLATE('\\' USING NCHAR_CS)"
 )
 
 
@@ -41,13 +49,7 @@ async def test_the_first_connection_tells_what_the_wrapper_needs():
 async def test_a_server_that_refuses_the_like_of_django_needs_likec():
     # given
     context = opened()
-    context.world.prepare = lambda raw: raw.fails.update(
-        {
-            "SELECT 1 FROM DUAL WHERE DUMMY LIKE TRANSLATE(:arg0 USING NCHAR_CS) ESCAPE TRANSLATE('\\' USING NCHAR_CS)": oracle_error(
-                1425
-            )
-        }
-    )
+    context.world.prepare = lambda raw: raw.fails.update({LIKE_TEST: oracle_error(1425)})
     # when
     async with context as (driver, _world):
         data = driver.server_data
@@ -81,6 +83,66 @@ async def test_a_failing_setup_closes_the_connection_and_leaves_the_driver_close
     with pytest.raises(Exception, match="ORA-12705"):
         await context.__aenter__()
     assert context.driver.pool_stats() == PoolStats(0, 0, 0)
+    assert context.world.connections[0].terminated is True
+
+
+async def test_a_connection_lost_while_opening_is_an_error_and_not_an_answer():
+    # given
+    context = opened()
+    context.world.prepare = lambda raw: raw.fails.update({LIKE_TEST: oracle_error(3113)})
+    # when / then
+    with pytest.raises(DatabaseError, match="DPY-4011"):
+        await context.__aenter__()
+    assert context.world.connections[0].terminated is True
+
+
+async def test_without_a_minimum_the_first_connection_is_logged_off():
+    # when
+    async with opened(min_size=0) as (driver, world):
+        stats, raw = driver.pool_stats(), world.connections[0]
+    # then
+    assert (stats.idle, raw.statements, raw.terminated) == (0, ["LOGOFF"], True)
+
+
+async def test_a_connection_commits_by_itself_and_keeps_twenty_statements():
+    # when
+    async with opened() as (_driver, world):
+        raw = world.connections[0]
+    # then
+    assert (raw.autocommit, raw.stmtcachesize) == (True, 20)
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"), [("21.3.0.0.0", 1), ("23.26.0.0.0", True)], ids=["21", "23"]
+)
+async def test_a_boolean_is_a_number_before_23(version, expected):
+    # given
+    context = opened()
+    context.world.version = version
+    # when
+    async with context as (driver, world), driver.connection() as connection:
+        await connection.execute("SELECT %s", [True])
+        sent = world.connections[0].sent[-1][1]
+    # then
+    assert sent == {":arg0": expected}
+    assert type(sent[":arg0"]) is type(expected)
+
+
+async def test_what_the_server_told_is_forgotten_with_close_and_asked_again_with_open():
+    # given
+    async with opened() as (driver, world):
+        # when
+        await driver.close()
+        # then
+        with pytest.raises(RuntimeError, match="not open"):
+            _ = driver.server_data
+        with pytest.raises(RuntimeError, match="not open"):
+            _ = driver.capabilities
+        with pytest.raises(RuntimeError, match="not open"):
+            driver.connection()
+        await driver.open()
+        assert driver.capabilities.server_version == (23, 26, 0, 0, 0)
+        assert len(world.connections) == 2
 
 
 # ------------------------------------------------------------------ the pool
@@ -149,6 +211,70 @@ async def test_a_dead_idle_connection_is_found_by_the_health_check():
     assert world.connections[1].statements[0] == "NEW"
 
 
+async def test_a_connection_that_python_oracledb_knows_is_dead_is_replaced():
+    # given
+    async with opened() as (driver, world):
+        world.connections[0].healthy = False
+        # when
+        async with driver.connection() as connection:
+            await connection.execute("NEW", None)
+    # then
+    assert world.connections[0].terminated is True
+    assert world.connections[1].statements[0] == "NEW"
+
+
+async def test_more_borrows_than_may_wait_are_refused_at_once():
+    # given
+    async with opened(max_size=1, max_waiting=1) as (driver, _world), driver.connection():
+        waiting = await wait_for_a_turn(driver)
+        # when / then
+        with pytest.raises(OperationalError, match="max_waiting=1"):
+            async with driver.connection():
+                pass
+        waiting.cancel()
+
+
+@pytest.mark.parametrize("connect", [False, True], ids=["its turn", "the server"])
+async def test_closing_ends_a_borrow_that_waits(connect):
+    # given
+    async with opened(max_size=1) as (driver, world):
+        # when
+        outcome = await borrow_that_waits_for(driver, world, connect=connect)
+    # then
+    assert type(outcome) is OperationalError
+    assert "is closed" in str(outcome)
+    assert world.connections[-1].terminated is True
+
+
+async def test_closing_waits_for_a_borrowed_connection_and_does_not_keep_it():
+    # given
+    async with opened() as (driver, world):
+        borrow = driver.connection()
+        connection = await borrow.__aenter__()
+
+        async def finish():
+            result = await connection.fetch_all("LAST", None)
+            await borrow.__aexit__(None, None, None)
+            return result
+
+        # when
+        result = await closing_beside(driver, finish)
+    # then
+    assert (result, world.connections[0].terminated) == ([], True)
+
+
+async def test_closing_logs_idle_connections_off_and_does_not_wait_for_one_that_hangs():
+    # given
+    async with opened(min_size=2) as (driver, world):
+        world.connections[1].waits.add("LOGOFF")
+        # when
+        await driver.close()
+    # then
+    assert [world.connections[0].terminated, world.connections[1].terminated] == [True, True]
+    assert world.connections[0].statements == ["LOGOFF"]
+    assert calls_under_way(driver) == 0
+
+
 async def test_a_borrow_while_the_pool_closes_is_refused():
     # given
     async with opened() as (driver, _world):
@@ -167,9 +293,10 @@ async def test_closing_terminates_a_connection_that_is_not_given_back(monkeypatc
         await borrow.__aenter__()
         # when
         await driver.close()
+        terminated = world.connections[0].terminated
         await borrow.__aexit__(None, None, None)
     # then
-    assert world.connections[0].terminated is True
+    assert terminated is True
 
 
 # ------------------------------------------------------------------ statements and transactions
@@ -204,6 +331,8 @@ async def test_a_stream_reads_its_rows_in_chunks():
             first, second = await anext(chunks), await anext(chunks)
     # then
     assert (first, second) == ([(1,), (2,)], [(3,)])
+    cursor = world.connections[0].cursors[-1]
+    assert (cursor.arraysize, cursor.prefetchrows, cursor.closed) == (2, 2, True)
 
 
 async def test_a_transaction_switches_autocommit_off_and_on_again():
@@ -261,6 +390,36 @@ async def test_a_transaction_left_open_is_rolled_back_when_the_connection_goes_b
     assert (sent, autocommit, stats.idle) == (["ROLLBACK"], True, 1)
 
 
+async def test_the_rows_before_a_failing_one_are_rolled_back_outside_a_transaction():
+    # given
+    async with opened() as (driver, world):
+        raw = world.connections[0]
+        raw.fails["INSERT"] = oracle_error(1)
+        # when
+        async with driver.connection() as connection:
+            with pytest.raises(IntegrityError):
+                await connection.execute_many("INSERT", [{"a": 1}, {"a": 1}])
+        sent = raw.statements
+    # then
+    assert sent == ["INSERT", "ROLLBACK"]
+
+
+async def test_a_lost_connection_is_closed_and_its_rollback_does_nothing():
+    # given
+    async with opened() as (driver, world):
+        raw = world.connections[0]
+        raw.fails["Q"] = oracle_error(3113)
+        # when
+        async with driver.connection() as connection:
+            await connection.begin()
+            with pytest.raises(DatabaseError, match="DPY-4011"):
+                await connection.execute("Q", None)
+            await connection.rollback()
+        stats, terminated = driver.pool_stats(), raw.terminated
+    # then
+    assert (terminated, raw.statements, stats.idle) == (True, ["Q"], 0)
+
+
 async def test_a_connection_that_went_back_can_no_longer_be_used():
     # given
     async with opened() as (driver, _world):
@@ -278,10 +437,10 @@ async def test_a_cancelled_statement_whose_break_is_answered_keeps_the_connectio
         raw = world.connections[0]
         raw.waits.add("WAIT")
         # when
-        outcome = await cancelled_in(driver, raw, waiting_statement, "WAIT")
-        stats, terminated, sent = driver.pool_stats(), raw.terminated, raw.statements
+        cancelled, terminated = await cancelled_in(driver, raw, waiting_statement, "WAIT")
+        stats, sent = driver.pool_stats(), raw.statements
     # then
-    assert (outcome, terminated, stats.idle) == (asyncio.CancelledError, False, 1)
+    assert (cancelled, terminated, stats.idle) == (True, False, 1)
     assert sent == ["WAIT", "ROLLBACK"]
 
 
@@ -295,10 +454,10 @@ async def test_a_cancelled_statement_that_the_server_does_not_answer_ends_and_cl
         raw.waits.add("WAIT")
         raw.answers_breaks = False
         # when
-        outcome = await cancelled_in(driver, raw, waiting_statement, "WAIT", times)
+        cancelled, terminated = await cancelled_in(driver, raw, waiting_statement, "WAIT", times)
         stats = driver.pool_stats()
     # then
-    assert (outcome, raw.terminated) == (asyncio.CancelledError, True)
+    assert (cancelled, terminated) == (True, True)
     assert stats == PoolStats(in_use=0, idle=0, waiting=0)
 
 
@@ -315,10 +474,10 @@ async def test_a_cancel_inside_a_transaction_always_closes_the_connection(call, 
         raw = world.connections[0]
         raw.waits.add(name)
         # when
-        outcome = await cancelled_in(driver, raw, call, name)
+        cancelled, terminated = await cancelled_in(driver, raw, call, name)
         sent = raw.statements
     # then
-    assert (outcome, raw.terminated) == (asyncio.CancelledError, True)
+    assert (cancelled, terminated) == (True, True)
     assert "ROLLBACK" not in sent
 
 
@@ -328,6 +487,30 @@ async def test_a_rollback_that_does_not_end_after_a_cancel_closes_the_connection
         raw = world.connections[0]
         raw.waits |= {"WAIT", "ROLLBACK"}
         # when
-        outcome = await cancelled_in(driver, raw, waiting_statement, "WAIT")
+        cancelled, terminated = await cancelled_in(driver, raw, waiting_statement, "WAIT")
     # then
-    assert (outcome, raw.terminated) == (asyncio.CancelledError, True)
+    assert (cancelled, terminated) == (True, True)
+
+
+async def test_an_answer_that_crossed_the_cancel_closes_the_connection():
+    # given: the statement ended while it was cancelled, so what is on the wire is unknown
+    async with opened() as (driver, world):
+        raw = world.connections[0]
+        raw.waits.add("Q")
+        raw.crosses_breaks = True
+        # when
+        cancelled, terminated = await cancelled_in(driver, raw, waiting_query, "Q")
+    # then
+    assert (cancelled, terminated) == (True, True)
+
+
+async def test_a_rollback_that_fails_after_a_cancel_closes_the_connection():
+    # given
+    async with opened() as (driver, world):
+        raw = world.connections[0]
+        raw.waits.add("WAIT")
+        raw.fails["ROLLBACK"] = oracle_error(1555)
+        # when
+        cancelled, terminated = await cancelled_in(driver, raw, waiting_statement, "WAIT")
+    # then
+    assert (cancelled, terminated) == (True, True)

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import random
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from typing import Any
 
 from django.db import connections
 
 from asyncopation.drivers.oracle import OracleDriver
+from tests.support.oracle_fakes import calls_under_way, grow_old
 
 TABLE = "ASYNCOPATION_LIVE"
 _COLUMNS = """
@@ -132,3 +136,187 @@ async def cancelled_queries(driver: OracleDriver, count: int) -> list[tuple[int,
         if answer != number:
             wrong.append((number, answer))
     return wrong
+
+
+# ------------------------------------------------------------------ cancels
+type _Call = Callable[[Any, int], Awaitable[Any]]
+
+
+async def _statement(connection: Any, number: int) -> None:
+    await connection.execute(f"INSERT INTO {TABLE} (free) VALUES (%s)", [number])
+
+
+async def _rows(connection: Any, number: int) -> None:
+    await connection.fetch_all("SELECT %s, LEVEL FROM DUAL CONNECT BY LEVEL <= 2000", [-number])
+
+
+async def _batch(connection: Any, number: int) -> None:
+    await connection.execute_many(f"INSERT INTO {TABLE} (free) VALUES (%s)", [[number]] * 50)
+
+
+async def _stream(connection: Any, number: int) -> None:
+    async with connection.stream(
+        "SELECT %s, LEVEL FROM DUAL CONNECT BY LEVEL <= 500", [-number], 100
+    ) as chunks:
+        async for _chunk in chunks:
+            pass
+
+
+async def _pair(connection: Any, number: int) -> None:
+    """Both rows, or none."""
+    await connection.begin()
+    await connection.execute(f"INSERT INTO {TABLE} (whole) VALUES (%s)", [number])
+    await connection.savepoint("s1")
+    await connection.execute(f"INSERT INTO {TABLE} (whole) VALUES (%s)", [-number])
+    await connection.rollback_to_savepoint("s1")
+    await connection.execute(f"INSERT INTO {TABLE} (whole) VALUES (%s)", [number])
+    await connection.commit()
+
+
+async def _undone(connection: Any, number: int) -> None:
+    await connection.begin()
+    await connection.execute(f"INSERT INTO {TABLE} (whole) VALUES (%s)", [-number])
+    await connection.rollback()
+
+
+async def _left_open(connection: Any, number: int) -> None:
+    await connection.begin()
+    await connection.execute(f"INSERT INTO {TABLE} (whole) VALUES (%s)", [-number])
+
+
+CALLS: dict[str, _Call] = {
+    "statement": _statement,
+    "rows": _rows,
+    "batch": _batch,
+    "stream": _stream,
+    "transaction": _pair,
+    "rollback": _undone,
+    "return with an open transaction": _left_open,
+}
+
+
+@dataclass
+class Storm:
+    """What many cancels at random moments left behind."""
+
+    cancelled: int = 0
+    wrong_answers: list[Any] = field(default_factory=list)
+    slow: list[float] = field(default_factory=list)
+    other_errors: list[str] = field(default_factory=list)
+    reported: list[str] = field(default_factory=list)
+    calls_left: int = 0
+
+    @property
+    def damage(self) -> dict[str, Any]:
+        """Everything but the number of cancels, where it is not empty."""
+        return {name: value for name, value in vars(self).items() if name != "cancelled" and value}
+
+
+def _collect_reports(storm: Storm) -> None:
+    """python-oracledb may raise in ``data_received()`` when an answer meets the cancel (ADR-0024, Consequences): the
+    loop reports it and closes the connection. Anything else is damage."""
+
+    def handler(_loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+        if "data_received" not in context["message"]:
+            storm.reported.append(str(context))
+
+    asyncio.get_running_loop().set_exception_handler(handler)
+
+
+async def cancel_storm(
+    call: str, *, times: int, count: int = 240, reconnect: bool = False, health_checks: bool = False
+) -> Storm:
+    """Eight tasks share four connections. Each runs ``call``, is cancelled at a random moment, and asks a question of its
+    own afterwards. ``reconnect``: each borrow opens a connection."""
+    storm = Storm()
+    _collect_reports(storm)
+    moments = random.Random(f"{call} {times}")
+    settings = {**connections.settings["default"], "CONN_HEALTH_CHECKS": health_checks}
+    settings["ASYNCOPATION"] = {"pool": {"max_size": 4}}
+    driver = OracleDriver.from_settings("default", settings, use_tz=True)
+    await driver.open()
+
+    async def run(number: int) -> None:
+        async with driver.connection() as connection:
+            await CALLS[call](connection, number)
+
+    async def worker(numbers: range) -> None:
+        for number in numbers:
+            if reconnect:
+                grow_old(driver, 10_000)
+            task = asyncio.create_task(run(number))
+            await asyncio.sleep(
+                moments.choice([0, moments.uniform(0, 0.004), moments.uniform(0, 0.03)])
+            )
+            started = time.perf_counter()
+            for _ in range(times):
+                task.cancel()
+                await asyncio.sleep(0)
+            outcome = (await asyncio.gather(task, return_exceptions=True))[0]
+            if (took := time.perf_counter() - started) > 1:
+                storm.slow.append(took)
+            if isinstance(outcome, asyncio.CancelledError):
+                storm.cancelled += 1
+            elif outcome is not None:
+                storm.other_errors.append(repr(outcome))
+            async with driver.connection() as connection:
+                answer = await connection.fetch_all("SELECT %s FROM DUAL", [number])
+            if answer != [(number,)]:
+                storm.wrong_answers.append((number, answer))
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            for start in range(1, 9):
+                group.create_task(worker(range(start, count + 1, 8)))
+    finally:
+        await driver.close()
+    storm.calls_left = calls_under_way(driver)
+    gc.collect()  # an error that nobody read is reported when its task goes
+    await asyncio.sleep(0)
+    return storm
+
+
+async def close_under_load() -> tuple[float, set[str], int]:
+    """``close()`` while eight tasks work and one connection is not given back: how long it took, what the tasks got, and
+    how many calls were left."""
+    driver = OracleDriver.from_settings("default", connections.settings["default"], use_tz=True)
+    await driver.open()
+
+    async def work() -> None:
+        while True:
+            async with driver.connection() as connection:
+                await _pair(connection, 1)
+
+    kept = driver.connection()
+    await kept.__aenter__()
+    tasks = [asyncio.create_task(work()) for _ in range(8)]
+    await asyncio.sleep(0.3)
+    started = time.perf_counter()
+    await driver.close()
+    took = time.perf_counter() - started
+    outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+    await kept.__aexit__(None, None, None)
+    return took, {type(outcome).__name__ for outcome in outcomes}, calls_under_way(driver)
+
+
+def half_done_transactions() -> list[Any]:
+    """The numbers whose transaction left something else than both of its rows, or nothing."""
+    return django_sync(
+        (
+            f"SELECT whole FROM {TABLE} WHERE whole IS NOT NULL GROUP BY whole HAVING COUNT(*) <> 2",
+            None,
+        )
+    )[0]
+
+
+async def django_version() -> tuple[Any, Any]:
+    """The version and the operators as Django's own connection finds them."""
+
+    def ask() -> tuple[Any, Any]:
+        wrapper: Any = connections.create_connection("default")
+        try:
+            return wrapper.oracle_version, wrapper.operators
+        finally:
+            wrapper.close()
+
+    return await asyncio.to_thread(ask)

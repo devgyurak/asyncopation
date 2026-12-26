@@ -1,0 +1,48 @@
+"""Cancels at random moments of every kind of call, on a server (ADR-0024 Decision 7 and Validation)."""
+
+import asyncio
+
+import pytest
+
+from tests.support.oracle_live import (
+    CALLS,
+    cancel_storm,
+    close_under_load,
+    half_done_transactions,
+)
+
+pytestmark = pytest.mark.usefixtures("table")
+
+
+@pytest.mark.parametrize("times", [1, 2], ids=["once", "twice"])
+@pytest.mark.parametrize("call", list(CALLS))
+def test_cancels_leave_no_wrong_answer_no_half_transaction_and_no_call(call, times):
+    # when
+    storm = asyncio.run(cancel_storm(call, times=times))
+    # then
+    assert storm.damage == {}
+    assert storm.cancelled > 20
+    assert half_done_transactions() == []
+
+
+@pytest.mark.parametrize("times", [1, 2], ids=["once", "twice"])
+@pytest.mark.parametrize(
+    ("reconnect", "health_checks"),
+    [pytest.param(True, False, id="connect"), pytest.param(False, True, id="health check")],
+)
+def test_cancels_while_a_connection_is_borrowed_leave_nothing(times, reconnect, health_checks):
+    # when
+    storm = asyncio.run(
+        cancel_storm("rows", times=times, reconnect=reconnect, health_checks=health_checks)
+    )
+    # then
+    assert storm.damage == {}
+    assert storm.cancelled > 20
+
+
+def test_closing_under_load_ends_and_leaves_no_call():
+    # when
+    took, outcomes, calls_left = asyncio.run(close_under_load())
+    # then: 5 s for the connection that is not given back
+    assert (took < 7, calls_left) == (True, 0)
+    assert outcomes == {"OperationalError"}

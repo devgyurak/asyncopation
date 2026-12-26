@@ -22,10 +22,10 @@ def _details(exc: BaseException) -> Any:
     return exc.args[0] if isinstance(exc, oracledb.Error) and exc.args else None
 
 
+# Ported from django/db/backends/oracle/base.py::wrap_oracle_errors @ 6.1.4
+# Changes: a function of the error, applied around every call.
 def django_error(exc: BaseException) -> Exception | None:
     """The exception to raise for one of python-oracledb's, or ``None`` if it passes unchanged."""
-    # Ported from django/db/backends/oracle/base.py::wrap_oracle_errors @ 6.1.4
-    # Changes: a pure function, applied around every call.
     details = _details(exc)
     if (
         isinstance(exc, oracledb.DatabaseError)

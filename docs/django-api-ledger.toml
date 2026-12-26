@@ -2041,3 +2041,24 @@ names = ["truncate_name"]
 used_by = ["src/asyncopation/_django/oracle_params.py"]
 reason = "Used by the ported `DatabaseOperations.quote_name` for the names of savepoints"
 verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = [
+    "DatabaseWrapper.init_connection_state",
+    "DatabaseWrapper.get_connection_params",
+    "DatabaseWrapper.get_new_connection",
+    "wrap_oracle_errors",
+]
+used_by = ["src/asyncopation/_django/oracle_params.py", "src/asyncopation/drivers/oracle/settings.py", "src/asyncopation/drivers/oracle/errors.py"]
+reason = "Ported into the Oracle driver: the session settings and the `LIKE` test, the arguments of a connection, and the integrity errors behind ORA-02091 (ADR-0024 Decision 4)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.db.backends.oracle.operations"
+names = ["DatabaseOperations.fetch_returned_rows", "DatabaseOperations.quote_name"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Ported into the Oracle driver: the rows of `RETURNING ... INTO`, the names of savepoints"
+verified_against = "6.1.4"
+ported = true

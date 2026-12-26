@@ -40,12 +40,12 @@ class OracleConfig:
     health_checks: bool
 
 
+# Ported from django/db/backends/oracle/base.py::DatabaseWrapper.get_connection_params, DatabaseWrapper.get_new_connection @ 6.1.4
+# Ported from django/db/backends/base/base.py::BaseDatabaseWrapper.check_settings @ 6.1.4
+# Changes: OPTIONS is checked against `connect_async()`; `use_returning_into = False` is refused; `OPTIONS["pool"]` is
+# Django's own and is left out: ours is in `ASYNCOPATION`.
 def build_config(alias: str, settings_dict: dict[str, Any], *, use_tz: bool) -> OracleConfig:
     """Resolve a ``DATABASES`` entry; raises ``ImproperlyConfigured``."""
-    # Ported from django/db/backends/oracle/base.py::DatabaseWrapper.get_connection_params and get_new_connection @ 6.1.4
-    # Ported from django/db/backends/base/base.py::check_settings @ 6.1.4
-    # Changes: OPTIONS is checked against `connect_async()`; `use_returning_into = False` is refused; `OPTIONS["pool"]` is
-    # Django's own and is left out: ours is in `ASYNCOPATION`.
     if settings_dict.get("TIME_ZONE") is not None and not use_tz:
         raise ImproperlyConfigured(
             f"Connection '{alias}' cannot set TIME_ZONE because USE_TZ is False."

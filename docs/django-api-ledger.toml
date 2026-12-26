@@ -549,9 +549,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.expressions.Col"
-names = ["target"]
-used_by = ["src/asyncopation/engine/materialize.py"]
-reason = "The model field behind a selected column; `attname`s of the selected columns become the `init_list` of `Model.from_db`"
+names = ["alias", "target"]
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/params.py"]
+reason = "The model field behind a selected column; `attname`s of the selected columns become the `init_list` of `Model.from_db`. The table and the field of a filter, by which a declared query finds its joins and the condition Django added (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]
@@ -1339,9 +1339,10 @@ names = [
     "get_meta",
     "is_nullable",
     "promote_joins",
+    "_filtered_relations",
 ]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/params.py"]
-reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, `alias_map` which joins lead to its column, `promote_joins` makes them outer joins, and `is_nullable` whether Django added a condition (ADR-0020 Decision 4)"
+reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, `alias_map` which joins lead to its column, `promote_joins` makes them outer joins, `is_nullable` whether Django added a condition, and `_filtered_relations` whether the query is not a plain one (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 signatures = { "build_lookup" = "(self, lookups, lhs, rhs)", "is_nullable" = "(self, field)", "promote_joins" = "(self, aliases)" }
 
@@ -1929,14 +1930,21 @@ verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.lookups"
-names = ["Exact", "Lookup"]
+names = ["*", "Exact", "IExact", "In", "IsNull", "Lookup", "PatternLookup"]
 used_by = ["src/asyncopation/_django/params.py"]
-reason = "The comparisons a `Param` can be in are the ones of this module: their SQL reads the value in `process_rhs`, which is run for every value, and otherwise only for a boolean column, which is refused (AST pinned in `REUSED`)"
+reason = "`_PLAIN` lists the lookups whose condition is false for a row that is missing: only beside them does a declared query follow an empty string on Oracle (ADR-0020 Decision 4). The comparisons a `Param` can be in are the ones of this module: their SQL reads the value in `process_rhs`, which is run for every value, and otherwise only for a boolean column, which is refused (AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.models.fields.reverse_related"
+names = ["ForeignObjectRel"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The join field of a relation from its other side: its `field` tells whether the relation has a constraint in the database (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fields.related_lookups"
-names = ["*"]
+names = ["*", "RelatedIn"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The comparisons of a foreign key, as above (AST pinned in `REUSED`)"
 verified_against = "6.1.4"

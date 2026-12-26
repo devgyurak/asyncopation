@@ -9,7 +9,7 @@
   evaluations, not once for each) and Decision 5 (`declare()` is the later caching it announces, for declared queries only), and [ADR-0006](0006-public-api-attachment.md) (a third way to evaluate a QuerySet, beside
   `aq()` and `aobjects`). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-26 (#147, PR #150) - Decision 8 (a QuerySet or manager class with a `get()` or `first()` of its own is refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
-- Amended: 2026-12-27 (#157, PR #163) - Decision 4 and Consequences (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), but for how a negated filter and a relation that may be missing follow the value, which waits for the approval of PR #163; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-27 (#157, PR #163) - Decision 4 and Consequences (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), and 2026-12-27 (only plain queries follow `""` in a negated filter and for a relation that may be missing; asked in PR #163); architect verdict: APPROVE WITH CHANGES for a version that refused both (architect review 2026-12-27); the present rule: see the reviews of PR #163
 
 ## Context
 Building a QuerySet and compiling it is most of the CPU time of a small read: for `aget(pk=...)` more than the driver and the
@@ -67,18 +67,23 @@ Option C.
      and an inner join for a comparison, which would lose the rows without the related object. Django's `Query.promote_joins()` makes the
      joins on the way outer ones. A filter on the key has no join of its own, but `select_related()` or the ordering may use the one it left.*
 
-   *The rows are those of `filter()`; the SQL may have an outer join where `filter()` has an inner one because of another condition. That
-   condition is false for a missing row, so the outer join only costs time.*
+   *This was read and tested for plain queries only, so only they follow `""`. A filter that is not negated, on relations that are always
+   there, follows it in every query, because nothing but the lookup changes. In the other cases `ValueError` tells to use `filter()` for this value:*
+   - *A negated filter: no `annotate()`, `alias()`, aggregate or `FilteredRelation` in the query. A filter on an alias of a column looks like
+     one on the column, but Django adds nothing to it.*
+   - *A relation that may be missing: the same, and no `select_for_update()`, no expression in `order_by()` but a column, only foreign keys
+     with a constraint in the database, no XOR, and only conditions that compare a column with a value. A condition on that relation, or on its
+     key, is one that is false for a missing row: a comparison, a pattern or a list for a text, an equal key or number, or `isnull`. A
+     number that is negated or compared by size is not: Django adds `IS NOT NULL` to the first only if the join is an outer one at that
+     moment, and leaves the second out when the column cannot hold the number.*
 
-   *For a relation that may be missing, `""` still raises `ValueError` in a query where Django builds the conditions by the kind the join
-   has at that moment, which the declared QuerySet no longer tells:*
-   - *An XOR anywhere in the filters. Django 6.1 chooses an inner join there that loses rows itself.*
-   - *A negated condition on a column of that relation that is never NULL, such as a number: `filter(country="").exclude(country__size=1)`.
-     Django adds `IS NOT NULL` to it only if the join is an outer one just then, and nested conditions change that on the way. Adding the
-     condition ourselves was rejected: the where tree does not tell a comparison from one with an annotation, to which Django adds nothing.*
+   *The rows are those of `filter()`. The SQL may have an outer join where `filter()` has an inner one because of another condition, which
+   costs time but no rows. It is assumed that a key has its row, as the constraint says.*
 
-   *Rejected: refusing `""` in both kinds of filter (the first version of PR #163). It broke queries that work on the other databases, for a
-   value that users type often. Also rejected: copying the join counts of Django's `JoinPromoter` to get the same SQL.*
+   *Rejected: naming what is refused and following everything else (a version of PR #163). The reviews found six kinds of query
+   with wrong rows and no error in it. A query that is refused without need can be allowed later. Also rejected: refusing `""` in every negated
+   filter and for every relation that may be missing (the first version), which broke ordinary searches with an empty input; and copying the join
+   counts of Django's `JoinPromoter`.*
 5. **When a statement is used again.** For the same alias, the same compile-only wrapper (one per server) and the same answer to
    "is a transaction open" (`select_for_update()` reads it). The routers run for every evaluation.
 6. **What is compiled every time.** A query is evaluated correctly but gains nothing when its SQL may change without a `Param`
@@ -110,10 +115,9 @@ Option C.
   and the compiler methods this rests on are pinned by AST and must be read again at every upgrade.
 - A project whose own field classes appear in constants or expressions gains nothing for those queries, also when the field reads
   nothing. A wrong row would be worse than a slow query.
-- *Added 2026-12-27 (#157, PR #163): with Oracle as the `default` database, a declared query on a relation that may be missing raises
-  `ValueError` for `""` when it also has an XOR, or a negated condition on a column of that relation that is never NULL, while it works on the
-  other databases. Other queries may be slower for `""` than with `filter()`, by
-  an outer join. The repair rests on where Django puts the added condition and on `promote_joins()`; both are pinned.*
+- *Added 2026-12-27 (#157, PR #163): with Oracle as the `default` database, a declared query that is not a plain one (Decision 4) raises
+  `ValueError` for `""`, while it works on the other databases. Other queries may be slower for `""` than with `filter()`, by an outer join.
+  The rule rests on what `filter()` builds; the functions of Django that decide it are pinned.*
 - One more public API to keep. Support for lists is the first candidate to add.
 
 ## Validation
@@ -123,6 +127,7 @@ Option C.
 - `tests/unit/query/test_declared.py`: what is refused, what is kept for what, the active time zone in every part of a query, every way
   of Decision 6 in which code of the project reads the context, eight threads that compile the same query, what is left in memory.
 - `tests/unit/django_drift`: the AST of what Decisions 2, 3, 4 and 6 rest on.
-- `tests/unit/compile/test_oracle_wrapper.py`: `""` on Oracle against `filter()`: the SQL of each kind of filter, the rows of
-  random queries (the statements run on SQLite, on data with NULL for `""`), and what is refused.
+- `tests/unit/compile/test_oracle_empty_strings.py`: `""` on Oracle against `filter()`: the SQL of each kind of filter, what is refused, and the
+  rows of random queries (the statements run on SQLite, on data with NULL for `""`): plain ones, which may not be refused, and others,
+  which may be, but may not find other rows.
 - `make bench-micro`, cases `declared_aget` and `declared_list20`.

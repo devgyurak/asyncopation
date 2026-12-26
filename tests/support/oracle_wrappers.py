@@ -14,6 +14,7 @@ from typing import Any, cast
 from unittest import mock
 
 import oracledb
+from django.core.exceptions import EmptyResultSet
 from django.db.backends.oracle.base import DatabaseWrapper
 from django.db.backends.oracle.features import DatabaseFeatures
 from django.db.backends.oracle.utils import BoundVar, Oracle_datetime  # ty: ignore[missing-module-member]
@@ -308,21 +309,34 @@ type Values = dict[str, Any]
 type Build = Callable[[Callable[[str], Any]], Any]
 
 
+def _statement(compile_: Callable[[], Any]) -> tuple[Any, tuple[Any, ...]]:
+    """The statement and its parameters; no text for a query that Django knows to have no rows."""
+    try:
+        sql, params = compile_()
+    except EmptyResultSet:
+        return "", ()
+    return sql or "", tuple(params)
+
+
 def filter_and_declared(
-    build: Build, *values: Values, alias: str = "default", wrapper: Any = None
+    build: Build,
+    *values: Values,
+    alias: str = "default",
+    wrapper: Any = None,
+    autocommit: bool = True,
 ) -> tuple[list[Any], list[Any]]:
     """What ``filter()`` compiles for each of ``values`` on Oracle, and what one declared query with ``Param``s in
     their place does, evaluated in that order. Both are built where Django's checks see Oracle's features."""
     wrapper = wrapper or fresh_wrapper(SERVERS["23.26"], alias)
-    with compile_scope(alias, wrapper, autocommit=True):
+    with compile_scope(alias, wrapper, autocommit=autocommit):
         expected = [
-            build(given.__getitem__).query.get_compiler(connection=wrapper).as_sql()
+            _statement(build(given.__getitem__).query.get_compiler(connection=wrapper).as_sql)
             for given in values
         ]
         declared: Any = declare(build(Param))
     with mock.patch.object(lifecycle, "compile_wrapper", return_value=wrapper):
-        found = [declared._all.compile(given, alias, autocommit=True) for given in values]
-    return [(sql, tuple(params)) for sql, params in expected], [(c.sql, c.params) for c in found]
+        found = [declared._all.compile(given, alias, autocommit=autocommit) for given in values]
+    return expected, [(c.sql or "", tuple(c.params)) for c in found]
 
 
 def on_another_alias(default: Any, other: Any, value: str) -> tuple[list[Any], list[Any]]:

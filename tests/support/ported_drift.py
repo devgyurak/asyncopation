@@ -581,8 +581,28 @@ REUSED: Pins = {
     ("db/models/sql/query.py", "Query.build_filter"): (
         "1c7a118e45ebe820",
         # Django main, reviewed 2026-12-27 (main at bb4be85f88aa): `in` and a negated `isnull` have branches of their
-        # own; `exact` and `isnull=True` without a negation do the same.
+        # own; `exact` and `isnull=True` do the same, negated or not, and so does `in` without None.
         "ca1894c556fb7dd8",
+    ),
+    # Where it puts the condition it adds, and which joins it starts with.
+    ("db/models/sql/query.py", "Query.add_q"): ("a55df4374aeb455c",),
+    ("db/models/sql/query.py", "Query._add_q"): ("11d1ba24d2e6ebb7",),
+    ("db/models/sql/query.py", "Query.join"): ("dea1118f5cadda3e",),
+    ("db/models/sql/query.py", "Query.setup_joins"): ("165a65cd4fbb901e",),
+    ("utils/tree.py", "Node.add"): ("ffb33b54bcead6a6",),
+    # The other conditions of such a query, which are false for a missing row (`params._PLAIN`).
+    ("db/models/lookups.py", "In"): (
+        "dd7da63aba08f7a7",
+        # Django main, reviewed 2026-12-27: None in the list also means `IS NULL`; such a list is refused.
+        "55943b592977d4b7",
+    ),
+    ("db/models/lookups.py", "IsNull"): ("e9180bfcdcd90af8",),
+    ("db/models/lookups.py", "IExact"): ("9327488950d4f12c",),
+    ("db/models/lookups.py", "PatternLookup"): ("699428c659b51ae8",),
+    ("db/models/fields/related_lookups.py", "RelatedIn"): (
+        "748ac82c8e1d3904",
+        # Django main, reviewed 2026-12-27: prepares its list once.
+        "99295948e8b2b997",
     ),
     ("db/models/sql/query.py", "Query.trim_joins"): ("d0c16b0c85ea23eb",),
     ("db/models/sql/query.py", "Query.promote_joins"): ("44ee371d97181eaf",),
@@ -742,6 +762,8 @@ REUSED: Pins = {
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
     # `Query._add_q` counts the joins of the filters with it, for the `filter()` that `build_filter` is a part of.
     ("db/models/sql/query.py", "JoinPromoter"): ("db/models/sql/query.py", "Query.build_filter"),
+    # It puts the condition that `build_filter` adds right after the comparison.
+    ("utils/tree.py", "Node.add"): ("db/models/sql/query.py", "Query.build_filter"),
     ("core/handlers/exception.py", "convert_exception_to_response"): (
         "core/handlers/base.py",
         "BaseHandler",

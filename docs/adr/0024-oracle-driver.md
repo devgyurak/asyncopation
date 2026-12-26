@@ -9,6 +9,8 @@
 
 - Amended: 2026-12-27 (#157, PR #164) - Context (two rows of the measurements), Decisions 1 and 2 (the installed version is checked, and a wrong one or Thick mode concerns this alias only; the nightly run comes with the last pull request), Decision 6 (`open()` has a time limit), Decision 7 (a question after each cancel, a second cancel of a call that is left behind, what `close()` does with calls that do not end), Consequences (options that fetch a token are refused, among others), Amendments of other ADRs and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
+- Amended: 2026-12-27 (#157, PR #165) - Decisions 10 (an empty text of no field) and 11 (which lists are split) and Validation; approved by: to be confirmed in the PR review; architect verdict: to be recorded
+
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
 driver behaves like Django's own connection (ADR-0003), and `src/` has no thread hops.
@@ -146,10 +148,16 @@ Not looked into further: values and errors would have to be matched with those o
     *Amended 2026-12-27 (#157, PR #163): it does now, and finds the rows of `filter()`. In a negated filter it does
     so without annotations only, and for a relation that may be missing in a plain query only; the others raise `ValueError` for `""`
     (ADR-0020 Decision 4).*
+    *Amended 2026-12-27 (#157, PR #165): one difference is left. The driver fetches a LOB with its row, and an empty one that is no NULL then looks as
+    NULL does. A model field reads `""` or `b""` for both, as in Django. A column of `raw()` that belongs to no field is `None` where Django gives
+    `""` or `b""`. Django itself stores NULL for an empty text, so only another program or SQL of the project writes such a value.*
 11. **One deliberate difference:** a forward foreign key prefetch with more than 1000 keys works where Django 6.1.4 fails: measured on 23.26, by
     reading from 23.4 on (`supports_tuple_lookups`). Our key filter (`KeyIn`, `_django/lookups.py`) writes lists of at most `max_in_list_size()`
     keys joined with `OR`, in the same single statement, so the number of queries stays Django's. Up to 1000 keys, and on other databases, the SQL
     does not change. A `pk__in` the project writes itself goes through Django's compiler and fails as it does there.
+    *Amended 2026-12-27 (#157, PR #165): a list for a key of several columns is split too, and one that has only NULL keys is left out. Before 23.4 Django
+    compares each key by itself, without a list, and so does the filter. Of the lists a project writes, Django splits that of one plain column itself;
+    a `pk__in` over a composite key fails.*
 12. **Development and CI.** The image has 6.5 GB and the server took 2.1 GB of memory, so `make db-up` does not start it; it has its own target.
     Preparing the server took 75 s in CI.
 
@@ -192,6 +200,9 @@ They are written into those ADRs by the pull request that brings the code, and d
   return and `close()`; all tasks at once. The task ends within 1 s, the next statement of another task gives the right answer, nothing of the
   transaction stays, and no task of ours leaves an unread error. The loop's exception handler may be
   called only for an error raised in python-oracledb's `data_received()`, and that connection is not lent again.
+- *Added 2026-12-27 (#157, PR #165):* the read tests of the other databases run on Oracle. In the models that every query uses, JSON and one
+  text are in an `NVARCHAR2` there (`harness/catalog/fields.py`): Oracle refuses an NCLOB in `DISTINCT`, `GROUP BY`, `UNION` and `ORDER BY`, Django
+  fails with the same error, and two errors compare nothing. `tests/integration/oracle/test_reads_live.py` has the refused queries.
 - *Added 2026-12-27 (#157, PR #164):* unit: a cancel that leaves one or two answers unread closes the connection although the rollback succeeded; a call
   that a closed transport does not end is cancelled; `open()` ends after `timeout`; another minor version is refused
   (`tests/unit/drivers/test_oracle_driver.py`, `test_oracle_build_config.py`). On a server: cancels of `RETURNING ... INTO`, and of a query that fails after some rows, leave no wrong

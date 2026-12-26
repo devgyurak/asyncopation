@@ -128,6 +128,16 @@ ANNOTATIONS: dict[str, Callable[[], Expression | F]] = {
     ),
 }
 
+_WITH_A_VALUE = frozenset({"double_pages", "length"})
+
+
+def _needs_pages_in_the_group(annotations: tuple[str, ...]) -> bool:
+    """Oracle takes `pages * :1` in the SELECT for another expression than in the GROUP BY of an aggregate. That fails
+    (ORA-00979, in Django as well) when `only()` or `defer()` leaves `pages` out, and so out of the GROUP BY."""
+    chosen = set(annotations)
+    return VENDOR == "oracle" and bool(chosen & _WITH_A_VALUE) and bool(chosen - _WITH_A_VALUE)
+
+
 # Expressions projected by `expression_projection_specs` (fresh per build): arithmetic, casts, date
 # truncation of a nullable column, a function over a join and a JSON key as text. The names are
 # the values() keyword arguments; values_list() passes the expressions positionally (Django then
@@ -222,7 +232,9 @@ def queryset_specs(draw: st.DrawFn) -> QuerySetSpec:
         select_related=select_related,
         window=draw(st.none() | _window()),
         annotations=annotations,
-        deferred=draw(st.none() | _deferrals(select_related)),
+        deferred=None
+        if _needs_pages_in_the_group(annotations)
+        else draw(st.none() | _deferrals(select_related)),
     )
 
 

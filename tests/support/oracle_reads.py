@@ -10,6 +10,7 @@ from django.db import connection
 from django.db.models import (
     FETCH_PEERS,  # ty: ignore[missing-module-member] - missing from django-types
     Count,
+    F,
     QuerySet,
 )
 
@@ -99,6 +100,9 @@ REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "grouped-text": lambda: Comment.objects.annotate(n=Count("content_type")),
     "union-of-texts": lambda: Comment.objects.order_by().union(Comment.objects.order_by()),
     "ordered-by-a-text": lambda: Comment.objects.order_by("body"),
+    "group-with-a-value-in-an-expression": lambda: Book.objects.only("title").annotate(
+        double_pages=F("pages") * 2, n_tags=Count("tags")
+    ),
     "union-of-ordered-parts": lambda: Tag.objects.filter(pk=1).union(Tag.objects.filter(pk=2)),
     "comparison-with-a-long-text": lambda: FieldZoo.objects.filter(text="zero"),
     "json-contains": lambda: FieldZoo.objects.filter(json__contains={"a": 1}),

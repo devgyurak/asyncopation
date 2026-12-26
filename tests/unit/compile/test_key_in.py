@@ -90,9 +90,10 @@ def test_every_key_is_prepared_once():
     assert prepared == [1, 2]
 
 
-def test_a_subquery_compiles_as_django_s():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_subquery_compiles_as_django_s(backend):
     # when
-    ours, django_s = both("integer", subquery_keys(), "postgresql")
+    ours, django_s = both("integer", subquery_keys(), backend)
     # then
     assert ours == django_s
 

@@ -125,15 +125,17 @@ async def drop_binary_table() -> None:
     await admin_query(f"DROP TABLE IF EXISTS {_table()}")
 
 
-async def selected_back(options: dict[str, Any], value: Any, *, as_dict: bool = False) -> Any:
-    """`SELECT <param>` through the driver (positional, or a named dict parameter)."""
+async def selected_back(
+    options: dict[str, Any], value: Any, *, as_dict: bool = False, sql: str = "SELECT %s"
+) -> Any:
+    """`SELECT <param>` (or `sql`) through the driver (positional, or a named dict parameter)."""
     from tests.support.mysql_env import open_my_driver
 
     async with open_my_driver(options=options) as driver, driver.connection() as conn:
         if as_dict:
             rows = await conn.fetch_all("SELECT %(a)s", {"a": value})
         else:
-            rows = await conn.fetch_all("SELECT %s", (value,))
+            rows = await conn.fetch_all(sql, (value,))
     return rows[0][0]
 
 
@@ -196,11 +198,14 @@ async def text_selected_back(options: dict[str, Any], value: str) -> tuple[Any, 
 BIG_BLOB_SIZE = 9 * 1024 * 1024  # a hex literal (2x) would exceed MariaDB's 16 MiB packet limit
 
 
-async def big_blob_stored_length(table: str) -> int:
+async def big_blob_stored_length(table: str, charset: str) -> int:
     """Insert a 9 MiB blob through `execute` with the default sql_mode; the stored length."""
     from tests.support.mysql_env import open_my_driver
 
-    async with open_my_driver() as driver, driver.connection() as conn:
+    async with (
+        open_my_driver(options={"charset": charset}) as driver,
+        driver.connection() as conn,
+    ):
         await conn.execute(f"INSERT INTO {table} (b) VALUES (%s)", (b"\x01" * BIG_BLOB_SIZE,))
         rows = await conn.fetch_all(f"SELECT LENGTH(b) FROM {table}", None)
     return rows[0][0]

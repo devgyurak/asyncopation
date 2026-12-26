@@ -406,11 +406,11 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   then the isolation level). Parameters asyncmy cannot escape are converted (`list` -> tuple, a
   set of strings -> one comma-joined string like mysqlclient, `bytearray` / `memoryview` ->
   `bytes`, `int` / `float` / `Decimal` subclasses -> their quoted `str()`, like mysqlclient) and,
-  under `NO_BACKSLASH_ESCAPES` and in every charset but UTF-8, the driver renders `bytes`, nested strings
+  under `NO_BACKSLASH_ESCAPES` and in every charset but UTF-8 and latin1, the driver renders `bytes`, nested strings
   and unknown types itself. Server errors keep mysqlclient's Django classes (`_ERRNO_CLASSES` for the seven errnos
   where asyncmy differs). A failed `COMMIT` / `ROLLBACK` / autocommit restore and errno 2014
   discard the connection (PostgreSQL keeps it after a failed `COMMIT`). In a
-  UTF-8 session without `NO_BACKSLASH_ESCAPES` a top-level `bytes` parameter is a `_binary'..'` literal
+  UTF-8 or latin1 session without `NO_BACKSLASH_ESCAPES` a top-level `bytes` parameter is a `_binary'..'` literal
   (nested in a sequence it is a plain literal as with mysqlclient; `_binary X'..'` in every other session), so comparing it with a character column is binary (mysqlclient: plain
   literal); after an introducer the statement already has (`_binary %s`, what Django writes for a
   `BinaryField` value; positional parameters only) it is the bare literal; a true `OPTIONS["binary_prefix"]` is rejected. Every string the caller supplies is

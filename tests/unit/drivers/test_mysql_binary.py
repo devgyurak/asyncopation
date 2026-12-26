@@ -108,7 +108,7 @@ def test_no_backslash_escapes_renders_a_set_of_strings_as_one_literal(value):
     assert literal_texts(result) == ["<a>"]
 
 
-@pytest.mark.parametrize("encoding", ["gbk", "big5", "sjis", "cp932", "latin1"])
+@pytest.mark.parametrize("encoding", ["gbk", "gb18030", "big5", "sjis", "cp932", "ujis"])
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -118,11 +118,20 @@ def test_no_backslash_escapes_renders_a_set_of_strings_as_one_literal(value):
     ],
     ids=["bytes", "in-a-list", "bytearray"],
 )
-def test_binary_values_are_hexadecimal_in_every_charset_but_utf8(encoding, value, expected):
+def test_binary_values_are_hexadecimal_in_a_multi_byte_charset(encoding, value, expected):
     # when
     result = prepare((value,), encoding=encoding)
     # then
     assert literal_texts(result) == [expected]
+
+
+def test_bytes_stay_with_the_encoder_in_latin1():
+    # given: like UTF-8, no character of it contains a quote or a backslash byte
+    params = (TRICKY, 1)
+    # when
+    result = prepare(params, encoding="cp1252")
+    # then
+    assert result is params
 
 
 def test_bytes_inside_a_sequence_are_a_quoted_literal_without_an_introducer():
@@ -172,7 +181,7 @@ def test_a_hexadecimal_literal_after_an_introducer_gets_no_second_one():
     # when
     result = without_second_introducer("VALUES (_binary %s, %s, _binary %s)", params)
     # then
-    assert result == ["X'61'", "_binary X'62'", "_binary c"]
+    assert result == [" X'61'", "_binary X'62'", "_binary c"]
 
 
 def test_default_mode_prepares_dict_values_by_key():

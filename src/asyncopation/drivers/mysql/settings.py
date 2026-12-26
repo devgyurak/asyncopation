@@ -71,7 +71,7 @@ def encode_literal(value: SqlLiteral, mapping: Any = None) -> str:
 def quoted_bytes(value: bytes) -> str:
     """``value`` as a quoted literal with backslash escapes; bytes that are not ASCII are carried as
     surrogates (the connection encodes the statement with ``surrogateescape``). Only for a UTF-8
-    session without ``NO_BACKSLASH_ESCAPES``: elsewhere the connection writes ``X'..'``."""
+    or latin1 session without ``NO_BACKSLASH_ESCAPES``: elsewhere the connection writes ``X'..'``."""
     return f"'{asyncmy.converters.escape_string(value.decode('ascii', 'surrogateescape'))}'"
 
 

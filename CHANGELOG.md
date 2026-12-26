@@ -9,7 +9,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - **MySQL and MariaDB: `OPTIONS["ssl"]` now verifies the server's certificate and host name**, also without a `ca`. This comes with asyncmy 0.3, which this release needs for its security fixes. A connection to a server with a self-signed certificate can fail: set `"verify_mode": False` to encrypt without verifying, or give the server a certificate that Python accepts ([TLS](docs/guide/mysql.md#driver-and-options)).
 
 ### Security
-- **MySQL and MariaDB: update if you set `OPTIONS["charset"]` to `gbk`, `big5`, `sjis`, `cp932` or `ujis`.** Values were not escaped correctly in these charsets. The default `utf8mb4` and PostgreSQL are not affected. In every charset but UTF-8, `latin1` included, a binary value now takes twice its size on the wire, which counts against `max_allowed_packet`. The `mysql` extra now needs asyncmy 0.3, which has [more security fixes](https://github.com/long2ice/asyncmy/blob/dev/CHANGELOG.md).
+- **MySQL and MariaDB: update if you set `OPTIONS["charset"]` to `gbk`, `gb18030`, `big5`, `sjis`, `cp932` or `ujis`.** Values were not escaped correctly in these charsets. The default `utf8mb4` and PostgreSQL are not affected. In every charset but UTF-8 and `latin1`, a binary value now takes twice its size on the wire, which counts against `max_allowed_packet`. The `mysql` extra now needs asyncmy 0.3, which has [more security fixes](https://github.com/long2ice/asyncmy/blob/dev/CHANGELOG.md).
 
 ### Fixed
 - The ASGI handler starts no thread for a request that needs none with asgiref 3.14 too. Until now it did so only with 3.13; with 3.14, which `pip` installs today, every request got a thread, as in Django (#105).

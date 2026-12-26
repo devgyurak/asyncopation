@@ -1,5 +1,5 @@
-"""`bytes` parameters: hex literals under NO_BACKSLASH_ESCAPES and in every charset but UTF-8, a quoted
-literal otherwise."""
+"""`bytes` parameters: hex literals under NO_BACKSLASH_ESCAPES and in every charset but UTF-8 and
+latin1, a quoted literal otherwise."""
 
 import pytest
 
@@ -17,7 +17,7 @@ from tests.support.mysql_binary import (
     stored_by_execute_many,
     text_selected_back,
 )
-from tests.support.mysql_env import MYSQL_FAMILY
+from tests.support.mysql_env import MYSQL_FAMILY, MYSQL_ONLY
 
 pytestmark = MYSQL_FAMILY
 
@@ -32,7 +32,19 @@ VALUES = pytest.mark.parametrize(
 
 
 CHARSETS = pytest.mark.parametrize(
-    "charset", ["utf8mb4", "utf8", "latin1", "gbk", "big5", "sjis", "cp932", "ujis", "euckr"]
+    "charset",
+    [
+        "utf8mb4",
+        "utf8",
+        "latin1",
+        "gbk",
+        pytest.param("gb18030", marks=MYSQL_ONLY),  # MariaDB does not have it
+        "big5",
+        "sjis",
+        "cp932",
+        "ujis",
+        "euckr",
+    ],
 )
 
 
@@ -43,6 +55,22 @@ async def test_every_byte_in_front_of_a_quote_round_trips_in_every_charset(
 ):
     # when
     result = await selected_back({**options, "charset": charset}, EVERY_BYTE_BEFORE_A_QUOTE)
+    # then
+    assert result == EVERY_BYTE_BEFORE_A_QUOTE
+
+
+@CHARSETS
+@MODES
+@pytest.mark.parametrize(
+    "sql", ["SELECT _binary %s", "SELECT _binary%s"], ids=["blank", "no-blank"]
+)
+async def test_bytes_after_an_introducer_round_trip_in_every_charset(
+    django_db_setup, options, charset, sql
+):
+    # when: Django writes `_binary %s` for a BinaryField
+    result = await selected_back(
+        {**options, "charset": charset}, EVERY_BYTE_BEFORE_A_QUOTE, sql=sql
+    )
     # then
     assert result == EVERY_BYTE_BEFORE_A_QUOTE
 
@@ -134,9 +162,12 @@ async def test_a_named_dict_parameter_round_trips(django_db_setup, options):
     assert result == TRICKY
 
 
-async def test_a_blob_that_fits_the_packet_limit_only_without_hex_doubling_is_stored(binary_table):
+@pytest.mark.parametrize("charset", ["utf8mb4", "latin1"])
+async def test_a_blob_that_fits_the_packet_limit_only_without_hex_doubling_is_stored(
+    binary_table, charset
+):
     # when
-    length = await big_blob_stored_length(binary_table)
+    length = await big_blob_stored_length(binary_table, charset)
     # then
     assert length == BIG_BLOB_SIZE
 

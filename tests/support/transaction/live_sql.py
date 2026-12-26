@@ -24,6 +24,7 @@ from harness.settings import VENDOR
 from tests.support.aio import gather_or_stop_all, wait_until
 from tests.support.live_backend import IN_TRANSACTION_SQL
 from tests.support.mysql_env import SERVER_THREAD_SQL
+from tests.support.oracle_sleep import SLEEP_FUNCTION
 from tests.support.seeded import in_sync
 
 ALIAS = "default"
@@ -33,11 +34,13 @@ _SLEEP = {
     "postgresql": "SELECT pg_sleep(%s)",
     "mysql": "SELECT SLEEP(%s)",
     "mariadb": "SELECT SLEEP(%s)",
+    "oracle": f"SELECT {SLEEP_FUNCTION}(%s) FROM DUAL",
 }
 _BACKEND_PID = {
     "postgresql": "SELECT pg_backend_pid()",
     "mysql": SERVER_THREAD_SQL,
     "mariadb": SERVER_THREAD_SQL,
+    "oracle": "SELECT TO_NUMBER(SYS_CONTEXT('USERENV', 'SID')) FROM DUAL",
 }
 SLEEP_SQL = _SLEEP[VENDOR]
 BACKEND_PID_SQL = _BACKEND_PID[VENDOR]

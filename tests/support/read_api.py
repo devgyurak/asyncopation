@@ -410,6 +410,7 @@ _SESSION_ID_SQL = {
     "postgresql": "pg_backend_pid()",
     "mysql": "CONNECTION_ID()",
     "mariadb": "CONNECTION_ID()",
+    "oracle": "SYS_CONTEXT('USERENV', 'SID')",
 }
 
 

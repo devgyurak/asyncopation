@@ -1,8 +1,8 @@
 """Django settings shared by tests, the e2e site and the benchmark site.
 
 The database is selected through environment variables:
-    ASYNCOPATION_DB       postgresql (default) | mysql | mariadb | oracle (`make oracle-up`; only
-                          tests/integration/oracle so far, issue #157)
+    ASYNCOPATION_DB       postgresql (default) | mysql | mariadb | oracle (`make oracle-up`; the driver and
+                          the reads so far, issue #157)
     ASYNCOPATION_DB_NAME  force the database name (e2e/bench server processes point at the test DB)
     ASYNCOPATION_DB_HOST  default 127.0.0.1
     ASYNCOPATION_DB_USER  default asyncopation (the e2e lifespan server on MySQL/MariaDB logs in
@@ -75,6 +75,14 @@ if VENDOR == "oracle":
         NAME=f"{HOST}:{DIRECT_PORT}/{os.environ.get('ASYNCOPATION_ORACLE_SERVICE', 'FREEPDB1')}",
         HOST="",
         PORT="",
+        # The tables of the tests go into the schema of the ordinary user: creating a user and a tablespace for them, as
+        # Django does by default, needs an administrator. `migrate` skips what a run before has created.
+        TEST={
+            "CREATE_DB": False,
+            "CREATE_USER": False,
+            "USER": _db["USER"],
+            "PASSWORD": _db["PASSWORD"],
+        },
     )
 if VENDOR in ("mysql", "mariadb"):
     _db["OPTIONS"] = {"charset": "utf8mb4"}

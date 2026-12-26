@@ -15,7 +15,12 @@ from django.db.models.sql.compiler import SQLCompiler
 
 from asyncopation.compile import mysql, postgresql
 from asyncopation.compile.scope import compile_scope
-from asyncopation.compile.server_info import MySQLServerInfo, PostgreSQLServerInfo, ServerInfo
+from asyncopation.compile.server_info import (
+    MySQLServerInfo,
+    OracleServerInfo,
+    PostgreSQLServerInfo,
+    ServerInfo,
+)
 from harness.catalog.models import Book
 from harness.settings import VENDOR
 from tests.support.connect_counter import count_sync_connection_attempts
@@ -100,6 +105,9 @@ def server_info_of(real_wrapper: Any) -> ServerInfo:
     """The server facts Django's own wrapper learned from the live server (backend-aware)."""
     if VENDOR == "postgresql":
         return PostgreSQLServerInfo(pg_version=real_wrapper.pg_version)
+    if VENDOR == "oracle":
+        likec = real_wrapper.operators is real_wrapper._likec_operators
+        return OracleServerInfo(real_wrapper.oracle_version, uses_likec=likec)
     return MySQLServerInfo(**real_wrapper.mysql_server_data)
 
 
@@ -108,6 +116,10 @@ def compile_wrapper_of(real_wrapper: Any, alias: str) -> Any:
     info = server_info_of(real_wrapper)
     if VENDOR == "postgresql":
         return postgresql.wrapper_for(alias, real_wrapper.settings_dict, info)  # ty: ignore[invalid-argument-type]
+    if VENDOR == "oracle":
+        from asyncopation.compile import oracle  # imports oracledb
+
+        return oracle.wrapper_for(alias, real_wrapper.settings_dict, info)  # ty: ignore[invalid-argument-type]
     return mysql.wrapper_for(alias, real_wrapper.settings_dict, info)  # ty: ignore[invalid-argument-type]
 
 

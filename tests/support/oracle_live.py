@@ -20,6 +20,7 @@ from django.db import DatabaseError, IntegrityError, connections
 from asyncopation._django.oracle_params import BoundVar
 from asyncopation.drivers.oracle import OracleDriver
 from harness.catalog.models import Book
+from tests.support.oracle_admin import admin_login
 from tests.support.oracle_fakes import calls_under_way, grow_old
 
 TABLE = f"ASYNCOPATION_LIVE_{secrets.token_hex(4).upper()}"
@@ -315,7 +316,7 @@ class Admin:
 
     async def __aenter__(self) -> Admin:
         address, service = connections.settings["default"]["NAME"].rsplit("/", 1)
-        login = {"user": "system", "password": connections.settings["default"]["PASSWORD"]}
+        login = admin_login()
         self._root = await oracledb.connect_async(
             **login, dsn=f"{address}/{service.removesuffix('PDB1')}"
         )

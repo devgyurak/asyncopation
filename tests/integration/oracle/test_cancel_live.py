@@ -19,6 +19,7 @@ PARTS = {
     "returning": {"execute"},
     "PL/SQL": {"execute"},
     "rows": {"fetch_all"},
+    "rows and an error": {"fetch_all"},
     "stream": {"stream"},
     "transaction": {"execute", "savepoint", "rollback_to_savepoint", "commit"},
     "rollback": {"execute", "rollback"},

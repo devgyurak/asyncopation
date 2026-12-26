@@ -161,8 +161,8 @@ async def _rolled_back(raw: Any) -> bool:
 async def _rolled_back_and_in_step(raw: Any) -> bool:
     """Roll back, and ask for a number that no other statement asked for.
 
-    That python-oracledb ended a cancelled call does not mean that its answer was read: one wait of the call (for the values
-    of ``RETURNING ... INTO``) sends no break. The next call would then take that answer for its own, and each one after it
+    That python-oracledb ended a cancelled call does not mean that its answer was read: some of its waits send no break, as the
+    one for the values of ``RETURNING ... INTO``. The next call would then take that answer for its own, and each one after it
     the answer of the one before: a rollback, or a ping, sees nothing wrong."""
     await raw.rollback()
     number = next(_numbers)

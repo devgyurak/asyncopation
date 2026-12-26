@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import oracledb
-from django.db import IntegrityError, connections
+from django.db import DatabaseError, IntegrityError, connections
 
 from asyncopation._django.oracle_params import BoundVar
 from asyncopation.drivers.oracle import OracleDriver
@@ -241,6 +241,18 @@ async def _rows(connection: Any, number: int) -> None:
     await connection.fetch_all("SELECT %s, LEVEL FROM DUAL CONNECT BY LEVEL <= 2000", [-number])
 
 
+async def _failing_rows(connection: Any, number: int) -> None:
+    """The error comes behind rows of the same answer."""
+    sql = "SELECT %s, 1 / (1550 - LEVEL) FROM DUAL CONNECT BY LEVEL <= 2000"
+    try:
+        await connection.fetch_all(sql, [-number])
+    except DatabaseError as exc:
+        if "ORA-01476" not in str(exc):
+            raise
+    else:
+        raise AssertionError("one row divides by zero")
+
+
 async def _batch(connection: Any, number: int) -> None:
     await connection.execute_many(f"INSERT INTO {TABLE} (free) VALUES (%s)", [[number]] * 50)
 
@@ -280,6 +292,7 @@ CALLS: dict[str, _Call] = {
     "returning": _returning,
     "PL/SQL": _plsql,
     "rows": _rows,
+    "rows and an error": _failing_rows,
     "batch": _batch,
     "stream": _stream,
     "transaction": _pair,

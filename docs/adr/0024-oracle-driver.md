@@ -5,7 +5,7 @@
 - Deciders: maintainer (@devgyurak) - accepted on 2026-12-27 for PR #162, the host name lookup (Consequences) included
 - Architect review: APPROVE (2026-12-26, third round, after APPROVE WITH CHANGES twice); the required changes are in this text: the pool and `terminate()`,
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
-- Amended: 2026-12-27 (#157, PR #163) - Decision 10 and Validation (a declared query compared with `""` is `IS NULL` now); approved by: maintainer (@devgyurak), 2026-12-27; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27 of the plain-query rule at 05ded762, required changes applied)
+- Amended: 2026-12-27 (#157, PR #163) - Decision 10 and Validation (a declared query compared with `""` is `IS NULL` now); approved by: maintainer (@devgyurak), 2026-12-27; architect verdict: APPROVE (architect review 2026-12-27 of the final text, after APPROVE WITH CHANGES at 05ded762, required changes applied)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a

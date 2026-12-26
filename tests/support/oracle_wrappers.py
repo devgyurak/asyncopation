@@ -339,6 +339,12 @@ def filter_and_declared(
     return expected, [(c.sql or "", tuple(c.params)) for c in found]
 
 
+def without_the_note(queryset: Any) -> Any:
+    """``queryset``, whose first condition has a ``Param``, as an earlier version pickled it."""
+    vars(queryset.query.where.children[0].children[0].rhs).pop("beside_columns_only")
+    return queryset
+
+
 def on_another_alias(default: Any, other: Any, value: str) -> tuple[list[Any], list[Any]]:
     """`filter_and_declared` for the alias of the wrapper ``other`` while ``default`` is the default one."""
     with compile_scope("default", default, autocommit=True):

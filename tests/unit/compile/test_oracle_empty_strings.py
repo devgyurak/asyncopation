@@ -32,7 +32,9 @@ from tests.support.oracle_wrappers import (
     filter_and_declared,
     fresh_wrapper,
     on_another_alias,
+    without_the_note,
 )
+from tests.support.wrapper_timezone import BUILDERS
 
 EMPTY, A, B = {"value": ""}, {"value": "a"}, {"value": "b"}
 TITLE = Book._meta.get_field("title").get_col("catalog_book")
@@ -257,7 +259,7 @@ def test_every_plain_condition_on_the_relation_is_taken_on_oracle(condition):
     assert found == expected
 
 
-@pytest.mark.parametrize("backend", ["oracle", "postgresql"])
+@pytest.mark.parametrize("backend", ["oracle", "postgresql", "mysql"])
 @pytest.mark.parametrize(
     "build",
     [
@@ -274,10 +276,7 @@ def test_every_plain_condition_on_the_relation_is_taken_on_oracle(condition):
 )
 def test_a_comparison_built_by_hand_stays_what_filter_makes_of_it(build, backend):
     # given: Django does not make IS NULL of an expression
-    wrapper = {
-        "oracle": fresh_wrapper(SERVERS["23.26"]),
-        "postgresql": make_wrapper("default"),
-    }[backend]
+    wrapper = BUILDERS[backend]("default")
     # when
     expected, found = filter_and_declared(build, A, EMPTY, B, wrapper=wrapper)
     # then
@@ -560,6 +559,14 @@ def test_an_empty_string_is_refused_on_oracle_where_the_query_is_not_a_plain_one
         ValueError, match=f"value is an empty string, which is NULL on Oracle.*{reason}"
     ):
         filter_and_declared(build, *values)
+
+
+def test_an_empty_string_is_refused_on_oracle_for_a_query_of_an_earlier_version():
+    # given
+    query = declare(without_the_note(Book.objects.exclude(title=Param("value"))))
+    # when / then
+    with pytest.raises(ValueError, match=NO_ANNOTATIONS):
+        compiled_with(fresh_wrapper(SERVERS["23.26"]), query, EMPTY)
 
 
 @pytest.mark.filterwarnings("ignore:extra")  # deprecated in Django 6.2

@@ -613,6 +613,11 @@ REUSED: Pins = {
         # Django main, reviewed 2026-12-27: only `extra()` is gone.
         "e6c5ba3d7300ce20",
     ),
+    # The note of `Param`: only these two give a filter a name that is no column, and a QuerySet that becomes an inner query
+    # keeps its own filters, with their notes.
+    ("db/models/sql/query.py", "Query.solve_lookup_type"): ("c44da47ceee3a4db",),
+    ("db/models/sql/query.py", "Query.resolve_expression"): ("c799622a54f34a5a",),
+    ("db/models/sql/where.py", "WhereNode._resolve_node"): ("e03e2280d5dd9a6b",),
     # The joins that are made while the query is compiled.
     ("db/models/sql/compiler.py", "SQLCompiler.get_related_selections"): ("3a85b8cb3ef5f42c",),
     ("db/models/sql/compiler.py", "SQLCompiler.find_ordering_name"): (

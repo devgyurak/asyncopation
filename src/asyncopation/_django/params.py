@@ -81,12 +81,13 @@ class Param(BaseExpression):
     books = await by_author.alist(author=1, pages=100)
     """
 
+    beside_columns_only = False  # also for one that an earlier version pickled
+
     def __init__(self, name: str) -> None:
         if not isinstance(name, str) or not name.isidentifier():
             raise ValueError(f"Param() takes a name to use as a keyword argument, not {name!r}")
         super().__init__(output_field=None)
         self.name = name
-        self.beside_columns_only = False
 
     def resolve_expression(self, query: Any = None, *args: Any, **kwargs: Any) -> Any:
         """``filter()`` calls this before it builds the comparison, with the query it is called on. Whether that one had

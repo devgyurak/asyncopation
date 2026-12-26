@@ -9,7 +9,7 @@
   evaluations, not once for each) and Decision 5 (`declare()` is the later caching it announces, for declared queries only), and [ADR-0006](0006-public-api-attachment.md) (a third way to evaluate a QuerySet, beside
   `aq()` and `aobjects`). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-26 (#147, PR #150) - Decision 8 (a QuerySet or manager class with a `get()` or `first()` of its own is refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
-- Amended: 2026-12-27 (#157, PR #163) - Decision 4, Consequences and Validation (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), and 2026-12-27 (only plain queries follow `""` in a negated filter and for a relation that may be missing; asked for in the session that wrote PR #163); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27 of the plain-query rule at 05ded762, required changes applied)
+- Amended: 2026-12-27 (#157, PR #163) - Decision 4, Consequences and Validation (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), and 2026-12-27 (only plain queries follow `""` in a negated filter and for a relation that may be missing; asked for in the session that wrote PR #163); architect verdict: APPROVE (architect review 2026-12-27 of the final text, after APPROVE WITH CHANGES at 05ded762, required changes applied)
 
 ## Context
 Building a QuerySet and compiling it is most of the CPU time of a small read: for `aget(pk=...)` more than the driver and the
@@ -69,18 +69,18 @@ Option C.
 
    *A filter that is not negated, on relations that are always there, follows `""` in every query, because nothing but the lookup changes. The two
    cases above were read and tested for plain queries only. In any other query they raise `ValueError`, which tells to use `filter()` for this value:*
-   - *A negated filter: no `annotate()`, `alias()`, aggregate or `FilteredRelation` in the query it was written in. A filter on an alias of a
+   - *A negated filter: no `annotate()`, `alias()`, aggregate or `FilteredRelation`, neither in the query nor in the one the filter was written in. A filter on an alias of a
      column looks like one on the column, but Django adds nothing to it. `qs1 & qs2` keeps that filter of `qs2` without its alias, so `Param`
      notes what the query had when the filter was built.*
    - *A relation that may be missing: the same, and*
      - *no `select_for_update()`: the outer join would lock other rows;*
-     - *no XOR, and only conditions that compare a column with a value;*
+     - *no XOR, and only conditions that compare a column with a value. On other relations a transform or another column may be compared too;*
      - *no relation in the query but a `ForeignKey` or a `OneToOneField` of Django with a constraint in the database. This is checked after the
        compilation, which adds the joins of `select_related()` and of the ordering;*
      - *no condition on that relation, or on its key, that depends on the kind of the join. Refused are a whole number or a key compared by size
-       (`__gt`, `__gte`, `__lt`, `__lte`): Django leaves the first out when the column cannot hold the number; and every negated comparison with a column that is
-       never NULL (a number, a date, a boolean), to which Django adds `IS NOT NULL` only if the join is an outer one at that moment. Followed are
-       the other comparisons, patterns, ranges and lists, also of numbers, and the negated ones of a column that may be NULL.*
+       (`__gt`, `__gte`, `__lt`, `__lte`), because Django leaves out a number that the column cannot hold, and every negated comparison with a
+       column that is never NULL (a number, a date, a boolean), because Django adds `IS NOT NULL` only if the join is an outer one at that moment.
+       Followed are the other comparisons, patterns, ranges and lists, also of numbers, and the negated ones of a column that may be NULL.*
 
    *The rows are those of `filter()`. The SQL may have another kind of join where that makes no difference to the rows, mostly an outer
    join for an inner one, which costs time, and an expression in `Meta.ordering` or `order_by()` may have an `IS NOT NULL` more. It is

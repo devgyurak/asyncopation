@@ -34,6 +34,7 @@ from tests.support.mysql_binary import (
     prepare,
     rendered,
     rendered_numbers,
+    without_named_introducers,
     without_second_introducer,
     wrap_in_dict,
     wrap_in_list,
@@ -108,7 +109,40 @@ def test_no_backslash_escapes_renders_a_set_of_strings_as_one_literal(value):
     assert literal_texts(result) == ["<a>"]
 
 
-def test_default_mode_leaves_plain_bytes_to_asyncmy():
+@pytest.mark.parametrize("encoding", ["gbk", "gb18030", "big5", "sjis", "cp932", "ujis"])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (b"a'", "_binary X'6127'"),
+        ([b"a'"], "(_binary X'6127')"),
+        (bytearray(b"a'"), "_binary X'6127'"),
+    ],
+    ids=["bytes", "in-a-list", "bytearray"],
+)
+def test_binary_values_are_hexadecimal_in_a_multi_byte_charset(encoding, value, expected):
+    # when
+    result = prepare((value,), encoding=encoding)
+    # then
+    assert literal_texts(result) == [expected]
+
+
+def test_bytes_stay_with_the_encoder_in_latin1():
+    # given: like UTF-8, no character of it contains a quote or a backslash byte
+    params = (TRICKY, 1)
+    # when
+    result = prepare(params, encoding="cp1252")
+    # then
+    assert result is params
+
+
+def test_bytes_inside_a_sequence_are_a_quoted_literal_without_an_introducer():
+    # when
+    result = prepare(([b"a'", b"\xff"],))
+    # then
+    assert literal_texts(result[0]) == [r"'a\''", "'\udcff'"]
+
+
+def test_default_mode_leaves_plain_bytes_to_the_encoder():
     # given
     params = (TRICKY, 1)
     # when
@@ -142,6 +176,36 @@ def test_bytes_after_an_introducer_get_no_second_one(sql, params, expected):
     assert result == expected
 
 
+def test_a_hexadecimal_literal_after_an_introducer_gets_no_second_one():
+    # given: a session where binary values are hexadecimal
+    params = prepare((b"a", b"b", "_binary c"), encoding="gbk")
+    # when
+    result = without_second_introducer("VALUES (_binary %s, %s, _binary %s)", params)
+    # then
+    assert result == [" X'61'", "_binary X'62'", "_binary c"]
+
+
+@pytest.mark.parametrize("encoding", ["utf8", "gbk"])
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT _binary %(a)s, %(a)s", "SELECT %(a)s, %(a)s"),
+        ("SELECT _BINARY%(a)s", "SELECT %(a)s"),
+        ("SELECT _binary %(text)s, _binary %(list)s", "SELECT _binary %(text)s, _binary %(list)s"),
+        ("SELECT _binary %(missing)s", "SELECT _binary %(missing)s"),
+        ("SELECT x_binary %(a)s, '_binary %%(a)s'", "SELECT x_binary %(a)s, '_binary %%(a)s'"),
+    ],
+    ids=["twice", "no-blank", "not-binary", "missing", "no-introducer"],
+)
+def test_the_statement_loses_its_introducer_before_a_named_binary_value(encoding, sql, expected):
+    # when
+    result = without_named_introducers(
+        sql, {"a": b"x", "text": "_binary t", "list": [b"x"]}, encoding=encoding
+    )
+    # then
+    assert result == expected
+
+
 def test_default_mode_prepares_dict_values_by_key():
     # when
     result = prepare({"a": [1], "b": 2})
@@ -169,7 +233,7 @@ def test_no_backslash_escapes_renders_binary_values_as_hex_literals(value):
     result = prepare((value,), no_backslash_escapes=True)
     # then
     assert kinds(result) == ["SqlLiteral"]
-    assert literal_texts(result) == [f"X'{bytes(value).hex()}'"]
+    assert literal_texts(result) == [f"_binary X'{bytes(value).hex()}'"]
 
 
 def test_no_backslash_escapes_renders_a_sequence_value_with_the_connections_own_literals():
@@ -183,8 +247,8 @@ def test_no_backslash_escapes_renders_a_sequence_value_with_the_connections_own_
 @pytest.mark.parametrize(
     ("value", "text"),
     [
-        pytest.param(["a", b"b"], "(<a>,X'62')", id="list"),
-        pytest.param(("a", ("b", [b"c"])), "(<a>,(<b>,(X'63')))", id="nested"),
+        pytest.param(["a", b"b"], "(<a>,_binary X'62')", id="list"),
+        pytest.param(("a", ("b", [b"c"])), "(<a>,(<b>,(_binary X'63')))", id="nested"),
         pytest.param((), "()", id="empty"),
     ],
 )
@@ -200,7 +264,7 @@ def test_no_backslash_escapes_leaves_scalars_and_prepares_dict_values():
     result = prepare({"a": 1, "b": "s", "c": b"x"}, no_backslash_escapes=True)
     # then
     assert kinds(result) == ["int", "str", "SqlLiteral"]
-    assert literal_texts(result) == [1, "s", "X'78'"]
+    assert literal_texts(result) == [1, "s", "_binary X'78'"]
 
 
 @pytest.mark.parametrize(
@@ -233,7 +297,7 @@ def test_render_renders_binary_values_as_hex_and_sequences_recursively():
     # when
     result = rendered((b"a", [Weird(), 1]))
     # then
-    assert result == f"(X'61',('E<{WEIRD_TEXT}>',L(1)))"
+    assert result == f"(_binary X'61',('E<{WEIRD_TEXT}>',L(1)))"
 
 
 def test_number_subclasses_become_their_text_like_mysqlclient_in_the_default_mode():

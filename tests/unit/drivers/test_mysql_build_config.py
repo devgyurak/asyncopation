@@ -50,6 +50,20 @@ def test_connection_params_equal_djangos_for_every_settings_shape(extra):
     assert comparison.differences() == {}
 
 
+def test_a_login_without_tls_may_ask_the_server_for_its_public_key():
+    # when: asyncmy 0.3 refuses it by default, and mysqlclient rejects the option in OPTIONS
+    kwargs = my_config().conn_kwargs
+    # then
+    assert kwargs["allow_public_key_retrieval"] is True
+
+
+def test_options_can_forbid_asking_for_the_public_key():
+    # when
+    kwargs = my_config({"allow_public_key_retrieval": False}).conn_kwargs
+    # then
+    assert kwargs["allow_public_key_retrieval"] is False
+
+
 def test_unix_socket_host_becomes_unix_socket_not_host():
     # when
     kwargs = my_config(None, HOST="/var/run/mysqld/mysqld.sock").conn_kwargs

@@ -483,7 +483,7 @@ async def test_a_none_another_task_assigns_to_a_non_null_relation_during_the_awa
     peers = books(10, 11)
     # when: `book.author = None` sets the key to None and caches None
     outcome = await run_while_another_task_sets_none(compile_env, peers, mode)
-    # then: what `book.author` raises now, on Django 6.1.3 as on 6.1.4
+    # then: what `book.author` raises now
     assert (outcome.error_type, outcome.message) == (
         "RelatedObjectDoesNotExist",
         "Book has no author.",
@@ -780,7 +780,7 @@ async def test_a_none_another_task_caches_on_a_non_null_relation_during_the_one_
     book = books(99)[0]
     # when: another task caches None (key unchanged) during the `get()`
     outcome = await run_while_another_task_caches_none(compile_env, book, rows, mode)
-    # then: what `book.author` raises now, on Django 6.1.3 as on 6.1.4
+    # then: what `book.author` raises now
     assert (outcome.error_type, outcome.message) == (
         "RelatedObjectDoesNotExist",
         "Book has no author.",

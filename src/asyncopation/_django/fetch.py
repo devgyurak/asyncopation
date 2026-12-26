@@ -18,11 +18,9 @@ imported only when ``django.contrib.contenttypes`` is installed (its ``fields`` 
 models).
 """
 
-# Ported from django/db/models/fields/related_descriptors.py::_traverse_ancestors, ForwardManyToOneDescriptor.__get__, ForwardManyToOneDescriptor.fetch_one, ForwardManyToOneDescriptor.fetch_many, ForwardOneToOneDescriptor.get_object, ReverseOneToOneDescriptor.__get__, ReverseOneToOneDescriptor.fetch_one, ReverseOneToOneDescriptor.fetch_many @ 6.1.3
+# Ported from django/db/models/fields/related_descriptors.py::_traverse_ancestors, ForwardManyToOneDescriptor.__get__, ForwardManyToOneDescriptor.fetch_one, ForwardManyToOneDescriptor.fetch_many, ForwardOneToOneDescriptor.get_object, ReverseOneToOneDescriptor.__get__, ReverseOneToOneDescriptor.fetch_one, ReverseOneToOneDescriptor.fetch_many @ 6.1.4
 # Changes: each `__get__` stops where Django calls `fetch_mode.fetch()` (FETCH) and resumes after
-# it (`*_after_fetch`); `ForwardManyToOneDescriptor.__get__` after the fetch follows the installed
-# Django (6.1.4 / c67d872765e0, Django ticket #37513, raises for a missing non-null object on the first access too;
-# see `_FIXED_37513`). `fetch_one` is split around `qs.get()` (the caller's `get_core`); its
+# it (`*_after_fetch`). `fetch_one` is split around `qs.get()` (the caller's `get_core`); its
 # assignment skips an instance whose relation was cached, or whose key changed, while the query was
 # awaited (ADR-0010 Decision 8). `ForwardOneToOneDescriptor.get_object` keeps its parent-link branch
 # (`parent_from_columns`); `super().get_object` is the caller's `get_core`. Where the forward
@@ -49,7 +47,6 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-import django
 from django.db.models import ImageField
 from django.db.models.fields.related_descriptors import (
     ForwardManyToOneDescriptor,
@@ -62,7 +59,6 @@ from django.db.models.query_utils import DeferredAttribute
 
 from asyncopation._django import apps
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
-from asyncopation._django.release import release
 
 __all__ = [
     "DEFERRED",
@@ -75,8 +71,6 @@ __all__ = [
     "deferred_read",
     "detach_copy",
     "forward_after_fetch",
-    "forward_after_fetch_613",
-    "forward_after_fetch_614",
     "forward_before_fetch",
     "forward_fetch_one_assign",
     "generic_key",
@@ -96,7 +90,6 @@ __all__ = [
     "reverse_before_fetch",
     "reverse_fetch_one_assign",
     "skips_assignment",
-    "uses_6_1_4_get",
 ]
 
 _MISSING = object()
@@ -522,36 +515,11 @@ def _forward_checked(descriptor: Any, rel_obj: Any) -> Any:
     return rel_obj
 
 
-def forward_after_fetch_613(fetcher: Fetcher, instance: Any) -> Any:
-    """Django 6.1.3, after ``fetch()``: the cached value as it is (``fetch_many`` cached None for a
-    missing row: returned on this access, raised on the next)."""
-    return fetcher.descriptor.field.get_cached_value(instance)
-
-
-def forward_after_fetch_614(fetcher: Fetcher, instance: Any) -> Any:
-    """Django 6.1.4 (c67d872765e0, #37513), after ``fetch()``: the cached value goes through the
-    null check too."""
+def forward_after_fetch(fetcher: Fetcher, instance: Any) -> Any:
+    """After ``fetch()``: the cached value goes through the null check (``fetch_many`` caches None for a
+    missing row), so a missing non-null object raises on this access too (Django 6.1.4, #37513)."""
     rel_obj = fetcher.descriptor.field.get_cached_value(instance)
     return _forward_checked(fetcher.descriptor, rel_obj)
-
-
-# Django 6.1.4 changes `ForwardManyToOneDescriptor.__get__` (Django ticket #37513; c67d872765e0 on
-# main, backport 0ad3aec64111): `django>=6.1,<6.2` admits both, and `afetch()` returns what
-# `obj.<name>` does on the installed Django, so the variant is chosen once here. Both AST digests are
-# pinned and a drift test ties the installed one to this choice. The lock moves to 6.1.4 only
-# together with raising the `django` floor to it (a maintainer decision); that change deletes the
-# 6.1.3 variant, this gate and its digest (ADR-0010 Decision 9).
-_FIXED_37513 = release(django.__version__) >= (6, 1, 4)
-
-
-def uses_6_1_4_get() -> bool:
-    """Whether :func:`forward_after_fetch` is the Django 6.1.4 variant."""
-    return _FIXED_37513
-
-
-forward_after_fetch: Callable[[Fetcher, Any], Any] = (
-    forward_after_fetch_614 if _FIXED_37513 else forward_after_fetch_613
-)
 
 
 def parent_from_columns(fetcher: Fetcher, instance: Any) -> Any:

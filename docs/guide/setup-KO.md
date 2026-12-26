@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=56b8eb50e10a -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=a4a96e8b5d48 -->
 # 설정
 
 ## 설치
@@ -12,7 +12,7 @@ psycopg에는 머신에 설치된 PostgreSQL 클라이언트 라이브러리(lib
 라이브러리를 포함한다. MySQL과 MariaDB에서는 전과 같이 Django에 `mysqlclient`가 필요하다. [MySQL과 MariaDB](mysql-KO.md)를
 보라.
 
-요구 사항: Python 3.12+, Django 6.1, asgiref 3.13+, lifespan 이벤트를 보내는 ASGI 서버(uvicorn, hypercorn, granian) 또는 [django-bolt](api-frameworks-KO.md#django-bolt).
+요구 사항: Python 3.12+, Django 6.1(6.1.4 이상), asgiref 3.13+, lifespan 이벤트를 보내는 ASGI 서버(uvicorn, hypercorn, granian) 또는 [django-bolt](api-frameworks-KO.md#django-bolt).
 `DATABASES`의 `ENGINE`은 Django의 것을 그대로 쓴다.
 
 개발할 때도 이런 서버를 쓴다: `uvicorn mysite.asgi:application --reload`. Django의 `manage.py runserver`는 WSGI라서 요청마다 자기

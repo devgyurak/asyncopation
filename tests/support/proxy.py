@@ -249,7 +249,7 @@ def _reconnect_and_wait(
 # purpose: re-run `make test-proxy`, then update the record's rows and these constants.
 RECORDED_PGBOUNCER = "1.26.1"
 RECORDED_POSTGRESQL = 17
-RECORDED_PSYCOPG = ("3.3.9", 180006, "binary", "3.3.3")  # psycopg, libpq, impl, psycopg_pool
+RECORDED_PSYCOPG = ("3.3.11", 180007, "binary", "3.3.4")  # psycopg, libpq, impl, psycopg_pool
 
 
 def recorded_versions_missing_from_the_record() -> list[str]:

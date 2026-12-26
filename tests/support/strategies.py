@@ -642,6 +642,12 @@ def _shaped_queryset(spec: QuerySetSpec) -> QuerySet[Any]:
     return project(qs, spec.projection)
 
 
+def has_extra_column(qs: Any) -> bool:
+    """Whether ``build_queryset`` gave ``qs`` its ``extra()`` column, selected or not (an annotation after 6.1)."""
+    columns = {**qs.query.annotations, **vars(qs.query).get("extra", {})}
+    return not _EXTRA_SELECT.keys().isdisjoint(columns)
+
+
 def project(
     qs: QuerySet[Any], projection: Projection | None, expressions: tuple[str, ...] = ()
 ) -> QuerySet[Any]:

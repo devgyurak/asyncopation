@@ -156,6 +156,7 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
    `@asave_override` twin after `asave_base()`. The README says so.
    *Clarified 2026-12-25 by [ADR-0016](0016-django-connection-guard.md) (PR #114): in an open block, a sync receiver that writes on Django's connection is refused
    (`TransactionEscapeError`) and one that reads there warns, unless `allow_django_connection()` is open.*
+   *Noted 2026-12-26 (#105): this is Django 6.1. Its next minor awaits an async receiver in the task of the save, where it can use the block.*
    A cancelled save of one table has no transaction of its own to roll back: the statement may still be
    committed (ADR-0001 Decision 6, ADR-0003 Decision 7), while the instance keeps `_state.adding = True` and has no pk. A
    multi-table save is rolled back, and its instance may keep the pks of the parent rows, as Django's does

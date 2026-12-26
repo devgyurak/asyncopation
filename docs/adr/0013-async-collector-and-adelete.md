@@ -453,7 +453,9 @@ in the engine, and one more `await` boundary between collecting and deleting tha
       the instance passed to `adelete(obj)`, when the sync ORM or another fetch mode loaded it, a
       lazy access raises `SynchronousOnlyOperation` in an async receiver and runs a query on Django's
       connection in a sync one*). Without receivers `asend` returns
-      without a thread or a task. All async receivers of one send run in **one shared Context**,
+      without a thread or a task. (*Noted 2026-12-26 (#105): what follows is Django 6.1. Its next minor awaits the async receivers
+      one after the other in the caller's task and Context, so none of them has a sibling and a receiver may use the caller's
+      block. The repairs below stay for `sync_to_async` and for tasks that share a Context.*) All async receivers of one send run in **one shared Context**,
       which Django copies back into the caller's: one receiver's `async_atomic` pin is visible to
       its sibling receivers on any alias, so a sibling's query on that alias raises
       `ConcurrentQueryError` (the owner rule) where the sync ORM runs both. A receiver keeps its

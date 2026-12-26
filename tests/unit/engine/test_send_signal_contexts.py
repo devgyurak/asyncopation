@@ -45,8 +45,10 @@ from tests.support.engine.signal_contexts import (
     user_awaited_asend_after_a_closed_block_written_back,
     weak_receiver_dropped_in_its_first_call,
 )
-from tests.support.executors.context_writers import WRITERS
+from tests.support.executors.context_writers import PARALLEL_RECEIVERS, WRITERS
 from tests.support.executors.ops import OWNER_MESSAGE
+
+pytestmark = PARALLEL_RECEIVERS
 
 
 async def test_receivers_in_blocks_on_two_aliases_each_keep_their_own_pinned_executor(compile_env):

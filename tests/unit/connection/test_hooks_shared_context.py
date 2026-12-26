@@ -5,7 +5,7 @@ copy back (a nested `asend`, `sync_to_async`) must not drop a sibling's `observe
 
 import pytest
 
-from tests.support.executors.context_writers import WRITERS
+from tests.support.executors.context_writers import PARALLEL_RECEIVERS, WRITERS
 from tests.support.hooks.shared_context import (
     AFTER,
     KINDS,
@@ -37,6 +37,7 @@ async def test_a_block_sees_the_statement_after_a_sibling_s_write_back(execenv, 
     assert sqls == [AFTER]
 
 
+@PARALLEL_RECEIVERS
 @KIND
 async def test_a_receiver_s_block_survives_a_nested_send_of_another_receiver(execenv, kind):
     # when

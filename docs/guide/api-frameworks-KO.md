@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=5cb4f79326d1 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=21ce3be97a9f -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -17,7 +17,7 @@ async 뷰에서처럼 동작한다. 프레임워크가 스스로 하는 일(페�
 | django-bolt | 됨 | 아래 어댑터를 쓴 `@paginate` | 없음. bolt는 자체 서버로 돈다 |
 | adrf | 됨 | 아래 어댑터를 쓴 제네릭 뷰와 viewset | 3번: 인증, 권한, throttle을 포함한 뷰의 시작(async인 것은 루프로 돌아온다), 렌더링, 응답 닫기. viewset에서는 최대 2번 더 |
 
-이 페이지의 어떤 요청도 Django의 연결을 열지 않으며 테스트가 이를 확인한다. 횟수는 [설정](setup-KO.md#구성)의 ASGI 핸들러와 asgiref 3.13에서 성공한 요청
+이 페이지의 어떤 요청도 Django의 연결을 열지 않으며 테스트가 이를 확인한다. 횟수는 [설정](setup-KO.md#구성)의 ASGI 핸들러와 asgiref 3.13 또는 3.14에서 성공한 요청
 기준이다. 4xx 응답은 Django가 로그를 남기느라 한 번 더 간다.
 
 ## 공통 부분

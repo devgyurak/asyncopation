@@ -43,7 +43,7 @@ async def test_a_release_of_asgiref_that_was_not_read_means_django_s_own_path():
     # given
     async with ThreadSensitiveContext():
         # when
-        with mock.patch.object(asgiref, "__version__", "3.14.0"):
+        with mock.patch.object(asgiref, "__version__", "3.99.0"):
             has_one = threads.request_has_a_thread()
     # then
     assert has_one

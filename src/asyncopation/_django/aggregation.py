@@ -183,7 +183,7 @@ def prepare_aggregation(query: Any, aggregate_exprs: dict[str, Any]) -> tuple[An
         query.select = ()
         query.selected = None
         query.default_cols = False
-        query.extra = {}
+        dq.drop_extra(query)
         if query.annotations:
             # Inline reference to existing annotations and mask them as
             # they are unnecessary given only the summarized aggregations

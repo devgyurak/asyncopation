@@ -20,6 +20,7 @@ from django.db.models import FETCH_ONE, Prefetch  # ty: ignore[missing-module-me
 
 from asyncopation import aq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.release import AFTER_6_1
 from asyncopation.engine.deferred import load_keys_core
 from asyncopation.engine.prefetch import prefetch_core
 from asyncopation.engine.runner import BatchSize, Core, InScope, run_scopeless_core
@@ -38,6 +39,14 @@ from tests.support.engine.scopeless import (
 from tests.support.related_managers import isolated_content_type_cache
 
 AUTHOR_TYPE, BOOK_TYPE = 71, 72
+
+
+def through_rows(*rows: tuple[Any, ...]) -> list[tuple[Any, ...]]:
+    """What the query of a many-to-many prefetch answers. Each of ``rows`` begins with the key in the join table,
+    which is an ``extra()`` column of 6.1; later it is an annotation, behind the columns of the model."""
+    return [(*columns, key) if AFTER_6_1 else (key, *columns) for key, *columns in rows]
+
+
 WRITTEN = datetime(2026, 1, 2, tzinfo=UTC)
 
 APP_LABEL = "prefetch_edges"
@@ -288,7 +297,7 @@ async def many_to_many_rekeyed_while_its_alias_opens(
     """Prefetch the tags (of ``other``, not open yet) of two books, the first given the pk 99 before
     any statement ran: whether that was so, the first one's prefetched caches, the second's tags."""
     books: list[Any] = [saved_book(1, 10), saved_book(2, 11)]
-    env.other.queue([(1, 7, "x"), (2, 8, "y")])
+    env.other.queue(through_rows((1, 7, "x"), (2, 8, "y")))
     lookup = Prefetch("tags", Tag.objects.using(OTHER))
     task = asyncio.ensure_future(run_scopeless_core(prefetch_core(books, lookup)))
     await asyncio.sleep(0)
@@ -306,7 +315,7 @@ async def tags_of_two_books(env: CompileEnv, *, sliced: bool) -> list[list[int]]
     tags = Tag.objects.order_by("name")
     lookup = Prefetch("tags", tags[:1] if sliced else tags, to_attr="labels")
     env.default.queue([(1, "one"), (2, "two")])
-    env.default.queue([(1, 7, "x"), (2, 8, "y")])
+    env.default.queue(through_rows((1, 7, "x"), (2, 8, "y")))
     books: list[Any] = await aq(Book.objects.only("title").prefetch_related(lookup)).alist()
     return [[tag.pk for tag in book.labels] for book in books]
 
@@ -403,7 +412,7 @@ async def many_to_many_on_a_deferred_key(env: CompileEnv) -> tuple[list[tuple[An
     already reads it. (parameters of each statement, the labels of each slot)."""
     slots = [_without(saved(Slot(pk=pk, code="")), "code") for pk in (1, 2)]
     env.default.queue([(1, "a"), (2, "b")])
-    env.default.queue([("a", 5), ("b", 6)])
+    env.default.queue(through_rows(("a", 5), ("b", 6)))
     await run_scopeless_core(prefetch_core(slots, "labels"))
     return _params(env.default), [_pks(slot, "labels") for slot in slots]
 
@@ -439,7 +448,7 @@ async def to_attr_of_authors_with_one_filled(env: CompileEnv) -> list[tuple[Any,
     slots = [_without(saved(Slot(pk=pk, code="")), "code") for pk in (1, 2)]
     slots[1].held = []
     env.default.queue([(1, "a")])
-    env.default.queue([("a", 5)])
+    env.default.queue(through_rows(("a", 5)))
     await run_scopeless_core(prefetch_core(slots, Prefetch("labels", to_attr="held")))
     return _params(env.default)
 
@@ -450,7 +459,7 @@ async def labels_of_slots_with_one_filled(env: CompileEnv) -> list[tuple[Any, ..
     slots = [_without(saved(Slot(pk=pk, code="")), "code") for pk in (1, 2)]
     slots[1]._prefetched_objects_cache = {"labels": SENTINEL}
     env.default.queue([(1, "a")])
-    env.default.queue([("a", 5)])
+    env.default.queue(through_rows(("a", 5)))
     await run_scopeless_core(prefetch_core(slots, "labels"))
     return _params(env.default)
 
@@ -504,7 +513,7 @@ async def unnamed_reverse_many_to_many(env: CompileEnv, when: str) -> tuple[list
     """Prefetch ``crate_set`` of two labels, the first one's relation filled with crate 9 ``before`` the
     prefetch or ``meanwhile``: the crates each one holds."""
     labels: list[Any] = [saved(Label(pk=pk)) for pk in (1, 2)]
-    env.default.queue([(1, 5, None), (2, 6, None)])
+    env.default.queue(through_rows((1, 5, None), (2, 6, None)))
     hold = env.default.hold_statements()
 
     def fill() -> None:
@@ -529,7 +538,7 @@ async def level_below_an_unnamed_reverse_many_to_many(
     before: the parameters of each statement, the code of the slot each label's crates hold."""
     labels: list[Any] = [saved(Label(pk=pk)) for pk in (1, 2)]
     _hold(labels[1], Crate(pk=8))
-    env.default.queue([(1, 5, 4), (2, 6, 4)])
+    env.default.queue(through_rows((1, 5, 4), (2, 6, 4)))
     env.default.queue([(3, "c"), (4, "d")])
     hold = env.default.hold_statements()
     task = asyncio.ensure_future(run_scopeless_core(prefetch_core(labels, "crate_set__slot")))
@@ -548,7 +557,7 @@ async def unnamed_reverse_many_to_many_filled_during_the_key_load(
     whether it was still deferred then, the bins the slot holds."""
     slot: Any = _without(saved(Slot(pk=1, code="c")), "code")
     env.default.queue([(1, "c")])
-    env.default.queue([("c", 5)])
+    env.default.queue(through_rows(("c", 5)))
     hold = env.default.hold_statements()
     task = asyncio.ensure_future(run_scopeless_core(prefetch_core([slot], "bin_set")))
     await hold.wait_entered()
@@ -565,7 +574,7 @@ async def unnamed_reverse_many_to_many_filled_while_its_alias_opens(
     """Prefetch ``crate_set`` of ``other`` (not open yet), the first label's crates filled before any
     statement ran: whether that was so, the crates the first one holds."""
     labels: list[Any] = [saved(Label(pk=pk)) for pk in (1, 2)]
-    env.other.queue([(1, 5, None), (2, 6, None)])
+    env.other.queue(through_rows((1, 5, None), (2, 6, None)))
     lookup = Prefetch("crate_set", Crate.objects.using(OTHER))
     task = asyncio.ensure_future(run_scopeless_core(prefetch_core(labels, lookup)))
     await asyncio.sleep(0)

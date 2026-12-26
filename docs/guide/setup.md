@@ -48,7 +48,7 @@ authentication and message middlewares on the event loop. `MIDDLEWARE` stays as 
 - another middleware that is synchronous or a plain `MiddlewareMixin`, or a receiver of `request_started` or `request_finished`
   of your own or of a package.
 
-With an `asgiref` other than 3.13 every request gets its thread, as under Django, until a release of Asyncopation supports it.
+With an `asgiref` other than 3.13 and 3.14 every request gets its thread, as under Django, until a release of Asyncopation supports it.
 
 A package that hooks the loading of middlewares, such as a tracing one, sees `asyncopation._django.middleware.…` instead of
 Django's paths.

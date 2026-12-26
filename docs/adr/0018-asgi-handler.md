@@ -78,7 +78,7 @@ Option C.
 
    The same module asks whether the request has a thread, by reading what `SyncToAsync.__call__` reads, from the objects that
    `adapt_method_mode()` returns for two functions which are never called (a second use of that method, which starts no
-   thread). It does so only with the asgiref series that was read (3.13) and only when the attributes are there. With another
+   thread). It does so only with the asgiref series that were read (3.13, and 3.14 since 0.1.1) and only when the attributes are there. With another
    asgiref every request runs Django's path: right, but with a thread. The drift test fails when the project's own asgiref
    changes, so that the new one is read.
 5. **Not covered.** Middlewares of the project or of a package, and Django's others (locale, GZip, cache, ...), run as

@@ -44,6 +44,7 @@ from django.utils.connection import ConnectionDoesNotExist
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation._django.instances import plain_from_db
+from asyncopation._django.release import AFTER_6_1
 
 __all__ = [
     "MAX_GET_RESULTS",
@@ -58,6 +59,7 @@ __all__ = [
     "compile_copy",
     "copy_filter_sticky",
     "does_not_exist",
+    "drop_extra",
     "first_queryset",
     "from_db_callable",
     "get_clone",
@@ -79,6 +81,7 @@ __all__ = [
     "runs_a_query",
     "select",
     "select_for_update",
+    "selected_names",
     "set_cached_result",
     "set_fetch_mode",
     "set_peers",
@@ -209,7 +212,22 @@ def values_names(query: Any) -> list[str]:
     if query.selected:
         return list(query.selected)
     # extra(select=...) cols are always at the start of the row.
-    return [*query.extra_select, *query.values_select, *query.annotation_select]
+    extra, annotations = selected_names(query)
+    return [*extra, *query.values_select, *annotations]
+
+
+def selected_names(query: Any) -> tuple[Any, Any]:
+    """The names ``extra(select=...)`` and ``annotate()`` select. After 6.1 the first are annotations too,
+    which Django tells apart (``Query.extra_select`` is empty there, and warns)."""
+    if AFTER_6_1:
+        return query._partition_extra_annotation_select()
+    return query.extra_select, query.annotation_select
+
+
+def drop_extra(query: Any) -> None:
+    """``query.extra = {}``, a line Django has only in 6.1: the attribute cannot be set after it."""
+    if not AFTER_6_1:
+        query.extra = {}
 
 
 def namedtuple_class(*names: str) -> Any:

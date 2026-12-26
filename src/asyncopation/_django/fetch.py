@@ -44,7 +44,6 @@ models).
 from __future__ import annotations
 
 import inspect
-import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -63,6 +62,7 @@ from django.db.models.query_utils import DeferredAttribute
 
 from asyncopation._django import apps
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.release import release
 
 __all__ = [
     "DEFERRED",
@@ -90,7 +90,6 @@ __all__ = [
     "refuse_image_field",
     "refuse_nested_target",
     "refuse_overrides",
-    "release",
     "resolve",
     "restore_copy",
     "reverse_after_fetch",
@@ -534,17 +533,6 @@ def forward_after_fetch_614(fetcher: Fetcher, instance: Any) -> Any:
     null check too."""
     rel_obj = fetcher.descriptor.field.get_cached_value(instance)
     return _forward_checked(fetcher.descriptor, rel_obj)
-
-
-def release(version: str) -> tuple[int, int, int]:
-    """``(major, minor, micro)`` of a Django version string (``"6.1.3"``; ``"6.2.dev20261129"`` and
-    ``"2028.1"`` have micro 0). Read from ``django.__version__``: Django main deprecates comparing
-    ``django.VERSION`` with three or more components (calendar versions from 2028)."""
-    found = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", version)
-    if found is None:
-        raise ValueError(f"not a Django version: {version!r}")
-    major, minor, micro = found.groups()
-    return int(major), int(minor), int(micro or 0)
 
 
 # Django 6.1.4 changes `ForwardManyToOneDescriptor.__get__` (Django ticket #37513; c67d872765e0 on

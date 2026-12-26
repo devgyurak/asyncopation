@@ -108,6 +108,13 @@ def test_a_statement_is_judged_by_what_it_does(statement, kind):
         ("SELECT 1 FROM information_schema.tables", ""),
         ("SELECT 1 FROM DUAL WHERE x", ""),
         ("SELECT 1 FROM dual_use", "dual_use"),
+        ("SELECT 1 FROM dual_use, t", "dual_use"),
+        ("SELECT 1 FROM DUAL WHERE EXISTS (SELECT 1 FROM t)", "t"),
+        ("SELECT 1 FROM DUAL WHERE EXISTS (SELECT 1 FROM DUAL)", ""),
+        ("SELECT 1 FROM DUAL, t", "t"),
+        ("SELECT 1 FROM DUAL d,t", "t"),
+        ("SELECT 1 FROM DUAL CROSS JOIN t", "t"),
+        ("SELECT 1 FROM DUAL d LEFT OUTER JOIN t ON 1 = 1", "t"),
     ],
 )
 def test_the_table_of_a_read_is_its_first_one(statement, table):

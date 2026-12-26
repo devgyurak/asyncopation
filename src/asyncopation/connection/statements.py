@@ -37,13 +37,15 @@ _WRITES_OR_LOCKS = re.compile(
 )
 # Below `EXPLAIN ANALYZE` only: `SHOW CREATE TABLE` reads, and a column may be called `refresh`.
 _EXPLAINED_WRITES = re.compile(r"\b(?:CREATE|REFRESH|EXECUTE)\b", re.IGNORECASE)
-# Not `FROM unnest(...)` nor `EXTRACT(YEAR FROM NOW())`: a name before a bracket is a function.
+# Not `FROM unnest(...)` nor `EXTRACT(YEAR FROM NOW())`: a name before a bracket is a function. DUAL is Oracle's
+# table of one row for a `SELECT` without a table: the one beside it counts.
 _TABLE = re.compile(
-    r"""(?:\bFROM|\A\s*TABLE)\s+("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""", re.IGNORECASE
+    r"""(?:\bFROM\s+(?:DUAL\b\s*(?:\w*\s*,\s*|(?:\w+\s+){0,3}JOIN\s+))?|\A\s*TABLE\s+)"""
+    r"""("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""",
+    re.IGNORECASE,
 )
-# What Django reads about the server when it connects (`contrib.postgres`: the OIDs of hstore and citext), and Oracle's
-# table of one row for a `SELECT` without a table.
-_CATALOG = re.compile(r"pg_|information_schema\b|performance_schema\b|dual\Z", re.IGNORECASE)
+# What Django reads about the server when it connects (`contrib.postgres`: the OIDs of hstore and citext).
+_CATALOG = re.compile(r"pg_|information_schema\b|performance_schema\b", re.IGNORECASE)
 
 
 def _text(sql: Any) -> str | None:
@@ -83,5 +85,6 @@ def _kind(statement: str) -> Kind:
 def table_read(sql: Any) -> str:
     """The first table a read names, as it is written there; ``""`` without one (`SELECT VERSION()`) and for a
     catalog of the server."""
-    found = _TABLE.search(_text(sql) or "")
-    return found[1] if found is not None and _CATALOG.match(found[1]) is None else ""
+    names = (found[1] for found in _TABLE.finditer(_text(sql) or ""))
+    first = next((name for name in names if name.upper() != "DUAL"), "")
+    return "" if _CATALOG.match(first) else first

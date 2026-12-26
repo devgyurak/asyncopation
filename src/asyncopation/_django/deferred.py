@@ -37,7 +37,7 @@ from asyncopation._django import in_bulk, refresh
 from asyncopation._django import query as dq
 from asyncopation._django.fetch import FETCH, Fetcher, LoadAttname
 from asyncopation._django.in_bulk import InBulk
-from asyncopation._django.own_reads import own_read
+from asyncopation._django.own_reads import own_read, refuse_own_get
 
 __all__ = [
     "Bulk",
@@ -171,8 +171,11 @@ class Bulk:
     in_bulk: InBulk | None
 
 
-def prepare_many(fetcher: Fetcher, instances: Sequence[Any]) -> Bulk | None:
-    """``fetch_many`` up to ``in_bulk``'s batch size: None when no instance needs the field."""
+def prepare_many(
+    fetcher: Fetcher, instances: Sequence[Any], *, for_get: bool = False
+) -> Bulk | None:
+    """``fetch_many`` up to ``in_bulk``'s batch size: None when no instance needs the field. ``for_get``: it
+    stands for the ``get()`` Django runs for each instance, so that one may not be the project's own."""
     attname = fetcher.descriptor.field.attname
     db = instances[0]._state.db
     to_fetch = [i for i in instances if attname not in i.__dict__ and i._is_pk_set()]
@@ -183,7 +186,9 @@ def prepare_many(fetcher: Fetcher, instances: Sequence[Any]) -> Bulk | None:
     _refuse_base_manager(queryset, model, attname)
     pks = [i.pk for i in to_fetch]
     bulk = None
-    if not own_read(queryset, "in_bulk", f"loading the deferred field {attname!r}"):
+    if for_get:
+        refuse_own_get(queryset, attname)
+    if for_get or not own_read(queryset, "in_bulk", f"loading the deferred field {attname!r}"):
         bulk = in_bulk.prepare(queryset, pks)
         assert bulk is not None  # `to_fetch` is not empty
     return Bulk(attname=attname, to_fetch=to_fetch, pks=pks, queryset=queryset, in_bulk=bulk)

@@ -2,7 +2,7 @@
 
 ``fetch_one_core`` is ``ForwardManyToOneDescriptor.fetch_one`` (with ``get_object``, the
 ``ForwardOneToOneDescriptor`` parent-link branch included) and ``fetch_many_core`` is ``fetch_many``
-(the prefetch core). Both yield only ``Evaluate`` and are driven by
+(the prefetch core). Both yield only ``Evaluate`` (and an ``Await`` for the project's own ``aget()``) and are driven by
 ``engine.runner.run_scopeless_core``; their pure halves live in ``asyncopation._django.fetch``.
 """
 
@@ -21,25 +21,15 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Any
 
 from asyncopation._django import fetch
-from asyncopation._django import query as dq
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
-from asyncopation.engine.cores import get_core
+from asyncopation.engine.cores import NoRow, get_core, raise_no_row
 from asyncopation.engine.prefetch import prefetch_core
 from asyncopation.engine.runner import Core
 
-__all__ = ["NoRow", "fetch_many_core", "fetch_one_core"]
-
-
-@dataclass(frozen=True, slots=True)
-class NoRow:
-    """``get()`` found no row; ``model`` is its QuerySet's (Django's ``DoesNotExist`` is that
-    model's, which a ``get_queryset`` override may make a proxy)."""
-
-    model: Any
+__all__ = ["fetch_many_core", "fetch_one_core"]
 
 
 def get_object(fetcher: fetch.Fetcher, instance: Any, *, report_no_row: bool = False) -> Core[Any]:
@@ -67,7 +57,10 @@ def fetch_one_core(fetcher: fetch.Fetcher, instance: Any) -> Core[bool]:
             # meanwhile; `afetch` reads it through `__get__`'s pre-checks or loads the new key.
             return False
         # Django's `get()` raises here: its QuerySet model's `DoesNotExist`, with its message.
-        raise dq.does_not_exist(rel_obj.model)
+        try:
+            raise_no_row(rel_obj)
+        finally:
+            del rel_obj  # it may hold the error, whose traceback holds this frame
     return fetch.forward_fetch_one_assign(fetcher, instance, key, rel_obj)
 
 

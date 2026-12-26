@@ -24,10 +24,12 @@ from asyncopation.engine.runner import Await, Core
 __all__ = ["fetch_many_core", "load_keys_core"]
 
 
-def fetch_many_core(fetcher: fetch.Fetcher, instances: Sequence[Any]) -> Core[None]:
+def fetch_many_core(
+    fetcher: fetch.Fetcher, instances: Sequence[Any], *, for_get: bool = False
+) -> Core[None]:
     """``fetch_many`` over the live peers: one ``in_bulk`` query (one per batch) for every peer whose
-    field is missing."""
-    bulk = deferred.prepare_many(fetcher, instances)
+    field is missing. ``for_get``: where Django runs ``fetch_one`` for each instance."""
+    bulk = deferred.prepare_many(fetcher, instances, for_get=for_get)
     if bulk is None:
         return
     if bulk.in_bulk is None:
@@ -60,7 +62,7 @@ def load_keys_core(
         model, alias = fetcher.descriptor.field.model, first._state.db
         same = [obj for obj, _ in pending if isinstance(obj, model) and obj._state.db == alias]
         key = fetcher.key(first)
-        yield from fetch_many_core(fetcher, same)
+        yield from fetch_many_core(fetcher, same, for_get=True)
         if fetcher.key(first) == key:  # else its new row is loaded in the next round
             deferred.field_after_fetch(fetcher, first)  # DoesNotExist when its row is gone
 

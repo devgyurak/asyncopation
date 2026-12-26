@@ -19,6 +19,7 @@
 - Amended: 2026-12-22 (#21, PR #107) - Decision 1 (the four methods of #21), Decision 2 (what their overrides refuse), Decision 3 (the related managers' `get_or_create` and `update_or_create`), Decision 8 (`filter()` of the batches of `abulk_update()` runs in the scope), Decision 12 (`aupdate` and `abulk_update` are cores; the alias is resolved once) and Validation (the items of #21); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, 6 required changes applied)
 - Amended: 2026-12-25 (#129, PR #134) - Decision 3 (a many-to-many manager is accepted) and Consequences; decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
 - Amended: 2026-12-25 (#132, PR #137) - Decision 1 (`async_override` instead of `asave_override`), Decisions 2 and 3 (declared versions of QuerySet and manager classes), Decision 12 (a core can await code of the project); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+- Amended: 2026-12-26 (#147) - Decision 2 (a declared `aget()` is called) and Decision 6 (what cannot be loaded); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; acceptance pending with it
 - Amends: [ADR-0002](0002-pipeline-contracts.md) Decisions 2 and 3 (the `RETURNING` kind),
   [ADR-0006](0006-public-api-attachment.md) Decisions 1 and 2 (the wrapper keeps its manager; the implemented
   names), [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decision 1 (`Returning`, `Scopeless`, `#21`'s glue),
@@ -126,7 +127,7 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
      `update` for `abulk_update()`, `get` and `create` for `aget_or_create()`, those two and `get_or_create` for
      `aupdate_or_create()`. The last two refuse a model as `acreate()` does, also when the row exists.*
      *Amended 2026-12-25 (#132, PR #137): each of these overrides except `get`, `_insert` and `_batched_insert` may have a declared async version,
-     which is then called, also through a related manager (Decision 3) and by the methods that call one another ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4).*
+     which is then called, also through a related manager (Decision 3) and by the methods that call one another ([ADR-0023](0023-declared-async-overrides.md) Decisions 1 to 4).* *Amended 2026-12-26 (#147): `get` may have one too (Decision 11 there).*
 3. **Related managers.** The wrapper keeps the manager `aq()` was given, so `aq(author.books).acreate(...)`
    does what that manager's `create()` does for a reverse foreign key and a generic relation: the relation is
    added to the arguments, the prefetched cache of the relation is dropped, and the alias is the write
@@ -192,7 +193,7 @@ Facts from Django 6.1.3 (`D/` is `django/db/models/`):
      file; and a `pre_save()` that reads another deferred field of the object, not read by the save itself,
      fails as every query there does (Decision 8);
    - **what cannot be loaded** (ADR-0010 Decisions 2 and 4: a base manager with `select_for_update()` or
-     its own `prefetch_related`, a descriptor that overrides `fetch_one`) raises `NotImplementedError` during
+     its own `prefetch_related`, a descriptor that overrides `fetch_one`; *since #147* a base manager whose QuerySet class overrides `get()` without a declared `aget()`) raises `NotImplementedError` during
      the save, after `pre_save` was sent; a `refresh_from_db()` override is not called;
    - **an `ImageField` with dimension fields** is read alone (`fetch_many`'s query), because Django's way
      builds an instance whose `post_init` handler reads the deferred dimensions. Django also copies the

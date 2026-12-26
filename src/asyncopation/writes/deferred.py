@@ -42,7 +42,7 @@ def load_core(obj: Any, attnames: Iterable[str]) -> Core[None]:
                 key = fetcher.key(obj)
                 if fetch.has_dimension_fields(fetcher.descriptor):
                     # A new instance would read the deferred dimensions while it is built.
-                    yield from fetch_many_core(fetcher, [obj])
+                    yield from fetch_many_core(fetcher, [obj], for_get=True)
                 else:
                     yield from fetch_one_core(fetcher, obj)
                 if fetcher.key(obj) == key:  # else another task changed it: load the new row

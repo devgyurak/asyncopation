@@ -4,21 +4,25 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 from unittest import mock
 
-from django.db import models
+from django.db import IntegrityError, models
 from django.db.models import Count
 
 from asyncopation import (
     AsyncObjects,
     afetch,
+    aprefetch_related_objects,
     aq,
     aq_base,
     arefresh_from_db,
     async_override,
     declare,
 )
+from asyncopation.engine.cores import get_core
+from asyncopation.engine.runner import run_scopeless_core
 from tests.support.afetch_unit import saved
 from tests.support.engine.evaluate import CompileEnv
 from tests.support.relations.models import Named, _meta
@@ -102,14 +106,11 @@ class Room(Named):
 
 
 class Seat(Named):
-    """The base manager has the versions too: `refresh_from_db()` and the relations of Django call its `get()`."""
-
     room = models.ForeignKey(Room, models.CASCADE, null=True, related_name="seats")
-    next = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
     objects = VersionManager.from_queryset(WithVersions)()
     aobjects = AsyncObjects()
 
-    Meta = _meta(base_manager_name="objects")
+    Meta = _meta()
 
 
 class Bench(Named):
@@ -119,10 +120,6 @@ class Bench(Named):
     objects = WITHOUT["get"].as_manager()
 
     Meta = _meta(base_manager_name="objects")
-
-
-def seat(**values: Any) -> Any:
-    return saved(Seat(pk=1, name="a", **values))
 
 
 def bench(**values: Any) -> Any:
@@ -154,6 +151,30 @@ CALLS: dict[str, tuple[Callable[[Any], Awaitable[Any]], Any]] = {
 
 INNER = {"earliest": "aget", "latest": "aget", "contains": "aexists"}
 """What Django's method calls on the QuerySet, by its async name."""
+
+
+ANSWERS: dict[str, Any] = {
+    "get": ("own", 1),
+    "first": ("own", 1),
+    "last": ("own", 1),
+    "earliest": ("own", ("own", 1)),
+    "latest": ("own", ("own", 1)),
+    "count": ("own", 3),
+    "exists": ("own", True),
+    "contains": ("own", ("own", True)),
+    "aggregate": ("own", {"n": 3}),
+    "in_bulk": ("own", {1: 1}),
+    "explain": ("own", "plan"),
+}
+"""Per read: what the class with every version answers, once for each version (objects as their keys)."""
+
+
+def described_answer(answer: Any) -> Any:
+    if isinstance(answer, tuple):
+        return tuple(described_answer(one) for one in answer)
+    if isinstance(answer, dict):
+        return {key: described_answer(one) for key, one in answer.items()}
+    return answer.pk if isinstance(answer, models.Model) else answer
 
 
 def expected_versions(name: str) -> list[str]:
@@ -197,7 +218,10 @@ async def of_a_declared_query(queryset_class: Any, method: str) -> Any:
 
 OF_AN_INSTANCE: dict[str, tuple[Callable[[Any], Awaitable[Any]], str]] = {
     "arefresh_from_db": (arefresh_from_db, "arefresh_from_db() runs aget()"),
-    "afetch": (lambda obj: afetch(obj, "next"), "afetch() runs aget()"),
+    "afetch": (
+        lambda obj: afetch(obj, "next"),
+        "loading a relation or a deferred field runs aget()",
+    ),
 }
 """What reads an instance through the base manager: the call, and how its refusal begins."""
 
@@ -241,10 +265,10 @@ async def fetched_name(env: CompileEnv) -> str:
 
 
 async def fetched_without_a_row(env: CompileEnv) -> tuple[str, str]:
-    """The error when the version finds nothing."""
+    """The error of ``afetch()`` when the version finds nothing."""
 
     async def nothing(self: Any, *args: Any, **kwargs: Any) -> Any:
-        raise self.model.DoesNotExist
+        raise self.model.DoesNotExist("said by the project")
 
     obj = saved(Stool(pk=1, name="old", next_id=2))
     with mock.patch.object(_Loaded, "aget", async_override(_named(nothing, "aget"))):
@@ -272,3 +296,134 @@ async def deferred_names(env: CompileEnv, model: Any) -> list[str]:
     objs = await aq(model.objects.only("pk")).alist()
     await ran(env, lambda: afetch(objs[0], "name"))
     return [obj.name for obj in objs]
+
+
+# -- versions that go on with the port and answer what it does ------------------------------------------------
+ARGUMENTS: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+"""What each call of :class:`Recording`'s ``aget()`` was given."""
+
+
+class Recording(models.QuerySet):
+    def get(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("get() ran on the event loop")
+
+    @async_override
+    async def aget(self, *args: Any, **kwargs: Any) -> Any:
+        ARGUMENTS.append((args, kwargs))
+        return await aq_base(self).aget(*args, **kwargs)
+
+
+class Sofa(Named):
+    next = models.ForeignKey("self", models.CASCADE, null=True, related_name="+")
+    objects = Recording.as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+class Desk(Named):
+    room = models.OneToOneField(Room, models.CASCADE, related_name="desk")
+    objects = Recording.as_manager()
+
+    Meta = _meta(base_manager_name="objects")
+
+
+@dataclass(frozen=True)
+class Seen:
+    result: Any
+    arguments: list[tuple[tuple[Any, ...], dict[str, Any]]]
+    statements: list[tuple[str, tuple[Any, ...]]]
+
+
+async def recorded(env: CompileEnv, call: Callable[[], Awaitable[Any]], *answers: Any) -> Seen:
+    ARGUMENTS.clear()
+    result = await ran(env, call, *answers)
+    said = [(one.sql or one.kind, tuple(one.params or ())) for one in env.default.statements]
+    return Seen(result, list(ARGUMENTS), said)
+
+
+async def forward_through_a_version(env: CompileEnv) -> Seen:
+    obj = saved(Sofa(pk=1, name="old", next_id=2))
+    return await recorded(env, lambda: afetch(obj, "next"), [(2, "n", None)])
+
+
+async def reverse_through_a_version(env: CompileEnv) -> Seen:
+    return await recorded(env, lambda: afetch(saved(Room(pk=5, name="r")), "desk"), [(2, "n", 5)])
+
+
+def row_missing() -> Awaitable[Any]:
+    """``get()`` as a core, as the target of a generic foreign key is read: no row is an error there."""
+    return run_scopeless_core(get_core(Recording(Room), (), {"pk": 1}))
+
+
+FOUND = {
+    "aget_or_create": lambda: aq(Recording(Room)).aget_or_create(name="a"),
+    "aupdate_or_create": lambda: aq(Recording(Room)).aupdate_or_create(
+        name="a", defaults={"name": "b"}
+    ),
+}
+DUPLICATE = IntegrityError("duplicate")
+
+FROM = {
+    "queryset": lambda: Stand.objects.all(),
+    "aq": lambda: aq(Stand.objects.all()),
+    "aobjects": lambda: Stand.aobjects,
+}
+
+
+class Stand(Named):
+    objects = Recording.as_manager()
+    aobjects = AsyncObjects()
+
+    Meta = _meta()
+
+
+async def refreshed_from(env: CompileEnv, source: str) -> tuple[str, int]:
+    """The name of an object after ``arefresh_from_db(from_queryset=...)``, and the calls of the version."""
+    obj = saved(Stand(pk=1, name="old"))
+    seen = await recorded(
+        env, lambda: arefresh_from_db(obj, from_queryset=FROM[source]()), [(1, "new")]
+    )
+    return obj.name, len(seen.arguments)
+
+
+def _echo(name: str) -> Any:
+    async def method(self: Any, *args: Any, **kwargs: Any) -> Any:
+        return args, kwargs
+
+    return async_override(_named(method, name))
+
+
+ECHOED = ("aget", "aaggregate", "ain_bulk", "aexplain", "aearliest", "alatest")
+Echo = _class("Echo", models.QuerySet, **{name: _echo(name) for name in ECHOED})
+"""Its versions answer the arguments they were given."""
+
+
+class TwoManagers(VersionManager):
+    @async_override
+    async def acount(self) -> Any:
+        LOG.append("second manager acount")
+        return await aq_base(self).acount()
+
+
+class _OwnExists(models.Manager):
+    def exists(self) -> Any:
+        return "own"
+
+
+class ExistsInACount(_OwnExists):
+    @async_override
+    async def acount(self) -> Any:
+        return await aq_base(self).aexists()
+
+
+def filled(queryset_class: Any) -> Any:
+    queryset = queryset_class(Room)
+    queryset._result_cache = [saved(Room(pk=1, name="a"))]
+    return queryset
+
+
+async def prefetched_by_a_deferred_key(env: CompileEnv) -> Any:
+    """A prefetch that has to load the deferred key of a ``Bench``, whose class has its own ``get()``."""
+    obj = saved(Bench(pk=1, name="a"))
+    del obj.__dict__["next_id"]
+    return await ran(env, lambda: aprefetch_related_objects([obj], "next"))

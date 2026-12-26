@@ -14,40 +14,26 @@ from django.db.models import Manager, QuerySet
 
 from asyncopation._django.create import (
     Base,
+    inner_steps,
     queryset_version,
     version_layer,
     version_target,
 )
 from asyncopation._django.managers import BaseManager, is_django_copy
 
-__all__ = ["READS", "own_read", "read_version", "refuse_own_reads"]
+__all__ = ["READS", "own_read", "read_version", "refuse_own_get", "refuse_own_reads"]
 
-# Per read method: what Django's version of it calls on the QuerySet.
-READS: dict[str, tuple[str, ...]] = {
-    "get": (),
-    "first": (),
-    "last": (),
-    "earliest": ("_earliest", "get"),
-    "latest": ("_earliest", "get"),
-    "count": (),
-    "exists": (),
-    "contains": ("exists",),
-    "aggregate": (),
-    "in_bulk": (),
-    "explain": (),
-}
-
-
-def _django_s(name: str) -> tuple[tuple[str, Any], ...]:
-    names = [name, f"a{name}"]
-    for called in READS[name]:
-        names += [called] if called.startswith("_") else [called, f"a{called}"]
-    return tuple((one, vars(QuerySet)[one]) for one in names)
+READS = (
+    "get", "first", "last", "earliest", "latest", "count", "exists", "contains", "aggregate", "in_bulk", "explain",
+)  # fmt: skip
 
 
 # What has to be Django's own for the port to be right without another look: compared at every read, because a
 # class may be patched, and cheaper than a cache that would have to notice.
-_DJANGO_S = {name: _django_s(name) for name in READS}
+_DJANGO_S = {
+    name: tuple((one, vars(QuerySet)[one]) for one in (name, f"a{name}", *inner_steps(name)))
+    for name in READS
+}
 
 
 def _is_django_s(queryset_class: type, name: str) -> bool:
@@ -97,4 +83,16 @@ def refuse_own_reads(queryset: Any, name: str, what: str) -> None:
         raise NotImplementedError(
             f"{what}: {type(queryset).__qualname__} has a {name}() or a{name}() of its own, which a query that"
             f" is compiled once cannot run; call aq(queryset).a{name}() instead"
+        )
+
+
+def refuse_own_get(queryset: Any, attname: str) -> None:
+    """``NotImplementedError`` for a class with a ``get()`` or ``aget()`` of its own, before one query loads the
+    deferred ``attname`` of several objects (a key that a prefetch, a delete or a save reads): Django would call
+    ``get()`` for each object."""
+    if not _is_django_s(type(queryset), "get"):
+        raise NotImplementedError(
+            f"the deferred field {attname!r} has to be loaded here, and {type(queryset).__qualname__} has a get() or"
+            " aget() of its own, which Django calls for each object and this query would skip; select the field"
+            " with the objects, or load it with afetch() before"
         )

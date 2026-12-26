@@ -2,7 +2,7 @@
 
 ``fetch_one_core`` is ``GenericForeignKeyDescriptor.fetch_one`` (the content type on a cold cache,
 then the target) and ``fetch_many_core`` its ``fetch_many`` (the prefetch core: one
-query per content type). Both yield only ``Evaluate`` and are driven by
+query per content type). Both yield only ``Evaluate`` (and an ``Await`` for the project's own ``aget()``) and are driven by
 ``engine.runner.run_scopeless_core``; their pure halves live in ``asyncopation._django.generic``.
 """
 

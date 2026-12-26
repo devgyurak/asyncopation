@@ -14,7 +14,7 @@
   [ADR-0014](0014-async-writes.md) Decisions 1, 2, 3 and 12 (`async_override` for every write; versions of QuerySet and manager classes; a core can await code of the project),
   [ADR-0019](0019-async-model.md) Decisions 3, 4 and 6 (`adelete(obj)` calls a model's own `adelete()`),
   [ADR-0021](0021-related-manager-writes.md) Decisions 5 and 8 (a relation write calls a declared version)
-- Amended: 2026-12-26 (#147) - Decision 1 (the mark is taken on the read methods too), Decision 4 (`get()` of `get_or_create()` is called like the others) and the new Decision 11 (read methods); written under the maintainer's
+- Amended: 2026-12-26 (#147) - Decision 1 (the mark is taken on the read methods too), Decision 4 (`get()` of `get_or_create()` is called like the others) and the new Decision 11 (read methods), which amends [ADR-0006](0006-public-api-attachment.md) Decision 2, [ADR-0010](0010-async-fetch-modes-afetch.md) Decisions 5 and 8, [ADR-0014](0014-async-writes.md) Decisions 2 and 6, [ADR-0019](0019-async-model.md) Decision 5 and [ADR-0020](0020-declared-queries.md) Decision 8; written under the maintainer's
   standing instruction of 2026-12-22, acceptance pending; it changes what a query of 0.1.0 does, which the maintainer put into 0.1.1 as the fix of a silently wrong result
 
 ## Context
@@ -128,8 +128,10 @@ Option A.
     delete back. ADR-0014 Decision 12 rejected such a request because `get_or_create()`, the only case then, reads better as a coroutine. Here the call is deep inside a recursion that is compared with Django's request by request, and which must not become a coroutine.
 11. **Read methods** (*added 2026-12-26, #147*). `aget`, `afirst`, `alast`, `aearliest`, `alatest`, `acount`, `aexists`, `acontains`, `aaggregate`, `ain_bulk` and `aexplain` follow Decisions 1 to 4. Django's `acount()` calls `count()` of the QuerySet class
     in a thread; 0.1.0 skipped it, and the result could be wrong without an error.
-    - An override without a version is refused with `NotImplementedError` when the call is awaited (these methods are coroutines), before any statement. `aiterator()` is left out, and so are `alist()` and `async for`: Django's do not call an overridden `iterator()` either.
-    - **Inner calls** as Django's: `contains()` calls `exists()`, `earliest()` and `latest()` call `get()`. So do `afetch()` and `arefresh_from_db()`, which call `get()` of the base manager, or `in_bulk()` for a deferred field of several objects. The internal step `_earliest()` stays refused.
+    - An override without a version is refused with `NotImplementedError` when the call is awaited (these methods are coroutines), before its statement (`afetch()` may have loaded a nested key or a ContentType by then). `aiterator()` is left out, and so are `alist()` and `async for`: Django's do not call an overridden `iterator()` either.
+    - **Inner calls** as Django's: `contains()` calls `exists()` unless the rows are cached, `earliest()` and `latest()` call `get()`. So do `afetch()`, `arefresh_from_db()` and a save that reads a deferred field, which call `get()` of the base manager, and `in_bulk()` for a
+      deferred field of several peers. A `DoesNotExist` of the version is raised as it is, after the re-check of ADR-0010 Decision 8. The internal step `_earliest()` stays refused.
+    - **Deferred keys** that a prefetch, a delete or a relation write reads are loaded with one query, where Django calls `get()` for each object. A base manager whose class has a `get()` or `aget()` of its own is therefore refused there, with or without a version.
     - **A manager class** has a layer only when it defines `a<name>()` itself: Django's `Manager.acount()` is the QuerySet's and does not call a `count()` of the manager, so that one is left out without an error, as in Django.
     - A **declared query** (ADR-0020) cannot call a method per evaluation: `aget()` and `afirst()` of one whose class has such a method or version are refused, and name `aq(queryset)`.
     - **No cache.** Every call compares the attributes of the class with Django's (two to six of them; about 0.1 microseconds, and nothing but one comparison for a plain `QuerySet`). A class that is patched after its first query is noticed.

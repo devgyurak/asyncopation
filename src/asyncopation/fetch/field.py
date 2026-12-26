@@ -22,11 +22,9 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from asyncopation._django import deferred, fetch
-from asyncopation._django import query as dq
-from asyncopation.engine.cores import get_core
+from asyncopation.engine.cores import NoRow, get_core, raise_no_row
 from asyncopation.engine.deferred import fetch_many_core
 from asyncopation.engine.runner import Core
-from asyncopation.fetch.forward import NoRow
 
 __all__ = ["fetch_many_core", "fetch_one_core"]
 
@@ -50,6 +48,9 @@ def fetch_one_core(
             # meanwhile; `afetch` reads it through `__get__` or loads the new pk.
             return False
         # Django's `get()` raises here: its QuerySet model's `DoesNotExist`, with its message.
-        raise dq.does_not_exist(db_instance.model)
+        try:
+            raise_no_row(db_instance)
+        finally:
+            del db_instance  # it may hold the error, whose traceback holds this frame
     written = deferred.write_back(fetcher, instance, db_instance, key)
     return False if written is None else written

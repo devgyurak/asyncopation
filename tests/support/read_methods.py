@@ -11,6 +11,7 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
+from asgiref.sync import async_to_sync
 from django.db.models import (
     FETCH_PEERS,  # ty: ignore[missing-module-member] - missing from django-types
     Avg,
@@ -24,9 +25,9 @@ from django.db.models import (
     Sum,
 )
 
-from asyncopation import afetch, aq, async_atomic, observe
+from asyncopation import afetch, aq, arefresh_from_db, async_atomic, observe
 from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, FieldZoo, Tag
-from tests.support.own_reads import WithVersions
+from tests.support.own_reads import Recording, SynchronousManager, WithVersions
 from tests.support.prefetch_trio import _async_statements, _sync_statements, in_sync
 from tests.support.snapshot import snapshot_row
 
@@ -481,3 +482,20 @@ async def _name_of_the_error(awaitable: Any) -> str:
     except Exception as exc:
         return type(exc).__name__
     return "none"
+
+
+async def counts_of_a_manager_with_its_own_count() -> tuple[int, int, int]:
+    """Django's ``manager.acount()``, ours, and the number of books."""
+    manager: Any = SynchronousManager()
+    manager.model = Book
+    django = await in_sync(lambda: async_to_sync(manager.acount)())
+    return django, await aq(manager).acount(), await aq(Book.objects.all()).acount()
+
+
+async def refreshed_through_a_version() -> tuple[str, str]:
+    """The title of a book, and what ``arefresh_from_db()`` with a QuerySet class that has its own ``aget()``
+    writes over a changed one."""
+    book = await aq(books()).afirst()
+    title, book.title = book.title, "changed"
+    await arefresh_from_db(book, from_queryset=Recording(Book))
+    return title, book.title

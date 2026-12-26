@@ -1,7 +1,7 @@
 """The reverse one-to-one fetcher's cores (ADR-0010 Decisions 5 and 8).
 
 ``fetch_one_core`` is ``ReverseOneToOneDescriptor.fetch_one`` and ``fetch_many_core`` its
-``fetch_many`` (the prefetch core). Both yield only ``Evaluate`` and are driven by
+``fetch_many`` (the prefetch core). Both yield only ``Evaluate`` (and an ``Await`` for the project's own ``aget()``) and are driven by
 ``engine.runner.run_scopeless_core``; their pure halves live in ``asyncopation._django.fetch``.
 """
 

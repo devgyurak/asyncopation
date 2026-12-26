@@ -65,9 +65,9 @@ Option C.
    would be skipped; W002 (Decision 6) follows. `arefresh_from_db(obj)` is unchanged ([ADR-0023](0023-declared-async-overrides.md)).*
 5. **`arefresh_from_db(obj, *, using, fields, from_queryset)`** is a function too. It is Django's method around one `get()`;
    `from_queryset` may be an `aq()` QuerySet or an `aobjects`. A `get()` of the project's own QuerySet class is not called, as with
-   `aq(qs).aget()`. What a refresh writes is not checked against changes other tasks made while
+   `aq(qs).aget()` (*amended 2026-12-26 (#147): a declared `aget()` is called in both, and a `get()` without one is refused,
+   [ADR-0023](0023-declared-async-overrides.md) Decision 11*). What a refresh writes is not checked against changes other tasks made while
    the query ran, as in Django; ADR-0010 Decision 8 is about loads nobody asked for by name.
-   *Amended 2026-12-26 (#147): the declared `aget()` of the QuerySet class is called, and a `get()` without one is refused ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 6. **System checks.** `asyncopation.W001` also covers `AsyncModel`s; `asyncopation.W002` names those whose `adelete()` or
    `arefresh_from_db()` is refused.
 7. **Migrations** write the class as `asyncopation.AsyncModel`.

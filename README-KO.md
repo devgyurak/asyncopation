@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=320845e18aa6 -->
+<!-- i18n: source=README.md source-sha256=1ad9db7de2a7 -->
 <div align="center">
 
 <p>
@@ -190,6 +190,7 @@ make check                  # ruff + ty + import-linter + guards + 에이전트 
 make test-int               # 통합 테스트 (ASYNCOPATION_DB=postgresql|mysql|mariadb)
 make proxy-up && make test-proxy  # PgBouncer session/transaction 모드: 측정 + 스위트 일부
 make proxysql-up && make test-proxysql  # MySQL과 MariaDB 앞의 ProxySQL에 대해 같은 것
+make oracle-up && make test-oracle  # Oracle Database Free(디스크 7 GB): 드라이버 테스트
 make test-e2e               # 하네스 사이트와 API 프레임워크 예제를 uvicorn으로 띄워 테스트 (ASYNCOPATION_DB는 위와 같다)
 make bench-micro            # 프로세스 내 마이크로 벤치마크
 make bench                  # k6 부하 테스트: WSGI vs ASGI 코어 vs Asyncopation

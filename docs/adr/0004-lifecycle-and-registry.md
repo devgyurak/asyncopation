@@ -13,6 +13,7 @@
 - Amended: 2026-12-22 (#7, PR #109) - Decisions 3 and 5 (the asyncmy driver owns one worker task between `open()` and `close()` with `kill_on_cancel`; no other); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
 - Amended: 2026-12-25 (#115, PR #128) - Decision 5 (the asyncmy driver ends the borrows that wait for a connection before it waits for the borrowed ones); direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-25 (#8, PR #116) - Implementation note (the pool sizes are decided in ADR-0001 Decision 8); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
+- Amended: 2026-12-27 (#157, PR #164) - Decision 3 (the tasks of the Oracle driver) and Decision 5 (its bounded close); approved by: maintainer (@devgyurak), 2026-12-27, with ADR-0024 (PR #162), which decides it; architect verdict: PENDING
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -105,6 +106,9 @@ Prior art:
    `open()` starts one worker task, in an empty `contextvars` Context (a lazy open runs in a request's
    task); its `close()` ends and awaits it, and it uses its own connection only. It is the only task our
    driver code creates; another one needs an amendment of this Decision.*
+   *Amended 2026-12-27 (#157, PR #164): the Oracle driver creates tasks too: one for each call that waits for the server, because python-oracledb
+   does not end a cancelled call by itself ([ADR-0024](0024-oracle-driver.md) Decision 7). A caller that is cancelled may leave its task behind for as long as
+   the connection takes to close. The driver keeps every task until it ends and reads its error. No other task is allowed.*
 4. **Lazy fallback:** a query before `setup()` runs the same open/probe (*Amended 2026-11-24 (#2,
    PR #46): open first, then probe, as in Decision 3*) under an `asyncio.Lock`
    created inside that loop for that `(alias, loop)` entry, once-unless-exception, and logs a
@@ -129,6 +133,8 @@ Prior art:
    anyway; pins still open then are marked closed first (the registry tracks them), so they raise
    `ConcurrentQueryError` instead of running on a closed pool; a pin whose connection arrives after
    that point (it was waiting in the pool) is marked closed on arrival.*
+   *Amended 2026-12-27 (#157, PR #164): the Oracle driver ends the borrows that wait for a turn at once, waits 5 s for borrowed connections, logs the
+   idle ones off (0.5 s each), terminates what is left, and waits up to 5 s for the tasks of Decision 3.*
 6. **Registry:** process-global, owned by `asyncopation.connection`, keyed by `(alias, loop)` for
    drivers/pools and by `alias` for server info. Never in a contextvar (the transient `compile_scope` swap of ADR-0008 uses asgiref's contextvar-backed storage but carries no state across an `await`), never populated at import.
    It exposes read-only pool stats per entry (in use / idle / waiting) for tests and metrics.

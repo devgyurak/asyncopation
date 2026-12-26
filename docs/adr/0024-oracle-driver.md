@@ -147,7 +147,7 @@ Not looked into further: values and errors would have to be matched with those o
 - Our driver code creates tasks: the inner ones of Decision 7. ADR-0004 Decision 3 allowed only the KILL worker.
 
 ## Amendments of other ADRs
-They are written into those ADRs by the pull request that brings the code, and decided here:
+They are written into those ADRs by the pull request that brings the code, and decided here (*ADR-0001, 0003 and 0004 and rule 6 on 2026-12-27, PR #164*):
 - ADR-0001 Decision 6 (a connection after a cancel) and 8 (the pool, its options and counters).
 - ADR-0003 Decision 2 (server data), 4 (ORA-02091), 5 (streams) and 7 (the cancel rule).
 - ADR-0004 Decision 3 (tasks of the driver) and 5 (bounded close).

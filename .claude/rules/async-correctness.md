@@ -12,6 +12,7 @@ paths:
    lazily open a sync connection (`connection.features`, `pg_version`, `mysql_server_data`).
    If Django code you call might touch a connection, route it through the compile-only wrapper
    (ADR-0008: `compile_scope` swaps it into `connections[alias]` synchronously; never `await` inside).
+   One known exception: python-oracledb resolves the host name with a blocking call when it opens a connection (ADR-0024, Consequences).
 2. **Ownership through `contextvars`, never thread-locals.** A task inherits a *copy* of the
    context; children spawned by `asyncio.gather`/`TaskGroup` see the parent's values. Coroutines
    may also *share* one Context: Django's `Signal.asend` runs every async receiver of one send in
@@ -67,10 +68,13 @@ paths:
    and are created inside the running loop; server info is probed once per alias. Never create
    pools at import time, never store them in a contextvar (ADR-0004).
 6. **Structured concurrency.** Prefer `asyncio.TaskGroup`; never fire-and-forget tasks.
-   Sole exception: the `kill_on_cancel` worker of the asyncmy driver (`drivers/mysql/kill.py`), started
-   in `open()` in an empty Context, ended and awaited in `close()`, using only its own connection.
-   Another one needs an ADR-0004 amendment.
-   Instrumentation observers are synchronous; nothing in the hot path schedules tasks (ADR-0005).
+   Two exceptions; another one needs an ADR-0004 amendment. (a) The `kill_on_cancel` worker of the asyncmy driver
+   (`drivers/mysql/kill.py`), started in `open()` in an empty Context, ended and awaited in `close()`, using only its
+   own connection. (b) The Oracle driver runs each call that waits for the server in a task of its own
+   (`drivers/oracle/session.py`), because python-oracledb does not end a cancelled call while the server waits. Start
+   them only through `Calls`, which keeps each one until it ends, reads its error, and is waited for in `close()`; wait
+   with `asyncio.wait()`, never `shield()` or `wait_for()` (ADR-0024 Decision 7).
+   Instrumentation observers are synchronous; apart from (b), nothing in the hot path schedules tasks (ADR-0005).
 7. **Resource leaks are bugs.** Cursors, server-side cursors and pooled connections are always
    closed via `async with`. Tests should assert pool stats where practical.
 8. **Errors map to Django's.** Drivers translate exceptions into `django.db` exception classes

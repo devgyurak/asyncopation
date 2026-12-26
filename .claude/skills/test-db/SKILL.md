@@ -1,6 +1,6 @@
 ---
 name: test-db
-description: Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed.
+description: Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8, Oracle 23) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed.
 ---
 # Test databases
 
@@ -9,6 +9,7 @@ description: Start, stop, reset and troubleshoot the docker-compose test databas
 | PostgreSQL 17 | `postgres` | 25432 | `postgresql` (default) |
 | MySQL 8.4 | `mysql` | 23306 | `mysql` |
 | MariaDB 11.8 | `mariadb` | 23307 | `mariadb` |
+| Oracle Free 23 | `oracle` (profile `oracle`) | 21530 | `oracle` |
 
 User/password/database: `asyncopation` / `asyncopation` / `asyncopation`. Data lives on tmpfs.
 The MySQL/MariaDB root password is `asyncopation` too: the e2e lifespan tests (a user
@@ -31,6 +32,17 @@ make db-reset                      # down + up
 make test-int ASYNCOPATION_DB=mariadb
 make db-psql / make db-mysql       # interactive shells
 ```
+
+## Oracle (issue #157)
+`make db-up` does not start it: the image has 6.5 GB and the server takes 2 GB of memory. CI runs it for every pull request.
+
+```bash
+make oracle-up                     # the image is ASYNCOPATION_ORACLE_IMAGE (default gvenzl/oracle-free:23-slim-faststart)
+make test-oracle                   # tests/integration/oracle: the driver, on tables of its own
+```
+
+The service name is `FREEPDB1` (`ASYNCOPATION_ORACLE_SERVICE`; `XEPDB1` for `gvenzl/oracle-xe:21-slim-faststart`). The rest of the integration suite does not
+run on it yet.
 
 ## Connection proxies (issue #89)
 PgBouncer 1.26.1 in front of `postgres`, one service per pooling mode (compose profile `proxy`,

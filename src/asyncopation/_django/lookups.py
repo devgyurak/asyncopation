@@ -5,8 +5,8 @@ Django filters the related rows with a ``TupleIn`` whose right side becomes one 
 key of one column the SQL is ``((%s), (%s), ...)``, with ``(NULL)`` for a key prepared to None, so it is
 written directly here.
 
-Oracle takes at most 1000 keys in one list. Django splits a longer one for a filter of one plain column only and passes the
-keys of a ``TupleIn`` on as they are, which the driver refuses. Here such a filter becomes several lists joined with ``OR``
+Oracle takes at most 1000 keys in one list. Django splits a longer one, but binds each key of a ``TupleIn`` as one parameter,
+which the server refuses. Here such a filter becomes several lists joined with ``OR``
 (ADR-0024 Decision 11).
 """
 

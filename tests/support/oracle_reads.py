@@ -11,8 +11,10 @@ from django.db.models import (
     FETCH_PEERS,  # ty: ignore[missing-module-member] - missing from django-types
     Count,
     F,
+    Field,
     QuerySet,
 )
+from django.db.models.expressions import RawSQL
 
 from asyncopation import afetch, aq
 from harness.catalog.models import (
@@ -179,13 +181,34 @@ _LOBS_OF_THE_PROJECT = 'SELECT "ID", EMPTY_CLOB() AS written, EMPTY_BLOB() AS se
 
 async def empty_lobs_that_are_no_field() -> tuple[list[Any], list[Any]]:
     """Columns of `raw()` that belong to no field, by Django and by us: no converter of a field has seen them."""
+    return await _raw_values(_LOBS_OF_THE_PROJECT, "written", "sent", "copied")
 
+
+async def lobs_that_are_no_field() -> tuple[list[Any], list[Any]]:
+    statement = """SELECT "ID", TO_NCLOB('text') AS written, TO_BLOB(HEXTORAW('00FF')) AS sent
+        FROM "CATALOG_FIELDZOO" ORDER BY "ID\""""
+    return await _raw_values(statement, "written", "sent")
+
+
+async def _raw_values(statement: str, *columns: str) -> tuple[list[Any], list[Any]]:
     def of(rows: Any) -> list[Any]:
-        return [(_read(row.written), _read(row.sent), _read(row.copied)) for row in rows]
+        return [tuple(_type_and_value(getattr(row, name)) for name in columns) for row in rows]
 
-    django_s = await in_sync(lambda: of(FieldZoo.objects.raw(_LOBS_OF_THE_PROJECT)))
-    return django_s, of(await aq(FieldZoo.objects).raw(_LOBS_OF_THE_PROJECT).alist())
+    django_s = await in_sync(lambda: of(FieldZoo.objects.raw(statement)))
+    return django_s, of(await aq(FieldZoo.objects).raw(statement).alist())
 
 
-def _read(value: Any) -> Any:
-    return value.read() if hasattr(value, "read") else value
+async def lobs_of_an_expression(sql: str, field: Field) -> tuple[list[Any], list[Any]]:
+    """The values of an expression, by Django and by us."""
+
+    def rows() -> QuerySet[Any]:
+        value = RawSQL(sql, (), output_field=field)
+        return FieldZoo.objects.order_by("pk").annotate(lob=value).values_list("lob", flat=True)
+
+    django_s = await in_sync(lambda: [_type_and_value(value) for value in rows()])
+    return django_s, [_type_and_value(value) for value in await aq(rows()).alist()]
+
+
+def _type_and_value(value: Any) -> tuple[str, Any]:
+    """A LOB has to be read while Django's connection is open."""
+    return type(value).__name__, value.read() if hasattr(value, "read") else value

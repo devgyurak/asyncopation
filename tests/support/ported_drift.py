@@ -412,6 +412,10 @@ REUSED: Pins = {
     ("db/backends/oracle/utils.py", "BoundVar"): ("29f2a9cd85a0d686",),
     ("db/backends/oracle/utils.py", "dsn"): ("3fb353def9f62207",),
     ("db/backends/utils.py", "truncate_name"): ("cf380b9dbaa3480f",),
+    # Which lists Django splits, and when it writes none: `KeyIn` splits the others (ADR-0024 Decision 11).
+    ("db/models/lookups.py", "In.as_sql"): ("f5c059e405b0fa81",),
+    ("db/models/lookups.py", "In.split_parameter_list_as_sql"): ("7eb9e09104fcf60a",),
+    ("db/models/fields/tuple_lookups.py", "TupleLookupMixin.as_sql"): ("7a66015ac5afacb2",),
     # The order of the columns of a row, which `values()` and the many-to-many prefetch rely on.
     ("db/models/sql/compiler.py", "SQLCompiler.get_select"): (
         "c238c105cb9bee8c",
@@ -808,6 +812,16 @@ REUSED: Pins = {
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
     (_ORACLE, "OracleParam"): (_ORACLE, "FormatStylePlaceholderCursor"),
+    # `KeyIn` calls them as the `as_sql` of its base class.
+    ("db/models/lookups.py", "In.as_sql"): ("db/models/fields/tuple_lookups.py", "TupleIn"),
+    ("db/models/lookups.py", "In.split_parameter_list_as_sql"): (
+        "db/models/fields/tuple_lookups.py",
+        "TupleIn",
+    ),
+    ("db/models/fields/tuple_lookups.py", "TupleLookupMixin.as_sql"): (
+        "db/models/fields/tuple_lookups.py",
+        "TupleIn",
+    ),
     # `Query._add_q` counts the joins of the filters with it, for the `filter()` that `build_filter` is a part of.
     ("db/models/sql/query.py", "JoinPromoter"): ("db/models/sql/query.py", "Query.build_filter"),
     # It puts the condition that `build_filter` adds right after the comparison.

@@ -10,6 +10,7 @@
   `aq()` and `aobjects`). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-26 (#147, PR #150) - Decision 8 (a QuerySet or manager class with a `get()` or `first()` of its own is refused); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 - Amended: 2026-12-27 (#157, PR #163) - Decision 4, Consequences and Validation (`""` on Oracle, where it is NULL); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (acceptance of ADR-0024), and 2026-12-27 (only plain queries follow `""` in a negated filter and for a relation that may be missing; asked for in the session that wrote PR #163); architect verdict: APPROVE (architect review 2026-12-27 of the final text, after APPROVE WITH CHANGES at 05ded762, required changes applied)
+- Amended: 2026-12-27 (#157, PR #165) - Validation (an Oracle server runs the statements of Decision 4 for `""`); decided by [ADR-0024](0024-oracle-driver.md) (Validation); approved by: to be confirmed in the PR review; architect verdict: not asked for, no decision changes
 
 ## Context
 Building a QuerySet and compiling it is most of the CPU time of a small read: for `aget(pk=...)` more than the driver and the
@@ -138,5 +139,6 @@ Option C.
 - `tests/unit/django_drift`: the AST of what Decisions 2, 3, 4 and 6 rest on.
 - *Added 2026-12-27 (#157, PR #163):* `tests/unit/compile/test_oracle_empty_strings.py`: `""` on Oracle against `filter()`: the SQL of each kind of filter, what is refused, and the
   rows of random queries (the statements run on SQLite, on data with NULL for `""`): plain ones, which may not be refused, and others,
-  which may be, but may not find other rows. No Oracle server has run these statements yet: ADR-0024 (Validation) asks for that.
+  which may be, but may not find other rows.
+- *Added 2026-12-27 (#157, PR #165):* `tests/integration/oracle/test_reads_live.py`: the same on an Oracle server, against the rows of `filter()`.
 - `make bench-micro`, cases `declared_aget` and `declared_list20`.

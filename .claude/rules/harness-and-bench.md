@@ -23,6 +23,9 @@ paths:
   `harness/settings.py` only for that vendor (`harness/pgcatalog`, PostgreSQL), never in `catalog`:
   MySQL/MariaDB migrations must not see extension operations. Its seed counts are
   `PG_EXPECTED_COUNTS`.
+- A JSON or text column of a `catalog` model that queries put in `DISTINCT`, `GROUP BY`, `UNION` or `ORDER BY` uses `comparable_json()` or
+  `comparable_text()` (`harness/catalog/fields.py`): Oracle refuses its NCLOB there. `makemigrations` writes the field of the current
+  database instead; put the helper back into the migration by hand.
 - Changing models or seed sizes changes every expectation: update `EXPECTED_COUNTS` and run the
   full integration suite on all backends.
 - A new benchmark scenario must exist in **all three** variants with identical semantics,

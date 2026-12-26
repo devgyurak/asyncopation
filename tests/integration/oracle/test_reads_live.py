@@ -1,6 +1,7 @@
 """Reads that differ on Oracle: long lists of keys, refused queries, empty strings (ADR-0024 Decisions 10 and 11)."""
 
 import pytest
+from django.db.models import CharField, JSONField, TextField
 
 from tests.support.declared import compare_declared
 from tests.support.oracle_reads import (
@@ -15,6 +16,8 @@ from tests.support.oracle_reads import (
     empty_lobs_that_are_no_field,
     fetch_of_the_peers,
     forward_prefetch,
+    lobs_of_an_expression,
+    lobs_that_are_no_field,
     long_authors,
     many_authors_with_a_book,
     refused_empty_string,
@@ -116,5 +119,32 @@ async def test_an_empty_text_of_no_field_is_none(async_env, writable_db):
     # when: the driver fetches a LOB with its row, where an empty one looks as NULL does
     django_s, ours = await empty_lobs_that_are_no_field()
     # then
-    assert set(django_s) == {("", b"", "")}
-    assert set(ours) == {(None, None, None)}
+    assert set(django_s) == {(("LOB", ""), ("LOB", b""), ("LOB", ""))}
+    assert set(ours) == {(("NoneType", None), ("NoneType", None), ("NoneType", None))}
+
+
+async def test_a_lob_of_no_field_is_read_already(async_env, readonly_db):
+    # when: Django gives an object whose `read()` asks the server
+    django_s, ours = await lobs_that_are_no_field()
+    # then
+    assert set(django_s) == {(("LOB", "text"), ("LOB", b"\x00\xff"))}
+    assert set(ours) == {(("str", "text"), ("bytes", b"\x00\xff"))}
+
+
+@pytest.mark.parametrize(
+    ("sql", "field", "expected_django_s", "expected_ours"),
+    [
+        pytest.param("TO_NCLOB('text')", TextField(), ("str", "text"), ("str", "text"), id="text"),
+        pytest.param("TO_NCLOB('text')", CharField(), ("LOB", "text"), ("str", "text"), id="char"),
+        pytest.param("EMPTY_CLOB()", TextField(), ("str", ""), ("str", ""), id="empty-text"),
+        pytest.param("EMPTY_CLOB()", JSONField(), ("str", ""), ("NoneType", None), id="empty-json"),
+    ],
+)
+async def test_a_lob_of_an_expression(
+    async_env, readonly_db, sql, field, expected_django_s, expected_ours
+):
+    # when
+    django_s, ours = await lobs_of_an_expression(sql, field)
+    # then
+    assert set(django_s) == {expected_django_s}
+    assert set(ours) == {expected_ours}

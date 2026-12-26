@@ -1163,9 +1163,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.related.ForeignObject"
-names = ["local_related_fields", "foreign_related_fields", "get_local_related_value", "get_foreign_related_value"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deletion.py"]
-reason = "`foreign_related_fields` also gives the referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`, ADR-0013). The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `key_fields`; the prefetch core loads those `deferred_read` finds deferred, in one query for every instance) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one or foreign key, the ones a many-to-many's through table refers to; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
+names = ["local_related_fields", "foreign_related_fields", "related_fields", "get_local_related_value", "get_foreign_related_value"]
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/params.py"]
+reason = "`related_fields` pairs the columns of a join, by which a declared query finds the relations its column is the key of (ADR-0020 Decision 4). `foreign_related_fields` also gives the referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`, ADR-0013). The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `key_fields`; the prefetch core loads those `deferred_read` finds deferred, in one query for every instance) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one or foreign key, the ones a many-to-many's through table refers to; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
 signatures = { get_local_related_value = "(self, instance)", get_foreign_related_value = "(self, instance)" }
 verified_against = "6.1.4"
 
@@ -1373,7 +1373,7 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.datastructures.Join"
-names = ["join_field", "nullable", "parent_alias"]
+names = ["join_field", "nullable", "parent_alias", "table_alias"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020); `nullable` along the `parent_alias` chain tells whether `IS NULL` would need an outer join (ADR-0020 Decision 4)"
 verified_against = "6.1.4"

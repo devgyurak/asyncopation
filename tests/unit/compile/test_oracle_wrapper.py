@@ -16,6 +16,8 @@ from tests.support.oracle_wrappers import (
     REFUSED,
     SERVERS,
     City,
+    Hut,
+    Spot,
     compile_pair,
     compiled_text,
     filter_and_declared,
@@ -229,6 +231,14 @@ def test_a_negated_declared_query_is_the_one_of_exclude_on_oracle():
             id="key-and-ordering",
         ),
         pytest.param(lambda v: City.objects.filter(country=v("value")), id="key-alone"),
+        pytest.param(
+            lambda v: Hut.objects.filter(country=v("value")).select_related("country"),
+            id="relation-over-another-column",
+        ),
+        pytest.param(
+            lambda v: Spot.objects.filter(zone__country=v("value")).select_related("zone__country"),
+            id="key-that-is-a-key-again",
+        ),
     ],
 )
 @pytest.mark.parametrize("values", [[EMPTY], [A, EMPTY]])

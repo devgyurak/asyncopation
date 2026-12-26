@@ -326,6 +326,43 @@ class City(models.Model):
         return str(self.pk)
 
 
+class Hut(models.Model):
+    """A relation over a column that is a field of its own."""
+
+    country_code = models.CharField(max_length=2)
+    country = models.ForeignObject(
+        Country, models.DO_NOTHING, from_fields=["country_code"], to_fields=["code"], related_name="+", null=True
+    )  # fmt: skip
+
+    class Meta:
+        app_label = "oracle_tests"
+
+    def __str__(self) -> str:
+        return self.country_code
+
+
+class Zone(models.Model):
+    country = models.OneToOneField(Country, models.CASCADE, null=True, related_name="+")
+
+    class Meta:
+        app_label = "oracle_tests"
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class Spot(models.Model):
+    """Its key is the key of a relation of the row it refers to."""
+
+    zone = models.ForeignKey(Zone, models.CASCADE, to_field="country", related_name="+")
+
+    class Meta:
+        app_label = "oracle_tests"
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
 type Values = dict[str, Any]
 type Build = Callable[[Callable[[str], Any]], Any]
 

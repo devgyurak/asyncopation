@@ -141,15 +141,29 @@ def _only_the_lookup_differs(query: Any, where: Any, column: Any) -> bool:
     another part of the query (``select_related()``, the ordering) takes it as the filter left it."""
     if _is_negated(query.where, where):
         return False
-    for join in query.alias_map.values():
-        if join.parent_alias == column.alias and join.nullable and join.join_field is column.target:
-            return False
+    if _is_key_of_a_missing_relation(query, column.alias, column.target):
+        return False
     join = query.alias_map[column.alias]
     while join.parent_alias is not None:
         if join.nullable:
             return False
         join = query.alias_map[join.parent_alias]
     return True
+
+
+def _is_key_of_a_missing_relation(query: Any, alias: str, field: Any) -> bool:
+    """Whether a join from ``alias`` over the column ``field`` may find no row, or one from there over the same key."""
+    for join in query.alias_map.values():
+        if join.parent_alias != alias:
+            continue
+        for local, remote in getattr(
+            join.join_field, "related_fields", ()
+        ):  # none from the other side
+            if local is field and (
+                join.nullable or _is_key_of_a_missing_relation(query, join.table_alias, remote)
+            ):
+                return True
+    return False
 
 
 def _is_negated(node: Any, wanted: Any, negated: bool = False) -> bool:

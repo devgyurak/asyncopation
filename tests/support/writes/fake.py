@@ -20,6 +20,7 @@ from django.test import override_settings
 
 from asyncopation import aq, asave, async_atomic
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
+from asyncopation._django.release import AFTER_6_1
 from asyncopation._django.returning import returned_rows
 from asyncopation._django.save import order_attnames
 from asyncopation._django.update import BulkUpdate, bulk_update_limits
@@ -510,6 +511,16 @@ def rows_without_returning(model: Any, lastrowid: int) -> tuple[list[Any], list[
 async def saved_in_a_block(obj: Any) -> None:
     async with async_atomic():
         await asave(obj)
+
+
+# In 6.1 an async receiver runs in a task of its own, which may not use the connection of the block (ADR-0014
+# Decision 4); later it is awaited in the task of the save.
+A_QUERY_OF_A_RECEIVER = (
+    (None, ["begin", "INSERT", "SELECT", "commit"])
+    if AFTER_6_1
+    else ("ConcurrentQueryError", ["begin", "INSERT", "rollback"])
+)
+"""The error and the statements of :func:`saved_in_a_block_with_a_querying_receiver`."""
 
 
 async def saved_in_a_block_with_a_querying_receiver() -> None:

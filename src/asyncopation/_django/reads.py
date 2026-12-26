@@ -27,6 +27,7 @@ from django.db.models.sql.query import (
 )
 
 from asyncopation._django import query as dq
+from asyncopation._django.release import AFTER_6_1
 
 __all__ = [
     "aggregate_query",
@@ -91,7 +92,8 @@ def contains_queryset(self: Any, obj: Any) -> Any:
     except AttributeError:
         raise TypeError("'obj' must be a model instance.") from None
     if not obj._is_pk_set():
-        raise ValueError("QuerySet.contains() cannot be used on unsaved objects.")
+        what = "objects without a primary key" if AFTER_6_1 else "unsaved objects"
+        raise ValueError(f"QuerySet.contains() cannot be used on {what}.")
     if self._result_cache is not None:
         return obj in self._result_cache
     return self.filter(pk=obj.pk)

@@ -24,6 +24,7 @@ from tests.support.strategies import (
     find_spec_with_combinator,
     find_uncombined_spec_ordered_by_extra,
     get_queryset_specs,
+    has_extra_column,
     ordered_by_selected_columns,
     projected_specs,
     projection_iterable_class,
@@ -125,7 +126,7 @@ def test_build_queryset_applies_the_read_spec_extra_select(spec: QuerySetSpec):
     # when
     qs = build_queryset(spec)
     # then
-    assert bool(qs.query.extra) is spec.extra
+    assert has_extra_column(qs) is spec.extra
 
 
 @given(spec=read_queryset_specs().filter(lambda spec: spec.window is None))

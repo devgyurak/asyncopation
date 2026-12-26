@@ -115,6 +115,7 @@
   8) was corrected and the descent of Decision 8 added
 - Amended: 2026-12-22 (#15, PR #103) - Decision 5 (the `in_bulk` port moved to `_django/in_bulk.py` and is whole, shared by `fetch_many` and `ain_bulk()`) and Decision 9 (its `ported` entry covers the whole function, whose AST differs on Django main); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-22, changes applied)
 - Amended: 2026-12-25 (#131, PR #133) - Decision 3 (the mode of what `aprefetch_related_objects()` loads), Decision 6 (the public function, what it refuses, what it reads of the caller's instances), Decision 7 (one more by-model ContentType lookup), Consequences (the divergences) and new Validation items; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0) (the maintainer asked for the function on 2026-12-25); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, 8 required changes applied)
+- Amended: 2026-12-26 (#105, PR #149) - Decision 9 (a gate for Django's next minor, `AFTER_6_1`, beside the one for patch releases; `in_bulk`, `contains` and `aiterator` hold on Django main); the chosen option is unchanged; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 - Amended: 2026-12-26 (#147) - Decision 5 (the cores yield an `Await` for a declared `aget()` / `ain_bulk()`), Decision 6 (deferred keys of a class with its own `get()` are refused) and Decision 8 (its `DoesNotExist`); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 
 ## Context
@@ -916,6 +917,10 @@ Banned (non-negotiable 1; ADR-0007 option B).
    are not imported: the dispatch relies on their subclassing `ReverseManyToOneDescriptor`, which a
    drift test pins (`tests/unit/django_drift/test_fetch_dispatch_drift.py`), so they have no
    `[[internal]]` entry (superseded by the #17 mark below).*
+   *Amended 2026-12-26 (#105, PR #149): a second gate is for Django's next minor: `AFTER_6_1` in `_django/release.py`,
+   which every port asks that differs there. `BY_RELEASE` in `tests/support/ported_drift.py` lists those functions and a
+   drift test ties their installed digest to the branch in use. The 6.1 branches go when the floor is raised to that
+   minor. The supported version stays 6.1.*
    *Amended 2026-12-01 (#15, PR #95): the deferred fields add `ported = true` entries and AST pins
    for `DeferredAttribute.__get__`, `_check_parent_chain` (ported, which settles the "if ported" above),
    `fetch_one` and `fetch_many`, the `Model.refresh_from_db` subset, the `QuerySet.in_bulk` flat branch
@@ -942,7 +947,7 @@ Banned (non-negotiable 1; ADR-0007 option B).
    attributes it reads are listed for that module instead of `_django/deferred.py`. Its AST differs
    on Django main (the `extra()` columns come from another helper there), so the canary reports it,
    with `QuerySet.contains` and `QuerySet.aiterator`, until the ports are adapted with the next
-   Django minor.*
+   Django minor.* *Amended 2026-12-26 (#105, PR #149): they are adapted or reviewed now, and the canary passes.*
    *Amended 2026-12-22 (#15, PR #100): the GFK adds `ported = true` entries and AST pins for
    `GenericForeignKeyDescriptor.__get__`, `fetch_one`, `fetch_many` and `get_prefetch_querysets`,
    `GenericForeignKey.get_content_type`, and `ContentTypeManager.get_for_id` and `get_for_model`.

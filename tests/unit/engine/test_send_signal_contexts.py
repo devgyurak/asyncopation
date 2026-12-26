@@ -45,10 +45,11 @@ from tests.support.engine.signal_contexts import (
     user_awaited_asend_after_a_closed_block_written_back,
     weak_receiver_dropped_in_its_first_call,
 )
-from tests.support.executors.context_writers import WRITERS
+from tests.support.executors.context_writers import PARALLEL_RECEIVERS, RECEIVER_TASKS, WRITERS
 from tests.support.executors.ops import OWNER_MESSAGE
 
 
+@PARALLEL_RECEIVERS
 async def test_receivers_in_blocks_on_two_aliases_each_keep_their_own_pinned_executor(compile_env):
     # when: both receivers wait in the pool after reading the shared mapping, then both enter
     record = await receivers_in_blocks_on_two_aliases(compile_env)
@@ -57,6 +58,7 @@ async def test_receivers_in_blocks_on_two_aliases_each_keep_their_own_pinned_exe
     assert record.same_after_peer_entered == {"default": True, "other": True}
 
 
+@PARALLEL_RECEIVERS
 async def test_receivers_in_blocks_on_two_aliases_never_run_their_block_in_autocommit(compile_env):
     # when
     record = await receivers_in_blocks_on_two_aliases(compile_env)
@@ -64,6 +66,7 @@ async def test_receivers_in_blocks_on_two_aliases_never_run_their_block_in_autoc
     assert record.pinned_after_peer_entered == {"default": True, "other": True}
 
 
+@PARALLEL_RECEIVERS
 async def test_a_receiver_s_block_left_while_a_sibling_waits_does_not_reach_the_caller(compile_env):
     # when
     after = await receiver_block_left_while_a_sibling_waits(compile_env)
@@ -72,6 +75,7 @@ async def test_a_receiver_s_block_left_while_a_sibling_waits_does_not_reach_the_
     assert after.default_pinned is False
 
 
+@PARALLEL_RECEIVERS
 async def test_the_caller_queries_its_alias_after_a_receiver_s_block_ended_while_a_sibling_waited(
     compile_env,
 ):
@@ -81,6 +85,7 @@ async def test_the_caller_queries_its_alias_after_a_receiver_s_block_ended_while
     assert (after.query_error, after.rows) == (None, [(1,)])
 
 
+@PARALLEL_RECEIVERS
 async def test_a_receiver_s_open_block_is_visible_to_its_sibling_receiver(compile_env):
     # when: the sibling queries `default` while the first receiver's block on it is open
     seen = await sibling_queries_inside_a_receiver_s_block(compile_env)
@@ -91,6 +96,7 @@ async def test_a_receiver_s_open_block_is_visible_to_its_sibling_receiver(compil
     assert seen.signal_error is None
 
 
+@PARALLEL_RECEIVERS
 async def test_two_receivers_opening_blocks_on_the_same_alias_refuse_the_second(compile_env):
     # when: both receivers waited in the pool before either set the shared mapping
     record = await receivers_in_blocks_on_the_same_alias(compile_env)
@@ -101,6 +107,7 @@ async def test_two_receivers_opening_blocks_on_the_same_alias_refuse_the_second(
     assert record.released_at_refusal == [False, True]
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_receiver_s_block_keeps_its_pinned_executor_across_a_sibling_s_write_back(
     compile_env, writer
@@ -113,6 +120,7 @@ async def test_a_receiver_s_block_keeps_its_pinned_executor_across_a_sibling_s_w
     assert (sent.owner.still_mine, sent.owner.pinned_now) == (True, True)
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_receiver_s_statement_after_a_sibling_s_write_back_runs_in_its_own_block(
     compile_env, writer
@@ -124,6 +132,7 @@ async def test_a_receiver_s_statement_after_a_sibling_s_write_back_runs_in_its_o
     assert compile_env.other.borrows == 1
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("in_block", [False, True], ids=["caller_unpinned", "caller_in_block"])
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_receiver_s_closed_block_written_back_by_a_sibling_does_not_reach_the_caller(
@@ -138,6 +147,7 @@ async def test_a_receiver_s_closed_block_written_back_by_a_sibling_does_not_reac
     assert after.other_pinned is False
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("in_block", [False, True], ids=["caller_unpinned", "caller_in_block"])
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_the_caller_queries_an_alias_whose_receiver_block_a_sibling_wrote_back(
@@ -195,6 +205,7 @@ async def test_an_inherited_closed_pin_stays_in_the_caller_s_context_across_a_se
     assert type(after.query_error) is ConcurrentQueryError
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_receiver_s_query_on_the_alias_of_a_sibling_s_dropped_block_is_refused(
     compile_env, writer
@@ -218,6 +229,7 @@ async def test_an_inherited_pin_whose_block_closed_during_the_send_still_raises_
     assert type(after.query_error) is ConcurrentQueryError
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("in_block", [False, True], ids=["caller_unpinned", "caller_in_block"])
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_user_awaited_asend_leaves_a_revived_closed_pin_and_the_next_query_raises(
@@ -247,6 +259,7 @@ async def test_a_pin_of_this_context_closed_before_the_send_stays_in_the_caller_
 
 
 # -- third review of #22 ---------------------------------------------------------------------------
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_raising_receiver_s_send_still_merges_the_caller_s_pins(compile_env, writer):
     # when: a receiver raises after its write-back put a sibling's closed pin back
@@ -257,6 +270,7 @@ async def test_a_raising_receiver_s_send_still_merges_the_caller_s_pins(compile_
     assert (after.query_error, after.rows) == (None, [(1,)])
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_cancelled_send_still_merges_the_caller_s_pins(compile_env, writer):
     # when: the caller is cancelled during the send, after a reviving write-back
@@ -276,6 +290,7 @@ async def test_a_weak_receiver_that_dies_during_the_first_send_is_not_called_by_
     assert calls == ["called"]
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_delete_s_receivers_see_the_caller_s_pin_after_a_sibling_s_write_back(
     compile_env, writer
@@ -289,6 +304,7 @@ async def test_a_delete_s_receivers_see_the_caller_s_pin_after_a_sibling_s_write
     assert type(seen.block_error) is ConcurrentQueryError
 
 
+@RECEIVER_TASKS
 async def test_the_owner_s_query_runs_on_its_own_pin_when_a_leaked_block_replaced_its_entry(
     compile_env,
 ):
@@ -318,6 +334,7 @@ async def test_limit_a_receiver_s_pin_left_open_after_the_send_stays_visible_to_
     assert type(left.query_error) is ConcurrentQueryError
 
 
+@PARALLEL_RECEIVERS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_limit_a_sibling_receiver_s_query_on_a_revived_closed_pin_raises(compile_env, writer):
     # when: inside one send, a write-back revived a closed pin, and another receiver queries it
@@ -328,6 +345,7 @@ async def test_limit_a_sibling_receiver_s_query_on_a_revived_closed_pin_raises(c
 
 
 # -- fourth review of #22 --------------------------------------------------------------------------
+@RECEIVER_TASKS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_send_s_receivers_see_the_caller_s_pin_under_a_stale_closed_entry(
     compile_env, writer
@@ -342,6 +360,7 @@ async def test_a_send_s_receivers_see_the_caller_s_pin_under_a_stale_closed_entr
     assert type(seen.errors["block other"]) is ConcurrentQueryError
 
 
+@RECEIVER_TASKS
 @pytest.mark.parametrize("writer", WRITERS)
 async def test_a_send_s_receivers_see_both_of_the_caller_s_dropped_pins(compile_env, writer):
     # when: a write-back dropped the caller's entries of two aliases, then the caller sends
@@ -368,6 +387,7 @@ async def test_a_send_s_receivers_see_a_sibling_s_dropped_pin_of_the_caller_s_co
     assert type(seen.errors["block other"]) is ConcurrentQueryError
 
 
+@RECEIVER_TASKS
 async def test_the_owner_nesting_under_a_leaked_open_block_reuses_its_own_pin(compile_env):
     # when: another task's leaked open block replaced the owner's entry; the owner nests first
     seen = await leaked_receiver_block_over_the_owner_s_entry(compile_env, nest_first=True)

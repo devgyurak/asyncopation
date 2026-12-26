@@ -53,6 +53,11 @@ description: Procedure for porting or reusing Django internals (ModelIterable, p
    per variant (each unit-tested on the locked Django), both reviewed digests in the pin, and
    `GET_VARIANT_DIGESTS`-style tie test (`tests/unit/django_drift/test_fetch_dispatch_drift.py`)
    asserting that the installed digest is the selected variant's.
+   A port adapted to hold on Django main too: branch on `_django.release.AFTER_6_1` (it goes when the
+   next minor becomes the floor), pin both digests, and list the function in `BY_RELEASE`
+   (`ported_drift.py`), which is the tie test. `ABSENT` is the digest of a function main removed, and
+   `MOVED` names the new place of one it moved. Expected values that differ are chosen in
+   `tests/support/`.
 6. **Verify**: `uv run python -m tools.guards` (no A201/A202/A203), `uv run lint-imports`.
 
 When Django is upgraded: for each ledger entry, diff upstream between the old and new

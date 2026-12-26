@@ -111,9 +111,41 @@ def _mysql() -> Engine:
     return Engine(prepare, probe, inject)
 
 
+def _oracle() -> Engine:
+    from asyncopation.compile.oracle import wrapper_for
+    from asyncopation.compile.server_info import OracleServerInfo
+    from asyncopation.drivers.oracle import OracleDriver
+    from asyncopation.drivers.oracle.driver import OracleServerData
+    from asyncopation.drivers.oracle.settings import build_config
+
+    def prepare(
+        alias: str, settings_dict: dict[str, Any], *, use_tz: bool, time_zone: str
+    ) -> Callable[[], AsyncDriver]:
+        config = build_config(
+            alias, settings_dict, use_tz=use_tz
+        )  # the session is in UTC, or as the server
+        return lambda: OracleDriver(config)
+
+    def probe(driver: AsyncDriver) -> ServerInfo:
+        data = getattr(driver, "server_data", None)
+        if not isinstance(data, OracleServerData):
+            raise TypeError(
+                f"expected a driver exposing OracleServerData (SupportsServerData), got {type(driver).__name__}"
+            )
+        return OracleServerInfo(version=data.version, uses_likec=data.uses_likec)
+
+    def inject(alias: str, settings_dict: dict[str, Any], info: ServerInfo) -> Any:
+        if not isinstance(info, OracleServerInfo):
+            raise TypeError(f"expected OracleServerInfo, got {type(info).__name__}")
+        return wrapper_for(alias, settings_dict, info)
+
+    return Engine(prepare, probe, inject)
+
+
 FACTORIES: dict[str, Callable[[], Engine]] = {
     "django.db.backends.postgresql": _postgresql,
     "django.db.backends.mysql": _mysql,
+    "django.db.backends.oracle": _oracle,
 }
 """Django ``ENGINE`` string -> lazy engine factory (MySQL and MariaDB share one). PostGIS needs a
 PostGIS compile wrapper first, so its ENGINE is unsupported until then."""

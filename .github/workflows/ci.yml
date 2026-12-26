@@ -69,6 +69,20 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libpq5
           make test-compose-python
 
+  oracle:
+    name: oracle (23)
+    runs-on: ubuntu-latest
+    needs: check
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make oracle-up
+      - run: make test-oracle
+
   e2e:
     name: e2e (${{ matrix.db }})
     runs-on: ubuntu-latest

@@ -19,17 +19,8 @@ from asyncmy.constants import CLIENT, FIELD_TYPE
 from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation._django.mysql import ISOLATION_LEVELS, typecast_time
+from asyncopation.drivers.pool_options import pool_options
 
-# Pool sizes: ADR-0001 Decision 8 (measured in docs/benchmarks.md, "Pool size"); the acquire timeout is
-# the psycopg_pool default.
-DEFAULT_POOL_OPTIONS: dict[str, Any] = {
-    "min_size": 1,
-    "max_size": 10,
-    "timeout": 30.0,
-    "max_waiting": 0,  # 0: no limit on acquires in progress
-    "max_idle": 3600,  # asyncmy `pool_recycle`: a connection idle this long is replaced (seconds)
-}
-_POOL_KEYS = frozenset(DEFAULT_POOL_OPTIONS)
 _CONNECT_PARAMETERS = frozenset(inspect.signature(asyncmy.connect).parameters)
 # OPTIONS keys the driver owns. `conv` carries the decoder shim (a replacement would silently
 # change returned types), `autocommit` is always on (ADR-0003), `cursor_cls` and `echo` belong to
@@ -228,17 +219,17 @@ def build_config(
     kwargs.update(options)
     kwargs["autocommit"] = True
     asyncopation = _asyncopation_options(alias, settings_dict.get("ASYNCOPATION"))
-    pool_options = _pool_options(alias, asyncopation.get("pool"))
+    pool = pool_options(alias, asyncopation.get("pool"))
     config = MySQLConfig(
         alias=alias,
         conn_kwargs=kwargs,
         pool_kwargs={
-            "minsize": pool_options["min_size"],
-            "maxsize": pool_options["max_size"],
-            "pool_recycle": pool_options["max_idle"],
+            "minsize": pool["min_size"],
+            "maxsize": pool["max_size"],
+            "pool_recycle": pool["max_idle"],
         },
-        acquire_timeout=float(pool_options["timeout"]),
-        max_waiting=pool_options["max_waiting"],
+        acquire_timeout=float(pool["timeout"]),
+        max_waiting=pool["max_waiting"],
         isolation_level=isolation_level or None,
         server_side_cursors=not settings_dict.get("DISABLE_SERVER_SIDE_CURSORS", False),
         health_checks=bool(settings_dict.get("CONN_HEALTH_CHECKS")),
@@ -305,43 +296,3 @@ def _asyncopation_options(alias: str, option: Any) -> Mapping[str, Any]:
     if not isinstance(option.get("kill_on_cancel", False), bool):
         raise ImproperlyConfigured(f"{where}['kill_on_cancel'] must be True or False.")
     return option
-
-
-def _pool_options(alias: str, pool: Any) -> dict[str, Any]:
-    """``DATABASES[alias]["ASYNCOPATION"]["pool"]`` -> validated pool options with defaults."""
-    where = f"DATABASES[{alias!r}]['ASYNCOPATION']"
-    if pool is None:
-        return dict(DEFAULT_POOL_OPTIONS)
-    if not isinstance(pool, Mapping):
-        raise ImproperlyConfigured(f"{where}['pool'] must be a mapping, not {type(pool).__name__}.")
-    unknown = sorted(str(key) for key in pool if key not in _POOL_KEYS)
-    invalid = sorted(
-        str(key) for key, value in pool.items() if key in _POOL_KEYS and _invalid(key, value)
-    )
-    if unknown or invalid:
-        raise ImproperlyConfigured(
-            f"{where}['pool'] is invalid: unknown keys {unknown}; invalid values {invalid} "
-            "(min_size int >= 0, max_size int >= 1, max_waiting int >= 0, "
-            "max_idle int >= 1 (whole seconds a connection may stay idle, asyncmy `pool_recycle`), "
-            "timeout int or float > 0; a bool is never accepted)."
-        )
-    merged = {**DEFAULT_POOL_OPTIONS, **pool}
-    if "max_size" not in pool:
-        merged["max_size"] = max(DEFAULT_POOL_OPTIONS["max_size"], merged["min_size"])
-    if merged["min_size"] > merged["max_size"]:
-        raise ImproperlyConfigured(
-            f"{where}['pool']: min_size {merged['min_size']} is greater than max_size "
-            f"{merged['max_size']}."
-        )
-    return merged
-
-
-_MINIMUMS = {"min_size": 0, "max_size": 1, "max_waiting": 0, "max_idle": 1}
-
-
-def _invalid(key: str, value: Any) -> bool:
-    if isinstance(value, bool):
-        return True
-    if key in _MINIMUMS:
-        return not isinstance(value, int) or value < _MINIMUMS[key]
-    return not isinstance(value, int | float) or value <= 0

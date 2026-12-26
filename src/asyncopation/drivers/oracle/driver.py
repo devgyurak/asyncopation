@@ -1,0 +1,162 @@
+"""python-oracledb driver: opening, session setup and borrowing (ADR-0024)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import oracledb
+from django.core.exceptions import ImproperlyConfigured
+
+from asyncopation._django.oracle_params import LIKE_TEST_SQL, ServerFeatures
+from asyncopation.drivers.base import Capabilities, PoolStats
+from asyncopation.drivers.oracle.connection import OracleConnection
+from asyncopation.drivers.oracle.cursor import Cursor
+from asyncopation.drivers.oracle.errors import is_disconnect, raise_translated
+from asyncopation.drivers.oracle.pool import Pool
+from asyncopation.drivers.oracle.session import Calls, Session
+from asyncopation.drivers.oracle.settings import OracleConfig, build_config
+
+_STATEMENT_CACHE_SIZE = 20  # as Django sets it
+
+
+@dataclass(frozen=True, slots=True)
+class OracleServerData:
+    """What Django's backend asks a new connection before it can write SQL (``SupportsServerData``)."""
+
+    version: tuple[int, ...]
+    uses_likec: bool
+
+
+class OracleDriver:
+    """``AsyncDriver`` for Oracle. Construction does no I/O and creates no asyncio objects."""
+
+    def __init__(self, config: OracleConfig) -> None:
+        self._config = config
+        self._calls = Calls()
+        self._pool: Pool | None = None
+        self._features = ServerFeatures(supports_boolean_expr_in_select_clause=False)
+        self._server_data: OracleServerData | None = None
+
+    @classmethod
+    def from_settings(
+        cls, alias: str, settings_dict: dict[str, Any], *, use_tz: bool
+    ) -> OracleDriver:
+        """Build from a ``DATABASES`` entry plus ``settings.USE_TZ``."""
+        return cls(build_config(alias, settings_dict, use_tz=use_tz))
+
+    @property
+    def server_data(self) -> OracleServerData:
+        if self._server_data is None:
+            raise RuntimeError("OracleDriver is not open: server data is known after open()")
+        return self._server_data
+
+    @property
+    def capabilities(self) -> Capabilities:
+        if self._server_data is None:
+            raise RuntimeError("OracleDriver is not open: capabilities are known after open()")
+        return Capabilities(
+            server_version=self._server_data.version,
+            server_side_cursors=True,  # every cursor reads its rows in batches
+            atomic_execute_many=False,  # inside a transaction, an error leaves the rows before it
+            rollback_discards_open_streams=False,  # closing one sends nothing, so it is closed first
+        )
+
+    async def open(self) -> None:
+        """Open the pool. Callers serialize ``open()`` (ADR-0004). The first connection tells wrong credentials at once,
+        and answers what the compile-only wrapper has to know; it stays in the pool, with ``min_size`` in all."""
+        if self._pool is not None:
+            return
+        if not oracledb.is_thin_mode():
+            raise ImproperlyConfigured(
+                "asyncopation needs python-oracledb's Thin mode, and this process is in Thick mode"
+                " (oracledb.init_oracle_client() was called): its asyncio connections work in Thin mode only."
+            )
+        config = self._config
+        pool = Pool(config, self._calls, self._connect)
+        opened: list[Session] = []
+        try:
+            first = await self._connect()
+            opened.append(first)
+            version = tuple(int(part) for part in first.raw.version.split("."))
+            data = OracleServerData(version, uses_likec=await self._uses_likec(first))
+            for _ in range(1, config.min_size):
+                opened.append(await self._connect())
+        except BaseException as exc:
+            for session in opened:
+                session.terminate()
+            if isinstance(exc, Exception):
+                raise_translated(exc)
+            raise
+        if not config.min_size:
+            await first.close()
+            opened.clear()
+        for session in opened:
+            pool.add(session)
+        self._features = ServerFeatures(supports_boolean_expr_in_select_clause=version >= (23,))
+        self._server_data = data
+        self._pool = pool
+
+    async def close(self) -> None:
+        pool, self._pool = self._pool, None
+        self._server_data = None  # known only while open
+        if pool is not None:
+            await pool.close()
+
+    def connection(self) -> _Borrow:
+        """Borrow a connection (``async with``); it goes back to the pool on exit."""
+        if self._pool is None:
+            raise RuntimeError("OracleDriver is not open")
+        return _Borrow(self._pool, self._features)
+
+    def is_disconnect(self, exc: BaseException) -> bool:
+        return is_disconnect(exc)
+
+    def pool_stats(self) -> PoolStats:
+        """Read-only pool counters (zeros when closed). ``waiting`` counts acquires in progress."""
+        return PoolStats(0, 0, 0) if self._pool is None else self._pool.stats()
+
+    async def _connect(self) -> Session:
+        """A new connection with Django's session settings."""
+        session = Session(await oracledb.connect_async(**self._config.conn_kwargs), self._calls)
+        try:
+            session.raw.autocommit = True
+            session.raw.stmtcachesize = _STATEMENT_CACHE_SIZE
+            with session.raw.cursor() as cursor:
+                for sql in self._config.session_sql:
+                    await session.run(cursor.execute(sql))
+        except BaseException:
+            session.terminate()
+            raise
+        return session
+
+    async def _uses_likec(self, session: Session) -> bool:
+        """Whether the server refuses Django's ``LIKE``, so that pattern lookups need ``LIKEC``."""
+        with Cursor(session.raw, self._features) as cursor:  # ty: ignore[too-many-positional-arguments]
+            sql, params = cursor.prepared(LIKE_TEST_SQL, ["X"])
+            try:
+                await session.run(cursor.cursor.execute(sql, params))
+            except oracledb.DatabaseError as exc:
+                if is_disconnect(exc):
+                    raise
+                return True
+        return False
+
+
+class _Borrow:
+    """``async with driver.connection()``: a class, not a generator, because this is the hot path."""
+
+    __slots__ = ("_connection", "_features", "_pool", "_session")
+
+    def __init__(self, pool: Pool, features: ServerFeatures) -> None:
+        self._pool = pool
+        self._features = features
+
+    async def __aenter__(self) -> OracleConnection:
+        self._session = await self._pool.acquire()
+        self._connection = OracleConnection(self._session, self._features)
+        return self._connection
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        self._connection.release()
+        await self._pool.release(self._session)

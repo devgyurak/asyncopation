@@ -28,6 +28,21 @@ services:
       <<: *healthcheck
       test: ["CMD-SHELL", "pg_isready -U asyncopation -d asyncopation"]
 
+  # 6.5 GB on disk and 2 GB of memory, so `make db-up` does not start it: `make oracle-up` (ADR-0024 Decision 12).
+  oracle:
+    image: ${ASYNCOPATION_ORACLE_IMAGE:-gvenzl/oracle-free:23-slim-faststart}
+    profiles: [oracle]
+    environment:
+      ORACLE_PASSWORD: asyncopation
+      APP_USER: asyncopation
+      APP_USER_PASSWORD: asyncopation
+    ports: ["21530:1521"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 3s
+      timeout: 5s
+      retries: 100
+
   mysql:
     image: mysql:8.4
     environment:

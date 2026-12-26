@@ -406,17 +406,16 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   then the isolation level). Parameters asyncmy cannot escape are converted (`list` -> tuple, a
   set of strings -> one comma-joined string like mysqlclient, `bytearray` / `memoryview` ->
   `bytes`, `int` / `float` / `Decimal` subclasses -> their quoted `str()`, like mysqlclient) and,
-  under `NO_BACKSLASH_ESCAPES`, the driver renders `bytes`, nested strings and unknown types
-  itself. Server errors keep mysqlclient's Django classes (`_ERRNO_CLASSES` for the seven errnos
+  under `NO_BACKSLASH_ESCAPES` and in every charset but UTF-8, the driver renders `bytes`, nested strings
+  and unknown types itself. Server errors keep mysqlclient's Django classes (`_ERRNO_CLASSES` for the seven errnos
   where asyncmy differs). A failed `COMMIT` / `ROLLBACK` / autocommit restore and errno 2014
-  discard the connection (PostgreSQL keeps it after a failed `COMMIT`). Outside
-  `NO_BACKSLASH_ESCAPES` a top-level `bytes` parameter stays asyncmy's `_binary'..'` literal
-  (nested in a sequence it is a plain literal as with mysqlclient; `X'..'` under
-  `NO_BACKSLASH_ESCAPES`), so comparing it with a character column is binary (mysqlclient: plain
+  discard the connection (PostgreSQL keeps it after a failed `COMMIT`). In a
+  UTF-8 session without `NO_BACKSLASH_ESCAPES` a top-level `bytes` parameter is a `_binary'..'` literal
+  (nested in a sequence it is a plain literal as with mysqlclient; `X'..'` in every other session), so comparing it with a character column is binary (mysqlclient: plain
   literal); after an introducer the statement already has (`_binary %s`, what Django writes for a
   `BinaryField` value; positional parameters only) it is the bare literal; a true `OPTIONS["binary_prefix"]` is rejected. Every string the caller supplies is
   checked against the connection's charset before any I/O (a lone surrogate, also U+DC80, is a
-  `UnicodeEncodeError`; asyncmy would send it as a byte), non-finite floats (`-inf` too) are a
+  `UnicodeEncodeError`), non-finite floats (`-inf` too) are a
   `ProgrammingError`, and only the exact types `tuple`, `list`, `set` and `frozenset` are
   containers, as in mysqlclient. `execute_many` is owned by the driver: it rewrites `INSERT` /
   `REPLACE ... VALUES (...) [ON DUPLICATE ...]` into multi-row statements of at most 64 KiB (the

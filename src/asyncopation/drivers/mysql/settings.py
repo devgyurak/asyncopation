@@ -61,13 +61,23 @@ class SqlLiteral:
 def encode_literal(value: SqlLiteral, mapping: Any = None) -> str:
     """The literal text of a ``SqlLiteral``.
 
-    asyncmy escapes ``bytes`` and strings inside a sequence with backslash rules whatever the
-    server's ``sql_mode`` is, so with ``NO_BACKSLASH_ESCAPES`` (settable through
-    ``OPTIONS["init_command"]`` or ``OPTIONS["sql_mode"]``) a quote in a value would end the string
-    literal early (SQL injection). The connection renders those values itself (binary values as a
-    hex literal, a binary string in both modes) and hands the text through this encoder.
+    Which escaping is right depends on the session: its ``sql_mode`` (``NO_BACKSLASH_ESCAPES`` is
+    settable through ``OPTIONS["init_command"]`` or ``OPTIONS["sql_mode"]``) and its charset. The
+    connection renders the values that need care itself and hands the text through this encoder.
     """
     return value.text
+
+
+def quoted_bytes(value: bytes) -> str:
+    """``value`` as a quoted literal with backslash escapes; bytes that are not ASCII are carried as
+    surrogates (the connection encodes the statement with ``surrogateescape``). Only for a UTF-8
+    session without ``NO_BACKSLASH_ESCAPES``: elsewhere the connection writes ``X'..'``."""
+    return f"'{asyncmy.converters.escape_string(value.decode('ascii', 'surrogateescape'))}'"
+
+
+def encode_bytes(value: bytes, mapping: Any = None) -> str:
+    """asyncmy's own encoder writes ``_binary X'..'``, twice the size on the wire."""
+    return f"_binary{quoted_bytes(value)}"
 
 
 def build_conversions() -> dict[Any, Any]:
@@ -75,10 +85,12 @@ def build_conversions() -> dict[Any, Any]:
 
     asyncmy's ``conv`` replaces its whole table, so this starts from ``asyncmy.converters``:
     ``TIME`` is ``typecast_time`` (Django's ``django_conversions``) and the date types return
-    ``None`` for zero dates like mysqlclient. Every other decoder and every encoder is asyncmy's.
+    ``None`` for zero dates like mysqlclient. Every other decoder is asyncmy's, and so is every
+    encoder but the one for ``bytes``.
     """
     conversions = dict(asyncmy.converters.conversions)
     conversions[SqlLiteral] = encode_literal
+    conversions[bytes] = encode_bytes
     conversions[FIELD_TYPE.TIME] = typecast_time
     for field_type in _ZERO_DATE_TYPES:
         conversions[field_type] = _none_when_invalid(conversions[field_type])
@@ -155,7 +167,14 @@ def build_config(
         raise ImproperlyConfigured(
             f"Connection '{alias}' cannot set TIME_ZONE because USE_TZ is False."
         )
-    kwargs: dict[str, Any] = {"conv": build_conversions(), "charset": "utf8mb4"}
+    # Without TLS, asyncmy asks a MySQL server for its public key only if this is allowed; otherwise a
+    # login that the server has not cached (after its restart, a new password) fails with error 2061.
+    # The option cannot be left to OPTIONS, which mysqlclient shares and would reject it.
+    kwargs: dict[str, Any] = {
+        "conv": build_conversions(),
+        "charset": "utf8mb4",
+        "allow_public_key_retrieval": True,
+    }
     if settings_dict["USER"]:
         kwargs["user"] = settings_dict["USER"]
     if settings_dict["NAME"]:

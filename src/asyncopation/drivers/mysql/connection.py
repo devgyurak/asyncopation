@@ -39,7 +39,7 @@ from asyncopation.drivers.mysql.errors import (
     keeps_connection,
     raise_translated,
 )
-from asyncopation.drivers.mysql.settings import SqlLiteral
+from asyncopation.drivers.mysql.settings import SqlLiteral, quoted_bytes
 
 type Row = tuple[Any, ...]
 
@@ -515,6 +515,7 @@ _BINARY_TYPES = (bytes, bytearray, memoryview)
 _SET_TYPES = (set, frozenset)
 _SEQUENCE_TYPES = (tuple, list, *_SET_TYPES)
 _NO_BACKSLASH_ESCAPES = SERVER_STATUS_NO_BACKSLASH_ESCAPES
+_UTF8 = "utf8"  # asyncmy's name of the Python codec for utf8mb4 and utf8mb3
 # The exact types asyncmy's encoders know (it looks encoders up by `type(value)`, so a subclass
 # such as an `IntegerChoices` member is not found and would be escaped as a string).
 _EXACT_LITERAL_TYPES = frozenset(
@@ -531,16 +532,17 @@ def _prepare_params(params: Params, raw: Any) -> Params:
     ``TypeError`` (as mysqlclient); a subclass of ``int``, ``float`` or ``Decimal`` (an
     ``IntegerChoices`` member) becomes its text, which is quoted, as mysqlclient does. Only the
     exact types ``tuple``, ``list``, ``set`` and ``frozenset`` are containers (mysqlclient tests
-    ``type(o) is ...``): a subclass (a namedtuple) is sent as its quoted ``str()``. While the
-    session has ``sql_mode`` ``NO_BACKSLASH_ESCAPES`` asyncmy's backslash escaping of ``bytes``,
-    of strings inside a sequence and of types it has no encoder for would end the string literal
-    early (SQL injection): those values are rendered here as literals (``SqlLiteral``; ``X'..'``
-    for binary values, the connection's own escaping, which follows the mode, for strings).
-    Otherwise asyncmy's escaping stays for ``bytes`` (a hex literal doubles the wire size, so a
-    blob close to ``max_allowed_packet`` would stop fitting). A container without such values is
+    ``type(o) is ...``): a subclass (a namedtuple) is sent as its quoted ``str()``. Backslash
+    escaping of raw bytes is right only while the session has no ``sql_mode``
+    ``NO_BACKSLASH_ESCAPES`` and its charset is UTF-8, where a quote or a backslash is never part
+    of another character. In every other session the values are rendered here as literals
+    (``SqlLiteral``): ``X'..'`` for binary values, which reads the same in every charset and mode,
+    and the connection's own escaping, which follows the mode, for strings. With UTF-8 a binary
+    value stays a quoted literal (``encode_bytes``), because a hex literal doubles the wire size, so
+    a blob close to ``max_allowed_packet`` would stop fitting. A container without such values is
     returned as is.
     """
-    hex_mode = bool(raw.server_status & _NO_BACKSLASH_ESCAPES)
+    hex_mode = bool(raw.server_status & _NO_BACKSLASH_ESCAPES) or raw._encoding != _UTF8
     if isinstance(params, dict):
         for key in params:
             if isinstance(key, str) and not key.isascii():
@@ -599,10 +601,16 @@ def _prepare(value: Any, raw: Any, hex_mode: bool) -> Any:
     if kind in _SET_TYPES:
         return _strict(raw, _set_text(value))
     if kind in _SEQUENCE_TYPES:
-        return tuple(_prepare(v, raw, hex_mode) for v in value)
+        return tuple(_prepare_item(v, raw, hex_mode) for v in value)
     if isinstance(value, str):
         return _strict(raw, str.__str__(value))  # the value itself, as an exact str
     return _strict(raw, _as_text(value))
+
+
+def _prepare_item(value: Any, raw: Any, hex_mode: bool) -> Any:
+    prepared = _prepare(value, raw, hex_mode)
+    # Inside a sequence without the introducer, as mysqlclient renders it.
+    return SqlLiteral(quoted_bytes(prepared)) if type(prepared) is bytes else prepared
 
 
 def _set_text(value: Any) -> str:
@@ -625,7 +633,8 @@ def _as_text(value: Any) -> str:
 
 
 def _render(raw: Any, value: Any) -> str:
-    """The SQL literal of ``value`` under ``NO_BACKSLASH_ESCAPES``."""
+    """The SQL literal of ``value`` in a session where raw bytes cannot be escaped with backslashes
+    (``_prepare_params``)."""
     kind = type(value)
     if kind is float:
         _check_finite(value)
@@ -664,15 +673,15 @@ _INTRODUCED = re.compile(r"\b_binary\s*%", re.IGNORECASE)
 
 
 def _without_second_introducer(sql: str, prepared: Params) -> Params:
-    """asyncmy renders ``bytes`` as ``_binary'..'``; after an introducer in the statement that is a syntax
-    error, so there the value is the bare literal, as mysqlclient renders it."""
+    """``encode_bytes`` renders ``bytes`` as ``_binary'..'``; after an introducer in the statement that is a
+    syntax error, so there the value is the bare literal, as mysqlclient renders it."""
     if not isinstance(prepared, tuple | list) or not _INTRODUCED.search(sql):
         return prepared
     values = list(prepared)
     conversions = [match for match in _CONVERSION.finditer(sql) if match[0] != "%%"]
     for position, (match, value) in enumerate(zip(conversions, prepared, strict=False)):
         if match[1] and type(value) is bytes:
-            values[position] = SqlLiteral(asyncmy.converters.escape_bytes(value))
+            values[position] = SqlLiteral(quoted_bytes(value))
     return tuple(values)
 
 
@@ -687,18 +696,17 @@ def _format_prepared(cursor: Any, sql: str, prepared: Params) -> str:
 
 def _strict(raw: Any, text: str) -> str:
     """``text`` if the connection's charset can encode it. mysqlclient encodes strictly and raises
-    ``UnicodeEncodeError`` before any I/O; asyncmy encodes with ``surrogateescape``, so a lone
-    ``U+DC80`` would reach the server as the byte 0x80. (asyncmy itself uses surrogates to carry
-    the raw bytes of a ``bytes`` parameter, so the formatted statement cannot be checked as a
-    whole: every ``str`` that comes from the caller is.)"""
+    ``UnicodeEncodeError`` before any I/O. ``quoted_bytes`` carries the raw bytes of a ``bytes``
+    parameter as surrogates, so the formatted statement cannot be checked as a whole (a lone
+    ``U+DC80`` would reach the server as the byte 0x80): every ``str`` that comes from the caller is."""
     if not text.isascii():
         text.encode(raw._encoding)
     return text
 
 
 def _encode(raw: Any, text: str) -> bytes:
-    """The bytes asyncmy would send for ``text``, so that the batch planner measures real sizes
-    and asyncmy (which does not encode ``bytes`` again) sends exactly them."""
+    """The bytes of ``text``, with those ``quoted_bytes`` carries as surrogates, so that the batch
+    planner measures real sizes and asyncmy (which does not encode ``bytes`` again) sends exactly them."""
     return text.encode(raw._encoding, "surrogateescape")
 
 

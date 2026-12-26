@@ -7,10 +7,14 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ### Breaking
 - **A read method that a QuerySet class overrides is no longer skipped.** `aq(qs).acount()` ignored a `count()` of your own QuerySet class and ran Django's query, so the result could be wrong without an error. It now raises `NotImplementedError` until the class has an async version, `async def acount(self)` marked with `@async_override`, as the writes already do. The same holds for `get`, `first`, `last`, `earliest`, `latest`, `exists`, `contains`, `aggregate`, `in_bulk` and `explain`, and for the calls that use them inside, such as `afetch()` and `arefresh_from_db()` for `get()` ([how to write one](docs/guide/reading.md#queryset-classes-with-their-own-count-or-get)). It is in a patch release because it fixes a wrong result. An `async def aget(self)` of your own without the mark is refused where you call it (`aq(qs).aget()`), and so are `aearliest()` and `alatest()` of a class that overrides `_earliest()`. `aq_base(x).acount()` and the other reads now go on behind the class that calls them, as the writes do. Two things that cannot call your `get()` refuse a class that has one: a deferred key that a prefetch, a delete or a write has to load, and `aget()` / `afirst()` of a declared query. Nothing changes for classes that define none of these methods (#147).
 
+### Security
+- **MySQL and MariaDB: update if you set `OPTIONS["charset"]` to `gbk`, `big5`, `sjis`, `cp932` or `ujis`.** Values were not escaped correctly in these charsets. The default `utf8mb4` and PostgreSQL are not affected. The `mysql` extra now needs asyncmy 0.3, which has [more security fixes](https://github.com/long2ice/asyncmy/blob/dev/CHANGELOG.md).
+
 ### Fixed
 - The ASGI handler starts no thread for a request that needs none with asgiref 3.14 too. Until now it did so only with 3.13; with 3.14, which `pip` installs today, every request got a thread, as in Django (#105).
 
 ### Changed
+- With `OPTIONS["ssl"]`, asyncmy 0.3 verifies the certificate and the host name of a MySQL or MariaDB server, also without a `ca`. For a self-signed certificate set `ca`, or `"verify_mode": False` to encrypt without verifying ([TLS](docs/guide/mysql.md#driver-and-options)).
 - The ports of Django's code also hold on Django's development version (the next minor), so its CI job passes again (#105). The supported version is still Django 6.1.
 
 ## [0.1.0] - 2026-12-26

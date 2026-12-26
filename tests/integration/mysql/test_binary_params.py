@@ -1,9 +1,11 @@
-"""`bytes` parameters: hex literals under NO_BACKSLASH_ESCAPES, asyncmy's escaping otherwise."""
+"""`bytes` parameters: hex literals under NO_BACKSLASH_ESCAPES and in every charset but UTF-8, a quoted
+literal otherwise."""
 
 import pytest
 
 from tests.support.mysql_binary import (
     BIG_BLOB_SIZE,
+    EVERY_BYTE_BEFORE_A_QUOTE,
     INJECTION,
     NO_BACKSLASH_ESCAPES,
     TRICKY,
@@ -12,6 +14,7 @@ from tests.support.mysql_binary import (
     stored_and_read_back,
     stored_and_read_back_by_mysqlclient,
     stored_by_execute_many,
+    text_selected_back,
 )
 from tests.support.mysql_env import MYSQL_FAMILY
 
@@ -25,6 +28,55 @@ VALUES = pytest.mark.parametrize(
     [TRICKY, b"", INJECTION, b"\\", b"'", b"\x00\xff"],
     ids=["tricky", "empty", "injection", "backslash", "quote", "nul-and-ff"],
 )
+
+
+CHARSETS = pytest.mark.parametrize(
+    "charset", ["utf8mb4", "utf8", "latin1", "gbk", "big5", "sjis", "cp932", "ujis", "euckr"]
+)
+
+
+@CHARSETS
+@MODES
+async def test_every_byte_in_front_of_a_quote_round_trips_in_every_charset(
+    django_db_setup, options, charset
+):
+    # when
+    result = await selected_back({**options, "charset": charset}, EVERY_BYTE_BEFORE_A_QUOTE)
+    # then
+    assert result == EVERY_BYTE_BEFORE_A_QUOTE
+
+
+@CHARSETS
+async def test_execute_many_stores_every_byte_in_front_of_a_quote(binary_table, charset):
+    # given
+    values = [EVERY_BYTE_BEFORE_A_QUOTE, b"\\"]
+    # when
+    stored = await stored_by_execute_many({"charset": charset}, binary_table, values)
+    # then
+    assert stored == values
+
+
+@MODES
+@pytest.mark.parametrize("wrap", ["{}", "{}'", "{}\\'x"], ids=["alone", "quote", "backslash-quote"])
+@pytest.mark.parametrize(
+    ("charset", "text"),
+    [
+        ("sjis", "\u00a5"),
+        ("ujis", "\u00a5"),
+        ("sjis", "\u8868"),
+        ("cp932", "\u8868"),
+        ("gbk", "\u7e17"),
+        ("big5", "\u529f"),
+    ],
+    ids=["sjis-yen", "ujis-yen", "sjis-5c", "cp932-5c", "gbk-5c", "big5-5c"],
+)
+async def test_text_whose_encoding_contains_a_backslash_byte_reads_back_like_mysqlclient(
+    readonly_db, options, charset, text, wrap
+):
+    # when
+    ours, reference = await text_selected_back({**options, "charset": charset}, wrap.format(text))
+    # then
+    assert ours == reference
 
 
 @MODES

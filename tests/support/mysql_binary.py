@@ -26,9 +26,8 @@ class FakeCursor:
 class FakeRaw:
     """The two things `_prepare_params` reads from a connection."""
 
-    _encoding = "utf8"
-
-    def __init__(self, *, no_backslash_escapes: bool) -> None:
+    def __init__(self, *, no_backslash_escapes: bool, encoding: str = "utf8") -> None:
+        self._encoding = encoding
         self.server_status = (
             512 if no_backslash_escapes else 0
         )  # SERVER_STATUS_NO_BACKSLASH_ESCAPES
@@ -43,11 +42,12 @@ class FakeRaw:
         return f"E<{value}>"
 
 
-def prepare(params: Any, *, no_backslash_escapes: bool = False) -> Any:
-    """`_prepare_params` for a session with or without `NO_BACKSLASH_ESCAPES`."""
+def prepare(params: Any, *, no_backslash_escapes: bool = False, encoding: str = "utf8") -> Any:
+    """`_prepare_params` for a session with or without `NO_BACKSLASH_ESCAPES`, in a charset."""
     from asyncopation.drivers.mysql.connection import _prepare_params
 
-    return _prepare_params(params, FakeRaw(no_backslash_escapes=no_backslash_escapes))
+    raw = FakeRaw(no_backslash_escapes=no_backslash_escapes, encoding=encoding)
+    return _prepare_params(params, raw)
 
 
 def expected_subclass_text(value: Any, no_backslash_escapes: bool) -> list[str]:
@@ -167,6 +167,19 @@ async def stored_and_read_back_by_mysqlclient(
 
     await stored_and_read_back(options, table, value)
     return (await sync_rows(options, f"SELECT b, v FROM {table}"))[0]
+
+
+# Every byte in front of a quote and of a backslash: in a multi-byte charset some of them are the first half
+# of a character.
+EVERY_BYTE_BEFORE_A_QUOTE = b"".join(bytes([byte]) + b"'\\" for byte in range(256))
+
+
+async def text_selected_back(options: dict[str, Any], value: str) -> tuple[Any, Any]:
+    """`SELECT <text>` through the driver and through mysqlclient, with the same options."""
+    from tests.support.mysql_reference import sync_rows
+
+    ours = await selected_back(options, value)
+    return ours, (await sync_rows(options, "SELECT %s", (value,)))[0][0]
 
 
 BIG_BLOB_SIZE = 9 * 1024 * 1024  # a hex literal (2x) would exceed MariaDB's 16 MiB packet limit

@@ -411,9 +411,9 @@ def tracked_direct_connections() -> Generator[list[Any]]:
 
 
 def installed_asyncmy_in_range() -> bool:
-    """The installed asyncmy satisfies the `asyncmy>=0.2.18,<0.3` pin (pyproject)."""
+    """The installed asyncmy satisfies the `asyncmy>=0.3.0,<0.4` pin (pyproject)."""
     from importlib.metadata import version
 
     from packaging.version import Version
 
-    return Version("0.2.18") <= Version(version("asyncmy")) < Version("0.3")
+    return Version("0.3.0") <= Version(version("asyncmy")) < Version("0.4")

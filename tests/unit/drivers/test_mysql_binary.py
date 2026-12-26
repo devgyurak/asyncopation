@@ -108,7 +108,27 @@ def test_no_backslash_escapes_renders_a_set_of_strings_as_one_literal(value):
     assert literal_texts(result) == ["<a>"]
 
 
-def test_default_mode_leaves_plain_bytes_to_asyncmy():
+@pytest.mark.parametrize("encoding", ["gbk", "big5", "sjis", "cp932", "latin1"])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(b"a'", "X'6127'"), ([b"a'"], "(X'6127')"), (bytearray(b"a'"), "X'6127'")],
+    ids=["bytes", "in-a-list", "bytearray"],
+)
+def test_binary_values_are_hexadecimal_in_every_charset_but_utf8(encoding, value, expected):
+    # when
+    result = prepare((value,), encoding=encoding)
+    # then
+    assert literal_texts(result) == [expected]
+
+
+def test_bytes_inside_a_sequence_are_a_quoted_literal_without_an_introducer():
+    # when
+    result = prepare(([b"a'", b"\xff"],))
+    # then
+    assert literal_texts(result[0]) == [r"'a\''", "'\udcff'"]
+
+
+def test_default_mode_leaves_plain_bytes_to_the_encoder():
     # given
     params = (TRICKY, 1)
     # when

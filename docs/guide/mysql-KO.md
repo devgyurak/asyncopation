@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=3483e1958c53 -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=2acb397bfc53 -->
 # MySQL과 MariaDB
 
 > **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
@@ -29,6 +29,14 @@
 `OPTIONS`는 mysqlclient와 함께 쓰며 `asyncmy.connect`를 기준으로 검사한다. mysqlclient만 아는 키는
 `ImproperlyConfigured`를 내고, asyncmy가 받기만 하고 무시하는 참 값의 `binary_prefix`도 그렇다. 값은 mysqlclient를 쓸 때와
 같게 디코딩된다(`TIME`은 `datetime.time`, 0000-00-00 날짜는 `None`).
+
+**TLS:** mysqlclient는 서버가 지원하면 언제나 TLS를 쓰지만, asyncmy는 `OPTIONS`에 `ssl`이 있을 때만 쓴다. 서버가 다른 호스트에
+있으면 두 드라이버가 모두 받는 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`을 설정한다. 그러면 asyncmy가 인증서와 호스트
+이름을 검증한다. 서버가 자체 서명 인증서를 쓰면 `{"ssl": {"verify_mode": False}}`로 검증 없이 암호화만 할 수 있다. TLS가 없으면
+애플리케이션과 서버 사이의 트래픽을 바꿀 수 있는 사람이 비밀번호를 알아내고 데이터를 읽을 수 있다.
+
+기본값 `utf8mb4`가 아닌 **다른 charset**은 `init_command`의 `SET NAMES`가 아니라 `OPTIONS["charset"]`에 설정한다. 값은
+드라이버가 아는 charset에 맞춰 이스케이프된다.
 
 Django는 모든 `OPTIONS` 키를 `MySQLdb.connect`에 넘기므로 Asyncopation의 설정은 별도의 키에 둔다.
 

@@ -7,9 +7,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.db import connection
-from django.db.models import Count, QuerySet
+from django.db.models import (
+    FETCH_PEERS,  # ty: ignore[missing-module-member] - missing from django-types
+    Count,
+    QuerySet,
+)
 
-from asyncopation import FETCH_PEERS, afetch, aq
+from asyncopation import afetch, aq
 from harness.catalog.models import Author, AuthorProfile, Book, FieldZoo, Passport, Publisher, Tag
 from tests.support.declared import Query
 from tests.support.read_api import Pair, Reading, async_reading, sync_reading

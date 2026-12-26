@@ -33,6 +33,10 @@ the Django ``uv.lock`` pins (so a lock bump fails until the ledger and the pins 
   ``REUSED`` function calls (``_run_parallel`` behind ``Signal.asend``) has no ledger entry of its
   own: ``CALLED_BY`` names the function whose entry covers it.
 
+A port that takes one of two branches by the release (``_django.release.AFTER_6_1``) is in
+``BY_RELEASE`` too. ``ABSENT`` is the digest of a function that a reviewed version no longer has, and
+``MOVED`` has the new place of one that main keeps in another module.
+
 Known gap: a digest covers the function's own AST, not the module-level names it uses (an upstream
 change that only rebinds an imported name, as 816ea69cb8d2 rebound ``cached_property``, would not
 move it); read the module's import changes when reviewing a diff.
@@ -196,10 +200,23 @@ PORTED: Pins = {
         "df0b43e9e8550af8",
         # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): `chunk_size=None` means 2000, with a deprecation
         # after `prefetch_related()`; ours is 2000 by default and warns of nothing (the rows are the same). The
-        # iterator is closed with `aclosing`, which `iterate()` does with its stream already.
+        # iterator is closed with `aclosing`, which `iterate()` does with its stream already. An explicit `None` still raises here, as in 6.1.
         "ccaa57c92e90c6ee",
     ),
     ("db/models/sql/query.py", "Query.explain"): ("4ac459ddc84f6177",),
+    ("db/models/query.py", "ModelIterable.__iter__"): ("cb6c4e695d18c42e",),
+    # The rows of `values()` and `values_list(named=True)` (`_django/query.py`, `engine/materialize.py`).
+    ("db/models/query.py", "ValuesIterable.__iter__"): (
+        "15ec5e6cea88768f",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): the `extra()` columns come from
+        # `_partition_extra_annotation_select()`, in the port too (`_django.query.selected_names`).
+        "7caada5705098912",
+    ),
+    ("db/models/query.py", "NamedValuesListIterable.__iter__"): (
+        "c99e2568f7d81596",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): as `ValuesIterable`.
+        "bad8dae951d233cd",
+    ),
     # `aaggregate()` and `acount()` (`_django/aggregation.py`).
     ("db/models/sql/query.py", "Query.get_aggregation"): (
         "9562e46ab583df11",
@@ -369,6 +386,8 @@ GET_VARIANT_DIGESTS = {False: "e13b6e92a927a3fb", True: "7b00a12b8649a03f"}
 BY_RELEASE: tuple[tuple[str, str], ...] = (
     ("db/models/sql/compiler.py", "SQLUpdateCompiler.pre_sql_setup"),
     ("db/models/sql/query.py", "Query.get_aggregation"),
+    ("db/models/query.py", "ValuesIterable.__iter__"),
+    ("db/models/query.py", "NamedValuesListIterable.__iter__"),
     ("db/models/query.py", "QuerySet.in_bulk"),
     ("db/models/query.py", "QuerySet.contains"),
     (
@@ -386,6 +405,20 @@ def is_the_selected_release(key: tuple[str, str]) -> bool:
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
 REUSED: Pins = {
+    # The order of the columns of a row, which `values()` and the many-to-many prefetch rely on.
+    ("db/models/sql/compiler.py", "SQLCompiler.get_select"): (
+        "c238c105cb9bee8c",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): an `extra()` column comes first only for a
+        # `values()` without names, otherwise behind the columns of the model; both read it by its name.
+        "f85471518ee670ed",
+    ),
+    # Wraps the middlewares: an error response is built in a thread (docs/guide/api-frameworks.md).
+    ("core/handlers/exception.py", "convert_exception_to_response"): (
+        "08a5e5170cf1f218",
+        # Django main, reviewed 2026-12-26 (main at bb4be85f88aa): `thread_sensitive=True` instead of False, the
+        # thread of the request. `request_has_a_thread()` sees that one, so the end of the request uses it too.
+        "02dc3e0c75a77e3c",
+    ),
     # Called on the event loop by the ASGI handler, except where `_django/middleware.py` uses the
     # thread (ADR-0018 Decision 2): they read and write headers, cookies and attributes.
     ("http/request.py", "HttpRequest.close"): ("519d86e1f61fff02",),
@@ -701,6 +734,10 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("core/handlers/exception.py", "convert_exception_to_response"): (
+        "core/handlers/base.py",
+        "BaseHandler",
+    ),
     ("db/models/lookups.py", "YearLookup.as_sql"): ("db/models/lookups.py", "Lookup.process_rhs"),
     ("db/models/lookups.py", "YearLookup.year_lookup_bounds"): (
         "db/models/lookups.py",
@@ -831,6 +868,7 @@ PORT_FILES = (
     "_django/query.py",
     "_django/reads.py",
     "_django/aggregation.py",
+    "engine/materialize.py",
     "_django/in_bulk.py",
     "engine/iterate.py",
     "_django/update.py",

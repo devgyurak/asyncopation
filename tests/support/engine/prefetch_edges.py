@@ -10,7 +10,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from unittest import mock
 
+import pytest
 from django.apps import AppConfig
 from django.apps.registry import Apps
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
@@ -19,6 +21,8 @@ from django.db import models
 from django.db.models import FETCH_ONE, Prefetch  # ty: ignore[missing-module-member] - missing from django-types
 
 from asyncopation import aq
+from asyncopation._django import prefetch as ported_prefetch
+from asyncopation._django import reads
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
 from asyncopation._django.release import AFTER_6_1
 from asyncopation.engine.deferred import load_keys_core
@@ -289,6 +293,29 @@ async def descent_past_a_rekeyed_book(env: CompileEnv) -> tuple[list[tuple[Any, 
     await task
     publisher = cached_relation(books[0].author, "publisher")
     return _params(env.default), getattr(publisher, "pk", None)
+
+
+async def many_to_many_by_release(env: CompileEnv, *, after_6_1: bool) -> list[list[int]]:
+    """The tags of two books, prefetched with the branch for Django 6.1 or the one for what comes after it. Both
+    run on both: only an ``extra()`` column of 6.1 comes first in the row."""
+    books: list[Any] = [saved_book(1, 10), saved_book(2, 11)]
+    rows: list[tuple[Any, ...]] = [(7, "x", 1), (8, "y", 2)]
+    if not (after_6_1 or AFTER_6_1):
+        rows = [(key, *columns) for *columns, key in rows]
+    env.default.queue(rows)
+    with mock.patch.object(ported_prefetch, "AFTER_6_1", after_6_1):
+        await run_scopeless_core(prefetch_core(books, "tags"))
+    return [_pks(book, "tags") for book in books]
+
+
+def refusal_of_an_object_without_a_key(*, after_6_1: bool) -> str:
+    """The message of ``contains()`` for an object that has no primary key, by release."""
+    with (
+        mock.patch.object(reads, "AFTER_6_1", after_6_1),
+        pytest.raises(ValueError, match="cannot be used on") as caught,
+    ):
+        reads.contains_queryset(Tag.objects.all(), Tag())
+    return str(caught.value)
 
 
 async def many_to_many_rekeyed_while_its_alias_opens(

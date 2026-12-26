@@ -6,10 +6,11 @@ upgrade breaks in one place. Nothing in this module runs I/O: the compiler is on
 state that ``as_sql()`` has already computed.
 """
 
-# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate @ 6.1.3
+# Ported from django/db/models/query.py::QuerySet.get, QuerySet.first, RelatedPopulator.populate, ValuesIterable.__iter__, NamedValuesListIterable.__iter__ @ 6.1.3
 # Changes: the part of get() / first() before the evaluation, without `connections[...]` (get_clone,
 # first_queryset), and get()'s part after it (get_result); see engine/read.py and engine/cores.py
-# (get_core) for the evaluation. RelatedPopulator.populate (`_populate`) is
+# (get_core) for the evaluation. Of the two `values` iterables only the names of a row are here (values_names),
+# read by engine/materialize.py. RelatedPopulator.populate (`_populate`) is
 # installed only on the populators of a model that overrides from_db() (deprecated or not), and a
 # None that from_db() returns is not added to the peers list: Django's raises TypeError
 # (`weak_ref(None)`) under a mode that tracks peers, while the None passes through, cached on the

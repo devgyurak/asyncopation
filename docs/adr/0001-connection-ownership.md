@@ -21,7 +21,7 @@
 - Amended: 2026-12-22 (#7, PR #109) - Decision 8 (the `kill_on_cancel` key and its one connection outside the pool); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE (architect review 2026-12-23, one change applied)
 - Amended: 2026-12-25 (#8, PR #116) - Decision 8 (the pool sizing defaults `min_size=1`, `max_size=10` are no longer provisional; `max_size` from the measurement of 5, 10 and 20 connections in `docs/benchmarks.md`, `min_size` was not measured); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-25 (#115, PR #128) - Decision 8 (MySQL/MariaDB: borrows that wait because the pool is exhausted are served in the order they asked, through a semaphore in front of asyncmy's pool; `driver.close()` ends them at once) and Validation; direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
-- Amended: 2026-12-27 (#157, PR #164) - Decision 6 (what a cancel does to an Oracle connection) and Decision 8 (the pool of the Oracle driver); approved by: maintainer (@devgyurak), 2026-12-27, with ADR-0024 (PR #162), which decides it; architect verdict: PENDING
+- Amended: 2026-12-27 (#157, PR #164) - Decision 6 (what a cancel does to an Oracle connection) and Decision 8 (the pool of the Oracle driver); approved by: maintainer (@devgyurak), 2026-12-27, as far as ADR-0024 (PR #162) decides it; the question after a cancel (Decision 6): to be confirmed in the PR review; architect verdict: PENDING
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -262,7 +262,7 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
       detection with one error, or a discard on cancel everywhere) is then that change's decision.*
    *Amended 2026-12-27 (#157, PR #164), Oracle ([ADR-0024](0024-oracle-driver.md) Decision 7): inside a transaction a cancelled call always
    discards the connection. Outside one the driver keeps it when the server answered the break, or the call had already ended, and a
-   ROLLBACK succeeded, all within 0.5 s; otherwise it discards it. So after a cancelled autocommit statement in a `pin()` the connection may be
+   ROLLBACK and a query for a fresh number succeeded, all within 0.5 s; otherwise it discards it. So after a cancelled autocommit statement in a `pin()` the connection may be
    usable, as on PostgreSQL, or gone, as on MySQL. A cancelled autocommit write that waited for a lock may still be written.*
 7. **Streams (`aiterator`).** Streams are closed with `async with` or `aclose()`. Inside a
    transaction they use the pinned connection, so another query while a stream is open raises
@@ -479,7 +479,7 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    (`drivers/pool_options.py`). `OPTIONS["pool"]` is Django's own and does nothing here. Borrows get their turn in the order they asked, from an
    `asyncio.Semaphore(max_size)`; the connection that came back last is lent first; one that was idle longer than `max_idle` is replaced at a
    borrow. A borrow that finds none idle opens one itself, within its `timeout`. `CONN_HEALTH_CHECKS` pings at each borrow. `PoolStats.waiting`
-   counts the acquires in progress, as on MySQL.
+   counts the acquires in progress, as on MySQL, and `in_use` also the connections that are being opened or checked.
 9. **Sync code in the same request.** Sync receivers called directly from our coroutines raise
    `SynchronousOnlyOperation`. Code run in a thread (`Signal.asend` sync receivers, user
    `sync_to_async`) uses Django's own sync connection: it is not part of the `async_atomic`

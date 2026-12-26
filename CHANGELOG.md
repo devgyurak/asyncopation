@@ -5,7 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
-- The first part of Oracle support: a driver on python-oracledb, with the extra `oracle` (`django-asyncopation[oracle]`). It is not ready for use: the ORM's reads and writes are not tested on a server yet. `setup()` now opens an Oracle alias, which it skipped before, and needs python-oracledb's Thin mode (#157, #164).
+- The first part of Oracle support: a driver on python-oracledb, with the extra `oracle` (`django-asyncopation[oracle]`). It is not ready for use: the ORM's reads and writes are not tested on a server yet. `setup()` now opens an Oracle alias, which it skipped before. That needs python-oracledb 26.2 in Thin mode, and raises `ImproperlyConfigured` otherwise. If your project has an Oracle database that Asyncopation should leave alone, name the others in a lifespan of your own: `await asyncopation.setup(["default"])` (#157, #164).
 
 ### Fixed
 - A declared query compared with `""` does what `filter()` does when Oracle is the project's `default` database, where an empty string is NULL: `IS NULL`, with the same rows. A negated filter in a query with annotations raises `ValueError` for `""`, and so does a filter on a relation that may be missing in a query with annotations, expressions, an XOR and the like. Nothing changes for other projects (#157, #163).

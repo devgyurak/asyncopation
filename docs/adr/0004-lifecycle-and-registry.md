@@ -13,7 +13,7 @@
 - Amended: 2026-12-22 (#7, PR #109) - Decisions 3 and 5 (the asyncmy driver owns one worker task between `open()` and `close()` with `kill_on_cancel`; no other); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
 - Amended: 2026-12-25 (#115, PR #128) - Decision 5 (the asyncmy driver ends the borrows that wait for a connection before it waits for the borrowed ones); direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-25 (#8, PR #116) - Implementation note (the pool sizes are decided in ADR-0001 Decision 8); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
-- Amended: 2026-12-27 (#157, PR #164) - Decision 3 (the tasks of the Oracle driver) and Decision 5 (its bounded close); approved by: maintainer (@devgyurak), 2026-12-27, with ADR-0024 (PR #162), which decides it; architect verdict: PENDING
+- Amended: 2026-12-27 (#157, PR #164) - Decision 3 (the tasks of the Oracle driver), Decision 5 (its bounded close) and Decision 6 (its counters); approved by: maintainer (@devgyurak), 2026-12-27, as far as ADR-0024 (PR #162) decides it; the times of the logoff and of the last wait (Decision 5): to be confirmed in the PR review; architect verdict: PENDING
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -134,11 +134,14 @@ Prior art:
    `ConcurrentQueryError` instead of running on a closed pool; a pin whose connection arrives after
    that point (it was waiting in the pool) is marked closed on arrival.*
    *Amended 2026-12-27 (#157, PR #164): the Oracle driver ends the borrows that wait for a turn at once, waits 5 s for borrowed connections, logs the
-   idle ones off (0.5 s each), terminates what is left, and waits up to 5 s for the tasks of Decision 3.*
+   idle ones off (0.5 s each), terminates what is left, and waits up to 5 s for the tasks of Decision 3, which are then cancelled. Its `open()`
+   has the limit of a borrow, `timeout`: python-oracledb has none.*
 6. **Registry:** process-global, owned by `asyncopation.connection`, keyed by `(alias, loop)` for
    drivers/pools and by `alias` for server info. Never in a contextvar (the transient `compile_scope` swap of ADR-0008 uses asgiref's contextvar-backed storage but carries no state across an `await`), never populated at import.
    It exposes read-only pool stats per entry (in use / idle / waiting) for tests and metrics.
    *Amended 2026-11-25 (#7, PR #70): `waiting` means different things per driver: psycopg_pool counts requests queued for a connection; the asyncmy driver counts acquires in progress, which includes a task that is itself opening a new connection. `in_use` is `size - idle` for both, so it also counts connections still opening. Tests wait for the pool to settle; the `PoolStats` docstring says the same.*
+   *Amended 2026-12-27 (#157, PR #164): the Oracle driver counts as asyncmy's does: `waiting` is every acquire in progress, and `in_use` includes the
+   connections that are being opened or checked.*
 7. **ASGI lifespan wrapper:** `asyncopation.connection.asgi.LifespanApp(django_asgi_app)` handles
    the `lifespan` scope (setup on startup, close on shutdown) and delegates `http` to Django.
    *Amended 2026-11-25 (#5, PR #52): the public surface is `LifespanApp(app)` only. It consumes

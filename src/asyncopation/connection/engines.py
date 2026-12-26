@@ -26,7 +26,7 @@ class Engine:
 
     probe: Callable[[AsyncDriver], ServerInfo]
     """Pure and synchronous: derive the alias-level server info from an *open* driver (ADR-0004
-    Decision 2); it runs no query. PostgreSQL reads ``capabilities``; MySQL/MariaDB read the
+    Decision 2); it runs no query. PostgreSQL reads ``capabilities``; MySQL/MariaDB and Oracle read the
     ``server_data`` the driver's ``open()`` fetched (``SupportsServerData``)."""
 
     inject: Callable[[str, dict[str, Any], ServerInfo], Any]

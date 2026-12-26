@@ -7,6 +7,8 @@
   Decision 7 rewritten, both measured, unsupported claims corrected. One differs: the wrapper is composed as on MySQL, so no guard list grows
 - Amended: 2026-12-27 (#157, PR #163) - Decision 10 and Validation (a declared query compared with `""` is `IS NULL` now); approved by: maintainer (@devgyurak), 2026-12-27; architect verdict: APPROVE (architect review 2026-12-27 of the final text, after APPROVE WITH CHANGES at 05ded762, required changes applied)
 
+- Amended: 2026-12-27 (#157, PR #164) - Context (two rows of the measurements), Decision 1 (the installed version is checked; the nightly run comes with the last pull request), Decision 6 (`open()` has a time limit), Decision 7 (a question after each cancel, what `close()` does with calls that do not end), Consequences and Amendments of other ADRs; approved by: to be confirmed in the PR review; architect verdict: PENDING
+
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
 driver behaves like Django's own connection (ADR-0003), and `src/` has no thread hops.
@@ -38,7 +40,7 @@ driver behaves like Django's own connection (ADR-0003), and `src/` has no thread
 | A cancelled task, the server computes | the server stops at once (2 ms); the session and its transaction survive |
 | A cancelled task, the server waits (a row lock, `DBMS_SESSION.SLEEP`) | **the task does not end until the server's wait does.** The driver sends a break and waits for the answer without a limit; asyncio connections have no out-of-band break. A lock wait lasted until the script's limit of 280 s |
 | `AsyncConnection.terminate()` in all these cases | closes at once, without an `await`. The pool of python-oracledb would lose the slot |
-| 169,972 cancels of a running `execute()`, fetch or insert with an answered break, at random steps of the event loop, each followed by a query with a value of its own | no wrong answer. By the way the steps were drawn, less than a tenth of them came before the statement was sent |
+| 169,972 cancels of a running `execute()`, fetch or insert with an answered break, at random steps of the event loop, each followed by a query with a value of its own | no wrong answer. By the way the steps were drawn, less than a tenth of them came before the statement was sent. *Amended 2026-12-27 (PR #164): none of them used `RETURNING`; see Decision 7* |
 | The same runs: calls that ended by themselves while they were cancelled | 15. The connection was closed each time. In the whole run, cancelled connects included, python-oracledb's protocol raised 10 times in `data_received()`, which asyncio reports to the loop's exception handler; the run did not record which calls these were |
 | 2,721 cancels just after the end of a statement | no wrong answer, no connection lost |
 | 271 cancelled connects | ended within 0.5 s, no session left. On 23.26 another 14 connects of that run failed with DPY-6005; the cause was not examined (*2026-12-27, PR #164: the same error came when a run opened connections faster than the listener learns that old ones are gone, DPY-6000 or ORA-12516; `ALTER SYSTEM REGISTER` ended it*) |
@@ -70,8 +72,10 @@ Not looked into further: values and errors would have to be matched with those o
 
 1. **Driver and versions.** `asyncopation.drivers.oracle` is the only importer of `oracledb`, behind an `oracle` extra with `oracledb>=26.2,<26.3`:
    we rely on what a cancel does, so each minor version is taken by hand, with the cancel tests. Servers: Oracle 19c and later, as Django. CI runs
-   23 (Oracle Free) for every pull request and 21 (XE) every night. We have no 19c to test with, and the guide says so.
+   23 (Oracle Free) for every pull request and 21 (XE) every night (*2026-12-27, PR #164: the nightly run comes with the last pull request of #157*). We have no 19c to test with, and the guide says so.
    The guards learn the driver: `oracledb` in `DRIVER_LIBS` (A104), Django's Oracle modules that re-export it, the import contract of the drivers.
+   *Amended 2026-12-27 (#157, PR #164): `open()` refuses another minor version with `ImproperlyConfigured`. A project that uses Oracle with Django has
+   python-oracledb without our extra, and what a cancel leaves behind differs between versions.*
 2. **Thick mode is refused.** `open()` raises `ImproperlyConfigured` in a process in Thick mode. The reverse, Django's connection asking for Thick
    mode after ours, fails in python-oracledb; the guide names both. Thin mode has no native network encryption: use TLS.
 3. **Compile-only wrapper**, composed as on MySQL (ADR-0008 Decision 5): `CompileOnlyMixin`, Django's `BaseDatabaseWrapper`, the feature and
@@ -90,6 +94,7 @@ Not looked into further: values and errors would have to be matched with those o
    `CONN_HEALTH_CHECKS` pings at a borrow; a connection idle longer than `max_idle` is replaced at a borrow, as on MySQL.
    A connection is opened by the borrow that needs it. Opening one, turn included, is bounded by `timeout`. `OPTIONS["pool"]` keeps its meaning for
    Django's connection. ADR-0001 Decision 8 rejected a pool of our own for asyncmy, whose pool can drop a closed connection; this one cannot.
+   *Amended 2026-12-27 (#157, PR #164): `open()` has the limit of a borrow, `timeout`, because python-oracledb ignores `tcp_connect_timeout` with asyncio.*
 7. **A cancel ends within a bound.** Every call that waits for the server (statement, fetch, commit, rollback, savepoint, session setup, health
    check) runs in a task of its own. The caller waits with `asyncio.wait()`, not `shield()`, and drops its reference to the task before an error leaves the frame
    (ADR-0003 Decision 4). When the caller is cancelled:
@@ -104,6 +109,14 @@ Not looked into further: values and errors would have to be matched with those o
      In both cases a `rollback()` has to succeed first, in a task of its own, within what is left of the 0.5 s. Otherwise, or when the caller is
      cancelled again meanwhile, it is closed with `terminate()`. `asyncio.wait_for()` is not used: its timeout would wait for the server.
    - The caller gets its first `CancelledError`; no error of the cleanup replaces it.
+   - *Amended 2026-12-27 (#157, PR #164):* an ended task does not prove that the answer was read. python-oracledb 26.2.0 has one wait that sends no
+     break when it is cancelled: for the values of `RETURNING ... INTO` (`_process_message`, "flush out binds"). The next call would take the late
+     answer for its own, each later one the answer of the one before, and a `rollback()` or a ping sees nothing wrong. A review reproduced this
+     with a stand-in server that speaks the protocol. So after the `rollback()` the driver asks for a number that no other statement asked for
+     (`SELECT :1 FROM DUAL`), within the same 0.5 s, and closes the connection if anything else comes back.
+   - *Amended 2026-12-27 (#157, PR #164):* a call that is left behind is also cancelled a second time when its connection is closed. With data left to
+     send to a peer that reads nothing, asyncio keeps the socket of a closed transport open, and the call would not end. The same happens to
+     the calls that are left when `close()` has waited 5 s for them.
 
    A cancelled fetch of a **stream** follows the same rules; a body cancelled between two fetches leaves nothing on the wire, so its cursor is
    closed locally. A cancelled **connect** closes its socket and gives its turn back. The rollback at the **return** of a connection has the same
@@ -140,18 +153,19 @@ Not looked into further: values and errors would have to be matched with those o
 - python-oracledb resolves the host name with a blocking call each time it opens a connection. That stops the event loop for as long as the lookup
   takes. An address, or a resolver on the same machine, avoids it. `loop.getaddrinfo()`, which psycopg uses, would not block, but python-oracledb
   would then get an address, and with TLS it checks the certificate against the host name. This is a known exception to rule 1 of
-  `async-correctness`, accepted with this ADR.
+  `async-correctness`, accepted with this ADR. (*2026-12-27, PR #164: with a TNS alias in `NAME` it also reads `tnsnames.ora` at the first connect.*)
 - In rare cases (10 times in about 170,000 cancels) the server's data arrives in the same step of the loop as the cancel, and python-oracledb raises
   in `data_received()`. The loop closes the transport and reports it to its exception handler; the text differs between asyncio, TLS and uvloop.
   The call then ends with a connection error, so the connection is never used again.
+- A cancel outside a transaction costs two round trips more (*2026-12-27, PR #164*).
 - The pool is ours to maintain. An upgrade of python-oracledb repeats the cancel tests.
 - Our driver code creates tasks: the inner ones of Decision 7. ADR-0004 Decision 3 allowed only the KILL worker.
 
 ## Amendments of other ADRs
-They are written into those ADRs by the pull request that brings the code, and decided here (*ADR-0001, 0003 and 0004 and rule 6 on 2026-12-27, PR #164*):
+They are written into those ADRs by the pull request that brings the code, and decided here (*ADR-0001, 0003 and 0004 and rule 6 on 2026-12-27, PR #164; what goes beyond this text is named in their headers*):
 - ADR-0001 Decision 6 (a connection after a cancel) and 8 (the pool, its options and counters).
 - ADR-0003 Decision 2 (server data), 4 (ORA-02091), 5 (streams) and 7 (the cancel rule).
-- ADR-0004 Decision 3 (tasks of the driver) and 5 (bounded close).
+- ADR-0004 Decision 3 (tasks of the driver), 5 (bounded close) and 6 (counters).
 - ADR-0008 Decision 5 (the Oracle wrapper).
 - ADR-0020 (a declared query compared with `""`).
 - Rule 6 of `.agents/rules/async-correctness.md` (the inner tasks), with ADR-0004 in the first pull request that creates one.

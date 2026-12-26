@@ -111,6 +111,7 @@ names = [
 used_by = [
     "src/asyncopation/drivers/postgresql/settings.py",
     "src/asyncopation/drivers/mysql/settings.py",
+    "src/asyncopation/drivers/oracle/settings.py",
 ]
 reason = "Ported: `timezone` / `timezone_name` (settings.resolve_timezone) and the USE_TZ / TIME_ZONE check (settings.build_config)"
 verified_against = "6.1.4"
@@ -2026,6 +2027,13 @@ module = "django.db.backends.oracle.base"
 names = ["FormatStylePlaceholderCursor"]
 used_by = ["src/asyncopation/_django/oracle_params.py"]
 reason = "Subclassed around a cursor of an `AsyncConnection`: the placeholders, `OracleParam`, the input sizes and the number converters are Django's; `execute()` and `executemany()` are ported without the call"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.db.backends.oracle.base.FormatStylePlaceholderCursor"
+names = ["_fix_for_params", "_guess_input_sizes", "_param_generator", "_format_params", "_output_type_handler"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Called on our subclass by the ported `execute()` and `executemany()`; `_output_type_handler` is overridden for LOB columns and calls Django's for the rest. The whole class is pinned by its digest (`tests/support/ported_drift.py`)"
 verified_against = "6.1.4"
 
 [[internal]]

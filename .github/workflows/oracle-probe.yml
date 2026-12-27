@@ -13,10 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: transaction, tests: "tests/integration/transaction"}
-          - {part: deletion, tests: "tests/integration/deletion tests/integration/engine"}
-          - {part: writes, tests: "tests/integration/writes"}
-          - {part: connection, tests: "tests/integration/connection tests/integration/test_query_capture.py tests/integration/oracle"}
+          - {part: all, tests: "tests/integration/connection tests/integration/test_query_capture.py tests/integration/oracle tests/integration/drivers tests/integration/mysql tests/integration/proxy tests/integration/deletion"}
     env:
       ASYNCOPATION_DB: oracle
       HYPOTHESIS_PROFILE: ci
@@ -27,10 +24,6 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: make oracle-up
-      - run: PYTHONPATH=. uv run python .github/workflows/probe_lob.py > lob.txt 2>&1 || true
-        if: matrix.part == 'connection'
-      - run: cat lob.txt
-        if: matrix.part == 'connection'
       - run: uv run pytest ${{ matrix.tests }} -q --tb=short -rfE --durations=20 > probe.txt 2>&1 || true
       - run: tail -c 3000 probe.txt
       - uses: actions/upload-artifact@v4

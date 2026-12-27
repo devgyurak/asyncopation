@@ -28,8 +28,11 @@ def _error(exc: Exception) -> Error:
 
 
 # -- long texts --------------------------------------------------------------------------------------
-# A bind of up to 4000 bytes is an ordinary text, a longer one goes to the server as a LOB.
-LONG_TEXTS = ["short", "x" * 4000, "x" * 4001, "가" * 1334, "가" * 4001, "é😀" * 20000]
+# A bind of up to 4000 bytes is an ordinary text for Django, a longer one a CLOB, which python-oracledb sends as a text too.
+LONG_TEXTS = ["short", "x" * 4000, "x" * 4001, "가" * 1334, "가" * 4001, "x" * 32767]
+LONGEST_TEXT = (
+    "é😀" * 20000
+)  # longer than a text may be in an expression, so only the write of one row takes it
 
 
 def _comment(body: str) -> Comment:
@@ -38,42 +41,62 @@ def _comment(body: str) -> Comment:
 
 
 def _stored(comments: list[Comment]) -> list[str]:
-    """The texts that the server has, and nobody else's row."""
     rows = dict(Comment.objects.filter(pk__in=[c.pk for c in comments]).values_list("pk", "body"))
     return [rows[comment.pk] for comment in comments]
 
 
-async def _created_in_bulk(comments: list[Comment]) -> None:
-    await Comment.aobjects.abulk_create(comments)
+def _saved(texts: list[str]) -> list[Comment]:
+    """A row for each of ``texts``, which has another text yet."""
+    return Comment.objects.bulk_create(_comment("before") for _ in texts)
 
 
-async def _created_one_by_one(comments: list[Comment]) -> None:
+async def _created_in_bulk(texts: list[str]) -> list[Comment]:
+    comments = await in_sync(lambda: [_comment(text) for text in texts])
+    return await Comment.aobjects.abulk_create(comments)
+
+
+async def _created_one_by_one(texts: list[str]) -> list[Comment]:
+    comments = await in_sync(lambda: [_comment(text) for text in texts])
     for comment in comments:
         await asave(comment)
+    return comments
 
 
-async def _updated(comments: list[Comment]) -> None:
-    await in_sync(lambda: Comment.objects.bulk_create(comments[:1]))
-    await _created_in_bulk(comments[1:])
-    texts = [comment.body for comment in comments]
-    for comment, text in zip(comments, reversed(texts), strict=True):
+async def _updated_in_bulk(texts: list[str]) -> list[Comment]:
+    comments = await in_sync(lambda: _saved(texts))
+    for comment, text in zip(comments, texts, strict=True):
         comment.body = text
     await Comment.aobjects.abulk_update(comments, ["body"])
+    return comments
+
+
+async def _updated_one_by_one(texts: list[str]) -> list[Comment]:
+    comments = await in_sync(lambda: _saved(texts))
     for comment, text in zip(comments, texts, strict=True):
         await Comment.aobjects.filter(pk=comment.pk).aupdate(body=text)
+    return comments
 
 
-LONG_TEXT_WRITES: dict[str, Callable[[list[Comment]], Awaitable[None]]] = {
+LONG_TEXT_WRITES: dict[str, Callable[[list[str]], Awaitable[list[Comment]]]] = {
     "abulk_create": _created_in_bulk,
+    "abulk_update": _updated_in_bulk,
     "asave": _created_one_by_one,
-    "aupdate": _updated,
+    "aupdate": _updated_one_by_one,
 }
 
 
-async def long_texts_stored_by(write: str) -> list[str]:
-    comments = await in_sync(lambda: [_comment(text) for text in LONG_TEXTS])
-    await LONG_TEXT_WRITES[write](comments)
+async def stored_by(write: str, texts: list[str]) -> list[str]:
+    """What the server has after ``write`` of ``texts``."""
+    comments = await LONG_TEXT_WRITES[write](texts)
     return await in_sync(lambda: _stored(comments))
+
+
+def _with_the_longest_text() -> list[Comment]:
+    """The first comments of the seed, with other texts."""
+    comments = list(Comment.objects.order_by("pk")[:2])
+    for comment in comments:
+        comment.body = LONGEST_TEXT
+    return comments
 
 
 # -- errors ------------------------------------------------------------------------------------------
@@ -105,6 +128,10 @@ DJANGO_S: dict[str, Callable[[], Any]] = {
     "more-composite-keys-than-a-list-takes": lambda: BookEdition.objects.bulk_update(
         _editions(), ["isbn"]
     ),
+    "longest-text-in-new-rows": lambda: Comment.objects.bulk_create(
+        [_comment(LONGEST_TEXT), _comment("short")]
+    ),
+    "longest-text-in-rows": lambda: Comment.objects.bulk_update(_with_the_longest_text(), ["body"]),
 }
 
 
@@ -118,6 +145,11 @@ async def _with_a_missing_author() -> None:
     await Book.aobjects.acreate(author_id=missing, **BOOK)
 
 
+async def _longest_text_in_rows() -> None:
+    comments = await in_sync(_with_the_longest_text)
+    await Comment.aobjects.abulk_update(comments, ["body"])
+
+
 OURS: dict[str, Callable[[], Awaitable[Any]]] = {
     "missing-parent": _with_a_missing_author,
     "child-left": lambda: current().execute("DELETE FROM catalog_author", None),
@@ -126,11 +158,13 @@ OURS: dict[str, Callable[[], Awaitable[Any]]] = {
     "more-composite-keys-than-a-list-takes": lambda: BookEdition.aobjects.abulk_update(
         _editions(), ["isbn"]
     ),
+    "longest-text-in-new-rows": lambda: _created_in_bulk([LONGEST_TEXT, "short"]),
+    "longest-text-in-rows": _longest_text_in_rows,
 }
 
 
 def _counts() -> tuple[int, int, int]:
-    return Author.objects.count(), Book.objects.count(), Book.objects.filter(pages=1).count()
+    return Author.objects.count(), Book.objects.count(), Comment.objects.count()
 
 
 def _django_s_failure(name: str) -> Failure:

@@ -6,9 +6,10 @@ from tests.support.oracle_reads import MORE_THAN_A_LIST, many_authors_with_a_boo
 from tests.support.oracle_writes import (
     LONG_TEXT_WRITES,
     LONG_TEXTS,
+    LONGEST_TEXT,
     deletions_of_many,
     failures,
-    long_texts_stored_by,
+    stored_by,
 )
 from tests.support.seeded import in_sync
 from tests.support.writes.live import CONFLICT_CASES, compare
@@ -20,11 +21,19 @@ async def many_authors(async_env: None, writable_db: None) -> None:
 
 
 @pytest.mark.parametrize("write", LONG_TEXT_WRITES)
-async def test_a_text_of_any_length_is_stored_as_it_is(async_env, writable_db, write):
+async def test_a_long_text_is_stored_as_it_is(async_env, writable_db, write):
     # when
-    stored = await long_texts_stored_by(write)
+    stored = await stored_by(write, LONG_TEXTS)
     # then
     assert stored == LONG_TEXTS
+
+
+@pytest.mark.parametrize("write", ["asave", "aupdate"])
+async def test_the_write_of_one_row_takes_a_text_of_any_length(async_env, writable_db, write):
+    # when
+    stored = await stored_by(write, [LONGEST_TEXT])
+    # then
+    assert stored == [LONGEST_TEXT]
 
 
 @pytest.mark.parametrize("name", CONFLICT_CASES)
@@ -60,6 +69,8 @@ async def test_a_key_that_points_nowhere_fails_at_the_end_of_the_block(
         ("null-in-a-number", ("DatabaseError", "ORA-01407")),
         ("null-in-a-new-row", ("IntegrityError", "ORA-01400")),
         ("more-composite-keys-than-a-list-takes", ("DatabaseError", "ORA-00906")),
+        ("longest-text-in-new-rows", ("DatabaseError", "ORA-01461")),
+        ("longest-text-in-rows", ("DatabaseError", "ORA-01461")),
     ],
 )
 async def test_a_refused_write_has_the_error_of_django(async_env, writable_db, name, error):

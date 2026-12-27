@@ -13,7 +13,7 @@
 
 - Amended: 2026-12-27 (#157, PR #166) - Decisions 9 (the release of a savepoint), 10 (errors and long texts in writes) and 11 (`abulk_update()` with composite keys) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166: the limit of long texts and what differs after a failed COMMIT were asked for one by one; the rest is what was measured); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
-- Amended: 2026-12-27 (#157, PR #PRNUM) - Decisions 1 (the nightly run on 21 exists) and 10 (a JSON object of the server on 21), Consequences (the speed against WSGI, and connections without a pool) and Validation; approved by: to be confirmed in the PR review; architect verdict: ARCHVERDICT
+- Amended: 2026-12-27 (#157, PR #167) - Decisions 1 (the nightly run on 21 exists) and 10 (a JSON object of the server on 21), Consequences (the speed against WSGI, and connections without a pool) and Validation; approved by: to be confirmed in the PR review; architect verdict: ARCHVERDICT
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
@@ -78,7 +78,7 @@ Not looked into further: values and errors would have to be matched with those o
 
 1. **Driver and versions.** `asyncopation.drivers.oracle` is the only importer of `oracledb`, behind an `oracle` extra with `oracledb>=26.2,<26.3`:
    we rely on what a cancel does, so each minor version is taken by hand, with the cancel tests. Servers: Oracle 19c and later, as Django. CI runs
-   23 (Oracle Free) for every pull request and 21 (XE) every night (*Amended 2026-12-27 (#157, PR #164): the nightly run comes with the last pull request of #157; amended 2026-12-27 (#157, PR #PRNUM): it is `.github/workflows/oracle.yml`, with the integration and the E2E tests*). We have no 19c to test with, and the guide says so.
+   23 (Oracle Free) for every pull request and 21 (XE) every night (*Amended 2026-12-27 (#157, PR #164): the nightly run comes with the last pull request of #157; amended 2026-12-27 (#157, PR #167): it is `.github/workflows/oracle.yml`, with the integration and the E2E tests*). We have no 19c to test with, and the guide says so.
    The guards learn the driver: `oracledb` in `DRIVER_LIBS` (A104), Django's Oracle modules that re-export it, the import contract of the drivers.
    *Amended 2026-12-27 (#157, PR #164): another minor version is refused with `ImproperlyConfigured`, as is Thick mode: when the configuration is read,
    so that `setup()` skips this alias and opens the others, and again in `open()`. A project that uses Oracle with Django has python-oracledb without
@@ -163,7 +163,7 @@ Not looked into further: values and errors would have to be matched with those o
     does: a column of `raw()` that belongs to no field is `None`, and so is a `JSONField`, where Django gives `""`. A text or binary field reads `""`
     or `b""` for both, as in Django. Accepted: telling them apart needs a locator and a further read per value. `DBMS_LOB.GETLENGTH()`
     in the statement tells them apart.*
-    *Amended 2026-12-27 (#157, PR #PRNUM), measured on 21.3: `JSONObject()` is a "value LOB" there, which the server frees at the next fetch. Django reads
+    *Amended 2026-12-27 (#157, PR #167), measured on 21.3: `JSONObject()` is a "value LOB" there, which the server frees at the next fetch. Django reads
     it after that and lets `oracledb.DatabaseError` (`ORA-24826`) out; we give the value. On 23 both do.*
     *Amended 2026-12-27 (#157, PR #166), errors of writes, measured on 23.26: Django creates foreign keys as `DEFERRABLE INITIALLY DEFERRED`, so in a
     block a wrong one fails at the COMMIT, when the outermost block ends: a missing parent as `IntegrityError`, a child that is left (`ORA-02292`) as
@@ -209,7 +209,7 @@ Not looked into further: values and errors would have to be matched with those o
   The call then ends with a connection error, so the connection is never used again.
 - *Amended 2026-12-27 (#157, PR #164): a cancel after which the connection is kept costs two round trips, the rollback and the question. With the break they have to fit
   into 0.5 s, so above about 0.15 s per round trip a cancel always costs the connection.*
-- *Added 2026-12-27 (#157, PR #PRNUM), measured in five runs on machines with 4 CPUs (`docs/benchmarks.md`):* 1.9 to 2.6 times the throughput of Django's
+- *Added 2026-12-27 (#157, PR #167), measured in five runs on machines with 4 CPUs (`docs/benchmarks.md`):* 1.9 to 2.6 times the throughput of Django's
   async ORM with its pool, and about that of the synchronous ORM under WSGI (0.9 to 1.0 times). Whoever leaves WSGI for more throughput alone gains nothing
   on Oracle. Django's default under ASGI, a connection per request, did not work under this load: the listener refused most requests.
 - The pool is ours to maintain. An upgrade of python-oracledb repeats the cancel tests.
@@ -250,7 +250,7 @@ They are written into those ADRs by the pull request that brings the code, and d
   for conflicts, `explain()` and a raw `DELETE ... RETURNING`. `tests/integration/oracle/test_writes_live.py` checks that long texts are stored
   unchanged, and compares the refused writes of Decisions 10 and 11 with Django's. `tests/integration/test_query_capture.py` has
   the lost connection and the refused release.
-- *Added 2026-12-27 (#157, PR #PRNUM):* the E2E tests run on 23 for every pull request, and with the integration tests on 21 every night. What is different on 21 has a marker
+- *Added 2026-12-27 (#157, PR #167):* the E2E tests run on 23 for every pull request, and with the integration tests on 21 every night. What is different on 21 has a marker
   in `tests/support/backends.py`: `ORA-22848` is `ORA-00932`, more than 1000 composite keys are accepted, because Django writes them in another way before 23.4,
   and Django cannot read the JSON object of Decision 10. `Invoice.total` of the harness is not stored there (Django needs 23.7 for that).
 - No reference cycle keeps the locals of the caller alive after an error, as for the other drivers.

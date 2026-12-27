@@ -476,6 +476,20 @@ async def close_refuses_while_it_waits(env: ExecEnv) -> tuple[BaseException | No
         return error, is_open(env)
 
 
+async def close_that_runs_out_of_time(env: ExecEnv) -> tuple[BaseException | None, list[str]]:
+    """In a test, with a statement under way: its error, and the pools that are still open."""
+    hold = env.default.hold_sql("slow")
+    async with rolled_back():
+        await asyncopation.setup(["other"])
+        slow = asyncio.create_task(query(sql="slow"))
+        await hold.wait_entered()
+        error = await raised_by(asyncopation.close(timeout=0.01))
+        found = [name for name in env.drivers if is_open(env, name)]
+        hold.release()
+        await slow
+        return error, found
+
+
 async def close_while_entering(env: ExecEnv) -> tuple[BaseException | None, bool]:
     await asyncopation.setup(["default"])
     hold = env.default.hold_controls()
@@ -635,7 +649,7 @@ async def block_in_a_generator_that_nobody_finishes(
         guarded = django_guard._in_a_transaction("default")
         before = len(env.default.statements)
         async with rolled_back():
-            await query(sql="outside a block")
+            await asyncio.create_task(query(sql="outside a block"))
             async with async_atomic():
                 of_the_generator = await anext(generator)
                 await query(sql="first")
@@ -651,6 +665,73 @@ async def block_in_a_generator_that_nobody_finishes(
     task = asyncio.current_task()
     assert task is not None
     return await asyncio.create_task(go_on(), context=task.get_context())
+
+
+@dataclass(frozen=True)
+class AfterLeavingInsideABlock:
+    errors: list[BaseException | None]
+    """Of a query, of a block, and of a task with a query."""
+    sent: list[str]
+    later: Any
+    """What a query after the block gives."""
+
+
+async def after_a_block_that_nobody_left(
+    *, in_a_generator: bool, left_elsewhere: bool
+) -> tuple[Any, Any]:
+    """What a query gives after ``rolled_back()``, and what one in the next, when the first was left with an open block
+    of a task that is gone and shared this Context, in a generator or not. ``rolled_back()`` may be left in another
+    one."""
+    this = asyncio.current_task()
+    assert this is not None
+    await asyncopation.setup(["default"])
+
+    async def rows() -> AsyncGenerator[None]:
+        async with async_atomic():
+            yield
+
+    generator, block = rows(), async_atomic()
+
+    async def enter() -> None:
+        if in_a_generator:
+            await anext(generator)
+        else:
+            await block.__aenter__()
+
+    context = rolled_back()
+    await context.__aenter__()
+    await asyncio.create_task(enter(), context=this.get_context())
+    leaving = raised_by(context.__aexit__(None, None, None))
+    elsewhere = contextvars.copy_context() if left_elsewhere else this.get_context()
+    await asyncio.create_task(leaving, context=elsewhere)
+    after = None if left_elsewhere else await query()
+    async with rolled_back():
+        found = await query()
+    with suppress(Exception):
+        await generator.aclose()
+    return after, found
+
+
+async def left_inside_a_block(env: ExecEnv) -> AfterLeavingInsideABlock:
+    """``rolled_back()`` is left by code that is still in a block of its own."""
+
+    async def block() -> None:
+        async with async_atomic():
+            await query(sql="late")
+
+    errors: list[BaseException | None] = []
+    sent: list[str] = []
+    context = rolled_back()
+    await context.__aenter__()
+    with suppress(Exception):
+        async with async_atomic():
+            await raised_by(context.__aexit__(None, None, None))
+            before = len(env.default.statements)
+            errors.append(await raised_by(query(sql="late")))
+            errors.append(await raised_by(block()))
+            errors.append(await raised_by(asyncio.create_task(query(sql="late"))))
+            sent.extend(str(s.sql or s.kind) for s in env.default.statements[before:])
+    return AfterLeavingInsideABlock(errors, sent, await query())
 
 
 async def cancelled_when_the_pool_was_just_open(

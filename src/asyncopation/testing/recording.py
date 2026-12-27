@@ -40,7 +40,7 @@ class RecordingConnection:
         self._driver = driver
         self.in_transaction = False
         self.released = False  # set when the borrow ends; later calls raise InterfaceError
-        self.discarded = False  # a statement was cancelled in a transaction (driver contract)
+        self.discarded = False  # by discard(), or a cancel in a transaction (driver contract)
 
     def _check(self, *, allow_discarded: bool = False) -> None:
         if self.released:
@@ -125,6 +125,11 @@ class RecordingConnection:
         self._check()
         self._driver._log(Statement("rollback_to_savepoint", sid))
 
+    async def discard(self) -> None:
+        if not self.discarded and not self.released:
+            self.in_transaction, self.discarded = False, True
+            self._driver.discarded += 1
+
 
 class RecordingDriver:
     """``AsyncDriver`` with queued results and a statement log shared by all its connections."""
@@ -136,7 +141,7 @@ class RecordingDriver:
         self.opened = False
         self.closed = False
         self.disconnect_errors: tuple[type[BaseException], ...] = ()
-        self.discarded = 0  # connections discarded by a statement cancelled in a transaction
+        self.discarded = 0  # connections, by discard() or a statement cancelled in a transaction
 
     @property
     def capabilities(self) -> Capabilities:

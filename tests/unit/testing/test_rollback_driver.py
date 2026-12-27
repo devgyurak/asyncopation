@@ -21,6 +21,7 @@ from tests.support.rollback.unit import (
     capabilities_in_front_of,
     commit_with_a_violated_constraint,
     connection_lost_at_the_end,
+    discarded_by_a_borrower,
     end_of_a_stream_whose_connection_was_given_back,
     errors_that_win_over_a_loss,
     failed_start,
@@ -410,11 +411,21 @@ async def test_nothing_is_sent_while_a_cancelled_statement_ends(monkeypatch):
 
 async def test_a_statement_that_never_ends_has_its_connection_for_itself(monkeypatch):
     # when
-    problem, sent = await statement_that_never_ends(monkeypatch)
-    # then: not even a rollback is sent
+    problem, sent, discarded = await statement_that_never_ends(monkeypatch)
+    # then: not even a rollback is sent, by the pool neither, and nobody else gets the connection
     assert isinstance(problem, TransactionLost)
     assert "did not end" in str(problem.__cause__)
     assert sent == []
+    assert discarded == 1
+
+
+async def test_a_borrower_that_discards_the_connection_loses_the_transaction():
+    # when
+    discarded, later, problem = await discarded_by_a_borrower()
+    # then
+    assert discarded == 1
+    assert isinstance(later, TransactionLost)
+    assert isinstance(problem, TransactionLost)
 
 
 @pytest.mark.parametrize(

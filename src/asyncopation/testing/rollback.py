@@ -10,7 +10,7 @@ from typing import Any
 from unittest import SkipTest
 
 from asyncopation.connection import registry
-from asyncopation.connection.executor import describe_error
+from asyncopation.connection.executor import describe_error, forget_retired
 from asyncopation.connection.lifecycle import close_entries, ensure_driver
 from asyncopation.testing.rollback_driver import (
     DEFAULT_TIMEOUT,
@@ -76,6 +76,9 @@ class rolled_back:
             if exc is not None:
                 cancelled.add_note(f"the test had raised {describe_error(exc)}")
             raise
+        finally:
+            for one in held:
+                forget_retired(one.alias)
         failed = exc is not None and not is_a_skip(exc)
         first = exc if failed else None
         try:
@@ -193,6 +196,7 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
     loop = asyncio.get_running_loop()
     if (alias, loop) in registry.rolled_back:
         raise RuntimeError(f"rolled_back() is already open for {alias!r}")
+    forget_retired(alias)  # when the last test was left in another Context
     before = registry.entry(alias, loop)
     was_open = before is not None and before.driver is not None
     real = await ensure_driver(alias, lazy=False)

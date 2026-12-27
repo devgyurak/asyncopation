@@ -24,6 +24,7 @@ import asyncopation
 from asyncopation import async_atomic, intercept, on_commit
 from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
+from asyncopation.connection.lifecycle import ensure_driver
 from asyncopation.testing import rolled_back
 from harness.catalog.models import Author, Book, Order, Tag
 from tests.support.aio import gather_or_stop_all, wait_until
@@ -43,6 +44,8 @@ from tests.support.seeded import in_sync
 from tests.support.transaction.live_aliases import OTHER
 from tests.support.transaction.live_sql import (
     ALIAS,
+    BACKEND_PID_SQL,
+    SLEEP_SQL,
     ScenarioError,
     backend_pid,
     committed_names,
@@ -553,6 +556,32 @@ async def cancelled_in_call(table: str, number: int) -> CancelledCall:
     async with rolled_back():
         await insert("next", table)
         return CancelledCall(error, met, later, leaving, stayed, await visible_names(table))
+
+
+@dataclass(frozen=True)
+class DiscardedUnderAStatement:
+    error: BaseException | None
+    """Of the statement that ran: none when it came to its own end."""
+    is_another_session: bool
+    """The next borrower has one of its own."""
+    committed: list[str]
+
+
+async def discarded_under_a_statement(table: str) -> DiscardedUnderAStatement:
+    """What ``rolled_back()`` does with a connection whose statement does not end when it is cancelled."""
+    driver = await ensure_driver(ALIAS)
+    async with driver.connection() as connection:
+        await connection.begin()
+        await connection.execute(insert_sql(table), ("discarded",))
+        session = (await connection.fetch_all(BACKEND_PID_SQL, None))[0][0]
+        # Short: the server runs it to its end, with the lock that the DROP TABLE after the test waits for.
+        slow = asyncio.create_task(raised_by(connection.fetch_all(SLEEP_SQL, (2,))))
+        await asyncio.sleep(0.3)
+        await connection.discard()
+    other = await backend_pid()  # the pool lends a new connection at once
+    await asyncio.wait({slow}, timeout=10)
+    slow.cancel()
+    return DiscardedUnderAStatement(await slow, other != session, await committed_names(table))
 
 
 async def _cancelled_here(table: str) -> None:

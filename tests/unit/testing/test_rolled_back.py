@@ -8,12 +8,14 @@ import pytest
 from asyncopation.errors import ConcurrentQueryError
 from tests.support.executors.fakes import DEFAULT_ROWS
 from tests.support.rollback.entering import (
+    after_a_block_that_nobody_left,
     begun_in_another_thread_at_the_last_moment,
     block_in_a_generator_that_nobody_finishes,
     cancelled_when_the_pool_was_just_open,
     close_and_go_on,
     close_refuses_while_it_waits,
     close_that_has_begun_while_entering,
+    close_that_runs_out_of_time,
     close_that_waits_for_the_test,
     close_while_entering,
     counted_after_another_thread_entered,
@@ -29,6 +31,7 @@ from tests.support.rollback.entering import (
     late_end,
     leaving_is_cancelled,
     leaving_is_cancelled_after_a_loss,
+    left_inside_a_block,
     limits,
     name_of_type,
     pool_after,
@@ -234,6 +237,33 @@ async def test_a_block_that_a_test_abandoned_does_not_reach_the_next_one(execenv
     assert after.still_in_its_block
 
 
+@pytest.mark.parametrize("in_a_generator", [False, True])
+@pytest.mark.parametrize(("left_elsewhere", "expected"), [(False, DEFAULT_ROWS), (True, None)])
+async def test_a_block_that_nobody_left_does_not_stop_the_queries_after_it(
+    execenv, in_a_generator, left_elsewhere, expected
+):
+    # when
+    after, in_the_next = await after_a_block_that_nobody_left(
+        in_a_generator=in_a_generator, left_elsewhere=left_elsewhere
+    )
+    # then
+    assert after == expected
+    assert in_the_next == DEFAULT_ROWS
+
+
+async def test_nothing_in_a_block_commits_when_the_test_was_left_inside_it(execenv):
+    # when
+    after = await left_inside_a_block(execenv)
+    # then
+    assert after.sent == []
+    of_a_query, of_a_block, of_a_task = after.errors
+    assert type(of_a_query) is type(of_a_block) is type(of_a_task) is ConcurrentQueryError
+    assert str(of_a_query) == str(of_a_block) == str(of_a_task)
+    assert "the test that opened this async_atomic block has ended" in str(of_a_query)
+    # and the task goes on after the block
+    assert after.later == DEFAULT_ROWS
+
+
 @pytest.mark.parametrize("later", [False, True])
 async def test_a_cancel_when_the_pool_was_just_open_does_not_leave_it_open(execenv, later):
     # when
@@ -271,6 +301,15 @@ async def test_several_aliases_are_all_entered_or_none(execenv):
     # then: the first one was rolled back, and no pool is open
     assert isinstance(error, ValueError)
     assert left == ["begin", "savepoint", "rollback_to_savepoint", "rollback"]
+
+
+async def test_a_close_that_runs_out_of_time_says_what_stays_open(execenv):
+    # when
+    error, still_open = await close_that_runs_out_of_time(execenv)
+    # then
+    assert isinstance(error, TimeoutError)
+    assert str(error).endswith("drivers were closed but for those that rolled_back() holds")
+    assert still_open == ["default"]
 
 
 async def test_close_keeps_the_transaction_for_what_the_test_does_next(execenv):

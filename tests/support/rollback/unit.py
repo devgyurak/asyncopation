@@ -654,7 +654,8 @@ async def another_statement_after_the_cancel() -> tuple[BaseException | None, li
         return errors[0], b.since_start()
 
 
-async def statement_that_never_ends(monkeypatch: Any) -> tuple[Exception | None, list[str]]:
+async def statement_that_never_ends(monkeypatch: Any) -> tuple[Exception | None, list[str], int]:
+    """The problem that is told, what was sent on the connection, and how many were thrown away."""
     monkeypatch.setattr(rollback_driver, "ROLLBACK_LIMIT", 0.05)
     async with bench("mysql", 0.05) as b:
         begun, go_on = asyncio.Event(), asyncio.Event()
@@ -673,7 +674,19 @@ async def statement_that_never_ends(monkeypatch: Any) -> tuple[Exception | None,
         sent = b.real.control_calls[before:]
         go_on.set()
         await task
-        return problem, sent
+        return problem, sent, b.real.discarded
+
+
+async def discarded_by_a_borrower() -> tuple[int, BaseException | None, Exception | None]:
+    async with bench("mysql", 0.05) as b:
+        async with b.front.connection() as returned:
+            pass
+        await returned.discard()  # another borrower may have the connection
+        assert b.real.discarded == 0
+        async with b.front.connection() as connection:
+            await connection.discard()
+        later = await raised_by(b.statement())
+        return b.real.discarded, later, await b.front.stop(asyncio.current_task())
 
 
 async def not_returned(*, lost: bool, left: bool) -> Exception | None:

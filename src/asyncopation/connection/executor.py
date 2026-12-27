@@ -468,7 +468,8 @@ class PinnedExecutor:
         self._closed_message = _DRIVERS_CLOSED_MESSAGE
 
     def retire(self) -> None:
-        """``rolled_back()`` has ended over the open block (ADR-0025): that is over too, and the task may open others."""
+        """``rolled_back()`` has ended over the open block (ADR-0025). What is still in it, and what began in it, is
+        refused: it would commit. See ``forget_retired()`` for the rest of the task."""
         self.closed = self.retired = True
         self._closed_message = _RETIRED_MESSAGE
 
@@ -1022,6 +1023,8 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             # A task sharing this Context holds an open pin of the alias that a write-back erased
             # from the mapping: refused before the pool checkout, as a visible one is.
             raise ConcurrentQueryError(_REPIN_MESSAGE)
+    if existing is not None and existing.retired:
+        raise ConcurrentQueryError(_RETIRED_MESSAGE)
     if existing is not None and existing.drivers_closed and existing._is_owner():
         raise ConcurrentQueryError(_DRIVERS_CLOSED_MESSAGE)  # no new block inside a lost one
     if existing is not None and not existing.closed:
@@ -1160,6 +1163,19 @@ def _forget_pin(alias: str, executor: PinnedExecutor) -> None:
     registry.unregister_pin(alias, executor)
 
 
+def forget_retired(alias: str) -> None:
+    """``rolled_back()`` is entered or left in this Context: a block of ``alias`` that an ended test left open there no
+    longer counts, unless the caller is still in it. A generator holds it, whose steps are refused by themselves, or
+    its task is gone."""
+    current = _pinned.get()
+    found = current.get(alias)
+    if found is None or not found.retired:
+        return
+    owner = found._owner()
+    if found._holder is not None or owner is None or owner.done():
+        _pinned.set(MappingProxyType({k: v for k, v in current.items() if k != alias}))
+
+
 def current_executor(alias: str) -> Executor:
     """The pinned executor of ``alias`` in this context, else the alias's borrowed executor.
 
@@ -1194,7 +1210,7 @@ def current_executor(alias: str) -> Executor:
             if held._owner() is task:
                 _repair(alias, held)  # the owner's own: put it back
             return held  # a sibling's (another task of this Context): its owner check refuses
-    if found is not None and not (found.closed and (found.retired or found._is_owner())):
+    if found is not None and (found.retired or not (found.closed and found._is_owner())):
         return found
     borrowed = _borrowed.get(alias)
     if borrowed is None:

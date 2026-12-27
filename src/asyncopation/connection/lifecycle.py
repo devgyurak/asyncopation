@@ -386,7 +386,10 @@ async def close(timeout: float = DEFAULT_CLOSE_TIMEOUT) -> None:  # noqa: ASYNC1
             logger.error("asyncopation: statements were still in flight after %ss", timeout)
         raise failures[0]  # every failure was logged where it happened
     if timed_out:
-        raise TimeoutError(f"statements still in flight after {timeout}s; drivers were closed")
+        stays = " but for those that rolled_back() holds" if any(e.real for e in mine) else ""
+        raise TimeoutError(
+            f"statements still in flight after {timeout}s; drivers were closed{stays}"
+        )
 
 
 async def _close_and_end(

@@ -360,7 +360,8 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 types; `drivers/errors.py` ports Django's `DatabaseErrorWrapper` mapping
 (its functions drop every reference to the error they raise, so a dropped error frees the caller's
 frames at once: ADR-0003 Decision 4). A driver connection
-behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contract.md)):
+behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contract.md)). `discard()` closes one, also
+under a statement of another task; only `rolled_back()` needs it:
 
 - **PostgreSQL** (`drivers/postgresql`): `psycopg_pool.AsyncConnectionPool` created `open=False` and
   opened in `open()`; every physical connection gets Django's adapters template (via

@@ -4,6 +4,7 @@ transaction is told."""
 import asyncio
 
 import pytest
+from django.db import Error
 
 from asyncopation.testing.rollback_driver import TransactionLost
 from tests.support.backends import (
@@ -20,6 +21,7 @@ from tests.support.rollback.live import (
     Violation,
     both_aliases,
     cancelled_in_call,
+    discarded_under_a_statement,
     immediate_constraint,
     leave_during_a_statement,
     lose,
@@ -137,6 +139,15 @@ async def test_the_body_of_aiterator_may_write(own_write_env):
         "rolled-back 4!",
     ]
     assert after == []
+
+
+async def test_a_connection_that_is_discarded_under_a_statement_is_not_used_again(table):
+    # when
+    found = await discarded_under_a_statement(table)
+    # then: the statement ends, although the server goes on with it
+    assert isinstance(found.error, Error)  # its class is not promised
+    assert found.is_another_session
+    assert found.committed == []
 
 
 @pytest.mark.parametrize("number", range(1, CALLS_OF_A_BLOCK + 1))

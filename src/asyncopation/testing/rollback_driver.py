@@ -268,6 +268,8 @@ class RollbackDriver:
                 ):  # nothing is left to undo: this only frees the locks earlier
                     async with asyncio.timeout(ROLLBACK_LIMIT):
                         await raw.rollback()
+            else:  # the pool would send its own ROLLBACK, and lend it to the next test
+                await self.discard()
         finally:
             try:
                 await _give_back(manager)
@@ -293,6 +295,12 @@ class RollbackDriver:
             return error
         finally:
             del lost, error, not_returned  # their tracebacks may have this frame
+
+    async def discard(self) -> None:
+        """Close the connection of the test, which loses its transaction."""
+        self._lose(InterfaceError("the connection was discarded"))
+        assert self._raw is not None
+        await self._raw.discard()
 
     async def _take_back(self, leaver: asyncio.Task[Any] | None) -> bool:
         """Whether the connection is free. A cancelled statement needs its time to end, whatever the limit of the test is:
@@ -614,6 +622,10 @@ class _Lease:
     async def _pass_savepoint(self, name: str, sid: str) -> None:
         driver = self._own()
         await driver.unit(partial(driver.pass_savepoint, name, sid))
+
+    async def discard(self) -> None:
+        if not (self._ended or self._gone or self._refused):
+            await self._driver.discard()
 
     # -- giving it back ----------------------------------------------------------------------
     async def end(self) -> None:

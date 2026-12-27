@@ -98,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        db: [postgresql, mysql, mariadb]
+        db: [postgresql, mysql, mariadb, oracle]
     env:
       ASYNCOPATION_DB: ${{ matrix.db }}
     steps:
@@ -107,16 +107,17 @@ jobs:
         with:
           enable-cache: true
       # MySQL/MariaDB: the e2e fixture creates the server's own user through MySQLdb (mysqlclient).
-      - if: matrix.db != 'postgresql'
+      - if: contains(fromJSON('["mysql", "mariadb"]'), matrix.db)
         run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev pkg-config
-      - if: matrix.db != 'postgresql'
+      - if: contains(fromJSON('["mysql", "mariadb"]'), matrix.db)
         run: uv sync --locked --group mysql-sync --group examples
-      - if: matrix.db == 'postgresql'
+      - if: contains(fromJSON('["postgresql", "oracle"]'), matrix.db)
         run: uv sync --locked --group examples
       - name: start database
         run: |
           case "${{ matrix.db }}" in
             postgresql) make db-up SERVICES=postgres ;;
+            oracle) make oracle-up ;;
             *) make db-up SERVICES=${{ matrix.db }} ;;
           esac
       - run: make test-e2e

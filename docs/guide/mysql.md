@@ -76,7 +76,8 @@ DATABASES = {
 | `max_waiting` | how many may wait at once; 0 is no limit |
 | `max_idle` | seconds a connection may stay idle before it is replaced; not a total lifetime like PostgreSQL's `max_lifetime` |
 
-These are the defaults. On a PostgreSQL alias the `ASYNCOPATION` key raises `ImproperlyConfigured`.
+These are the defaults. With `CONN_HEALTH_CHECKS` a connection is pinged each time the pool lends it, so every query outside a
+transaction makes one more round trip; Django pings once per request. On a PostgreSQL alias the `ASYNCOPATION` key raises `ImproperlyConfigured`.
 
 ## Cancelled statements
 

@@ -7,7 +7,7 @@ async view. What the frameworks do on their own (pagination, generic views, savi
 
 It builds the same small API with each: list books, read one, and add one with an API key. The code is the project in
 [`examples/api_frameworks`](../../examples/api_frameworks/README.md), tested with django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14 and adrf 0.1.14 (Django
-REST framework 3.18) on PostgreSQL, MySQL and MariaDB.
+REST framework 3.18) on PostgreSQL, MySQL, MariaDB and Oracle.
 
 | | `await ....alist()` in your view | Its automatic features | A request of this page goes to a thread |
 |---|---|---|---|

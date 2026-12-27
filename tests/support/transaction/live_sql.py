@@ -22,6 +22,7 @@ from django.db import connections
 
 from harness.settings import VENDOR
 from tests.support.aio import gather_or_stop_all, wait_until
+from tests.support.bare_select import SELECT_1
 from tests.support.live_backend import IN_TRANSACTION_SQL
 from tests.support.mysql_env import SERVER_THREAD_SQL
 from tests.support.oracle_admin import SESSION_OF_ORACLE
@@ -61,9 +62,17 @@ async def sync_sql(sql: str, params: Any = None) -> list[tuple[Any, ...]]:
     return await in_sync(partial(_run_sync, sql, params))
 
 
+# Oracle has IF EXISTS from version 23 on. ORA-00942: there is no such table.
+_DROP_ON_ORACLE = f"""BEGIN EXECUTE IMMEDIATE 'DROP TABLE {TABLE}';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -942 THEN RAISE; END IF; END;
+/"""  # Django's cursor takes the last character off, a semicolon or a slash
+
+
 def _drop() -> None:
     if VENDOR == "oracle":  # a cancelled statement holds its locks until the server ends it
         _run_sync("ALTER SESSION SET DDL_LOCK_TIMEOUT = 15")
+        _run_sync(_DROP_ON_ORACLE)
+        return
     _run_sync(f"DROP TABLE IF EXISTS {TABLE}")
 
 
@@ -119,7 +128,7 @@ async def backend_pid() -> int:
 async def in_transaction() -> bool:
     """Whether the current executor's session is inside a transaction (one statement first, so a
     session in autocommit answers False)."""
-    await current().fetch_all("SELECT 1", None)
+    await current().fetch_all(SELECT_1, None)
     return bool((await current().fetch_all(IN_TRANSACTION_SQL, None))[0][0])
 
 
@@ -138,7 +147,7 @@ async def warm_up() -> None:
     """Open the driver (lazily, by one borrowed statement) so that pool statistics exist."""
     from asyncopation.connection.executor import BorrowedExecutor
 
-    rows = await BorrowedExecutor(ALIAS).fetch_all("SELECT 1", None)
+    rows = await BorrowedExecutor(ALIAS).fetch_all(SELECT_1, None)
     assert rows == [(1,)], rows  # a desynced connection would hand back a stale reply
 
 

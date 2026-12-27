@@ -15,7 +15,7 @@ from django.db.models.functions import Cast, JSONObject, TruncDate, TruncMonth
 from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
-from tests.support.backends import PGCATALOG_ONLY
+from tests.support.backends import NOT_ON_ORACLE_BEFORE_23, PGCATALOG_ONLY
 from tests.support.deprecations import FLAT_WITHOUT_FIELD, differential_allowing_warnings
 from tests.support.strategies import (
     ZOO_FIELDS,
@@ -93,6 +93,7 @@ EXPRESSION_BUILDS = [
     pytest.param(
         lambda: Book.objects.values(obj=JSONObject(title="title", pages="pages")).order_by("pk"),
         id="values-json-object-expression",
+        marks=NOT_ON_ORACLE_BEFORE_23,
     ),
     pytest.param(
         lambda: Book.objects.values("author").annotate(last=Max("published_at")).order_by("author"),

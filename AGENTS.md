@@ -45,7 +45,7 @@ saying why (prefer the stack in the plan; otherwise justify in the PR).
 3. **Tests:** Given/When/Then markers and **zero control flow** (`for/while/if/try/match/
    comprehensions/ternaries`) in test modules. Logic goes to `tests/support/`.
 4. **Differential correctness:** read APIs must match the sync ORM (values, types, order,
-   exceptions) on PostgreSQL, MySQL and MariaDB.
+   exceptions) on PostgreSQL, MySQL, MariaDB and Oracle.
 5. **Django internals** used or ported are recorded in `docs/django-api-ledger.toml`.
 6. **English** for comments, docstrings, docs, commits. Selected human docs have `-XX`
    translations (`README-KO.md`) that must stay in sync (`docs/i18n.toml`).

@@ -6,6 +6,8 @@ import django.db.models.functions.datetime
 import uuid
 from django.db import migrations, models
 
+from harness.settings import STORES_GENERATED_COLUMNS
+
 
 class Migration(migrations.Migration):
 
@@ -44,7 +46,7 @@ class Migration(migrations.Migration):
                 ('id', models.UUIDField(default=uuid.uuid4, primary_key=True, serialize=False)),
                 ('quantity', models.IntegerField()),
                 ('unit_price', models.IntegerField()),
-                ('total', models.GeneratedField(db_persist=True, expression=django.db.models.expressions.CombinedExpression(models.F('quantity'), '*', models.F('unit_price')), output_field=models.IntegerField())),
+                ('total', models.GeneratedField(db_persist=STORES_GENERATED_COLUMNS, expression=django.db.models.expressions.CombinedExpression(models.F('quantity'), '*', models.F('unit_price')), output_field=models.IntegerField())),
                 ('number', models.IntegerField(db_default=7)),
                 ('issued_at', models.DateTimeField(db_default=django.db.models.functions.datetime.Now())),
                 ('updated_at', models.DateTimeField(auto_now=True)),

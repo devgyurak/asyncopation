@@ -5,10 +5,11 @@
 ```bash
 pip install "django-asyncopation[postgresql]"   # psycopg 3 and psycopg_pool
 pip install "django-asyncopation[mysql]"        # asyncmy, for MySQL and MariaDB
+pip install "django-asyncopation[oracle]"       # python-oracledb 26.2
 ```
 
 psycopg needs the PostgreSQL client library (libpq) on the machine; `pip install "psycopg[binary]"` brings its own.
-On MySQL and MariaDB Django needs `mysqlclient` as before, see [MySQL and MariaDB](mysql.md).
+On MySQL and MariaDB Django needs `mysqlclient` as before, see [MySQL and MariaDB](mysql.md). [Oracle](oracle.md) has a page of its own too.
 
 Requirements: Python 3.12+, Django 6.1 (6.1.4 or later), asgiref 3.13+, an ASGI server that sends lifespan events (uvicorn,
 hypercorn, granian) or [django-bolt](api-frameworks.md#django-bolt). The `ENGINE` in `DATABASES` stays Django's own.
@@ -56,7 +57,7 @@ Django's paths.
 Scripts and tests call `await asyncopation.setup()` and `await asyncopation.close(timeout=10)`
 themselves. Using a database before `setup()` (the query path, e.g. `alist()`) opens its pool once, lazily, with a logged
 warning that recommends the lifespan wrapper. `setup()` opens every database whose engine is
-supported (`django.db.backends.postgresql` and `django.db.backends.mysql`, which covers MySQL and MariaDB) and skips the others.
+supported (`django.db.backends.postgresql`, `django.db.backends.mysql`, which covers MySQL and MariaDB, and `django.db.backends.oracle`) and skips the others.
 
 To combine the pools with other startup/shutdown work, call `setup()` / `close()` from your own
 lifespan handler instead of wrapping the app:
@@ -99,8 +100,8 @@ DATABASES = {
 }
 ```
 
-Without it Asyncopation uses `min_size=1` and `max_size=10`. MySQL and MariaDB have
-[a setting of their own](mysql.md).
+Without it Asyncopation uses `min_size=1` and `max_size=10`. MySQL, MariaDB and Oracle have
+a setting of their own ([MySQL](mysql.md), [Oracle](oracle.md)).
 
 **Count both sides.** Synchronous code (the admin, sync views, `sync_to_async`, Django's own `a*` methods) uses
 Django's connections next to Asyncopation's pool. With `OPTIONS["pool"]` set, Django pools its connections too, with the same numbers
@@ -111,5 +112,8 @@ a pool, or a connection per thread without one.
 times the queries each runs with `gather()`. A query that finds no free connection waits for `timeout`
 seconds, then raises `OperationalError`. An `aiterator()` loop and an `async_atomic` block keep their
 connection for their whole duration.
+
+**`CONN_HEALTH_CHECKS`** checks a connection each time the pool lends it, on every database. That is one more round trip for every query outside a
+transaction; Django checks once per request.
 
 Behind PgBouncer, ProxySQL or another pooler, see [connection proxies](proxies.md).

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=8795285f66e8 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=d58a58c7e12d -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -82,6 +82,7 @@
 | 설정 | 데이터베이스 | |
 |---|---|---|
 | `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | `psycopg_pool.AsyncConnectionPool`의 옵션([설정](setup-KO.md)) |
-| `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle`([MySQL](mysql-KO.md)) |
+| `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB, Oracle | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle`([MySQL](mysql-KO.md), [Oracle](oracle-KO.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | 취소된 태스크의 문장을 서버에서 멈춘다 |
+| `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | 전부 | 연결을 빌릴 때마다 확인한다. 왕복이 한 번 늘어난다([설정](setup-KO.md#커넥션-풀)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | 전부 | Django와 같다. [일부 풀러 뒤에서](proxies-KO.md) 필요하다 |

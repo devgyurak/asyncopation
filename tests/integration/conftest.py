@@ -48,7 +48,7 @@ def oracle_accepts_connections() -> Iterator[None]:
     if VENDOR != "oracle":
         yield
         return
-    from tests.support.oracle_admin import informed_listener
+    from harness.oracle_listener import informed_listener
 
     with informed_listener():
         yield

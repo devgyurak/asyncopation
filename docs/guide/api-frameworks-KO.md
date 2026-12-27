@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=21ce3be97a9f -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=7621746aaece -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -8,7 +8,7 @@ async 뷰에서처럼 동작한다. 프레임워크가 스스로 하는 일(페�
 
 같은 작은 API를 넷으로 각각 만든다: 책 목록, 책 하나 읽기, API 키로 책 추가하기. 코드는
 [`examples/api_frameworks`](../../examples/api_frameworks/README.md) 프로젝트에 있고 django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14, adrf 0.1.14(Django REST framework
-3.18)로 PostgreSQL, MySQL, MariaDB에서 테스트한다.
+3.18)로 PostgreSQL, MySQL, MariaDB, Oracle에서 테스트한다.
 
 | | 뷰에서 `await ....alist()` | 프레임워크의 자동 기능 | 이 페이지의 요청이 스레드로 가는 횟수 |
 |---|---|---|---|

@@ -24,6 +24,7 @@ from tests.support.aio import (
     wait_while_running,
     yield_to_the_loop,
 )
+from tests.support.bare_select import SELECT_1
 from tests.support.executors.ops import raised_by
 from tests.support.hooks.events import Recorder
 from tests.support.live_backend import (
@@ -644,7 +645,7 @@ async def raw_pin_after_a_rollback_with_an_open_stream(table: str) -> PinAfterDr
         chunks = await manager.__aenter__()
         await anext(chunks)
         rollback_error = await raised_by(executor.rollback())
-        next_error = await raised_by(executor.fetch_all("SELECT 1", None))
+        next_error = await raised_by(executor.fetch_all(SELECT_1, None))
         broken = executor.broken
     return PinAfterDrop(rollback_error, next_error, broken, await committed_names(table))
 

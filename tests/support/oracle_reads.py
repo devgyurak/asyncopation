@@ -16,6 +16,7 @@ from django.db.models import (
     QuerySet,
 )
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import JSONObject
 
 from asyncopation import afetch, aq
 from asyncopation.connection.executor import pin
@@ -112,11 +113,22 @@ async def django_s_forward_prefetch() -> Reading:
 
 # ------------------------------------------------------------------ what Oracle or Django refuses
 _DATABASE, _DJANGO = "django.db.utils.DatabaseError", "django.db.utils.NotSupportedError"
+
+
+def many_edition_keys() -> list[tuple[int, int]]:
+    """More composite keys than one list takes: those of all editions, and as many as are missing of none."""
+    keys = [edition.pk for edition in BookEdition.objects.order_by("pk")]
+    return keys + [(-n, 1) for n in range(1, MORE_THAN_A_LIST + 1 - len(keys))]
+
+
+# An NCLOB has no order and no equality.
+REFUSED_TEXTS: dict[str, Callable[[], QuerySet[Any]]] = {
+    "distinct": lambda: Comment.objects.order_by().values("body").distinct(),
+    "grouped": lambda: Comment.objects.annotate(n=Count("content_type")),
+    "union": lambda: Comment.objects.order_by().union(Comment.objects.order_by()),
+    "ordered": lambda: Comment.objects.order_by("body"),
+}
 REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
-    "distinct-text": lambda: Comment.objects.order_by().values("body").distinct(),
-    "grouped-text": lambda: Comment.objects.annotate(n=Count("content_type")),
-    "union-of-texts": lambda: Comment.objects.order_by().union(Comment.objects.order_by()),
-    "ordered-by-a-text": lambda: Comment.objects.order_by("body"),
     "distinct-count-beside-a-value-in-the-group": lambda: Book.objects.only("title").annotate(
         double_pages=F("pages") * 2, n_tags=Count("tags", distinct=True)
     ),
@@ -124,22 +136,14 @@ REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "comparison-with-a-long-text": lambda: FieldZoo.objects.filter(text="zero"),
     "json-contains": lambda: FieldZoo.objects.filter(json__contains={"a": 1}),
     "json-contained-by": lambda: FieldZoo.objects.filter(json__contained_by={"a": 1}),
-    "more-composite-keys-than-a-list-takes": lambda: BookEdition.objects.filter(
-        pk__in=[(n, 1) for n in range(MORE_THAN_A_LIST)]
-    ),
     "distinct-on": lambda: Book.objects.order_by("title").distinct("title"),
 }
 REFUSED_WITH: dict[str, tuple[str, str]] = {
-    "distinct-text": (_DATABASE, "ORA-22848"),
-    "grouped-text": (_DATABASE, "ORA-22848"),
-    "union-of-texts": (_DATABASE, "ORA-22848"),
-    "ordered-by-a-text": (_DATABASE, "ORA-22848"),
     "distinct-count-beside-a-value-in-the-group": (_DATABASE, "ORA-00979"),
     "union-of-ordered-parts": (_DATABASE, "ORA-00907"),
     "comparison-with-a-long-text": (_DATABASE, "ORA-"),
     "json-contains": (_DJANGO, "contains lookup is not supported"),
     "json-contained-by": (_DJANGO, "contained_by lookup is not supported"),
-    "more-composite-keys-than-a-list-takes": (_DATABASE, "ORA-00906"),
     "distinct-on": (_DJANGO, "DISTINCT ON fields is not supported"),
 }
 
@@ -236,6 +240,26 @@ async def _raw_values(statement: str, *columns: str) -> tuple[list[Any], list[An
 
     django_s = await in_sync(lambda: of(FieldZoo.objects.raw(statement)))
     return django_s, of(await aq(FieldZoo.objects).raw(statement).alist())
+
+
+def json_objects() -> QuerySet[Any]:
+    """A JSON object that the server makes from two columns, as a CLOB."""
+    made = JSONObject(title="title", pages="pages")
+    return Book.objects.order_by("pk").values_list(made, flat=True)
+
+
+async def json_objects_by(way: str) -> list[Any]:
+    """The JSON objects, read in one of three ways."""
+    if way == "aiterator":
+        return [made async for made in aq(json_objects()).aiterator(chunk_size=2)]
+    if way == "values":
+        rows = Book.objects.order_by("pk").values(obj=JSONObject(title="title", pages="pages"))
+        return [row["obj"] for row in await aq(rows).alist()]
+    return await aq(json_objects()).alist()
+
+
+def json_objects_made_here() -> list[Any]:
+    return list(Book.objects.order_by("pk").values("title", "pages"))
 
 
 async def lobs_of_an_expression(sql: str, field: Field) -> tuple[list[Any], list[Any]]:

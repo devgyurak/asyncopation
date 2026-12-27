@@ -11,7 +11,7 @@ paths:
 # Harness and benchmark rules
 
 - `harness/` is shared by integration tests, e2e and benchmarks: `settings.py` (backend via
-  `ASYNCOPATION_DB`), `catalog/` models, `seed.py` (deterministic dataset), `site/` (Django
+  `ASYNCOPATION_DB`), `catalog/` models, `seed.py` (deterministic dataset), `oracle_listener.py` (Oracle's administrator and listener), `site/` (Django
   site with `/sync`, `/core`, `/aopt` variants of each scenario).
 - `ASYNCOPATION_DB_PROXY` (`pgbouncer-session` / `pgbouncer-transaction` with PostgreSQL, `proxysql` with
   MySQL and MariaDB, issue #89) moves the `default` alias to the proxy's port for `make test-proxy` and
@@ -25,7 +25,7 @@ paths:
   `PG_EXPECTED_COUNTS`.
 - A JSON or text column of a `catalog` model that queries put in `DISTINCT`, `GROUP BY`, `UNION` or `ORDER BY` uses `comparable_json()` or
   `comparable_text()` (`harness/catalog/fields.py`): Oracle refuses its NCLOB there. `makemigrations` writes the field of the current
-  database instead; put the helper back into the migration by hand.
+  database instead; put the helper back into the migration by hand. The same for `db_persist=STORES_GENERATED_COLUMNS` of `Invoice.total`.
 - Changing models or seed sizes changes every expectation: update `EXPECTED_COUNTS` and run the
   full integration suite on all backends.
 - A new benchmark scenario must exist in **all three** variants with identical semantics,

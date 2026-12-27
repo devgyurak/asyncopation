@@ -21,7 +21,7 @@ read from `ASYNCOPATION_DB_ROOT_PASSWORD` when set.
 `ASYNCOPATION_DB_NAME` (the e2e/bench servers point at the test database),
 `ASYNCOPATION_DB_USER` (default `asyncopation`; the e2e lifespan server on MySQL/MariaDB logs in as
 its own `e2e_<epoch>_<hex>` user so its processlist sessions are countable),
-`ASYNCOPATION_ASGI_HANDLER` (`django`: the site runs on Django's ASGI handler, not ours), `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` (the pool's `max_size`; on PostgreSQL it turns on
+`ASYNCOPATION_ASGI_HANDLER` (`django`: the site runs on Django's ASGI handler, not ours), `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` (the pool's `max_size`; on PostgreSQL and Oracle it turns on
 Django's pool too) and `ASYNCOPATION_LOG_LEVEL` (the root logger level, default `WARNING`).
 
 ```bash
@@ -42,12 +42,16 @@ make test-oracle                   # tests/integration, about 40 minutes; one fo
 ```
 
 The run also logs in as `system`, with the password of the test user: it looks at the sessions, and tells the listener how many there are
-(`informed_listener` in `tests/support/oracle_admin.py`). Without that login the run ends with an error before the first test.
+(`informed_listener` in `harness/oracle_listener.py`). Without that login the run ends with an error before the first test.
 
-The service name is `FREEPDB1` (`ASYNCOPATION_ORACLE_SERVICE`; `XEPDB1` for `gvenzl/oracle-xe:21-slim-faststart`).
+The service name is `FREEPDB1` (`ASYNCOPATION_ORACLE_SERVICE`). Oracle 21 has another one, and runs every night in `.github/workflows/oracle.yml`:
+`ASYNCOPATION_ORACLE_IMAGE=gvenzl/oracle-xe:21-slim-faststart ASYNCOPATION_ORACLE_SERVICE=XEPDB1`, for `make oracle-up` and for the tests.
+The harness knows the version by the service: `Invoice.total` is not stored on 21. `SELECT` without `FROM` and `DROP TABLE IF EXISTS` need 23.
 
 There is no separate test database: the tables go into the schema of the user `asyncopation`, because creating a user and a tablespace for them, as
 Django does by default, needs an administrator (`TEST` in `harness/settings.py`). They stay there after a run, and the next one fills them again.
+`make bench` and the API framework examples of `make test-e2e` use the same schema: start a new container (`make db-down`, `make oracle-up`) between them and
+`make test-oracle`.
 
 ## Connection proxies (issue #89)
 PgBouncer 1.26.1 in front of `postgres`, one service per pooling mode (compose profile `proxy`,

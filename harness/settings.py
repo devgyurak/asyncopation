@@ -1,8 +1,8 @@
 """Django settings shared by tests, the e2e site and the benchmark site.
 
 The database is selected through environment variables:
-    ASYNCOPATION_DB       postgresql (default) | mysql | mariadb | oracle (`make oracle-up`; the driver and
-                          the reads so far, issue #157)
+    ASYNCOPATION_DB       postgresql (default) | mysql | mariadb | oracle (`make oracle-up`)
+    ASYNCOPATION_ORACLE_SERVICE  default FREEPDB1 (Oracle 23); XEPDB1 is the service of Oracle XE, version 21
     ASYNCOPATION_DB_NAME  force the database name (e2e/bench server processes point at the test DB)
     ASYNCOPATION_DB_HOST  default 127.0.0.1
     ASYNCOPATION_DB_USER  default asyncopation (the e2e lifespan server on MySQL/MariaDB logs in
@@ -10,7 +10,7 @@ The database is selected through environment variables:
     ASYNCOPATION_CONN_MAX_AGE  Django CONN_MAX_AGE (default 0; the WSGI benchmark keeps connections)
     ASYNCOPATION_ASGI_HANDLER  `django` serves the site with Django's ASGI handler (default: ours, ADR-0018)
     ASYNCOPATION_DB_POOL  the pool's max_size (default: no Django pool, Asyncopation's default size). On
-                          PostgreSQL Django pools too; its MySQL backend has no pool
+                          PostgreSQL and Oracle Django pools too; its MySQL backend has no pool
     ASYNCOPATION_DB_PROXY  unset: connect to the database directly (default) | pgbouncer-session |
                            pgbouncer-transaction (PostgreSQL) | proxysql (MySQL and MariaDB);
                            `make proxy-up` / `make proxysql-up`, issue #89
@@ -58,6 +58,12 @@ if PROXY is not None and VENDOR not in _PROXIES[PROXY]:
         f"ASYNCOPATION_DB_PROXY={PROXY} needs ASYNCOPATION_DB={' or '.join(_PROXIES[PROXY])}"
     )
 
+_ORACLE_SERVICE = os.environ.get("ASYNCOPATION_ORACLE_SERVICE", "FREEPDB1")
+# The two servers we test with, told apart by their service: settings cannot ask one. The self-check of the harness does.
+ORACLE_VERSION = 21 if _ORACLE_SERVICE == "XEPDB1" else 23
+# Oracle stores the value of a generated column from 23.7 on; before, it computes it in every query (`Invoice.total`).
+STORES_GENERATED_COLUMNS = VENDOR != "oracle" or ORACLE_VERSION >= 23
+
 _db: dict[str, Any] = {
     **_BACKENDS[VENDOR],
     "HOST": HOST,
@@ -72,7 +78,7 @@ if PROXY is not None:
 if VENDOR == "oracle":
     # A service name goes into NAME, with the address: with HOST and PORT Django takes NAME for a SID.
     _db.update(
-        NAME=f"{HOST}:{DIRECT_PORT}/{os.environ.get('ASYNCOPATION_ORACLE_SERVICE', 'FREEPDB1')}",
+        NAME=f"{HOST}:{DIRECT_PORT}/{_ORACLE_SERVICE}",
         HOST="",
         PORT="",
         # The tables of the tests go into the schema of the ordinary user: creating a user and a tablespace for them, as
@@ -99,6 +105,8 @@ if _pool:
         _db["OPTIONS"] = {**_db.get("OPTIONS", {}), "pool": _sizes}
     else:
         _db["ASYNCOPATION"] = {"pool": _sizes}
+    if VENDOR == "oracle":  # each of the two has its own key there
+        _db["OPTIONS"] = {"pool": {"min": 1, "max": int(_pool)}}
 
 DATABASES = {"default": _db}
 

@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=39dfa7d00dd4 -->
+<!-- i18n: source=README.md source-sha256=91d3b1c72409 -->
 <div align="center">
 
 <p>
@@ -33,7 +33,7 @@
 </div>
 
 SQL은 여전히 Django가 만든다. Asyncopation은 `sync_to_async`로 스레드를 쓰는 대신 네이티브 async 드라이버(PostgreSQL은
-psycopg 3, MySQL과 MariaDB는 asyncmy)로 실행한다.
+psycopg 3, MySQL과 MariaDB는 asyncmy, Oracle은 python-oracledb)로 실행한다.
 
 ```python
 books = await Book.aobjects.filter(published=True).alist()  # 네이티브 async I/O
@@ -41,14 +41,14 @@ await books[0].afetch("author")  # 이 책들 모두의 저자를 쿼리 한 번
 ```
 
 > [!WARNING]
-> **상태: 알파(alpha).** 읽기, 관계 로드, 쓰기, 삭제, 트랜잭션이 동작하며 PostgreSQL, MySQL, MariaDB에서 Django 자체의
+> **상태: 알파(alpha).** 읽기, 관계 로드, 쓰기, 삭제, 트랜잭션이 동작하며 PostgreSQL, MySQL, MariaDB, Oracle에서 Django 자체의
 > 결과와 비교해 테스트한다. API는 바뀔 수 있다.
 > [알려진 제한](docs/guide/migration-KO.md#알려진-제한)과 [계획](docs/design/plan-KO.md) 참고.
 
 ## 주요 특징
 
 - **정말로 동시에 실행되는 쿼리.** 트랜잭션 밖이라면 `asyncio.gather()` 안의 쿼리는 저마다 풀에서 연결을 하나씩 받는다.
-- **익숙한 ORM 그대로.** 모델, 마이그레이션, 매니저, QuerySet은 그대로이고, 결과는 PostgreSQL, MySQL, MariaDB에서 동기 ORM과
+- **익숙한 ORM 그대로.** 모델, 마이그레이션, 매니저, QuerySet은 그대로이고, 결과는 PostgreSQL, MySQL, MariaDB, Oracle에서 동기 ORM과
   비교해 테스트한다.
 - **숨은 쿼리 없음.** 로드하지 않은 관계는 예외를 낸다. `afetch()`는 결과의 모든 객체에 대해 관계를 쿼리 한 번으로 로드한다.
 - **비동기 트랜잭션.** `async_atomic`은 세이브포인트와 `on_commit`을 지원하고, 블록을 벗어날 Django 자체의 쓰기는 예외를 낸다.
@@ -59,7 +59,7 @@ await books[0].afetch("author")  # 이 책들 모두의 저자를 쿼리 한 번
 **1. 설치한다.** Python 3.12+, Django 6.1(6.1.4 이상), asgiref 3.13+와 ASGI 서버가 필요하다.
 
 ```bash
-pip install "django-asyncopation[postgresql]"  # MySQL과 MariaDB는 [mysql]
+pip install "django-asyncopation[postgresql]"  # MySQL과 MariaDB는 [mysql], Oracle은 [oracle]
 ```
 
 **2. 앱을 추가하고 ASGI 애플리케이션을 감싼다.**
@@ -142,6 +142,7 @@ async def rename(request, pk):
 | [트랜잭션](docs/guide/transactions-KO.md) | `async_atomic`, `on_commit`, 동시성 |
 | [API 프레임워크](docs/guide/api-frameworks-KO.md) | django-modern-rest, django-ninja, django-bolt, adrf. 페이지네이션과 제네릭 뷰용 어댑터 포함 |
 | [MySQL과 MariaDB](docs/guide/mysql-KO.md) | mysqlclient, 옵션, 취소된 문장 |
+| [Oracle](docs/guide/oracle-KO.md) | Thin 모드, 옵션, 취소된 문장, 다른 점 |
 | [커넥션 프록시](docs/guide/proxies-KO.md) | PgBouncer, ProxySQL |
 | [쿼리 관찰하기](docs/guide/observing-KO.md) | 로깅, 메트릭, 인터셉터 |
 | [테스트](docs/guide/testing-KO.md) | 쿼리 수 세기, 테스트 데이터베이스, 데이터베이스 없는 테스트 |
@@ -175,8 +176,9 @@ async def rename(request, pk):
   p95를 줄인 변경 이전에 잰 값이다.
 - 이 측정에서는 대체로 WSGI보다 처리량이 많지만(MySQL의 insert는 예외이고, MySQL에서는 p95도 더 높은 편이다), 그것이 ASGI로 옮길 이유는 아니다. 동기 미들웨어가 없는 사이트여야 하고, CPU가 4개인 머신에서 핸들러를 만들기 전에 쟀을
   때는 WSGI가 더 빨랐다. Asyncopation은 ASGI가 필요한 애플리케이션을 위한 것이다.
+- Oracle에서는 CPU가 4개인 머신에서 쟀으며, Django 자체 풀을 쓰는 Django 비동기 ORM보다 처리량이 1.9-2.6배이고, WSGI와는 비슷하다.
 - 데이터베이스는 같은 머신에서 메모리에만 저장하며 디스크를 기다리지 않게 돌렸으므로, 쓰기는 실제 서버보다 빠르게 나온다.
-- 측정한 머신이 한가하지 않아 실행마다 차이가 크다. 범위, MariaDB 결과, 측정 방법은 [docs/benchmarks.md](docs/benchmarks.md)에 있다(영어).
+- 측정한 머신이 한가하지 않아 실행마다 차이가 크다. 범위, MariaDB와 Oracle 결과, 측정 방법은 [docs/benchmarks.md](docs/benchmarks.md)에 있다(영어).
 
 ## 개발
 

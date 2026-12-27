@@ -76,7 +76,7 @@ Async connections cannot see the sync test transaction, so pytest-django's defau
   is committed once per session. Never write in these tests.
 - Tests that write use `writable_db`; it re-seeds (committed) after the test.
 - `tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` write through their server into a kept database of its own
-  (`test_asyncopation_examples`): unique names (`unique()`), and no assertion about the other rows.
+  (`test_asyncopation_examples`; on Oracle the one schema of all tests): unique names (`unique()`), and no assertion about the other rows.
 - Allowed alternative for write tests: a **scratch-table fixture**. The test creates and drops
   its own table through a `tests/support` helper (e.g. `create_scratch_table` /
   `drop_scratch_table` in `tests/support/drivers/admin.py`, wrapped by the `scratch` fixture in
@@ -141,8 +141,8 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 `tests/support/mysql_reference.py`, against mysqlclient). See the `differential-testing` skill.
 
 ## Backends
-Every integration test must pass on postgresql, mysql, mariadb and oracle (Oracle 23 runs in CI;
-`make test-oracle` locally). Backend-specific behaviour
+Every integration test must pass on postgresql, mysql, mariadb and oracle (Oracle 23 runs in CI for
+every pull request and 21 every night, `make test-oracle` locally; `ORACLE_FROM_23_ONLY` and `ORACLE_BEFORE_23_ONLY` mark what differs). Backend-specific behaviour
 is expressed with parametrize ids or separate tests marked
 `@pytest.mark.skipif(VENDOR != ..., reason=...)` - never with `if` in the test body.
 

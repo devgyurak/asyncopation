@@ -36,6 +36,7 @@ from asyncopation.testing import capture_queries
 from asyncopation.transaction import async_atomic
 from harness.catalog.models import Book
 from harness.settings import VENDOR
+from tests.support.bare_select import SELECT_1
 from tests.support.capture.counts import fresh_capture
 from tests.support.capture.parity import shape
 from tests.support.oracle_admin import end_oracle_session
@@ -142,7 +143,7 @@ def _sync_lose_the_connection(connection: Any) -> None:
 
 def _sync_statement(connection: Any) -> None:
     with connection.cursor() as cursor:
-        cursor.execute("SELECT 1")
+        cursor.execute(SELECT_1)
 
 
 def _sync_block(case: str) -> None:
@@ -191,18 +192,18 @@ async def _our_block(case: str) -> None:
             async with async_atomic(using=ALIAS):
                 await _lose_the_connection()
             if case == "after-nested":
-                await current().fetch_all("SELECT 1", None)
+                await current().fetch_all(SELECT_1, None)
             return
         await _lose_the_connection()
         if case == "statement-uncaught":
-            await current().fetch_all("SELECT 1", None)
+            await current().fetch_all(SELECT_1, None)
         elif case == "stream-uncaught":
-            async with current().stream("SELECT 1", None, 10) as chunks:
+            async with current().stream(SELECT_1, None, 10) as chunks:
                 _ = [chunk async for chunk in chunks]
         elif case in ("statement-caught", "later-statement"):
             for _ in range(2 if case == "later-statement" else 1):
                 with contextlib.suppress(Error, TransactionManagementError):
-                    await current().fetch_all("SELECT 1", None)
+                    await current().fetch_all(SELECT_1, None)
         elif case == "exit-rollback":
             raise ScenarioError("the block fails")
 

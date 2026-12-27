@@ -1,4 +1,6 @@
-"""Prepare the dedicated benchmark database (`bench_asyncopation`) with the seed dataset."""
+"""Prepare the dedicated benchmark database (`bench_asyncopation`) with the seed dataset.
+
+Oracle has none: the tables of the tests, in the schema of the one user, are reset and used."""
 
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ def refuse_proxy() -> None:
 def bench_env(*, conn_max_age: int = 0, pool_size: int | None = None) -> dict[str, str]:
     """`conn_max_age` is for WSGI only: under ASGI every request has a thread of its own, so a kept
     connection is never used again and they pile up; Django's documentation says to disable them
-    there. `pool_size`: the largest size of the pool (Django's on PostgreSQL, and Asyncopation's)."""
+    there. `pool_size`: the largest size of the pool (Django's on PostgreSQL and Oracle, and Asyncopation's)."""
     base = {
         "ASYNCOPATION_DB_NAME": BENCH_DB,
         "ASYNCOPATION_DB_USER": BENCH_DB_USER,

@@ -36,6 +36,7 @@ def test_cancels_leave_no_wrong_answer_no_half_transaction_and_no_call(call, par
     assert storm.damage == {}
     assert storm.cancelled - storm.aimed.total() > 20  # those at random moments
     assert parts - (+storm.aimed).keys() == set()
+    assert parts & (storm.hit - storm.aimed).keys() != set()  # a random one met the call, too
     assert half_done_transactions() == []
 
 

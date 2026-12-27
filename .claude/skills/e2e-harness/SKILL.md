@@ -20,7 +20,8 @@ description: End-to-end tests against a real uvicorn process serving the harness
   returns the server process's registry (`entries`, `server_info`, per-alias `PoolStats`) and the
   wrapper prints `ASYNCOPATION_DIAG sessions before-close=<n> after-shutdown=<n>` around shutdown.
   `ASYNCOPATION_APP_NAME` tags the server's database sessions: an `application_name` counted in
-  `pg_stat_activity` on PostgreSQL; on MySQL/MariaDB (no `application_name`) the server logs in as a
+  `pg_stat_activity` on PostgreSQL; the name of the program in `v$session` on Oracle, read as the
+  administrator of the container; on MySQL/MariaDB (no `application_name`) the server logs in as a
   user created for it (`ASYNCOPATION_DB_USER`, `e2e_<epoch>_<hex>`, granted the test database only,
   dropped after the test; created through the container's root account, password
   `ASYNCOPATION_DB_ROOT_PASSWORD` (default `asyncopation`), since the test account has no GRANT

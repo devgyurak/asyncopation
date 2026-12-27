@@ -436,5 +436,97 @@
         13.2
       ]
     }
-  ]
+  ],
+  "rps_ratios_of_asyncopation": {
+    "asgi-core-pool": {
+      "single": {
+        "median": 2.59,
+        "range": [
+          2.38,
+          3.82
+        ]
+      },
+      "gather": {
+        "median": 2.22,
+        "range": [
+          1.69,
+          2.97
+        ]
+      },
+      "nplus1": {
+        "median": 1.9,
+        "range": [
+          1.76,
+          2.46
+        ]
+      },
+      "write": {
+        "median": 1.93,
+        "range": [
+          1.59,
+          2.33
+        ]
+      }
+    },
+    "asgi-core": {
+      "single": {
+        "median": 29.74,
+        "range": [
+          23.49,
+          36.38
+        ]
+      },
+      "gather": {
+        "median": 27.66,
+        "range": [
+          19.03,
+          33.93
+        ]
+      },
+      "nplus1": {
+        "median": 19.52,
+        "range": [
+          18.24,
+          22.05
+        ]
+      },
+      "write": {
+        "median": 17.21,
+        "range": [
+          13.69,
+          20.99
+        ]
+      }
+    },
+    "wsgi": {
+      "single": {
+        "median": 0.97,
+        "range": [
+          0.97,
+          1.21
+        ]
+      },
+      "gather": {
+        "median": 0.92,
+        "range": [
+          0.73,
+          0.95
+        ]
+      },
+      "nplus1": {
+        "median": 1.0,
+        "range": [
+          0.93,
+          1.29
+        ]
+      },
+      "write": {
+        "median": 0.99,
+        "range": [
+          0.75,
+          1.18
+        ]
+      }
+    }
+  }
 }

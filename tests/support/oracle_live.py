@@ -9,7 +9,7 @@ import random
 import secrets
 import time
 from collections import Counter
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -368,11 +368,12 @@ class Admin:
 
 @dataclass
 class Storm:
-    """What many cancels at random moments left behind."""
+    """What many cancels left behind."""
 
     cancelled: int = 0
     kept: int = 0
     hit: Counter[str] = field(default_factory=Counter)  # the call under way when the cancel came
+    aimed: Counter[str] = field(default_factory=Counter)  # those that were meant for this call
     wrong_answers: list[Any] = field(default_factory=list)
     slow: list[float] = field(default_factory=list)
     other_errors: list[str] = field(default_factory=list)
@@ -383,21 +384,39 @@ class Storm:
     @property
     def damage(self) -> dict[str, Any]:
         """Everything but the counts of cancels, of what they hit and of the connections they left open, where it is not empty."""
-        counts = ("cancelled", "kept", "hit")
+        counts = ("cancelled", "kept", "hit", "aimed")
         return {name: value for name, value in vars(self).items() if name not in counts and value}
 
 
 class _Watched:
-    """A borrowed connection that knows which of its methods was called last."""
+    """A borrowed connection that knows which of its methods was called last. When that is ``aim``, the task is
+    cancelled in the next step of the loop: the call has begun, and nothing of its answer was read."""
 
-    def __init__(self) -> None:
+    def __init__(self, times: int, aim: str | None = None) -> None:
         self.connection: Any = None
         self.session: Any = None
+        self.task: Any = None
+        self.times = times
+        self.aim = aim
+        self.cancelled_at: float | None = None
         self.under_way = "borrow"
 
-    def __getattr__(self, name: str) -> Any:
+    def now(self, name: str) -> None:
         self.under_way = name
+        if name == self.aim and self.cancelled_at is None:
+            self.cancelled_at = time.perf_counter()
+            asyncio.get_running_loop().call_soon(self.cancel)
+
+    def __getattr__(self, name: str) -> Any:
+        self.now(name)
         return getattr(self.connection, name)
+
+    def cancel(self) -> None:
+        """``times`` cancels, one in each step of the loop, until the task has ended."""
+        if self.times > 0 and self.task.cancel():
+            self.times -= 1
+            self.cancelled_at = self.cancelled_at or time.perf_counter()
+            asyncio.get_running_loop().call_soon(self.cancel)
 
 
 def _collect_reports(storm: Storm) -> None:
@@ -412,10 +431,17 @@ def _collect_reports(storm: Storm) -> None:
 
 
 async def cancel_storm(
-    call: str, *, times: int, count: int = 240, reconnect: bool = False, health_checks: bool = False
+    call: str,
+    *,
+    times: int,
+    count: int = 240,
+    aims: Iterable[str] = (),
+    reconnect: bool = False,
+    health_checks: bool = False,
 ) -> Storm:
-    """Eight tasks share four connections. Each runs ``call``, is cancelled at a random moment, and asks a question of its
-    own afterwards. ``reconnect``: each borrow opens a connection."""
+    """Eight tasks share four connections. Each runs ``call``, is cancelled at a random moment unless it has ended by then,
+    and asks a question of its own afterwards. With ``aims``, every fourth ``call`` is cancelled in the next of these
+    methods instead, since the random moments may miss a short one. ``reconnect``: each borrow opens a connection."""
     storm = Storm()
     _collect_reports(storm)
     moments = random.Random(f"{call} {times}")
@@ -423,16 +449,17 @@ async def cancel_storm(
     settings["ASYNCOPATION"] = {"pool": {"max_size": 4}}
     driver = OracleDriver.from_settings("default", settings, use_tz=True)
     await driver.open()
+    targets = itertools.cycle(sorted(aims) or [None])
 
-    async def run(number: int) -> None:
-        watched: Any = _Watched()
+    async def run(number: int, watched: Any) -> None:
         try:
             async with driver.connection() as connection:
                 watched.connection, watched.session = connection, connection._session
                 await CALLS[call](watched, number)
-                watched.under_way = "return"
+                watched.now("return")
         except asyncio.CancelledError:
             storm.hit[watched.under_way] += 1
+            storm.aimed[watched.under_way] += watched.under_way == watched.aim
             storm.kept += watched.session is not None and watched.session.connected
             raise
 
@@ -440,16 +467,22 @@ async def cancel_storm(
         for number in numbers:
             if reconnect:
                 grow_old(driver, 10_000)
-            task = asyncio.create_task(run(number))
-            await asyncio.sleep(
-                moments.choice([0, moments.uniform(0, 0.004), moments.uniform(0, 0.03)])
-            )
-            started = time.perf_counter()
-            for _ in range(times):
+            watched = _Watched(times, next(targets) if number % 4 == 0 else None)
+            task = watched.task = asyncio.create_task(run(number, watched))
+            try:
+                # Waits also when the call has ended: others then get a connection before their cancel comes.
+                if watched.aim is None:
+                    await asyncio.sleep(
+                        moments.choice([0, moments.uniform(0, 0.004), moments.uniform(0, 0.03)])
+                    )
+                    watched.cancel()
+                outcome = (await asyncio.gather(task, return_exceptions=True))[0]
+            except asyncio.CancelledError:  # another worker failed
                 task.cancel()
-                await asyncio.sleep(0)
-            outcome = (await asyncio.gather(task, return_exceptions=True))[0]
-            if (took := time.perf_counter() - started) > 1:
+                await asyncio.gather(task, return_exceptions=True)
+                raise
+            ended = time.perf_counter()
+            if (took := ended - (watched.cancelled_at or ended)) > 1:
                 storm.slow.append(took)
             if isinstance(outcome, asyncio.CancelledError):
                 storm.cancelled += 1

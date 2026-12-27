@@ -58,6 +58,8 @@ IN_TRANSACTION_SQL = {
     ),
     # MariaDB ships with `performance_schema` off; its session variable says the same.
     "mariadb": "SELECT @@in_transaction",
+    # A transaction that has only read has no id.
+    "oracle": "SELECT NVL2(DBMS_TRANSACTION.LOCAL_TRANSACTION_ID, 1, 0) FROM DUAL",
 }[VENDOR]
 PROCESSLIST = (
     "performance_schema.processlist" if VENDOR == "mysql" else "information_schema.processlist"
@@ -109,13 +111,16 @@ async def backend_id(executor: Any) -> int:
 
 
 def pinned_client(executor: Any) -> Any:
-    """The driver's own connection object (psycopg or asyncmy) under a pinned executor: the
+    """The driver's own connection object (psycopg, asyncmy, our session on Oracle) under a pinned executor: the
     client connection, which a backend id does not identify behind a pooler (issue #89)."""
-    return executor._connection._raw  # both drivers' connection wrappers keep it there
+    connection = executor._connection
+    if VENDOR == "oracle":
+        return connection._session  # says itself whether it is connected
+    return connection._raw  # the other drivers' connection wrappers keep it there
 
 
 def client_is_open(raw: Any) -> bool:
-    """Not closed by the driver: psycopg's `closed` false, asyncmy's `connected` true."""
+    """Not closed by the driver: psycopg's `closed` false, `connected` true for asyncmy and our session on Oracle."""
     return not (bool(getattr(raw, "closed", False)) or getattr(raw, "connected", True) is False)
 
 
@@ -219,7 +224,11 @@ async def backend_ends(backend: int, *, within: float = SESSIONS_SETTLE_WITHIN) 
 
 
 async def terminate_backend(backend: int) -> bool:
-    """End a server session from the admin connection (`pg_terminate_backend` / `KILL`)."""
+    """End a server session from the admin connection (`pg_terminate_backend` / `KILL` / `DISCONNECT SESSION`)."""
+    if VENDOR == "oracle":
+        from tests.support.oracle_admin import end_oracle_session
+
+        return await end_oracle_session(backend)
     if IS_MYSQL_FAMILY:
         from tests.support import mysql_env
 

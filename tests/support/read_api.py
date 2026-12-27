@@ -63,6 +63,10 @@ class Reading:
     def error_type(self) -> str | None:
         return None if self.error is None else self.error[0]
 
+    @property
+    def message(self) -> str:
+        return "" if self.error is None else self.error[1]
+
 
 @dataclass(frozen=True)
 class Pair:
@@ -72,6 +76,12 @@ class Pair:
     @property
     def agree(self) -> bool:
         return self.sync == self.async_
+
+    @property
+    def refused_by_the_database(self) -> bool:
+        """Two equal errors of the server compare nothing. `NotSupportedError` is Django's own, raised before it asks."""
+        name = self.sync.error_type or ""
+        return name.startswith("django.db.utils.") and not name.endswith(".NotSupportedError")
 
 
 def _error(exc: BaseException) -> tuple[str, str]:
@@ -410,6 +420,7 @@ _SESSION_ID_SQL = {
     "postgresql": "pg_backend_pid()",
     "mysql": "CONNECTION_ID()",
     "mariadb": "CONNECTION_ID()",
+    "oracle": "SYS_CONTEXT('USERENV', 'SID')",
 }
 
 

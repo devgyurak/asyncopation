@@ -13,9 +13,11 @@ from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, Pub
 from tests.support.backends import (
     CANCELLED_STATEMENT_RUNS_ON,
     CLIENT_BOUND_TO_BACKEND,
+    EMPTY_SELECT_LIST_REFUSED,
     NO_SERVER_SIDE_CANCEL_ONLY,
     POSTGRESQL_ONLY,
     SERVER_SIDE_CANCEL_ONLY,
+    SLICED_LOCKS_ONLY,
 )
 from tests.support.manager_models import attach_pass_through, pass_through_calls, restore_aobjects
 from tests.support.read_api import (
@@ -69,14 +71,16 @@ from tests.support.strategies import (
     annotated_spec,
     build_queryset,
     combined_spec,
+    counted_queryset_specs,
     deferred_spec,
     get_queryset_specs,
     read_queryset_specs,
 )
+from tests.support.unions import union_of
 
 
 def _union():
-    return Book.objects.filter(pk__lt=10).union(Book.objects.filter(pk__gt=5))
+    return union_of(Book.objects.filter(pk__lt=10), Book.objects.filter(pk__gt=5))
 
 
 def _sliced():
@@ -168,7 +172,7 @@ async def test_aget_with_several_matches_reports_the_row_count_in_the_message(as
 async def test_aget_of_a_combinator_without_filters_matches_sync(async_env, book_pk):
     # given
     def build():
-        return Book.objects.filter(pk=book_pk).union(Book.objects.filter(pk=book_pk))
+        return union_of(Book.objects.filter(pk=book_pk), Book.objects.filter(pk=book_pk))
 
     # when
     pair = await compare(build, "aget")
@@ -394,9 +398,10 @@ async def test_aexists_matches_sync(async_env, build):
 
 
 # -- in async_atomic, in a pin alone, outside a pin ------------------------------------------------
+LOCKING_READS = ["acount", pytest.param("aexists", marks=SLICED_LOCKS_ONLY)]
 
 
-@pytest.mark.parametrize("op", ["acount", "aexists"])
+@pytest.mark.parametrize("op", LOCKING_READS)
 async def test_a_locking_read_in_async_atomic_matches_sync_in_a_transaction(async_env, op):
     # when
     pair = await compare_in_transaction(locked_sliced, op)
@@ -405,7 +410,7 @@ async def test_a_locking_read_in_async_atomic_matches_sync_in_a_transaction(asyn
     assert pair.async_ == pair.sync
 
 
-@pytest.mark.parametrize("op", ["acount", "aexists"])
+@pytest.mark.parametrize("op", LOCKING_READS)
 async def test_a_locking_read_inside_a_pin_alone_returns_the_sync_value_of_a_transaction(
     async_env, op
 ):
@@ -416,7 +421,7 @@ async def test_a_locking_read_inside_a_pin_alone_returns_the_sync_value_of_a_tra
     assert (pair.async_.value, pair.async_.error) == (pair.sync.value, pair.sync.error)
 
 
-@pytest.mark.parametrize("op", ["acount", "aexists"])
+@pytest.mark.parametrize("op", LOCKING_READS)
 async def test_a_locking_read_inside_a_pin_alone_runs_only_the_read(async_env, op):
     # when
     pair = await compare_in_pin(locked_sliced, op)
@@ -992,13 +997,36 @@ async def test_a_combined_queryset_of_a_fixed_shape_matches_sync(async_env, spec
 # -- random QuerySets -----------------------------------------------------------------------------
 
 
-@given(spec=read_queryset_specs())
+def _aggregates_alone():
+    return Book.objects.annotate(n=Count("tags")).values("n")
+
+
+@POSTGRESQL_ONLY
+async def test_acount_of_aggregates_alone_matches_sync(async_env):
+    # when
+    pair = await compare(_aggregates_alone, "acount")
+    # then
+    assert pair.sync.error is None
+    assert pair.async_ == pair.sync
+
+
+@EMPTY_SELECT_LIST_REFUSED
+async def test_acount_of_aggregates_alone_is_refused_as_in_django(async_env):
+    # when: Django counts a subquery without a column
+    pair = await compare(_aggregates_alone, "acount")
+    # then
+    assert pair.refused_by_the_database
+    assert pair.async_ == pair.sync
+
+
+@given(spec=counted_queryset_specs())
 async def test_acount_of_random_querysets_matches_sync(async_env, spec: QuerySetSpec):
     # given
     build = partial(build_queryset, spec)
     # when
     pair = await compare(build, "acount")
     # then
+    assert not pair.refused_by_the_database
     assert pair.async_ == pair.sync
 
 
@@ -1009,6 +1037,7 @@ async def test_afirst_of_random_querysets_matches_sync(async_env, spec: QuerySet
     # when
     pair = await compare(build, "afirst")
     # then
+    assert not pair.refused_by_the_database
     assert pair.async_ == pair.sync
 
 
@@ -1019,6 +1048,7 @@ async def test_aexists_of_random_querysets_matches_sync(async_env, spec: QuerySe
     # when
     pair = await compare(build, "aexists")
     # then
+    assert not pair.refused_by_the_database
     assert pair.async_ == pair.sync
 
 
@@ -1029,6 +1059,7 @@ async def test_aget_by_pk_of_random_querysets_matches_sync(async_env, book_pk, s
     # when
     pair = await compare(build, "aget", pk=book_pk)
     # then
+    assert not pair.refused_by_the_database
     assert pair.async_ == pair.sync
 
 
@@ -1041,4 +1072,5 @@ async def test_aget_by_a_non_unique_filter_of_random_querysets_matches_sync(
     # when
     pair = await compare(build, "aget", pages__gte=pages)
     # then
+    assert not pair.refused_by_the_database
     assert pair.async_ == pair.sync

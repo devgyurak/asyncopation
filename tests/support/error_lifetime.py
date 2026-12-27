@@ -276,6 +276,7 @@ LONG_STREAM_SQL = {
         "SELECT REPEAT('x', 10000) FROM n JOIN (SELECT 1 FROM n LIMIT 20) AS m"
     ),
     "mariadb": "SELECT REPEAT('x', 10000) FROM seq_1_to_20000",
+    "oracle": "SELECT RPAD('x', 4000, 'x') FROM DUAL CONNECT BY LEVEL <= 50000",
 }[VENDOR]
 
 SCENARIOS: dict[str, Scenario] = {

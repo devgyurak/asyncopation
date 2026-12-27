@@ -24,6 +24,7 @@ from django.db.models.functions import RowNumber
 from django.db.models.lookups import GreaterThan
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
+from tests.support.unions import union_of
 
 type QueryBuilder = Callable[[], Any]
 
@@ -38,7 +39,7 @@ QUERIES: dict[str, QueryBuilder] = {
     "slice-head": lambda: Book.objects.order_by("-pages")[:5].query,
     "distinct": lambda: Book.objects.filter(tags__isnull=False).distinct().query,
     "values-distinct": lambda: Book.objects.values("author").distinct().query,
-    "union": lambda: Book.objects.filter(pk__lt=10).union(Book.objects.filter(pk__gt=5)).query,
+    "union": lambda: union_of(Book.objects.filter(pk__lt=10), Book.objects.filter(pk__gt=5)).query,
     "empty-in": lambda: Book.objects.filter(pk__in=[]).query,
     "empty-none": lambda: Book.objects.none().query,
     "no-match": lambda: Book.objects.filter(title="missing").query,
@@ -59,9 +60,10 @@ QUERIES: dict[str, QueryBuilder] = {
         Book.objects.annotate(x=F("pages") % 7).values("x").annotate(n=Count("pk")).query
     ),
     "annotated-union": lambda: (
-        Book.objects.annotate(n=Count("tags"))
-        .union(Book.objects.annotate(n=Count("tags")).filter(pk__lt=5))
-        .query
+        union_of(
+            Book.objects.annotate(n=Count("tags")),
+            Book.objects.annotate(n=Count("tags")).filter(pk__lt=5),
+        ).query
     ),
     # An aggregate used directly as a condition: the WHERE clause moves to HAVING.
     "filter-on-an-aggregate-expression": lambda: (
@@ -69,8 +71,7 @@ QUERIES: dict[str, QueryBuilder] = {
     ),
     # Rows are counted through a subquery whose columns come from the annotated `values()`.
     "union-of-annotated-values": lambda: (
-        Book.objects.annotate(x=Value(1))
-        .union(Book.objects.annotate(x=Value(2)))
+        union_of(Book.objects.annotate(x=Value(1)), Book.objects.annotate(x=Value(2)))
         .values("title", "x")
         .query
     ),

@@ -73,7 +73,9 @@ jobs:
     name: oracle (23)
     runs-on: ubuntu-latest
     needs: check
-    timeout-minutes: 15
+    timeout-minutes: 45
+    env:
+      HYPOTHESIS_PROFILE: ci
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7

@@ -106,6 +106,19 @@ def test_a_statement_is_judged_by_what_it_does(statement, kind):
         ("SELECT VERSION()", ""),
         ("SELECT oid FROM pg_type", ""),
         ("SELECT 1 FROM information_schema.tables", ""),
+        ("SELECT 1 FROM DUAL WHERE x", ""),
+        ("SELECT 1 FROM dual_use", "dual_use"),
+        ("SELECT 1 FROM dual_use, t", "dual_use"),
+        ("SELECT 1 FROM DUAL WHERE EXISTS (SELECT 1 FROM t)", "t"),
+        ("SELECT 1 FROM DUAL WHERE EXISTS (SELECT 1 FROM DUAL)", ""),
+        ("SELECT 1 FROM DUAL, t", "t"),
+        ("SELECT 1 FROM DUAL d,t", "t"),
+        ("SELECT 1 FROM DUAL CROSS JOIN t", "t"),
+        ("SELECT 1 FROM DUAL d LEFT OUTER JOIN t ON 1 = 1", "t"),
+        ("SELECT 1 FROM DUAL d NATURAL LEFT OUTER JOIN t", "t"),
+        ("SELECT 1 FROM DUAL, DUAL d2, t", "t"),
+        # Much white space has to stay cheap: this case took minutes with a pattern that goes back over it.
+        pytest.param(f"SELECT 1 FROM DUAL{' ' * 500_000}", "", id="dual-before-much-white-space"),
     ],
 )
 def test_the_table_of_a_read_is_its_first_one(statement, table):

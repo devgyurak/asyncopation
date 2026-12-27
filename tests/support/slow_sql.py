@@ -13,6 +13,7 @@ import uuid
 from django.db import connection
 
 from harness.settings import PROXY, VENDOR
+from tests.support.oracle_sleep import SLEEP_FUNCTION
 from tests.support.seeded import in_sync
 
 SLEEP_SECONDS = 3  # long enough that three statements started together overlap with a wide margin
@@ -22,6 +23,8 @@ _SLEEP_SQL = {
     # call sits directly in the predicate (once per scanned row).
     "mysql": f"SLEEP({SLEEP_SECONDS}) = 0",
     "mariadb": f"SLEEP({SLEEP_SECONDS}) = 0",
+    # Oracle sleeps in a procedure only: `oracle_sleep.create_sleep()` makes this function of it.
+    "oracle": f"{SLEEP_FUNCTION}({SLEEP_SECONDS}) = 0",
 }
 
 
@@ -32,7 +35,7 @@ def new_token() -> str:
 
 def sleep_sql(token: str) -> str:
     """A WHERE clause that sleeps `SLEEP_SECONDS` per scanned row and carries `token`."""
-    return f"{_SLEEP_SQL[VENDOR]} AND '{token}' <> ''"
+    return f"{_SLEEP_SQL[VENDOR]} AND '{token}' IS NOT NULL"
 
 
 # Statements other sessions are running whose text contains a marker (the probe's own is excluded).
@@ -56,7 +59,11 @@ async def statements_running(token: str) -> int:
     """How many statements carrying `token` other sessions are running on the server now.
 
     Behind a connection proxy (issue #89) the server is observed over a direct connection, never
-    through the proxy under test."""
+    through the proxy under test. On Oracle an ordinary user does not see the sessions."""
+    if VENDOR == "oracle":
+        from tests.support.oracle_admin import oracle_statements_running
+
+        return await oracle_statements_running(token)
     if PROXY is not None:
         from tests.support.live_backend import admin_scalar
 

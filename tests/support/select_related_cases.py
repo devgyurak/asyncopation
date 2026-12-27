@@ -11,6 +11,7 @@ from tests.support.differential import DifferentialResult, Outcome, run_differen
 from tests.support.evaluators import Evaluator
 from tests.support.snapshot import Snapshot, related_snapshot
 from tests.support.strategies import ROOTS
+from tests.support.unions import union_of
 
 
 def none_depths(outcome: Outcome, *path: str) -> frozenset[int]:
@@ -48,7 +49,7 @@ def annotation_set_flags(outcome: Outcome, name: str) -> frozenset[bool]:
 
 def union_then_select_related() -> QuerySet[Any]:
     """select_related after a union (Django refuses it while building: NotSupportedError)."""
-    union = Book.objects.filter(pk__lt=5).union(Book.objects.filter(pk__gt=95))
+    union = union_of(Book.objects.filter(pk__lt=5), Book.objects.filter(pk__gt=95))
     return union.select_related("author")
 
 

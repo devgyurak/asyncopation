@@ -20,6 +20,7 @@ from django.db import DatabaseError, IntegrityError, connections
 from asyncopation._django.oracle_params import BoundVar
 from asyncopation.drivers.oracle import OracleDriver
 from harness.catalog.models import Book
+from tests.support.oracle_admin import admin_login
 from tests.support.oracle_fakes import calls_under_way, grow_old
 
 TABLE = f"ASYNCOPATION_LIVE_{secrets.token_hex(4).upper()}"
@@ -301,38 +302,36 @@ CALLS: dict[str, _Call] = {
 }
 
 
-class Admin:
-    """The server's own view, through connections of its administrator.
+def _user() -> str:
+    return connections.settings["default"]["USER"].upper()
 
-    A cancel that is not answered in time costs a connection. A storm of them opens more than the server has processes for by
-    the count of its listener, which is a minute old: it then refuses connections (DPY-6000, ORA-12516) although the old ones
-    are gone. ``ALTER SYSTEM REGISTER`` tells it the present count."""
+
+class Admin:
+    """The server's own view, through a connection of its administrator."""
 
     def __init__(self) -> None:
-        self._root: Any = None
         self._database: Any = None
-        self._task: asyncio.Task[None] | None = None
+        self._others: set[Any] = set()
 
     async def __aenter__(self) -> Admin:
-        address, service = connections.settings["default"]["NAME"].rsplit("/", 1)
-        login = {"user": "system", "password": connections.settings["default"]["PASSWORD"]}
-        self._root = await oracledb.connect_async(
-            **login, dsn=f"{address}/{service.removesuffix('PDB1')}"
+        self._database = await oracledb.connect_async(
+            **admin_login(), dsn=connections.settings["default"]["NAME"]
         )
-        self._database = await oracledb.connect_async(**login, dsn=f"{address}/{service}")
-        await self._root.execute("ALTER SYSTEM REGISTER")
-        self._task = asyncio.create_task(self._keep_the_listener_informed())
+        self._others = await self._sessions()
         return self
 
-    async def _keep_the_listener_informed(self) -> None:
-        while True:
-            await asyncio.sleep(0.2)
-            await self._root.execute("ALTER SYSTEM REGISTER")
+    async def _sessions(self) -> set[Any]:
+        return set(
+            await self._database.fetchall(
+                "SELECT sid, serial# FROM v$session WHERE username = :1", [_user()]
+            )
+        )
 
     async def wait_for_a_lock_wait(self) -> None:
         for _ in range(500):
             if await self._database.fetchall(
-                "SELECT 1 FROM v$session WHERE username = 'ASYNCOPATION' AND event LIKE 'enq: TX%'"
+                "SELECT 1 FROM v$session WHERE username = :1 AND event LIKE 'enq: TX%'",
+                [_user()],
             ):
                 return
             await asyncio.sleep(0.02)
@@ -344,22 +343,15 @@ class Admin:
         )
 
     async def sessions_left(self) -> int:
-        """The sessions of the tests that have not ended 5 s after the last one was closed."""
+        """The sessions opened since the beginning that have not ended 5 s after the last one was closed."""
         for _ in range(50):
-            ((count,),) = await self._database.fetchall(
-                "SELECT COUNT(*) FROM v$session WHERE username = 'ASYNCOPATION'"
-            )
-            if not count:
+            left = await self._sessions() - self._others
+            if not left:
                 return 0
             await asyncio.sleep(0.1)
-        return count
+        return len(left)
 
     async def __aexit__(self, *exc_info: object) -> None:
-        assert self._task is not None
-        self._task.cancel()
-        await asyncio.gather(self._task, return_exceptions=True)
-        await self._root.execute("ALTER SYSTEM REGISTER")
-        await self._root.close()
         await self._database.close()
 
 

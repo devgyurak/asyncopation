@@ -66,6 +66,7 @@ from harness.catalog.models import (
     Restaurant,
     Tag,
 )
+from harness.settings import VENDOR
 from tests.support.alist_cases import ALIAS
 from tests.support.compile_wrappers import make_wrapper
 from tests.support.read_api import SYNC_NAMES, Reading, async_reading, sync_reading
@@ -187,7 +188,7 @@ QUERIES: dict[str, Query] = {
     ),
     "foreign-key-to-a-field": Query(
         lambda v: Passport.objects.filter(author=v("email")),
-        ({"email": "author-0@example.com"}, {"email": "author-1@example.com"}, {"email": ""}),
+        tuple({"email": f"author-{n}@example.com"} for n in (0, 1, 3)),
         2,
     ),
     "join": Query(
@@ -326,6 +327,13 @@ ZOO_FIELDS = (
     "ip",
     "nullable_char",
 )
+EMPTY_KEY = Query(
+    lambda v: Passport.objects.filter(author=v("email")),
+    ({"email": "author-0@example.com"}, {"email": ""}, {"email": "author-1@example.com"}),
+    2,
+)
+# Django compares the text of an NCLOB through `DBMS_LOB.SUBSTR`, which fails for every row when one has more than 4000 bytes.
+COMPARED_ZOO_FIELDS = tuple(name for name in ZOO_FIELDS if (VENDOR, name) != ("oracle", "text"))
 
 
 async def zoo_query(field: str) -> Query:
@@ -333,7 +341,8 @@ async def zoo_query(field: str) -> Query:
 
     def values() -> list[Any]:
         rows = FieldZoo.objects.order_by("pk").values_list(field, flat=True)
-        return [value for value in rows if value is not None]
+        nothing = (None, "") if VENDOR == "oracle" else (None,)  # `""` is NULL there
+        return [value for value in rows if value not in nothing]
 
     found = await in_sync(values)
     return Query(

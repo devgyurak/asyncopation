@@ -60,6 +60,7 @@ def django_db_setup(
     keepdb = django_db_keepdb and not django_db_createdb
     with django_db_blocker.unblock():
         config = setup_databases(verbosity=0, interactive=False, keepdb=keepdb, aliases={"default"})
+        _create_functions()
     yield
     with django_db_blocker.unblock():
         try:
@@ -69,6 +70,16 @@ def django_db_setup(
         finally:
             if not keepdb:  # also when releasing timed out: the drop then reports what is left
                 teardown_databases(config, verbosity=0)
+
+
+def _create_functions() -> None:
+    """What the slow statements of the tests call and Oracle does not have."""
+    from harness.settings import VENDOR
+
+    if VENDOR == "oracle":
+        from tests.support.oracle_sleep import create_sleep
+
+        create_sleep()
 
 
 def _release_proxy_servers() -> None:

@@ -350,7 +350,10 @@ _TABLE = re.compile(r"\b(?:FROM|UPDATE|INTO)\s+[`\"]?(\w+)[`\"]?", re.IGNORECASE
 
 
 def statement_shape(sql: str) -> tuple[str, str | None]:
-    """``(verb, first table)`` of a statement: ``("DELETE", "catalog_rim")``, ``("BEGIN", None)``."""
+    """``(verb, first table)`` of a statement: ``("DELETE", "catalog_rim")``, ``("BEGIN", None)``.
+
+    Oracle has no RELEASE SAVEPOINT: Django logs a comment for it, `-- RELEASE SAVEPOINT ... (faked)`."""
+    sql = sql.removeprefix("-- ")
     words = sql.split(None, 1)
     match = _TABLE.search(sql)
     return (words[0].upper() if words else "", match.group(1) if match else None)

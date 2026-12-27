@@ -24,6 +24,7 @@ from tests.support.differential import (
 from tests.support.evaluators import ASYNCOPATION, Evaluator
 from tests.support.seeded import books_manager_of, in_sync
 from tests.support.slow_sql import new_token, sleep_sql, statements_running
+from tests.support.unions import union_of
 
 ALIAS = "default"
 
@@ -230,7 +231,7 @@ async def concurrent_alists_on_one_wrapper() -> SharedWrapperOutcome:
 
 
 def _union_values() -> QuerySet[Book]:
-    union = Book.objects.filter(pk__lt=5).union(Book.objects.filter(pk__gt=40))
+    union = union_of(Book.objects.filter(pk__lt=5), Book.objects.filter(pk__gt=40))
     return union.values("title").order_by("pages", "pk")
 
 

@@ -580,7 +580,8 @@ class Houseboat(Vessel, Cabin):
 
 class StallManager(models.Manager):
     def get_queryset(self) -> models.QuerySet[Any]:
-        return super().get_queryset().filter(market__name__gt="")
+        # Every stall, on Oracle too: nothing is greater than `""` there.
+        return super().get_queryset().filter(market__name__isnull=False)
 
 
 class Stall(models.Model):

@@ -81,9 +81,10 @@ Option C.
      passed, or not, depending on the moment. From the end of the test on a cancel, also one that a `TaskGroup` sends, is raised after the call that it meets. A task that does not end within 5 s of its
      cancel fails the test, by name, which is also logged: `asyncio.run()` waits for such a task without a limit, as in any async test, so the runner may never print it. After that
      a query in the event loop of the test raises, so nothing that comes still later, such as an async generator that is finished when the loop is closed, can commit. Where the runner has the test run in its own
-     event loop, which goes on, this holds for what the test left behind (a callback of a future that is done later), and not for the rest.
+     event loop, which goes on, this holds for what the test left behind (a callback of a future that is done later), and not for the rest. It is known by its Context, so what an application leaves behind that `ApplicationCommunicator` runs, in an empty one, is not
+     noticed there.
      When several of these steps fail, the first error counts, usually the one of the test, and the others are its notes. A skip is no error: what fails after it is reported, and a skip in `asyncTearDown()` does not hide a failed test. `rollback_timeout` of the class is the `timeout` of `rolled_back()`.
-     It overrides `__call__()`, `debug()`, `setUpClass()` and the two helpers named below only. `setUpClass()` calls `asyncopation.configure()` when `DATABASES` has changed since the last call, and once more with the `override_settings()` of the class. From there to the end
+     It overrides `__call__()`, `debug()`, `setUpClass()` and the two helpers named below only. `setUpClass()` calls `asyncopation.configure()` when `DATABASES` has changed since the last call, and once more with the `override_settings()` of the class; when that is refused, because a pool is open, `tearDownClass()` ends the transactions of Django, which the runner would leave open. From there to the end
      of the class Decision 8 holds for Django's connection, so a factory in `setUp()`, `setUpTestData()` or `fixtures` raises instead of writing rows that the test does not see. A
      synchronous test method raises `TypeError`. `assertNumQueries()` and `captureOnCommitCallbacks()` raise and name `assert_num_queries()` and Decision 3.
    - **What it does not cover raises, instead of committing.** While it is open, a query of Asyncopation on a configured alias that was not named raises `RuntimeError`, and so does one on

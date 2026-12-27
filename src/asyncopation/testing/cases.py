@@ -52,7 +52,11 @@ class RollbackTestCase(TestCase):
         cls.addClassCleanup(configure_if_changed)  # after those of Django: its settings are back
         cls.enterClassContext(as_if_in_a_block(cls._rolled_back_aliases()))
         super().setUpClass()
-        configure_if_changed()  # with the override_settings() of the class
+        try:
+            configure_if_changed()  # with the override_settings() of the class
+        except BaseException:  # a pool is open, for example
+            super().tearDownClass()  # the runner does not call it: Django's transactions would stay open
+            raise
 
     def __call__(self, result: Any = None) -> None:
         with self._in_one_transaction():
@@ -146,20 +150,18 @@ async def _afterwards(step: Callable[[], Awaitable[None]], name: str) -> AsyncGe
         if is_a_skip(exc):
             await step()
             raise
+        task = asyncio.current_task()
+        assert task is not None
+        cancels = task.cancelling()  # the test may have caught some
         try:
             await step()
         except BaseException as failure:  # those of pytest are no Exception
-            if _stops_the_run(failure):
+            if isinstance(failure, KeyboardInterrupt | SystemExit | GeneratorExit) or (
+                # one that the code itself raised, by awaiting a task that was cancelled for example, is none
+                isinstance(failure, asyncio.CancelledError) and task.cancelling() > cancels
+            ):
                 failure.add_note(f"the test had raised {exc!r}")
                 raise
             exc.add_note(f"{name} also raised {failure!r}")
         raise
     await step()
-
-
-def _stops_the_run(exc: BaseException) -> bool:
-    """Not a ``CancelledError`` that the code itself raised, by awaiting a task that was cancelled for example."""
-    task = asyncio.current_task()
-    return isinstance(exc, KeyboardInterrupt | SystemExit | GeneratorExit) or (
-        isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling() > 0
-    )

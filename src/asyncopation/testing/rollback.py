@@ -94,10 +94,12 @@ class rolled_back:
         transaction and fail a test that passed (``RollbackDriver.unit()``)."""
         loop = asyncio.get_running_loop()
         registry.end_test(loop)
+        drivers = [one.driver for one in self._held or []]
+        for driver in drivers:
+            driver.test_ended()
         # The pools of other aliases, which setup() in the test may have opened, have tasks too.
         others = registry.not_rolled_back(loop)
         problems = await asyncio.shield(close_entries(others, loop.time() + DEFAULT_TIMEOUT))
-        drivers = [one.driver for one in self._held or []]
 
         def running() -> set[asyncio.Task[Any]]:
             """Without the helpers of the driver: they end before the task that they work for."""
@@ -181,6 +183,12 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
                     f"{alias!r} was closed, or rolled back by another task, while rolled_back() was being entered"
                 )
             _check_nothing_runs()
+            registry.put_in_front(alias, loop, driver)
+            try:
+                _check_nothing_runs()  # what another thread began meanwhile; from now on it is refused
+            except BaseException:
+                registry.take_away(alias, loop)
+                raise
         except BaseException:
             await to_the_end(driver.stop(None))
             raise
@@ -191,7 +199,6 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
             else:
                 await to_the_end(_close(entry))
         raise
-    registry.put_in_front(alias, loop, driver)
     return _Held(alias, loop, driver)
 
 

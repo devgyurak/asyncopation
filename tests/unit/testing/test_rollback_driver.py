@@ -3,6 +3,7 @@ transaction shows, and who waits for the one connection. ``t<n>`` are its savepo
 MySQL and MariaDB."""
 
 import asyncio
+from types import NoneType
 
 import pytest
 from django.db import InterfaceError
@@ -18,18 +19,21 @@ from tests.support.rollback.unit import (
     cancelled_while_the_test_ends,
     capabilities_in_front_of,
     commit_with_a_violated_constraint,
+    connection_lost_at_the_end,
     end_of_a_stream_whose_connection_was_given_back,
     errors_that_win_over_a_loss,
     failed_start,
     interceptor_that_queries_at_the_end,
     leave_during_a_statement,
     leave_in_the_task_that_holds_it,
+    leave_when_it_is_given_back_at_the_limit,
+    leave_when_the_holder_ends_meanwhile,
     leave_with_a_borrower,
     log_of,
     log_of_the_frame,
     long_queue,
     lose,
-    lost_and_not_returned,
+    not_returned,
     notes_of,
     order_of_waiters,
     passed_through,
@@ -47,12 +51,14 @@ from tests.support.rollback.unit import (
     use_after_the_end,
 )
 
+NOT_RETURNED = "returning the connection also raised ValueError('not taken back')"
+
 
 @pytest.mark.parametrize(
     ("vendor", "expected"),
     [
         ("postgresql", ["begin", "save t0", "immediate", "undo t0", "rollback"]),
-        ("mysql", ["begin", "save t0", "save t", "undo t0", "save t", "rollback"]),
+        ("mysql", ["begin", "save t0", "save t", "undo t0", "rollback"]),
         ("oracle", ["begin", "save t0", "immediate", "undo t0", "rollback"]),
     ],
 )
@@ -367,10 +373,10 @@ async def test_a_cancel_while_the_test_ends_is_raised_after_the_call(call):
 
 async def test_a_second_cancel_while_starting_still_returns_the_connection():
     # when
-    error, released = await second_cancel_while_starting()
+    error, returned = await second_cancel_while_starting()
     # then
     assert isinstance(error, asyncio.CancelledError)
-    assert released == [True]
+    assert returned == ["to its end"]
 
 
 async def test_a_server_that_answers_no_rollback_does_not_stop_the_runner(monkeypatch):
@@ -378,6 +384,18 @@ async def test_a_server_that_answers_no_rollback_does_not_stop_the_runner(monkey
     problem, released = await stalled_server_at_the_end(monkeypatch)
     # then
     assert isinstance(problem, TransactionLost)
+    assert released == [True]
+
+
+@pytest.mark.parametrize(
+    ("kind", "problem"),
+    [("rollback_to_savepoint", TransactionLost), ("savepoint", NoneType), ("rollback", NoneType)],
+)
+async def test_a_connection_that_is_lost_at_the_end_is_returned(kind, problem):
+    # when
+    found, released = await connection_lost_at_the_end(kind)
+    # then
+    assert isinstance(found, problem)
     assert released == [True]
 
 
@@ -398,15 +416,34 @@ async def test_a_statement_that_never_ends_has_its_connection_for_itself(monkeyp
     assert sent == []
 
 
-async def test_a_connection_that_is_not_taken_back_does_not_hide_the_loss():
+@pytest.mark.parametrize(
+    ("lost", "left", "expected", "message", "notes"),
+    [
+        (True, False, TransactionLost, "may have stayed", [NOT_RETURNED]),
+        (False, True, RuntimeError, "the waiter", [NOT_RETURNED]),
+        (False, False, ValueError, "not taken back", []),
+    ],
+)
+async def test_a_connection_that_is_not_taken_back_is_told_beside_the_problem(
+    lost, left, expected, message, notes
+):
     # when
-    problem = await lost_and_not_returned()
+    problem = await not_returned(lost=lost, left=left)
     # then
-    assert isinstance(problem, TransactionLost)
-    assert "may have stayed" in str(problem)
-    assert problem.__notes__ == [
-        "returning the connection also raised ValueError('not taken back')"
-    ]
+    assert type(problem) is expected
+    assert message in str(problem)
+    assert getattr(problem, "__notes__", []) == notes
+
+
+@pytest.mark.parametrize(
+    "leave", [leave_when_the_holder_ends_meanwhile, leave_when_it_is_given_back_at_the_limit]
+)
+async def test_a_connection_that_becomes_free_at_the_last_moment_is_no_loss(leave):
+    # when
+    problem = await leave()
+    # then
+    assert type(problem) is RuntimeError
+    assert "the holder" in str(problem)
 
 
 async def test_a_second_query_of_a_borrower_is_refused_when_leaving_has_begun():

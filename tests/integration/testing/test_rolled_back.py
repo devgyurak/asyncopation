@@ -213,7 +213,7 @@ async def test_a_hidden_commit_of_ddl_is_told_when_the_test_ends(table):
         pytest.param("CREATE TABLE", "NoneType", marks=POSTGRESQL_ONLY),
         pytest.param("failed CREATE TABLE", "ProgrammingError", marks=POSTGRESQL_ONLY),
         pytest.param("deadlock", "OperationalError", marks=POSTGRESQL_ONLY),
-        pytest.param("deadlock", "OperationalError", marks=ORACLE_ONLY),
+        pytest.param("deadlock", "DatabaseError", marks=ORACLE_ONLY),
     ],
 )
 async def test_what_does_not_end_the_transaction_is_no_loss(table, how, first):

@@ -538,6 +538,7 @@ async def statement_beside_a_pause() -> tuple[bool, list[str], list[str]]:
 async def cancelled_while_the_test_ends(call: str, *args: Any) -> tuple[BaseException | None, Any]:
     """What a borrower raised that was cancelled inside ``call``, and what leaving has to tell."""
     async with bench("mysql") as b:
+        b.front.test_ended()
         await b.front.pause()
         b.front.resume()
 
@@ -561,9 +562,11 @@ async def cancelled_while_the_test_ends(call: str, *args: Any) -> tuple[BaseExce
         return await task, await b.front.stop(asyncio.current_task())
 
 
-async def second_cancel_while_starting() -> tuple[BaseException | None, list[bool]]:
-    """The first one comes in the first savepoint, the second while the connection goes back to the pool."""
+async def second_cancel_while_starting() -> tuple[BaseException | None, list[str]]:
+    """The first one comes in the first savepoint, the second while the connection goes back to the pool: the error, and
+    how the return ended."""
     real = await opened_gated_driver()
+    returned: list[str] = []
     returning, go_on = asyncio.Event(), asyncio.Event()
     borrow = real.connection
 
@@ -575,6 +578,7 @@ async def second_cancel_while_starting() -> tuple[BaseException | None, list[boo
             finally:
                 returning.set()
                 await go_on.wait()
+                returned.append("to its end")
 
     real.connection = slow_to_return
     hold = real.hold_controls()
@@ -586,7 +590,7 @@ async def second_cancel_while_starting() -> tuple[BaseException | None, list[boo
     task.cancel()
     await yield_to_the_loop()
     go_on.set()
-    return await task, real.released
+    return await task, returned
 
 
 async def stalled_server_at_the_end(monkeypatch: Any) -> tuple[Exception | None, list[bool]]:
@@ -596,6 +600,13 @@ async def stalled_server_at_the_end(monkeypatch: Any) -> tuple[Exception | None,
         b.real.hold_controls()
         async with asyncio.timeout(5):
             return await b.front.stop(asyncio.current_task()), b.real.released
+
+
+async def connection_lost_at_the_end(kind: str) -> tuple[Exception | None, list[bool]]:
+    """In one of the last calls."""
+    async with bench("mysql") as b:
+        b.real.fail_next(kind, LostConnection("gone"))
+        return await b.front.stop(asyncio.current_task()), b.real.released
 
 
 async def statement_that_ends_late() -> tuple[Exception | None, list[str]]:
@@ -646,9 +657,9 @@ async def statement_that_never_ends(monkeypatch: Any) -> tuple[Exception | None,
         return problem, sent
 
 
-async def lost_and_not_returned() -> Exception | None:
-    """The transaction is gone, and the pool does not take the connection back."""
-    async with bench("mysql") as b:
+async def not_returned(*, lost: bool, left: bool) -> Exception | None:
+    """The pool does not take the connection back. The transaction may be gone too, and a task may wait for it."""
+    async with bench("mysql", 0.05) as b:
         assert b.front._manager is not None
         returned = b.front._manager.__aexit__
 
@@ -657,8 +668,17 @@ async def lost_and_not_returned() -> Exception | None:
             raise ValueError("not taken back")
 
         b.front._manager = cast("Any", SimpleNamespace(__aexit__=refuse))
-        b.real.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
-        return await b.front.stop(asyncio.current_task())
+        if lost:
+            b.real.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
+        if not left:
+            return await b.front.stop(asyncio.current_task())
+        async with b.front.connection() as connection:
+            await connection.begin()
+            waiter = asyncio.create_task(raised_by(b.statement()), name="the waiter")
+            await yield_to_the_loop()
+            problem = await b.front.stop(asyncio.current_task())
+        await waiter
+        return problem
 
 
 async def interceptor_that_queries_at_the_end() -> BaseException | None:
@@ -741,6 +761,57 @@ async def leave_with_a_borrower(
         errors = await asyncio.gather(holder, waiter, return_exceptions=True)
         released = b.real.released
         return Leaving(problem, errors[0], errors[1], late, released, ended_first, kept[0])
+
+
+async def leave_when_the_holder_ends_meanwhile() -> Exception | None:
+    """Its block is in a generator that nobody finishes, so it never gives the connection back."""
+    release = asyncio.Event()
+
+    async def rows() -> AsyncGenerator[None]:
+        async with b.front.connection() as connection:
+            await connection.begin()
+            yield
+
+    async def hold() -> None:
+        await anext(generator)
+        await release.wait()
+
+    async with bench("mysql", 0.05) as b:
+        generator = rows()
+        holder = asyncio.create_task(hold(), name="the holder")
+        await yield_to_the_loop()
+        asyncio.get_running_loop().call_later(0.01, release.set)
+        problem = await b.front.stop(asyncio.current_task())
+        await holder
+        with suppress(Exception):
+            await generator.aclose()
+        return problem
+
+
+async def leave_when_it_is_given_back_at_the_limit() -> Exception | None:
+    """In the moment in which the wait runs out."""
+    async with bench("mysql", 0.02) as b:
+        idle, given = b.front.turns.idle, asyncio.Event()
+
+        async def never() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                idle.set()
+
+        async def hold() -> None:
+            async with b.front.connection():
+                await given.wait()
+
+        holder = asyncio.create_task(hold(), name="the holder")
+        await yield_to_the_loop()
+        b.front.turns.idle = cast(
+            "Any", SimpleNamespace(is_set=idle.is_set, wait=never, set=idle.set)
+        )
+        problem = await b.front.stop(asyncio.current_task())
+        given.set()
+        await asyncio.gather(holder, return_exceptions=True)
+        return problem
 
 
 async def leave_during_a_statement() -> Exception | None:

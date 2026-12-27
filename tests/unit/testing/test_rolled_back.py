@@ -7,12 +7,15 @@ import pytest
 
 from tests.support.executors.fakes import DEFAULT_ROWS
 from tests.support.rollback.entering import (
+    begun_in_another_thread_at_the_last_moment,
     cancelled_while_the_pool_of_another_alias_closes,
     close_and_go_on,
     close_refuses_while_it_waits,
     close_that_has_begun_while_entering,
     close_that_waits_for_the_test,
     close_while_entering,
+    counted_after_another_thread_entered,
+    enter_beside_a_statement_that_is_rolled_back,
     failing_setup_of_another_alias,
     failing_test_with_a_loss,
     failure_while_leaving_one_of_two,
@@ -94,6 +97,33 @@ async def test_a_statement_that_starts_while_it_is_entered_raises(execenv):
     # then
     assert type(error) is RuntimeError
     assert "is under way" in str(error)
+
+
+async def test_a_statement_that_another_thread_was_about_to_start_raises(execenv):
+    # when
+    error, counted = await counted_after_another_thread_entered("other")
+    # then
+    assert type(error) is RuntimeError
+    assert "in another thread" in str(error)
+    assert counted == 0
+
+
+async def test_a_statement_that_another_thread_starts_at_the_last_moment_is_noticed(
+    execenv, monkeypatch
+):
+    # when
+    error, still_rolled_back = await begun_in_another_thread_at_the_last_moment(monkeypatch)
+    # then
+    assert type(error) is RuntimeError
+    assert "on 'other' is under way" in str(error)
+    assert not still_rolled_back
+
+
+async def test_a_statement_that_is_rolled_back_does_not_keep_others_from_entering(execenv):
+    # when
+    found = await enter_beside_a_statement_that_is_rolled_back(execenv)
+    # then
+    assert found == ["default", "other"]
 
 
 async def test_entering_fails_when_close_has_begun(execenv):

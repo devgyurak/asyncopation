@@ -186,7 +186,7 @@ class RollbackDriver:
         self._quiet.set()
         self._go_on = asyncio.Event()  # not set between pause() and resume()
         self._go_on.set()
-        self._ending = False  # pause() was called: a cancel no longer interrupts a unit
+        self._ending = False  # test_ended() was called
         self.helpers: set[asyncio.Task[Any]] = set()  # which run the units
 
     # -- the contract of a driver ----------------------------------------------------------
@@ -252,16 +252,15 @@ class RollbackDriver:
         left = turns.names()
         turns.close()
         is_free = await self._take_back(leaver)
-        if is_free:
-            with suppress(TransactionLost, TimeoutError):  # reported below
-                async with asyncio.timeout(ROLLBACK_LIMIT):
-                    await self._own("rollback_to_savepoint", _START)
         raw, manager = self._raw, self._manager
         assert raw is not None
         assert manager is not None
         not_returned: Exception | None = None
         try:
             if is_free:
+                with suppress(Exception):  # reported below
+                    async with asyncio.timeout(ROLLBACK_LIMIT):
+                        await self._own("rollback_to_savepoint", _START, last=True)
                 with suppress(Exception):  # returning it rolls back too, or drops it
                     async with asyncio.timeout(ROLLBACK_LIMIT):
                         await raw.rollback()
@@ -276,54 +275,61 @@ class RollbackDriver:
             if lost is not None:
                 error = self._lost_error(left)
                 error.__cause__ = lost
-                if not_returned is not None:
-                    error.add_note(f"returning the connection also raised {not_returned!r}")
-                return error
-            if not_returned is not None:
-                return not_returned
-            if left:
-                return RuntimeError(
+            elif left:
+                error = RuntimeError(
                     f"rolled_back() ended while a query was under way or waited in {', '.join(left)}: await every task"
                     " before the test ends"
                 )
-            return None
+            else:
+                return not_returned
+            if not_returned is not None:
+                error.add_note(f"returning the connection also raised {not_returned!r}")
+            return error
         finally:
             del lost, error, not_returned  # their tracebacks may have this frame
 
     async def _take_back(self, leaver: asyncio.Task[Any] | None) -> bool:
         """Whether the connection is free. A cancelled statement needs its time to end, whatever the limit of the test is:
         one more on the same connection would meet it, which has crashed python-oracledb."""
-        turns = self.turns
-        is_free = True
         for cancel in (False, True):
-            holder = turns.holder
-            if turns.idle.is_set() or holder is None or holder is leaver or holder.done():
-                break  # nobody will give it back
+            holder = self._user(leaver)
+            if holder is None:
+                break
             if cancel:
                 holder.cancel("rolled_back() ended")
                 for helper in self.helpers:
                     helper.cancel("rolled_back() ended")
             del holder
-            is_free = False
             with suppress(TimeoutError):
                 async with asyncio.timeout(ROLLBACK_LIMIT if cancel else self.limit):
-                    await turns.idle.wait()
-                    is_free = True
+                    await self.turns.idle.wait()
+        # Not whether the wait ran out: the connection may have become free in the same moment.
+        is_free = self._user(leaver) is None
         if not is_free:
             self._lose(TimeoutError("a cancelled statement did not end"))
         for lease in list(self._leases):
             lease.revoke()
         return is_free
 
+    def _user(self, leaver: asyncio.Task[Any] | None) -> asyncio.Task[Any] | None:
+        """The task that may still use the connection. One that has ended will not, and never gives it back."""
+        holder = self.turns.holder
+        if self.turns.idle.is_set() or holder is None or holder is leaver or holder.done():
+            return None
+        return holder
+
     @property
     def limit(self) -> float:
         """For what must end, also when borrowers may wait for ever."""
         return DEFAULT_TIMEOUT if self.turns.timeout is None else self.turns.timeout
 
-    async def pause(self) -> None:
-        """The test is ending. Wait for the unit that runs, and hold the next one back: a task that is cancelled now
-        loses no transaction. A unit that takes longer than the limit is not waited for."""
+    def test_ended(self) -> None:
+        """From now on a cancel no longer interrupts a unit, which would lose the transaction of a test that passed."""
         self._ending = True
+
+    async def pause(self) -> None:
+        """Wait for the unit that runs, and hold the next one back: a task that is cancelled now loses no transaction.
+        A unit that takes longer than the limit is not waited for."""
         self._go_on.clear()
         with suppress(TimeoutError):
             async with asyncio.timeout(self.limit):
@@ -413,7 +419,9 @@ class RollbackDriver:
         if self.traits.checks_at_commit:
             await self.call("execute", _IMMEDIATE, None)
 
-    async def _own(self, name: str, sid: str, because: BaseException | None = None) -> None:
+    async def _own(
+        self, name: str, sid: str, because: BaseException | None = None, *, last: bool = False
+    ) -> None:
         """A savepoint of this driver. That the server does not know one means that something has ended the
         transaction."""
         if self.lost_by is not None:
@@ -428,7 +436,8 @@ class RollbackDriver:
         except BaseException as exc:
             self._lose(exc)
             raise
-        await self._mark_newest()
+        if not last:
+            await self._mark_newest()
 
     async def _mark_newest(self) -> None:
         """Keep a savepoint that is newer than all others. It can be released without a loss, which tells whether the

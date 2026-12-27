@@ -11,11 +11,13 @@ from typing import Any, ClassVar
 
 import pytest
 from asgiref.sync import sync_to_async
+from django.test import TestCase
 
 import asyncopation
 from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
-from asyncopation.testing import RollbackTestCase
+from asyncopation.testing import RollbackTestCase, rolled_back
+from asyncopation.testing import cases as rollback_cases
 from tests.support.aio import yield_to_the_loop
 from tests.support.executors.fakes import ExecEnv
 from tests.support.executors.ops import raised_by
@@ -135,6 +137,21 @@ class Ends(WithoutDjangosConnection):
                     tasks.create_task(fail())
 
         self.task = asyncio.create_task(group())
+        await hold.wait_entered()
+
+    async def test_statement_cancelled_while_another_pool_closes(self) -> None:
+        """The first thing that the end of the test does."""
+        hold, closed = self.env.default.hold_sql("slow"), self.env.other.close
+
+        async def close() -> None:
+            self.task.cancel()
+            asyncio.get_running_loop().call_later(0.02, hold.release)
+            await yield_to_the_loop()
+            await closed()
+
+        await asyncopation.setup()
+        self.env.other.close = close
+        self.task = asyncio.create_task(query(sql="slow"))
         await hold.wait_entered()
 
     async def test_other_pool_that_does_not_open(self) -> None:
@@ -269,6 +286,13 @@ class FailsTwice(WithoutDjangosConnection):
             pytest.skip("teardown")
         if "pytest_fail" in self._testMethodName:
             pytest.fail("teardown")
+        if "interrupted" in self._testMethodName:
+            raise KeyboardInterrupt
+        if "is_cancelled" in self._testMethodName:
+            task = asyncio.current_task()
+            assert task is not None
+            task.cancel("from outside")
+            await asyncio.sleep(1)
         if "cancelled_task" in self._testMethodName:
             task = asyncio.create_task(asyncio.sleep(1))
             task.cancel()
@@ -280,7 +304,21 @@ class FailsTwice(WithoutDjangosConnection):
     async def test_pytest_fail(self) -> None:
         raise AssertionError("test")
 
+    async def test_interrupted(self) -> None:
+        raise AssertionError("test")
+
+    async def test_is_cancelled(self) -> None:
+        raise AssertionError("test")
+
     async def test_cancelled_task(self) -> None:
+        raise AssertionError("test")
+
+    async def test_cancelled_task_after_a_cancel_that_was_caught(self) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await asyncio.sleep(0)
         raise AssertionError("test")
 
 
@@ -440,6 +478,20 @@ async def callback_after_a_test_on_the_same_loop(
     return error, await query(), [str(s.sql) for s in env.default.statements if s.sql == "late"]
 
 
+async def callback_inside_the_next_test(env: ExecEnv) -> BaseException | None:
+    """It is of a test that has ended, and the next one has the transaction."""
+    later: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    late: list[asyncio.Task[Any]] = []
+    case = type("Case", (LeavesACallback,), {"later": later, "late": late})
+    ran = await sync_to_async(run)(env, case, "test_callback")
+    assert ran.errors == ran.failures == []
+    env.default.opened = False
+    async with rolled_back():
+        later.set_result(None)
+        await yield_to_the_loop()
+        return await late[0]
+
+
 CASES: dict[str, type[WithoutDjangosConnection]] = {
     "steps": Steps,
     "ends": Ends,
@@ -450,6 +502,33 @@ CASES: dict[str, type[WithoutDjangosConnection]] = {
     "all": All,
     "longer": Longer,
 }
+
+
+async def stopped_by(env: ExecEnv, name: str) -> BaseException | None:
+    """What reaches the caller of the test method itself, without a runner that catches it."""
+    case = type("Case", (FailsTwice,), {"env": env, "steps": []})(name)
+    try:
+        await case._wrapped(getattr(case, name), [])()
+    except BaseException as exc:
+        return exc
+    return None
+
+
+def class_that_cannot_be_configured(monkeypatch: Any) -> tuple[list[str], list[str]]:
+    """``setUpClass()`` whose second ``configure()`` is refused: what was done to Django's side, and the errors."""
+    done: list[str] = []
+
+    def configure() -> None:
+        done.append("configure")
+        if done.count("configure") == 2:
+            raise RuntimeError("a driver is open")
+
+    monkeypatch.setattr(rollback_cases, "configure_if_changed", configure)
+    monkeypatch.setattr(TestCase, "setUpClass", classmethod(lambda _: done.append("begin")))
+    monkeypatch.setattr(TestCase, "tearDownClass", classmethod(lambda _: done.append("roll back")))
+    result = unittest.TestResult()
+    unittest.TestSuite([Steps("test_passes")]).run(result)
+    return done, [text.strip().splitlines()[-1] for _, text in result.errors]
 
 
 def aliases_of(databases: Any) -> list[str]:

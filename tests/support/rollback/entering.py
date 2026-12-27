@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import gc
+import threading
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import suppress
@@ -14,6 +15,7 @@ import asyncopation
 from asyncopation import async_atomic
 from asyncopation.connection import executor, registry
 from asyncopation.connection.executor import current_executor
+from asyncopation.connection.lifecycle import ensure_driver
 from asyncopation.testing import rolled_back
 from asyncopation.testing.rollback_driver import RollbackDriver
 from tests.support.aio import yield_to_the_loop
@@ -246,6 +248,81 @@ async def refused_while_it_was_opening(
     return error, env.other.statements, is_open(env, "other")
 
 
+def _in_another_thread(
+    work: Callable[[], Awaitable[Any]], alias: str
+) -> list[BaseException | None]:
+    """The outcome of ``work``, which got its driver before ``rolled_back()`` was entered in this thread."""
+    allowed, entered = threading.Event(), threading.Event()
+    outcome: list[BaseException | None] = []
+
+    async def elsewhere() -> None:
+        await ensure_driver(alias)
+        allowed.set()
+        assert entered.wait(5)
+        outcome.append(await raised_by(work()))
+        await asyncopation.close()
+
+    thread = threading.Thread(target=lambda: asyncio.run(elsewhere()))
+    thread.start()
+    assert allowed.wait(5)
+
+    async def enter() -> None:
+        async with rolled_back():
+            entered.set()
+            await asyncio.to_thread(thread.join, 5)
+        await asyncopation.close()
+
+    try:
+        asyncio.run(enter())
+    finally:
+        entered.set()
+        thread.join(5)
+    return outcome
+
+
+async def counted_after_another_thread_entered(alias: str) -> tuple[BaseException | None, int]:
+    """A statement of ``alias`` whose driver was given out before: its error, and how many are counted after it."""
+    counted: list[int] = []
+
+    async def start() -> None:
+        try:
+            registry.statement_started(alias)
+        finally:
+            counted.append(registry.in_flight(alias))
+
+    outcome = await asyncio.to_thread(_in_another_thread, start, alias)
+    return outcome[0], counted[0]
+
+
+async def begun_in_another_thread_at_the_last_moment(
+    monkeypatch: Any,
+) -> tuple[BaseException | None, bool]:
+    """It is counted between the last look and the exchange of the driver: the error of ``rolled_back()``, and whether
+    something is still rolled back."""
+    put_in_front, loop = registry.put_in_front, asyncio.new_event_loop()
+
+    async def begin() -> None:
+        registry.statement_started("other")
+
+    def begin_before(*args: Any) -> None:
+        thread = threading.Thread(target=lambda: loop.run_until_complete(begin()))
+        thread.start()
+        thread.join()
+        put_in_front(*args)
+
+    monkeypatch.setattr(registry, "put_in_front", begin_before)
+
+    async def enter() -> None:
+        async with rolled_back():
+            pass
+
+    try:
+        return await raised_by(enter()), bool(registry.rolled_back)
+    finally:
+        loop.close()
+        registry.purge_closed_loops()
+
+
 async def statement_that_starts_meanwhile(env: ExecEnv) -> BaseException | None:
     return await raised_by(_statement_that_starts_meanwhile(env))
 
@@ -451,6 +528,19 @@ async def two_tasks_enter_at_once(env: ExecEnv) -> tuple[list[BaseException | No
     await first_begins.wait()
     second = await raised_by(enter())
     return [await first, second], is_open(env)
+
+
+async def enter_beside_a_statement_that_is_rolled_back(env: ExecEnv) -> list[str]:
+    """The aliases that are rolled back then."""
+    hold = env.default.hold_sql("slow")
+    async with rolled_back():
+        slow = asyncio.create_task(query(sql="slow"))
+        await hold.wait_entered()
+        async with rolled_back("other"):
+            found = sorted(alias for alias, _ in registry.rolled_back)
+        hold.release()
+        await slow
+    return found
 
 
 async def two_tasks_enter_side_by_side() -> list[str]:

@@ -335,6 +335,13 @@ def statement_started(alias: str) -> _Flight:
     flight = _flight(alias)
     flight.count += 1
     flight.idle.clear()
+    if testing and rolled_back and (alias, asyncio.get_running_loop()) not in rolled_back:
+        # ``ensure_driver()`` had allowed it when another thread entered rolled_back(). That looks for counted statements
+        # after it is known, and this one for it after it is counted, so one of them sees the other.
+        statement_finished(alias, flight)
+        raise RuntimeError(
+            f"a query on {alias!r} that rolled_back() in another thread does not roll back: it would commit"
+        )
     return flight
 
 

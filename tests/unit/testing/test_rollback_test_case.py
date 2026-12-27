@@ -1,6 +1,8 @@
 """``RollbackTestCase`` (ADR-0025) over fake drivers: the order of its steps, which error a runner reports, and that
 nothing the test left behind writes after the rollback. Under real runners: ``tests/integration/testing``."""
 
+import asyncio
+
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 
@@ -12,10 +14,14 @@ from tests.support.lifecycle.fakes import FAKE_ENGINE, UNSUPPORTED_ENGINE
 from tests.support.rollback.cases import (
     aliases_of,
     callback_after_a_test_on_the_same_loop,
+    callback_inside_the_next_test,
+    class_that_cannot_be_configured,
     outcome,
     query_after_a_test_on_the_same_loop,
     query_between_the_rollback_and_the_end,
+    stopped_by,
 )
+from tests.support.rollback.unit import notes_of
 
 FRAME = ["begin", "asyncopation_t0", "asyncopation_t0", "rollback"]
 
@@ -88,6 +94,34 @@ async def test_a_statement_that_its_own_group_cancels_at_the_end_goes_on(execenv
     # then
     assert ran.errors == ran.failures == []
     assert ran.sent == [*FRAME[:2], "slow", *FRAME[2:]]
+
+
+async def test_a_cancel_while_another_pool_closes_at_the_end_loses_nothing(execenv):
+    # when
+    ran = await outcome(execenv, "ends", "test_statement_cancelled_while_another_pool_closes")
+    # then
+    assert ran.errors == ran.failures == []
+    assert ran.sent == [*FRAME[:2], "slow", *FRAME[2:]]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("test_interrupted", KeyboardInterrupt), ("test_is_cancelled", asyncio.CancelledError)],
+)
+async def test_what_stops_the_run_in_a_teardown_wins_over_a_failed_test(execenv, name, expected):
+    # when
+    error = await stopped_by(execenv, name)
+    # then
+    assert isinstance(error, expected)
+    assert notes_of(error) == ["the test had raised AssertionError('test')"]
+
+
+def test_a_class_that_cannot_be_configured_leaves_no_transaction_of_django(execenv, monkeypatch):
+    # when
+    done, errors = class_that_cannot_be_configured(monkeypatch)
+    # then: the last one is the cleanup of the class
+    assert done == ["configure", "begin", "configure", "roll back", "configure"]
+    assert errors == ["RuntimeError: a driver is open"]
 
 
 @pytest.mark.timeout(5)
@@ -195,6 +229,7 @@ async def test_a_skip_does_not_hide_what_went_wrong(execenv, monkeypatch, name, 
         ("test_skip", "teardown"),
         ("test_pytest_fail", "teardown"),
         ("test_cancelled_task", "CancelledError()"),
+        ("test_cancelled_task_after_a_cancel_that_was_caught", "CancelledError()"),
     ],
 )
 async def test_what_the_teardown_raises_does_not_replace_the_failure(execenv, name, note):
@@ -223,6 +258,14 @@ async def test_a_callback_that_a_test_left_may_not_query_after_it(execenv):
     assert sent == []
     # what the test did not begin is free
     assert rows == DEFAULT_ROWS
+
+
+async def test_a_callback_of_an_ended_test_does_not_get_the_transaction_of_the_next(execenv):
+    # when
+    error = await callback_inside_the_next_test(execenv)
+    # then
+    assert type(error) is RuntimeError
+    assert "after the test has ended" in str(error)
 
 
 async def test_a_query_between_the_rollback_and_the_end_is_refused(execenv, monkeypatch):

@@ -8,7 +8,15 @@ concurrency:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: transaction, tests: "tests/integration/transaction"}
+          - {part: deletion, tests: "tests/integration/deletion tests/integration/engine"}
+          - {part: writes, tests: "tests/integration/writes"}
+          - {part: connection, tests: "tests/integration/connection tests/integration/test_query_capture.py tests/integration/oracle"}
     env:
       ASYNCOPATION_DB: oracle
       HYPOTHESIS_PROFILE: ci
@@ -19,10 +27,10 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: make oracle-up
-      - run: uv run pytest tests/integration/transaction tests/integration/deletion tests/integration/writes tests/integration/connection tests/integration/engine tests/integration/test_query_capture.py -q --tb=short -rfE --durations=20 > probe.txt 2>&1 || true
+      - run: uv run pytest ${{ matrix.tests }} -q --tb=short -rfE --durations=20 > probe.txt 2>&1 || true
       - run: tail -c 3000 probe.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: probe
+          name: probe-${{ matrix.part }}
           path: probe.txt

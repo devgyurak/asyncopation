@@ -6,6 +6,7 @@ from django.db import DatabaseError, IntegrityError, OperationalError
 
 from tests.support.drivers import POSTGRES_ONLY
 from tests.support.error_lifetime import error_lifetime
+from tests.support.live_backend import LOST_CONNECTION
 from tests.support.transaction.live_sql import ScenarioError
 
 
@@ -19,15 +20,15 @@ from tests.support.transaction.live_sql import ScenarioError
         pytest.param("evaluate", DatabaseError, id="evaluate"),
         pytest.param("stream-statement", DatabaseError, id="stream-statement"),
         pytest.param("stream-body", ScenarioError, id="stream-body"),
-        pytest.param("stream-read", OperationalError, id="stream-read"),
-        pytest.param("stream-close", OperationalError, id="stream-close"),
+        pytest.param("stream-read", LOST_CONNECTION, id="stream-read"),
+        pytest.param("stream-close", LOST_CONNECTION, id="stream-close"),
         pytest.param(
             "stream-close-after-a-body-error", Exception, id="stream-close-after-a-body-error"
         ),
         pytest.param("atomic", DatabaseError, id="atomic"),
         pytest.param("nested-atomic", IntegrityError, id="nested-atomic"),
-        pytest.param("killed-statement", OperationalError, id="killed-statement"),
-        pytest.param("killed-commit", OperationalError, id="killed-commit"),
+        pytest.param("killed-statement", LOST_CONNECTION, id="killed-statement"),
+        pytest.param("killed-commit", LOST_CONNECTION, id="killed-commit"),
         pytest.param("open", OperationalError, id="open"),
         pytest.param(
             "open-several-attempts",

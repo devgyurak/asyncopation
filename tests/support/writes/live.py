@@ -60,6 +60,7 @@ from harness.catalog.models import (
     Tag,
     Vessel,
 )
+from harness.settings import VENDOR
 from tests.support.capture.counts import fresh_capture
 from tests.support.deletion.live import statement_shape
 from tests.support.hooks.events import Recorder
@@ -682,7 +683,11 @@ UNCHANGED = [
     "save-update-only-pk",
 ]
 """Cases that end in an error, write nothing or write what is there."""
-CHANGING = sorted(set(CASE_NAMES) - set(UNCHANGED))
+CONFLICT_CASES = ["bulk-deferred", "bulk-ignore-conflicts", "bulk-update-conflicts"]
+"""Django refuses what they ask for on Oracle (tests/integration/oracle/test_writes_live.py)."""
+CHANGING = sorted(
+    set(CASE_NAMES) - set(UNCHANGED) - set(CONFLICT_CASES if VENDOR == "oracle" else ())
+)
 
 
 # -- observations ----------------------------------------------------------------------------------

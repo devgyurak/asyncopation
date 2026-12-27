@@ -3,7 +3,7 @@ broken transactions, streams and cancellation while waiting for a pooled connect
 Validation; MySQL/MariaDB since #7b)."""
 
 import pytest
-from django.db import InterfaceError, OperationalError
+from django.db import InterfaceError
 from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
@@ -39,6 +39,7 @@ from tests.support.executors.live import (
     savepoint_from_taskgroup_child,
     terminate_pinned_backend,
 )
+from tests.support.live_backend import LOST_CONNECTION
 
 CHILDREN = pytest.mark.parametrize("taskgroup", [False, True], ids=["gather", "taskgroup"])
 # Race probes, not exact interleavings: the delays only make a given order likely. What every
@@ -348,12 +349,12 @@ async def test_the_pool_settles_after_a_cancelled_stream_read(broken_stream_pin)
 
 
 @BACKEND_TERMINATION_DIRECT_ONLY
-async def test_a_terminated_backend_surfaces_as_a_django_operational_error(spy):
+async def test_a_terminated_backend_surfaces_as_django_s_error(spy):
     # when
     outcome = await terminate_pinned_backend()
     # then
     assert outcome.terminated is True
-    assert isinstance(outcome.next_error, OperationalError)
+    assert isinstance(outcome.next_error, LOST_CONNECTION)
 
 
 @BACKEND_TERMINATION_DIRECT_ONLY

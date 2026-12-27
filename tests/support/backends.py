@@ -52,6 +52,7 @@ SLICED_LOCKS_ONLY = pytest.mark.skipif(
 JSON_CONTAINS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Django refuses contains and contained_by of a JSONField"
 )
+EXPLAIN_ONLY = pytest.mark.skipif(VENDOR == "oracle", reason="Django has no explain() on Oracle")
 EMPTY_SELECT_LIST_REFUSED = pytest.mark.skipif(
     VENDOR == "postgresql", reason="PostgreSQL takes a SELECT without a column"
 )
@@ -72,13 +73,14 @@ SELF_SELECT_UPDATE_ONLY = pytest.mark.skipif(
 )
 # How a transaction with a stream still open ends (ADR-0003 Decision 5, ADR-0001 Decision 7): the
 # asyncmy driver drains an unbuffered stream and drops the connection at a ROLLBACK
-# (`rollback_discards_open_streams`), psycopg closes a server-side cursor at once.
+# (`rollback_discards_open_streams`), psycopg closes a server-side cursor at once, and closing one of Oracle sends nothing.
 DRAINS_STREAMS_ONLY = pytest.mark.skipif(
     VENDOR not in ("mysql", "mariadb"),
     reason="the asyncmy driver drains unbuffered streams and drops them at a ROLLBACK",
 )
 CLOSES_CURSORS_ONLY = pytest.mark.skipif(
-    VENDOR != "postgresql", reason="psycopg closes a server-side cursor at once (CLOSE)"
+    VENDOR in ("mysql", "mariadb"),
+    reason="psycopg closes a server-side cursor at once (CLOSE), python-oracledb with the next statement",
 )
 
 

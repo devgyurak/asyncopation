@@ -141,7 +141,7 @@ async def a_save_of_django_after_ours() -> tuple[bool, bool]:
 
 def _lock(rows: Any) -> None:
     with transaction.atomic():
-        rows.select_for_update().first()
+        rows.select_for_update().get()  # `first()` has a LIMIT, which Django refuses on Oracle
 
 
 async def a_read_of_django_in_a_block(*, lock: bool) -> tuple[bool, list[str]]:

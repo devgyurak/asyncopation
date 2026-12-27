@@ -27,6 +27,8 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequ
 from dataclasses import dataclass, field
 from typing import Any
 
+from django.db import DatabaseError, OperationalError
+
 from harness.settings import PROXY, VENDOR
 from tests.support import oracle_admin
 from tests.support.aio import wait_until
@@ -159,6 +161,10 @@ async def in_open_transaction(executor: Any) -> bool:
     if IS_ORACLE:
         return not pinned_client(executor).raw.autocommit
     return bool((await executor.fetch_all(IN_TRANSACTION_SQL, None))[0][0])
+
+
+# What a call on a connection that the server ended raises, with Django too: python-oracledb has no more specific class for it.
+LOST_CONNECTION: type[DatabaseError] = DatabaseError if IS_ORACLE else OperationalError
 
 
 # --------------------------------------------------------------------------- admin connection

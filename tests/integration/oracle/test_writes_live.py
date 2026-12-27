@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator
 
 import pytest
 
-from tests.support.backends import LISTS_END_AT_1000_KEYS_ONLY
+from tests.support.backends import ORACLE_BEFORE_23_ONLY, ORACLE_FROM_23_ONLY
 from tests.support.oracle_reads import MORE_THAN_A_LIST, many_authors_with_a_book
 from tests.support.oracle_writes import (
     LONG_TEXT_WRITES,
@@ -122,7 +122,7 @@ async def test_a_refused_commit_is_followed_by_a_rollback_of_ours_only(async_env
         pytest.param(
             "more-composite-keys-than-a-list-takes",
             ("DatabaseError", "ORA-00906"),
-            marks=LISTS_END_AT_1000_KEYS_ONLY,
+            marks=ORACLE_FROM_23_ONLY,
         ),
         ("longest-text-in-new-rows", ("DatabaseError", "ORA-01461")),
         ("longest-text-in-rows", ("DatabaseError", "ORA-01461")),
@@ -150,6 +150,16 @@ async def test_a_row_with_a_key_of_its_own_refuses_a_longer_text(letters):
 async def test_more_composite_keys_than_a_list_takes_are_updated_in_batches(async_env, writable_db):
     # when
     django, ours, stored = await updated_in_batches(1000)
+    # then
+    assert django == ours == stored == MORE_THAN_A_LIST
+
+
+@ORACLE_BEFORE_23_ONLY
+async def test_more_composite_keys_than_a_list_takes_are_updated_at_once_before_23(
+    async_env, writable_db
+):
+    # when
+    django, ours, stored = await updated_in_batches(MORE_THAN_A_LIST)
     # then
     assert django == ours == stored == MORE_THAN_A_LIST
 

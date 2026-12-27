@@ -62,9 +62,8 @@ ORACLE_BEFORE_23_ONLY = pytest.mark.skipif(not _OLD_ORACLE, reason="what Oracle 
 NOT_ON_ORACLE_BEFORE_23 = pytest.mark.skipif(
     _OLD_ORACLE, reason="Django cannot read it (tests/integration/oracle/test_reads_live.py)"
 )
-LISTS_END_AT_1000_KEYS_ONLY = pytest.mark.skipif(
-    _OLD_ORACLE,
-    reason="Django writes more than 1000 composite keys in another way before Oracle 23.4",
+ORACLE_FROM_23_ONLY = pytest.mark.skipif(
+    VENDOR != "oracle" or _OLD_ORACLE, reason="what Oracle does from 23 on"
 )
 EXPLAIN_ONLY = pytest.mark.skipif(VENDOR == "oracle", reason="Django has no explain() on Oracle")
 EMPTY_SELECT_LIST_REFUSED = pytest.mark.skipif(

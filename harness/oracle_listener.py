@@ -17,11 +17,12 @@ def admin_login() -> dict[str, str]:
 
 
 @contextmanager
-def informed_listener() -> Generator[None]:
+def informed_listener(within: float = 30) -> Generator[None]:
     """Tell the listener the number of sessions five times a second, in a thread.
 
-    The tests and the benchmark open many connections in a short time. The listener counts them, and hears only once a minute how many have
-    ended: it then refuses new ones (ORA-12516) although the server has room. Only the root container can tell it."""
+    The tests and the benchmark open many connections in a short time. The listener counts them, and hears only once a
+    minute how many have ended: it then refuses new ones (ORA-12516) although the server has room. Only the root
+    container can tell it. ``RuntimeError`` if it was not told ``within`` these seconds, or any more at the end."""
     address, service = connections.settings["default"]["NAME"].rsplit("/", 1)
     root: Any = None
     told, done = threading.Event(), threading.Event()
@@ -52,7 +53,7 @@ def informed_listener() -> Generator[None]:
     thread = threading.Thread(target=tell, name="informed-listener", daemon=True)
     thread.start()
     try:
-        check(told.wait(timeout=30))
+        check(told.wait(timeout=within))
         yield
     finally:
         done.set()

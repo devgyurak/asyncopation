@@ -31,7 +31,6 @@ from harness.catalog.models import (
     Publisher,
     Tag,
 )
-from harness.settings import ORACLE_VERSION
 from tests.support.declared import Query
 from tests.support.read_api import Pair, Reading, async_reading, sync_reading
 from tests.support.seeded import in_sync
@@ -116,16 +115,20 @@ async def django_s_forward_prefetch() -> Reading:
 _DATABASE, _DJANGO = "django.db.utils.DatabaseError", "django.db.utils.NotSupportedError"
 
 
-def editions_of_many_keys() -> QuerySet[Any]:
-    """More composite keys than one list takes."""
-    return BookEdition.objects.filter(pk__in=[(n, 1) for n in range(MORE_THAN_A_LIST)])
+def many_edition_keys() -> list[tuple[int, int]]:
+    """More composite keys than one list takes: those of all editions, and as many as are missing of none."""
+    keys = [edition.pk for edition in BookEdition.objects.order_by("pk")]
+    return keys + [(-n, 1) for n in range(1, MORE_THAN_A_LIST + 1 - len(keys))]
 
 
+# An NCLOB has no order and no equality.
+REFUSED_TEXTS: dict[str, Callable[[], QuerySet[Any]]] = {
+    "distinct": lambda: Comment.objects.order_by().values("body").distinct(),
+    "grouped": lambda: Comment.objects.annotate(n=Count("content_type")),
+    "union": lambda: Comment.objects.order_by().union(Comment.objects.order_by()),
+    "ordered": lambda: Comment.objects.order_by("body"),
+}
 REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
-    "distinct-text": lambda: Comment.objects.order_by().values("body").distinct(),
-    "grouped-text": lambda: Comment.objects.annotate(n=Count("content_type")),
-    "union-of-texts": lambda: Comment.objects.order_by().union(Comment.objects.order_by()),
-    "ordered-by-a-text": lambda: Comment.objects.order_by("body"),
     "distinct-count-beside-a-value-in-the-group": lambda: Book.objects.only("title").annotate(
         double_pages=F("pages") * 2, n_tags=Count("tags", distinct=True)
     ),
@@ -135,13 +138,7 @@ REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "json-contained-by": lambda: FieldZoo.objects.filter(json__contained_by={"a": 1}),
     "distinct-on": lambda: Book.objects.order_by("title").distinct("title"),
 }
-# An NCLOB has no order and no equality. The number of the error is new in 23.
-_NOT_COMPARABLE = "ORA-22848" if ORACLE_VERSION >= 23 else "ORA-00932"
 REFUSED_WITH: dict[str, tuple[str, str]] = {
-    "distinct-text": (_DATABASE, _NOT_COMPARABLE),
-    "grouped-text": (_DATABASE, _NOT_COMPARABLE),
-    "union-of-texts": (_DATABASE, _NOT_COMPARABLE),
-    "ordered-by-a-text": (_DATABASE, _NOT_COMPARABLE),
     "distinct-count-beside-a-value-in-the-group": (_DATABASE, "ORA-00979"),
     "union-of-ordered-parts": (_DATABASE, "ORA-00907"),
     "comparison-with-a-long-text": (_DATABASE, "ORA-"),
@@ -249,6 +246,16 @@ def json_objects() -> QuerySet[Any]:
     """A JSON object that the server makes from two columns, as a CLOB."""
     made = JSONObject(title="title", pages="pages")
     return Book.objects.order_by("pk").values_list(made, flat=True)
+
+
+async def json_objects_by(way: str) -> list[Any]:
+    """The JSON objects, read in one of three ways."""
+    if way == "aiterator":
+        return [made async for made in aq(json_objects()).aiterator(chunk_size=2)]
+    if way == "values":
+        rows = Book.objects.order_by("pk").values(obj=JSONObject(title="title", pages="pages"))
+        return [row["obj"] for row in await aq(rows).alist()]
+    return await aq(json_objects()).alist()
 
 
 def json_objects_made_here() -> list[Any]:

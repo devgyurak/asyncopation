@@ -252,7 +252,7 @@ They are written into those ADRs by the pull request that brings the code, and d
   unchanged, and compares the refused writes of Decisions 10 and 11 with Django's. `tests/integration/test_query_capture.py` has
   the lost connection and the refused release.
 - *Added 2026-12-27 (#157, PR #167):* the E2E tests run on 23 for every pull request, and with the integration tests on 21 every night. What is different on 21 has a marker
-  in `tests/support/backends.py`, or a constant in `tests/support/oracle_reads.py`: `ORA-22848` is `ORA-00932`, more than 1000 composite keys are accepted, because Django writes them in another way before 23.4,
+  in `tests/support/backends.py`: `ORA-22848` is `ORA-00932`, more than 1000 composite keys are accepted, because Django writes them in another way before 23.4,
   and Django cannot read the JSON object of Decision 10. `Invoice.total` of the harness is not stored there (Django needs 23.7 for that).
 - No reference cycle keeps the locals of the caller alive after an error, as for the other drivers.
 - E2E on Oracle, and a benchmark against Django's ORM.

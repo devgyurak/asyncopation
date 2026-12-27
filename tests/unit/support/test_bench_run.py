@@ -94,12 +94,14 @@ def test_only_django_s_pool_is_unavailable_and_only_on_mysql():
     # when
     reasons = (
         unavailable("asgi-core-pool", "mysql"),
+        unavailable("asgi-core-pool", "mariadb"),
         unavailable("asgi-core-pool", "postgresql"),
         unavailable("asgi-core-pool", "oracle"),
         unavailable("asgi-core", "mysql"),
     )
     # then
-    assert reasons == ("Django has no connection pool for MySQL / MariaDB", None, None, None)
+    none = "Django has no connection pool for MySQL / MariaDB"
+    assert reasons == (none, none, None, None, None)
 
 
 @pytest.mark.parametrize(

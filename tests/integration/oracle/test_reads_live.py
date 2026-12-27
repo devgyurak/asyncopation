@@ -3,8 +3,10 @@
 import pytest
 from django.db.models import CharField, JSONField, TextField
 
-from asyncopation import aq
-from tests.support.backends import LISTS_END_AT_1000_KEYS_ONLY, ORACLE_BEFORE_23_ONLY
+from asyncopation.connection.executor import pin
+from bench.run import ConnectionCounter
+from harness.catalog.models import BookEdition
+from tests.support.backends import ORACLE_BEFORE_23_ONLY, ORACLE_FROM_23_ONLY
 from tests.support.declared import compare_declared
 from tests.support.oracle_reads import (
     COMPARED_TEXT,
@@ -13,21 +15,24 @@ from tests.support.oracle_reads import (
     MORE_THAN_A_LIST,
     REFUSED,
     REFUSED_EMPTY_STRINGS,
+    REFUSED_TEXTS,
     REFUSED_WITH,
     Loaded,
     books_by_pages,
     django_s_forward_prefetch,
-    editions_of_many_keys,
     empty_lobs,
     empty_lobs_that_are_no_field,
     fetch_of_the_peers,
     forward_prefetch,
     json_objects,
+    json_objects_by,
     json_objects_made_here,
     lobs_of_an_expression,
     lobs_that_are_no_field,
     long_authors,
+    long_books,
     many_authors_with_a_book,
+    many_edition_keys,
     refused_empty_string,
     relations_of_the_last_author,
     rows_without_a_text,
@@ -64,7 +69,7 @@ async def test_the_fetch_of_many_peers_takes_more_keys_than_one_list(many_author
     assert loaded == Loaded(MORE_THAN_A_LIST, MORE_THAN_A_LIST, queries=2)
 
 
-@LISTS_END_AT_1000_KEYS_ONLY
+@ORACLE_FROM_23_ONLY
 async def test_django_cannot_prefetch_so_many(many_authors):
     # when: the one deliberate difference; without an error here it is none any more
     reading = await django_s_forward_prefetch()
@@ -108,20 +113,55 @@ async def test_a_query_that_oracle_or_django_refuses_raises_the_same_error(async
     assert pair.async_ == pair.sync
 
 
-async def test_a_filter_with_so_many_composite_keys_does_what_django_s_does(async_env):
+@pytest.mark.parametrize(
+    "number",
+    [
+        pytest.param("ORA-22848", marks=ORACLE_FROM_23_ONLY),
+        pytest.param("ORA-00932", marks=ORACLE_BEFORE_23_ONLY),
+    ],
+)
+@pytest.mark.parametrize("name", list(REFUSED_TEXTS))
+async def test_a_long_text_is_not_compared(async_env, name, number):
     # when
-    pair = await compare(editions_of_many_keys, "alist")
+    pair = await compare(REFUSED_TEXTS[name], "alist")
     # then
+    assert pair.sync.error_type == "django.db.utils.DatabaseError"
+    assert number in pair.sync.message
     assert pair.async_ == pair.sync
 
 
-@LISTS_END_AT_1000_KEYS_ONLY
-async def test_django_cannot_filter_by_so_many_composite_keys(async_env):
+@ORACLE_FROM_23_ONLY
+async def test_a_filter_with_so_many_composite_keys_fails_as_in_django(async_env):
+    # given
+    keys = await in_sync(many_edition_keys)
     # when
-    pair = await compare(editions_of_many_keys, "alist")
+    pair = await compare(lambda: BookEdition.objects.filter(pk__in=keys), "alist")
     # then
     assert pair.sync.error_type == "django.db.utils.DatabaseError"
     assert "ORA-00906" in pair.sync.message
+    assert pair.async_ == pair.sync
+
+
+@ORACLE_BEFORE_23_ONLY
+async def test_a_filter_with_so_many_composite_keys_finds_the_rows_before_23(async_env):
+    # given
+    keys = await in_sync(many_edition_keys)
+    # when
+    pair = await compare(lambda: BookEdition.objects.filter(pk__in=keys).order_by("pk"), "alist")
+    # then
+    assert pair.sync.error is None
+    assert pair.sync.value != ("list", ())
+    assert pair.async_ == pair.sync
+
+
+@ORACLE_BEFORE_23_ONLY
+async def test_a_forward_prefetch_of_so_many_matches_sync_before_23(many_authors):
+    # when
+    pair = await compare(lambda: long_books("author").order_by("pk"), "alist")
+    # then
+    assert pair.sync.error is None
+    assert pair.sync.value != ("list", ())
+    assert pair.async_ == pair.sync
 
 
 @pytest.mark.parametrize("name", list(EMPTY_STRINGS))
@@ -207,11 +247,12 @@ async def test_a_lob_of_an_expression(
     assert set(ours) == {expected_ours}
 
 
-async def test_a_json_object_of_the_server_is_read(async_env, readonly_db):
+@pytest.mark.parametrize("way", ["alist", "values", "aiterator"])
+async def test_a_json_object_of_the_server_is_read(async_env, readonly_db, way):
     # given
     expected = await in_sync(json_objects_made_here)
     # when
-    made = await aq(json_objects()).alist()
+    made = await json_objects_by(way)
     # then
     assert len(expected) > 0
     assert made == expected
@@ -233,3 +274,12 @@ async def test_a_pin_keeps_its_session_after_a_cancelled_computation(async_env):
     # then
     assert cut_off
     assert before == after
+
+
+async def test_the_benchmark_counts_the_sessions_of_its_user(async_env):
+    # when: a wrong name of the user would give 0, and no error
+    async with pin("default") as executor, ConnectionCounter("oracle") as counter:
+        await executor.fetch_all("SELECT 1 FROM DUAL", None)
+        sessions = await counter.count()
+    # then
+    assert sessions >= 1

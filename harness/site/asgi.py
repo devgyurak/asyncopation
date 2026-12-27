@@ -9,11 +9,12 @@ from harness.settings import VENDOR
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "harness.settings")
 
 # e2e: tag this process's database sessions so tests (and the diagnostics below) can count them.
-# PostgreSQL tags them with an `application_name`. MySQL/MariaDB have none: there the process logs
+# PostgreSQL tags them with an `application_name`, Oracle with the name of the program. MySQL/MariaDB have none: there the process logs
 # in as a user of its own (`ASYNCOPATION_DB_USER`, created per test) and the tag is that user.
 _APP_NAME = os.environ.get("ASYNCOPATION_APP_NAME")
-if _APP_NAME and VENDOR == "postgresql":
-    settings.DATABASES["default"].setdefault("OPTIONS", {})["application_name"] = _APP_NAME
+_TAG_OPTION = {"postgresql": "application_name", "oracle": "program"}.get(VENDOR)
+if _APP_NAME and _TAG_OPTION:
+    settings.DATABASES["default"].setdefault("OPTIONS", {})[_TAG_OPTION] = _APP_NAME
 
 if os.environ.get("ASYNCOPATION_ASGI_HANDLER") == "django":
     _django_application = get_django_application()  # the benchmark's Django configs
@@ -74,10 +75,28 @@ async def _my_session_count() -> int:
     return int(row[0]) if row else 0
 
 
+async def _oracle_session_count() -> int:
+    """`v$session` sessions of the program this process says it is. Only the administrator of the test container may
+    read that view; it has the same password."""
+    import oracledb
+    from django.db import connections
+
+    cfg = connections["default"].settings_dict
+    async with oracledb.connect_async(
+        user="system", password=cfg["PASSWORD"], dsn=cfg["NAME"]
+    ) as connection:
+        row = await connection.fetchone(
+            "SELECT COUNT(*) FROM v$session WHERE program = :1", [_APP_NAME]
+        )
+    return int(row[0]) if row else 0
+
+
 async def _session_count() -> int:
     """The server sessions this process has open (e2e diagnostics)."""
     if VENDOR == "postgresql":
         return await _pg_session_count()
+    if VENDOR == "oracle":
+        return await _oracle_session_count()
     return await _my_session_count()
 
 

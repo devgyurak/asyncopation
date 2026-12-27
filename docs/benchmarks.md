@@ -125,6 +125,8 @@ From before #115, as the table for MySQL.
 Measured on 2026-12-27, and **not on the machine above**: five runs, each on a GitHub runner of its own (4 CPUs, 16 GB) with Oracle Database Free 23 in
 Docker, which uses at most two CPUs. The servers, k6 and the database shared those 4 CPUs. Do not compare the numbers with the other tables.
 Python 3.13, Django 6.1.4, python-oracledb 26.2.0; the pause after an `asgi-core` row was 62 s.
+The runs recorded the commit `a8496d42d1` of a temporary branch: the `c3f2a68482` in the file plus the workflow that started them. The ratios in
+the file (`rps_ratios_of_asyncopation`) were calculated from the single runs, not by `bench.combine`.
 
 | Scenario | Config | req/s | range | p50 ms | p95 ms | range | p99 ms | DB connections (peak) | Memory MB |
 |---|---|---|---|---|---|---|---|---|---|

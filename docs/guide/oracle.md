@@ -13,17 +13,18 @@ pip install "django-asyncopation[oracle]"
 - **python-oracledb 26.2.** Another minor version is refused, because what a cancelled statement leaves behind differs between versions.
 - **Oracle 19c or later**, as for Django 6.1. The tests run on 23 for every change and on 21 every night. 19c is not tested.
 - **No Thick mode.** If your settings call `init_oracle_client()`, or you have the wrong version of python-oracledb, `setup()` skips the Oracle
-  database with a warning and a query on it raises `ImproperlyConfigured`. If Thick mode is asked for *after* Asyncopation has connected,
-  python-oracledb refuses it.
+  database with a warning and a query on it raises `ImproperlyConfigured`. Call it in the settings and
+  nowhere later: in `asgi.py` or in an `AppConfig.ready()` that runs after Asyncopation's, `setup()` fails, and with it the start for every database. After Asyncopation has
+  connected, python-oracledb refuses Thick mode.
 - **Encryption:** Thin mode has no native network encryption. Use TLS.
 
 To leave an Oracle database to Django alone, name the others in [your own lifespan handler](setup.md#configure): `await asyncopation.setup(["default"])`.
 
 ## Options
 
-`ENGINE` stays `django.db.backends.oracle`. `OPTIONS` are shared with Django. An option that python-oracledb does not know raises
-`ImproperlyConfigured`, and so do options that fetch a token with code of their own, `params`, `pool_alias`, `conn_class`, the callbacks (`on_connect_callback` and others)
-and `"use_returning_into": False`.
+`ENGINE` stays `django.db.backends.oracle`. `OPTIONS` are shared with Django. An option that python-oracledb does not know is refused,
+and so are options that fetch a token with code of their own, `params`, `pool_alias`, `conn_class`, the callbacks (`on_connect_callback` and others)
+and `"use_returning_into": False`. A refused option works like Thick mode: a warning, `setup()` skips the database, and a query on it raises `ImproperlyConfigured`.
 
 The pool has a setting of its own, because `OPTIONS["pool"]` is for Django's connections:
 
@@ -46,10 +47,12 @@ DATABASES = {
 }
 ```
 
-These are the defaults. The options mean the same as [on MySQL](mysql.md#driver-and-options).
+These are the defaults. The options mean the same as [on MySQL](mysql.md#driver-and-options), and so does `CONN_HEALTH_CHECKS`: a ping for every
+query outside a transaction.
 
 **Host names:** python-oracledb looks the host name up with a blocking call each time it opens a connection, and the event loop stands still for
-that long. An IP address or a resolver on the same machine avoids it. With TLS the certificate has to match what you write.
+that long. An IP address or a resolver on the same machine avoids it. With TLS the certificate has to match what you write. If `NAME` is an
+alias of `tnsnames.ora`, that file is looked at each time too, also with a blocking call.
 
 ## Cancelled statements
 
@@ -61,15 +64,17 @@ stop the statement and waits at most 0.5 s for the answer.
   ends. Outside a transaction a cancelled write that waited for a lock **is still written** then.
 - **Inside a transaction** the connection is always closed. The server rolls the transaction back, at the latest when the wait ends, and keeps its
   locks until then. If the COMMIT itself was cancelled, it may have been committed.
-- The server can have more sessions than `max_size` for a while. Leave room in `SESSIONS_PER_USER` and `processes`.
+- The server can have more sessions than `max_size` for a while. Leave room in `SESSIONS_PER_USER` and `processes`. After many
+  cancels in a short time the listener can refuse new connections for up to a minute (`ORA-12516`, `DPY-6000` or `DPY-6005`).
 - Above about 0.15 s per round trip to the server, every cancel costs the connection.
+- In rare cases asyncio logs an error from `data_received()` of python-oracledb at a cancel. That connection is closed and not used again.
 
 ## What is different on Oracle
 
 Results are Django's, with Oracle's own rules. Most of this list is true for Django too; the last part is not.
 
-**An empty string is NULL.** `filter(name="")` finds the rows where `name` is NULL. A [declared query](reading.md) compared with `""` does the same
-when Oracle is the `default` database. In two cases it raises `ValueError` instead, because the right rows cannot be guaranteed:
+**An empty string is NULL.** When Oracle is the `default` database, `filter(name="")` finds the rows where `name` is NULL, and a
+[declared query](reading.md) compared with `""` does the same. In two cases the declared query raises `ValueError` instead, because the right rows cannot be guaranteed:
 
 - a negated filter in a query with annotations;
 - a filter on a relation that may be missing, in a query with annotations, expressions, an XOR and the like.

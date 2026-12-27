@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 import oracledb
@@ -59,5 +59,6 @@ def informed_listener(within: float = 30) -> Generator[None]:
         done.set()
         thread.join(timeout=10)
         if root is not None and not thread.is_alive():
-            root.close()
+            with suppress(Exception):  # it must not hide an error of the block
+                root.close()
     check(len(failed) < 5 and not thread.is_alive())  # one second without an answer

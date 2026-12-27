@@ -23,9 +23,10 @@ def test_the_root_container_tells_the_listener(service, root):
     assert set(told) == {"ALTER SYSTEM REGISTER"}
 
 
-def test_it_connects_again_after_an_error():
-    # when
-    with administrator(refuse=1) as server, informed_listener():
+@pytest.mark.parametrize("behaviour", [{"refuse": 1}, {"broken": 1}])
+def test_it_connects_again_after_an_error(behaviour):
+    # when: the connect fails, or a statement on an open connection
+    with administrator(**behaviour) as server, informed_listener():
         told = len(server.statements)
     # then
     assert len(server.logins) == 2
@@ -41,12 +42,24 @@ def test_it_ends_with_its_block():
     assert (listener_threads(), server.closed) == ([], 1)
 
 
+def test_an_error_of_the_block_is_not_hidden_by_the_close():
+    # when
+    with (
+        administrator(close_fails=True) as server,
+        pytest.raises(LookupError, match="of the block"),
+        informed_listener(),
+    ):
+        raise LookupError("of the block")
+    # then
+    assert (listener_threads(), server.closed) == ([], 1)
+
+
 def test_a_listener_that_is_never_told_raises():
     # when
     with (
         administrator(refuse=1000),
         pytest.raises(RuntimeError, match="not told") as raised,
-        informed_listener(within=0.5),
+        informed_listener(within=2),
     ):
         pass
     # then

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=d290c03ff8dd -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=aaf5ab097080 -->
 # MySQL과 MariaDB
 
 > **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
@@ -72,7 +72,8 @@ DATABASES = {
 | `max_waiting` | 동시에 기다릴 수 있는 수. 0이면 제한 없음 |
 | `max_idle` | 연결이 유휴 상태로 있을 수 있는 시간(초). 넘으면 새 연결로 바꾼다. PostgreSQL의 `max_lifetime` 같은 총 수명이 아니다 |
 
-위 값이 기본값이다. PostgreSQL 별칭에 `ASYNCOPATION` 키를 쓰면 `ImproperlyConfigured`가 난다.
+위 값이 기본값이다. `CONN_HEALTH_CHECKS`를 켜면 풀이 연결을 빌려줄 때마다 ping을 보내므로 트랜잭션 밖의 쿼리마다 왕복이 한 번
+늘어난다. Django는 요청마다 한 번만 보낸다. PostgreSQL 별칭에 `ASYNCOPATION` 키를 쓰면 `ImproperlyConfigured`가 난다.
 
 ## 취소된 문장
 

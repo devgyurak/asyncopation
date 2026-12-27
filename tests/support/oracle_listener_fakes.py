@@ -20,10 +20,13 @@ PASSWORD = "secret"
 
 
 class Administrator:
-    """Answers the attempts to connect: `refuse` of them are refused at first, and after `end()` every one fails."""
+    """Answers the attempts to connect: `refuse` of them are refused at first, the first `broken` statements fail, and
+    after `end()` everything does. With `close_fails` the connection cannot be closed."""
 
-    def __init__(self, refuse: int = 0) -> None:
+    def __init__(self, refuse: int = 0, broken: int = 0, close_fails: bool = False) -> None:
         self.refuse = refuse
+        self.broken = broken
+        self.close_fails = close_fails
         self.ended = False
         self.logins: list[dict[str, Any]] = []
         self.statements: list[str] = []
@@ -42,11 +45,13 @@ class Administrator:
 
     @contextlib.contextmanager
     def _cursor(self) -> Generator[Any]:
-        self._fail_if(self.ended)
+        broken, self.broken = self.broken > 0, self.broken - 1
+        self._fail_if(self.ended or broken)
         yield SimpleNamespace(execute=self.statements.append)
 
     def _close(self) -> None:
         self.closed += 1
+        self._fail_if(self.close_fails)
 
     def end(self, failures: int = 5) -> None:
         """Every further attempt fails; returns after so many of them."""
@@ -58,8 +63,8 @@ class Administrator:
 
 
 @contextlib.contextmanager
-def administrator(service: str = "FREEPDB1", refuse: int = 0) -> Generator[Administrator]:
-    server = Administrator(refuse)
+def administrator(service: str = "FREEPDB1", **behaviour: Any) -> Generator[Administrator]:
+    server = Administrator(**behaviour)
     default = {"NAME": f"db:1521/{service}", "PASSWORD": PASSWORD}
     known = SimpleNamespace(settings={"default": default})
     with (

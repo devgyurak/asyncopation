@@ -61,14 +61,20 @@ async def sync_sql(sql: str, params: Any = None) -> list[tuple[Any, ...]]:
     return await in_sync(partial(_run_sync, sql, params))
 
 
+def _drop() -> None:
+    if VENDOR == "oracle":  # a cancelled statement holds its locks until the server ends it
+        _run_sync("ALTER SESSION SET DDL_LOCK_TIMEOUT = 15")
+    _run_sync(f"DROP TABLE IF EXISTS {TABLE}")
+
+
 async def create_table() -> str:
-    await sync_sql(f"DROP TABLE IF EXISTS {TABLE}")
+    await in_sync(_drop)
     await sync_sql(f"CREATE TABLE {TABLE} (name varchar(64) PRIMARY KEY)")
     return TABLE
 
 
 async def drop_table() -> None:
-    await sync_sql(f"DROP TABLE IF EXISTS {TABLE}")
+    await in_sync(_drop)
 
 
 async def clear_table(table: str = TABLE) -> None:

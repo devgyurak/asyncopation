@@ -24,7 +24,9 @@ from asyncopation import (
     async_atomic,
 )
 from harness.catalog.models import Author, Book, Publisher, Restaurant, Tag
+from harness.settings import VENDOR
 from tests.support.live_backend import poll_server, statements_running
+from tests.support.oracle_admin import waiting_for_a_row_lock
 
 NAME = "in-the-block"
 
@@ -124,6 +126,8 @@ async def a_save_of_django_after_ours() -> tuple[bool, bool]:
     name = f"django-s-{uuid.uuid4().hex[:8]}"  # other sessions use the server too
 
     async def running() -> bool:
+        if VENDOR == "oracle":  # its statements do not have the values in their text
+            return await waiting_for_a_row_lock() > 0
         return await statements_running(name) > 0
 
     row = await _saved()

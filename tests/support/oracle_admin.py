@@ -118,11 +118,17 @@ async def oracle_statements_running(token: str) -> int:
 
 
 async def text_on_the_server(token: str) -> str:
-    """The text of the statement with `token` in it, as the server received it."""
-    text = await admin_scalar(
-        "SELECT sql_fulltext FROM v$sql WHERE sql_fulltext LIKE %s", [f"%'{token}'%"]
+    """The text of the short statement with the literal `token`, as the server received it."""
+    return await admin_scalar("SELECT sql_text FROM v$sql WHERE sql_text LIKE %s", [f"%'{token}'%"])
+
+
+async def waiting_for_a_row_lock() -> int:
+    """How many sessions of the server wait for a row that another transaction changed."""
+    return int(
+        await admin_scalar(
+            "SELECT COUNT(*) FROM v$session WHERE event = 'enq: TX - row lock contention'"
+        )
     )
-    return await text.read()
 
 
 async def end_oracle_session(session: int) -> bool:

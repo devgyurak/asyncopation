@@ -10,7 +10,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import connection, transaction
 from django.utils import timezone
 
-from asyncopation import adelete, asave, async_atomic, on_commit
+from asyncopation import asave, async_atomic, on_commit
 from harness.catalog.models import Author, Book, BookEdition, Comment
 from tests.support.oracle_reads import LONG, MORE_THAN_A_LIST
 from tests.support.seeded import in_sync
@@ -154,7 +154,7 @@ async def _our_failure(name: str) -> Failure:
     statement = end = None
     try:
         async with async_atomic():
-            on_commit(lambda: hooks.append("ran"))
+            await on_commit(lambda: hooks.append("ran"))
             try:
                 await OURS[name]()
             except Exception as exc:
@@ -189,6 +189,6 @@ def _long_author_s_deletion() -> Any:
 async def deletions_of_many() -> tuple[Any, Any, int]:
     """What the deletion of more authors than one list takes keys answers, of Django and of ours, and how many are left."""
     django = await in_sync(_long_author_s_deletion)
-    ours = await adelete(Author.objects.filter(name__startswith=LONG))
+    ours = await Author.aobjects.filter(name__startswith=LONG).adelete()
     left = await in_sync(Author.objects.filter(name__startswith=LONG).count)
     return django, ours, left

@@ -617,7 +617,8 @@ async def generic_relation_on_a_cold_cache() -> tuple[Pair, list[tuple[str, str 
         django = await in_sync(lambda: _django_side(build, False))
     with isolated_content_type_cache():
         ours = await _our_side(build, False, "in-block")
-    return Pair(django, ours, seed), ours.shapes
+    read = [(verb, table and table.lower()) for verb, table in ours.shapes]
+    return Pair(django, ours, seed), read
 
 
 @dataclass(frozen=True)

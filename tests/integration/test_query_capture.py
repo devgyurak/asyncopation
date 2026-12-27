@@ -7,8 +7,10 @@ documented differences, pinned: a call refused in a transaction marked for rollb
 
 import pytest
 
+from harness.settings import VENDOR
 from tests.support.capture.broken import BROKEN_CASES, broken_transaction, per_backend
 from tests.support.capture.parity import (
+    REFUSED_BY_DJANGO,
     REFUSED_CALLS,
     SCRIPT_FORMS,
     asserted_with_django_count,
@@ -60,14 +62,13 @@ async def test_the_sync_orm_run_in_a_thread_is_not_captured(async_env):
 
 
 @pytest.mark.parametrize("call", REFUSED_CALLS)
-async def test_a_call_in_a_transaction_marked_for_rollback_is_refused_on_both_sides(
-    async_env, call
-):
+async def test_a_call_in_a_transaction_marked_for_rollback_is_refused(async_env, call):
     # when: a read, a stream or one of the three savepoint calls after a nested block without a
     # savepoint raised
     result = await refused_in_a_marked_transaction(call)
     # then
-    assert result.sync_error == result.async_error == "TransactionManagementError"
+    assert result.async_error == "TransactionManagementError"
+    assert result.sync_error == REFUSED_BY_DJANGO[call]
 
 
 @pytest.mark.parametrize(
@@ -125,6 +126,15 @@ BROKEN_COUNTS = {
         "exit-commit": (4, 3),
         "exit-rollback": (3, 3),
     },
+    "oracle": {
+        "statement-uncaught": (4, 3),
+        "statement-caught": (5, 3),
+        "later-statement": (6, 3),
+        "stream-uncaught": (4, 3),
+        "nested-release": (6, 5),
+        "exit-commit": (4, 3),
+        "exit-rollback": (3, 3),
+    },
     "mysql": _MYSQL_FAMILY_COUNTS,
     "mariadb": _MYSQL_FAMILY_COUNTS,
 }
@@ -151,6 +161,22 @@ DJANGO_BROKEN_SHAPES = {
         "exit-commit": ["BEGIN", "SELECT", "COMMIT", "ROLLBACK"],
         "exit-rollback": ["BEGIN", "SELECT", "ROLLBACK"],
     },
+    "oracle": {
+        "statement-uncaught": ["BEGIN", "SELECT", "SELECT", "ROLLBACK"],
+        "statement-caught": ["BEGIN", "SELECT", "SELECT", "COMMIT", "ROLLBACK"],
+        "later-statement": ["BEGIN", "SELECT", "SELECT", "SELECT", "COMMIT", "ROLLBACK"],
+        "stream-uncaught": ["BEGIN", "SELECT", "SELECT", "ROLLBACK"],
+        "nested-release": [
+            "BEGIN",
+            "SAVEPOINT",
+            "SELECT",
+            "RELEASE SAVEPOINT",
+            "COMMIT",
+            "ROLLBACK",
+        ],
+        "exit-commit": ["BEGIN", "SELECT", "COMMIT", "ROLLBACK"],
+        "exit-rollback": ["BEGIN", "SELECT", "ROLLBACK"],
+    },
     "mysql": _MYSQL_FAMILY_SHAPES,
     "mariadb": _MYSQL_FAMILY_SHAPES,
 }
@@ -170,6 +196,12 @@ OUR_BROKEN = {
     "exit-commit": (["BEGIN", "SELECT", "COMMIT"], ["COMMIT"]),
     "exit-rollback": (["BEGIN", "SELECT", "ROLLBACK"], ["ROLLBACK"]),
 }
+# The release sends nothing on Oracle, so there the COMMIT finds the loss.
+_LOST_AT_THE_COMMIT = (
+    ["BEGIN", "SAVEPOINT", "SELECT", "RELEASE SAVEPOINT", "COMMIT"],
+    ["COMMIT"],
+)
+OUR_BROKEN |= {"oracle": {"nested-release": _LOST_AT_THE_COMMIT}}.get(VENDOR, {})
 # The error that leaves the block (Django's, asyncopation's): a block that caught the statement's
 # error and exits normally ends with Django's failed COMMIT, and with `async_atomic`'s
 # `TransactionManagementError` for a broken block that exits without an exception (ADR-0011
@@ -183,6 +215,16 @@ BROKEN_ERRORS = {
     "exit-commit": ("OperationalError", "OperationalError"),
     "exit-rollback": ("ScenarioError", "ScenarioError"),
 }
+# On Oracle a lost connection is Django's `DatabaseError`, and its COMMIT on the closed one an `InterfaceError`.
+_ORACLE_ERRORS = {
+    "statement-uncaught": ("DatabaseError", "DatabaseError"),
+    "statement-caught": ("InterfaceError", "TransactionManagementError"),
+    "later-statement": ("InterfaceError", "TransactionManagementError"),
+    "stream-uncaught": ("DatabaseError", "DatabaseError"),
+    "nested-release": ("DatabaseError", "DatabaseError"),
+    "exit-commit": ("DatabaseError", "DatabaseError"),
+}
+BROKEN_ERRORS |= {"oracle": _ORACLE_ERRORS}.get(VENDOR, {})
 
 
 @pytest.mark.parametrize(("case", "counts"), per_backend(BROKEN_COUNTS))

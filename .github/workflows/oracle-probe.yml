@@ -27,10 +27,16 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: make oracle-up
+      - run: PYTHONPATH=. uv run python .github/workflows/probe_lob.py > lob.txt 2>&1 || true
+        if: matrix.part == 'connection'
+      - run: cat lob.txt
+        if: matrix.part == 'connection'
       - run: uv run pytest ${{ matrix.tests }} -q --tb=short -rfE --durations=20 > probe.txt 2>&1 || true
       - run: tail -c 3000 probe.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: probe-${{ matrix.part }}
-          path: probe.txt
+          path: |
+            probe.txt
+            lob.txt

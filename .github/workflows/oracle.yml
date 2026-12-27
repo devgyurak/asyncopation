@@ -1,0 +1,36 @@
+name: Oracle 21
+
+# Pull requests run the tests on Oracle 23 (ci.yml). The oldest version we have an image of runs every night (ADR-0024).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 17 * * *"  # nightly
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: oracle (21, ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: writes, command: "make test-oracle ORACLE_TESTS='$(ORACLE_WRITES)'"}
+          - {part: rest, command: "make test-oracle ORACLE_TESTS='$(ORACLE_REST)'"}
+          - {part: e2e, command: make test-e2e}
+    env:
+      ASYNCOPATION_DB: oracle
+      ASYNCOPATION_ORACLE_IMAGE: gvenzl/oracle-xe:21-slim-faststart
+      ASYNCOPATION_ORACLE_SERVICE: XEPDB1
+      HYPOTHESIS_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group examples
+      - run: make oracle-up
+      - run: ${{ matrix.command }}

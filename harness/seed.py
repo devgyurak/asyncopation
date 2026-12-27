@@ -604,6 +604,9 @@ def create_database() -> None:
     """Create the configured database if it does not exist (bench/e2e standalone runs)."""
     from django.db import DatabaseError, connection
 
+    if connection.vendor == "oracle":
+        return  # the service is there already, and an ordinary user cannot create one
+
     name = connection.ops.quote_name(connection.settings_dict["NAME"])
     # DatabaseError here means the database already exists.
     with connection._nodb_cursor() as cursor, contextlib.suppress(DatabaseError):

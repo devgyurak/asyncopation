@@ -14,7 +14,7 @@ disable persistent connections under ASGI and to use a pool instead
 
 - `wsgi`: persistent connections (`CONN_MAX_AGE=600`), one per thread;
 - `asgi-core`: a new connection per request (`CONN_MAX_AGE=0`, Django's default), without a limit;
-- `asgi-core-pool`: Django's own connection pool, PostgreSQL only (Django has none for MySQL);
+- `asgi-core-pool`: Django's own connection pool, on PostgreSQL and Oracle (Django has none for MySQL);
 - `asyncopation`: its pool, and its ASGI handler (ADR-0018). The other ASGI configs keep Django's
   (`ASYNCOPATION_ASGI_HANDLER=django`);
 - `asyncopation-django-asgi`: `asyncopation` with Django's ASGI handler, which says how much of a difference is
@@ -111,7 +111,7 @@ def server_command(
 
 def unavailable(config: str, vendor: str) -> str | None:
     """Why this config cannot run on this backend."""
-    if config == "asgi-core-pool" and vendor != "postgresql":
+    if config == "asgi-core-pool" and vendor in ("mysql", "mariadb"):
         return "Django has no connection pool for MySQL / MariaDB"
     return None
 
@@ -158,6 +158,16 @@ class ConnectionCounter:
                 host="127.0.0.1", port=25432, user="asyncopation", password="asyncopation",
                 dbname="asyncopation", autocommit=True,
             )  # fmt: skip
+        elif self.vendor == "oracle":
+            import oracledb
+            from django.db import connections
+
+            # Only the administrator of the container sees the sessions; it has the same password.
+            self.conn = await oracledb.connect_async(
+                user="system",
+                password="asyncopation",
+                dsn=connections.settings["default"]["NAME"],
+            )
         else:
             import asyncmy
 
@@ -172,7 +182,7 @@ class ConnectionCounter:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        if self.vendor == "postgresql":
+        if self.vendor in ("postgresql", "oracle"):
             await self.conn.close()
         else:
             self.conn.close()
@@ -184,6 +194,10 @@ class ConnectionCounter:
                 [BENCH_DB],
             )
             row = await cur.fetchone()
+        elif self.vendor == "oracle":
+            row = await self.conn.fetchone(
+                "SELECT COUNT(*) FROM v$session WHERE username = :1", [BENCH_DB_USER.upper()]
+            )
         else:
             # MySQL 8.4 deprecates information_schema.processlist; MariaDB ships with
             # performance_schema off.

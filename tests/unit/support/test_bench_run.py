@@ -33,6 +33,7 @@ ROW = {
     "db_conn_peak": 1,
 }
 POOL = {"min_size": 1, "max_size": 7}
+ORACLE_POOL = {"min": 1, "max": 7}  # the names of python-oracledb
 
 
 @pytest.mark.parametrize(
@@ -45,6 +46,9 @@ POOL = {"min_size": 1, "max_size": 7}
         pytest.param("asgi-core", "mysql", 0, None, None, id="core-mysql"),
         pytest.param("asyncopation", "mysql", 0, None, POOL, id="asyncopation-mysql"),
         pytest.param("asyncopation-django-asgi", "mysql", 0, None, POOL, id="django-asgi-mysql"),
+        pytest.param("asgi-core", "oracle", 0, None, None, id="core-oracle"),
+        pytest.param("asgi-core-pool", "oracle", 0, ORACLE_POOL, POOL, id="core-pool-oracle"),
+        pytest.param("asyncopation", "oracle", 0, ORACLE_POOL, POOL, id="asyncopation-oracle"),
     ],
 )
 def test_a_config_keeps_or_pools_its_connections(
@@ -86,15 +90,16 @@ def test_the_two_asyncopation_configs_differ_in_the_handler_only():
     assert server_command(ours, **options) == server_command(django, **options)
 
 
-def test_only_django_s_pool_is_unavailable_and_only_without_postgresql():
+def test_only_django_s_pool_is_unavailable_and_only_on_mysql():
     # when
     reasons = (
         unavailable("asgi-core-pool", "mysql"),
         unavailable("asgi-core-pool", "postgresql"),
+        unavailable("asgi-core-pool", "oracle"),
         unavailable("asgi-core", "mysql"),
     )
     # then
-    assert reasons == ("Django has no connection pool for MySQL / MariaDB", None, None)
+    assert reasons == ("Django has no connection pool for MySQL / MariaDB", None, None, None)
 
 
 @pytest.mark.parametrize(

@@ -10,7 +10,7 @@ The database is selected through environment variables:
     ASYNCOPATION_CONN_MAX_AGE  Django CONN_MAX_AGE (default 0; the WSGI benchmark keeps connections)
     ASYNCOPATION_ASGI_HANDLER  `django` serves the site with Django's ASGI handler (default: ours, ADR-0018)
     ASYNCOPATION_DB_POOL  the pool's max_size (default: no Django pool, Asyncopation's default size). On
-                          PostgreSQL Django pools too; its MySQL backend has no pool
+                          PostgreSQL and Oracle Django pools too; its MySQL backend has no pool
     ASYNCOPATION_DB_PROXY  unset: connect to the database directly (default) | pgbouncer-session |
                            pgbouncer-transaction (PostgreSQL) | proxysql (MySQL and MariaDB);
                            `make proxy-up` / `make proxysql-up`, issue #89
@@ -103,6 +103,8 @@ if _pool:
         _db["OPTIONS"] = {**_db.get("OPTIONS", {}), "pool": _sizes}
     else:
         _db["ASYNCOPATION"] = {"pool": _sizes}
+    if VENDOR == "oracle":  # each of the two has its own key there
+        _db["OPTIONS"] = {"pool": {"min": 1, "max": int(_pool)}}
 
 DATABASES = {"default": _db}
 

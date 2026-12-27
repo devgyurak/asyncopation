@@ -181,7 +181,7 @@ class Ends(WithoutDjangosConnection):
 
 
 class Both(WithoutDjangosConnection):
-    databases: ClassVar = {"default", "other"}
+    databases: set[str] | str = {"default", "other"}  # noqa: RUF012 - as Django declares it
 
     async def test_databases(self) -> None:
         await query("default")

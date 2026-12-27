@@ -34,7 +34,7 @@ def test_cancels_leave_no_wrong_answer_no_half_transaction_and_no_call(call, par
     storm = asyncio.run(cancel_storm(call, times=times, aims=parts))
     # then
     assert storm.damage == {}
-    assert storm.cancelled > 20
+    assert storm.cancelled - storm.aimed.total() > 20  # those at random moments
     assert parts - (+storm.aimed).keys() == set()
     assert half_done_transactions() == []
 

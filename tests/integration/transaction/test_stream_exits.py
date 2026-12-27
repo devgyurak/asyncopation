@@ -4,7 +4,7 @@ Decision 5, ADR-0005 Decisions 1 and 7, ADR-0011 Decisions 3, 8, 11 and 12, amen
 Tests without a marker hold on every backend. Where the backends differ the
 test says so with its marker: `DRAINS_STREAMS_ONLY` (MySQL / MariaDB: an unbuffered stream is
 drained, and a ROLLBACK with one open drops the connection) or `CLOSES_CURSORS_ONLY` (PostgreSQL
-and Oracle: the cursor is closed at once)."""
+and Oracle: the cursor is closed without reading the rest; on Oracle that sends nothing)."""
 
 import asyncio
 

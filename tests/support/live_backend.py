@@ -27,8 +27,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequ
 from dataclasses import dataclass, field
 from typing import Any
 
-from django.db import DatabaseError, OperationalError
-
 from harness.settings import PROXY, VENDOR
 from tests.support import oracle_admin
 from tests.support.aio import wait_until
@@ -153,18 +151,15 @@ def client_is_open(raw: Any) -> bool:
     return not (bool(getattr(raw, "closed", False)) or getattr(raw, "connected", True) is False)
 
 
-async def in_open_transaction(executor: Any) -> bool:
+async def in_open_transaction(executor: Any, *, changed: bool = False) -> bool:
     """True when the executor's session is inside a transaction that already ran a statement.
 
-    On Oracle a transaction begins with the first change, so there it is what the server is told with every statement:
-    whether to commit it."""
-    if IS_ORACLE:
+    On Oracle a transaction begins with the first change. Only one that ``changed`` something can be seen on the
+    server; otherwise it is what the server is told with every statement, one is run: whether to commit it."""
+    if IS_ORACLE and not changed:
+        await executor.fetch_all(f"SELECT 1{_FROM}", None)
         return not pinned_client(executor).raw.autocommit
     return bool((await executor.fetch_all(IN_TRANSACTION_SQL, None))[0][0])
-
-
-# What a call on a connection that the server ended raises, with Django too: python-oracledb has no more specific class for it.
-LOST_CONNECTION: type[DatabaseError] = DatabaseError if IS_ORACLE else OperationalError
 
 
 # --------------------------------------------------------------------------- admin connection

@@ -33,9 +33,6 @@ from tests.support.oracle_admin import text_on_the_server
 
 ALIAS = "default"
 ANNOTATION = "/* asyncopation-interceptor */ "
-_MARKER = new_marker()
-# On Oracle a session may not read the text of its statement: the administrator does (`annotated_real_fetch`).
-CURRENT_QUERY = f"SELECT '{_MARKER}' FROM DUAL" if IS_ORACLE else CURRENT_QUERY_SQL
 MISSING_TABLE = "SELECT * FROM asyncopation_no_such_table"
 SUPPLIED = [(42,), (43,)]
 
@@ -62,13 +59,17 @@ async def _intercepted(interceptor: Any, sql: str, params: Any, *, pinned: bool)
     return Observed(recorder, result, error)
 
 
-async def annotated_real_fetch(*, pinned: bool) -> Observed:
-    """The session's current statement text (`CURRENT_QUERY`) under an interceptor that prepends
-    a SQL comment: the server reports the text it really ran."""
-    observed = await _intercepted(Prefixing(ANNOTATION), CURRENT_QUERY, None, pinned=pinned)
-    if IS_ORACLE and observed.error is None:
-        return replace(observed, result=[(await text_on_the_server(_MARKER),)])
-    return observed
+async def annotated_real_fetch(*, pinned: bool) -> tuple[str, Observed]:
+    """A statement that asks for its own text, and its outcome under an interceptor that prepends
+    a SQL comment: the server reports the text it really ran. On Oracle a session may not read that,
+    so there the administrator does, by a marker that no other statement has."""
+    if not IS_ORACLE:
+        sql = CURRENT_QUERY_SQL
+        return sql, await _intercepted(Prefixing(ANNOTATION), sql, None, pinned=pinned)
+    marker = new_marker()
+    sql = f"SELECT '{marker}' FROM DUAL"
+    observed = await _intercepted(Prefixing(ANNOTATION), sql, None, pinned=pinned)
+    return sql, replace(observed, result=[(await text_on_the_server(marker),)])
 
 
 async def rewritten_real_fetch(*, pinned: bool) -> Observed:
@@ -167,7 +168,7 @@ async def cancel_interceptor_in_real_transaction(*, after: bool) -> CancelledInT
             with hooks().intercept(interceptor):
                 seen["error"] = await raised_by(executor.fetch_all("SELECT 1", None))
             seen["broken"] = executor.broken
-            seen["usable"] = await in_open_transaction(executor)
+            seen["usable"] = await in_open_transaction(executor, changed=True)
             seen["rollback_error"] = await raised_by(executor.rollback())
             seen["left"] = await _work_left(executor, table)
 

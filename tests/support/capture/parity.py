@@ -26,7 +26,6 @@ from asyncopation.connection.executor import pin
 from asyncopation.testing import QueryCapture, assert_num_queries, capture_queries
 from asyncopation.transaction import async_atomic
 from harness.catalog.models import Book
-from harness.settings import VENDOR
 from tests.support.capture.counts import fresh_capture
 from tests.support.seeded import in_sync
 
@@ -176,13 +175,6 @@ REFUSED_CALLS: tuple[RefusedCall, ...] = (
     "release_savepoint",
     "rollback_to_savepoint",
 )
-# Oracle has no RELEASE: Django writes it into its log and refuses nothing. Ours is refused on every backend.
-REFUSED_BY_DJANGO: dict[RefusedCall, str | None] = {
-    call: None
-    if (VENDOR, call) == ("oracle", "release_savepoint")
-    else "TransactionManagementError"
-    for call in REFUSED_CALLS
-}
 _TO_A_SAVEPOINT = ("release_savepoint", "rollback_to_savepoint")
 
 

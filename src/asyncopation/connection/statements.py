@@ -23,7 +23,7 @@ _READS = frozenset(
 _CONTROL = frozenset(
     {"SAVEPOINT", "RELEASE", "ROLLBACK", "COMMIT", "BEGIN", "START", "SET", "RESET", "CLOSE"}
 )
-_ORACLE_SET = re.compile(r"\s*ALTER\s+SESSION\b", re.IGNORECASE)  # what `SET` is elsewhere
+_ORACLE_SET = re.compile(r"\s*ALTER\s+SESSION\b", re.IGNORECASE)  # settings, as `SET` elsewhere
 # MariaDB: `SET STATEMENT max_statement_time=1 FOR <statement>` and `ANALYZE [FORMAT=JSON] <statement>`,
 # which runs a statement and explains it (`ANALYZE TABLE`, and PostgreSQL's `ANALYZE t`, write statistics).
 _PREFIX = re.compile(

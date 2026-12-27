@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import AsyncGenerator, Generator, Sequence
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from typing import Any
 from unittest import mock
@@ -122,24 +122,32 @@ async def text_on_the_server(token: str) -> str:
     return await admin_scalar("SELECT sql_text FROM v$sql WHERE sql_text LIKE %s", [f"%'{token}'%"])
 
 
-async def waiting_for_a_row_lock() -> int:
-    """How many sessions of the server wait for a row that another transaction changed."""
+async def waiting_for_a_row_of(session: int) -> int:
+    """How many sessions wait for a row that the open transaction of `session` (`SESSION_OF_ORACLE`) changed."""
     return int(
         await admin_scalar(
-            "SELECT COUNT(*) FROM v$session WHERE event = 'enq: TX - row lock contention'"
+            "SELECT COUNT(*) FROM v$session w JOIN v$session b ON b.sid = w.blocking_session"
+            " WHERE w.event = 'enq: TX - row lock contention' AND w.state = 'WAITING' AND b.audsid = %s",
+            [session],
         )
     )
 
 
 async def end_oracle_session(session: int) -> bool:
-    """Disconnect a session of the tests (`SESSION_OF_ORACLE`) at once; whether there was one."""
+    """Disconnect a session of the tests (`SESSION_OF_ORACLE`) at once; whether there was one and it is gone."""
     async with admin_connection() as connection:
         found = await connection.fetchall(
             "SELECT sid, serial# FROM v$session WHERE audsid = :1", [session]
         )
         for sid, serial in found:
-            await connection.execute(f"ALTER SYSTEM DISCONNECT SESSION '{sid},{serial}' IMMEDIATE")
-    return bool(found)
+            try:
+                await connection.execute(
+                    f"ALTER SYSTEM DISCONNECT SESSION '{sid},{serial}' IMMEDIATE"
+                )
+            except oracledb.DatabaseError as exc:
+                if exc.args[0].code not in (30, 31):  # it ended meanwhile, or is about to
+                    raise
+    return bool(found) and await oracle_session_ends(session, within=10.0)
 
 
 async def oracle_session_ends(session: int, *, within: float) -> bool:
@@ -149,9 +157,11 @@ async def oracle_session_ends(session: int, *, within: float) -> bool:
         return not await admin_scalar("SELECT COUNT(*) FROM v$session WHERE audsid = %s", [session])
 
     async with admin_session():
-        with suppress(TimeoutError):
+        try:
             await wait_until(gone, within=within)
-        return await gone()
+        except TimeoutError:
+            return False
+    return True
 
 
 @contextmanager

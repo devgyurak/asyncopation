@@ -52,6 +52,7 @@ from tests.support.transaction.live_sql import (
     observed_controls,
     settled_snapshot,
     sync_sql,
+    warm_up,
 )
 from tests.support.wire import count_aborts, count_writes
 
@@ -254,6 +255,7 @@ async def transaction_continues_past_a_drain(
             await insert("a", table)
             await steps[path]()
 
+    await warm_up()  # opening the driver is no part of what is timed
     started = time.monotonic()
     with captured_logs(MYSQL_DRIVER_LOGGER) as records:
         error = await raised_by(block())

@@ -29,7 +29,7 @@ from typing import Any, cast
 
 from django.contrib.auth.hashers import make_password
 from django.contrib.contenttypes.models import ContentType
-from django.db import connections, transaction
+from django.db import NotSupportedError, connections, transaction
 from django.db.models import F, Model, Value, signals
 from django.db.models.functions import Concat, Upper
 
@@ -893,8 +893,11 @@ class Pair:
 def _describe_error(error: BaseException | None) -> tuple[str, str] | None:
     if error is None:
         return None
-    # the driver's text (a failed row, a constraint) names the new pk
-    text = str(error) if not type(error).__module__.startswith("django.db.utils") else ""
+    # the driver's text (a failed row, a constraint) names the new pk; Django refuses an option itself
+    own = isinstance(error, NotSupportedError) or not type(error).__module__.startswith(
+        "django.db.utils"
+    )
+    text = str(error) if own else ""
     return type(error).__qualname__, text
 
 

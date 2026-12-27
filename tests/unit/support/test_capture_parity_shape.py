@@ -13,6 +13,7 @@ from tests.support.capture.parity import shape
         ("SAVEPOINT s1", "SAVEPOINT"),
         ('RELEASE SAVEPOINT "s123_x1"', "RELEASE SAVEPOINT"),
         ("RELEASE SAVEPOINT s1", "RELEASE SAVEPOINT"),
+        ('-- RELEASE SAVEPOINT "S123_X1" (faked)', "RELEASE SAVEPOINT"),
         ('ROLLBACK TO SAVEPOINT "s123_x1"', "ROLLBACK TO SAVEPOINT"),
         ("ROLLBACK TO SAVEPOINT s1", "ROLLBACK TO SAVEPOINT"),
         ("ROLLBACK", "ROLLBACK"),

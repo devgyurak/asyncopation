@@ -52,6 +52,10 @@ SLICED_LOCKS_ONLY = pytest.mark.skipif(
 JSON_CONTAINS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Django refuses contains and contained_by of a JSONField"
 )
+ORACLE_ONLY = pytest.mark.skipif(VENDOR != "oracle", reason="what only Oracle does")
+RELEASES_SAVEPOINTS_ONLY = pytest.mark.skipif(
+    VENDOR == "oracle", reason="Oracle has no RELEASE SAVEPOINT, and Django refuses none there"
+)
 EXPLAIN_ONLY = pytest.mark.skipif(VENDOR == "oracle", reason="Django has no explain() on Oracle")
 EMPTY_SELECT_LIST_REFUSED = pytest.mark.skipif(
     VENDOR == "postgresql", reason="PostgreSQL takes a SELECT without a column"
@@ -80,7 +84,7 @@ DRAINS_STREAMS_ONLY = pytest.mark.skipif(
 )
 CLOSES_CURSORS_ONLY = pytest.mark.skipif(
     VENDOR in ("mysql", "mariadb"),
-    reason="psycopg closes a server-side cursor at once (CLOSE), python-oracledb with the next statement",
+    reason="a stream is closed without reading its rest: psycopg sends a CLOSE, python-oracledb nothing",
 )
 
 

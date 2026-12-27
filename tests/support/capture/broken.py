@@ -14,6 +14,7 @@ block read is ever ended. Then one of the `BROKEN_CASES` follows:
 - `stream-uncaught`: a stream finds the loss (Django: `iterator()`), its error leaves the block;
 - `nested-release`: the session is read and ended inside a nested block, whose RELEASE SAVEPOINT
   finds the loss as the nested block exits normally;
+- `after-nested`: the same, with one more statement after the nested block;
 - `exit-commit`: no statement follows, the block exits normally (its COMMIT finds the loss);
 - `exit-rollback`: no statement follows, the block raises (its ROLLBACK finds the loss).
 
@@ -28,7 +29,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from django.db import DatabaseError, connections, transaction
+from django.db import Error, connections, transaction
 from django.db.transaction import TransactionManagementError
 
 from asyncopation.testing import capture_queries
@@ -37,9 +38,15 @@ from harness.catalog.models import Book
 from harness.settings import VENDOR
 from tests.support.capture.counts import fresh_capture
 from tests.support.capture.parity import shape
-from tests.support.oracle_admin import end_oracle_session, oracle_session_ends
+from tests.support.oracle_admin import end_oracle_session
 from tests.support.seeded import in_sync
-from tests.support.transaction.live_sql import ALIAS, BACKEND_PID_SQL, ScenarioError, current
+from tests.support.transaction.live_sql import (
+    ALIAS,
+    BACKEND_PID_SQL,
+    ScenarioError,
+    current,
+    error_class,
+)
 
 BROKEN_CASES = (
     "statement-uncaught",
@@ -47,6 +54,7 @@ BROKEN_CASES = (
     "later-statement",
     "stream-uncaught",
     "nested-release",
+    "after-nested",
     "exit-commit",
     "exit-rollback",
 )
@@ -65,9 +73,8 @@ _ENDED_WITHIN = 10.0
 
 
 async def _end_on_oracle(session: int) -> None:
-    await end_oracle_session(session)
-    if not await oracle_session_ends(session, within=_ENDED_WITHIN):
-        raise TimeoutError(f"session {session} is still listed after {_ENDED_WITHIN}s")
+    if not await end_oracle_session(session):
+        raise RuntimeError(f"session {session} did not end")
 
 
 def end_session(pid: int) -> None:
@@ -98,7 +105,7 @@ class BrokenSide:
     count: int
     shapes: list[str]
     error: str | None
-    """The error that left the block (its type name)."""
+    """The class of the error that left the block (`error_class`)."""
     failed: list[str]
     """The types of the captured queries that failed (asyncopation's side; Django's log does not
     say)."""
@@ -141,9 +148,11 @@ def _sync_statement(connection: Any) -> None:
 def _sync_block(case: str) -> None:
     connection = connections[ALIAS]
     with transaction.atomic(using=ALIAS):
-        if case == "nested-release":
+        if case in ("nested-release", "after-nested"):
             with transaction.atomic(using=ALIAS):
                 _sync_lose_the_connection(connection)
+            if case == "after-nested":
+                _sync_statement(connection)
             return
         _sync_lose_the_connection(connection)
         if case == "statement-uncaught":
@@ -152,7 +161,7 @@ def _sync_block(case: str) -> None:
             list(Book.objects.iterator(chunk_size=10))
         elif case in ("statement-caught", "later-statement"):
             for _ in range(2 if case == "later-statement" else 1):
-                with contextlib.suppress(DatabaseError):
+                with contextlib.suppress(Error):  # an `InterfaceError` is no `DatabaseError`
                     _sync_statement(connection)
         elif case == "exit-rollback":
             raise ScenarioError("the block fails")
@@ -166,7 +175,7 @@ def _django_side(case: str) -> BrokenSide:
         except SessionNotEnded:
             raise
         except Exception as exc:
-            error = type(exc).__name__
+            error = error_class(exc)
     sqls = [query["sql"] for query in captured]
     return BrokenSide(len(sqls), [shape(sql) for sql in sqls], error, [])
 
@@ -178,9 +187,11 @@ async def _lose_the_connection() -> None:
 
 async def _our_block(case: str) -> None:
     async with async_atomic(using=ALIAS):
-        if case == "nested-release":
+        if case in ("nested-release", "after-nested"):
             async with async_atomic(using=ALIAS):
                 await _lose_the_connection()
+            if case == "after-nested":
+                await current().fetch_all("SELECT 1", None)
             return
         await _lose_the_connection()
         if case == "statement-uncaught":
@@ -190,7 +201,7 @@ async def _our_block(case: str) -> None:
                 _ = [chunk async for chunk in chunks]
         elif case in ("statement-caught", "later-statement"):
             for _ in range(2 if case == "later-statement" else 1):
-                with contextlib.suppress(DatabaseError, TransactionManagementError):
+                with contextlib.suppress(Error, TransactionManagementError):
                     await current().fetch_all("SELECT 1", None)
         elif case == "exit-rollback":
             raise ScenarioError("the block fails")
@@ -204,7 +215,7 @@ async def _our_side(case: str) -> BrokenSide:
         except SessionNotEnded:
             raise
         except Exception as exc:
-            error = type(exc).__name__
+            error = error_class(exc)
     failed = [shape(query.sql) for query in captured if query.error is not None]
     return BrokenSide(len(captured), [shape(query.sql) for query in captured], error, failed)
 

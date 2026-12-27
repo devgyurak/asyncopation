@@ -123,7 +123,8 @@ class OracleConnection:
         await self._command(f"SAVEPOINT {quote_name(sid)}")
 
     # Ported from django/db/backends/oracle/base.py::DatabaseWrapper._savepoint_commit @ 6.1.4
-    # Changes: nothing is added to a query log; our observers are told by the executor.
+    # Changes: nothing is added to a query log, our observers are told by the executor; a connection
+    # that is back in the pool is refused.
     async def release_savepoint(self, sid: str) -> None:
         """Oracle cannot release one. Django sends nothing either, and counts it."""
         self._own()

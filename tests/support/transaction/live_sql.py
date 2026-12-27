@@ -251,6 +251,13 @@ def error_name(exc: BaseException | None) -> str | None:
     return None if exc is None else type(exc).__name__
 
 
+def error_class(exc: BaseException) -> str:
+    """The name of its class. One of the driver's own has the driver's name in front: Django lets some out."""
+    root = type(exc).__module__.partition(".")[0]
+    name = type(exc).__name__
+    return f"{root}.{name}" if root in ("oracledb", "psycopg", "asyncmy", "MySQLdb") else name
+
+
 def cause_of(exc: BaseException | None) -> BaseException | None:
     """``exc.__cause__`` (``None`` for no exception)."""
     return None if exc is None else exc.__cause__

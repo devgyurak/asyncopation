@@ -193,7 +193,7 @@ def _serve_control(request: Any, alias: str) -> None:
     """One control request on Django's connection, the way `PinnedExecutor` serves it on a pinned
     one: `_Begin` leaves autocommit, `_Commit` / `_Rollback` end the transaction and return to
     autocommit, the savepoint requests run the backend's own savepoint SQL with our sid."""
-    connection = connections[alias]
+    connection: Any = connections[alias]
     if isinstance(request, _Begin):
         connection.set_autocommit(False)
     elif isinstance(request, _Commit):

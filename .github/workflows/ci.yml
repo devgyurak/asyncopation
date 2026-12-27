@@ -70,10 +70,16 @@ jobs:
           make test-compose-python
 
   oracle:
-    name: oracle (23)
+    name: oracle (23, ${{ matrix.part }})
     runs-on: ubuntu-latest
     needs: check
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: writes, tests: ORACLE_WRITES}
+          - {part: rest, tests: ORACLE_REST}
     env:
       HYPOTHESIS_PROFILE: ci
     steps:
@@ -83,7 +89,7 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: make oracle-up
-      - run: make test-oracle
+      - run: make test-oracle ORACLE_TESTS='$(${{ matrix.tests }})'
 
   e2e:
     name: e2e (${{ matrix.db }})

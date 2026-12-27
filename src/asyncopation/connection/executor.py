@@ -1072,7 +1072,9 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             registry.register_pin(alias, executor)
             # No await since the re-check: a refused pin is never tracked.
             _track(executor, _current_task())
-            if registry.pins_closed(asyncio.get_running_loop()):  # close() passed while we waited
+            if registry.pins_closed(
+                alias, asyncio.get_running_loop()
+            ):  # close() passed while we waited
                 executor.mark_drivers_closed()
             # The mapping current now, not the one read before the awaits above: coroutines that
             # share one Context (Django's `Signal.asend` runs every async receiver of one send in
@@ -1182,7 +1184,7 @@ def forget_retired(alias: str) -> None:
             _untrack(found)
             if current.get(alias) is found:
                 _pinned.set(MappingProxyType({k: v for k, v in current.items() if k != alias}))
-        elif alias not in current:
+        else:
             _repair(alias, found)  # for the tasks that start in the block from now on
 
 

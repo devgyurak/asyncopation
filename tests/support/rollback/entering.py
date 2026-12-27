@@ -500,6 +500,36 @@ async def block_that_close_did_not_wait_for(env: ExecEnv) -> tuple[BaseException
         return error, await raised_by(query(sql="after"))
 
 
+async def block_that_gets_its_turn_while_close_goes_on(
+    env: ExecEnv,
+) -> tuple[Any, BaseException | None]:
+    """``close()`` ran out of time in a test, and waits for the pool of another alias. A block of the test that waited
+    for its turn begins meanwhile: what it raised, and what ``close()`` did."""
+    may_close, is_closing, close_other = asyncio.Event(), asyncio.Event(), env.other.close
+
+    async def slow_close(*args: Any, **kwargs: Any) -> None:
+        is_closing.set()
+        await may_close.wait()
+        await close_other(*args, **kwargs)
+
+    async def block() -> None:
+        async with async_atomic():
+            await query(sql="late")
+
+    env.other.close = slow_close
+    async with rolled_back():
+        await asyncopation.setup()
+        outside = contextvars.copy_context()  # of the block that is open first
+        async with async_atomic():
+            waiting = asyncio.create_task(raised_by(block()), context=outside)
+            await yield_to_the_loop()
+            closing = asyncio.create_task(raised_by(asyncopation.close(timeout=0.01)))
+            await is_closing.wait()
+        error = await waiting
+        may_close.set()
+        return error, await closing
+
+
 async def close_while_entering(env: ExecEnv) -> tuple[BaseException | None, bool]:
     await asyncopation.setup(["default"])
     hold = env.default.hold_controls()
@@ -723,7 +753,11 @@ async def after_a_block_that_nobody_left(
 
 
 async def left_inside_a_block(
-    env: ExecEnv, *, in_a_generator: bool = False, context_is_lost: bool = False
+    env: ExecEnv,
+    *,
+    in_a_generator: bool = False,
+    context_is_lost: bool = False,
+    an_older_block_is_back: bool = False,
 ) -> AfterLeavingInsideABlock:
     """``rolled_back()`` is left by code that is still in a block of its own, which may be the body of a generator. A
     task that shares the Context may have written an older copy of it back: the block is not in that."""
@@ -740,16 +774,23 @@ async def left_inside_a_block(
     assert this is not None
     writer, written = make_writer("sync_to_async"), asyncio.Event()
 
+    async def start_writing() -> asyncio.Task[None]:
+        task = asyncio.create_task(write_back(writer, written), context=this.get_context())
+        await writer.started.wait()
+        return task
+
     async def lose_the_context() -> None:
         writer.release()
         await written.wait()
-        assert DEFAULT not in executor._pinned.get()
+        assert (DEFAULT in executor._pinned.get()) is an_older_block_is_back
 
     async def leave_and_go_on() -> None:
         if context_is_lost:
             await lose_the_context()
         await raised_by(context.__aexit__(None, None, None))
         before = len(env.default.statements)
+        if an_older_block_is_back:  # before the owner put the block back
+            errors.append(await raised_by(asyncio.create_task(block())))
         if context_is_lost:  # a task that shares the Context, before the owner put the block back
             shared = this.get_context()
             errors.append(await raised_by(asyncio.create_task(block(), context=shared)))
@@ -765,9 +806,11 @@ async def left_inside_a_block(
 
     writing: asyncio.Task[None] | None = None
     if context_is_lost:
-        await block()  # the copy has a mapping, without the block that is opened next
-        writing = asyncio.create_task(write_back(writer, written), context=this.get_context())
-        await writer.started.wait()
+        async with async_atomic():
+            if an_older_block_is_back:
+                writing = await start_writing()
+        # The copy has a mapping, without the block that is opened next.
+        writing = writing or await start_writing()
     with suppress(Exception):
         if in_a_generator:
             async with aclosing(rows()) as generator:

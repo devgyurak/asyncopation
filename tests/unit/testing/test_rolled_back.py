@@ -12,6 +12,7 @@ from tests.support.rollback.entering import (
     begun_in_another_thread_at_the_last_moment,
     block_in_a_generator_that_nobody_finishes,
     block_that_close_did_not_wait_for,
+    block_that_gets_its_turn_while_close_goes_on,
     cancelled_when_the_pool_was_just_open,
     close_and_go_on,
     close_refuses_while_it_waits,
@@ -259,6 +260,7 @@ async def test_a_block_that_nobody_left_does_not_stop_the_queries_after_it(
         pytest.param({}, id="block"),
         pytest.param({"in_a_generator": True}, id="generator"),
         pytest.param({"context_is_lost": True}, id="lost-context"),
+        pytest.param({"context_is_lost": True, "an_older_block_is_back": True}, id="older-context"),
         pytest.param(
             {"in_a_generator": True, "context_is_lost": True}, id="generator-lost-context"
         ),
@@ -328,6 +330,14 @@ async def test_a_block_goes_on_after_a_close_that_did_not_wait_for_it(execenv):
     # then: its pool stays open
     assert isinstance(error, TimeoutError)
     assert later is None
+
+
+async def test_a_block_begins_while_a_close_that_did_not_wait_for_it_goes_on(execenv):
+    # when
+    error, of_close = await block_that_gets_its_turn_while_close_goes_on(execenv)
+    # then
+    assert error is None
+    assert isinstance(of_close, TimeoutError)
 
 
 async def test_a_close_that_runs_out_of_time_says_what_stays_open(execenv):

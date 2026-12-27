@@ -423,9 +423,9 @@ def close_pins(loop: asyncio.AbstractEventLoop) -> None:
             pin.mark_drivers_closed()
 
 
-def pins_closed(loop: asyncio.AbstractEventLoop) -> bool:
-    """``close()`` already gave up on the pins of ``loop`` and has not finished yet."""
-    return loop in _pins_closed
+def pins_closed(alias: str, loop: asyncio.AbstractEventLoop) -> bool:
+    """``close()`` already gave up on the pins of ``loop`` and has not finished yet. It leaves ``rolled_back()`` alone."""
+    return loop in _pins_closed and (alias, loop) not in rolled_back
 
 
 def reset() -> None:

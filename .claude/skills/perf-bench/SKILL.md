@@ -115,7 +115,7 @@ pool calls:
 ```bash
 make bench BENCH_ARGS="--configs wsgi,asgi-core,asgi-core-pool,asyncopation --scenarios single,gather,nplus1,write --duration 10s --vus 50"
 ```
-`bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed), starts the server
+`bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed; on Oracle the tables of the tests), starts the server
 (gunicorn for `wsgi`, uvicorn for ASGI configs, same worker count), waits for `/ready/` (no query, so no connection of its own),
 pins the default database account (`ASYNCOPATION_DB_USER=asyncopation`, `bench.db.bench_env`), uses `--lifespan on` for the `asyncopation` config on every backend (its pools are opened at startup by `LifespanApp`, ADR-0004, so the first requests do not pay for the open and the probe) and `--lifespan off` for `asgi-core` and `asgi-core-pool` (they do not use the registry). A server that fails to start is reported as an `error` row instead of aborting the run. The runner
 samples DB connections (`pg_stat_activity`; the processlist from `performance_schema` on MySQL and `information_schema` on MariaDB) and server RSS
@@ -184,7 +184,7 @@ that is not quiet.
 
 ## Updating the baseline
 Only on a quiet machine, after a reviewed perf change, and the maintainer decides about it (`docs/workflow.md`). (The first baselines are from a busy machine; their `meta.machine` says so.)
-Write a combined result to `bench/baseline/<backend>.json`, update the tables of `docs/benchmarks.md` and of the README (they quote
+Write a combined result to `bench/baseline/<backend>.json` (Oracle: `bench/report/load-oracle.json`, from GitHub runners), update the tables of `docs/benchmarks.md` and of the README (they quote
 the baselines) and commit with `UPT: update the <backend> baseline` explaining why.
 
 ## Threads and processes without the GIL

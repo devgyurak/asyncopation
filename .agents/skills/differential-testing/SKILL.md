@@ -152,7 +152,7 @@ drops (`tests/support/engine/mti_models.py`, `mti_tables`; see the testing rule)
    deterministic and bounded: small lists, fields from the catalog models only).
 2. Teach `build_queryset` to apply it.
 3. Add targeted example-based tests for edge cases Hypothesis is unlikely to hit.
-4. Run `uv run pytest tests/integration -k differential` on all three backends.
+4. Run `uv run pytest tests/integration -k differential` on every backend (Oracle in CI).
 
 ## Debugging a mismatch
 - Re-run with `--hypothesis-seed=<seed>` from the failure output; the shrunk spec is printed.

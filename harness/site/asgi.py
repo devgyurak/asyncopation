@@ -76,15 +76,14 @@ async def _my_session_count() -> int:
 
 
 async def _oracle_session_count() -> int:
-    """`v$session` sessions of the program this process says it is. Only the administrator of the test container may
-    read that view; it has the same password."""
+    """`v$session` sessions of the program this process says it is. Only the administrator may read that view."""
     import oracledb
     from django.db import connections
 
-    cfg = connections["default"].settings_dict
-    async with oracledb.connect_async(
-        user="system", password=cfg["PASSWORD"], dsn=cfg["NAME"]
-    ) as connection:
+    from harness.oracle_listener import admin_login
+
+    dsn = connections["default"].settings_dict["NAME"]
+    async with oracledb.connect_async(**admin_login(), dsn=dsn) as connection:
         row = await connection.fetchone(
             "SELECT COUNT(*) FROM v$session WHERE program = :1", [_APP_NAME]
         )

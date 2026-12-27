@@ -1,4 +1,6 @@
-"""Prepare the dedicated benchmark database (`bench_asyncopation`) with the seed dataset."""
+"""Prepare the dedicated benchmark database (`bench_asyncopation`) with the seed dataset.
+
+Oracle has none: the tables of the tests, in the schema of the one user, are reset and used."""
 
 from __future__ import annotations
 

@@ -211,7 +211,8 @@ Not looked into further: values and errors would have to be matched with those o
   into 0.5 s, so above about 0.15 s per round trip a cancel always costs the connection.*
 - *Added 2026-12-27 (#157, PR #167), measured in five runs on machines with 4 CPUs (`docs/benchmarks.md`):* 1.9 to 2.6 times the throughput of Django's
   async ORM with its pool, and about that of the synchronous ORM under WSGI (0.9 to 1.0 times). Whoever leaves WSGI for more throughput alone gains nothing
-  on Oracle. Django's default under ASGI, a connection per request, did not work under this load: the listener refused most requests.
+  on such machines. Django's default under ASGI, a connection per request, was 17 to 30 times slower than ours. In an attempt before, in which nobody told the
+  listener the number of sessions, it refused 75-96 % of those requests.
 - The pool is ours to maintain. An upgrade of python-oracledb repeats the cancel tests.
 - Our driver code creates tasks: the inner ones of Decision 7. ADR-0004 Decision 3 allowed only the KILL worker.
 
@@ -251,7 +252,7 @@ They are written into those ADRs by the pull request that brings the code, and d
   unchanged, and compares the refused writes of Decisions 10 and 11 with Django's. `tests/integration/test_query_capture.py` has
   the lost connection and the refused release.
 - *Added 2026-12-27 (#157, PR #167):* the E2E tests run on 23 for every pull request, and with the integration tests on 21 every night. What is different on 21 has a marker
-  in `tests/support/backends.py`: `ORA-22848` is `ORA-00932`, more than 1000 composite keys are accepted, because Django writes them in another way before 23.4,
+  in `tests/support/backends.py`, or a constant in `tests/support/oracle_reads.py`: `ORA-22848` is `ORA-00932`, more than 1000 composite keys are accepted, because Django writes them in another way before 23.4,
   and Django cannot read the JSON object of Decision 10. `Invoice.total` of the harness is not stored there (Django needs 23.7 for that).
 - No reference cycle keeps the locals of the caller alive after an error, as for the other drivers.
 - E2E on Oracle, and a benchmark against Django's ORM.

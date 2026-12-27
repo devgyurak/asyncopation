@@ -50,6 +50,8 @@ The harness knows the version by the service: `Invoice.total` is not stored on 2
 
 There is no separate test database: the tables go into the schema of the user `asyncopation`, because creating a user and a tablespace for them, as
 Django does by default, needs an administrator (`TEST` in `harness/settings.py`). They stay there after a run, and the next one fills them again.
+`make bench` and the API framework examples of `make test-e2e` use the same schema: start a new container (`make db-down`, `make oracle-up`) between them and
+`make test-oracle`.
 
 ## Connection proxies (issue #89)
 PgBouncer 1.26.1 in front of `postgres`, one service per pooling mode (compose profile `proxy`,

@@ -24,7 +24,7 @@ Phase 3). #15 implements it in stacked PRs: `aq()`, `aobjects` and the engine-bu
 instance is constructed: code in `__init__`, `pre_init` / `post_init` or a `from_db()` override before
 `super().from_db()` returns sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
 mark), and `afetch()` loads forward
-foreign keys / one-to-ones, reverse one-to-ones, generic foreign keys (with the ContentType rows a cold cache misses) and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL and MariaDB.
+foreign keys / one-to-ones, reverse one-to-ones, generic foreign keys (with the ContentType rows a cold cache misses) and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL, MariaDB and Oracle.
 ADR-0019 ([`AsyncModel`](adr/0019-async-model.md), #120): `query.model.AsyncModel` puts Django's names
 `asave()`, `adelete()` and `arefresh_from_db()` in front of `Model`'s and hands over to the same functions; `_django.overrides` finds
 a model's own methods, `_django.refresh` is the port of `refresh_from_db`, `query.refresh` its entry.
@@ -351,7 +351,7 @@ behind these decisions: [design/software-architecture.md](design/software-archit
    `[[attribute]]` entry protected by the same drift test. A third-party package whose runtime
    behaviour we rely on without importing it (asgiref `Local`, ADR-0008) is a `[[dependency]]`
    row: the drift test requires the installed version to equal its `verified_against`.
-6. Results are identical to the sync ORM on PostgreSQL, MySQL and MariaDB (differential tests).
+6. Results are identical to the sync ORM on PostgreSQL, MySQL, MariaDB and Oracle (differential tests; what is different on Oracle: ADR-0024 Decision 10).
 
 ## Drivers
 
@@ -461,7 +461,7 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   first direct connection and exposes the frozen `MySQLServerData` through the optional
   `SupportsServerData` protocol (ADR-0003 Decision 2).
 - **Oracle** (`drivers/oracle`, python-oracledb in Thin mode, [ADR-0024](adr/0024-oracle-driver.md); the integration
-  suite runs on Oracle 23, #157). `_django/oracle_params.py` holds Django's own cursor class, which prepares statements and parameters and sends nothing;
+  and the E2E tests run on Oracle 23 for every pull request and on 21 every night, #157). `_django/oracle_params.py` holds Django's own cursor class, which prepares statements and parameters and sends nothing;
   `cursor.py` puts it around a cursor of an `AsyncConnection` and fetches LOB columns with their rows, as text and bytes. `session.py` is one
   physical connection and its cancel rule: each call runs in a task of its own, a cancel gets 0.5 s, then the connection is closed. `pool.py` is a
   small pool, because python-oracledb's cannot drop a connection at once. A transaction is autocommit switched off, which sends nothing.

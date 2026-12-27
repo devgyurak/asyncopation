@@ -176,7 +176,7 @@ async def rename(request, pk):
   p95를 줄인 변경 이전에 잰 값이다.
 - 이 측정에서는 대체로 WSGI보다 처리량이 많지만(MySQL의 insert는 예외이고, MySQL에서는 p95도 더 높은 편이다), 그것이 ASGI로 옮길 이유는 아니다. 동기 미들웨어가 없는 사이트여야 하고, CPU가 4개인 머신에서 핸들러를 만들기 전에 쟀을
   때는 WSGI가 더 빨랐다. Asyncopation은 ASGI가 필요한 애플리케이션을 위한 것이다.
-- Oracle에서는 CPU가 4개인 머신에서 쟀으며, Django 자체 풀을 쓰는 Django 비동기 ORM의 1.9-2.6배이고 WSGI와는 비슷하다.
+- Oracle에서는 CPU가 4개인 머신에서 쟀으며, Django 자체 풀을 쓰는 Django 비동기 ORM보다 처리량이 1.9-2.6배이고, WSGI와는 비슷하다.
 - 데이터베이스는 같은 머신에서 메모리에만 저장하며 디스크를 기다리지 않게 돌렸으므로, 쓰기는 실제 서버보다 빠르게 나온다.
 - 측정한 머신이 한가하지 않아 실행마다 차이가 크다. 범위, MariaDB와 Oracle 결과, 측정 방법은 [docs/benchmarks.md](docs/benchmarks.md)에 있다(영어).
 

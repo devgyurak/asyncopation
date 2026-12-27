@@ -33,7 +33,13 @@ DATABASES = {
         "NAME": "db.example.com:1521/service",
         # USER, PASSWORD ... as before
         "ASYNCOPATION": {
-            "pool": {"min_size": 1, "max_size": 10, "timeout": 30.0, "max_waiting": 0, "max_idle": 3600},
+            "pool": {
+                "min_size": 1,
+                "max_size": 10,
+                "timeout": 30.0,
+                "max_waiting": 0,
+                "max_idle": 3600,
+            },
         },
     }
 }

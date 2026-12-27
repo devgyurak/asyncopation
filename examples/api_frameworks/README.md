@@ -38,4 +38,4 @@ curl -X POST localhost:8000/ninja/books -H "Authorization: Bearer $KEY" -H "Cont
 curl localhost:8000/adrf/books
 ```
 
-`tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` run the project on the three databases (`make test-e2e`).
+`tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` run the project on PostgreSQL, MySQL, MariaDB and Oracle (`make test-e2e`).

@@ -8,11 +8,14 @@ from functools import partial
 
 import pytest
 from django.core.exceptions import FieldError
+from django.db import connection
 from django.db.models import FETCH_ONE, FETCH_PEERS  # ty: ignore[missing-module-member] - missing from django-types
 from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
+from harness.settings import ORACLE_VERSION, STORES_GENERATED_COLUMNS
+from tests.support.backends import ORACLE_ONLY
 from tests.support.bare_select import SELECT_2, SELECT_3
 from tests.support.capture.counts import (
     AfterCancelling,
@@ -31,6 +34,7 @@ from tests.support.deferred_queries import (
     evaluate_and_snapshot_query_counts,
 )
 from tests.support.differential import error_name
+from tests.support.seeded import in_sync
 from tests.support.snapshot import annotation_names, related_snapshot, snapshot
 from tests.support.strategies import (
     QuerySetSpec,
@@ -43,6 +47,16 @@ from tests.support.strategies import (
     queryset_specs,
     valid_deferred_specs,
 )
+
+
+@ORACLE_ONLY
+async def test_the_settings_know_the_version_of_the_oracle_server(readonly_db):
+    # when
+    version = await in_sync(lambda: connection.oracle_version)
+    # then: what `harness/settings.py` tells from the name of the service
+    assert version[0] == ORACLE_VERSION
+    assert (version >= (23, 7)) is STORES_GENERATED_COLUMNS
+
 
 LIST_BUILDS = [
     pytest.param(Book.objects.all, id="all-books"),

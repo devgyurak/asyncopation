@@ -20,7 +20,7 @@ Throughput of Asyncopation as a multiple of the other configs: the lowest and hi
   `MiddlewareMixin`, starts Django's thread per request again. Then expect the ORM's share only.
 - **Against Django's async ORM without a pool:** the multiple contains the cost of a new connection per request. Django has no pool for MySQL and MariaDB.
   Our handler is part of it too; its share was measured on PostgreSQL only.
-- **Against WSGI:** faster here, but do not move to ASGI for it. The multiple needs a site without synchronous middlewares, and it depends on the machine: on a GitHub runner with 4 CPUs
+- **Against WSGI:** faster here, except [on Oracle](#oracle), but do not move to ASGI for it. The multiple needs a site without synchronous middlewares, and it depends on the machine: on a GitHub runner with 4 CPUs
   (one run on PostgreSQL, before we had the handler) WSGI had 1.4-1.6 times *our* throughput. On MySQL the p95 of WSGI was lower for every scenario but `single` (before #115).
   Asynchronous code is for requests that wait: for other services, for long-lived connections, for many clients. These requests are short, and the database is on the same machine.
 - **MySQL and MariaDB, waiting for a connection:** a request that waits for the pool is no longer overtaken by later ones (#115). Measured on its own, with only `asyncopation`, that took the

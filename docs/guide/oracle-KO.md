@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=c8e9562dc5ea -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=1a1382d48d58 -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -35,7 +35,13 @@ DATABASES = {
         "NAME": "db.example.com:1521/service",
         # USER, PASSWORD ... as before
         "ASYNCOPATION": {
-            "pool": {"min_size": 1, "max_size": 10, "timeout": 30.0, "max_waiting": 0, "max_idle": 3600},
+            "pool": {
+                "min_size": 1,
+                "max_size": 10,
+                "timeout": 30.0,
+                "max_waiting": 0,
+                "max_idle": 3600,
+            },
         },
     }
 }

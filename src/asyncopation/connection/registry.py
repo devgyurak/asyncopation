@@ -44,13 +44,23 @@ class AliasConfig:
 class Entry:
     """One ``(alias, loop)``. Created inside that loop, so its lock belongs to it (rule 5)."""
 
-    __slots__ = ("closing", "driver", "lock", "opener", "opening", "real", "warned")
+    __slots__ = (
+        "closing",
+        "driver",
+        "ends_with_the_test",
+        "lock",
+        "opener",
+        "opening",
+        "real",
+        "warned",
+    )
 
     def __init__(self) -> None:
         self.driver: AsyncDriver | None = None
         self.real: AsyncDriver | None = (
             None  # the pool behind `driver`, while the alias is rolled back
         )
+        self.ends_with_the_test = False  # nobody else closes that pool: rolled_back() does
         self.opening: asyncio.Task[Any] | None = None  # the task inside open(), for close()
         self.opener: weakref.ReferenceType[asyncio.Task[Any]] | None = None  # who ran open()
         self.lock = asyncio.Lock()
@@ -193,6 +203,7 @@ def take_away(alias: str, loop: asyncio.AbstractEventLoop) -> Entry:
     example. ``close()`` and the next ``rolled_back()`` do not wait for it."""
     found = _entries[alias, loop]
     found.driver, found.real = found.real, None
+    found.ends_with_the_test = False
     rolled_back.discard((alias, loop))
     flight = _flights.pop((alias, loop), None)
     if flight is not None:
@@ -201,12 +212,13 @@ def take_away(alias: str, loop: asyncio.AbstractEventLoop) -> Entry:
 
 
 class _Test:
-    """A test of ``RollbackTestCase``. Its Context has it, and so has what the test leaves for later: a callback of a
-    future that is done after the test, for example."""
+    """A test of ``RollbackTestCase``, or its class. Its Context has it, and so has what the test leaves for later: a
+    callback of a future that is done after the test, for example."""
 
-    __slots__ = ("over",)
+    __slots__ = ("over", "running")
 
     def __init__(self) -> None:
+        self.running = False  # its transaction is open, or about to be
         self.over = False
 
 
@@ -214,15 +226,22 @@ _test: ContextVar[_Test | None] = ContextVar("asyncopation_test", default=None)
 
 
 @contextmanager
-def of_one_test() -> Generator[None]:
-    """What begins in this block, and queries after it, raises: it would commit."""
-    test = _Test()
-    token = _test.set(test)
+def around_a_test() -> Generator[_Test]:
+    """A query in this block, and one of what begins in it, raises unless ``running`` is set: it would commit."""
+    global testing
+    testing = True
+    before, test = _test.get(), _Test()
+    _test.set(test)
     try:
-        yield
+        yield test
     finally:
-        test.over = True
-        _test.reset(token)  # asgiref hands the Context on to the runner
+        test.running, test.over = False, True
+        _test.set(before)  # no token: a runner may leave the class in another Context
+
+
+def is_of_this_test(task: asyncio.Task[Any]) -> bool:
+    """Whether ``task`` began in the test of the caller."""
+    return task.get_context().get(_test) is _test.get()
 
 
 def end_test(loop: asyncio.AbstractEventLoop) -> None:
@@ -241,12 +260,18 @@ def is_after_its_test(loop: asyncio.AbstractEventLoop) -> bool:
     return loop in _ended or (test is not None and test.over)
 
 
+def is_before_its_test() -> bool:
+    """Whether the caller is a synchronous hook such as ``setUp()``, which has no transaction."""
+    test = _test.get()
+    return test is not None and not test.running and not test.over
+
+
 def is_given_out(alias: str, loop: asyncio.AbstractEventLoop) -> bool:
     """Whether a query may have the open driver of ``(alias, loop)`` without a further question."""
     if not rolled_back:
-        return not is_after_its_test(loop)
+        return not is_after_its_test(loop) and not is_before_its_test()
     test = _test.get()
-    return (alias, loop) in rolled_back and (test is None or not test.over)
+    return (alias, loop) in rolled_back and (test is None or test.running)
 
 
 def busy_outside_the_test() -> list[str]:
@@ -265,9 +290,12 @@ def not_rolled_back(loop: asyncio.AbstractEventLoop) -> list[Entry]:
     return [found for key, found in list(_entries.items()) if key[1] is loop and found.real is None]
 
 
-def is_rolled_back(alias: str) -> bool:
+def is_rolled_back(alias: str, besides: asyncio.AbstractEventLoop | None = None) -> bool:
     """Whether a loop that is not closed has ``alias`` rolled back. Asked from every thread."""
-    return any(name == alias and not loop.is_closed() for name, loop in tuple(rolled_back))
+    return any(
+        name == alias and loop is not besides and not loop.is_closed()
+        for name, loop in tuple(rolled_back)
+    )
 
 
 # -- server info -----------------------------------------------------------------------------

@@ -14,6 +14,7 @@ from asyncopation.testing import rollback_driver
 from asyncopation.testing.rollback_driver import TRAITS, TransactionLost
 from tests.support.executors.fakes import LostConnection
 from tests.support.rollback.unit import (
+    another_statement_after_the_cancel,
     block_that_waits_for_another_task,
     cancelled_waiters,
     cancelled_while_the_test_ends,
@@ -444,6 +445,14 @@ async def test_a_connection_that_becomes_free_at_the_last_moment_is_no_loss(leav
     # then
     assert type(problem) is RuntimeError
     assert "the holder" in str(problem)
+
+
+async def test_a_borrower_that_catches_the_cancel_sends_nothing_more():
+    # when
+    error, sent = await another_statement_after_the_cancel()
+    # then
+    assert type(error).__name__ == "InterfaceError"
+    assert "another" not in sent
 
 
 async def test_a_second_query_of_a_borrower_is_refused_when_leaving_has_begun():

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import pytest
-from asgiref.sync import sync_to_async
+from asgiref.sync import async_to_sync, sync_to_async
 from django.test import TestCase
 
 import asyncopation
@@ -138,6 +138,19 @@ class Ends(WithoutDjangosConnection):
 
         self.task = asyncio.create_task(group())
         await hold.wait_entered()
+
+    async def test_task_that_fails_when_it_is_ended(self) -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _, context: self.steps.append(str(context["message"])))
+
+        async def work() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                raise ValueError("cleanup")
+
+        self.task = asyncio.create_task(work(), name="the worker")
+        await asyncio.sleep(0)
 
     async def test_statement_cancelled_while_another_pool_closes(self) -> None:
         """The first thing that the end of the test does."""
@@ -288,6 +301,8 @@ class FailsTwice(WithoutDjangosConnection):
             pytest.fail("teardown")
         if "interrupted" in self._testMethodName:
             raise KeyboardInterrupt
+        if "without_a_repr" in self._testMethodName:
+            raise type("Odd", (ValueError,), {"__repr__": _broken_repr})
         if "is_cancelled" in self._testMethodName:
             task = asyncio.current_task()
             assert task is not None
@@ -302,6 +317,9 @@ class FailsTwice(WithoutDjangosConnection):
         raise AssertionError("test")
 
     async def test_pytest_fail(self) -> None:
+        raise AssertionError("test")
+
+    async def test_without_a_repr(self) -> None:
         raise AssertionError("test")
 
     async def test_interrupted(self) -> None:
@@ -504,13 +522,177 @@ CASES: dict[str, type[WithoutDjangosConnection]] = {
 }
 
 
+def _broken_repr(_: BaseException) -> str:
+    raise RuntimeError("no repr")
+
+
+class InSynchronousHooks(WithoutDjangosConnection):
+    """Each hook runs a query in a loop of its own, as code with ``async_to_sync()`` does."""
+
+    hook: ClassVar[str]
+
+    @classmethod
+    def query_in(cls, hook: str) -> None:
+        if cls.hook == hook:
+            async_to_sync(query)(sql=hook)
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.query_in("setUpTestData")
+
+    def setUp(self) -> None:
+        self.query_in("setUp")
+
+    def tearDown(self) -> None:
+        self.query_in("tearDown")
+
+    async def test_passes(self) -> None:
+        self.steps.append("test")
+
+
+def query_in_a_hook(env: ExecEnv, hook: str, monkeypatch: Any) -> tuple[list[str], list[str]]:
+    """The errors of a whole class, and what was sent."""
+    monkeypatch.setattr(TestCase, "setUpClass", classmethod(lambda cls: cls.setUpTestData()))
+    monkeypatch.setattr(TestCase, "tearDownClass", classmethod(lambda _: None))
+    attributes = {"env": env, "steps": [], "hook": hook}
+    case = type("Case", (InSynchronousHooks,), attributes)
+    result = unittest.TestResult()
+    unittest.TestSuite([case("test_passes")]).run(result)
+    assert registry._test.get() is None
+    registry.purge_closed_loops()
+    errors = [text.strip().splitlines()[-1] for _, text in result.errors]
+    return errors, [str(s.sql) for s in env.default.statements if s.sql == hook]
+
+
+@unittest.expectedFailure
+class Expected(WithoutDjangosConnection):
+    """``expectedFailure`` with something else that fails."""
+
+    async def asyncSetUp(self) -> None:
+        if "setup" in self._testMethodName:
+            raise ValueError("setup")
+
+    async def asyncTearDown(self) -> None:
+        if "teardown" in self._testMethodName:
+            raise ValueError("teardown")
+
+    def _lose(self) -> None:
+        self.env.default.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
+
+    async def test_fails(self) -> None:
+        raise AssertionError("test")
+
+    async def test_passes(self) -> None:
+        pass
+
+    async def test_passes_and_is_lost(self) -> None:
+        self._lose()
+
+    async def test_fails_and_is_lost(self) -> None:
+        self._lose()
+        raise AssertionError("test")
+
+    async def test_passes_and_teardown_fails(self) -> None:
+        pass
+
+    async def test_setup_fails(self) -> None:
+        pass
+
+
+def expected_failure(env: ExecEnv, name: str) -> tuple[int, int, list[str]]:
+    """How often the runner counts an expected failure and an unexpected success, and its errors."""
+    result = unittest.TestResult()
+    type("Case", (Expected,), {"env": env, "steps": []})(name)(result)
+    registry.purge_closed_loops()
+    assert result.failures == []
+    errors = [text for _, text in result.errors]
+    return len(result.expectedFailures), len(result.unexpectedSuccesses), errors
+
+
+class LeavesAWorker(WithoutDjangosConnection):
+    """It opened the pool of another alias, too."""
+
+    worker: ClassVar[list[asyncio.Task[Any]]]
+
+    async def test_worker(self) -> None:
+        await asyncopation.setup()
+        self.worker.append(asyncio.create_task(asyncio.Event().wait()))
+        await asyncio.sleep(0)
+
+
+async def cancelled_while_a_pool_closes(
+    env: ExecEnv, alias: str, *, open_before: bool = False, fails: bool = False
+) -> tuple[BaseException | None, bool, list[str], bool]:
+    """A test on a loop that goes on is cancelled at its end, while the pool of ``alias`` closes: its error, whether the
+    task that it left has ended, the pools that are open, and whether the loop still refuses to open one."""
+    closing, go_on = asyncio.Event(), asyncio.Event()
+    driver = env.drivers[alias]
+    closed = driver.close
+
+    async def slow_close() -> None:
+        closing.set()
+        await go_on.wait()
+        await closed()
+        if fails:
+            raise ValueError("close")
+
+    if open_before:
+        await asyncopation.setup([alias])
+    driver.close = slow_close
+    worker: list[asyncio.Task[Any]] = []
+    loop = asyncio.get_running_loop()
+    case = type("Case", (LeavesAWorker,), {"env": env, "steps": [], "worker": worker})(
+        "test_worker"
+    )
+    with registry.around_a_test() as test:
+        running = asyncio.create_task(raised_by(case._wrapped(case.test_worker, [], test)()))
+        await closing.wait()
+        running.cancel()
+        await yield_to_the_loop()
+        go_on.set()
+        error = await running
+    registry.after_test(loop)
+    found = [name for name in env.drivers if is_open(env, name)]
+    ended = worker[0].done()
+    worker[0].cancel()
+    return error, ended, found, registry.is_closing(loop)
+
+
+async def child_of_another_task(env: ExecEnv) -> bool:
+    """A task of the runner's own loop starts one while the test runs: whether that is still running after the test."""
+    children: list[asyncio.Task[Any]] = []
+    begun, started = asyncio.Event(), asyncio.Event()
+
+    async def service() -> None:
+        await begun.wait()
+        children.append(asyncio.create_task(asyncio.Event().wait()))
+        started.set()
+
+    class During(WithoutDjangosConnection):
+        async def test_during(self) -> None:
+            begun.set()
+            await started.wait()
+
+    other = asyncio.create_task(service())
+    ran = await sync_to_async(run)(env, During, "test_during")
+    assert ran.errors == ran.failures == []
+    await other
+    await yield_to_the_loop()
+    is_running = not children[0].done()
+    children[0].cancel()
+    return is_running
+
+
 async def stopped_by(env: ExecEnv, name: str) -> BaseException | None:
     """What reaches the caller of the test method itself, without a runner that catches it."""
     case = type("Case", (FailsTwice,), {"env": env, "steps": []})(name)
-    try:
-        await case._wrapped(getattr(case, name), [])()
-    except BaseException as exc:
-        return exc
+    with registry.around_a_test() as test:
+        try:
+            await case._wrapped(getattr(case, name), [], test)()
+        except BaseException as exc:
+            return exc
+        finally:
+            registry.after_test(asyncio.get_running_loop())
     return None
 
 

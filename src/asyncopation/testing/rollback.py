@@ -10,6 +10,7 @@ from typing import Any
 from unittest import SkipTest
 
 from asyncopation.connection import registry
+from asyncopation.connection.executor import describe_error
 from asyncopation.connection.lifecycle import close_entries, ensure_driver
 from asyncopation.testing.rollback_driver import (
     DEFAULT_TIMEOUT,
@@ -72,7 +73,7 @@ class rolled_back:
         except asyncio.CancelledError as cancelled:
             _add_notes(cancelled, problems)
             if exc is not None:
-                cancelled.add_note(f"the test had raised {exc!r}")
+                cancelled.add_note(f"the test had raised {describe_error(exc)}")
             raise
         failed = exc is not None and not is_a_skip(exc)
         first = exc if failed else None
@@ -99,11 +100,19 @@ class rolled_back:
             driver.test_ended()
         # The pools of other aliases, which setup() in the test may have opened, have tasks too.
         others = registry.not_rolled_back(loop)
-        problems = await asyncio.shield(close_entries(others, loop.time() + DEFAULT_TIMEOUT))
+        problems = await close_entries(others, loop.time() + DEFAULT_TIMEOUT)
+        # In a loop that goes on after the test, other tasks may start some: those are not ours.
+        is_shared = len(before) > 1
+        this = asyncio.current_task()
 
         def running() -> set[asyncio.Task[Any]]:
             """Without the helpers of the driver: they end before the task that they work for."""
-            return asyncio.all_tasks() - before - {h for driver in drivers for h in driver.helpers}
+            found = asyncio.all_tasks() - before - {h for driver in drivers for h in driver.helpers}
+            return {
+                task
+                for task in found
+                if task is not this and (not is_shared or registry.is_of_this_test(task))
+            }
 
         for _ in range(_ROUNDS):
             if not running():
@@ -117,7 +126,12 @@ class rolled_back:
             finally:
                 for driver in drivers:
                     driver.resume()
-            if left and (await asyncio.wait(left, timeout=DEFAULT_TIMEOUT))[1]:
+            if not left:
+                continue
+            ended, stubborn = await asyncio.wait(left, timeout=DEFAULT_TIMEOUT)
+            for task in ended:
+                _report(task)
+            if stubborn:
                 break
         if left := running():
             error = RuntimeError(
@@ -130,6 +144,14 @@ class rolled_back:
         if problems:
             _add_notes(problems[0], problems[1:])
             raise problems[0]
+
+
+def _report(task: asyncio.Task[Any]) -> None:
+    """As ``asyncio.run()`` does for the tasks that it ends: the error is logged, and is not one of the test."""
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        message = f"unhandled exception in {named(task)}, which the test left running"
+        context = {"message": message, "exception": exc, "task": task}
+        asyncio.get_running_loop().call_exception_handler(context)
 
 
 _ROUNDS = 10
@@ -170,7 +192,6 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
     opener = None if entry.opener is None else entry.opener()
     opened_here = not was_open and opener is asyncio.current_task()
     driver = RollbackDriver(alias, real, TRAITS[registry.configs()[alias].engine_name], timeout)
-    driver.opened_here = opened_here
     try:
         if (alias, loop) in registry.rolled_back:  # another task was faster
             raise RuntimeError(f"rolled_back() is already open for {alias!r}")
@@ -185,17 +206,21 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
             _check_nothing_runs()
             registry.put_in_front(alias, loop, driver)
             try:
-                _check_nothing_runs()  # what another thread began meanwhile; from now on it is refused
+                # What another thread did meanwhile. From now on it is refused.
+                _check_nothing_runs()
+                if registry.is_rolled_back(alias, besides=loop):
+                    raise RuntimeError(f"rolled_back() is open for {alias!r} in another event loop")
             except BaseException:
                 registry.take_away(alias, loop)
                 raise
         except BaseException:
             await to_the_end(driver.stop(None))
             raise
+        entry.ends_with_the_test = opened_here
     except BaseException:
         if opened_here:
-            if isinstance(entry.driver, RollbackDriver):  # another task was faster, with this pool
-                entry.driver.opened_here = True
+            if entry.real is not None:  # another task was faster, with this pool
+                entry.ends_with_the_test = True
             else:
                 await to_the_end(_close(entry))
         raise
@@ -222,8 +247,10 @@ async def _leave_all(
         if problem is not None:
             problems.append(problem)
         del problem  # its traceback, or that of its cause, may have this frame
-        entry = registry.take_away(one.alias, one.loop)
-        if one.driver.opened_here:
+        entry = registry.entry_or_create(one.alias, one.loop)
+        is_ours = entry.ends_with_the_test
+        registry.take_away(one.alias, one.loop)
+        if is_ours:
             problems.extend(await _close(entry))
 
 

@@ -15,10 +15,14 @@ from tests.support.rollback.cases import (
     aliases_of,
     callback_after_a_test_on_the_same_loop,
     callback_inside_the_next_test,
+    cancelled_while_a_pool_closes,
+    child_of_another_task,
     class_that_cannot_be_configured,
+    expected_failure,
     outcome,
     query_after_a_test_on_the_same_loop,
     query_between_the_rollback_and_the_end,
+    query_in_a_hook,
     stopped_by,
 )
 from tests.support.rollback.unit import notes_of
@@ -122,6 +126,94 @@ def test_a_class_that_cannot_be_configured_leaves_no_transaction_of_django(exece
     # then: the last one is the cleanup of the class
     assert done == ["configure", "begin", "configure", "roll back", "configure"]
     assert errors == ["RuntimeError: a driver is open"]
+
+
+async def test_a_failing_repr_does_not_replace_the_error_of_the_test(execenv):
+    # when
+    ran = await outcome(execenv, "fails twice", "test_without_a_repr")
+    # then
+    assert ran.errors == []
+    assert (
+        "AssertionError: test\nasyncTearDown() also raised Odd (its repr failed)" in ran.failures[0]
+    )
+
+
+@pytest.mark.parametrize(
+    ("hook", "message"),
+    [
+        ("setUpTestData", "Use asyncSetUp()"),
+        ("setUp", "Use asyncSetUp()"),
+        ("tearDown", "use asyncTearDown()"),
+    ],
+)
+def test_a_query_in_a_synchronous_hook_is_refused(execenv, monkeypatch, hook, message):
+    # when: it would commit
+    errors, sent = query_in_a_hook(execenv, hook, monkeypatch)
+    # then
+    assert len(errors) == 1
+    assert message in errors[0]
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    ("name", "expected", "unexpected", "error"),
+    [
+        ("test_fails", 1, 0, None),
+        ("test_passes", 0, 1, None),
+        ("test_passes_and_is_lost", 0, 0, "TransactionLost"),
+        ("test_fails_and_is_lost", 0, 0, "ended before the test"),
+        ("test_passes_and_teardown_fails", 0, 0, "ValueError: teardown"),
+        ("test_setup_fails", 0, 0, "ValueError: setup"),
+    ],
+)
+def test_an_expected_failure_is_that_of_the_test_method_only(
+    execenv, name, expected, unexpected, error
+):
+    # when
+    found = expected_failure(execenv, name)
+    # then
+    assert found[:2] == (expected, unexpected)
+    assert len(found[2]) == (error is not None)
+    assert (error or "") in "".join(found[2])
+
+
+@pytest.mark.parametrize(
+    ("alias", "open_before"), [("other", False), ("default", False), ("default", True)]
+)
+async def test_a_cancel_at_the_end_leaves_no_task_and_no_pool(execenv, alias, open_before):
+    # when: "other" is closed before the tasks are ended, "default" with the transaction, or last of all
+    error, ended, still_open, refuses = await cancelled_while_a_pool_closes(
+        execenv, alias, open_before=open_before
+    )
+    # then
+    assert isinstance(error, asyncio.CancelledError)
+    assert ended
+    assert still_open == []
+    assert not refuses
+
+
+async def test_a_cancel_at_the_end_does_not_hide_what_failed_there(execenv):
+    # when
+    error, *_ = await cancelled_while_a_pool_closes(execenv, "other", fails=True)
+    # then
+    assert isinstance(error, asyncio.CancelledError)
+    assert "ValueError('close')" in "".join(notes_of(error))
+
+
+async def test_a_task_that_another_one_starts_during_the_test_goes_on(execenv):
+    # when: the runner's loop goes on after the test
+    is_running = await child_of_another_task(execenv)
+    # then
+    assert is_running
+
+
+async def test_the_error_of_a_task_that_is_ended_is_logged(execenv):
+    # when
+    ran = await outcome(execenv, "ends", "test_task_that_fails_when_it_is_ended")
+    # then: as asyncio.run() does it
+    assert ran.errors == ran.failures == []
+    assert len(ran.steps) == 1
+    assert "unhandled exception in task 'the worker'" in ran.steps[0]
 
 
 @pytest.mark.timeout(5)

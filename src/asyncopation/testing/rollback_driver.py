@@ -181,7 +181,6 @@ class RollbackDriver:
         self._manager: AbstractAsyncContextManager[AsyncDbConnection] | None = None
         self._raw: AsyncDbConnection | None = None
         self._leases: set[_Lease] = set()  # not given back yet
-        self.opened_here = False  # rolled_back() opened the pool, and closes it
         self._quiet = asyncio.Event()  # no unit runs
         self._quiet.set()
         self._go_on = asyncio.Event()  # not set between pause() and resume()
@@ -261,7 +260,9 @@ class RollbackDriver:
                 with suppress(Exception):  # reported below
                     async with asyncio.timeout(ROLLBACK_LIMIT):
                         await self._own("rollback_to_savepoint", _START, last=True)
-                with suppress(Exception):  # returning it rolls back too, or drops it
+                with suppress(
+                    Exception
+                ):  # nothing is left to undo: this only frees the locks earlier
                     async with asyncio.timeout(ROLLBACK_LIMIT):
                         await raw.rollback()
         finally:
@@ -299,6 +300,8 @@ class RollbackDriver:
                 holder.cancel("rolled_back() ended")
                 for helper in self.helpers:
                     helper.cancel("rolled_back() ended")
+                for lease in self._leases:  # code that catches the cancel must not send another one
+                    lease.refuse()
             del holder
             with suppress(TimeoutError):
                 async with asyncio.timeout(ROLLBACK_LIMIT if cancel else self.limit):
@@ -495,7 +498,7 @@ class RollbackDriver:
 class _Lease:
     """The connection, while one borrower has it."""
 
-    __slots__ = ("_block", "_driver", "_ended", "_gone")
+    __slots__ = ("_block", "_driver", "_ended", "_gone", "_refused")
 
     def __init__(self, driver: RollbackDriver) -> None:
         self._driver = driver
@@ -504,9 +507,10 @@ class _Lease:
         )
         self._gone = False  # the connection was given back, for the body of a stream
         self._ended = False
+        self._refused = False
 
     def _own(self) -> RollbackDriver:
-        if self._ended or self._gone:
+        if self._ended or self._gone or self._refused:
             raise InterfaceError(_RETURNED)
         return self._driver
 
@@ -616,6 +620,10 @@ class _Lease:
                     await self.rollback()
         finally:
             self.revoke()
+
+    def refuse(self) -> None:
+        """No call any more. The connection is not free before the one under way has ended."""
+        self._refused = True
 
     def revoke(self) -> None:
         if not self._ended:

@@ -294,6 +294,34 @@ async def counted_after_another_thread_entered(alias: str) -> tuple[BaseExceptio
     return outcome[0], counted[0]
 
 
+async def entered_in_another_loop_meanwhile(monkeypatch: Any) -> tuple[BaseException | None, int]:
+    """Another thread enters between the last look and the exchange of the driver: the error of this one, and how often
+    the alias is rolled back then."""
+    put_in_front, loop, other = registry.put_in_front, asyncio.new_event_loop(), rolled_back()
+
+    def in_a_thread(work: Awaitable[Any]) -> None:
+        thread = threading.Thread(target=loop.run_until_complete, args=(work,))
+        thread.start()
+        thread.join()
+
+    def enter_before(*args: Any) -> None:
+        monkeypatch.setattr(registry, "put_in_front", put_in_front)
+        in_a_thread(other.__aenter__())
+        put_in_front(*args)
+
+    monkeypatch.setattr(registry, "put_in_front", enter_before)
+
+    async def enter() -> None:
+        async with rolled_back():
+            pass
+
+    try:
+        return await raised_by(enter()), len(registry.rolled_back)
+    finally:
+        in_a_thread(other.__aexit__(None, None, None))
+        loop.close()
+
+
 async def begun_in_another_thread_at_the_last_moment(
     monkeypatch: Any,
 ) -> tuple[BaseException | None, bool]:
@@ -359,9 +387,9 @@ async def close_that_has_begun_while_entering(env: ExecEnv) -> BaseException | N
 
 async def setup_that_fails_after_the_test_began(
     env: ExecEnv,
-) -> tuple[BaseException | None, int]:
-    """It had opened the pool that is rolled back by then: its error, and how many connections the test
-    used."""
+) -> tuple[BaseException | None, int, bool]:
+    """It had opened the pool that is rolled back by then: its error, how many connections the test used, and whether
+    that pool is open after it."""
     opening, go_on = asyncio.Event(), asyncio.Event()
 
     async def refuse() -> None:
@@ -377,7 +405,7 @@ async def setup_that_fails_after_the_test_began(
         go_on.set()
         error = await setup
         await query(sql="after")
-    return error, env.default.borrows
+    return error, env.default.borrows, is_open(env)
 
 
 async def failure_while_leaving_one_of_two(monkeypatch: Any) -> tuple[BaseException | None, bool]:
@@ -554,29 +582,6 @@ async def two_tasks_enter_side_by_side() -> list[str]:
     behind = type(front.real).__name__
     await contexts[0].__aexit__(None, None, None)
     return [*(type(one).__name__ for one in found), behind]
-
-
-async def cancelled_while_the_pool_of_another_alias_closes(env: ExecEnv) -> bool:
-    """The end of a test is cancelled then: whether that pool is open at last."""
-    closing, go_on, closed = asyncio.Event(), asyncio.Event(), env.other.close
-
-    async def slow_close() -> None:
-        closing.set()
-        await go_on.wait()
-        await closed()
-
-    env.other.close = slow_close
-    context = rolled_back()
-    async with context:
-        await asyncopation.setup(["other"])
-        ending = asyncio.create_task(context._end_tasks_since(asyncio.all_tasks()))
-        await closing.wait()
-        ending.cancel()
-        assert isinstance(await raised_by(ending), asyncio.CancelledError)
-        go_on.set()
-        await yield_to_the_loop()
-    registry.after_test(asyncio.get_running_loop())
-    return is_open(env, "other")
 
 
 async def limits() -> list[float | None]:

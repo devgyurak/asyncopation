@@ -635,6 +635,25 @@ async def statement_that_ends_late() -> tuple[Exception | None, list[str]]:
         return problem, sent
 
 
+async def another_statement_after_the_cancel() -> tuple[BaseException | None, list[str]]:
+    """The borrower catches the cancel of its statement, and sends one more: its error, and what was sent."""
+    errors: list[BaseException | None] = []
+
+    async def borrower() -> None:
+        async with b.front.connection() as connection:
+            with suppress(asyncio.CancelledError):
+                await connection.execute("slow", None)
+            errors.append(await raised_by(connection.execute("another", None)))
+
+    async with bench("mysql", 0.05) as b:
+        hold = b.real.hold_sql("slow")
+        task = asyncio.create_task(borrower())
+        await hold.wait_entered()
+        await b.front.stop(asyncio.current_task())
+        await task
+        return errors[0], b.since_start()
+
+
 async def statement_that_never_ends(monkeypatch: Any) -> tuple[Exception | None, list[str]]:
     monkeypatch.setattr(rollback_driver, "ROLLBACK_LIMIT", 0.05)
     async with bench("mysql", 0.05) as b:

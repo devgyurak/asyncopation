@@ -1,6 +1,8 @@
 """``rolled_back()`` on the live database (ADR-0025): what a test sees, that nothing of it stays, and that losing its
 transaction is told."""
 
+import asyncio
+
 import pytest
 
 from asyncopation.testing.rollback_driver import TransactionLost
@@ -16,7 +18,7 @@ from tests.support.rollback.live import (
     Difference,
     Violation,
     both_aliases,
-    cancelled_somewhere,
+    cancelled_in_call,
     immediate_constraint,
     leave_during_a_statement,
     lose,
@@ -136,14 +138,16 @@ async def test_the_body_of_aiterator_may_write(own_write_env):
     assert after == []
 
 
-@pytest.mark.parametrize("after", [0, 0.0005, 0.001, 0.0015, 0.002, 0.003, 0.004, 0.006])
-async def test_a_cancel_in_any_call_of_a_block_leaves_nothing(table, after):
+@pytest.mark.parametrize("number", range(1, 9))  # each database needs at least 8
+async def test_a_cancel_in_any_call_of_a_block_leaves_nothing(table, number):
     # when
-    told, stayed, next_test = await cancelled_somewhere(table, after)
+    found = await cancelled_in_call(table, number)
     # then
-    assert told
-    assert stayed == []
-    assert next_test == ["next"]
+    assert isinstance(found.error, asyncio.CancelledError)
+    assert found.calls >= number
+    assert found.is_told
+    assert found.stayed == []
+    assert found.next_test == ["next"]
 
 
 @pytest.mark.parametrize("how", ["cancelled statement", "terminated session"])

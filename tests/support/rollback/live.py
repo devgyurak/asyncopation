@@ -494,9 +494,36 @@ async def lost_in_a_block(table: str) -> tuple[BaseException | None, list[str]]:
     return error, ran
 
 
-async def cancelled_somewhere(table: str, after: float) -> tuple[bool, list[str], list[str]]:
-    """A block with a few statements is cancelled ``after`` some time, which can be in each of its calls: whether a loss
-    was told exactly when a later query met it, what stayed, and what the next test sees."""
+def _cancel_in_call(number: int, task: Callable[[], asyncio.Task[Any]]) -> list[str]:
+    """Cancel ``task`` while the connection of the test is in its ``number``-th call from now on. The list gets the name
+    of each call."""
+    entry = registry.entry(ALIAS, asyncio.get_running_loop())
+    assert entry is not None
+    front: Any = entry.driver
+    send, calls = front._send, list[str]()
+
+    async def cancelled_here(name: str, *args: Any) -> Any:
+        calls.append(name)
+        if len(calls) == number:
+            asyncio.get_running_loop().call_soon(task().cancel)
+        return await send(name, *args)
+
+    front._send = cancelled_here
+    return calls
+
+
+@dataclass(frozen=True)
+class CancelledCall:
+    error: BaseException | None
+    calls: int
+    is_told: bool
+    """A loss was told when the test ended, exactly when a later query met it."""
+    stayed: list[str]
+    next_test: list[str]
+
+
+async def cancelled_in_call(table: str, number: int) -> CancelledCall:
+    """A block with a few statements is cancelled inside one of its calls."""
 
     async def block() -> None:
         async with async_atomic():
@@ -505,16 +532,16 @@ async def cancelled_somewhere(table: str, after: float) -> tuple[bool, list[str]
                 await insert("b", table)
 
     async with entered() as leave:
+        calls = _cancel_in_call(number, lambda: task)
         task = asyncio.create_task(raised_by(block()))
-        await asyncio.sleep(after)
-        task.cancel()
-        await asyncio.wait({task})
+        error = await task
+        begun = len(calls)
         later = await raised_by(visible_names(table))
         told = isinstance(await leave(), TransactionLost) is isinstance(later, TransactionLost)
     stayed = await committed_names(table)
     async with rolled_back():
         await insert("next", table)
-        return told, stayed, await visible_names(table)
+        return CancelledCall(error, begun, told, stayed, await visible_names(table))
 
 
 async def _cancelled_here(table: str) -> None:

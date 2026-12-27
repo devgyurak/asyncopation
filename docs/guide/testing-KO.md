@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=10c3d018d785 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=ee504f26bbf1 -->
 # 테스트
 
 ## 롤백하는 테스트
@@ -25,7 +25,8 @@ class RenameTests(RollbackTestCase):
 > [!IMPORTANT]
 > **테스트 데이터는 `asyncSetUp()`에서 Asyncopation으로 만든다.** Django의 연결은 다른 세션이다. 그래서 Django ORM으로 만든 팩토리(factory_boy),
 > `setUpTestData()`, `fixtures`, `Book.objects.create()`는 `TransactionEscapeError`를 낸다. 거기서 만든 행은 테스트에 보이지 않기 때문이다. 이것들이
-> 필요한 테스트는 [`TransactionTestCase`](#transactiontestcase와-함께)를 계속 쓴다.
+> 필요한 테스트는 [`TransactionTestCase`](#transactiontestcase와-함께)를 계속 쓴다. `setUp()`이나 `tearDown()`에서 `async_to_sync()`로 Asyncopation 쿼리를
+> 실행하면 `RuntimeError`가 난다. 트랜잭션은 `asyncSetUp()`부터 `asyncTearDown()`까지만 열려 있기 때문이다.
 
 테스트 대상 코드는 프로덕션에서와 같이 동작한다. `async_atomic(durable=True)`를 쓸 수 있고, `on_commit()` 훅은 가장 바깥 블록이 끝날 때
 실행되며(`captureOnCommitCallbacks()`가 필요 없다), `AsyncClient`로 보낸 요청은 테스트가 만든 행을 본다. 몇 가지는 다르다.

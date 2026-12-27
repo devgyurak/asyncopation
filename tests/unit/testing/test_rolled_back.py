@@ -8,7 +8,6 @@ import pytest
 from tests.support.executors.fakes import DEFAULT_ROWS
 from tests.support.rollback.entering import (
     begun_in_another_thread_at_the_last_moment,
-    cancelled_while_the_pool_of_another_alias_closes,
     close_and_go_on,
     close_refuses_while_it_waits,
     close_that_has_begun_while_entering,
@@ -16,6 +15,7 @@ from tests.support.rollback.entering import (
     close_while_entering,
     counted_after_another_thread_entered,
     enter_beside_a_statement_that_is_rolled_back,
+    entered_in_another_loop_meanwhile,
     failing_setup_of_another_alias,
     failing_test_with_a_loss,
     failure_while_leaving_one_of_two,
@@ -119,6 +119,15 @@ async def test_a_statement_that_another_thread_starts_at_the_last_moment_is_noti
     assert not still_rolled_back
 
 
+async def test_of_two_event_loops_that_enter_at_once_one_raises(execenv, monkeypatch):
+    # when
+    error, open_for = await entered_in_another_loop_meanwhile(monkeypatch)
+    # then
+    assert type(error) is RuntimeError
+    assert "in another event loop" in str(error)
+    assert open_for == 1
+
+
 async def test_a_statement_that_is_rolled_back_does_not_keep_others_from_entering(execenv):
     # when
     found = await enter_beside_a_statement_that_is_rolled_back(execenv)
@@ -136,10 +145,12 @@ async def test_entering_fails_when_close_has_begun(execenv):
 
 async def test_a_setup_that_fails_later_leaves_the_transaction_alone(execenv):
     # when
-    error, connections = await setup_that_fails_after_the_test_began(execenv)
+    error, connections, open_after = await setup_that_fails_after_the_test_began(execenv)
     # then: the query after it did not open the pool again
     assert isinstance(error, ValueError)
     assert connections == 1
+    # and what setup() could not close is closed with the test
+    assert not open_after
 
 
 async def test_a_failure_while_leaving_one_alias_does_not_keep_the_others(execenv, monkeypatch):
@@ -202,13 +213,6 @@ async def test_of_two_tasks_that_enter_side_by_side_one_raises(execenv):
     found = await two_tasks_enter_side_by_side()
     # then: and it stands in front of the pool, not of the other one
     assert found == ["NoneType", "RuntimeError", "GatedDriver"]
-
-
-async def test_a_cancel_does_not_leave_the_pool_of_another_alias_open(execenv):
-    # when
-    open_after = await cancelled_while_the_pool_of_another_alias_closes(execenv)
-    # then
-    assert not open_after
 
 
 async def test_a_failed_statement_keeps_nothing_alive(execenv):

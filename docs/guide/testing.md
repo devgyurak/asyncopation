@@ -24,7 +24,8 @@ with `--parallel`, and with pytest-django.
 > [!IMPORTANT]
 > **Create the test data with Asyncopation, in `asyncSetUp()`.** Django's connection is another session, so a factory built on Django's ORM (factory_boy),
 > `setUpTestData()`, `fixtures` and `Book.objects.create()` raise `TransactionEscapeError`: the test would not see their rows. Tests that need them
-> stay with [`TransactionTestCase`](#with-transactiontestcase).
+> stay with [`TransactionTestCase`](#with-transactiontestcase). A query of Asyncopation in `setUp()` or `tearDown()`, through `async_to_sync()`,
+> raises `RuntimeError`: the transaction is only open from `asyncSetUp()` to `asyncTearDown()`.
 
 The code under test behaves as in production: `async_atomic(durable=True)` works, `on_commit()` hooks run when the outermost block ends (without
 `captureOnCommitCallbacks()`), and a request through `AsyncClient` sees the rows of the test. A few things differ:

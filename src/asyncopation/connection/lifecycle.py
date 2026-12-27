@@ -163,7 +163,13 @@ def _refuse_outside_the_test(alias: str, loop: asyncio.AbstractEventLoop, *, laz
     the pool of another alias (``lazy=False``): that writes nothing."""
     if registry.is_after_its_test(loop):
         raise RuntimeError(
-            f"a query on {alias!r} after the test has ended: it would commit. Await every task before the test ends"
+            f"a query on {alias!r} after the test has ended: it would commit. Await every task before the test ends, and"
+            " use asyncTearDown() instead of tearDown()"
+        )
+    if registry.is_before_its_test():
+        raise RuntimeError(
+            f"a query on {alias!r} outside the transaction of a RollbackTestCase: it would commit. Use asyncSetUp() and"
+            " asyncTearDown() instead of setUp(), setUpTestData() and the like"
         )
     if not registry.rolled_back or (alias, loop) in registry.rolled_back:
         return
@@ -310,7 +316,9 @@ async def setup(aliases: Iterable[str] | None = None) -> None:
             ):
                 opened.append(entry)
     except BaseException:
-        opened = [entry for entry in opened if entry.real is None]  # in use by rolled_back()
+        for entry in opened:
+            entry.ends_with_the_test = entry.real is not None  # rolled_back() uses it: not now
+        opened = [entry for entry in opened if entry.real is None]
         for entry in opened:
             entry.closing = (
                 True  # a concurrent opener now fails instead of opening on a doomed entry

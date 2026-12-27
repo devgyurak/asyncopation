@@ -10,7 +10,6 @@ from tests.support.backends import CLIENT_BOUND_TO_BACKEND
 from tests.support.hooks.events import BOTH
 from tests.support.hooks.live_intercept import (
     ANNOTATION,
-    CURRENT_QUERY,
     MISSING_TABLE,
     SUPPLIED,
     annotated_real_fetch,
@@ -27,19 +26,19 @@ WAITING = pytest.mark.parametrize("after", [False, True], ids=["before-execute",
 @PINNED
 async def test_the_server_runs_the_sql_an_interceptor_annotated(spy, pinned):
     # when
-    observed = await annotated_real_fetch(pinned=pinned)
+    sql, observed = await annotated_real_fetch(pinned=pinned)
     # then
     assert observed.error is None
-    assert observed.result == [(ANNOTATION + CURRENT_QUERY,)]
+    assert observed.result == [(ANNOTATION + sql,)]
 
 
 @PINNED
 async def test_an_annotated_real_query_is_observed_with_the_original_sql(spy, pinned):
     # when
-    observed = await annotated_real_fetch(pinned=pinned)
+    sql, observed = await annotated_real_fetch(pinned=pinned)
     # then
     assert observed.names == BOTH
-    assert observed.started.sql == CURRENT_QUERY
+    assert observed.started.sql == sql
 
 
 @PINNED

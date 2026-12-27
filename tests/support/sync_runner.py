@@ -186,8 +186,6 @@ def _savepoint_sql(connection: Any, request: Any) -> str:
     ops = connection.ops
     if isinstance(request, _SavepointCreate):
         return ops.savepoint_create_sql(request.sid)
-    if isinstance(request, _SavepointRelease):
-        return ops.savepoint_commit_sql(request.sid)
     return ops.savepoint_rollback_sql(request.sid)
 
 
@@ -195,7 +193,7 @@ def _serve_control(request: Any, alias: str) -> None:
     """One control request on Django's connection, the way `PinnedExecutor` serves it on a pinned
     one: `_Begin` leaves autocommit, `_Commit` / `_Rollback` end the transaction and return to
     autocommit, the savepoint requests run the backend's own savepoint SQL with our sid."""
-    connection = connections[alias]
+    connection: Any = connections[alias]
     if isinstance(request, _Begin):
         connection.set_autocommit(False)
     elif isinstance(request, _Commit):
@@ -208,7 +206,9 @@ def _serve_control(request: Any, alias: str) -> None:
             connection.rollback()
         finally:
             connection.set_autocommit(True)
-    elif isinstance(request, (_SavepointCreate, _SavepointRelease, _SavepointRollback)):
+    elif isinstance(request, _SavepointRelease):
+        connection._savepoint_commit(request.sid)  # on Oracle Django only writes it into its log
+    elif isinstance(request, (_SavepointCreate, _SavepointRollback)):
         with connection.cursor() as cursor:
             cursor.execute(_savepoint_sql(connection, request))
     else:  # pragma: no cover - a new request kind must be taught here

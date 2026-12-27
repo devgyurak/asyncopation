@@ -2056,10 +2056,11 @@ names = [
     "DatabaseWrapper.init_connection_state",
     "DatabaseWrapper.get_connection_params",
     "DatabaseWrapper.get_new_connection",
+    "DatabaseWrapper._savepoint_commit",
     "wrap_oracle_errors",
 ]
-used_by = ["src/asyncopation/_django/oracle_params.py", "src/asyncopation/drivers/oracle/settings.py", "src/asyncopation/drivers/oracle/errors.py"]
-reason = "Ported into the Oracle driver: the session settings and the `LIKE` test, the arguments of a connection, and the integrity errors behind ORA-02091 (ADR-0024 Decision 4)"
+used_by = ["src/asyncopation/_django/oracle_params.py", "src/asyncopation/drivers/oracle/settings.py", "src/asyncopation/drivers/oracle/errors.py", "src/asyncopation/drivers/oracle/connection.py"]
+reason = "Ported into the Oracle driver: the session settings and the `LIKE` test, the arguments of a connection, the integrity errors behind ORA-02091 (ADR-0024 Decision 4), and that the release of a savepoint sends nothing (Decision 9)"
 verified_against = "6.1.4"
 ported = true
 

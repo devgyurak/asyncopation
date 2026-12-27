@@ -20,6 +20,7 @@
 - Amended: 2026-12-26 (PR #151) - Decision 1 (asyncmy `>=0.3.0,<0.4`; the driver allows asking the server for its public key), Decision 5's parameter rules (binary values are hexadecimal literals in every charset but UTF-8 and latin1, where the driver writes the quoted literal itself) and Validation; approved by: maintainer (@devgyurak, 2026-12-26; asked for the asyncmy version, and decided that logins without TLS stay allowed, on 2026-12-26); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 - Amended: 2026-12-26 (PR #156) - Decision 1 (logins with a cleartext password only over TLS that verifies the server) and Validation; approved by: maintainer (@devgyurak, 2026-12-26; chose this rule, and approved the text before the merge of PR #154); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-26, required changes applied)
 - Amended: 2026-12-27 (#157, PR #164) - Decisions 2, 4, 5 and 7 for the Oracle driver (server data, ORA-02091, streams, cancels); approved by: maintainer (@devgyurak), 2026-12-27, as far as ADR-0024 (PR #162) decides it; when a failed COMMIT or ROLLBACK closes the connection and which errors count as a lost connection (Decision 4), the question after a cancel (Decision 7), and `atomic_execute_many=False` (Decision 2): maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #165); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-27 (#157, PR #166) - Validation (the class of two errors on Oracle); decided by [ADR-0024](0024-oracle-driver.md) Decision 10; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166: with ADR-0024 Decision 10); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
 ## Context
 Plan §4.3 lists the driver operations and the per-driver pitfalls (psycopg needs
@@ -342,6 +343,7 @@ class Capabilities:  # driver/runtime facts only - never SQL shape
   a killed connection raises `OperationalError` and is not returned to the pool.
   *Clarified 2026-12-25 by [ADR-0015](0015-connection-proxies.md) (#89, PR #111): on a direct connection; behind PgBouncer it can raise
   `InternalError`, and the connection is discarded all the same.*
+  *Amended 2026-12-27 (#157, PR #166): on Oracle NULL in an UPDATE and a killed connection raise `DatabaseError` (ADR-0024 Decision 10).*
 - *Amended 2026-11-24 (#2, PR #46):* integration: `server_side_binding=True` statements and streams
   behave like the sync backend (values, cursors, withhold)
 - *Amended 2026-11-24 (#3, PR #45): new Validation items:* the A104 table in `tools/guards/reexports.py` lists every psycopg name the installed Django's PostgreSQL, MySQL and PostGIS modules bind (drift test), and `mogrify` of a Django module appears nowhere in `src`.

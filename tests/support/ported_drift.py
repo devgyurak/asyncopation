@@ -92,6 +92,7 @@ PORTED: Pins = {
     (_ORACLE, "DatabaseWrapper.init_connection_state"): ("6b42fb3219e31d26",),
     (_ORACLE, "DatabaseWrapper.get_connection_params"): ("8e801e80241918c3",),
     (_ORACLE, "DatabaseWrapper.get_new_connection"): ("e8378a41b0fba4a1",),
+    (_ORACLE, "DatabaseWrapper._savepoint_commit"): ("1cd7f8a066be491b",),
     (_ORACLE, "wrap_oracle_errors"): ("79cc9cbb9df52a18",),
     ("db/backends/oracle/operations.py", "DatabaseOperations.fetch_returned_rows"): (
         "334fc67a16f909bb",
@@ -951,6 +952,7 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
     "_django/oracle_params.py",
+    "drivers/oracle/connection.py",
     "drivers/oracle/errors.py",
     "drivers/oracle/settings.py",
     "engine/cores.py",
@@ -996,7 +998,7 @@ PORT_FILES = (
     "_django/raw.py",
 )
 
-_HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
+_HEADER = re.compile(r"^ *# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
 
 
 def _find(module: ast.Module, qualname: str) -> ast.AST | None:

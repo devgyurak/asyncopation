@@ -83,6 +83,11 @@ from tests.support.django_guard import (
         ('ROLLBACK TO SAVEPOINT "s1"', "control"),
         ('RELEASE SAVEPOINT "s1"', "control"),
         ("SET CONSTRAINTS ALL IMMEDIATE", "control"),
+        ("ALTER SESSION SET NLS_SORT = 'BINARY'", "control"),
+        ("/* mine */ alter\nsession set current_schema = other", "control"),
+        ("ALTER SESSION SET x = 1; DELETE FROM t", "write"),
+        ("ALTER SYSTEM SET x = 1", "write"),
+        ("ALTER TABLE session ADD n int", "write"),
     ],
 )
 def test_a_statement_is_judged_by_what_it_does(statement, kind):

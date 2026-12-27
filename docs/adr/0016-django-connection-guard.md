@@ -6,6 +6,7 @@
   `async_atomic` block before 0.1.0, warn about reads, offer an explicit way out; acceptance of this text was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-24); the changes are in this text and in the code
 - Amended: 2026-12-25 (#129, PR #134) - Consequences (many-to-many writes exist); decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
+- Amended: 2026-12-27 (#157, PR #166) - Decision 4 (`ALTER SESSION` passes, as `SET` does) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 - Clarifies: [ADR-0013](0013-async-collector-and-adelete.md) Decision 10 and
   [ADR-0014](0014-async-writes.md) Decision 4 (what a synchronous receiver does on Django's connection inside a
   transaction of ours is refused or warned about now, no longer only documented),
@@ -91,6 +92,8 @@ Option B.
      statement, so that the interpreter's once-per-text memory stays small. Reads of no table and of the server's
      catalogs, which Django sends when it connects, are silent;
    - transaction control and `SET` pass: they accompany a statement that is judged itself.
+     *Amended 2026-12-27 (#157, PR #166): so does `ALTER SESSION`, with which Oracle changes the settings of a session, as `SET` does on the
+     other databases. It changes no data and does not commit. `ALTER SYSTEM` and every other `ALTER` still raise.*
 5. **`asyncopation.allow_django_connection()`** is the way out, a synchronous context manager for async and synchronous
    code: an audit row that must survive a rollback, `alogin()`, a receiver that means it. For a receiver of a package that
    cannot be edited it goes around the call that sends the signal: `with allow_django_connection(): await adelete(obj)`. It
@@ -129,7 +132,7 @@ Option B.
 - `tests/unit/connection/test_django_guard.py`: the reader's table of statements, the open and the ended block, a closed
   loop, another alias, the way out with overlapping uses, a write-back and a task that outlives it, the position in the
   list, one entry after a reconnect, a copied connection, the warning as an error through `sync_to_async`.
-- `tests/integration/transaction/test_django_methods.py` on PostgreSQL, MySQL and MariaDB: Django's writes and many-to-many
+- `tests/integration/transaction/test_django_methods.py` on PostgreSQL, MySQL and MariaDB (*#157, PR #166:* and on Oracle, without `aexplain()`): Django's writes and many-to-many
   writes raise and leave no row; a row lock raises instead of waiting; a read and `aexplain(analyze=True)` warn; a writing
   receiver of `adelete()`, `aget_or_create()` and `aupdate_or_create()` raises, one of a multi-table `asave()` runs; what is
   allowed survives the rollback.

@@ -580,6 +580,16 @@ async def test_a_transaction_switches_autocommit_off_and_on_again():
     assert sent == ['SAVEPOINT "S1"', "COMMIT"]
 
 
+async def test_a_savepoint_of_a_returned_connection_cannot_be_released():
+    # given
+    async with opened() as (driver, _world):
+        async with driver.connection() as connection:
+            pass
+        # when / then: nothing is sent, but it is used too late as with any other call
+        with pytest.raises(InterfaceError, match="returned to the pool"):
+            await connection.release_savepoint("s1")
+
+
 async def test_a_commit_that_the_server_rolled_back_is_an_integrity_error_and_keeps_the_connection():
     # given
     async with opened() as (driver, world), driver.connection() as connection:

@@ -2,6 +2,7 @@
 
 import pytest
 
+from tests.support.backends import EXPLAIN_ONLY
 from tests.support.transaction.live_django import (
     a_read_of_django_in_a_block,
     a_receiver_that_writes,
@@ -89,9 +90,10 @@ async def test_a_read_of_django_warns_in_a_block(django_beside):
     refused, warned = await a_read_of_django_in_a_block(lock=False)
     # then
     assert (refused, len(warned)) == (False, 1)
-    assert "catalog_publisher" in warned[0]
+    assert "catalog_publisher" in warned[0].lower()
 
 
+@EXPLAIN_ONLY
 async def test_an_explain_of_django_warns_in_a_block(django_beside):
     # when
     refused, warned = await an_explain_of_django_in_a_block()

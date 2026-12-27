@@ -52,6 +52,12 @@ SLICED_LOCKS_ONLY = pytest.mark.skipif(
 JSON_CONTAINS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Django refuses contains and contained_by of a JSONField"
 )
+ORACLE_ONLY = pytest.mark.skipif(VENDOR != "oracle", reason="what only Oracle does")
+NOT_ON_ORACLE = pytest.mark.skipif(VENDOR == "oracle", reason="Oracle does it in its own way")
+RELEASES_SAVEPOINTS_ONLY = pytest.mark.skipif(
+    VENDOR == "oracle", reason="Oracle has no RELEASE SAVEPOINT, and Django refuses none there"
+)
+EXPLAIN_ONLY = pytest.mark.skipif(VENDOR == "oracle", reason="Django has no explain() on Oracle")
 EMPTY_SELECT_LIST_REFUSED = pytest.mark.skipif(
     VENDOR == "postgresql", reason="PostgreSQL takes a SELECT without a column"
 )
@@ -62,7 +68,8 @@ EMPTY_STRING_IS_A_VALUE = pytest.mark.skipif(
 MYSQL_ONLY = pytest.mark.skipif(VENDOR != "mysql", reason="MySQL-specific SQL")
 MARIADB_ONLY = pytest.mark.skipif(VENDOR != "mariadb", reason="MariaDB-specific SQL")
 DELETE_RETURNING_ONLY = pytest.mark.skipif(
-    VENDOR == "mysql", reason="MySQL has no DELETE ... RETURNING"
+    VENDOR in ("mysql", "oracle"),
+    reason="MySQL has no DELETE ... RETURNING, and on Oracle the rows go into variables that raw() cannot give",
 )
 # MySQL cannot select from the table it updates (`update_can_self_select`): Django runs the
 # sub-select of an UPDATE through a join while compiling, which needs a connection.
@@ -71,13 +78,14 @@ SELF_SELECT_UPDATE_ONLY = pytest.mark.skipif(
 )
 # How a transaction with a stream still open ends (ADR-0003 Decision 5, ADR-0001 Decision 7): the
 # asyncmy driver drains an unbuffered stream and drops the connection at a ROLLBACK
-# (`rollback_discards_open_streams`), psycopg closes a server-side cursor at once.
+# (`rollback_discards_open_streams`), psycopg closes a server-side cursor at once, and closing one of Oracle sends nothing.
 DRAINS_STREAMS_ONLY = pytest.mark.skipif(
     VENDOR not in ("mysql", "mariadb"),
     reason="the asyncmy driver drains unbuffered streams and drops them at a ROLLBACK",
 )
 CLOSES_CURSORS_ONLY = pytest.mark.skipif(
-    VENDOR != "postgresql", reason="psycopg closes a server-side cursor at once (CLOSE)"
+    VENDOR in ("mysql", "mariadb"),
+    reason="a stream is closed without reading its rest: psycopg sends a CLOSE, python-oracledb nothing",
 )
 
 

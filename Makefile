@@ -113,10 +113,11 @@ test-unit: ## Unit tests (no DB)
 test-int: ## Integration tests on $ASYNCOPATION_DB (needs db-up)
 	uv run pytest tests/integration $(PYTEST_ARGS)
 
-# Everything but the transactions, the deletions, the other writes and the live connections, which come with #157's next part.
-ORACLE_TESTS = tests/integration/oracle tests/integration/relations \
-	$(filter-out tests/integration/test_query_capture.py,$(wildcard tests/integration/test_*.py))
-test-oracle: ## The Oracle driver and the reads against a server (needs oracle-up)
+# CI gives the two halves to two jobs: ORACLE_WRITES, and ORACLE_REST for everything else.
+ORACLE_WRITES = tests/integration/deletion tests/integration/engine tests/integration/writes
+ORACLE_REST = tests/integration $(addprefix --ignore=,$(ORACLE_WRITES))
+ORACLE_TESTS = tests/integration
+test-oracle: ## Integration tests on Oracle (needs oracle-up; about 40 minutes)
 	ASYNCOPATION_DB=oracle uv run pytest $(ORACLE_TESTS) $(PYTEST_ARGS)
 
 test-int-all: ## Integration tests on postgresql, mysql and mariadb

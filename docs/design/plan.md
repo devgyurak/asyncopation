@@ -347,7 +347,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 
 ### 0.2.0 checklist
 
-- [ ] Oracle through python-oracledb (#157, [ADR-0024](../adr/0024-oracle-driver.md)): the compile-only wrapper (PR #163), the driver (PR #164) and the reads (PR #165) are done; writes, the nightly run on Oracle 21, the guide and a benchmark are open
+- [ ] Oracle through python-oracledb (#157, [ADR-0024](../adr/0024-oracle-driver.md)): the compile-only wrapper (PR #163), the driver (PR #164), the reads (PR #165) and the writes (PR #166) are done; E2E, the nightly run on Oracle 21, the guide and a benchmark are open
 - [ ] Tests that roll back: a test case and a fixture (#158)
 - [ ] Authentication and database sessions on Asyncopation's connections (#159)
 - [ ] Database passwords that change (#160)

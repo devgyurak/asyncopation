@@ -11,6 +11,7 @@
 - Amended: 2026-12-01, revised 2026-12-05 and 2026-12-06 (#7, PR #99) - Decision 1 (a `transaction` ROLLBACK event can finish without error although no ROLLBACK was sent: the MySQL/MariaDB driver ended the transaction by closing the connection with a stream open), Decision 7 (a stream close the driver abandons past its bound while the task is being cancelled, and a quiet close in a `begin()` transaction (whatever the cursor) that loses the connection or ends with a server error other than the statement time limit or `KILL QUERY`, is a stream call that lost the connection: the transaction is broken and nothing follows; a COMMIT preceded by such a failed close is neither sent nor counted; a guarded wait for another task's stream close that runs out or is cancelled ends the transaction with one ROLLBACK event, then broken), Validation (new item: the ROLLBACK event's meaning and order with a stream open); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE (architect reviews, oldest first: 2026-12-01 to 2026-12-05, before the PR opened, the drafts and their re-reviews, their changes applied, the last of them (2026-12-05) APPROVE WITH CHANGES, 1 change applied: Decisions 1 and 7 checked against the executor passthroughs and the narrowed quiet-drain rule of ADR-0003 Decision 5 (d); 2026-12-06, first: APPROVE, no change, after the maintainer decision of 2026-12-06: the statement-time-limit wording; 2026-12-06, second: APPROVE, no change: Decision 7's "whatever the cursor"; 2026-12-07, first, second and third: APPROVE, no text changed (the third: emptying `Outcome.failures` on both paths and the observed stream's chunk error after its finished event change no event or breaking rule, and are recorded under ADR-0011 Decision 7's listed shapes); 2026-12-08: APPROVE, 1 NIT applied (the pre-PR entry's wording aligned with ADR-0001, 0003 and 0011), no Decision text changed: an observer's `BaseException` at a COMMIT or ROLLBACK event, no longer referenced by `_emit` once raised, changes no event or propagation rule and is recorded under ADR-0011 Decision 7's listed shapes (maintainer decision 2026-12-08), checked against _emit and the observer-aborts shapes)
 - Amended: 2026-12-22 (#97, PR #108) - Decisions 6 and 7 (scoped registrations are also kept per Context, so a Context write-back between coroutines that share one no longer drops them; this resolves the open limit of the #22 pointer) and Validation; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: REJECT of the first draft (Context identity, wording), then APPROVE after the fixes
 - Amended: 2026-12-25 (#130, PR #136) - Decision 4 (`execute` also carries the reads of `raw()`); decided by [ADR-0022](0022-raw-queries.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0022, 2026-12-25, required changes applied)
+- Amended: 2026-12-27 (#157, PR #166) - Decision 7 (what Django and asyncopation count on Oracle after a lost connection and a refused COMMIT); approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166: the ROLLBACK after a failed COMMIT, with ADR-0024 Decision 10); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
 ## Context
 `asyncopation.testing` (top layer) needs to capture executed SQL (`assert_num_queries`, issue
@@ -281,6 +282,12 @@ since an observer is not tied to an alias or a loop):
    the executor ends the transaction with the ROLLBACK passthrough (ADR-0001 Decision 7 (2)): one
    ROLLBACK `transaction` event, finished without error, after which the transaction is broken and
    nothing else is counted.*
+   *Amended 2026-12-27 (#157, PR #166), Oracle: Django against asyncopation, for a connection that a second session ended: a statement or stream
+   that finds the loss 4 against 3; a statement with its error caught 4 against 3, and with one later statement 5 against 3; a COMMIT 3 against 3;
+   a ROLLBACK 3 against 3. The release of a savepoint sends nothing (ADR-0024 Decision 9), so after a nested block the next call finds the loss: the
+   COMMIT, 5 against 5, or a statement, 6 against 5. Django counts no ROLLBACK after a COMMIT that failed with an error of the driver's own class
+   (ADR-0024 Decision 10), because `atomic()` does not catch it. For the same reason a COMMIT refused with `ORA-02292` counts one more here: we send
+   the ROLLBACK.*
 
 ## Consequences
 + Unblocks #9 without layer violations. + OpenTelemetry integration is an observer, not core code.
@@ -374,7 +381,7 @@ and scoped; *#97, PR #108:* and an empty-dict check), benchmarked.
   cancellation with a stream open counts one `transaction` ROLLBACK event, finished without error,
   on every backend; on MySQL/MariaDB that event finishes before the still-open stream's event
   (`test_the_mysql_family_finishes_the_rollback_event_before_the_stream_s`), on PostgreSQL after
-  it (`test_postgresql_finishes_the_stream_event_before_the_rollback`).
+  it (`test_a_closing_backend_finishes_the_stream_event_before_the_rollback`).
 - *Amended 2026-12-22 (#97, PR #108), added:* unit: an `observe()`, `intercept()` and
   `capture_queries()` block sees the next statement after a sibling's nested `asend` or
   `sync_to_async` wrote a stale Context back, also between two receivers of one real send;

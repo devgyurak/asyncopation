@@ -11,6 +11,8 @@
 
 - Amended: 2026-12-27 (#157, PR #165) - Decisions 10 (LOB values) and 11 (which lists are split) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #165); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
+- Amended: 2026-12-27 (#157, PR #166) - Decisions 9 (the release of a savepoint), 10 (errors and long texts in writes) and 11 (`abulk_update()` with composite keys) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166: the limit of long texts and what differs after a failed COMMIT were asked for one by one; the rest is what was measured); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
 driver behaves like Django's own connection (ADR-0003), and `src/` has no thread hops.
@@ -143,6 +145,11 @@ Not looked into further: values and errors would have to be matched with those o
 9. **Transactions.** `begin()` turns autocommit off, which sends nothing; `commit()` and `rollback()` turn it on again. Savepoints are SQL.
    Oracle cannot release one, so `release_savepoint()` does nothing and is still counted, as Django counts it.
    `Capabilities`: `server_side_cursors=True`, `rollback_discards_open_streams=False`.
+   *Amended 2026-12-27 (#157, PR #166): the release sends nothing, but it is refused where a statement would be: with `InterfaceError` on a
+   connection that is back in the pool, and by our executor with `TransactionManagementError` in a transaction that is marked for rollback (ADR-0001 Decision 10b).
+   Django's `savepoint_commit()` does not refuse the latter on Oracle. No public call of ours gets there: a nested block of a marked transaction does not
+   release, it rolls back. A connection that was lost in a nested block is noticed by the next call that sends something: a statement, the COMMIT or the
+   ROLLBACK. So the nested block can end without an error, as with Django.*
 10. **Results are Django's**, including what Oracle does differently: empty strings are NULL, no `ignore_conflicts`, no `select_for_update()` with
     a slice. A declared query compared with `""` has to become `IS NULL` as in `filter()`; today it does not (ADR-0020).
     *Amended 2026-12-27 (#157, PR #163): it does now, and finds the rows of `filter()`. In a negated filter it does
@@ -154,7 +161,22 @@ Not looked into further: values and errors would have to be matched with those o
     does: a column of `raw()` that belongs to no field is `None`, and so is a `JSONField`, where Django gives `""`. A text or binary field reads `""`
     or `b""` for both, as in Django. Accepted: telling them apart needs a locator and a further read per value. `DBMS_LOB.GETLENGTH()`
     in the statement tells them apart.*
-11. **One deliberate difference** in what works (Decision 10 has those in LOB values): a forward foreign key prefetch with more than 1000 keys works where Django 6.1.4 fails: measured on 23.26, by
+    *Amended 2026-12-27 (#157, PR #166), errors of writes, measured on 23.26: Django creates foreign keys as `DEFERRABLE INITIALLY DEFERRED`, so in a
+    block a wrong one fails at the COMMIT, when the outermost block ends: a missing parent as `IntegrityError`, a child that is left (`ORA-02292`) as
+    `DatabaseError`. NULL in a number column that is NOT NULL is a `DatabaseError` in an UPDATE (`ORA-01407`) and an `IntegrityError` in an INSERT.
+    Text columns take NULL: Django creates them nullable on Oracle. A connection that the server closed is usually a `DatabaseError` (ADR-0003
+    Decision 4), where the other databases give `OperationalError`. The classes are Django's with one deliberate difference: when a COMMIT fails for
+    another reason than `ORA-02291` or `ORA-00001`, Django lets the driver's own `oracledb.DatabaseError` or `oracledb.InterfaceError` through,
+    which `except django.db.DatabaseError` does not catch; ours is `django.db.DatabaseError` (ADR-0003 Decision 4).
+    Two things follow from it: we send a ROLLBACK then and Django sends none (ADR-0005 Decision 7), and Django keeps the `on_commit()` hooks of the
+    failed block on the connection: its next COMMIT runs them, unless a rollback or a close comes first. Ours are dropped with the block.*
+    *Amended 2026-12-27 (#157, PR #166), long texts, measured on 23.26, the same for Django and for us: a text of more than 32,767 bytes fails with
+    `ORA-01461` where the SQL has it in an expression: in `abulk_create()` (`TO_NCLOB(...)`), in `abulk_update()` (`CASE WHEN`), and in `asave()` and
+    `acreate()` of a model whose INSERT returns no column, as one with a key of its own or the child table of a multi-table model (the last by
+    reading). It is stored by `aupdate()` with a plain value and by `asave()` and `acreate()` of a model with an automatic key. JSON and binary values
+    were not measured. A temporary LOB (`createlob()`) as the parameter worked in every form, up to 200,000 characters. We do not use it: it needs
+    further calls to the server for each value, and the limit is Django's.*
+11. **One deliberate difference** in what works (Decision 10 has those in LOB values and after a failed COMMIT): a forward foreign key prefetch with more than 1000 keys works where Django 6.1.4 fails: measured on 23.26, by
     reading from 23.4 on (`supports_tuple_lookups`). Our key filter (`KeyIn`, `_django/lookups.py`) writes lists of at most `max_in_list_size()`
     keys joined with `OR`, in the same single statement, so the number of queries stays Django's. Up to 1000 keys, and on other databases, the SQL
     does not change. A `pk__in` the project writes itself goes through Django's compiler and fails as it does there.
@@ -162,6 +184,8 @@ Not looked into further: values and errors would have to be matched with those o
     compares each key by itself, without a list, and so does the filter. This replaces the sentence on `pk__in`: Django splits the list of a
     key of one column itself, and that works. From 23.4 on a `pk__in` over a composite key fails, and by reading so does a filter with that
     many objects on a relation over several columns. The limit that is left is the number of parameters of a statement (65,535).*
+    *Amended 2026-12-27 (#157, PR #166): from 23.4 on (measured on 23.26, `ORA-00906`) `abulk_update()` of more than 1000 rows with a composite key
+    fails too, as `bulk_update()` does: its SQL is Django's `pk__in`, without our key filter. A `batch_size` of at most 1000 avoids it.*
 12. **Development and CI.** The image has 6.5 GB and the server took 2.1 GB of memory, so `make db-up` does not start it; it has its own target.
     Preparing the server took 75 s in CI.
 
@@ -214,5 +238,10 @@ They are written into those ADRs by the pull request that brings the code, and d
   that a closed transport does not end is cancelled; `open()` ends after `timeout`; another minor version is refused
   (`tests/unit/drivers/test_oracle_driver.py`, `test_oracle_build_config.py`). On a server: cancels of `RETURNING ... INTO`, and of a query that fails after some rows, leave no wrong
   answer (`tests/integration/oracle/test_cancel_live.py`).
+- *Added 2026-12-27 (#157, PR #166):* the write, deletion, transaction and connection tests of the other databases run on Oracle, those with a stream
+  left open included, except for the tests of another driver's own behaviour. What Django or the server refuses there has the error of Django: the options
+  for conflicts, `explain()` and a raw `DELETE ... RETURNING`. `tests/integration/oracle/test_writes_live.py` checks that long texts are stored
+  unchanged, and compares the refused writes of Decisions 10 and 11 with Django's. `tests/integration/test_query_capture.py` has
+  the lost connection and the refused release.
 - No reference cycle keeps the locals of the caller alive after an error, as for the other drivers.
 - E2E on Oracle, and a benchmark against Django's ORM.

@@ -31,6 +31,7 @@ from tests.support.alist_probe import recorded_statements
 from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.connect_counter import count_sync_connection_attempts
 from tests.support.live_backend import client_is_open, pinned_client
+from tests.support.oracle_admin import SESSION_OF_ORACLE
 from tests.support.seeded import in_sync
 from tests.support.slow_sql import (
     SLEEP_SECONDS,
@@ -420,7 +421,7 @@ _SESSION_ID_SQL = {
     "postgresql": "pg_backend_pid()",
     "mysql": "CONNECTION_ID()",
     "mariadb": "CONNECTION_ID()",
-    "oracle": "SYS_CONTEXT('USERENV', 'SID')",
+    "oracle": SESSION_OF_ORACLE,
 }
 
 

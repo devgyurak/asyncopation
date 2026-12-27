@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=36e72a84f1cb -->
+<!-- i18n: source=docs/workflow.md source-sha256=589f7fcd2c78 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -74,7 +74,7 @@ AGENTS.md 인덱스 블록                               Codex, Pi (Claude는 CL
 CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돌기 때문에 back-merge와
 bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에서 도는 측정과 스위트 일부, ADR-0015)은
 그 푸시와 `proxy` 라벨이 붙은 PR에서만 돈다. `drivers/`, `connection/`, 프록시 서비스를 건드리는 PR에는 라벨을
-붙인다. `oracle` 잡은 Oracle Database Free 23에서 Oracle 드라이버와 읽기 테스트를 돌린다(ADR-0024). 커밋/PR 제목은 접두사 하나를 쓴다:
+붙인다. `oracle` 잡은 Oracle Database Free 23에서 통합 테스트를 둘로 나눠 돌린다(ADR-0024). 커밋/PR 제목은 접두사 하나를 쓴다:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (`commit` 스킬).
 
 ## 3. 서브 에이전트
@@ -103,7 +103,7 @@ bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에�
 | 테스트 규칙: GWT, 제어문 0개 (T1xx-T3xx) | `tools/guards` | 위와 동일 |
 | 언어: 영어 + 번역본 (L1xx/L2xx) | `tools/guards` | 위와 동일 |
 | 에이전트 설정 불일치 | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
-| 정합성 | 3개 백엔드에서 pytest 차등 테스트, `compose_sql`은 순수 Python psycopg로도, drift 스위트(`tests/unit/django_drift`)와 MySQL wrapper 단위 테스트(`tests/unit/compile`, "`MySQLdb`가 로드되지 않음"을 확인하는 subprocess 검사 포함)는 mysqlclient가 설치된 integration job에서도 실행하며 `ASYNCOPATION_REQUIRE_MYSQLDB=1`이면 건너뛰던 MySQL wrapper drift 테스트가 실패로 바뀐다; 단위 테스트(`tests/unit`)는 integration job의 PostgreSQL 칸에서 Python 3.12와 3.14로도 실행(`check` job은 기본 Python으로 실행) | `make test-int`, `make test-compose-python`, `make test-unit`, CI 매트릭스 |
+| 정합성 | 4개 백엔드에서 pytest 차등 테스트(Oracle은 `make test-oracle`), `compose_sql`은 순수 Python psycopg로도, drift 스위트(`tests/unit/django_drift`)와 MySQL wrapper 단위 테스트(`tests/unit/compile`, "`MySQLdb`가 로드되지 않음"을 확인하는 subprocess 검사 포함)는 mysqlclient가 설치된 integration job에서도 실행하며 `ASYNCOPATION_REQUIRE_MYSQLDB=1`이면 건너뛰던 MySQL wrapper drift 테스트가 실패로 바뀐다; 단위 테스트(`tests/unit`)는 integration job의 PostgreSQL 칸에서 Python 3.12와 3.14로도 실행(`check` job은 기본 Python으로 실행) | `make test-int`, `make test-compose-python`, `make test-unit`, CI 매트릭스 |
 | 업스트림 drift | `tests/unit/django_drift` (ledger, asgiref 핀) | `make test-unit`, CI; `django-main` canary job이 `django_pin` 테스트를 제외하고 이를 `tests/unit/compile`(mysqlclient 설치, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; `ci.yml`의 step `django-drift` / `integration-drift`는 `test_pin_marker.py`가 id로 찾아 `name`을 제외하고 통째로 비교)과 함께 실행하고, 나머지 `tests/unit`과 `tests/integration`도 Django main에서 실행 |
 | E2E | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB) |
 | 보안 | Trivy: `uv.lock`의 알려진 취약점, Dockerfile 실수, 비밀 값 (HIGH와 CRITICAL이면 실패; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: 모든 PR과 푸시, `develop`은 매주) |

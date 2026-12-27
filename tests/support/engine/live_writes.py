@@ -43,6 +43,7 @@ from asyncopation.engine.write import (
 )
 from asyncopation.transaction import async_atomic
 from harness.catalog.models import Book, BookEdition, Category, Comment, Place, Restaurant
+from harness.settings import VENDOR
 from tests.support.engine.write_runs import block_state
 from tests.support.engine.writes import delete_query, update_query
 from tests.support.executors.ops import raised_by
@@ -256,8 +257,9 @@ async def rolled_back(kind: str, name: str) -> RolledBack:
 
 
 # -- the rollback mark ---------------------------------------------------------------------------
-FAILING_UPDATE = {"title": None}
-"""``Book.title`` is NOT NULL: the UPDATE raises ``IntegrityError`` at once."""
+FAILING_UPDATE = {"pages": -1} if VENDOR == "oracle" else {"title": None}
+"""The UPDATE raises ``IntegrityError`` at once: ``Book.title`` is NOT NULL. On Oracle it is not, and NULL in a number column
+is a plain ``DatabaseError`` of the driver, so there it is the CHECK of ``Book.pages``."""
 
 SHAPES = ("direct", "nested-no-savepoint", "nested-savepoint")
 """Where the failing ``update()`` runs inside the outer block: in it, in a nested

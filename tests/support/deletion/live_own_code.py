@@ -177,7 +177,7 @@ async def stopped_in_a_declared_update(how: str) -> tuple[str, bool, bool, bool]
     reached = asyncio.Event()
 
     async def stopping(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
-        if sql.startswith("UPDATE") and "touched" in sql:
+        if sql.startswith("UPDATE") and "touched" in sql.lower():
             reached.set()
             if how == "error":
                 raise UpdateFailed

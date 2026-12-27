@@ -62,10 +62,21 @@ def drop_table() -> None:
     )
 
 
+def built_driver(
+    pool: dict[str, Any] | None = None, overrides: dict[str, Any] | None = None
+) -> OracleDriver:
+    """A driver on the test database, not opened yet. A `NAME` in ``overrides`` is a service of the same server."""
+    settings = {**connections.settings["default"], **(overrides or {})}
+    settings["ASYNCOPATION"] = {"pool": pool or {}}
+    if overrides and "NAME" in overrides:
+        address = connections.settings["default"]["NAME"].rsplit("/", 1)[0]
+        settings["NAME"] = f"{address}/{overrides['NAME']}"
+    return OracleDriver.from_settings("default", settings, use_tz=True)
+
+
 @asynccontextmanager
 async def live_driver(**pool: Any) -> AsyncGenerator[OracleDriver]:
-    settings = {**connections.settings["default"], "ASYNCOPATION": {"pool": pool}}
-    driver = OracleDriver.from_settings("default", settings, use_tz=True)
+    driver = built_driver(pool)
     await driver.open()
     try:
         yield driver

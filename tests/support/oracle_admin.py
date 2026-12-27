@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import AsyncGenerator, Generator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncGenerator, Generator, Sequence
+from contextlib import asynccontextmanager, contextmanager, suppress
+from contextvars import ContextVar
 from typing import Any
+from unittest import mock
 
 import oracledb
 from django.db import connections
+
+from tests.support.aio import wait_until
 
 
 def admin_login() -> dict[str, str]:
@@ -73,21 +77,97 @@ def informed_listener() -> Generator[None]:
     check(len(failed) < 5 and not thread.is_alive())  # one second without an answer
 
 
+SESSION_OF_ORACLE = "TO_NUMBER(SYS_CONTEXT('USERENV', 'SESSIONID'))"
+"""The number of the session that asks. The server gives it to no other one, unlike the SID (`v$session.audsid`)."""
+
+# The connection of the polling loop that runs in this task (`admin_session`), if any.
+_POLLING_ADMIN: ContextVar[Any | None] = ContextVar("oracle_polling_admin", default=None)
+
+
+@asynccontextmanager
+async def admin_session() -> AsyncGenerator[None]:
+    """Every query of this task as the administrator runs on one connection while active."""
+    async with admin_connection() as connection:
+        token = _POLLING_ADMIN.set(connection)
+        try:
+            yield
+        finally:
+            _POLLING_ADMIN.reset(token)
+
+
+async def admin_scalar(sql: str, params: Sequence[Any] | None = None) -> Any:
+    """The first column of the first row. The placeholders are `%s`, as in Django."""
+    names = [f":{number}" for number, _ in enumerate(params or (), start=1)]
+    statement = sql % tuple(names) if names else sql
+    polling = _POLLING_ADMIN.get()
+    if polling is not None:
+        return (await polling.fetchone(statement, list(params or ())))[0]
+    async with admin_connection() as connection:
+        return (await connection.fetchone(statement, list(params or ())))[0]
+
+
 async def oracle_statements_running(token: str) -> int:
     """How many statements whose text contains `token` as a literal other sessions run now."""
-    async with admin_connection() as connection:
-        ((running,),) = await connection.fetchall(
+    return int(
+        await admin_scalar(
             "SELECT COUNT(*) FROM v$session s JOIN v$sql q ON q.sql_id = s.sql_id AND q.child_number = s.sql_child_number"
-            " WHERE s.status = 'ACTIVE' AND s.sid <> SYS_CONTEXT('USERENV', 'SID') AND q.sql_fulltext LIKE :1",
+            " WHERE s.status = 'ACTIVE' AND s.sid <> SYS_CONTEXT('USERENV', 'SID') AND q.sql_fulltext LIKE %s",
             [f"%'{token}'%"],
         )
-    return int(running)
+    )
 
 
-async def end_oracle_session(sid: int) -> bool:
-    """Disconnect the session `sid` of the tests at once; whether there was one."""
+async def text_on_the_server(token: str) -> str:
+    """The text of the statement with `token` in it, as the server received it."""
+    text = await admin_scalar(
+        "SELECT sql_fulltext FROM v$sql WHERE sql_fulltext LIKE %s", [f"%'{token}'%"]
+    )
+    return await text.read()
+
+
+async def end_oracle_session(session: int) -> bool:
+    """Disconnect a session of the tests (`SESSION_OF_ORACLE`) at once; whether there was one."""
     async with admin_connection() as connection:
-        found = await connection.fetchall("SELECT serial# FROM v$session WHERE sid = :1", [sid])
-        for (serial,) in found:
+        found = await connection.fetchall(
+            "SELECT sid, serial# FROM v$session WHERE audsid = :1", [session]
+        )
+        for sid, serial in found:
             await connection.execute(f"ALTER SYSTEM DISCONNECT SESSION '{sid},{serial}' IMMEDIATE")
     return bool(found)
+
+
+async def oracle_session_ends(session: int, *, within: float) -> bool:
+    """True once the session is gone, False when the server still has it after `within` s."""
+
+    async def gone() -> bool:
+        return not await admin_scalar("SELECT COUNT(*) FROM v$session WHERE audsid = %s", [session])
+
+    async with admin_session():
+        with suppress(TimeoutError):
+            await wait_until(gone, within=within)
+        return await gone()
+
+
+@contextmanager
+def tracked_oracle_sessions() -> Generator[list[tuple[int, int]]]:
+    """SID and serial number of every connection the Oracle driver opens while active."""
+    from asyncopation.drivers.oracle.driver import OracleDriver
+
+    real = OracleDriver._connect
+    seen: list[tuple[int, int]] = []
+
+    async def recording(driver: OracleDriver) -> Any:
+        session = await real(driver)
+        seen.append((session.raw.session_id, session.raw.serial_num))
+        return session
+
+    with mock.patch.object(OracleDriver, "_connect", recording):
+        yield seen
+
+
+async def live_oracle_sessions(sessions: Sequence[tuple[int, int]]) -> int:
+    """How many of `sessions` the server still has."""
+    listed = ", ".join(f"({int(sid)}, {int(serial)})" for sid, serial in sessions)
+    return int(
+        await admin_scalar(f"SELECT COUNT(*) FROM v$session WHERE (sid, serial#) IN ({listed})")
+    )

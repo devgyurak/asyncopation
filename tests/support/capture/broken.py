@@ -22,6 +22,7 @@ Each side reports its count, the statement types it captured and the error that 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import time
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ from harness.catalog.models import Book
 from harness.settings import VENDOR
 from tests.support.capture.counts import fresh_capture
 from tests.support.capture.parity import shape
+from tests.support.oracle_admin import end_oracle_session, oracle_session_ends
 from tests.support.seeded import in_sync
 from tests.support.transaction.live_sql import ALIAS, BACKEND_PID_SQL, ScenarioError, current
 
@@ -62,9 +64,18 @@ _SESSION_LISTED = {
 _ENDED_WITHIN = 10.0
 
 
+async def _end_on_oracle(session: int) -> None:
+    await end_oracle_session(session)
+    if not await oracle_session_ends(session, within=_ENDED_WITHIN):
+        raise TimeoutError(f"session {session} is still listed after {_ENDED_WITHIN}s")
+
+
 def end_session(pid: int) -> None:
     """End the session `pid` from a second session of its own (a new Django connection in this
-    thread), and wait until the server no longer lists it."""
+    thread; the administrator's on Oracle), and wait until the server no longer lists it."""
+    if VENDOR == "oracle":
+        asyncio.run(_end_on_oracle(pid))
+        return
     other = connections.create_connection(ALIAS)
     try:
         with other.cursor() as cursor:

@@ -124,6 +124,7 @@ class OracleConnection:
 
     async def release_savepoint(self, sid: str) -> None:
         """Oracle cannot release one. Django sends nothing either, and counts it."""
+        self._own()
 
     async def rollback_to_savepoint(self, sid: str) -> None:
         await self._command(f"ROLLBACK TO SAVEPOINT {quote_name(sid)}")

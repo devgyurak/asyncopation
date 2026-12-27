@@ -118,6 +118,16 @@ def _in_mysql_transaction(connection: Any, *args: Any) -> bool:
     return connection._in_transaction
 
 
+def _oracle_connection() -> Any:
+    from asyncopation.drivers.oracle.connection import OracleConnection
+
+    return OracleConnection
+
+
+def _in_oracle_transaction(connection: Any, *args: Any) -> bool:
+    return connection._own().in_transaction
+
+
 def _any_call(*args: Any) -> bool:
     return True
 
@@ -144,7 +154,19 @@ _MYSQL_GATES: dict[str, Callable[[], contextlib.AbstractContextManager[Gate]]] =
     "commit": lambda: gated(_mysql_connection(), "commit", _in_mysql_transaction, hold=False),
     "rollback": lambda: gated(_mysql_connection(), "rollback", _in_mysql_transaction, hold=False),
 }
-GATES = _POSTGRESQL_GATES if VENDOR == "postgresql" else _MYSQL_GATES
+_ORACLE_GATES: dict[str, Callable[[], contextlib.AbstractContextManager[Gate]]] = {
+    # Nothing is sent, so nothing waits there by itself.
+    "begin": lambda: gated(_oracle_connection(), "begin", _any_call, hold=True),
+    "savepoint": lambda: gated(
+        _oracle_connection(), "_command", _sql_starts_with("SAVEPOINT"), hold=False
+    ),
+    "statement": lambda: gated(
+        _oracle_connection(), "fetch_all", _sql_starts_with(SLEEP_SQL), hold=False
+    ),
+    "commit": lambda: gated(_oracle_connection(), "commit", _in_oracle_transaction, hold=False),
+    "rollback": lambda: gated(_oracle_connection(), "rollback", _in_oracle_transaction, hold=False),
+}
+GATES = {"postgresql": _POSTGRESQL_GATES, "oracle": _ORACLE_GATES}.get(VENDOR, _MYSQL_GATES)
 
 
 # --------------------------------------------------------------------------- outcomes

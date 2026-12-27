@@ -195,6 +195,10 @@ def _driver(**kwargs: Any) -> Any:
         from tests.support.drivers import build_driver
 
         return build_driver(**kwargs)
+    if VENDOR == "oracle":
+        from tests.support.oracle_live import built_driver
+
+        return built_driver(**kwargs)
     from tests.support.mysql_env import build_my_driver
 
     return build_my_driver(**kwargs)

@@ -970,7 +970,9 @@ async def with_a_querying_default(name: str) -> Refusal:
 
 STATEMENT_POINTS: dict[str, Callable[[str], bool]] = {
     "collect-select": lambda sql: sql.lstrip().upper().startswith("SELECT"),
-    "hub-delete": lambda sql: sql.lstrip().upper().startswith("DELETE") and "catalog_hub" in sql,
+    "hub-delete": lambda sql: (
+        sql.lstrip().upper().startswith("DELETE") and "catalog_hub" in sql.lower()
+    ),
 }
 """Where ``cancelled_in_a_statement`` blocks: the first SELECT (the collect phase reads the root),
 or the hub's DELETE on the atomic path (after the rims' fast delete and the field updates ran)."""

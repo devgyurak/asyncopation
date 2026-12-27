@@ -13,7 +13,7 @@
 
 - Amended: 2026-12-27 (#157, PR #166) - Decisions 9 (the release of a savepoint), 10 (errors and long texts in writes) and 11 (`abulk_update()` with composite keys) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166: the limit of long texts and what differs after a failed COMMIT were asked for one by one; the rest is what was measured); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
-- Amended: 2026-12-27 (#157, PR #167) - Decisions 1 (the nightly run on 21 exists) and 10 (a JSON object of the server on 21), Consequences (the throughput against Django's async ORM and WSGI, and connections without a pool) and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-27 (#157, PR #167) - Decisions 1 (the nightly run on 21 exists) and 10 (a JSON object of the server on 21), Consequences (the throughput against Django's async ORM and WSGI, and connections without a pool) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #167); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a

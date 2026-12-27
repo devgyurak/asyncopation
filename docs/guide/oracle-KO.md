@@ -1,0 +1,92 @@
+<!-- i18n: source=docs/guide/oracle.md source-sha256=dea6470a5247 -->
+# Oracle
+
+> **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
+> asyncio 연결을 쓰는데, 이 연결은 **Thin 모드**에서만 된다. `oracledb.init_oracle_client()`를 부르는 프로세스에서는 Oracle에
+> Asyncopation을 쓸 수 없다.
+
+## 설치와 버전
+
+```bash
+pip install "django-asyncopation[oracle]"
+```
+
+- **python-oracledb 26.2.** 취소된 문장이 남기는 상태가 버전마다 다르므로, 다른 마이너 버전은 거부한다.
+- **Oracle 19c 이상**, Django 6.1과 같다. 테스트는 변경마다 23에서, 매일 밤 21에서 돈다. 19c에서는 테스트하지 않는다.
+- **Thick 모드는 안 된다.** settings에서 `init_oracle_client()`를 부르거나 python-oracledb 버전이 맞지 않으면 `setup()`은 경고를 남기고
+  Oracle 데이터베이스를 건너뛰며, 그 데이터베이스에 쿼리하면 `ImproperlyConfigured`가 난다. Asyncopation이 연결한 *뒤에* Thick 모드를
+  요청하면 python-oracledb가 거부한다.
+- **암호화:** Thin 모드에는 Oracle 고유의 네트워크 암호화가 없다. TLS를 쓴다.
+
+Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan 핸들러](setup-KO.md)에서 나머지의 이름을 적는다:
+`await asyncopation.setup(["default"])`.
+
+## 옵션
+
+`ENGINE`은 `django.db.backends.oracle` 그대로다. `OPTIONS`는 Django와 함께 쓴다. python-oracledb가 모르는 옵션은 `ImproperlyConfigured`를
+내고, 자체 코드로 토큰을 가져오는 옵션과 `"use_returning_into": False`도 그렇다.
+
+`OPTIONS["pool"]`은 Django의 연결에 쓰이므로 풀 설정은 따로 있다.
+
+```python
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.oracle",
+        "NAME": "db.example.com:1521/service",
+        # USER, PASSWORD ... as before
+        "ASYNCOPATION": {
+            "pool": {"min_size": 1, "max_size": 10, "timeout": 30.0, "max_waiting": 0, "max_idle": 3600},
+        },
+    }
+}
+```
+
+위 값이 기본값이다. 옵션의 뜻은 [MySQL](mysql-KO.md#드라이버와-옵션)과 같다.
+
+**호스트 이름:** python-oracledb는 연결을 열 때마다 호스트 이름을 블로킹 호출로 찾고, 그동안 이벤트 루프가 멈춘다. IP 주소를 쓰거나 같은
+머신에 resolver를 두면 피할 수 있다. TLS를 쓰면 인증서가 적은 이름이나 주소와 맞아야 한다.
+
+## 취소된 문장
+
+태스크는 타임아웃, 실패한 `TaskGroup`, 또는 클라이언트가 연결을 끊었을 때 Django의 ASGI 핸들러가 취소한다. 드라이버는 서버에 문장을
+멈추라고 요청하고 답을 최대 0.5초 기다린다.
+
+- **계산 중인 쿼리**는 몇 밀리초 안에 멈추고 연결은 그대로 쓴다.
+- **행 락 대기나 sleep**은 멈추지 않는다. 0.5초 뒤에 연결을 닫고, **서버는** 대기가 끝날 때까지 **계속한다**. 트랜잭션 밖에서 락을
+  기다리다 취소된 쓰기는 그때 **실제로 저장된다**.
+- **트랜잭션 안에서는** 언제나 연결을 닫고, 트랜잭션은 롤백된다.
+- 서버의 세션이 한동안 `max_size`보다 많을 수 있다. `SESSIONS_PER_USER`와 `processes`에 여유를 둔다.
+- 서버까지 왕복이 약 0.15초를 넘으면 취소할 때마다 연결을 잃는다.
+
+## Oracle에서 다른 점
+
+결과는 Django와 같고, Oracle의 규칙을 따른다. 아래 목록의 대부분은 Django에서도 마찬가지이며, 마지막 부분만 Django와 다르다.
+
+**빈 문자열은 NULL이다.** `filter(name="")`는 `name`이 NULL인 행을 찾는다. `""`와 비교하는 [선언된 쿼리](reading-KO.md)도 Oracle이 `default`
+데이터베이스이면 똑같이 한다. 다음 두 경우에는 올바른 행을 보장할 수 없어서 `ValueError`를 낸다.
+
+- annotation이 있는 쿼리의 부정 필터
+- annotation, 표현식, XOR 등이 있는 쿼리에서, 없을 수도 있는 관계에 거는 필터
+
+**쓸 수 없는 것**(Django에서도 마찬가지): `ignore_conflicts`와 `update_conflicts`, `explain()`, 슬라이스한 `select_for_update()`, `JSONField`의
+`contains`. `abulk_create()`는 객체의 기본 키를 채우지 않는다.
+
+**외래 키는 COMMIT 때 검사한다.** 잘못된 외래 키는 블록 안이 아니라 블록이 끝날 때 오류를 낸다.
+
+**긴 글.** 32,767바이트가 넘는 글은 `abulk_create()`와 `abulk_update()`에서, 그리고 `UUIDField`처럼 기본 키를 직접 정하는 모델의 `asave()`와
+`acreate()`에서 `ORA-01461`로 실패한다. 자동 증가 키를 쓰는 모델과 `aupdate()`에서는 저장된다.
+
+**복합 키를 쓰는 1000개 넘는 행**은 Oracle 23.4부터 `abulk_update()`에 `batch_size=1000`이 필요하다.
+
+**연결이 끊기면** `DatabaseError`가 난다. 다른 데이터베이스에서는 `OperationalError`다.
+
+### Django와 다른 점
+
+- **COMMIT이 실패하면** Django는 python-oracledb의 오류를 그대로 내보낼 수 있고, 그 오류는 `except django.db.DatabaseError`로 잡히지 않는다.
+  Asyncopation은 언제나 `django.db`의 오류를 내며, 원래 오류는 `__cause__`에 있다. 또 Django는 실패한 블록의 `on_commit()` 훅을 남겨 두었다가,
+  그 전에 롤백하거나 연결을 닫지 않으면 같은 연결의 다음 COMMIT 때 실행한다. Asyncopation은 블록과 함께 버린다.
+- **LOB 값**은 행과 함께 온다. 어떤 필드에도 속하지 않는 `raw()`의 컬럼처럼 Django가 읽어야 하는 `oracledb.LOB`을 주는 곳에서 `str`이나 `bytes`를
+  받는다. NULL이 아닌 빈 LOB은 그런 컬럼과 `JSONField`에서 `None`이다.
+- **외래 키의 `prefetch_related()`**는 서로 다른 키가 1000개를 넘어도 된다. Django 6.1은 Oracle 23.4부터 실패한다.
+
+이유와 측정값은 [ADR-0024](../adr/0024-oracle-driver.md)에 있다.

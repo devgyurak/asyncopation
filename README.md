@@ -32,7 +32,7 @@
 </div>
 
 Django still builds the SQL. Asyncopation runs it on native async drivers (psycopg 3 for PostgreSQL, asyncmy for MySQL
-and MariaDB) instead of a thread with `sync_to_async`.
+and MariaDB, python-oracledb for Oracle) instead of a thread with `sync_to_async`.
 
 ```python
 books = await Book.aobjects.filter(published=True).alist()  # native async I/O
@@ -41,7 +41,7 @@ await books[0].afetch("author")  # loads the authors of all these books in one q
 
 > [!WARNING]
 > **Status: alpha.** Reading, relations, writing, deleting and transactions work and are tested against
-> Django's own results on PostgreSQL, MySQL and MariaDB. The API may still change. See the [known limitations](docs/guide/migration.md#known-limitations)
+> Django's own results on PostgreSQL, MySQL, MariaDB and Oracle. The API may still change. See the [known limitations](docs/guide/migration.md#known-limitations)
 > and the [plan](docs/design/plan.md).
 
 ## Highlights
@@ -49,7 +49,7 @@ await books[0].afetch("author")  # loads the authors of all these books in one q
 - **Queries that really run at the same time.** Outside a transaction, every query in an `asyncio.gather()`
   gets its own connection from the pool.
 - **The ORM you know.** Models, migrations, managers and QuerySets stay, and results are compared with the synchronous ORM on
-  PostgreSQL, MySQL and MariaDB.
+  PostgreSQL, MySQL, MariaDB and Oracle.
 - **No hidden queries.** A relation you did not load raises. `afetch()` loads it for all objects of the result in one query.
 - **Async transactions.** `async_atomic` has savepoints and `on_commit`, and a write of Django's own that would escape the
   block raises.
@@ -60,7 +60,7 @@ await books[0].afetch("author")  # loads the authors of all these books in one q
 **1. Install it.** You need Python 3.12+, Django 6.1 (6.1.4 or later), asgiref 3.13+ and an ASGI server.
 
 ```bash
-pip install "django-asyncopation[postgresql]"  # or [mysql], for MySQL and MariaDB
+pip install "django-asyncopation[postgresql]"  # or [mysql], for MySQL and MariaDB, or [oracle]
 ```
 
 **2. Add the app and wrap the ASGI application.**
@@ -143,6 +143,7 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 | [Transactions](docs/guide/transactions.md) | `async_atomic`, `on_commit`, concurrency |
 | [API frameworks](docs/guide/api-frameworks.md) | django-modern-rest, django-ninja, django-bolt and adrf, with adapters for their pagination and generic views |
 | [MySQL and MariaDB](docs/guide/mysql.md) | mysqlclient, options, cancelled statements |
+| [Oracle](docs/guide/oracle.md) | Thin mode, options, cancelled statements, what is different |
 | [Connection proxies](docs/guide/proxies.md) | PgBouncer, ProxySQL |
 | [Observing queries](docs/guide/observing.md) | logging, metrics, interceptors |
 | [Testing](docs/guide/testing.md) | counting queries, test databases, tests without one |

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=a4a96e8b5d48 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=8b9493c515f9 -->
 # 설정
 
 ## 설치
@@ -6,11 +6,12 @@
 ```bash
 pip install "django-asyncopation[postgresql]"   # psycopg 3와 psycopg_pool
 pip install "django-asyncopation[mysql]"        # asyncmy, MySQL과 MariaDB용
+pip install "django-asyncopation[oracle]"       # python-oracledb 26.2
 ```
 
 psycopg에는 머신에 설치된 PostgreSQL 클라이언트 라이브러리(libpq)가 필요하다. `pip install "psycopg[binary]"`는 자체
 라이브러리를 포함한다. MySQL과 MariaDB에서는 전과 같이 Django에 `mysqlclient`가 필요하다. [MySQL과 MariaDB](mysql-KO.md)를
-보라.
+보라. [Oracle](oracle-KO.md)도 따로 페이지가 있다.
 
 요구 사항: Python 3.12+, Django 6.1(6.1.4 이상), asgiref 3.13+, lifespan 이벤트를 보내는 ASGI 서버(uvicorn, hypercorn, granian) 또는 [django-bolt](api-frameworks-KO.md#django-bolt).
 `DATABASES`의 `ENGINE`은 Django의 것을 그대로 쓴다.
@@ -50,7 +51,7 @@ Django의 security, common, CSRF, X-Frame-Options, CSP, session, authentication,
 
 추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다.
 
-스크립트와 테스트는 `await asyncopation.setup()`과 `await asyncopation.close(timeout=10)`을 직접 호출한다. `setup()` 이전에 데이터베이스를 사용하면(쿼리 경로, 예: `alist()`) 풀이 지연 방식으로 한 번 열리며, lifespan 래퍼 사용을 권장하는 경고가 로그에 남는다. `setup()`은 엔진이 지원되는 모든 데이터베이스(`django.db.backends.postgresql`, 그리고 MySQL과 MariaDB를 함께 맡는 `django.db.backends.mysql`)를 열고 나머지는 건너뛴다.
+스크립트와 테스트는 `await asyncopation.setup()`과 `await asyncopation.close(timeout=10)`을 직접 호출한다. `setup()` 이전에 데이터베이스를 사용하면(쿼리 경로, 예: `alist()`) 풀이 지연 방식으로 한 번 열리며, lifespan 래퍼 사용을 권장하는 경고가 로그에 남는다. `setup()`은 엔진이 지원되는 모든 데이터베이스(`django.db.backends.postgresql`, MySQL과 MariaDB를 함께 맡는 `django.db.backends.mysql`, `django.db.backends.oracle`)를 열고 나머지는 건너뛴다.
 
 풀을 다른 시작/종료 작업과 함께 사용하려면 앱을 감싸는 대신 직접 작성한 lifespan 핸들러에서 `setup()` / `close()`를 호출한다.
 
@@ -89,7 +90,7 @@ DATABASES = {
 }
 ```
 
-설정하지 않으면 Asyncopation은 `min_size=1`, `max_size=10`을 쓴다. MySQL과 MariaDB에는 [별도의 설정](mysql-KO.md)이 있다.
+설정하지 않으면 Asyncopation은 `min_size=1`, `max_size=10`을 쓴다. MySQL, MariaDB, Oracle에는 별도의 설정이 있다([MySQL](mysql-KO.md), [Oracle](oracle-KO.md)).
 
 **양쪽을 모두 센다.** 동기 코드(admin, 동기 뷰, `sync_to_async`, Django 자체의 `a*` 메서드)는 Asyncopation의 풀과 별개로
 Django의 연결을 쓴다. `OPTIONS["pool"]`을 설정하면 Django도 같은 숫자로 연결을 풀링한다(이때 Django는 `CONN_MAX_AGE`가 0이어야

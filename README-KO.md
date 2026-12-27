@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=39dfa7d00dd4 -->
+<!-- i18n: source=README.md source-sha256=b6235c7ae9f2 -->
 <div align="center">
 
 <p>
@@ -33,7 +33,7 @@
 </div>
 
 SQL은 여전히 Django가 만든다. Asyncopation은 `sync_to_async`로 스레드를 쓰는 대신 네이티브 async 드라이버(PostgreSQL은
-psycopg 3, MySQL과 MariaDB는 asyncmy)로 실행한다.
+psycopg 3, MySQL과 MariaDB는 asyncmy, Oracle은 python-oracledb)로 실행한다.
 
 ```python
 books = await Book.aobjects.filter(published=True).alist()  # 네이티브 async I/O
@@ -41,14 +41,14 @@ await books[0].afetch("author")  # 이 책들 모두의 저자를 쿼리 한 번
 ```
 
 > [!WARNING]
-> **상태: 알파(alpha).** 읽기, 관계 로드, 쓰기, 삭제, 트랜잭션이 동작하며 PostgreSQL, MySQL, MariaDB에서 Django 자체의
+> **상태: 알파(alpha).** 읽기, 관계 로드, 쓰기, 삭제, 트랜잭션이 동작하며 PostgreSQL, MySQL, MariaDB, Oracle에서 Django 자체의
 > 결과와 비교해 테스트한다. API는 바뀔 수 있다.
 > [알려진 제한](docs/guide/migration-KO.md#알려진-제한)과 [계획](docs/design/plan-KO.md) 참고.
 
 ## 주요 특징
 
 - **정말로 동시에 실행되는 쿼리.** 트랜잭션 밖이라면 `asyncio.gather()` 안의 쿼리는 저마다 풀에서 연결을 하나씩 받는다.
-- **익숙한 ORM 그대로.** 모델, 마이그레이션, 매니저, QuerySet은 그대로이고, 결과는 PostgreSQL, MySQL, MariaDB에서 동기 ORM과
+- **익숙한 ORM 그대로.** 모델, 마이그레이션, 매니저, QuerySet은 그대로이고, 결과는 PostgreSQL, MySQL, MariaDB, Oracle에서 동기 ORM과
   비교해 테스트한다.
 - **숨은 쿼리 없음.** 로드하지 않은 관계는 예외를 낸다. `afetch()`는 결과의 모든 객체에 대해 관계를 쿼리 한 번으로 로드한다.
 - **비동기 트랜잭션.** `async_atomic`은 세이브포인트와 `on_commit`을 지원하고, 블록을 벗어날 Django 자체의 쓰기는 예외를 낸다.
@@ -59,7 +59,7 @@ await books[0].afetch("author")  # 이 책들 모두의 저자를 쿼리 한 번
 **1. 설치한다.** Python 3.12+, Django 6.1(6.1.4 이상), asgiref 3.13+와 ASGI 서버가 필요하다.
 
 ```bash
-pip install "django-asyncopation[postgresql]"  # MySQL과 MariaDB는 [mysql]
+pip install "django-asyncopation[postgresql]"  # MySQL과 MariaDB는 [mysql], Oracle은 [oracle]
 ```
 
 **2. 앱을 추가하고 ASGI 애플리케이션을 감싼다.**
@@ -142,6 +142,7 @@ async def rename(request, pk):
 | [트랜잭션](docs/guide/transactions-KO.md) | `async_atomic`, `on_commit`, 동시성 |
 | [API 프레임워크](docs/guide/api-frameworks-KO.md) | django-modern-rest, django-ninja, django-bolt, adrf. 페이지네이션과 제네릭 뷰용 어댑터 포함 |
 | [MySQL과 MariaDB](docs/guide/mysql-KO.md) | mysqlclient, 옵션, 취소된 문장 |
+| [Oracle](docs/guide/oracle-KO.md) | Thin 모드, 옵션, 취소된 문장, 다른 점 |
 | [커넥션 프록시](docs/guide/proxies-KO.md) | PgBouncer, ProxySQL |
 | [쿼리 관찰하기](docs/guide/observing-KO.md) | 로깅, 메트릭, 인터셉터 |
 | [테스트](docs/guide/testing-KO.md) | 쿼리 수 세기, 테스트 데이터베이스, 데이터베이스 없는 테스트 |

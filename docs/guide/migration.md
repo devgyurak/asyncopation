@@ -72,7 +72,8 @@ Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either:
 
 ## Known limitations
 
-- Databases: PostgreSQL, MySQL and MariaDB. SQLite and Oracle are not supported.
+- Databases: PostgreSQL, MySQL, MariaDB and Oracle. SQLite is not supported. Oracle works in python-oracledb's Thin mode only and has
+  [differences of its own](oracle.md#what-is-different-on-oracle).
 - Django 6.1 only: Asyncopation uses internals of the ORM, so each Django minor needs its own release.
 - ASGI only (or the server of [django-bolt](api-frameworks.md#django-bolt)): a pool belongs to an event loop, and under WSGI every async view runs in a loop of its own.
 - Refused with `NotImplementedError`, because the async version would skip your code: overrides of `save()` and `delete()`, and of the read and write methods of a QuerySet or

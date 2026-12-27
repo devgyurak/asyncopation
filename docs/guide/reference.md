@@ -83,6 +83,6 @@ methods) is Django's, and a QuerySet it returns is wrapped again.
 | Setting | Database | |
 |---|---|---|
 | `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | options of `psycopg_pool.AsyncConnectionPool` ([setup](setup.md)) |
-| `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle` ([MySQL](mysql.md)) |
+| `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB, Oracle | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle` ([MySQL](mysql.md), [Oracle](oracle.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | stops the statement of a cancelled task on the server |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | all | as in Django; needed [behind some poolers](proxies.md) |

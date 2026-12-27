@@ -1,0 +1,90 @@
+# Oracle
+
+> **One driver, two sets of connections.** Django and Asyncopation both use python-oracledb, from the same `DATABASES` entry. Asyncopation
+> uses its asyncio connections, which work in **Thin mode** only: a process that calls `oracledb.init_oracle_client()` cannot use Asyncopation
+> on Oracle.
+
+## Install and versions
+
+```bash
+pip install "django-asyncopation[oracle]"
+```
+
+- **python-oracledb 26.2.** Another minor version is refused, because what a cancelled statement leaves behind differs between versions.
+- **Oracle 19c or later**, as for Django 6.1. The tests run on 23 for every change and on 21 every night. 19c is not tested.
+- **No Thick mode.** If your settings call `init_oracle_client()`, or you have the wrong version of python-oracledb, `setup()` skips the Oracle
+  database with a warning and a query on it raises `ImproperlyConfigured`. If Thick mode is asked for *after* Asyncopation has connected,
+  python-oracledb refuses it.
+- **Encryption:** Thin mode has no native network encryption. Use TLS.
+
+To leave an Oracle database to Django alone, name the others in [your own lifespan handler](setup.md#configure): `await asyncopation.setup(["default"])`.
+
+## Options
+
+`ENGINE` stays `django.db.backends.oracle`. `OPTIONS` are shared with Django. An option that python-oracledb does not know raises
+`ImproperlyConfigured`, and so do options that fetch a token with code of their own, and `"use_returning_into": False`.
+
+The pool has a setting of its own, because `OPTIONS["pool"]` is for Django's connections:
+
+```python
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.oracle",
+        "NAME": "db.example.com:1521/service",
+        # USER, PASSWORD ... as before
+        "ASYNCOPATION": {
+            "pool": {"min_size": 1, "max_size": 10, "timeout": 30.0, "max_waiting": 0, "max_idle": 3600},
+        },
+    }
+}
+```
+
+These are the defaults. The options mean the same as [on MySQL](mysql.md#driver-and-options).
+
+**Host names:** python-oracledb looks the host name up with a blocking call each time it opens a connection, and the event loop stands still for
+that long. An IP address or a resolver on the same machine avoids it. With TLS the certificate has to match what you write.
+
+## Cancelled statements
+
+A task is cancelled by a timeout, a failed `TaskGroup`, or Django's ASGI handler when the client disconnects. The driver asks the server to
+stop the statement and waits at most 0.5 s for the answer.
+
+- **A computing query** stops within milliseconds, and the connection is kept.
+- **A wait for a row lock or a sleep** does not stop. The connection is closed after the 0.5 s and the **server goes on** until the wait
+  ends. Outside a transaction a cancelled write that waited for a lock **is still written** then.
+- **Inside a transaction** the connection is always closed, and the transaction is rolled back.
+- The server can have more sessions than `max_size` for a while. Leave room in `SESSIONS_PER_USER` and `processes`.
+- Above about 0.15 s per round trip to the server, every cancel costs the connection.
+
+## What is different on Oracle
+
+Results are Django's, with Oracle's own rules. Most of this list is true for Django too; the last part is not.
+
+**An empty string is NULL.** `filter(name="")` finds the rows where `name` is NULL. A [declared query](reading.md) compared with `""` does the same
+when Oracle is the `default` database. In two cases it raises `ValueError` instead, because the right rows cannot be guaranteed:
+
+- a negated filter in a query with annotations;
+- a filter on a relation that may be missing, in a query with annotations, expressions, an XOR and the like.
+
+**Not available**, in Django either: `ignore_conflicts` and `update_conflicts`, `explain()`, `select_for_update()` with a slice, and `contains` of a
+`JSONField`. `abulk_create()` leaves the primary keys of the objects unset.
+
+**Foreign keys are checked at the COMMIT.** A wrong one raises no error in the block but at its end.
+
+**Long texts.** A text of more than 32,767 bytes fails with `ORA-01461` in `abulk_create()` and `abulk_update()`, and in `asave()` and `acreate()` of a model
+with a primary key of its own, such as a `UUIDField`. With an automatic key, and in `aupdate()`, it is stored.
+
+**More than 1000 rows with a composite key** need `batch_size=1000` in `abulk_update()`, from Oracle 23.4 on.
+
+**A lost connection** raises `DatabaseError`; the other databases give `OperationalError`.
+
+### Different from Django
+
+- **When a COMMIT fails**, Django can let an error of python-oracledb out, which `except django.db.DatabaseError` does not catch. Asyncopation always
+  raises an error of `django.db`; the original one is its `__cause__`. Django also keeps the `on_commit()` hooks of the failed block, and its next
+  COMMIT on that connection runs them, unless a rollback or a close comes first. Asyncopation drops them with the block.
+- **LOB values** come with their row. Where Django gives an `oracledb.LOB` to read, as for a column of `raw()` that belongs to no field, you get `str` or
+  `bytes`. An empty LOB that is not NULL is `None` in such a column and in a `JSONField`.
+- **`prefetch_related()` of a foreign key** works with more than 1000 different keys. Django 6.1 fails there from Oracle 23.4 on.
+
+[ADR-0024](../adr/0024-oracle-driver.md) has the reasons and the measurements.

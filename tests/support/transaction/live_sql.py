@@ -61,9 +61,16 @@ async def sync_sql(sql: str, params: Any = None) -> list[tuple[Any, ...]]:
     return await in_sync(partial(_run_sync, sql, params))
 
 
+# Oracle has IF EXISTS from version 23 on. ORA-00942: there is no such table.
+_DROP_ON_ORACLE = f"""BEGIN EXECUTE IMMEDIATE 'DROP TABLE {TABLE}';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -942 THEN RAISE; END IF; END;"""
+
+
 def _drop() -> None:
     if VENDOR == "oracle":  # a cancelled statement holds its locks until the server ends it
         _run_sync("ALTER SESSION SET DDL_LOCK_TIMEOUT = 15")
+        _run_sync(_DROP_ON_ORACLE)
+        return
     _run_sync(f"DROP TABLE IF EXISTS {TABLE}")
 
 

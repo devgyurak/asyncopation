@@ -53,6 +53,7 @@ from asyncopation import (
     async_version_of,
 )
 from harness.catalog.fields import comparable_json, comparable_text
+from harness.settings import STORES_GENERATED_COLUMNS
 
 
 class PublisherManager(models.Manager):
@@ -512,7 +513,7 @@ class Invoice(models.Model):
     total = models.GeneratedField(
         expression=F("quantity") * F("unit_price"),
         output_field=models.IntegerField(),
-        db_persist=True,
+        db_persist=STORES_GENERATED_COLUMNS,
     )
     number = models.IntegerField(db_default=7)
     issued_at = models.DateTimeField(db_default=Now())

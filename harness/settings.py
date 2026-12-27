@@ -1,8 +1,8 @@
 """Django settings shared by tests, the e2e site and the benchmark site.
 
 The database is selected through environment variables:
-    ASYNCOPATION_DB       postgresql (default) | mysql | mariadb | oracle (`make oracle-up`; the driver and
-                          the reads so far, issue #157)
+    ASYNCOPATION_DB       postgresql (default) | mysql | mariadb | oracle (`make oracle-up`)
+    ASYNCOPATION_ORACLE_SERVICE  default FREEPDB1 (Oracle 23); XEPDB1 is the service of Oracle XE, version 21
     ASYNCOPATION_DB_NAME  force the database name (e2e/bench server processes point at the test DB)
     ASYNCOPATION_DB_HOST  default 127.0.0.1
     ASYNCOPATION_DB_USER  default asyncopation (the e2e lifespan server on MySQL/MariaDB logs in
@@ -58,6 +58,10 @@ if PROXY is not None and VENDOR not in _PROXIES[PROXY]:
         f"ASYNCOPATION_DB_PROXY={PROXY} needs ASYNCOPATION_DB={' or '.join(_PROXIES[PROXY])}"
     )
 
+_ORACLE_SERVICE = os.environ.get("ASYNCOPATION_ORACLE_SERVICE", "FREEPDB1")
+# Oracle stores the value of a generated column from 23.7 on; before, it computes it in every query (`Invoice.total`).
+STORES_GENERATED_COLUMNS = VENDOR != "oracle" or _ORACLE_SERVICE != "XEPDB1"
+
 _db: dict[str, Any] = {
     **_BACKENDS[VENDOR],
     "HOST": HOST,
@@ -72,7 +76,7 @@ if PROXY is not None:
 if VENDOR == "oracle":
     # A service name goes into NAME, with the address: with HOST and PORT Django takes NAME for a SID.
     _db.update(
-        NAME=f"{HOST}:{DIRECT_PORT}/{os.environ.get('ASYNCOPATION_ORACLE_SERVICE', 'FREEPDB1')}",
+        NAME=f"{HOST}:{DIRECT_PORT}/{_ORACLE_SERVICE}",
         HOST="",
         PORT="",
         # The tables of the tests go into the schema of the ordinary user: creating a user and a tablespace for them, as

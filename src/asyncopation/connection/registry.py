@@ -416,9 +416,9 @@ def unregister_pin(alias: str, pin: Any) -> None:
 
 def close_pins(loop: asyncio.AbstractEventLoop) -> None:
     """``close()`` is about to close the drivers of ``loop``: pins still open (it gave up waiting
-    for them) must not run another statement on a pool that is going away."""
+    for them) must not run another statement on a pool that is going away. That of ``rolled_back()`` stays."""
     _pins_closed.add(loop)  # a pin that gets its connection later is closed on arrival
-    for key in [key for key in list(_pins) if key[1] is loop]:
+    for key in [key for key in list(_pins) if key[1] is loop and key not in rolled_back]:
         for pin in list(_pins.pop(key)):
             pin.mark_drivers_closed()
 

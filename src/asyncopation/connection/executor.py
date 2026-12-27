@@ -908,7 +908,8 @@ def _untrack(executor: PinnedExecutor) -> None:
 
 def _context_pin(alias: str) -> tuple[asyncio.Task[Any] | None, PinnedExecutor | None]:
     """The current task and the open pin of ``alias`` held by a task of the current task's
-    Context (that task itself or one sharing its Context), whatever the mapping says."""
+    Context (that task itself or one sharing its Context), whatever the mapping says. A retired one
+    counts: its block is not over, and what is still in it must not borrow."""
     try:
         task = asyncio.current_task()
     except RuntimeError:  # no running loop: no task owns anything here
@@ -919,7 +920,7 @@ def _context_pin(alias: str) -> tuple[asyncio.Task[Any] | None, PinnedExecutor |
     pins = _live_pins.get(id(context))
     ref = pins.get(alias) if pins is not None else None
     executor = ref() if ref is not None else None
-    if executor is None or not executor.block_open:
+    if executor is None or not (executor.block_open or executor.retired):
         return task, None
     owner = executor._owner()
     if owner is None or owner.get_context() is not context:  # a reused id
@@ -941,11 +942,11 @@ def _repair(alias: str, executor: PinnedExecutor) -> None:
         _pinned.set(MappingProxyType({**current, alias: executor}))
 
 
-def _sibling_pin(alias: str) -> bool:
-    """Another task sharing the current task's Context has an open pin of ``alias`` (two async
+def _sibling_pin(alias: str) -> PinnedExecutor | None:
+    """The open pin of ``alias`` of another task sharing the current task's Context (two async
     receivers of one ``Signal.asend``), even when a write-back dropped its mapping entry."""
     task, executor = _context_pin(alias)
-    return executor is not None and executor._owner() is not task
+    return executor if executor is not None and executor._owner() is not task else None
 
 
 def _record_generators(alias: str, executor: PinnedExecutor) -> list[tuple[str, int]]:
@@ -1019,10 +1020,12 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
     existing = _own_pin(alias) if _live_pins else None
     if existing is None:
         existing = _pinned.get().get(alias)
-        if (existing is None or existing.closed) and _live_pins and _sibling_pin(alias):
-            # A task sharing this Context holds an open pin of the alias that a write-back erased
-            # from the mapping: refused before the pool checkout, as a visible one is.
-            raise ConcurrentQueryError(_REPIN_MESSAGE)
+        if (existing is None or existing.closed) and _live_pins:
+            sibling = _sibling_pin(alias)
+            if sibling is not None:
+                # A task sharing this Context holds an open pin of the alias that a write-back erased
+                # from the mapping: refused before the pool checkout, as a visible one is.
+                raise ConcurrentQueryError(_RETIRED_MESSAGE if sibling.retired else _REPIN_MESSAGE)
     if existing is not None and existing.retired:
         raise ConcurrentQueryError(_RETIRED_MESSAGE)
     if existing is not None and existing.drivers_closed and existing._is_owner():
@@ -1056,7 +1059,9 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
             # (the connection goes back to the pool on the way out). `_live_pins` (keyed by the task's
             # Context) is asked too: a write-back may have dropped that sibling's entry.
             raced = _pinned.get().get(alias)
-            if (raced is not None and not raced.closed) or (_live_pins and _sibling_pin(alias)):
+            if (raced is not None and not raced.closed) or (
+                _live_pins and _sibling_pin(alias) is not None
+            ):
                 raise ConcurrentQueryError(_REPIN_MESSAGE)
             # The owner is looked up here, not kept in a local: this suspended frame must not hold
             # the task strongly (async_atomic keeps its blocks per task, weakly - ADR-0011 Decision 5).
@@ -1165,15 +1170,20 @@ def _forget_pin(alias: str, executor: PinnedExecutor) -> None:
 
 def forget_retired(alias: str) -> None:
     """``rolled_back()`` is entered or left in this Context: a block of ``alias`` that an ended test left open there no
-    longer counts, unless the caller is still in it. A generator holds it, whose steps are refused by themselves, or
-    its task is gone."""
-    current = _pinned.get()
-    found = current.get(alias)
-    if found is None or not found.retired:
-        return
-    owner = found._owner()
-    if found._holder is not None or owner is None or owner.done():
-        _pinned.set(MappingProxyType({k: v for k, v in current.items() if k != alias}))
+    longer counts, unless the caller is still in it. A suspended generator holds it, whose steps are refused by
+    themselves, or its task is gone."""
+    # A write-back may have dropped it from the mapping, or put it over a later one.
+    for found in (_pinned.get().get(alias), _context_pin(alias)[1]):
+        if found is None or not found.retired:
+            continue
+        owner = found._owner()
+        current = _pinned.get()
+        if found._holder_suspended() or owner is None or owner.done():
+            _untrack(found)
+            if current.get(alias) is found:
+                _pinned.set(MappingProxyType({k: v for k, v in current.items() if k != alias}))
+        elif alias not in current:
+            _repair(alias, found)  # for the tasks that start in the block from now on
 
 
 def current_executor(alias: str) -> Executor:
@@ -1259,7 +1269,9 @@ def _repair_context_pins() -> None:
     current = _pinned.get()
     for alias, ref in list(pins.items()):
         executor = ref()
-        if executor is None or current.get(alias) is executor or not executor.block_open:
+        if executor is None or current.get(alias) is executor:
+            continue
+        if not (executor.block_open or executor.retired):
             continue
         owner = executor._owner()
         if owner is not None and owner.get_context() is context:  # not a reused id

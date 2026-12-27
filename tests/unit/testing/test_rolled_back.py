@@ -11,6 +11,7 @@ from tests.support.rollback.entering import (
     after_a_block_that_nobody_left,
     begun_in_another_thread_at_the_last_moment,
     block_in_a_generator_that_nobody_finishes,
+    block_that_close_did_not_wait_for,
     cancelled_when_the_pool_was_just_open,
     close_and_go_on,
     close_refuses_while_it_waits,
@@ -41,6 +42,7 @@ from tests.support.rollback.entering import (
     refused_while_it_was_opening,
     setup_that_fails_after_the_test_began,
     statement_that_starts_meanwhile,
+    task_after_a_signal_in_a_block_that_was_left,
     two_aliases_of_which_one_fails,
     two_tasks_enter_at_once,
     two_tasks_enter_side_by_side,
@@ -251,17 +253,34 @@ async def test_a_block_that_nobody_left_does_not_stop_the_queries_after_it(
     assert in_the_next == DEFAULT_ROWS
 
 
-async def test_nothing_in_a_block_commits_when_the_test_was_left_inside_it(execenv):
+@pytest.mark.parametrize(
+    "how",
+    [
+        pytest.param({}, id="block"),
+        pytest.param({"in_a_generator": True}, id="generator"),
+        pytest.param({"context_is_lost": True}, id="lost-context"),
+        pytest.param(
+            {"in_a_generator": True, "context_is_lost": True}, id="generator-lost-context"
+        ),
+    ],
+)
+async def test_nothing_in_a_block_commits_when_the_test_was_left_inside_it(execenv, how):
     # when
-    after = await left_inside_a_block(execenv)
+    after = await left_inside_a_block(execenv, **how)
     # then
     assert after.sent == []
-    of_a_query, of_a_block, of_a_task = after.errors
-    assert type(of_a_query) is type(of_a_block) is type(of_a_task) is ConcurrentQueryError
-    assert str(of_a_query) == str(of_a_block) == str(of_a_task)
-    assert "the test that opened this async_atomic block has ended" in str(of_a_query)
+    assert set(map(type, after.errors)) == {ConcurrentQueryError}
+    (message,) = set(map(str, after.errors))
+    assert "the test that opened this async_atomic block has ended" in message
     # and the task goes on after the block
     assert after.later == DEFAULT_ROWS
+
+
+async def test_the_receiver_of_a_signal_sent_in_a_block_that_was_left_is_refused(execenv):
+    # when
+    error = await task_after_a_signal_in_a_block_that_was_left(execenv)
+    # then
+    assert isinstance(error, ConcurrentQueryError)
 
 
 @pytest.mark.parametrize("later", [False, True])
@@ -301,6 +320,14 @@ async def test_several_aliases_are_all_entered_or_none(execenv):
     # then: the first one was rolled back, and no pool is open
     assert isinstance(error, ValueError)
     assert left == ["begin", "savepoint", "rollback_to_savepoint", "rollback"]
+
+
+async def test_a_block_goes_on_after_a_close_that_did_not_wait_for_it(execenv):
+    # when
+    error, later = await block_that_close_did_not_wait_for(execenv)
+    # then: its pool stays open
+    assert isinstance(error, TimeoutError)
+    assert later is None
 
 
 async def test_a_close_that_runs_out_of_time_says_what_stays_open(execenv):

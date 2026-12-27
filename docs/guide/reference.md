@@ -74,6 +74,8 @@ methods) is Django's, and a QuerySet it returns is wrapped again.
 |---|---|
 | `capture_queries(using="default", *, params=False)` | the queries of a block ([testing](testing.md)); returns a `QueryCapture` of `CapturedQuery` |
 | `assert_num_queries(n, *, using="default")` | fails when a block runs another number of queries |
+| `rolled_back(*aliases, timeout=5.0)` | an async context manager: rolls back what the test writes ([testing](testing.md#tests-that-roll-back)) |
+| `RollbackTestCase` | a Django `TestCase` whose async tests roll back, with `asyncSetUp()` and `asyncTearDown()` |
 | `RecordingDriver(capabilities=None)` | a driver without a database: queued results in, a log of `Statement`s out; its connections are `RecordingConnection`s |
 | `ExecResult`, `Capabilities` | a statement's result, and what a driver can do |
 | `NoQueuedResult` | a statement ran and no result was queued for it |

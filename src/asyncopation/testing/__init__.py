@@ -1,9 +1,15 @@
-"""Layer 8 - public test utilities (async query capture, ``assert_num_queries``).
+"""Layer 8 - public test utilities (async query capture, ``assert_num_queries``, tests that roll back).
 
 ``capture_queries()`` / ``assert_num_queries(n)`` capture the queries asyncopation runs in a task
 tree, built on the ADR-0005 observers (``capture``). ``RecordingDriver`` is an ``AsyncDriver``
-with queued results and a statement log, for unit tests of upper layers.
+with queued results and a statement log, for unit tests of upper layers. ``rolled_back()`` and
+``RollbackTestCase`` undo what a test wrote (ADR-0025); the latter imports ``django.test``, so it is loaded on first
+access.
 """
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from asyncopation.drivers.base import Capabilities, ExecResult
 from asyncopation.testing.capture import (
@@ -18,6 +24,10 @@ from asyncopation.testing.recording import (
     RecordingDriver,
     Statement,
 )
+from asyncopation.testing.rollback import rolled_back
+
+if TYPE_CHECKING:
+    from asyncopation.testing.cases import RollbackTestCase
 
 __all__ = [
     "Capabilities",
@@ -27,7 +37,19 @@ __all__ = [
     "QueryCapture",
     "RecordingConnection",
     "RecordingDriver",
+    "RollbackTestCase",
     "Statement",
     "assert_num_queries",
     "capture_queries",
+    "rolled_back",
 ]
+
+
+if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing name type-check
+
+    def __getattr__(name: str) -> Any:
+        if name == "RollbackTestCase":
+            from asyncopation.testing.cases import RollbackTestCase
+
+            return RollbackTestCase
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

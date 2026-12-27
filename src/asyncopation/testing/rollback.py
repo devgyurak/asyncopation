@@ -1,0 +1,174 @@
+"""``rolled_back()``: what a test writes is rolled back when it ends (ADR-0025)."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Coroutine
+from types import TracebackType
+from typing import Any
+
+from asyncopation.connection import registry
+from asyncopation.connection.lifecycle import close_entries, ensure_driver
+from asyncopation.testing.rollback_driver import TRAITS, RollbackDriver, Traits
+
+__all__ = ["rolled_back"]
+
+DEFAULT_TIMEOUT = 5.0
+
+
+class rolled_back:
+    """Run the queries of Asyncopation on ``aliases`` (default: ``"default"``) in one transaction for each, and roll
+    it back at the end::
+
+        async with rolled_back():
+            book = await Book.aobjects.acreate(title="old")
+            await rename(book.pk, "new")  # its async_atomic and its on_commit() hooks work as in production
+
+    It may be entered in one task and left in another of the same event loop, so a fixture can hold it. All tasks of
+    the loop share the connection: their queries, and their ``async_atomic`` blocks, wait for each other. Who waits
+    raises ``RuntimeError`` when the connection has not changed hands for ``timeout`` seconds (``None``: no limit).
+
+    Meanwhile a query on another alias, or from another event loop, raises ``RuntimeError``, and a write on Django's own
+    connection raises ``TransactionEscapeError``: none of them would be rolled back.
+    """
+
+    def __init__(self, *aliases: str, timeout: float | None = DEFAULT_TIMEOUT) -> None:
+        self._aliases = aliases or ("default",)
+        self._timeout = timeout
+        self._held: list[_Held] | None = None
+
+    async def __aenter__(self) -> None:
+        if self._held is not None:
+            raise RuntimeError("call rolled_back() again for each `async with`")
+        held = self._held = []
+        try:
+            for alias in self._aliases:
+                held.append(await _enter(alias, self._timeout))
+        except BaseException as exc:
+            await self._leave(exc)
+            raise
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self._leave(exc)
+
+    async def _leave(self, exc: BaseException | None) -> None:
+        held, self._held = self._held or [], []
+        leaver = asyncio.current_task()
+        problems: list[Exception] = await _to_the_end(_leave_all(held[::-1], leaver))
+        try:
+            if not problems:
+                return
+            first = exc if exc is not None else problems.pop(0)
+            for problem in problems:  # the error of the test counts
+                first.add_note(f"rolled_back() also found: {problem}")
+            if exc is None:
+                raise first
+        finally:
+            problems.clear()  # raised from this frame
+
+
+class _Held:
+    """One alias that is rolled back."""
+
+    __slots__ = ("alias", "driver", "loop", "opened_here")
+
+    def __init__(
+        self,
+        alias: str,
+        loop: asyncio.AbstractEventLoop,
+        driver: RollbackDriver,
+        *,
+        opened_here: bool,
+    ) -> None:
+        self.alias = alias
+        self.loop = loop
+        self.driver = driver
+        self.opened_here = opened_here
+
+
+async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 - for the driver
+    loop = asyncio.get_running_loop()
+    if (alias, loop) in registry.rolled_back:
+        raise RuntimeError(f"rolled_back() is already open for {alias!r}")
+    before = registry.entry(alias, loop)
+    was_open = before is not None and before.driver is not None
+    real = await ensure_driver(alias, lazy=False)
+    entry = registry.entry_or_create(alias, loop)
+    opener = None if entry.opener is None else entry.opener()
+    opened_here = not was_open and opener is asyncio.current_task()
+    driver = RollbackDriver(
+        alias, real, TRAITS.get(registry.configs()[alias].engine_name, Traits()), timeout
+    )
+    try:
+        _check_nothing_runs(alias)
+        await driver.start()
+        try:
+            # From here to the exchange there is no await.
+            if entry.driver is not real or entry.closing:
+                raise RuntimeError(
+                    f"{alias!r} was closed, or rolled back by another task, while rolled_back() was being entered"
+                )
+            _check_nothing_runs(alias)
+        except BaseException:
+            await _to_the_end(driver.stop(None))
+            raise
+    except BaseException:
+        if opened_here and entry.real is None:
+            await _to_the_end(_close(entry))
+        raise
+    registry.put_in_front(alias, loop, driver)
+    return _Held(alias, loop, driver, opened_here=opened_here)
+
+
+def _check_nothing_runs(alias: str) -> None:
+    if registry.in_flight(alias):
+        raise RuntimeError(
+            f"a query or an async_atomic block on {alias!r} is under way: it would commit. Enter rolled_back() before it"
+        )
+
+
+async def _leave_all(held: list[_Held], leaver: asyncio.Task[Any] | None) -> list[Exception]:
+    problems: list[Exception] = []
+    for one in held:
+        try:
+            problem = await one.driver.stop(leaver)
+        except Exception as exc:
+            problem = exc
+        if problem is not None:
+            problems.append(problem)
+        entry = registry.take_away(one.alias, one.loop)
+        if one.opened_here:
+            problems.extend(await _close(entry))
+    return problems
+
+
+async def _close(entry: registry.Entry) -> list[Exception]:
+    entry.closing = True  # nobody opens it again while it is being closed
+    try:
+        return await close_entries([entry])
+    finally:
+        registry.forget(entry)
+
+
+async def _to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
+    """The result of ``work``, which goes on when this task is cancelled. The cancellation is raised after it."""
+    task = asyncio.ensure_future(work)
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        if not task.cancelled():
+            task.exception()  # read: the cancellation is what the caller gets
+        try:
+            raise cancelled
+        finally:
+            del cancelled
+    return task.result()

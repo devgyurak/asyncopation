@@ -1,8 +1,8 @@
 # ADR-0025: Tests that roll back, behind the driver
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
-- Deciders: maintainer (@devgyurak) - to be confirmed
+- Deciders: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #168)
 - Architect review: APPROVE WITH CHANGES (2026-12-27); the required changes are in this text
 - Amends: [ADR-0004](0004-lifecycle-and-registry.md) Decision 5 (`close()` keeps an entry that `rolled_back()` holds) and Decision 6 (the driver of an entry can be exchanged), and
   [ADR-0016](0016-django-connection-guard.md) Decision 3 (an open `rolled_back()` counts like an open block)
@@ -77,11 +77,12 @@ Option C.
      on the real one, and both runners would put it behind the `TransactionTestCase`s, which empty the tables. `asyncSetUp()`, the async test and `asyncTearDown()` run in one coroutine,
      inside `rolled_back()` for the aliases in `databases` (default `{"default"}`). `asyncTearDown()` runs when `asyncSetUp()` succeeded, also after a failed test. Tasks that the test left
      running are then cancelled and awaited, the transaction is rolled back, and the pools are closed.
-     It overrides `__call__()`, `debug()` and `setUpClass()` only. `setUpClass()` calls `asyncopation.configure()` when `DATABASES` has changed since the last call. From there to the end
+     It overrides `__call__()`, `debug()`, `setUpClass()` and the two helpers named below only. `setUpClass()` calls `asyncopation.configure()` when `DATABASES` has changed since the last call. From there to the end
      of the class Decision 8 holds for Django's connection, so a factory in `setUp()`, `setUpTestData()` or `fixtures` raises instead of writing rows that the test does not see. A
      synchronous test method raises `TypeError`. `assertNumQueries()` and `captureOnCommitCallbacks()` raise and name `assert_num_queries()` and Decision 3.
-   - **What it does not cover raises, instead of committing.** While it is open, a query of Asyncopation on a configured alias that was not named raises `RuntimeError`, and so does opening
-     a named alias in another event loop (`asyncio.run()` in a thread). A pool that another loop had open before is not noticed. An alias with `TEST["MIRROR"]` is a session of its own and
+   - **What it does not cover raises, instead of committing.** While it is open, a query of Asyncopation on a configured alias that was not named raises `RuntimeError`, and so does one on
+     a named alias from another event loop (`asyncio.run()` in a thread), also when that loop had a pool open before. `setup()` may open the pool of an alias that was not named, as the lifespan of
+     an application does; the queries on it raise. An alias with `TEST["MIRROR"]` is a session of its own and
      does not see the rows of the other.
    - Nested use for one alias raises `RuntimeError`. With several aliases, all are entered or none.
    - **Entering** raises `RuntimeError` when a statement or a block of the alias is under way in the loop, since it would commit. The connection is borrowed and its transaction open before
@@ -113,7 +114,8 @@ Option C.
    as broken and no hook runs. On MySQL and MariaDB the driver asks after each failed statement whether its savepoint is still there, because the session goes on in a new transaction.
    Otherwise the savepoint set at the start tells it at the end. Returning a lost connection never replaces the error of the borrower.
    Leaving `rolled_back()` raises too, and says when rows may have stayed in the database. When the test itself failed, its error wins and gets a note about the loss.
-   The savepoints are called `asyncopation_t<n>`, with one counter per connection. They cannot meet those of `async_atomic` (`s_x<n>`), whose numbers start again in each outermost block.
+   The savepoints are called `asyncopation_t<n>`, with one counter per connection. On MySQL and MariaDB there is one more, `asyncopation_t`, which is always the newest: after a failed statement
+   it is released and set again, and an unknown one means that the transaction has ended. They cannot meet those of `async_atomic` (`s_x<n>`), whose numbers start again in each outermost block.
 8. **Django's own connection** is another session. While `rolled_back()` is open the check of ADR-0016 treats the alias as if a block were open: a write raises `TransactionEscapeError`, a read warns, and
    `allow_django_connection()` lifts it. The condition is kept per alias for the whole process, not in the Context and not per loop: Django's connection is used in threads, and a fixture and
    its test do not share a Context. An alias whose loop was closed does not count. The messages name `rolled_back()` as well as the blocks. Otherwise a factory would leave rows behind that the test does not see. Test data is made with `aobjects`, `asave()` and `abulk_create()` in `asyncSetUp()` or a fixture, or committed once for the run.
@@ -129,7 +131,8 @@ Option C.
 - Factories built on Django's ORM (factory_boy) do not work inside it. This is the most likely complaint; the guide says it first. Database sessions and `alogin()` raise until #159.
 - On PostgreSQL `NOW()` and `CURRENT_TIMESTAMP` in raw SQL stand still; Django's `Now()` does not, it is `STATEMENT_TIMESTAMP()`. Numbers of sequences are not given back. Both are so in
   Django's `TestCase`.
-- Each test with a loop of its own opens its own pool. The 1 to 2 ms above are without that.
+- Each test with a loop of its own opens its own pool. The 1 to 2 ms above are without that. With it, a `RollbackTestCase` test that writes and reads one row took 14 ms on PostgreSQL and 6 ms on
+  MariaDB, and the same test in a `TransactionTestCase` 35 and 28 ms, with the 11 small tables of the harness site (2026-12-27, a laptop, 30 tests each).
 - A cancelled statement outside a block costs production nothing and ends the test here. Code with `asyncio.timeout()` around a query, or a `TaskGroup` that fails, needs
   `TransactionTestCase` when the cancel meets a statement.
 - Django's session and ours can wait for each other without end, which our limit does not see: a unique value that a synchronous fixture wrote in the transaction of `db`, or a write under

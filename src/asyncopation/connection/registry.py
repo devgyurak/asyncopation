@@ -42,10 +42,13 @@ class AliasConfig:
 class Entry:
     """One ``(alias, loop)``. Created inside that loop, so its lock belongs to it (rule 5)."""
 
-    __slots__ = ("closing", "driver", "lock", "opener", "opening", "warned")
+    __slots__ = ("closing", "driver", "lock", "opener", "opening", "real", "warned")
 
     def __init__(self) -> None:
         self.driver: AsyncDriver | None = None
+        self.real: AsyncDriver | None = (
+            None  # the pool behind `driver`, while the alias is rolled back
+        )
         self.opening: asyncio.Task[Any] | None = None  # the task inside open(), for close()
         self.opener: weakref.ReferenceType[asyncio.Task[Any]] | None = None  # who ran open()
         self.lock = asyncio.Lock()
@@ -72,6 +75,8 @@ _flights: dict[Key, _Flight] = {}
 _leaked: list[Key] = []
 _pins: dict[Key, weakref.WeakSet[Any]] = {}  # open pinned executors, for close()
 _pins_closed: set[asyncio.AbstractEventLoop] = set()  # close_pins ran, close() not finished
+rolled_back: set[Key] = set()
+"""Where ``asyncopation.testing.rolled_back()`` is open (ADR-0025). Empty outside tests; every query asks."""
 
 
 # -- configuration ---------------------------------------------------------------------------
@@ -116,6 +121,8 @@ def purge_closed_loops() -> None:
         del _pins[key]
     for loop in [loop for loop in list(_pins_closed) if loop.is_closed()]:
         _pins_closed.discard(loop)
+    for key in [key for key in tuple(rolled_back) if key[1].is_closed()]:
+        rolled_back.discard(key)
     for key, found in list(_entries.items()):
         if not key[1].is_closed():
             continue
@@ -164,6 +171,32 @@ def pool_stats(alias: str, loop: asyncio.AbstractEventLoop | None = None) -> Poo
     return stats() if stats is not None else _ZERO
 
 
+# -- a driver in front of another one (asyncopation.testing, ADR-0025) ---------------------------
+def put_in_front(alias: str, loop: asyncio.AbstractEventLoop, driver: AsyncDriver) -> None:
+    """Give out ``driver`` instead of the open pool of ``(alias, loop)``, which ``close()`` then leaves alone."""
+    found = _entries[alias, loop]
+    found.real, found.driver = found.driver, driver
+    rolled_back.add((alias, loop))
+
+
+def take_away(alias: str, loop: asyncio.AbstractEventLoop) -> Entry:
+    """Give out the pool again."""
+    found = _entries[alias, loop]
+    found.driver, found.real = found.real, None
+    rolled_back.discard((alias, loop))
+    return found
+
+
+def not_rolled_back(loop: asyncio.AbstractEventLoop) -> list[Entry]:
+    """The other entries of ``loop``."""
+    return [found for key, found in list(_entries.items()) if key[1] is loop and found.real is None]
+
+
+def is_rolled_back(alias: str) -> bool:
+    """Whether a loop that is not closed has ``alias`` rolled back. Asked from every thread."""
+    return any(name == alias and not loop.is_closed() for name, loop in tuple(rolled_back))
+
+
 # -- server info -----------------------------------------------------------------------------
 def server_info(alias: str) -> ServerInfo | None:
     return _server_info.get(alias)
@@ -184,9 +217,10 @@ def begin_closing(loop: asyncio.AbstractEventLoop) -> list[Entry]:
 
 
 def end_closing(loop: asyncio.AbstractEventLoop, mine: list[Entry]) -> None:
-    """Finish one ``close()``: forget only the entries it began with, clear the marker last."""
+    """Finish one ``close()``: forget only the entries it began with, clear the marker last. An entry that is
+    rolled back still has its driver, and is used again."""
     for key, found in list(_entries.items()):
-        if found in mine:
+        if found in mine and found.driver is None:
             del _entries[key]
     remaining = _closing_loops.get(loop, 1) - 1
     if remaining > 0:
@@ -194,6 +228,9 @@ def end_closing(loop: asyncio.AbstractEventLoop, mine: list[Entry]) -> None:
         return
     _closing_loops.pop(loop, None)
     _pins_closed.discard(loop)
+    for key, found in list(_entries.items()):
+        if key[1] is loop:
+            found.closing = False
     # A flight that still counts a statement (the close timed out) stays, so the statement's
     # own ``statement_finished`` keeps balancing the same counter after a re-open.
     for key in [key for key in list(_flights) if key[1] is loop and _flights[key].count == 0]:
@@ -287,4 +324,5 @@ def reset() -> None:
     _flights.clear()
     _pins.clear()
     _pins_closed.clear()
+    rolled_back.clear()
     _leaked.clear()

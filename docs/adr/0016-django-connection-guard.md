@@ -13,6 +13,7 @@
   [ADR-0001](0001-connection-ownership.md) Decision 9 (which calls this a documented limitation) and
   [ADR-0008](0008-compile-only-wrapper-reachability.md) Decision 6 (what "any other use of a sync connection" means, see
   Decision 1). The marks in those ADRs were added when this one was accepted (2026-12-25).
+- Amended: 2026-12-27 (#158, PR #168) - Decision 3 (an open `rolled_back()` and a class of `RollbackTestCase` count like an open block); decided by [ADR-0025](0025-test-rollback.md) Decision 8, whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #168); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0025, 2026-12-27, required changes applied)
 
 ## Context
 `async_atomic` pins a connection of our pool. Django's own `obj.asave()`, `obj.adelete()`, `objects.acreate()`,
@@ -82,6 +83,8 @@ Option B.
    theirs outside, ADR-0014 Decision 4.) What a receiver writes there would survive the rollback in the same way. Only
    warning in these cases was considered and not chosen: it can be relaxed later, not tightened. The message names the
    methods, for who opened no block.
+   *Amended 2026-12-27 (#158, PR #168): in tests, an alias that `rolled_back()` holds, and those of a `RollbackTestCase` class from `setUpClass()` to its
+   end, count as if a block were open: for the whole process, not only in the Context (ADR-0025 Decision 8).*
 4. **What the statement does decides** (`connection.statements.statement_kind`, by keywords, with literals, quoted names and
    comments taken out; of several statements in one string the strictest):
    - a write, a row lock (`FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE`), DDL and whatever is not recognised raise

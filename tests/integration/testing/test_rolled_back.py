@@ -1,0 +1,214 @@
+"""``rolled_back()`` on the live database (ADR-0025): what a test sees, that nothing of it stays, and that losing its
+transaction is told."""
+
+import pytest
+
+from asyncopation.testing.rollback_driver import TransactionLost
+from tests.support.backends import (
+    DEFERRED_CONSTRAINT_CHECKS_ONLY,
+    MYSQL_FAMILY_ONLY,
+    NO_DEFERRED_CONSTRAINT_CHECKS_ONLY,
+    NOT_ON_ORACLE,
+    POSTGRESQL_ONLY,
+)
+from tests.support.rollback.live import (
+    Violation,
+    both_aliases,
+    leave_during_a_statement,
+    lose,
+    lost_in_a_block,
+    query_from_another_loop,
+    query_of_another_alias,
+    request,
+    rows_of,
+    wrong_foreign_key,
+)
+from tests.support.transaction.live_scenarios import SCENARIOS, atomic_differential
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ("setup task", ["setup", "test"]),
+        ("gather", ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9"]),
+        ("blocks of a task group", ["b0", "b1", "b2"]),
+        ("empty context", ["empty"]),
+        ("durable block with a hook", ["block", "hook"]),
+        ("failed statement", ["a", "b"]),
+        ("failed block", ["a"]),
+        ("stream with writes", ["n1", "n2", "n3", "n4", "n5"]),
+        ("stream left early", ["after it", "in the block"]),
+        ("interceptor", ["a", "audit"]),
+        ("close and setup", ["a", "b", "c"]),
+        ("cancelled waiter", ["a", "b"]),
+    ],
+)
+async def test_every_query_of_the_loop_is_in_the_transaction_of_the_test(table, step, expected):
+    # when
+    seen = await rows_of(step, table)
+    # then
+    assert seen.inside == expected
+    # another session saw nothing, and nothing stays
+    assert seen.outside == []
+    assert seen.after == []
+
+
+async def test_a_failed_array_outside_a_block_leaves_no_row(table):
+    # when: the last of three rows violates the key
+    seen = await rows_of("failed array", table)
+    # then: as in production, where the statements of one array are committed together
+    assert seen.inside == ["c"]
+    assert seen.after == []
+
+
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
+async def test_a_block_behaves_as_django_s_does_in_production(table, name):
+    # when
+    result = await atomic_differential(name, table, in_a_test=True)
+    # then: rows, hooks in their order, and the queries that are counted
+    assert result.async_.rows == result.sync.rows
+    assert result.async_.hooks == result.sync.hooks
+    assert result.async_.controls == result.sync.controls
+    assert result.async_.queries == result.sync.queries
+
+
+@DEFERRED_CONSTRAINT_CHECKS_ONLY
+@pytest.mark.parametrize("after_a_block", [False, True])
+@pytest.mark.parametrize(
+    ("in_a_block", "expected"),
+    [
+        (True, Violation("IntegrityError", statement_returned=True, left=0)),
+        (False, Violation("IntegrityError", statement_returned=False, left=0)),
+    ],
+)
+async def test_a_deferred_constraint_raises_where_production_checks_it(
+    own_write_env, in_a_block, after_a_block, expected
+):
+    # when
+    production, test = await wrong_foreign_key(in_a_block=in_a_block, after_a_block=after_a_block)
+    # then
+    assert test == production == expected
+
+
+@NO_DEFERRED_CONSTRAINT_CHECKS_ONLY
+@pytest.mark.parametrize("in_a_block", [True, False])
+async def test_a_constraint_raises_at_its_statement(own_write_env, in_a_block):
+    # when
+    production, test = await wrong_foreign_key(in_a_block=in_a_block, after_a_block=False)
+    # then
+    assert test == production == Violation("IntegrityError", statement_returned=False, left=0)
+
+
+@pytest.mark.parametrize("how", ["cancelled statement", "terminated session"])
+async def test_a_lost_connection_ends_the_test_and_leaves_nothing(table, how):
+    # when
+    lost = await lose(how, table)
+    # then
+    assert lost.first is not None
+    assert isinstance(lost.later, TransactionLost)
+    assert isinstance(lost.leaving, TransactionLost)
+    assert "may have stayed" not in str(lost.leaving)
+    assert lost.after == ["x", "y"]
+    # the next test has a working connection
+    assert lost.next_test == ["next"]
+
+
+@MYSQL_FAMILY_ONLY
+@pytest.mark.parametrize("how", ["failed CREATE TABLE", "deadlock"])
+async def test_a_failed_statement_that_ended_the_transaction_is_noticed_at_once(table, how):
+    # when
+    lost = await lose(how, table)
+    # then: the statement raised its own error, and nothing runs after it
+    assert not isinstance(lost.first, TransactionLost)
+    assert isinstance(lost.later, TransactionLost)
+    assert lost.later.__cause__ is lost.first
+    assert "may have stayed" in str(lost.leaving)
+    assert lost.next_test == ["next"]
+
+
+@NOT_ON_ORACLE
+async def test_a_raw_commit_is_told_with_the_rows_that_it_left(table):
+    # when
+    lost = await lose("raw COMMIT", table)
+    # then
+    assert isinstance(lost.leaving, TransactionLost)
+    assert "may have stayed" in str(lost.leaving)
+    assert lost.after == ["test", "x", "y"]
+    assert lost.next_test == ["next"]
+
+
+@NO_DEFERRED_CONSTRAINT_CHECKS_ONLY
+async def test_a_hidden_commit_of_ddl_is_told_when_the_test_ends(table):
+    # when
+    lost = await lose("CREATE TABLE", table)
+    # then
+    assert lost.first is None
+    assert isinstance(lost.leaving, TransactionLost)
+    assert lost.after == ["test", "x", "y"]
+
+
+@POSTGRESQL_ONLY
+@pytest.mark.parametrize("how", ["CREATE TABLE", "failed CREATE TABLE", "deadlock"])
+async def test_postgresql_keeps_the_transaction_through_ddl_and_a_deadlock(table, how):
+    # when
+    lost = await lose(how, table)
+    # then
+    assert lost.later is None
+    assert lost.leaving is None
+    assert lost.after == ["x", "y"]
+
+
+async def test_a_block_that_lost_the_transaction_runs_no_hook(table):
+    # when: it caught the timeout, and was left without an error
+    error, ran = await lost_in_a_block(table)
+    # then
+    assert error is not None
+    assert ran == []
+
+
+async def test_leaving_stops_a_statement_that_the_test_did_not_await(table):
+    # when
+    error, after, in_flight = await leave_during_a_statement(table)
+    # then
+    assert isinstance(error, RuntimeError)
+    assert after == []
+    assert in_flight == 0
+
+
+async def test_a_query_of_an_alias_that_was_not_named_raises(two_aliases):
+    # when
+    error, after = await query_of_another_alias(two_aliases)
+    # then
+    assert isinstance(error, RuntimeError)
+    assert "rolled_back(..., 'other')" in str(error)
+    assert after == []
+
+
+async def test_each_alias_has_a_transaction_of_its_own(two_aliases):
+    # when
+    own, other, after = await both_aliases(two_aliases)
+    # then
+    assert own == ["default"]
+    assert other == ["other"]
+    assert after == []
+
+
+async def test_a_query_from_another_event_loop_raises(table):
+    # when
+    error, after = await query_from_another_loop(table)
+    # then
+    assert isinstance(error, RuntimeError)
+    assert "in another event loop" in str(error)
+    assert after == []
+
+
+@pytest.mark.parametrize(
+    "client", ["AsyncClient", "synchronous middleware", "ApplicationCommunicator"]
+)
+async def test_a_request_is_in_the_transaction_of_the_test(own_write_env, client):
+    # when
+    requested = await request(client)
+    # then
+    assert requested.status == 201
+    assert requested.inside == 1
+    assert requested.outside == requested.after == 0

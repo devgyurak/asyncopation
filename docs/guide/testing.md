@@ -1,22 +1,87 @@
 # Testing
 
-## Test databases and transactions
+## Tests that roll back
 
-Asyncopation has its own connections, so two habits of Django's tests do not carry over:
+Asyncopation has its own connections, so Django's `TestCase` does not work with it: rows that a test creates on Django's connection are
+not committed, and Asyncopation does not see them; rows that Asyncopation writes are committed and stay. Use `RollbackTestCase`:
 
-- **Django's `TestCase`** wraps each test in a transaction on Django's connection. Rows the test creates there are not committed, so
-  Asyncopation does not see them, and rows Asyncopation writes are committed and stay. Use
-  `TransactionTestCase` (pytest-django: `@pytest.mark.django_db(transaction=True)`), or data that is
-  committed once for the whole run and only read.
-  An example is [below](#a-django-test-case).
-- **The test runner renames the database** after `AppConfig.ready()` has read `DATABASES`. Call `asyncopation.configure()` once the
-  test databases exist, for example in a session fixture right after `setup_databases()`. Until then opening
+```python
+from asyncopation.testing import RollbackTestCase
+
+
+class RenameTests(RollbackTestCase):
+    async def asyncSetUp(self):
+        self.book = await Book.aobjects.acreate(title="old")
+
+    async def test_the_new_title_is_saved(self):
+        await rename(self.book.pk, "new")
+        self.assertEqual((await Book.aobjects.aget()).title, "new")
+```
+
+`asyncSetUp()`, the test and `asyncTearDown()` run in one transaction, which is rolled back at the end. It works with Django's test runner, also
+with `--parallel`, and with pytest-django.
+
+> [!IMPORTANT]
+> **Create the test data with Asyncopation, in `asyncSetUp()`.** Django's connection is another session, so a factory built on Django's ORM (factory_boy),
+> `setUpTestData()`, `fixtures` and `Book.objects.create()` raise `TransactionEscapeError`: the test would not see their rows. Tests that need them
+> stay with [`TransactionTestCase`](#with-transactiontestcase).
+
+The code under test behaves as in production: `async_atomic(durable=True)` works, `on_commit()` hooks run when the outermost block ends (without
+`captureOnCommitCallbacks()`), and a request through `AsyncClient` sees the rows of the test. A few things differ:
+
+- **All tasks share one connection.** The queries of a `gather()` run one after the other, so a test shows no race or deadlock between them. A task
+  that waits inside a block for another task that needs the connection gets a `RuntimeError` after 5 seconds.
+- **A cancelled statement ends the test** with an error, because its connection is lost. This concerns `asyncio.timeout()` around a query, for example.
+- **What commits by itself ends it too:** `CREATE TABLE`, `TRUNCATE` and the like on MySQL, MariaDB and Oracle, and a `COMMIT` in raw SQL.
+  The error says when rows may have stayed in the database.
+- **A stream is read in full when it opens.**
+- Every test method is `async`. Put synchronous code in a `TestCase` of Django.
+- A test uses the databases in `databases`, by default only `"default"`. A query on another one raises.
+
+[ADR-0025](../adr/0025-test-rollback.md) has the details.
+
+### With pytest fixtures
+
+`rolled_back()` does the same as a context manager. It may be entered and left in different tasks, so a fixture can hold it:
+
+```python
+# conftest.py
+import asyncopation
+import pytest
+import pytest_asyncio
+from asyncopation.testing import rolled_back
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(django_db_setup):  # after pytest-django has created the test databases
+    asyncopation.configure()
+
+
+@pytest_asyncio.fixture
+async def rollback(db):
+    async with rolled_back():
+        yield
+
+
+@pytest_asyncio.fixture
+async def book(rollback):
+    return await Book.aobjects.acreate(title="old")
+```
+
+With anyio, use `@pytest.fixture` instead of `@pytest_asyncio.fixture`, and mark the tests with `@pytest.mark.anyio`. Name the databases when there is more
+than one: `rolled_back("default", "reports")`.
+
+## Test databases
+
+- **The test runner renames the database** after `AppConfig.ready()` has read `DATABASES`. `RollbackTestCase` takes care of it. Elsewhere call
+  `asyncopation.configure()` once the test databases exist, for example in a session fixture as above. Until then opening
   a driver fails with `ImproperlyConfigured` instead of connecting to your real database.
+- **A pool belongs to the event loop that opened it.** When each test has a loop of its own, close the pools at the end of the
+  test with `await asyncopation.close()`; the next query opens them again. `RollbackTestCase` does this too.
 
-A pool belongs to the event loop that opened it. When each test has a loop of its own, close the pools at the end of the
-test with `await asyncopation.close()`; the next query opens them again.
+### With `TransactionTestCase`
 
-### A Django test case
+For tests with factories on Django's ORM, or with two real sessions (row locks, deadlocks). Django empties the tables after each test, which is slower.
 
 ```python
 import contextlib
@@ -45,42 +110,12 @@ class RenameTests(TransactionTestCase):
             self.assertEqual((await Book.aobjects.aget()).title, "new")
 ```
 
-Django empties the tables after each test, which is slower than the rollback of a `TestCase`. A test that only calls code
-of Asyncopation can roll back by itself, in the body of the test:
-
-```python
-import contextlib
-
-from asyncopation import async_atomic
-
-
-class Undo(Exception): ...
-
-
-async def test_the_new_title_is_saved():
-    with contextlib.suppress(Undo):
-        async with async_atomic():
-            await rename(1, "new")
-            assert (await Book.aobjects.aget(pk=1)).title == "new"
-            raise Undo
-```
-
-Not in a fixture or in `asyncSetUp()`: a block belongs to the task that opened it. The code under test then runs in a
-savepoint, so its `on_commit` hooks do not run, `durable=True` raises, and
-[Django's own methods](transactions.md#djangos-own-methods-are-not-part-of-the-block) raise when they write.
-
-### With pytest-django
+With pytest-django, the same is a fixture:
 
 ```python
 # conftest.py
 import asyncopation
-import pytest
 import pytest_asyncio
-
-
-@pytest.fixture(scope="session")
-def django_db_setup(django_db_setup):  # after pytest-django has created the test databases
-    asyncopation.configure()
 
 
 @pytest_asyncio.fixture
@@ -89,8 +124,6 @@ async def pools(transactional_db):  # the tables are emptied after the test
     yield
     await asyncopation.close()
 ```
-
-An async test (`@pytest.mark.asyncio`, or `asyncio_mode = auto`) takes the `pools` fixture and creates its rows with `aobjects`.
 
 ## Counting queries
 

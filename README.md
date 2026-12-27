@@ -129,7 +129,7 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 > `async_atomic` it raises `TransactionEscapeError`. The same goes for `book.adelete()`, `Book.objects.acreate()` and `book.tags.aadd()`
 > ([transactions](docs/guide/transactions.md#djangos-own-methods-are-not-part-of-the-block)). To keep Django's spelling for the instance
 > methods, declare the model as `class Book(AsyncModel, models.Model)` ([writing](docs/guide/writing.md#asyncmodel-djangos-spelling)). Django's `TestCase` does not work with
-> Asyncopation for the same reason ([testing](docs/guide/testing.md)).
+> Asyncopation for the same reason: use `RollbackTestCase` ([testing](docs/guide/testing.md)).
 
 ## Guide
 
@@ -146,7 +146,7 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 | [Oracle](docs/guide/oracle.md) | Thin mode, options, cancelled statements, what is different |
 | [Connection proxies](docs/guide/proxies.md) | PgBouncer, ProxySQL |
 | [Observing queries](docs/guide/observing.md) | logging, metrics, interceptors |
-| [Testing](docs/guide/testing.md) | counting queries, test databases, tests without one |
+| [Testing](docs/guide/testing.md) | tests that roll back, counting queries, tests without a database |
 | [API reference](docs/guide/reference.md) | every public name and setting |
 
 ## Benchmarks

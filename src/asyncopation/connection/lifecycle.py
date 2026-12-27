@@ -28,8 +28,10 @@ DEFAULT_CLOSE_TIMEOUT = 10.0
 
 __all__ = [
     "close",
+    "close_entries",
     "compile_wrapper",
     "configure",
+    "configure_if_changed",
     "ensure_driver",
     "is_configured_alias",
     "require_alias",
@@ -65,6 +67,14 @@ def configure() -> None:
     registry.set_configs(new)
 
 
+def configure_if_changed() -> None:
+    """``configure()``, unless the configuration is the one that Django has now (``RollbackTestCase``)."""
+    configs = registry.configs()
+    unchanged = configs.keys() == configured_databases().keys()
+    if not unchanged or any(_changes(alias, config) for alias, config in configs.items()):
+        configure()
+
+
 def _prepare(
     alias: str, settings_dict: dict[str, Any], use_tz: bool, time_zone: str
 ) -> AliasConfig:
@@ -85,9 +95,16 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
     """The open driver of ``alias`` in the running loop, opening it (once) when needed."""
     loop = asyncio.get_running_loop()
     entry = registry.entry(alias, loop)
-    if entry is not None and entry.driver is not None and not entry.closing:
+    if (
+        entry is not None
+        and entry.driver is not None
+        and not entry.closing
+        and (not registry.rolled_back or (alias, loop) in registry.rolled_back)
+    ):
         return entry.driver
     registry.purge_closed_loops()
+    if registry.rolled_back and (alias, loop) not in registry.rolled_back:
+        _refuse_outside_the_test(alias, lazy=lazy)
     if registry.is_closing(loop):
         raise _closing_error(alias)
     _config(alias)  # fail early for an unknown or unsupported alias
@@ -138,6 +155,21 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
         task = asyncio.current_task()
         entry.opener = None if task is None else weakref.ref(task)
         return driver
+
+
+def _refuse_outside_the_test(alias: str, *, lazy: bool) -> None:
+    """While ``rolled_back()`` is open, what it could not roll back raises (ADR-0025 Decision 1). ``setup()`` may open
+    the pool of another alias (``lazy=False``): that writes nothing."""
+    if registry.is_rolled_back(alias):
+        raise RuntimeError(
+            f"rolled_back() holds {alias!r} in another event loop: a query from this one would have a connection of its"
+            " own, and commit. Run it in the loop of the test, or use TransactionTestCase"
+        )
+    if lazy and alias in registry.configs():
+        raise RuntimeError(
+            f"a query on {alias!r} while rolled_back() is open for other databases: it would commit. Name it as well:"
+            f" rolled_back(..., {alias!r}), or add it to `databases` of the RollbackTestCase"
+        )
 
 
 def is_configured_alias(alias: str) -> bool:
@@ -195,6 +227,14 @@ def _check_unchanged(alias: str, config: AliasConfig) -> None:
     Opening with the stale configuration would reach the original database instead of the test
     database.
     """
+    if changed := _changes(alias, config):
+        raise ImproperlyConfigured(
+            f"{', '.join(changed)} changed since configure(); call asyncopation.configure() "
+            "after the test databases are created"
+        )
+
+
+def _changes(alias: str, config: AliasConfig) -> list[str]:
     changed = []
     if configured_databases().get(alias) != config.settings_dict:
         changed.append("DATABASES")
@@ -202,11 +242,7 @@ def _check_unchanged(alias: str, config: AliasConfig) -> None:
         changed.append("USE_TZ")
     if str(settings.TIME_ZONE) != config.time_zone:
         changed.append("TIME_ZONE")
-    if changed:
-        raise ImproperlyConfigured(
-            f"{', '.join(changed)} changed since configure(); call asyncopation.configure() "
-            "after the test databases are created"
-        )
+    return changed
 
 
 def _require_configured() -> dict[str, AliasConfig]:
@@ -267,12 +303,13 @@ async def setup(aliases: Iterable[str] | None = None) -> None:
             ):
                 opened.append(entry)
     except BaseException:
+        opened = [entry for entry in opened if entry.real is None]  # in use by rolled_back()
         for entry in opened:
             entry.closing = (
                 True  # a concurrent opener now fails instead of opening on a doomed entry
             )
         try:
-            await asyncio.shield(_close_entries(opened))  # logs the failures it cannot raise
+            await asyncio.shield(close_entries(opened))  # logs the failures it cannot raise
         finally:
             for entry in opened:
                 registry.forget(entry)
@@ -304,7 +341,8 @@ async def close(timeout: float = DEFAULT_CLOSE_TIMEOUT) -> None:  # noqa: ASYNC1
     Pools of other loops are not touched. An open in progress is awaited first (its
     driver is then closed, and its caller gets a ``RuntimeError``) until the timeout, then it is
     cancelled. Overlapping ``close()`` calls are safe: each one
-    removes only the entries it began with.
+    removes only the entries it began with. A pool that ``rolled_back()`` holds stays open, and is used again
+    after this (ADR-0025 Decision 10).
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
@@ -332,7 +370,7 @@ async def _close_and_end(
 ) -> list[Exception]:
     try:
         registry.close_pins(loop)  # pins that outlived the wait lose their connection with it
-        return await _close_entries(mine, deadline)
+        return await close_entries(mine, deadline)
     finally:
         registry.end_closing(loop, mine)
 
@@ -350,7 +388,7 @@ async def _acquire(entry: registry.Entry, deadline: float | None) -> None:
     await entry.lock.acquire()
 
 
-async def _close_entries(
+async def close_entries(
     entries: list[registry.Entry], deadline: float | None = None
 ) -> list[Exception]:
     """Close each entry's driver; one failure does not stop the rest.
@@ -362,6 +400,8 @@ async def _close_entries(
     for entry in entries:
         await _acquire(entry, deadline)
         try:
+            if entry.real is not None:  # rolled_back() has its connection, and the rows of the test
+                continue
             driver, entry.driver = entry.driver, None
             if driver is not None:
                 try:

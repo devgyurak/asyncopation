@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=91d3b1c72409 -->
+<!-- i18n: source=README.md source-sha256=2e0cdf34d7d0 -->
 <div align="center">
 
 <p>
@@ -128,7 +128,7 @@ async def rename(request, pk):
 > 안에서 `TransactionEscapeError`를 낸다. `book.adelete()`, `Book.objects.acreate()`, `book.tags.aadd()`도 같다
 > ([트랜잭션](docs/guide/transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)). 인스턴스 메서드를 Django의 이름 그대로 쓰려면
 > 모델을 `class Book(AsyncModel, models.Model)`로 선언한다([쓰기](docs/guide/writing-KO.md#asyncmodel-django의-이름-그대로)). Django의 `TestCase`를 Asyncopation과 함께 쓸 수
-> 없는 것도 같은 이유다([테스트](docs/guide/testing-KO.md)).
+> 없는 것도 같은 이유다. `RollbackTestCase`를 쓴다([테스트](docs/guide/testing-KO.md)).
 
 ## 가이드
 
@@ -145,7 +145,7 @@ async def rename(request, pk):
 | [Oracle](docs/guide/oracle-KO.md) | Thin 모드, 옵션, 취소된 문장, 다른 점 |
 | [커넥션 프록시](docs/guide/proxies-KO.md) | PgBouncer, ProxySQL |
 | [쿼리 관찰하기](docs/guide/observing-KO.md) | 로깅, 메트릭, 인터셉터 |
-| [테스트](docs/guide/testing-KO.md) | 쿼리 수 세기, 테스트 데이터베이스, 데이터베이스 없는 테스트 |
+| [테스트](docs/guide/testing-KO.md) | 롤백하는 테스트, 쿼리 수 세기, 데이터베이스 없는 테스트 |
 | [API 참조](docs/guide/reference-KO.md) | 공개 이름과 설정 전부 |
 
 ## 벤치마크

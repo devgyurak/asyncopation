@@ -143,6 +143,9 @@ def test_the_table_of_a_read_is_its_first_one(statement, table):
         "after overlapping uses",
         "after a write-back of the permission",
         "in a task that outlives the permission",
+        "in a test",
+        "in another Context during a test",
+        "between the tests of a class",
     ],
 )
 async def test_a_write_in_an_open_block_raises_and_is_not_sent(django_sqlite, execenv, place):
@@ -161,6 +164,9 @@ async def test_a_write_in_an_open_block_raises_and_is_not_sent(django_sqlite, ex
         "in a task beside the block",
         "allowed",
         "allowed beside a use that ended",
+        "allowed in a test",
+        "after a test",
+        "after a class of tests",
     ],
 )
 async def test_a_write_anywhere_else_runs(django_sqlite, execenv, place):
@@ -170,9 +176,10 @@ async def test_a_write_anywhere_else_runs(django_sqlite, execenv, place):
     assert (ran.error, ran.warnings, ran.rows) == (None, [], 1)
 
 
-async def test_a_write_to_another_database_runs(django_sqlite, execenv):
+@pytest.mark.parametrize("place", ["in the block", "in a test", "between the tests of a class"])
+async def test_a_write_to_another_database_runs(django_sqlite, execenv, place):
     # when
-    ran = await django_runs(WRITE, "in the block", alias="other")
+    ran = await django_runs(WRITE, place, alias="other")
     # then
     assert (ran.error, ran.warnings, ran.rows) == (None, [], 1)
 

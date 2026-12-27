@@ -104,6 +104,7 @@ class GatedConnection:
         if driver.control_hold is not None:
             driver.control_hold.enter()
             await driver.control_hold.event.wait()
+        driver.raise_fault(kind)
 
     async def fetch_all(self, sql: str, params: Params) -> list[tuple[Any, ...]]:
         await self._gate(sql)
@@ -134,7 +135,6 @@ class GatedConnection:
 
     async def begin(self) -> None:
         await self._control_gate("begin")
-        self._driver.raise_fault("begin")
         await self._inner.begin()
 
     async def commit(self) -> None:
@@ -198,7 +198,7 @@ class GatedDriver(RecordingDriver):
         a transaction-control call that `control_during` failed (not cancelled)."""
 
     def fail_next(self, kind: str, error: BaseException) -> None:
-        """Make the next `kind` (`begin`, `chunk` or `stream_close`) raise `error`."""
+        """Make the next `kind` (a transaction-control call, `chunk` or `stream_close`) raise `error`."""
         self._faults.setdefault(kind, []).append(error)
 
     def raise_fault(self, kind: str) -> None:

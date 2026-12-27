@@ -18,6 +18,7 @@ from asyncopation import async_atomic
 from asyncopation.connection.executor import pin
 from harness.catalog.models import Book
 from tests.support.aio import collect
+from tests.support.bare_select import SELECT_1
 from tests.support.executors.ops import in_gather_child, raised_by
 from tests.support.hooks.events import STARTED, Recorder
 from tests.support.hooks.scenarios import registered
@@ -54,7 +55,7 @@ async def _aiterator() -> Any:
 
 
 async def _stream_one_chunk() -> Any:
-    async with current().stream("SELECT 1", None, 10) as chunks:
+    async with current().stream(SELECT_1, None, 10) as chunks:
         return await anext(chunks)
 
 
@@ -63,8 +64,8 @@ def _read(kind: str) -> Callable[[], Coroutine[Any, Any, Any]]:
         "acount": lambda: Book.aobjects.acount(),
         "alist": lambda: Book.aobjects.all().alist(),
         "async-for": lambda: collect(Book.aobjects.all()),
-        "fetch_all": lambda: current().fetch_all("SELECT 1", None),
-        "execute": lambda: current().execute("SELECT 1", None),
+        "fetch_all": lambda: current().fetch_all(SELECT_1, None),
+        "execute": lambda: current().execute(SELECT_1, None),
         "stream": _stream_one_chunk,
         "aiterator": _aiterator,
     }[kind]

@@ -27,6 +27,7 @@ from django.db import connections
 from django.test.utils import CaptureQueriesContext
 
 from asyncopation.testing import QueryCapture, capture_queries
+from tests.support.bare_select import SELECT_1, SELECT_2, SELECT_3
 from tests.support.seeded import in_sync
 
 type Counts = tuple[tuple[str, int], ...]
@@ -222,11 +223,11 @@ async def capture_after_a_later_one() -> Kept:
     def run() -> Kept:
         connection = connections["default"]
         with fresh_capture("default") as first, connection.cursor() as cursor:
-            cursor.execute("SELECT 1")
+            cursor.execute(SELECT_1)
         before = [query["sql"] for query in first]
         with fresh_capture("default"), connection.cursor() as cursor:
-            cursor.execute("SELECT 2")
-            cursor.execute("SELECT 3")
+            cursor.execute(SELECT_2)
+            cursor.execute(SELECT_3)
         return Kept(before, [query["sql"] for query in first])
 
     return await in_sync(run)  # closes the worker thread's connection afterwards
@@ -240,12 +241,12 @@ async def capture_kept_after_an_error() -> Kept:
         connection = connections["default"]
         first = fresh_capture("default")
         with contextlib.suppress(ZeroDivisionError), first, connection.cursor() as cursor:
-            cursor.execute("SELECT 1")
+            cursor.execute(SELECT_1)
             _ = 1 / 0
         before = [query["sql"] for query in first]
         with fresh_capture("default"), connection.cursor() as cursor:
-            cursor.execute("SELECT 2")
-            cursor.execute("SELECT 3")
+            cursor.execute(SELECT_2)
+            cursor.execute(SELECT_3)
         return Kept(before, [query["sql"] for query in first])
 
     return await in_sync(run)
@@ -260,10 +261,10 @@ async def capture_entered_twice() -> Kept:
         connection.queries_log.clear()
         capture = _FrozenCapture(connection)
         with capture, connection.cursor() as cursor:
-            cursor.execute("SELECT 1")
+            cursor.execute(SELECT_1)
         with capture, connection.cursor() as cursor:
-            cursor.execute("SELECT 2")
-            cursor.execute("SELECT 3")
+            cursor.execute(SELECT_2)
+            cursor.execute(SELECT_3)
             before = [query["sql"] for query in capture]
         return Kept(before, [query["sql"] for query in capture])
 

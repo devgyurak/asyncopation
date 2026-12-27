@@ -3,6 +3,8 @@
 import pytest
 from django.db.models import CharField, JSONField, TextField
 
+from asyncopation import aq
+from tests.support.backends import LISTS_END_AT_1000_KEYS_ONLY, ORACLE_BEFORE_23_ONLY
 from tests.support.declared import compare_declared
 from tests.support.oracle_reads import (
     COMPARED_TEXT,
@@ -15,10 +17,13 @@ from tests.support.oracle_reads import (
     Loaded,
     books_by_pages,
     django_s_forward_prefetch,
+    editions_of_many_keys,
     empty_lobs,
     empty_lobs_that_are_no_field,
     fetch_of_the_peers,
     forward_prefetch,
+    json_objects,
+    json_objects_made_here,
     lobs_of_an_expression,
     lobs_that_are_no_field,
     long_authors,
@@ -59,6 +64,7 @@ async def test_the_fetch_of_many_peers_takes_more_keys_than_one_list(many_author
     assert loaded == Loaded(MORE_THAN_A_LIST, MORE_THAN_A_LIST, queries=2)
 
 
+@LISTS_END_AT_1000_KEYS_ONLY
 async def test_django_cannot_prefetch_so_many(many_authors):
     # when: the one deliberate difference; without an error here it is none any more
     reading = await django_s_forward_prefetch()
@@ -100,6 +106,22 @@ async def test_a_query_that_oracle_or_django_refuses_raises_the_same_error(async
     assert pair.sync.error_type == REFUSED_WITH[name][0]
     assert REFUSED_WITH[name][1] in pair.sync.message
     assert pair.async_ == pair.sync
+
+
+async def test_a_filter_with_so_many_composite_keys_does_what_django_s_does(async_env):
+    # when
+    pair = await compare(editions_of_many_keys, "alist")
+    # then
+    assert pair.async_ == pair.sync
+
+
+@LISTS_END_AT_1000_KEYS_ONLY
+async def test_django_cannot_filter_by_so_many_composite_keys(async_env):
+    # when
+    pair = await compare(editions_of_many_keys, "alist")
+    # then
+    assert pair.sync.error_type == "django.db.utils.DatabaseError"
+    assert "ORA-00906" in pair.sync.message
 
 
 @pytest.mark.parametrize("name", list(EMPTY_STRINGS))
@@ -183,6 +205,26 @@ async def test_a_lob_of_an_expression(
     # then
     assert set(django_s) == {expected_django_s}
     assert set(ours) == {expected_ours}
+
+
+async def test_a_json_object_of_the_server_is_read(async_env, readonly_db):
+    # given
+    expected = await in_sync(json_objects_made_here)
+    # when
+    made = await aq(json_objects()).alist()
+    # then
+    assert len(expected) > 0
+    assert made == expected
+
+
+@ORACLE_BEFORE_23_ONLY
+async def test_django_cannot_read_a_json_object_of_the_server(async_env):
+    # when: the other deliberate difference; without an error here it is none any more
+    pair = await compare(json_objects, "alist")
+    # then
+    assert pair.sync.error_type == "oracledb.exceptions.DatabaseError"
+    assert "ORA-" in pair.sync.message, pair.sync.message
+    assert pair.async_.error is None
 
 
 async def test_a_pin_keeps_its_session_after_a_cancelled_computation(async_env):

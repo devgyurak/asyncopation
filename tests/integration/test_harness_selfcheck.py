@@ -13,6 +13,7 @@ from hypothesis import given
 
 from harness.catalog.models import Author, Book, BookEdition, FieldZoo
 from harness.seed import EXPECTED_COUNTS
+from tests.support.bare_select import SELECT_2, SELECT_3
 from tests.support.capture.counts import (
     AfterCancelling,
     FailedEntry,
@@ -560,7 +561,7 @@ async def test_a_sync_capture_entered_again_reports_its_second_block(readonly_db
     # when: one capture around `SELECT 1`, then entered again around two statements
     kept = await capture_entered_twice()
     # then: live inside the second block and frozen after it, never the first block's queries
-    assert kept.before == ["SELECT 2", "SELECT 3"]
+    assert kept.before == [SELECT_2, SELECT_3]
     assert kept.after == kept.before
 
 

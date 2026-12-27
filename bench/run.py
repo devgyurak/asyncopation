@@ -162,11 +162,11 @@ class ConnectionCounter:
             import oracledb
             from django.db import connections
 
-            # Only the administrator of the container sees the sessions; it has the same password.
+            from harness.oracle_listener import admin_login
+
+            # Only the administrator sees the sessions.
             self.conn = await oracledb.connect_async(
-                user="system",
-                password="asyncopation",
-                dsn=connections.settings["default"]["NAME"],
+                **admin_login(), dsn=connections.settings["default"]["NAME"]
             )
         else:
             import asyncmy
@@ -399,6 +399,16 @@ async def main_async(args: argparse.Namespace, pk_range: tuple[int, int]) -> lis
     return rows
 
 
+def listener(vendor: str) -> contextlib.AbstractContextManager[None]:
+    """Oracle's listener learns once a minute how many sessions have ended. `asgi-core` opens so many that it would refuse
+    most of them, and then those of the next config."""
+    if vendor != "oracle":
+        return contextlib.nullcontext()
+    from harness.oracle_listener import informed_listener
+
+    return informed_listener()
+
+
 def commit() -> str | None:
     """The commit that is measured, with ``+`` when files of it are changed."""
     git = ["git", "describe", "--always", "--abbrev=10", "--exclude=*", "--dirty=+"]
@@ -436,7 +446,9 @@ def main() -> None:
     RESULTS.mkdir(exist_ok=True)
     if not args.skip_seed:
         ensure_bench_db()
-    rows = asyncio.run(main_async(args, book_pk_range()))
+    pk_range = book_pk_range()
+    with listener(args.vendor):
+        rows = asyncio.run(main_async(args, pk_range))
     payload = {
         "kind": "load",
         "meta": {

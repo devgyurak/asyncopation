@@ -59,8 +59,9 @@ if PROXY is not None and VENDOR not in _PROXIES[PROXY]:
     )
 
 _ORACLE_SERVICE = os.environ.get("ASYNCOPATION_ORACLE_SERVICE", "FREEPDB1")
+ORACLE_VERSION = 21 if _ORACLE_SERVICE == "XEPDB1" else 23  # of the server, if it is one
 # Oracle stores the value of a generated column from 23.7 on; before, it computes it in every query (`Invoice.total`).
-STORES_GENERATED_COLUMNS = VENDOR != "oracle" or _ORACLE_SERVICE != "XEPDB1"
+STORES_GENERATED_COLUMNS = VENDOR != "oracle" or ORACLE_VERSION >= 23
 
 _db: dict[str, Any] = {
     **_BACKENDS[VENDOR],

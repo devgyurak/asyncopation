@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator
 
 import pytest
 
+from tests.support.backends import LISTS_END_AT_1000_KEYS_ONLY
 from tests.support.oracle_reads import MORE_THAN_A_LIST, many_authors_with_a_book
 from tests.support.oracle_writes import (
     LONG_TEXT_WRITES,
@@ -118,7 +119,11 @@ async def test_a_refused_commit_is_followed_by_a_rollback_of_ours_only(async_env
     [
         ("null-in-a-number", ("DatabaseError", "ORA-01407")),
         ("null-in-a-new-row", ("IntegrityError", "ORA-01400")),
-        ("more-composite-keys-than-a-list-takes", ("DatabaseError", "ORA-00906")),
+        pytest.param(
+            "more-composite-keys-than-a-list-takes",
+            ("DatabaseError", "ORA-00906"),
+            marks=LISTS_END_AT_1000_KEYS_ONLY,
+        ),
         ("longest-text-in-new-rows", ("DatabaseError", "ORA-01461")),
         ("longest-text-in-rows", ("DatabaseError", "ORA-01461")),
         ("one-byte-too-many", ("DatabaseError", "ORA-01461")),

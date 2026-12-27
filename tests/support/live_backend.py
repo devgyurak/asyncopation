@@ -30,6 +30,7 @@ from typing import Any
 from harness.settings import PROXY, VENDOR
 from tests.support import oracle_admin
 from tests.support.aio import wait_until
+from tests.support.bare_select import FROM_NO_TABLE as _FROM
 from tests.support.oracle_admin import SESSION_OF_ORACLE
 from tests.support.oracle_sleep import SLEEP_FUNCTION
 
@@ -52,7 +53,6 @@ _BACKEND_ID = {
     "mariadb": "CONNECTION_ID() + 0",
     "oracle": SESSION_OF_ORACLE,
 }[VENDOR]
-_FROM = " FROM DUAL" if IS_ORACLE else ""  # before 23ai a `SELECT` needs one
 BACKEND_ID_SQL = f"SELECT {_BACKEND_ID}{_FROM}"
 # The session's own transaction state, read on the server. Not `information_schema.innodb_trx`:
 # InnoDB refreshes that cache only when nobody read it for 0.1 s, so with other sessions polling

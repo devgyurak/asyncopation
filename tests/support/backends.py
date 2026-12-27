@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from harness.settings import DATABASES, PROXY, VENDOR
+from harness.settings import DATABASES, ORACLE_VERSION, PROXY, VENDOR
 
 POSTGRESQL_ONLY = pytest.mark.skipif(
     VENDOR != "postgresql",
@@ -56,6 +56,15 @@ ORACLE_ONLY = pytest.mark.skipif(VENDOR != "oracle", reason="what only Oracle do
 NOT_ON_ORACLE = pytest.mark.skipif(VENDOR == "oracle", reason="Oracle does it in its own way")
 RELEASES_SAVEPOINTS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Oracle has no RELEASE SAVEPOINT, and Django refuses none there"
+)
+_OLD_ORACLE = VENDOR == "oracle" and ORACLE_VERSION < 23
+ORACLE_BEFORE_23_ONLY = pytest.mark.skipif(not _OLD_ORACLE, reason="what Oracle did before 23")
+NOT_ON_ORACLE_BEFORE_23 = pytest.mark.skipif(
+    _OLD_ORACLE, reason="Django cannot read it (tests/integration/oracle/test_reads_live.py)"
+)
+LISTS_END_AT_1000_KEYS_ONLY = pytest.mark.skipif(
+    _OLD_ORACLE,
+    reason="Django writes more than 1000 composite keys in another way before Oracle 23.4",
 )
 EXPLAIN_ONLY = pytest.mark.skipif(VENDOR == "oracle", reason="Django has no explain() on Oracle")
 EMPTY_SELECT_LIST_REFUSED = pytest.mark.skipif(

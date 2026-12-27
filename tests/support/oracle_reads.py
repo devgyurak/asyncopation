@@ -16,6 +16,7 @@ from django.db.models import (
     QuerySet,
 )
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import JSONObject
 
 from asyncopation import afetch, aq
 from asyncopation.connection.executor import pin
@@ -30,6 +31,7 @@ from harness.catalog.models import (
     Publisher,
     Tag,
 )
+from harness.settings import ORACLE_VERSION
 from tests.support.declared import Query
 from tests.support.read_api import Pair, Reading, async_reading, sync_reading
 from tests.support.seeded import in_sync
@@ -112,6 +114,13 @@ async def django_s_forward_prefetch() -> Reading:
 
 # ------------------------------------------------------------------ what Oracle or Django refuses
 _DATABASE, _DJANGO = "django.db.utils.DatabaseError", "django.db.utils.NotSupportedError"
+
+
+def editions_of_many_keys() -> QuerySet[Any]:
+    """More composite keys than one list takes."""
+    return BookEdition.objects.filter(pk__in=[(n, 1) for n in range(MORE_THAN_A_LIST)])
+
+
 REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "distinct-text": lambda: Comment.objects.order_by().values("body").distinct(),
     "grouped-text": lambda: Comment.objects.annotate(n=Count("content_type")),
@@ -124,22 +133,20 @@ REFUSED: dict[str, Callable[[], QuerySet[Any]]] = {
     "comparison-with-a-long-text": lambda: FieldZoo.objects.filter(text="zero"),
     "json-contains": lambda: FieldZoo.objects.filter(json__contains={"a": 1}),
     "json-contained-by": lambda: FieldZoo.objects.filter(json__contained_by={"a": 1}),
-    "more-composite-keys-than-a-list-takes": lambda: BookEdition.objects.filter(
-        pk__in=[(n, 1) for n in range(MORE_THAN_A_LIST)]
-    ),
     "distinct-on": lambda: Book.objects.order_by("title").distinct("title"),
 }
+# An NCLOB has no order and no equality. The number of the error is new in 23.
+_NOT_COMPARABLE = "ORA-22848" if ORACLE_VERSION >= 23 else "ORA-00932"
 REFUSED_WITH: dict[str, tuple[str, str]] = {
-    "distinct-text": (_DATABASE, "ORA-22848"),
-    "grouped-text": (_DATABASE, "ORA-22848"),
-    "union-of-texts": (_DATABASE, "ORA-22848"),
-    "ordered-by-a-text": (_DATABASE, "ORA-22848"),
+    "distinct-text": (_DATABASE, _NOT_COMPARABLE),
+    "grouped-text": (_DATABASE, _NOT_COMPARABLE),
+    "union-of-texts": (_DATABASE, _NOT_COMPARABLE),
+    "ordered-by-a-text": (_DATABASE, _NOT_COMPARABLE),
     "distinct-count-beside-a-value-in-the-group": (_DATABASE, "ORA-00979"),
     "union-of-ordered-parts": (_DATABASE, "ORA-00907"),
     "comparison-with-a-long-text": (_DATABASE, "ORA-"),
     "json-contains": (_DJANGO, "contains lookup is not supported"),
     "json-contained-by": (_DJANGO, "contained_by lookup is not supported"),
-    "more-composite-keys-than-a-list-takes": (_DATABASE, "ORA-00906"),
     "distinct-on": (_DJANGO, "DISTINCT ON fields is not supported"),
 }
 
@@ -236,6 +243,16 @@ async def _raw_values(statement: str, *columns: str) -> tuple[list[Any], list[An
 
     django_s = await in_sync(lambda: of(FieldZoo.objects.raw(statement)))
     return django_s, of(await aq(FieldZoo.objects).raw(statement).alist())
+
+
+def json_objects() -> QuerySet[Any]:
+    """A JSON object that the server makes from two columns, as a CLOB."""
+    made = JSONObject(title="title", pages="pages")
+    return Book.objects.order_by("pk").values_list(made, flat=True)
+
+
+def json_objects_made_here() -> list[Any]:
+    return list(Book.objects.order_by("pk").values("title", "pages"))
 
 
 async def lobs_of_an_expression(sql: str, field: Field) -> tuple[list[Any], list[Any]]:

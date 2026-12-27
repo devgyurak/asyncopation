@@ -15,6 +15,7 @@ from typing import Any
 
 from harness.settings import VENDOR
 from tests.support.aio import wait_while_running
+from tests.support.bare_select import SELECT_1
 from tests.support.executors.ops import raised_by
 from tests.support.executors.scenarios import executor_module
 from tests.support.hooks.events import Recorder, hooks
@@ -98,7 +99,7 @@ async def suppressed_in_real_transaction() -> SuppressedInTransaction:
     check that the transaction is still usable; rolled back at the end."""
     async with executor_module().pin(ALIAS) as executor:
         await executor.begin()
-        await executor.fetch_all("SELECT 1", None)
+        await executor.fetch_all(SELECT_1, None)
         with hooks().intercept(Suppressing(list(SUPPLIED))):
             result, error = await outcome_of(executor.fetch_all(MISSING_TABLE, None))
         usable = await in_open_transaction(executor)
@@ -166,7 +167,7 @@ async def cancel_interceptor_in_real_transaction(*, after: bool) -> CancelledInT
             await executor.begin()
             await _transaction_work(executor, table)
             with hooks().intercept(interceptor):
-                seen["error"] = await raised_by(executor.fetch_all("SELECT 1", None))
+                seen["error"] = await raised_by(executor.fetch_all(SELECT_1, None))
             seen["broken"] = executor.broken
             seen["usable"] = await in_open_transaction(executor, changed=True)
             seen["rollback_error"] = await raised_by(executor.rollback())

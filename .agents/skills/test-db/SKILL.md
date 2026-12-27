@@ -42,7 +42,7 @@ make test-oracle                   # tests/integration, about 40 minutes; one fo
 ```
 
 The run also logs in as `system`, with the password of the test user: it looks at the sessions, and tells the listener how many there are
-(`informed_listener` in `tests/support/oracle_admin.py`). Without that login the run ends with an error before the first test.
+(`informed_listener` in `harness/oracle_listener.py`). Without that login the run ends with an error before the first test.
 
 The service name is `FREEPDB1` (`ASYNCOPATION_ORACLE_SERVICE`). Oracle 21 has another one, and runs every night in `.github/workflows/oracle.yml`:
 `ASYNCOPATION_ORACLE_IMAGE=gvenzl/oracle-xe:21-slim-faststart ASYNCOPATION_ORACLE_SERVICE=XEPDB1`, for `make oracle-up` and for the tests.

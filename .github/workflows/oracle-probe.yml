@@ -1,0 +1,28 @@
+name: oracle-probe
+on:
+  push:
+    branches: [add/oracle-writes]
+concurrency:
+  group: oracle-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ASYNCOPATION_DB: oracle
+      HYPOTHESIS_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make oracle-up
+      - run: uv run pytest tests/integration/transaction tests/integration/deletion tests/integration/writes tests/integration/connection tests/integration/engine tests/integration/test_query_capture.py -q --tb=short -rfE --durations=20 > probe.txt 2>&1 || true
+      - run: tail -c 3000 probe.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe
+          path: probe.txt

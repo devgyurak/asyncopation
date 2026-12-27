@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=7fb33775781c -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=10c3d018d785 -->
 # 테스트
 
 ## 롤백하는 테스트
@@ -71,8 +71,18 @@ async def book(rollback):
     return await Book.aobjects.acreate(title="old")
 ```
 
-anyio에서는 `@pytest_asyncio.fixture` 대신 `@pytest.fixture`를 쓰고 테스트에 `@pytest.mark.anyio`를 붙인다. 데이터베이스가 여럿이면 이름을
-적는다: `rolled_back("default", "reports")`.
+anyio에서는 `@pytest_asyncio.fixture` 대신 `@pytest.fixture`를 쓰고 테스트에 `@pytest.mark.anyio`를 붙인다. Asyncopation은 asyncio에서만 돌아가므로
+백엔드로 asyncio를 고른다.
+
+```python
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+```
+
+데이터베이스가 여럿이면 이름을 두 곳에 적는다. 픽스처에는 `rolled_back("default", "reports")`, 테스트에는
+`@pytest.mark.django_db(databases=["default", "reports"])`를 쓴다. `db` 픽스처만 쓰면 `default`의 테스트 데이터베이스만 만들어지고, 나머지는 실제
+데이터베이스에 연결된다.
 
 ## 테스트 데이터베이스
 

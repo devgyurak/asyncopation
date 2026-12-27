@@ -78,11 +78,12 @@ Option C.
      inside `rolled_back()` for the aliases in `databases` (default `{"default"}`). `asyncTearDown()` runs when `asyncSetUp()` succeeded, also after a failed test. Tasks that the test left
      running, and those that they start while they end, are then cancelled and awaited, the transaction is rolled back, and the pools are closed. A statement that one of them is in may end first,
      with what is added to it, such as the undo of a failed one (each time for up to `rollback_timeout`, or 5 s without one): cancelling it would lose the transaction, and fail a test that
-     passed, or not, depending on the moment. From then on a cancel, also a second one as a `TaskGroup` sends it, is raised after the call that it meets. A task that does not end within 5 s of its
-     cancel fails the test, by name. After that
-     a query in the event loop of the test raises, so nothing that comes still later, such as an async generator that is finished when the loop is closed, can commit.
-     When several of these steps fail, the first error counts, usually the one of the test, and the others are its notes. A skip is no error: what fails after it is reported. `rollback_timeout` of the class is the `timeout` of `rolled_back()`.
-     It overrides `__call__()`, `debug()`, `setUpClass()` and the two helpers named below only. `setUpClass()` calls `asyncopation.configure()` when `DATABASES` has changed since the last call. From there to the end
+     passed, or not, depending on the moment. From the end of the test on a cancel, also one that a `TaskGroup` sends, is raised after the call that it meets. A task that does not end within 5 s of its
+     cancel fails the test, by name, which is also logged: `asyncio.run()` waits for such a task without a limit, as in any async test, so the runner may never print it. After that
+     a query in the event loop of the test raises, so nothing that comes still later, such as an async generator that is finished when the loop is closed, can commit. Where the runner has the test run in its own
+     event loop, which goes on, this holds for what the test left behind (a callback of a future that is done later), and not for the rest.
+     When several of these steps fail, the first error counts, usually the one of the test, and the others are its notes. A skip is no error: what fails after it is reported, and a skip in `asyncTearDown()` does not hide a failed test. `rollback_timeout` of the class is the `timeout` of `rolled_back()`.
+     It overrides `__call__()`, `debug()`, `setUpClass()` and the two helpers named below only. `setUpClass()` calls `asyncopation.configure()` when `DATABASES` has changed since the last call, and once more with the `override_settings()` of the class. From there to the end
      of the class Decision 8 holds for Django's connection, so a factory in `setUp()`, `setUpTestData()` or `fixtures` raises instead of writing rows that the test does not see. A
      synchronous test method raises `TypeError`. `assertNumQueries()` and `captureOnCommitCallbacks()` raise and name `assert_num_queries()` and Decision 3.
    - **What it does not cover raises, instead of committing.** While it is open, a query of Asyncopation on a configured alias that was not named raises `RuntimeError`, and so does one on
@@ -90,9 +91,10 @@ Option C.
      an application does; the queries on it raise. An alias with `TEST["MIRROR"]` is a session of its own and
      does not see the rows of the other.
    - Nested use for one alias raises `RuntimeError`. With several aliases, all are entered or none.
-   - **Entering** raises `RuntimeError` when a statement or a block of the alias is under way in the loop, since it would commit. The connection is borrowed and its transaction open before
+   - **Entering** raises `RuntimeError` when a statement or a block of any alias is under way in any event loop, and is not rolled back: it has its connection, so it would commit in the test. The connection is borrowed and its transaction open before
      the driver is exchanged; between the last check and the exchange there is no `await`. A query on another alias whose pool was still opening then raises as well.
-   - **Leaving** first refuses new borrowers. A statement under way gets `timeout` seconds, then its task is cancelled. Then the transaction is rolled back, the connection returned and the
+   - **Leaving** first refuses new borrowers. A statement under way gets `timeout` seconds, then its task is cancelled, and gets 30 s to end: nothing else is sent on its
+     connection before (a second call beside a cancelled one crashed python-oracledb 26.2). The rollback has 30 s too. What takes longer costs the connection, which is closed, and is told as a loss. Then the transaction is rolled back, the connection returned and the
      real driver put back, also when leaving is cancelled. If a task still held the connection or waited for it, leaving raises and names the task. What was in flight in the test, such as a stream that was not
      read to its end, no longer counts: it cannot reach the connection, and neither `close()` nor the next test waits for it. A pool that `rolled_back()` opened itself
      is closed, one that was open stays open. A task that queries only after that uses the pool, and commits.

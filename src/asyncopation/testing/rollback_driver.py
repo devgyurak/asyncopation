@@ -32,6 +32,9 @@ from asyncopation.drivers.base import (
 type Row = tuple[Any, ...]
 
 DEFAULT_TIMEOUT = 5.0
+ROLLBACK_LIMIT = 30.0
+"""Seconds for a rollback at the end of a test, and for a cancelled statement to end. A server that does not answer must not stop the runner; the connection is
+then closed."""
 _START = "asyncopation_t0"
 _NEWEST = "asyncopation_t"
 _IMMEDIATE = "SET CONSTRAINTS ALL IMMEDIATE"
@@ -93,13 +96,13 @@ class _Turns:
     async def take(self) -> None:
         task = asyncio.current_task()
         assert task is not None
-        if self._times and self.holder is task and not self.in_block:
-            self._times += 1  # an interceptor runs a query of its own
-            return
         if self.closed:
             raise RuntimeError(
                 "a query started while rolled_back() was ending: await every task before the test ends"
             )
+        if self._times and self.holder is task and not self.in_block:
+            self._times += 1  # an interceptor runs a query of its own
+            return
         if self.idle.is_set():
             self._give_to(task)
             return
@@ -184,7 +187,7 @@ class RollbackDriver:
         self._go_on = asyncio.Event()  # not set between pause() and resume()
         self._go_on.set()
         self._ending = False  # pause() was called: a cancel no longer interrupts a unit
-        self.helpers: set[asyncio.Task[Any]] = set()  # which run the units then
+        self.helpers: set[asyncio.Task[Any]] = set()  # which run the units
 
     # -- the contract of a driver ----------------------------------------------------------
     @property
@@ -236,7 +239,10 @@ class RollbackDriver:
             await self.check_constraints_at_once()
         except BaseException as exc:
             self._raw = None
-            await manager.__aexit__(type(exc), exc, exc.__traceback__)
+            try:  # a second cancel must not keep the connection from the pool
+                await to_the_end(_give_back(manager, exc))
+            except Exception as failure:
+                exc.add_note(f"returning the connection also raised {failure!r}")
             raise
         self._manager = manager
 
@@ -245,24 +251,36 @@ class RollbackDriver:
         turns = self.turns
         left = turns.names()
         turns.close()
-        await self._take_back(leaver)
-        with suppress(TransactionLost):  # reported below
-            await self._own("rollback_to_savepoint", _START)
+        is_free = await self._take_back(leaver)
+        if is_free:
+            with suppress(TransactionLost, TimeoutError):  # reported below
+                async with asyncio.timeout(ROLLBACK_LIMIT):
+                    await self._own("rollback_to_savepoint", _START)
         raw, manager = self._raw, self._manager
         assert raw is not None
         assert manager is not None
+        not_returned: Exception | None = None
         try:
-            with suppress(Exception):  # returning it rolls back too, or drops it
-                await raw.rollback()
+            if is_free:
+                with suppress(Exception):  # returning it rolls back too, or drops it
+                    async with asyncio.timeout(ROLLBACK_LIMIT):
+                        await raw.rollback()
         finally:
-            await manager.__aexit__(None, None, None)
+            try:
+                await _give_back(manager)
+            except Exception as exc:
+                not_returned = exc
         lost, self.lost_by = self.lost_by, None
         error: Exception | None = None
         try:
             if lost is not None:
                 error = self._lost_error(left)
                 error.__cause__ = lost
+                if not_returned is not None:
+                    error.add_note(f"returning the connection also raised {not_returned!r}")
                 return error
+            if not_returned is not None:
+                return not_returned
             if left:
                 return RuntimeError(
                     f"rolled_back() ended while a query was under way or waited in {', '.join(left)}: await every task"
@@ -270,10 +288,13 @@ class RollbackDriver:
                 )
             return None
         finally:
-            del lost, error  # the traceback of the first may have this frame
+            del lost, error, not_returned  # their tracebacks may have this frame
 
-    async def _take_back(self, leaver: asyncio.Task[Any] | None) -> None:
+    async def _take_back(self, leaver: asyncio.Task[Any] | None) -> bool:
+        """Whether the connection is free. A cancelled statement needs its time to end, whatever the limit of the test is:
+        one more on the same connection would meet it, which has crashed python-oracledb."""
         turns = self.turns
+        is_free = True
         for cancel in (False, True):
             holder = turns.holder
             if turns.idle.is_set() or holder is None or holder is leaver or holder.done():
@@ -283,11 +304,16 @@ class RollbackDriver:
                 for helper in self.helpers:
                     helper.cancel("rolled_back() ended")
             del holder
+            is_free = False
             with suppress(TimeoutError):
-                async with asyncio.timeout(self.limit):
+                async with asyncio.timeout(ROLLBACK_LIMIT if cancel else self.limit):
                     await turns.idle.wait()
+                    is_free = True
+        if not is_free:
+            self._lose(TimeoutError("a cancelled statement did not end"))
         for lease in list(self._leases):
             lease.revoke()
+        return is_free
 
     @property
     def limit(self) -> float:
@@ -308,12 +334,16 @@ class RollbackDriver:
 
     async def unit[T](self, work: Callable[[], Coroutine[Any, Any, T]]) -> T:
         """What a borrower asks for, with all that this driver adds to it: a failed statement and its undo, for
-        example, between which a cancel would leave the transaction in no state to be used. While the test is ending, a
-        cancel is raised after the unit: that of ``rolled_back()``, and a second one, as a ``TaskGroup`` sends it."""
-        if not self._ending:
-            await self._go_on.wait()
-            return await self._run_unit(work)
-        return await self._by_a_helper(self._run_unit(work))
+        example, between which a cancel would leave the transaction in no state to be used. It runs in a task of its
+        own. A cancel of the borrower is handed on to it, as in production, but not when the test is ending: that of
+        ``rolled_back()``, and a second one as a ``TaskGroup`` sends it, are raised after the unit."""
+        helper = asyncio.ensure_future(self._run_unit(work))
+        self.helpers.add(helper)
+        helper.add_done_callback(self.helpers.discard)
+        try:
+            return await to_the_end(helper, hand_on=lambda: not self._ending)
+        finally:
+            del helper  # it has the error, whose traceback has this frame
 
     async def _run_unit[T](self, work: Callable[[], Coroutine[Any, Any, T]]) -> T:
         await self._go_on.wait()
@@ -322,12 +352,6 @@ class RollbackDriver:
             return await work()
         finally:
             self._quiet.set()
-
-    async def _by_a_helper[T](self, work: Coroutine[Any, Any, T]) -> T:
-        helper = asyncio.ensure_future(work)
-        self.helpers.add(helper)
-        helper.add_done_callback(self.helpers.discard)
-        return await to_the_end(helper)
 
     async def _send(self, name: str, *args: Any) -> Any:
         raw = self._raw
@@ -596,20 +620,33 @@ def named(task: asyncio.Task[Any]) -> str:
     return f"task {task.get_name()!r}" + ("" if name is None else f" ({name})")
 
 
-async def to_the_end[T](work: Coroutine[Any, Any, T] | asyncio.Future[T]) -> T:
-    """The result of ``work``, which goes on when this task is cancelled. The cancellation is raised after it."""
+async def _give_back(
+    manager: AbstractAsyncContextManager[Any], exc: BaseException | None = None
+) -> None:
+    await manager.__aexit__(
+        None if exc is None else type(exc), exc, None if exc is None else exc.__traceback__
+    )
+
+
+async def to_the_end[T](
+    work: Coroutine[Any, Any, T] | asyncio.Future[T], *, hand_on: Callable[[], bool] = lambda: False
+) -> T:
+    """The result of ``work``, which goes on when this task is cancelled, unless ``hand_on()`` says to cancel it too.
+    The cancellation is raised after it."""
     task = asyncio.ensure_future(work)
     cancelled: asyncio.CancelledError | None = None
-    while not task.done():
-        try:
-            await asyncio.wait({task})
-        except asyncio.CancelledError as exc:
-            cancelled = exc
-    if cancelled is not None:
+    try:
+        while not task.done():
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+                if hand_on():
+                    task.cancel(*exc.args)
+        if cancelled is None or (task.cancelled() and hand_on()):
+            return task.result()  # raises the cancellation of ``work``, with its notes
         if not task.cancelled():
             task.exception()  # read: the cancellation is what the caller gets
-        try:
-            raise cancelled
-        finally:
-            del cancelled
-    return task.result()
+        raise cancelled
+    finally:
+        del cancelled, task, work  # an error, whose traceback has this frame

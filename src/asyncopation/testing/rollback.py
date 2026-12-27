@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 from types import TracebackType
 from typing import Any
@@ -19,6 +20,8 @@ from asyncopation.testing.rollback_driver import (
 )
 
 __all__ = ["rolled_back"]
+
+logger = logging.getLogger("asyncopation")
 
 
 class rolled_back:
@@ -68,6 +71,8 @@ class rolled_back:
             await to_the_end(_leave_all(held[::-1], asyncio.current_task(), problems))
         except asyncio.CancelledError as cancelled:
             _add_notes(cancelled, problems)
+            if exc is not None:
+                cancelled.add_note(f"the test had raised {exc!r}")
             raise
         failed = exc is not None and not is_a_skip(exc)
         first = exc if failed else None
@@ -91,7 +96,7 @@ class rolled_back:
         registry.end_test(loop)
         # The pools of other aliases, which setup() in the test may have opened, have tasks too.
         others = registry.not_rolled_back(loop)
-        await asyncio.shield(close_entries(others, loop.time() + DEFAULT_TIMEOUT))
+        problems = await asyncio.shield(close_entries(others, loop.time() + DEFAULT_TIMEOUT))
         drivers = [one.driver for one in self._held or []]
 
         def running() -> set[asyncio.Task[Any]]:
@@ -100,7 +105,7 @@ class rolled_back:
 
         for _ in range(_ROUNDS):
             if not running():
-                return
+                break
             try:
                 for driver in drivers:
                     await driver.pause()
@@ -113,10 +118,16 @@ class rolled_back:
             if left and (await asyncio.wait(left, timeout=DEFAULT_TIMEOUT))[1]:
                 break
         if left := running():
-            raise RuntimeError(
+            error = RuntimeError(
                 f"the test left {', '.join(sorted(named(task) for task in left))} running, which did not end when"
                 " cancelled"
             )
+            # The runner may never come to print it: asyncio.run() waits for such a task without a limit.
+            logger.error("asyncopation: %s", error)
+            problems.append(error)
+        if problems:
+            _add_notes(problems[0], problems[1:])
+            raise problems[0]
 
 
 _ROUNDS = 10
@@ -161,7 +172,7 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
     try:
         if (alias, loop) in registry.rolled_back:  # another task was faster
             raise RuntimeError(f"rolled_back() is already open for {alias!r}")
-        _check_nothing_runs(alias)
+        _check_nothing_runs()
         await driver.start()
         try:
             # From here to the exchange there is no await.
@@ -169,7 +180,7 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
                 raise RuntimeError(
                     f"{alias!r} was closed, or rolled back by another task, while rolled_back() was being entered"
                 )
-            _check_nothing_runs(alias)
+            _check_nothing_runs()
         except BaseException:
             await to_the_end(driver.stop(None))
             raise
@@ -184,10 +195,12 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
     return _Held(alias, loop, driver)
 
 
-def _check_nothing_runs(alias: str) -> None:
-    if registry.in_flight(alias):
+def _check_nothing_runs() -> None:
+    """On no alias, named or not, and in no event loop: what has its connection already is not asked again."""
+    if busy := registry.busy_outside_the_test():
         raise RuntimeError(
-            f"a query or an async_atomic block on {alias!r} is under way: it would commit. Enter rolled_back() before it"
+            f"a query or an async_atomic block on {', '.join(map(repr, busy))} is under way: it would commit. Enter"
+            " rolled_back() before it"
         )
 
 

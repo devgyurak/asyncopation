@@ -194,7 +194,10 @@ class RecordingDriver:
             raise NoQueuedResult(f"no queued result for {kind}: {sql}")
         item = self._queue.pop(0)
         if isinstance(item, BaseException):
-            raise item
+            try:
+                raise item
+            finally:
+                del item  # its traceback has this frame
         return item
 
 

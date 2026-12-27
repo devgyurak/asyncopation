@@ -99,7 +99,7 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
         entry is not None
         and entry.driver is not None
         and not entry.closing
-        and (not (registry.rolled_back or registry.ended) or (alias, loop) in registry.rolled_back)
+        and (not registry.testing or registry.is_given_out(alias, loop))
     ):
         return entry.driver
     registry.purge_closed_loops()
@@ -161,7 +161,7 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
 def _refuse_outside_the_test(alias: str, loop: asyncio.AbstractEventLoop, *, lazy: bool) -> None:
     """While ``rolled_back()`` is open, what it could not roll back raises (ADR-0025 Decision 1). ``setup()`` may open
     the pool of another alias (``lazy=False``): that writes nothing."""
-    if loop in registry.ended:
+    if registry.is_after_its_test(loop):
         raise RuntimeError(
             f"a query on {alias!r} after the test has ended: it would commit. Await every task before the test ends"
         )

@@ -49,8 +49,10 @@ class RollbackTestCase(TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         configure_if_changed()  # the test databases have their names now
+        cls.addClassCleanup(configure_if_changed)  # after those of Django: its settings are back
         cls.enterClassContext(as_if_in_a_block(cls._rolled_back_aliases()))
         super().setUpClass()
+        configure_if_changed()  # with the override_settings() of the class
 
     def __call__(self, result: Any = None) -> None:
         with self._in_one_transaction():
@@ -124,12 +126,13 @@ class RollbackTestCase(TestCase):
         async def wrapped(*args: Any, **kwargs: Any) -> None:
             loops.append(asyncio.get_running_loop())
             rollback = rolled_back(*self._rolled_back_aliases(), timeout=self.rollback_timeout)
-            async with _afterwards(close, "asyncopation.close()"), rollback:
-                end_tasks = functools.partial(rollback._end_tasks_since, asyncio.all_tasks())
-                async with _afterwards(end_tasks, "ending the tasks of the test"):
-                    await self.asyncSetUp()
-                    async with _afterwards(self.asyncTearDown, "asyncTearDown()"):
-                        await method(*args, **kwargs)
+            with registry.of_one_test():
+                async with _afterwards(close, "asyncopation.close()"), rollback:
+                    end_tasks = functools.partial(rollback._end_tasks_since, asyncio.all_tasks())
+                    async with _afterwards(end_tasks, "ending the tasks of the test"):
+                        await self.asyncSetUp()
+                        async with _afterwards(self.asyncTearDown, "asyncTearDown()"):
+                            await method(*args, **kwargs)
 
         return wrapped
 
@@ -145,7 +148,18 @@ async def _afterwards(step: Callable[[], Awaitable[None]], name: str) -> AsyncGe
             raise
         try:
             await step()
-        except Exception as failure:
+        except BaseException as failure:  # those of pytest are no Exception
+            if _stops_the_run(failure):
+                failure.add_note(f"the test had raised {exc!r}")
+                raise
             exc.add_note(f"{name} also raised {failure!r}")
         raise
     await step()
+
+
+def _stops_the_run(exc: BaseException) -> bool:
+    """Not a ``CancelledError`` that the code itself raised, by awaiting a task that was cancelled for example."""
+    task = asyncio.current_task()
+    return isinstance(exc, KeyboardInterrupt | SystemExit | GeneratorExit) or (
+        isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling() > 0
+    )

@@ -7,11 +7,13 @@ import asyncio
 import unittest
 from functools import partial
 
+from django.conf import settings
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 import asyncopation
 from asyncopation import async_atomic, on_commit
+from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.testing import RollbackTestCase, assert_num_queries
 from harness.catalog.models import Tag
@@ -153,8 +155,21 @@ class LeavesATask(RollbackTestCase):
         await opened.wait()
 
 
+@override_settings(TIME_ZONE="Asia/Seoul")
+class InAnotherZone(RollbackTestCase):
+    """The settings of the class are there before the first query, and gone after it."""
+
+    async def test_uses_the_settings_of_the_class(self) -> None:
+        await add("zone")
+        assert await names() == ["zone"]
+        assert registry.configs()["default"].time_zone == "Asia/Seoul"
+
+
 class AfterThem(TestCase):
     """The connection of Django may write again, also after a class that failed to start."""
+
+    def test_the_settings_of_a_class_are_gone(self) -> None:
+        assert registry.configs()["default"].time_zone == settings.TIME_ZONE != "Asia/Seoul"
 
     def test_django_may_write(self) -> None:
         Tag.objects.create(name=PREFIX + "django")

@@ -16,6 +16,7 @@ from tests.support.rollback.entering import (
     failing_setup_of_another_alias,
     failing_test_with_a_loss,
     failure_while_leaving_one_of_two,
+    garbage_of_a_failed_statement,
     garbage_of_a_loss,
     half_read_stream,
     in_three_tasks,
@@ -59,6 +60,8 @@ async def test_it_closes_the_pool_that_it_opened_and_no_other(execenv, open_befo
         ("entered twice", "call rolled_back() again"),
         ("in a block", "is under way"),
         ("a statement is under way", "is under way"),
+        ("a block on another alias", "on 'other' is under way"),
+        ("a statement in another loop", "on 'default' is under way"),
         ("another alias", "rolled_back(..., 'other')"),
         ("another loop", "in another event loop"),
         ("another loop with a pool", "in another event loop"),
@@ -176,6 +179,13 @@ async def test_a_cancel_does_not_leave_the_pool_of_another_alias_open(execenv):
     open_after = await cancelled_while_the_pool_of_another_alias_closes(execenv)
     # then
     assert not open_after
+
+
+async def test_a_failed_statement_keeps_nothing_alive(execenv):
+    # when
+    gone = await garbage_of_a_failed_statement(execenv)
+    # then
+    assert gone
 
 
 async def test_an_error_while_leaving_keeps_nothing_alive(execenv):

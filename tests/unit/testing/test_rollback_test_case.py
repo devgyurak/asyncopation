@@ -11,6 +11,7 @@ from tests.support.executors.fakes import DEFAULT_ROWS
 from tests.support.lifecycle.fakes import FAKE_ENGINE, UNSUPPORTED_ENGINE
 from tests.support.rollback.cases import (
     aliases_of,
+    callback_after_a_test_on_the_same_loop,
     outcome,
     query_after_a_test_on_the_same_loop,
     query_between_the_rollback_and_the_end,
@@ -81,11 +82,31 @@ async def test_a_task_that_was_left_in_a_failing_statement_leaves_it_undone(exec
     ]
 
 
-async def test_a_second_cancel_does_not_interrupt_the_end_of_a_block(execenv):
-    # when
-    ran = await outcome(execenv, "ends", "test_task_group_with_a_block")
+async def test_a_statement_that_its_own_group_cancels_at_the_end_goes_on(execenv):
+    # when: nobody but the task group cancels it, while the end of the test waits for it
+    ran = await outcome(execenv, "ends", "test_statement_that_its_group_cancels")
     # then
     assert ran.errors == ran.failures == []
+    assert ran.sent == [*FRAME[:2], "slow", *FRAME[2:]]
+
+
+@pytest.mark.timeout(5)
+async def test_a_pool_that_does_not_open_does_not_stop_the_runner(execenv, monkeypatch):
+    # given
+    monkeypatch.setattr(rollback, "DEFAULT_TIMEOUT", 0.05)
+    # when
+    ran = await outcome(execenv, "ends", "test_other_pool_that_does_not_open")
+    # then
+    assert ran.errors == ran.failures == []
+    assert ran.open == ran.leaked == []
+
+
+async def test_a_second_cancel_does_not_interrupt_the_end_of_a_block(execenv):
+    # when
+    ran = await outcome(execenv, "ends", "test_task_cancelled_twice_in_a_block")
+    # then
+    assert ran.errors == ran.failures == []
+    assert ran.steps == ["rolled back"]
     assert ran.sent[-3:] == ["asyncopation_t1", "asyncopation_t0", "rollback"]
 
 
@@ -152,6 +173,8 @@ async def test_a_statement_that_hangs_at_the_end_is_stopped(execenv, monkeypatch
         ("test_teardown_fails", "ValueError: teardown", []),
         ("test_transaction_is_lost", "TransactionLost", []),
         ("test_transaction_is_lost_for_pytest", "TransactionLost", []),
+        ("test_transaction_is_lost_for_an_xfail", "TransactionLost", []),
+        ("test_pool_of_another_alias_does_not_close", "ValueError: close", []),
         ("test_task_does_not_end", "did not end when cancelled", []),
     ],
 )
@@ -164,6 +187,42 @@ async def test_a_skip_does_not_hide_what_went_wrong(execenv, monkeypatch, name, 
     assert ran.skipped == skipped
     assert error in "".join(ran.errors)
     assert len(ran.errors) == bool(error)
+
+
+@pytest.mark.parametrize(
+    ("name", "note"),
+    [
+        ("test_skip", "teardown"),
+        ("test_pytest_fail", "teardown"),
+        ("test_cancelled_task", "CancelledError()"),
+    ],
+)
+async def test_what_the_teardown_raises_does_not_replace_the_failure(execenv, name, note):
+    # when
+    ran = await outcome(execenv, "fails twice", name)
+    # then
+    assert ran.errors == ran.skipped == []
+    assert ran.failures[0].strip().endswith(f"test\nasyncTearDown() also raised {note}")
+
+
+async def test_a_task_that_does_not_end_is_logged_as_well(execenv, monkeypatch, caplog):
+    # given: the runner may wait for it without a limit, and never print the error
+    monkeypatch.setattr(rollback, "DEFAULT_TIMEOUT", 0.05)
+    # when
+    await outcome(execenv, "ends", "test_task_that_ignores_the_cancel")
+    # then
+    assert "'stubborn'" in caplog.text
+
+
+async def test_a_callback_that_a_test_left_may_not_query_after_it(execenv):
+    # when: the runner's own loop goes on
+    error, rows, sent = await callback_after_a_test_on_the_same_loop(execenv)
+    # then
+    assert type(error) is RuntimeError
+    assert "after the test has ended" in str(error)
+    assert sent == []
+    # what the test did not begin is free
+    assert rows == DEFAULT_ROWS
 
 
 async def test_a_query_between_the_rollback_and_the_end_is_refused(execenv, monkeypatch):
@@ -204,6 +263,7 @@ async def test_a_pool_that_does_not_close_does_not_hide_the_error_of_the_test(ex
     # then
     assert ran.errors == []
     assert "AssertionError: test" in ran.failures[0]
+    assert "ending the tasks of the test also raised ValueError('close')" in ran.failures[0]
 
 
 @pytest.mark.parametrize("case", ["both", "all"])

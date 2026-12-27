@@ -21,6 +21,7 @@ from tests.support.rollback.unit import (
     end_of_a_stream_whose_connection_was_given_back,
     errors_that_win_over_a_loss,
     failed_start,
+    interceptor_that_queries_at_the_end,
     leave_during_a_statement,
     leave_in_the_task_that_holds_it,
     leave_with_a_borrower,
@@ -28,13 +29,18 @@ from tests.support.rollback.unit import (
     log_of_the_frame,
     long_queue,
     lose,
+    lost_and_not_returned,
     notes_of,
     order_of_waiters,
     passed_through,
     rollback_that_fails_at_the_end,
     second_borrow_inside_a_block,
     second_borrow_of_the_holder,
+    second_cancel_while_starting,
+    stalled_server_at_the_end,
     statement_beside_a_pause,
+    statement_that_ends_late,
+    statement_that_never_ends,
     stream_inside_a_block,
     stream_outside_a_block,
     unknown_start_at_the_end,
@@ -359,6 +365,58 @@ async def test_a_cancel_while_the_test_ends_is_raised_after_the_call(call):
     assert problem is None
 
 
+async def test_a_second_cancel_while_starting_still_returns_the_connection():
+    # when
+    error, released = await second_cancel_while_starting()
+    # then
+    assert isinstance(error, asyncio.CancelledError)
+    assert released == [True]
+
+
+async def test_a_server_that_answers_no_rollback_does_not_stop_the_runner(monkeypatch):
+    # when
+    problem, released = await stalled_server_at_the_end(monkeypatch)
+    # then
+    assert isinstance(problem, TransactionLost)
+    assert released == [True]
+
+
+async def test_nothing_is_sent_while_a_cancelled_statement_ends(monkeypatch):
+    # when: it takes longer than the limit of the test
+    problem, sent = await statement_that_ends_late()
+    # then
+    assert isinstance(problem, TransactionLost)
+    assert sent == []
+
+
+async def test_a_statement_that_never_ends_has_its_connection_for_itself(monkeypatch):
+    # when
+    problem, sent = await statement_that_never_ends(monkeypatch)
+    # then: not even a rollback is sent
+    assert isinstance(problem, TransactionLost)
+    assert "did not end" in str(problem.__cause__)
+    assert sent == []
+
+
+async def test_a_connection_that_is_not_taken_back_does_not_hide_the_loss():
+    # when
+    problem = await lost_and_not_returned()
+    # then
+    assert isinstance(problem, TransactionLost)
+    assert "may have stayed" in str(problem)
+    assert problem.__notes__ == [
+        "returning the connection also raised ValueError('not taken back')"
+    ]
+
+
+async def test_a_second_query_of_a_borrower_is_refused_when_leaving_has_begun():
+    # when
+    error = await interceptor_that_queries_at_the_end()
+    # then
+    assert type(error) is RuntimeError
+    assert "while rolled_back() was ending" in str(error)
+
+
 def test_every_supported_engine_has_its_traits():
     # when
     engines = set(TRAITS)
@@ -376,7 +434,9 @@ async def test_the_capabilities_know_no_stream_that_stays_open():
     assert not capabilities.rollback_discards_open_streams
 
 
-async def test_leaving_takes_the_connection_from_a_borrower_that_ignores_the_cancel():
+async def test_leaving_takes_the_connection_from_a_borrower_that_ignores_the_cancel(monkeypatch):
+    # given
+    monkeypatch.setattr(rollback_driver, "ROLLBACK_LIMIT", 0.05)
     # when
     left = await leave_with_a_borrower(ends=False, stubborn=True)
     # then: what it does later cannot reach the connection

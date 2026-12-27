@@ -30,6 +30,7 @@ from harness.catalog.models import Author, Book, Order, Tag
 from tests.support.aio import gather_or_stop_all, wait_until
 from tests.support.executors.ops import raised_by
 from tests.support.live_backend import (
+    IS_ORACLE,
     poll_server,
     series_sql,
     slow_sql,
@@ -37,6 +38,7 @@ from tests.support.live_backend import (
     terminate_backend,
     waits_for_a_lock,
 )
+from tests.support.oracle_admin import SESSION_OF_ORACLE, end_oracle_session
 from tests.support.seeded import in_sync
 from tests.support.transaction.live_aliases import OTHER
 from tests.support.transaction.live_sql import (
@@ -359,12 +361,18 @@ async def _deadlock(table: str) -> BaseException | None:
     changed = asyncio.Event()
     loop = asyncio.get_running_loop()
     session = await backend_pid()
+    theirs: list[int] = []
 
     async def we_wait() -> None:
         await poll_server(partial(waits_for_a_lock, session), within=15)
 
     def second_session() -> None:
         with transaction.atomic(using=ALIAS), connections[ALIAS].cursor() as cursor:
+            if IS_ORACLE:
+                cursor.execute(f"SELECT {SESSION_OF_ORACLE} FROM DUAL")
+                row = cursor.fetchone()
+                assert row is not None
+                theirs.append(int(row[0]))
             for number in range(20):
                 cursor.execute(insert_sql(table), [f"weight{number}"])
             cursor.execute(_CHANGE.format(table), ["y"])
@@ -381,8 +389,16 @@ async def _deadlock(table: str) -> BaseException | None:
             await current().execute(_CHANGE.format(table), ("y",))
 
     other = asyncio.create_task(in_sync(second_session))
-    error, _ = await gather_or_stop_all([asyncio.create_task(raised_by(ours())), other], within=30)
-    return error
+    if not IS_ORACLE:
+        both = [asyncio.create_task(raised_by(ours())), other]
+        return (await gather_or_stop_all(both, within=30))[0]
+    # Oracle wakes a session that waits for a row when the transaction ends, not when it is rolled back to a savepoint.
+    try:
+        async with asyncio.timeout(30):
+            return await raised_by(ours())
+    finally:
+        await end_oracle_session(theirs[0])
+        await raised_by(other)
 
 
 _CHANGE = "UPDATE {} SET name = name WHERE name = %s"

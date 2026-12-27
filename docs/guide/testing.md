@@ -70,8 +70,17 @@ async def book(rollback):
     return await Book.aobjects.acreate(title="old")
 ```
 
-With anyio, use `@pytest.fixture` instead of `@pytest_asyncio.fixture`, and mark the tests with `@pytest.mark.anyio`. Name the databases when there is more
-than one: `rolled_back("default", "reports")`.
+With anyio, use `@pytest.fixture` instead of `@pytest_asyncio.fixture`, mark the tests with `@pytest.mark.anyio`, and select asyncio, the only backend that
+Asyncopation runs on:
+
+```python
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+```
+
+With more than one database, name them twice: `rolled_back("default", "reports")` in the fixture, and `@pytest.mark.django_db(databases=["default", "reports"])` on
+the tests. The `db` fixture alone creates the test database of `default` only, and the others would be your real ones.
 
 ## Test databases
 

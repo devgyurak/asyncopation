@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import gc
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import suppress
 from typing import Any
 
 import asyncopation
@@ -69,6 +71,39 @@ async def _with_a_statement_under_way() -> None:
             pass
     finally:
         registry.statement_finished("default")
+
+
+async def _with_a_block_on_another_alias() -> None:
+    """It has its connection already, and would commit in the test."""
+    async with async_atomic(using="other"):
+
+        async def enter() -> None:
+            async with rolled_back():
+                pass
+
+        await asyncio.create_task(enter(), context=contextvars.Context())
+
+
+def _enter_beside_a_statement_of_another_loop() -> None:
+    loop = asyncio.new_event_loop()
+
+    async def begin() -> None:
+        registry.statement_started("default")
+
+    async def enter() -> None:
+        async with rolled_back():
+            pass
+
+    try:
+        loop.run_until_complete(begin())
+        asyncio.run(enter())
+    finally:
+        loop.close()
+        registry.purge_closed_loops()
+
+
+async def _with_a_statement_in_another_loop() -> None:
+    await asyncio.to_thread(_enter_beside_a_statement_of_another_loop)
 
 
 async def _other_alias() -> None:
@@ -189,6 +224,8 @@ REFUSED: dict[str, Callable[[], Awaitable[None]]] = {
     "entered twice": _entered_twice,
     "in a block": _in_a_block,
     "a statement is under way": _with_a_statement_under_way,
+    "a block on another alias": _with_a_block_on_another_alias,
+    "a statement in another loop": _with_a_statement_in_another_loop,
     "another alias": _other_alias,
     "another loop": _other_loop,
     "setup() in another loop": _setup_in_another_loop,
@@ -557,6 +594,30 @@ async def garbage_of_a_loss(env: ExecEnv) -> bool:
         return (await run())() is None
     finally:
         gc.enable()
+
+
+async def garbage_of_a_failed_statement(env: ExecEnv) -> bool:
+    """Whether what the caller had is gone with the error of its statement, without the collector of cycles."""
+
+    class Local:
+        pass
+
+    async def run() -> weakref.ref[Local]:
+        local = Local()
+        env.default.results_by_sql["refused"] = ValueError("refused")
+        with suppress(ValueError):
+            await query(sql="refused")
+        del env.default.results_by_sql["refused"]
+        return weakref.ref(local)
+
+    async with rolled_back():
+        gc.disable()
+        try:
+            found = await run()
+            await yield_to_the_loop()
+            return found() is None
+        finally:
+            gc.enable()
 
 
 async def query_after_the_loop_was_closed() -> Any:

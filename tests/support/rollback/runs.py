@@ -27,6 +27,7 @@ IN_ORDER = (
     "Failing",
     "FactoryInSetUp",
     "FactoryInSetUpTestData",
+    "InAnotherZone",
     "AfterThem",
 )
 
@@ -127,6 +128,8 @@ PASSED = {
     "Passing.test_is_skipped": "skipped",
     "LeavesATask.test_that_is_in_a_statement": "passed",
     "LeavesATask.test_that_is_in_a_block": "passed",
+    "InAnotherZone.test_uses_the_settings_of_the_class": "passed",
+    "AfterThem.test_the_settings_of_a_class_are_gone": "passed",
     "AfterThem.test_django_may_write": "passed",
 }
 """What a run must say of the tests that do not fail."""

@@ -8,10 +8,11 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 from asyncopation.drivers.base import Capabilities, PoolStats
-from asyncopation.testing import RecordingDriver
+from asyncopation.testing import RecordingDriver, rollback_driver
 from asyncopation.testing.rollback_driver import TRAITS, RollbackDriver
 from tests.support.aio import yield_to_the_loop
 from tests.support.executors.fakes import GatedDriver, LostConnection, opened_gated_driver
@@ -558,6 +559,128 @@ async def cancelled_while_the_test_ends(call: str, *args: Any) -> tuple[BaseExce
         await yield_to_the_loop()
         hold.release()
         return await task, await b.front.stop(asyncio.current_task())
+
+
+async def second_cancel_while_starting() -> tuple[BaseException | None, list[bool]]:
+    """The first one comes in the first savepoint, the second while the connection goes back to the pool."""
+    real = await opened_gated_driver()
+    returning, go_on = asyncio.Event(), asyncio.Event()
+    borrow = real.connection
+
+    @asynccontextmanager
+    async def slow_to_return() -> AsyncGenerator[Any]:
+        async with borrow() as connection:
+            try:
+                yield connection
+            finally:
+                returning.set()
+                await go_on.wait()
+
+    real.connection = slow_to_return
+    hold = real.hold_controls()
+    front = RollbackDriver("default", real, TRAITS[ENGINES["mysql"]], 0.2)
+    task = asyncio.create_task(raised_by(front.start()))
+    await hold.wait_entered()
+    task.cancel()
+    await returning.wait()
+    task.cancel()
+    await yield_to_the_loop()
+    go_on.set()
+    return await task, real.released
+
+
+async def stalled_server_at_the_end(monkeypatch: Any) -> tuple[Exception | None, list[bool]]:
+    """It answers no rollback."""
+    monkeypatch.setattr(rollback_driver, "ROLLBACK_LIMIT", 0.05)
+    async with bench("mysql") as b:
+        b.real.hold_controls()
+        async with asyncio.timeout(5):
+            return await b.front.stop(asyncio.current_task()), b.real.released
+
+
+async def statement_that_ends_late() -> tuple[Exception | None, list[str]]:
+    """A cancelled statement needs longer to end than the limit of the test: what is told, and what was sent before it
+    had ended."""
+    async with bench("mysql", 0.05) as b:
+        begun, ended = asyncio.Event(), asyncio.Event()
+        before, sent = 0, list[str]()
+
+        async def slow_to_end() -> None:
+            begun.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0.2)
+                sent.extend(b.real.control_calls[before:])
+                ended.set()
+
+        b.real.during = slow_to_end
+        task = asyncio.create_task(raised_by(b.statement()))
+        await begun.wait()
+        before = len(b.real.control_calls)
+        problem = await b.front.stop(asyncio.current_task())
+        assert ended.is_set()
+        await task
+        return problem, sent
+
+
+async def statement_that_never_ends(monkeypatch: Any) -> tuple[Exception | None, list[str]]:
+    monkeypatch.setattr(rollback_driver, "ROLLBACK_LIMIT", 0.05)
+    async with bench("mysql", 0.05) as b:
+        begun, go_on = asyncio.Event(), asyncio.Event()
+
+        async def ignores_the_cancel() -> None:
+            begun.set()
+            while not go_on.is_set():
+                with suppress(asyncio.CancelledError):
+                    await go_on.wait()
+
+        b.real.during = ignores_the_cancel
+        task = asyncio.create_task(raised_by(b.statement()))
+        await begun.wait()
+        before = len(b.real.control_calls)
+        problem = await b.front.stop(asyncio.current_task())
+        sent = b.real.control_calls[before:]
+        go_on.set()
+        await task
+        return problem, sent
+
+
+async def lost_and_not_returned() -> Exception | None:
+    """The transaction is gone, and the pool does not take the connection back."""
+    async with bench("mysql") as b:
+        assert b.front._manager is not None
+        returned = b.front._manager.__aexit__
+
+        async def refuse(*args: Any) -> None:
+            await returned(*args)
+            raise ValueError("not taken back")
+
+        b.front._manager = cast("Any", SimpleNamespace(__aexit__=refuse))
+        b.real.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
+        return await b.front.stop(asyncio.current_task())
+
+
+async def interceptor_that_queries_at_the_end() -> BaseException | None:
+    """The borrower asks a second time, for a query of its own, when leaving has begun."""
+    async with bench("mysql") as b:
+        ready = asyncio.Event()
+
+        async def run() -> None:
+            async with b.front.connection():
+                ready.set()
+                await go_on.wait()
+                await b.statement("second")
+
+        go_on = asyncio.Event()
+        task = asyncio.create_task(raised_by(run()))
+        await ready.wait()
+        stopping = asyncio.create_task(b.front.stop(asyncio.current_task()))
+        await yield_to_the_loop()
+        go_on.set()
+        error = await task
+        await stopping
+        return error
 
 
 async def use_after_the_end() -> list[BaseException | None]:

@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -75,10 +77,11 @@ _flights: dict[Key, _Flight] = {}
 _leaked: list[Key] = []
 _pins: dict[Key, weakref.WeakSet[Any]] = {}  # open pinned executors, for close()
 _pins_closed: set[asyncio.AbstractEventLoop] = set()  # close_pins ran, close() not finished
+testing = False
+"""Whether ``asyncopation.testing.rolled_back()`` was used in this process (ADR-0025). Every query asks."""
 rolled_back: set[Key] = set()
-"""Where ``asyncopation.testing.rolled_back()`` is open (ADR-0025). Empty outside tests; every query asks."""
-ended: set[asyncio.AbstractEventLoop] = set()
-"""Whose ``RollbackTestCase`` test is over. Empty outside tests too."""
+"""Where it is open."""
+_ended: set[asyncio.AbstractEventLoop] = set()  # whose RollbackTestCase test is over
 
 
 # -- configuration ---------------------------------------------------------------------------
@@ -125,8 +128,8 @@ def purge_closed_loops() -> None:
         _pins_closed.discard(loop)
     for key in [key for key in tuple(rolled_back) if key[1].is_closed()]:
         rolled_back.discard(key)
-    for loop in [loop for loop in tuple(ended) if loop.is_closed()]:
-        ended.discard(loop)
+    for loop in [loop for loop in tuple(_ended) if loop.is_closed()]:
+        _ended.discard(loop)
     for key, found in list(_entries.items()):
         if not key[1].is_closed():
             continue
@@ -178,6 +181,8 @@ def pool_stats(alias: str, loop: asyncio.AbstractEventLoop | None = None) -> Poo
 # -- a driver in front of another one (asyncopation.testing, ADR-0025) ---------------------------
 def put_in_front(alias: str, loop: asyncio.AbstractEventLoop, driver: AsyncDriver) -> None:
     """Give out ``driver`` instead of the open pool of ``(alias, loop)``, which ``close()`` then leaves alone."""
+    global testing
+    testing = True
     found = _entries[alias, loop]
     found.real, found.driver = found.driver, driver
     rolled_back.add((alias, loop))
@@ -195,14 +200,64 @@ def take_away(alias: str, loop: asyncio.AbstractEventLoop) -> Entry:
     return found
 
 
+class _Test:
+    """A test of ``RollbackTestCase``. Its Context has it, and so has what the test leaves for later: a callback of a
+    future that is done after the test, for example."""
+
+    __slots__ = ("over",)
+
+    def __init__(self) -> None:
+        self.over = False
+
+
+_test: ContextVar[_Test | None] = ContextVar("asyncopation_test", default=None)
+
+
+@contextmanager
+def of_one_test() -> Generator[None]:
+    """What begins in this block, and queries after it, raises: it would commit."""
+    test = _Test()
+    token = _test.set(test)
+    try:
+        yield
+    finally:
+        test.over = True
+        _test.reset(token)  # asgiref hands the Context on to the runner
+
+
 def end_test(loop: asyncio.AbstractEventLoop) -> None:
     """No pool is opened in ``loop`` any more: a query after the rollback would commit."""
-    ended.add(loop)
+    _ended.add(loop)
 
 
 def after_test(loop: asyncio.AbstractEventLoop) -> None:
     """The runner has gone on. ``loop`` is closed by now, unless the runner itself runs in it."""
-    ended.discard(loop)
+    _ended.discard(loop)
+
+
+def is_after_its_test(loop: asyncio.AbstractEventLoop) -> bool:
+    """Whether the caller is something that a test left behind."""
+    test = _test.get()
+    return loop in _ended or (test is not None and test.over)
+
+
+def is_given_out(alias: str, loop: asyncio.AbstractEventLoop) -> bool:
+    """Whether a query may have the open driver of ``(alias, loop)`` without a further question."""
+    if not rolled_back:
+        return not is_after_its_test(loop)
+    test = _test.get()
+    return (alias, loop) in rolled_back and (test is None or not test.over)
+
+
+def busy_outside_the_test() -> list[str]:
+    """The aliases with a statement or a block under way, in any loop, that is not rolled back."""
+    return sorted(
+        {
+            key[0]
+            for key, flight in list(_flights.items())
+            if flight.count and key not in rolled_back and not key[1].is_closed()
+        }
+    )
 
 
 def not_rolled_back(loop: asyncio.AbstractEventLoop) -> list[Entry]:
@@ -337,6 +392,7 @@ def pins_closed(loop: asyncio.AbstractEventLoop) -> bool:
 
 def reset() -> None:
     """Forget everything without closing anything (test teardown helper)."""
+    global testing
     _entries.clear()
     _server_info.clear()
     _configs.clear()
@@ -345,5 +401,6 @@ def reset() -> None:
     _pins.clear()
     _pins_closed.clear()
     rolled_back.clear()
-    ended.clear()
+    _ended.clear()
+    testing = False
     _leaked.clear()

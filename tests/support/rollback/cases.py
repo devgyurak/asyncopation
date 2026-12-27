@@ -7,7 +7,6 @@ import asyncio
 import unittest
 from contextlib import suppress
 from dataclasses import dataclass
-from functools import partial
 from typing import Any, ClassVar
 
 import pytest
@@ -17,6 +16,7 @@ import asyncopation
 from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.testing import RollbackTestCase
+from tests.support.aio import yield_to_the_loop
 from tests.support.executors.fakes import ExecEnv
 from tests.support.executors.ops import raised_by
 from tests.support.rollback.entering import is_open, query
@@ -118,21 +118,53 @@ class Ends(WithoutDjangosConnection):
         await hold.wait_entered()
         asyncio.get_running_loop().call_later(0.05, hold.release)
 
-    async def test_task_group_with_a_block(self) -> None:
-        """The group cancels its task again, while that rolls its block back."""
+    async def test_statement_that_its_group_cancels(self) -> None:
+        """The test has ended and waits for the statement when another task of the group fails."""
+        hold = self.env.default.hold_sql("slow")
+
+        async def fail() -> None:
+            await asyncio.sleep(0.05)
+            asyncio.get_running_loop().call_later(0.05, hold.release)
+            raise ValueError("another task")
+
+        async def group() -> None:
+            with suppress(ExceptionGroup):
+                async with asyncio.TaskGroup() as tasks:
+                    tasks.create_task(query(sql="slow"))
+                    await hold.wait_entered()
+                    tasks.create_task(fail())
+
+        self.task = asyncio.create_task(group())
+        await hold.wait_entered()
+
+    async def test_other_pool_that_does_not_open(self) -> None:
+        opening = asyncio.Event()
+
+        async def hang() -> None:
+            opening.set()
+            await asyncio.Event().wait()
+
+        self.env.other.open = hang
+        self.task = asyncio.create_task(asyncopation.setup(["other"]))
+        await opening.wait()
+
+    async def test_task_cancelled_twice_in_a_block(self) -> None:
+        """A second cancel comes while it rolls its block back, as from a ``TaskGroup`` around it."""
         opened = asyncio.Event()
+
+        async def cancel_again() -> None:
+            self.env.default.control_during = None
+            self.task.cancel()
+            await yield_to_the_loop()
+            self.steps.append("rolled back")
 
         async def block() -> None:
             async with asyncopation.async_atomic():
-                self.env.default.control_during = partial(asyncio.sleep, 0.01)
+                self.env.default.control_during = cancel_again
                 opened.set()
                 await asyncio.Event().wait()
 
-        async def group() -> None:
-            async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(block())
-
-        self.task = asyncio.create_task(group())
+        self.task = asyncio.create_task(block())
         await opened.wait()
 
     async def test_task_whose_last_statement_hangs(self) -> None:
@@ -229,6 +261,29 @@ class Ends(WithoutDjangosConnection):
         raise AssertionError("test")
 
 
+class FailsTwice(WithoutDjangosConnection):
+    """The test fails, and then its teardown, in a way that says something else."""
+
+    async def asyncTearDown(self) -> None:
+        if "skip" in self._testMethodName:
+            pytest.skip("teardown")
+        if "pytest_fail" in self._testMethodName:
+            pytest.fail("teardown")
+        if "cancelled_task" in self._testMethodName:
+            task = asyncio.create_task(asyncio.sleep(1))
+            task.cancel()
+            await task
+
+    async def test_skip(self) -> None:
+        raise AssertionError("test")
+
+    async def test_pytest_fail(self) -> None:
+        raise AssertionError("test")
+
+    async def test_cancelled_task(self) -> None:
+        raise AssertionError("test")
+
+
 class Skips(WithoutDjangosConnection):
     """Each says that it did not fail, and leaves something that did."""
 
@@ -249,6 +304,18 @@ class Skips(WithoutDjangosConnection):
     async def test_transaction_is_lost_for_pytest(self) -> None:
         self.env.default.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
         pytest.skip("why")
+
+    async def test_transaction_is_lost_for_an_xfail(self) -> None:
+        self.env.default.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
+        pytest.xfail("why")
+
+    async def test_pool_of_another_alias_does_not_close(self) -> None:
+        async def refuse() -> None:
+            raise ValueError("close")
+
+        await asyncopation.setup()
+        self.env.other.close = refuse
+        self.skipTest("why")
 
     async def test_task_does_not_end(self) -> None:
         async def stubborn() -> None:
@@ -345,10 +412,39 @@ async def query_between_the_rollback_and_the_end(env: ExecEnv, monkeypatch: Any)
     return await late[0], ran.sent
 
 
+class LeavesACallback(WithoutDjangosConnection):
+    """Of something that lives longer than the test: no task yet when the test ends."""
+
+    later: ClassVar[asyncio.Future[None]]
+    late: ClassVar[list[asyncio.Task[Any]]]
+
+    async def test_callback(self) -> None:
+        self.later.add_done_callback(
+            lambda _: self.late.append(asyncio.create_task(raised_by(query(sql="late"))))
+        )
+
+
+async def callback_after_a_test_on_the_same_loop(
+    env: ExecEnv,
+) -> tuple[BaseException | None, Any, list[str]]:
+    """The error of its query, what a query of the runner itself gives then, and what the callback's sent."""
+    later: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    late: list[asyncio.Task[Any]] = []
+    case = type("Case", (LeavesACallback,), {"later": later, "late": late})
+    ran = await sync_to_async(run)(env, case, "test_callback")
+    assert ran.errors == ran.failures == []
+    env.default.opened = False
+    later.set_result(None)
+    await yield_to_the_loop()
+    error = await late[0]
+    return error, await query(), [str(s.sql) for s in env.default.statements if s.sql == "late"]
+
+
 CASES: dict[str, type[WithoutDjangosConnection]] = {
     "steps": Steps,
     "ends": Ends,
     "skips": Skips,
+    "fails twice": FailsTwice,
     "hanging": type("Hanging", (Ends,), {"rollback_timeout": 0.05}),
     "both": Both,
     "all": All,

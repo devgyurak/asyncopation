@@ -14,7 +14,7 @@ block read is ever ended. Then one of the `BROKEN_CASES` follows:
 - `stream-uncaught`: a stream finds the loss (Django: `iterator()`), its error leaves the block;
 - `nested-release`: the session is read and ended inside a nested block, whose RELEASE SAVEPOINT
   finds the loss as the nested block exits normally;
-- `after-nested`: the same, with one more statement after the nested block;
+- `after-nested`: the same, with one more statement after the nested block (Oracle, whose release sends nothing);
 - `exit-commit`: no statement follows, the block exits normally (its COMMIT finds the loss);
 - `exit-rollback`: no statement follows, the block raises (its ROLLBACK finds the loss).
 

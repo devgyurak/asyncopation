@@ -113,11 +113,10 @@ test-unit: ## Unit tests (no DB)
 test-int: ## Integration tests on $ASYNCOPATION_DB (needs db-up)
 	uv run pytest tests/integration $(PYTEST_ARGS)
 
-# CI gives the two halves of this list to two jobs.
+# CI gives the two halves to two jobs: ORACLE_WRITES, and ORACLE_REST for everything else.
 ORACLE_WRITES = tests/integration/deletion tests/integration/engine tests/integration/writes
-ORACLE_REST = $(filter-out $(ORACLE_WRITES),$(patsubst %/__init__.py,%,$(wildcard tests/integration/*/__init__.py)) \
-	$(wildcard tests/integration/test_*.py))
-ORACLE_TESTS = $(ORACLE_REST) $(ORACLE_WRITES)
+ORACLE_REST = tests/integration $(addprefix --ignore=,$(ORACLE_WRITES))
+ORACLE_TESTS = tests/integration
 test-oracle: ## Integration tests on Oracle (needs oracle-up; about 40 minutes)
 	ASYNCOPATION_DB=oracle uv run pytest $(ORACLE_TESTS) $(PYTEST_ARGS)
 

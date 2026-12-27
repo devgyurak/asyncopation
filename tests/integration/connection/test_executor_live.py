@@ -8,12 +8,13 @@ from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.drivers.base import PoolStats
-from harness.settings import VENDOR
 from tests.support.backends import (
     BACKEND_TERMINATION_DIRECT_ONLY,
     CLIENT_BOUND_TO_BACKEND,
     CLIENT_OWNS_BACKEND,
     NO_SERVER_SIDE_CANCEL_ONLY,
+    NOT_ON_ORACLE,
+    ORACLE_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
     SERVER_SIDE_CANCEL_ONLY,
 )
@@ -349,14 +350,20 @@ async def test_the_pool_settles_after_a_cancelled_stream_read(broken_stream_pin)
 
 
 @BACKEND_TERMINATION_DIRECT_ONLY
-async def test_a_terminated_backend_surfaces_as_django_s_error(spy):
-    # given: python-oracledb has no class of its own for a lost connection
-    lost = {"oracle": DatabaseError}.get(VENDOR, OperationalError)
+@pytest.mark.parametrize(
+    "error_type",
+    [
+        pytest.param(OperationalError, marks=NOT_ON_ORACLE, id="operational"),
+        # python-oracledb has no class of its own for a lost connection
+        pytest.param(DatabaseError, marks=ORACLE_ONLY, id="oracle"),
+    ],
+)
+async def test_a_terminated_backend_surfaces_as_django_s_error(spy, error_type):
     # when
     outcome = await terminate_pinned_backend()
     # then
     assert outcome.terminated is True
-    assert type(outcome.next_error) is lost
+    assert type(outcome.next_error) is error_type
 
 
 @BACKEND_TERMINATION_DIRECT_ONLY

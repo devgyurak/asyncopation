@@ -129,7 +129,8 @@ counts the ROLLBACK, or COMMIT and ROLLBACK, it still tries, and on MySQL / Mari
 calls, the reconnection's setup statement; counts per backend in Decision 7); an outermost COMMIT or
 ROLLBACK that is the first to find the loss is counted on both sides, Django adding the ROLLBACK
 after a failed COMMIT and, on MySQL / MariaDB, its reconnection's setup statement; inside a
-`TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3).
+`TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3). Oracle differs after a failed COMMIT and in the
+release of a savepoint: see the amendment of 2026-12-27 in Decision 7.
 Add Hypothesis strategies when adding QuerySet features. Generated `only()`/`defer()` specs may
 be invalid (`FieldError`, same type on both sides); use `valid_deferred_specs()` when rows are needed.
 
@@ -140,7 +141,8 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 `tests/support/mysql_reference.py`, against mysqlclient). See the `differential-testing` skill.
 
 ## Backends
-Every integration test must pass on postgresql, mysql and mariadb. Backend-specific behaviour
+Every integration test must pass on postgresql, mysql, mariadb and oracle (Oracle 23 runs in CI;
+`make test-oracle` locally). Backend-specific behaviour
 is expressed with parametrize ids or separate tests marked
 `@pytest.mark.skipif(VENDOR != ..., reason=...)` - never with `if` in the test body.
 

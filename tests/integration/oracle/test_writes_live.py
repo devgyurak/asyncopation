@@ -16,9 +16,8 @@ from tests.support.oracle_writes import (
     table_of_letters,
     updated_in_batches,
 )
-from tests.support.raw import compared
 from tests.support.seeded import in_sync
-from tests.support.writes.live import CONFLICT_CASES, compare
+from tests.support.writes.live import compare
 
 
 @pytest.fixture
@@ -50,22 +49,28 @@ async def test_a_row_with_a_key_of_its_own_takes_a_long_text(letters):
 
 
 @pytest.mark.parametrize("write", ["acreate", "asave", "aupdate"])
-async def test_a_text_that_is_in_no_expression_has_any_length(async_env, writable_db, write):
+async def test_a_text_that_is_in_no_expression_may_be_longer(async_env, writable_db, write):
     # when
     stored = await stored_by(write, [LONGEST_TEXT])
     # then
     assert stored == [LONGEST_TEXT]
 
 
-@pytest.mark.parametrize("name", CONFLICT_CASES)
-async def test_the_options_for_conflicts_are_refused_as_by_django(async_env, writable_db, name):
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("bulk-deferred", "This database backend does not support ignoring conflicts."),
+        ("bulk-ignore-conflicts", "This database backend does not support ignoring conflicts."),
+        ("bulk-update-conflicts", "This database backend does not support updating conflicts."),
+    ],
+)
+async def test_the_options_for_conflicts_are_refused_as_by_django(
+    async_env, writable_db, name, text
+):
     # when
     pair = await compare(name)
     # then
-    error, text = pair.ours.error or ("", "")
-    assert pair.ours.error == pair.django.error
-    assert error == "NotSupportedError"
-    assert text.startswith("This database backend does not support")
+    assert pair.ours.error == pair.django.error == ("NotSupportedError", text)
     assert pair.ours.rows == pair.django.rows == pair.before
 
 
@@ -79,7 +84,7 @@ async def test_a_missing_parent_fails_at_the_end_of_the_block(async_env, writabl
     assert (ours.rows_left, ours.hooks) == (False, [])
 
 
-async def test_a_child_that_is_left_fails_at_the_end_with_an_error_of_django_s_own(
+async def test_a_child_that_is_left_raises_the_driver_s_error_in_django_and_django_s_in_ours(
     async_env, writable_db
 ):
     # when
@@ -88,7 +93,16 @@ async def test_a_child_that_is_left_fails_at_the_end_with_an_error_of_django_s_o
     assert django.at_the_end_of_the_block == ("oracledb.DatabaseError", "ORA-02091 ORA-02292")
     assert ours.at_the_end_of_the_block == ("DatabaseError", "ORA-02091 ORA-02292")
     assert ours.at_the_statement is django.at_the_statement is None
-    assert (ours.rows_left, ours.hooks, ours.goes_on) == (False, [], django.goes_on)
+    assert ours.rows_left is django.rows_left is False
+    assert ours.goes_on == django.goes_on
+
+
+async def test_a_hook_of_a_refused_commit_runs_later_in_django_only(async_env, writable_db):
+    # when: another block follows, on the same connection of Django
+    django, ours = await failures("child-left")
+    # then: Django does not roll back after the driver's error, and so keeps the hook
+    assert (django.hooks, django.hooks_later) == ([], ["ran"])
+    assert (ours.hooks, ours.hooks_later) == ([], [])
 
 
 async def test_a_refused_commit_is_followed_by_a_rollback_of_ours_only(async_env, writable_db):
@@ -107,6 +121,9 @@ async def test_a_refused_commit_is_followed_by_a_rollback_of_ours_only(async_env
         ("more-composite-keys-than-a-list-takes", ("DatabaseError", "ORA-00906")),
         ("longest-text-in-new-rows", ("DatabaseError", "ORA-01461")),
         ("longest-text-in-rows", ("DatabaseError", "ORA-01461")),
+        ("one-byte-too-many", ("DatabaseError", "ORA-01461")),
+        ("too-many-bytes-in-few-characters", ("DatabaseError", "ORA-01461")),
+        ("raw-deletion-that-returns-rows", ("DatabaseError", "ORA-00925")),
     ],
 )
 async def test_a_refused_write_has_the_error_of_django(async_env, writable_db, name, error):
@@ -117,7 +134,7 @@ async def test_a_refused_write_has_the_error_of_django(async_env, writable_db, n
     assert (ours.at_the_statement, ours.rows_left, ours.hooks) == (error, False, [])
 
 
-async def test_a_row_with_a_key_of_its_own_takes_no_text_of_any_length(letters):
+async def test_a_row_with_a_key_of_its_own_refuses_a_longer_text(letters):
     # when: its INSERT returns no column, so Django writes the text in an expression
     django, ours = await failures("longest-text-with-a-key-of-its-own")
     # then
@@ -130,13 +147,6 @@ async def test_more_composite_keys_than_a_list_takes_are_updated_in_batches(asyn
     django, ours, stored = await updated_in_batches(1000)
     # then
     assert django == ours == stored == MORE_THAN_A_LIST
-
-
-async def test_a_raw_deletion_that_returns_rows_fails_as_in_django(async_env, writable_db):
-    # when: Oracle wants variables for the rows (`INTO`)
-    ours, django = await compared("delete")
-    # then
-    assert ours.error == django.error == "DatabaseError"
 
 
 async def test_a_deletion_takes_more_keys_than_one_list(many_authors):

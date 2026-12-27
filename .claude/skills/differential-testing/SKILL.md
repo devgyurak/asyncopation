@@ -53,7 +53,8 @@ Asyncopation must give identical snapshots on every backend.
   later calls, the reconnection's setup statement; counts per backend in Decision 7); an outermost
   COMMIT or ROLLBACK that is the first to find the loss is counted on both sides, Django adding the
   ROLLBACK after a failed COMMIT and, on MySQL / MariaDB, its reconnection's setup statement; inside
-  a `TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3). Counts only,
+  a `TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3); Oracle differs after a
+  failed COMMIT and in the release of a savepoint (Decision 7, amended 2026-12-27). Counts only,
   never SQL text (placeholders and savepoint text differ).
 - `evaluators.py` - `ASYNCOPATION` (the subject) and `REFERENCE` (Django core async API; used
   for the harness self-check; `counted_in_thread=True`).

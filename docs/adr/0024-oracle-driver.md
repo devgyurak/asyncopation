@@ -167,14 +167,16 @@ Not looked into further: values and errors would have to be matched with those o
     Text columns take NULL: Django creates them nullable on Oracle. A connection that the server closed is usually a `DatabaseError` (ADR-0003
     Decision 4), where the other databases give `OperationalError`. The classes are Django's with one deliberate difference: when a COMMIT fails for
     another reason than `ORA-02291` or `ORA-00001`, Django lets the driver's own `oracledb.DatabaseError` or `oracledb.InterfaceError` through,
-    which `except django.db.DatabaseError` does not catch; ours is `django.db.DatabaseError` (ADR-0003 Decision 4).*
+    which `except django.db.DatabaseError` does not catch; ours is `django.db.DatabaseError` (ADR-0003 Decision 4).
+    Two things follow from it: we send a ROLLBACK then and Django sends none (ADR-0005 Decision 7), and Django keeps the `on_commit()` hooks of the
+    failed block and runs them after the next block that commits on that connection, while ours are dropped with the block.*
     *Amended 2026-12-27 (#157, PR #166), long texts, measured on 23.26, the same for Django and for us: a text of more than 32,767 bytes fails with
     `ORA-01461` where the SQL has it in an expression: in `abulk_create()` (`TO_NCLOB(...)`), in `abulk_update()` (`CASE WHEN`), and in `asave()` and
     `acreate()` of a model whose INSERT returns no column, as one with a key of its own or the child table of a multi-table model (the last by
     reading). It is stored by `aupdate()` with a plain value and by `asave()` and `acreate()` of a model with an automatic key. JSON and binary values
     were not measured. A temporary LOB (`createlob()`) as the parameter worked in every form, up to 200,000 characters. We do not use it: it needs
     further calls to the server for each value, and the limit is Django's.*
-11. **One deliberate difference** in what works (Decision 10 has those in LOB values and in the class of a failed COMMIT): a forward foreign key prefetch with more than 1000 keys works where Django 6.1.4 fails: measured on 23.26, by
+11. **One deliberate difference** in what works (Decision 10 has those in LOB values and after a failed COMMIT): a forward foreign key prefetch with more than 1000 keys works where Django 6.1.4 fails: measured on 23.26, by
     reading from 23.4 on (`supports_tuple_lookups`). Our key filter (`KeyIn`, `_django/lookups.py`) writes lists of at most `max_in_list_size()`
     keys joined with `OR`, in the same single statement, so the number of queries stays Django's. Up to 1000 keys, and on other databases, the SQL
     does not change. A `pk__in` the project writes itself goes through Django's compiler and fails as it does there.
@@ -237,9 +239,9 @@ They are written into those ADRs by the pull request that brings the code, and d
   (`tests/unit/drivers/test_oracle_driver.py`, `test_oracle_build_config.py`). On a server: cancels of `RETURNING ... INTO`, and of a query that fails after some rows, leave no wrong
   answer (`tests/integration/oracle/test_cancel_live.py`).
 - *Added 2026-12-27 (#157, PR #166):* the write, deletion, transaction and connection tests of the other databases run on Oracle, those with a stream
-  left open included. Left out is what Oracle or Django does not have there: the options for conflicts and `explain()`, which Django refuses, a raw
-  `DELETE ... RETURNING`, which gives no rows, and the tests of another driver's own behaviour. `tests/integration/oracle/test_writes_live.py` checks that
-  long texts are stored unchanged, and compares the refused writes of Decisions 10 and 11 with Django's. `tests/integration/test_query_capture.py` has
+  left open included, except for the tests of another driver's own behaviour. What Django or the server refuses there has the error of Django: the options
+  for conflicts, `explain()` and a raw `DELETE ... RETURNING`. `tests/integration/oracle/test_writes_live.py` checks that long texts are stored
+  unchanged, and compares the refused writes of Decisions 10 and 11 with Django's. `tests/integration/test_query_capture.py` has
   the lost connection and the refused release.
 - No reference cycle keeps the locals of the caller alive after an error, as for the other drivers.
 - E2E on Oracle, and a benchmark against Django's ORM.

@@ -343,7 +343,7 @@ class Capabilities:  # driver/runtime facts only - never SQL shape
   a killed connection raises `OperationalError` and is not returned to the pool.
   *Clarified 2026-12-25 by [ADR-0015](0015-connection-proxies.md) (#89, PR #111): on a direct connection; behind PgBouncer it can raise
   `InternalError`, and the connection is discarded all the same.*
-  *Clarified 2026-12-27 (#157, PR #166): on Oracle NULL in an UPDATE and a killed connection raise `DatabaseError` (ADR-0024 Decision 10).*
+  *Amended 2026-12-27 (#157, PR #166): on Oracle NULL in an UPDATE and a killed connection raise `DatabaseError` (ADR-0024 Decision 10).*
 - *Amended 2026-11-24 (#2, PR #46):* integration: `server_side_binding=True` statements and streams
   behave like the sync backend (values, cursors, withhold)
 - *Amended 2026-11-24 (#3, PR #45): new Validation items:* the A104 table in `tools/guards/reexports.py` lists every psycopg name the installed Django's PostgreSQL, MySQL and PostGIS modules bind (drift test), and `mogrify` of a Django module appears nowhere in `src`.

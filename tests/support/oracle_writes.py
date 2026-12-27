@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ from harness.catalog.models import Author, Book, BookEdition, Comment
 from tests.support.capture.counts import fresh_capture
 from tests.support.capture.parity import shape
 from tests.support.oracle_reads import LONG, MORE_THAN_A_LIST
+from tests.support.raw import CASES_RETURNING
 from tests.support.seeded import in_sync
 from tests.support.transaction.live_sql import ALIAS, current, error_class
 
@@ -35,7 +37,7 @@ def _error(exc: Exception) -> Error:
 
 # -- long texts --------------------------------------------------------------------------------------
 # A bind of up to 4000 bytes is an ordinary text for Django, a longer one a CLOB, which python-oracledb sends as a text too.
-LONG_TEXTS = ["short", "x" * 4000, "x" * 4001, "가" * 1334, "가" * 4001, "x" * 32767]
+LONG_TEXTS = ["short", "x" * 4000, "x" * 4001, "가" * 1334, "가" * 4001, "가" * 10922, "x" * 32767]
 LONGEST_TEXT = "é😀" * 20000
 """Longer than a text may be in an expression."""
 FIRST_OBJECT = 10_000_000  # no row of the seed has such an `object_id`
@@ -127,7 +129,7 @@ with isolate_apps():
 
         class Meta:
             app_label = "catalog"
-            db_table = "asyncopation_letter"
+            db_table = f"asyncopation_letter_{uuid.uuid4().hex[:8]}"  # a run that was stopped leaves its own
 
         def __str__(self) -> str:
             return self.code
@@ -161,6 +163,9 @@ class Failure:
     rows_left: bool
     """Whether the block changed anything."""
     hooks: list[str]
+    """The hooks that ran when the block had ended."""
+    hooks_later: list[str]
+    """The same, after one more block without a hook."""
     goes_on: int
     """What the next statement answers."""
     calls: list[str] = field(compare=False)
@@ -187,6 +192,11 @@ DJANGO_S: dict[str, Callable[[], Any]] = {
     "longest-text-in-new-rows": lambda: Comment.objects.bulk_create(
         _comments([LONGEST_TEXT, "short"])
     ),
+    "one-byte-too-many": lambda: Comment.objects.bulk_create(_comments(["x" * 32768, "short"])),
+    "too-many-bytes-in-few-characters": lambda: Comment.objects.bulk_create(
+        _comments(["가" * 10923, "short"])
+    ),
+    "raw-deletion-that-returns-rows": lambda: list(CASES_RETURNING["delete"].django()),
     "longest-text-in-rows": lambda: Comment.objects.bulk_update(_with_the_longest_text(), ["body"]),
     "longest-text-with-a-key-of-its-own": lambda: Letter(code="long", body=LONGEST_TEXT).save(),
 }
@@ -216,6 +226,9 @@ OURS: dict[str, Callable[[], Awaitable[Any]]] = {
         _editions(), ["isbn"]
     ),
     "longest-text-in-new-rows": lambda: _created_in_bulk([LONGEST_TEXT, "short"]),
+    "one-byte-too-many": lambda: _created_in_bulk(["x" * 32768, "short"]),
+    "too-many-bytes-in-few-characters": lambda: _created_in_bulk(["가" * 10923, "short"]),
+    "raw-deletion-that-returns-rows": lambda: CASES_RETURNING["delete"].ours().alist(),
     "longest-text-in-rows": _longest_text_in_rows,
     "longest-text-with-a-key-of-its-own": lambda: asave(Letter(code="long", body=LONGEST_TEXT)),
 }
@@ -246,7 +259,11 @@ def _django_s_failure(name: str) -> Failure:
         except Exception as exc:
             end = _error(exc)
     calls = [shape(query["sql"]) for query in captured]
-    return Failure(statement, end, _rows() != before, hooks, Book.objects.count(), calls)
+    ran = list(hooks)
+    changed, count = _rows() != before, Book.objects.count()
+    with transaction.atomic():
+        pass
+    return Failure(statement, end, changed, ran, hooks, count, calls)
 
 
 async def _our_failure(name: str) -> Failure:
@@ -264,8 +281,11 @@ async def _our_failure(name: str) -> Failure:
         except Exception as exc:
             end = _error(exc)
     calls = [shape(query.sql) for query in captured]
-    changed = await in_sync(_rows) != before
-    return Failure(statement, end, changed, hooks, await Book.aobjects.acount(), calls)
+    ran = list(hooks)
+    changed, count = await in_sync(_rows) != before, await Book.aobjects.acount()
+    async with async_atomic():
+        pass
+    return Failure(statement, end, changed, ran, hooks, count, calls)
 
 
 async def failures(name: str) -> tuple[Failure, Failure]:

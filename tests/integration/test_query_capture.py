@@ -128,7 +128,6 @@ _MYSQL_FAMILY_COUNTS = {
     "later-statement": (7, 3),
     "stream-uncaught": (5, 3),
     "nested-release": (7, 4),
-    "after-nested": (7, 4),
     "exit-commit": (5, 3),
     "exit-rollback": (4, 3),
 }
@@ -139,7 +138,6 @@ BROKEN_COUNTS = {
         "later-statement": (5, 3),
         "stream-uncaught": (4, 3),
         "nested-release": (5, 4),
-        "after-nested": (5, 4),
         "exit-commit": (4, 3),
         "exit-rollback": (3, 3),
     },
@@ -166,7 +164,6 @@ _MYSQL_FAMILY_SHAPES = {
     "later-statement": ["BEGIN", "SELECT", "NONE", "NONE", "COMMIT", "ROLLBACK", "SET"],
     "stream-uncaught": ["BEGIN", "SELECT", "NONE", "ROLLBACK", "SET"],
     "nested-release": ["BEGIN", "SAVEPOINT", "SELECT", "NONE", "NONE", "ROLLBACK", "SET"],
-    "after-nested": ["BEGIN", "SAVEPOINT", "SELECT", "NONE", "NONE", "ROLLBACK", "SET"],
     "exit-commit": ["BEGIN", "SELECT", "COMMIT", "ROLLBACK", "SET"],
     "exit-rollback": ["BEGIN", "SELECT", "ROLLBACK", "SET"],
 }
@@ -177,7 +174,6 @@ DJANGO_BROKEN_SHAPES = {
         "later-statement": ["BEGIN", "SELECT", "SELECT", "COMMIT", "ROLLBACK"],
         "stream-uncaught": ["BEGIN", "SELECT", "DECLARE", "ROLLBACK"],
         "nested-release": ["BEGIN", "SAVEPOINT", "SELECT", "RELEASE SAVEPOINT", "ROLLBACK"],
-        "after-nested": ["BEGIN", "SAVEPOINT", "SELECT", "RELEASE SAVEPOINT", "ROLLBACK"],
         "exit-commit": ["BEGIN", "SELECT", "COMMIT", "ROLLBACK"],
         "exit-rollback": ["BEGIN", "SELECT", "ROLLBACK"],
     },
@@ -206,17 +202,15 @@ DJANGO_BROKEN_SHAPES = {
 # sent, a later call is refused before any event); a COMMIT or ROLLBACK that finds it first is
 # sent and counted, failed.
 _AT_THE_STATEMENT = (["BEGIN", "SELECT", "SELECT"], ["SELECT"])
-_AT_THE_RELEASE = (
-    ["BEGIN", "SAVEPOINT", "SELECT", "RELEASE SAVEPOINT"],
-    ["RELEASE SAVEPOINT"],
-)
 _OUR_BROKEN = {
     "statement-uncaught": _AT_THE_STATEMENT,
     "statement-caught": _AT_THE_STATEMENT,
     "later-statement": _AT_THE_STATEMENT,
     "stream-uncaught": _AT_THE_STATEMENT,
-    "nested-release": _AT_THE_RELEASE,
-    "after-nested": _AT_THE_RELEASE,
+    "nested-release": (
+        ["BEGIN", "SAVEPOINT", "SELECT", "RELEASE SAVEPOINT"],
+        ["RELEASE SAVEPOINT"],
+    ),
     "exit-commit": (["BEGIN", "SELECT", "COMMIT"], ["COMMIT"]),
     "exit-rollback": (["BEGIN", "SELECT", "ROLLBACK"], ["ROLLBACK"]),
 }
@@ -247,7 +241,6 @@ _BROKEN_ERRORS = {
     "later-statement": ("OperationalError", "TransactionManagementError"),
     "stream-uncaught": ("OperationalError", "OperationalError"),
     "nested-release": ("OperationalError", "OperationalError"),
-    "after-nested": ("OperationalError", "OperationalError"),
     "exit-commit": ("OperationalError", "OperationalError"),
     "exit-rollback": ("ScenarioError", "ScenarioError"),
 }

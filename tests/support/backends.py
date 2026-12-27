@@ -53,6 +53,7 @@ JSON_CONTAINS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Django refuses contains and contained_by of a JSONField"
 )
 ORACLE_ONLY = pytest.mark.skipif(VENDOR != "oracle", reason="what only Oracle does")
+NOT_ON_ORACLE = pytest.mark.skipif(VENDOR == "oracle", reason="Oracle does it in its own way")
 RELEASES_SAVEPOINTS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Oracle has no RELEASE SAVEPOINT, and Django refuses none there"
 )

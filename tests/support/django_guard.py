@@ -24,6 +24,7 @@ from asyncopation import (
 )
 from asyncopation.connection import configure, django_guard, registry
 from asyncopation.connection.executor import block_open
+from asyncopation.testing import rolled_back
 
 WRITE = "INSERT INTO t (n) VALUES (1)"
 READ = 'SELECT COUNT(*) FROM "t"'
@@ -211,6 +212,42 @@ async def _in_a_task_that_outlives_the_permission(beside: Beside, sql: str) -> R
         return await task
 
 
+async def _in_a_test(beside: Beside, sql: str) -> Ran:
+    async with rolled_back():
+        return await beside.execute(sql)
+
+
+async def _in_another_context_during_a_test(beside: Beside, sql: str) -> Ran:
+    """As a fixture and its test, which share no Context."""
+    async with rolled_back():
+        return await asyncio.create_task(beside.execute(sql), context=contextvars.Context())
+
+
+async def _allowed_in_a_test(beside: Beside, sql: str) -> Ran:
+    async with rolled_back():
+        with allow_django_connection():
+            return await beside.execute(sql)
+
+
+async def _after_a_test(beside: Beside, sql: str) -> Ran:
+    async with rolled_back():
+        pass
+    return await beside.execute(sql)
+
+
+async def _between_the_tests_of_a_class(beside: Beside, sql: str) -> Ran:
+    with django_guard.as_if_in_a_block(["default"]), django_guard.as_if_in_a_block(["default"]):
+        pass
+    with django_guard.as_if_in_a_block(["default"]):
+        return await beside.execute(sql)
+
+
+async def _after_a_class_of_tests(beside: Beside, sql: str) -> Ran:
+    with contextlib.suppress(ValueError), django_guard.as_if_in_a_block(["default"]):
+        raise ValueError
+    return await beside.execute(sql)
+
+
 PLACES: dict[str, Callable[[Beside, str], Any]] = {
     "in the block": _in_the_block,
     "in a savepoint": _in_a_savepoint,
@@ -225,6 +262,12 @@ PLACES: dict[str, Callable[[Beside, str], Any]] = {
     "after overlapping uses": _after_overlapping_uses,
     "after a write-back of the permission": _after_a_write_back,
     "in a task that outlives the permission": _in_a_task_that_outlives_the_permission,
+    "in a test": _in_a_test,
+    "in another Context during a test": _in_another_context_during_a_test,
+    "allowed in a test": _allowed_in_a_test,
+    "after a test": _after_a_test,
+    "between the tests of a class": _between_the_tests_of_a_class,
+    "after a class of tests": _after_a_class_of_tests,
 }
 
 

@@ -4,7 +4,7 @@ import pytest
 from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation.connection import close, configure, registry, setup
-from asyncopation.connection.lifecycle import ensure_driver
+from asyncopation.connection.lifecycle import configure_if_changed, ensure_driver
 from tests.support.lifecycle.fakes import (
     PG_ENGINE,
     POSTGIS_ENGINE,
@@ -65,6 +65,33 @@ def test_configure_again_picks_up_a_renamed_database(fake):
     configure()
     # then
     assert fake.recorder.last_prepare("default").name == "renamed_db"
+
+
+def test_configure_if_changed_keeps_an_unchanged_configuration(configured):
+    # given
+    before = len(configured.recorder.prepares)
+    # when
+    configure_if_changed()
+    # then
+    assert len(configured.recorder.prepares) == before
+
+
+@pytest.mark.parametrize("change", ["host", "use_tz", "time_zone", "alias_added"])
+def test_configure_if_changed_prepares_the_databases_again(configured, settings, change):
+    # given
+    before = len(configured.recorder.prepares)
+    apply_change(configured, settings, change)
+    # when
+    configure_if_changed()
+    # then
+    assert len(configured.recorder.prepares) > before
+
+
+def test_configure_if_changed_configures_what_was_never_configured(fake):
+    # when
+    configure_if_changed()
+    # then
+    assert set(registry.configs()) == {"default", "other"}
 
 
 async def test_configure_with_an_open_driver_raises_runtime_error(opened):

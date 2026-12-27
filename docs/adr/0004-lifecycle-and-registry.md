@@ -14,6 +14,7 @@
 - Amended: 2026-12-25 (#115, PR #128) - Decision 5 (the asyncmy driver ends the borrows that wait for a connection before it waits for the borrowed ones); direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-25 (#8, PR #116) - Implementation note (the pool sizes are decided in ADR-0001 Decision 8); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-27 (#157, PR #164) - Decision 3 (the tasks of the Oracle driver, the time limit of its `open()`), Decision 5 (its bounded close) and Decision 6 (its counters); approved by: maintainer (@devgyurak), 2026-12-27, as far as ADR-0024 (PR #162) decides it; the time limit of `open()` (Decision 3), the times of the logoff and of the last wait and the cancel after it (Decision 5), and what the counters count (Decision 6): maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #165); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-27 (#158, PR #168) - Decision 5 (`close()` keeps an entry that `rolled_back()` holds) and Decision 6 (the driver of an entry can be exchanged for a test); decided by [ADR-0025](0025-test-rollback.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #168); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0025, 2026-12-27, required changes applied)
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -139,12 +140,19 @@ Prior art:
    idle ones off (0.5 s each), terminates what is left, and waits up to 5 s for the tasks of Decision 3; those left are cancelled and
    get 0.5 s more. A connection that a borrow is opening meanwhile is not waited for: it is closed when the server
    answers, at the latest after the `timeout` of that borrow. With ten idle connections that is at most about 15.5 s, which `asyncopation.close(timeout)` does not shorten.*
+   *Amended 2026-12-27 (#158, PR #168): an entry that `asyncopation.testing.rolled_back()` holds stays: `close()` waits and refuses new queries
+   as before, but keeps its driver, and a later query or `setup()` goes on in the transaction of the test (ADR-0025 Decision 10).*
 6. **Registry:** process-global, owned by `asyncopation.connection`, keyed by `(alias, loop)` for
    drivers/pools and by `alias` for server info. Never in a contextvar (the transient `compile_scope` swap of ADR-0008 uses asgiref's contextvar-backed storage but carries no state across an `await`), never populated at import.
    It exposes read-only pool stats per entry (in use / idle / waiting) for tests and metrics.
    *Amended 2026-11-25 (#7, PR #70): `waiting` means different things per driver: psycopg_pool counts requests queued for a connection; the asyncmy driver counts acquires in progress, which includes a task that is itself opening a new connection. `in_use` is `size - idle` for both, so it also counts connections still opening. Tests wait for the pool to settle; the `PoolStats` docstring says the same.*
    *Amended 2026-12-27 (#157, PR #164): the Oracle driver counts as asyncmy's does: `waiting` is every acquire in progress, and `in_use` includes the
    connections that are being opened or checked.*
+   *Amended 2026-12-27 (#158, PR #168): for the time of a test, `rolled_back()` puts a driver of its own in front of the one of an entry (`put_in_front()`,
+   `take_away()`). While one is there, a query on another configured alias, or on the same alias from another loop, raises `RuntimeError` (ADR-0025 Decision 1). What was in flight on
+   the exchanged driver does not count after it. Outside tests two things change: when a `close()` is itself interrupted, the pools that it did not reach stay registered, open, where
+   they were forgotten before; and a cancel that comes in the moment in which `open()` of a driver has succeeded closes that pool again: nobody had it, and it stayed open. A `setup()` that fails during a test leaves the pool that the test uses to `rolled_back()`, which closes it (Decision 3). A block that a test left open is over with the test (`PinnedExecutor.retire()`). The driver of `rolled_back()` is also the third place that may start tasks (async-correctness rule 6): each call runs in one of its own, which the
+   borrower waits for, so a failed statement and its undo are never separated by a cancel.*
 7. **ASGI lifespan wrapper:** `asyncopation.connection.asgi.LifespanApp(django_asgi_app)` handles
    the `lifespan` scope (setup on startup, close on shutdown) and delegates `http` to Django.
    *Amended 2026-11-25 (#5, PR #52): the public surface is `LifespanApp(app)` only. It consumes

@@ -251,6 +251,18 @@ async def statements_running(marker: str) -> int:
     return int(await admin_scalar(sql, (f"%{marker}%",)))
 
 
+async def waits_for_a_lock(backend: int) -> bool:
+    """Whether the server session (`backend_id`) waits for a row that another transaction changed."""
+    if IS_ORACLE:
+        return await oracle_admin.oracle_session_waits(backend)
+    if IS_MYSQL_FAMILY:
+        from tests.support import mysql_env
+
+        return await mysql_env.waits_for_a_row_lock(backend)
+    sql = "SELECT COUNT(*) FROM pg_stat_activity WHERE pid = %s AND wait_event_type = 'Lock'"
+    return bool(await admin_scalar(sql, (backend,)))
+
+
 async def backend_ends(backend: int, *, within: float = SESSIONS_SETTLE_WITHIN) -> bool:
     """True once the server session is gone, False when it is still there after `within` s."""
     if IS_ORACLE:

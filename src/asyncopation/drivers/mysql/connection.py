@@ -361,6 +361,9 @@ class MySQLConnection:
     async def rollback_to_savepoint(self, sid: str) -> None:
         await self.execute(f"ROLLBACK TO SAVEPOINT {_quote(sid)}", None)
 
+    async def discard(self) -> None:
+        self._abort()
+
     # ------------------------------------------------------------------ plumbing
     async def _resume_transaction(self) -> None:
         """Keep Django's ``autocommit = False`` semantics inside ``begin()``.

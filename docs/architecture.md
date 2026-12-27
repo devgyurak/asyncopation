@@ -36,7 +36,8 @@ change for another reason is compiled every time.
 ADR-0016 ([Django's own connection inside an open block](adr/0016-django-connection-guard.md)): `configure()` puts a
 check in front of every statement of Django's connections (`_django.guard` hooks it in through `connection_created`,
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
-lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. It originates no statement
+lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. In tests an alias that `rolled_back()` holds, and those of a `RollbackTestCase`
+class, count like one with an open block, in the whole process (ADR-0025 Decision 8). It originates no statement
 and reads no `django.db.connections`.
 ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118): the materializer builds the
 instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field
@@ -84,7 +85,7 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | - | `asyncopation.errors` | public exceptions of our own (`ConcurrentQueryError`, `SyncEvaluationError`); imports nothing (an import-linter contract keeps it free of `asyncopation` layers, a subprocess import test of Django and the drivers), so `import asyncopation` stays light; re-exported at the package root | import anything |
 | 10 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
 | 10 | `asyncopation.asgi` | `get_asgi_application()`: Django's ASGI entry point with our handler (entry module: nothing imports it; [ADR-0018](adr/0018-asgi-handler.md)) | - |
-| 9 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | use executors, drivers or monkeypatching to capture |
+| 9 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported); `rolled_back()` and `RollbackTestCase` ([ADR-0025](adr/0025-test-rollback.md)): a driver in front of the real one, which holds one connection with an open transaction and turns the borrowers' transactions into savepoints | use executors, drivers or monkeypatching to capture |
 | 8 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), `AsyncRawQuerySet` (`raw()`; [ADR-0022](adr/0022-raw-queries.md)), `declare()` / `Param` (`query.declared`; ADR-0020), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)); `query.contenttypes.aprime_content_types` (re-exported lazily by the package root, never imported by `asyncopation.query` itself) plans with `_django.contenttypes`, evaluates with `engine.evaluate.evaluate_list` and fills Django's ContentType cache ([ADR-0012](adr/0012-content-type-cache-priming.md)) | fall through to Django's `sync_to_async` methods |
 | 7 | `asyncopation.relations` | the writes of Django's related managers, `aadd()`, `aremove()`, `aclear()`, `aset()` and the many-to-many `acreate()` family (`relations.many`, `relations.reverse`; `relations.api` tells the managers apart), composed of the entry functions of `writes` and `deletion` ([ADR-0021](adr/0021-related-manager-writes.md), #129) | port what `writes` or `deletion` has |
 | 6 | `asyncopation.deletion` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
@@ -359,7 +360,8 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 types; `drivers/errors.py` ports Django's `DatabaseErrorWrapper` mapping
 (its functions drop every reference to the error they raise, so a dropped error frees the caller's
 frames at once: ADR-0003 Decision 4). A driver connection
-behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contract.md)):
+behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contract.md)). `discard()` closes one, also
+under a statement of another task; only `rolled_back()` needs it:
 
 - **PostgreSQL** (`drivers/postgresql`): `psycopg_pool.AsyncConnectionPool` created `open=False` and
   opened in `open()`; every physical connection gets Django's adapters template (via
@@ -705,7 +707,8 @@ server info by alias, read-only `PoolStats` and the in-flight statement counter 
 executors, `connection.executor`); `lifecycle.ensure_driver(alias)` is the single open path (build -> `open()` ->
 probe -> inject, under a per-`(alias, loop)` lock) shared by `setup()` and the lazy fallback;
 `close(timeout)` refuses new opens, waits for in-flight statements, open pin blocks and streams, closes the current loop's
-drivers and keeps the server info; an open fails closed when `DATABASES` changed after `configure()`
+drivers and keeps the server info; for a test, `asyncopation.testing.rolled_back()` exchanges the driver of an entry for its own (`registry.put_in_front()` /
+`take_away()`, ADR-0025): `close()` keeps such an entry, and until it is left `ensure_driver` refuses the other configured aliases and other loops, also those that were waiting for a pool to open; an open fails closed when `DATABASES` changed after `configure()`
 (the test runner's rename: call `asyncopation.configure()` again); whether
 `django.contrib.postgres` is installed is also fixed at `configure()` (a later `INSTALLED_APPS`
 change needs `asyncopation.configure()` again, ADR-0003 Decision 2); `setup()` opens only aliases with

@@ -132,6 +132,10 @@ class OracleConnection:
     async def rollback_to_savepoint(self, sid: str) -> None:
         await self._command(f"ROLLBACK TO SAVEPOINT {quote_name(sid)}")
 
+    async def discard(self) -> None:
+        if self._session is not None:
+            self._session.terminate()
+
     # ------------------------------------------------------------------ plumbing
     async def _command(self, sql: str) -> None:
         cursor = self._cursor()

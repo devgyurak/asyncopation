@@ -73,6 +73,7 @@ modules = [
     "django.db.models",
     "django.db.models.functions",
     "django.db.models.signals",
+    "django.test",
     "django.dispatch",
 ]
 

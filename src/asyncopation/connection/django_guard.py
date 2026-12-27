@@ -3,7 +3,8 @@
 ``obj.asave()``, ``objects.acreate()``, ``book.tags.aadd()``, a synchronous signal receiver: they run on Django's
 connection, so a block neither contains nor rolls back what they write. ``install()`` puts a check in front of every
 statement of Django's connections. Inside an open block of the same database a write or a row lock
-raises ``TransactionEscapeError`` before it is sent, and a read warns.
+raises ``TransactionEscapeError`` before it is sent, and a read warns. A test that rolls back counts as a block
+(ADR-0025 Decision 8), for the whole process: a fixture and its test do not share a Context.
 """
 
 from __future__ import annotations
@@ -12,15 +13,17 @@ import contextlib
 import contextvars
 import os
 import warnings
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Generator, Iterable
 from typing import Any, NoReturn
 
 from asyncopation._django import guard as dg
+from asyncopation.connection import registry
 from asyncopation.connection.executor import block_open
 from asyncopation.connection.statements import statement_kind, table_read
 from asyncopation.errors import TransactionEscapeError, TransactionEscapeWarning
 
-__all__ = ["allow_django_connection", "install"]
+__all__ = ["allow_django_connection", "as_if_in_a_block", "install"]
 
 
 class _Permit:
@@ -57,8 +60,8 @@ Context, and Django writes copies of it back. An entry that such a write-back br
 
 _OUR_FILES = os.path.join(os.path.dirname(os.path.dirname(__file__)), "")
 _WHERE = (
-    "inside an open transaction of asyncopation (an async_atomic block, or a method that opens one:"
-    " adelete(), aget_or_create(), aupdate_or_create())"
+    "inside an open transaction of asyncopation (an async_atomic block, a method that opens one:"
+    " adelete(), aget_or_create(), aupdate_or_create(), or a test with rolled_back() or RollbackTestCase)"
 )
 _ADVICE = (
     "Use asave(obj), adelete(obj), aobjects or aq(...) instead. If it is meant to run outside the"
@@ -80,6 +83,30 @@ def allow_django_connection() -> contextlib.AbstractContextManager[None]:
     return _Permit()
 
 
+_test_classes: Counter[str] = Counter()  # alias -> how many RollbackTestCases are being run
+# ``registry.reset()`` leaves it alone: it belongs to the classes that the runner has under way.
+
+
+@contextlib.contextmanager
+def as_if_in_a_block(aliases: Iterable[str]) -> Generator[None]:
+    """Check Django's connections to ``aliases`` as inside a block, in every thread: what ``setUpTestData()`` writes
+    would not be seen by the tests of a ``RollbackTestCase``."""
+    counted = Counter(aliases)
+    _test_classes.update(counted)
+    try:
+        yield
+    finally:
+        _test_classes.subtract(counted)
+
+
+def _in_a_transaction(alias: str) -> bool:
+    return (
+        block_open(alias)
+        or _test_classes[alias] > 0
+        or (bool(registry.rolled_back) and registry.is_rolled_back(alias))
+    )
+
+
 def install() -> None:
     """Check the statements of the connections Django opens from now on; again is a no-op."""
     dg.wrap_statements(_checked)
@@ -89,7 +116,7 @@ def _checked(
     execute: Callable[..., Any], sql: Any, params: Any, many: bool, context: dict[str, Any]
 ) -> Any:
     alias = context["connection"].alias
-    if block_open(alias) and not any(permit.valid for permit in _permits.get()):
+    if _in_a_transaction(alias) and not any(permit.valid for permit in _permits.get()):
         _check(sql, alias)
     return execute(sql, params, many, context)
 

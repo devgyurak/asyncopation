@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=328d49f10dad -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=64b60c14416d -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -59,7 +59,8 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 - **직접 정의한 `save()`, `delete()`, QuerySet과 매니저의 메서드**는 동기 코드다. 이것을 건너뛰게 되는 호출은 async 버전이 무엇인지 알려줄
   때까지(`@async_override`) 거부된다. `acount()` 같은 읽기도 마찬가지다. 쿼리하는 함수를 쓰는 `on_delete=SET(함수)`에는 `@async_version_of`가 필요하다([쓰기](writing-KO.md)).
 - **테스트.** Django의 `TestCase`는 테스트를 Django 연결의 트랜잭션으로 감싼다. 테스트가 거기서 만든 데이터는 Asyncopation에
-  보이지 않고, Asyncopation이 쓴 것은 롤백되지 않는다. `TransactionTestCase`나 커밋된 데이터를 쓴다([테스트](testing-KO.md)).
+  보이지 않고, Asyncopation이 쓴 것은 롤백되지 않는다. `RollbackTestCase`를 쓰고 행은 `aobjects`로 만든다([테스트](testing-KO.md)).
+  Django ORM으로 만든 팩토리를 쓰는 테스트는 `TransactionTestCase`를 계속 쓴다.
 
 ## Django에 남는 것
 

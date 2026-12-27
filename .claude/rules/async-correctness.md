@@ -69,13 +69,14 @@ paths:
    and are created inside the running loop; server info is probed once per alias. Never create
    pools at import time, never store them in a contextvar (ADR-0004).
 6. **Structured concurrency.** Prefer `asyncio.TaskGroup`; never fire-and-forget tasks.
-   Two exceptions; another one needs an ADR-0004 amendment. (a) The `kill_on_cancel` worker of the asyncmy driver
+   Three exceptions; another one needs an ADR-0004 amendment. (a) The `kill_on_cancel` worker of the asyncmy driver
    (`drivers/mysql/kill.py`), started in `open()` in an empty Context, ended and awaited in `close()`, using only its
    own connection. (b) The Oracle driver runs each call that waits for the server in a task of its own
    (`drivers/oracle/session.py`), because python-oracledb does not end a cancelled call while the server waits. Start
    them only through `Calls`, which keeps each one until it ends, reads its error, and is waited for in `close()`; wait
-   with `asyncio.wait()`, never `shield()` or `wait_for()` (ADR-0024 Decision 7).
-   Instrumentation observers are synchronous; apart from (b), nothing in the hot path schedules tasks (ADR-0005).
+   with `asyncio.wait()`, never `shield()` or `wait_for()` (ADR-0024 Decision 7). (c) In tests only: the driver of
+   `rolled_back()` runs each call in a task that it always waits for (`testing/rollback_driver.py`, ADR-0025).
+   Instrumentation observers are synchronous; apart from (b) and (c), nothing in the hot path schedules tasks (ADR-0005).
 7. **Resource leaks are bugs.** Cursors, server-side cursors and pooled connections are always
    closed via `async with`. Tests should assert pool stats where practical.
 8. **Errors map to Django's.** Drivers translate exceptions into `django.db` exception classes

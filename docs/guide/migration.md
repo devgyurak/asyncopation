@@ -61,8 +61,8 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers (`aad
 - **Your own `save()`, `delete()`, QuerySet and manager methods** are synchronous. A call that would skip one is refused until you say what the
   async version is (`@async_override`), a read such as `acount()` too. `on_delete=SET(function)` with a function that queries needs `@async_version_of` ([writing](writing.md)).
 - **Tests.** Django's `TestCase` wraps a test in a transaction on Django's connection. Asyncopation does not see
-  what the test created there, and what it writes is not rolled back. Use `TransactionTestCase`, or
-  committed data ([testing](testing.md)).
+  what the test created there, and what it writes is not rolled back. Use `RollbackTestCase`, and create the rows with `aobjects`
+  ([testing](testing.md)). Tests with factories built on Django's ORM stay with `TransactionTestCase`.
 
 ## What stays with Django
 

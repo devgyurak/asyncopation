@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import sys
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from django.test.runner import (
 
 class Runner(DiscoverRunner):
     outcomes: dict[str, str]
+    not_run = 0  # their class failed to start
 
     def run_suite(self, suite: Any, **kwargs: Any) -> Any:
         self.outcomes = {_short(test.id()): "passed" for test in iter_test_cases(suite)}
@@ -27,6 +29,8 @@ class Runner(DiscoverRunner):
             self._record(test.id(), text)
         for test, _ in result.skipped:
             self._record(test.id(), "skipped")
+        ran = len(self.outcomes) - self.not_run
+        assert result.testsRun == ran, f"{result.testsRun} tests ran, not {ran}"
         return result
 
     def _record(self, test: str, text: str) -> None:
@@ -35,6 +39,7 @@ class Runner(DiscoverRunner):
             for known in self.outcomes:
                 if known.partition(".")[0] == name:
                     self.outcomes[known] = text
+                    self.not_run += 1
             return
         self.outcomes[_short(test)] = text
 
@@ -49,7 +54,10 @@ def main() -> None:
     if parallel:
         multiprocessing.set_start_method("spawn")
         # Of its own, and dropped afterwards: a database that is in use cannot be cloned.
-        settings.DATABASES["default"]["TEST"]["NAME"] = "test_asyncopation_parallel"
+        # The same name after a run that was killed, and another one in another checkout.
+        checkout = zlib.crc32(__file__.encode())
+        name = f"test_asyncopation_parallel_{checkout:08x}"
+        settings.DATABASES["default"]["TEST"]["NAME"] = name
     django.setup()
     runner = Runner(keepdb=not parallel, interactive=False, verbosity=1, parallel=parallel or 1)
     runner.run_tests(labels)

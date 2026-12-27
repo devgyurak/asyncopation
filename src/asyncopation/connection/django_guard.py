@@ -84,6 +84,7 @@ def allow_django_connection() -> contextlib.AbstractContextManager[None]:
 
 
 _test_classes: Counter[str] = Counter()  # alias -> how many RollbackTestCases are being run
+# ``registry.reset()`` leaves it alone: it belongs to the classes that the runner has under way.
 
 
 @contextlib.contextmanager

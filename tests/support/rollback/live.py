@@ -6,8 +6,8 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
-from collections.abc import Awaitable, Callable
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -25,7 +25,8 @@ from asyncopation import async_atomic, intercept, on_commit
 from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.testing import rolled_back
-from harness.catalog.models import Author, Book, Order
+from asyncopation.testing.rollback_driver import TransactionLost
+from harness.catalog.models import Author, Book, Order, Tag
 from tests.support.aio import gather_or_stop_all, wait_until
 from tests.support.executors.ops import raised_by
 from tests.support.live_backend import (
@@ -34,6 +35,7 @@ from tests.support.live_backend import (
     slow_sql,
     statements_running,
     terminate_backend,
+    waits_for_a_lock,
 )
 from tests.support.seeded import in_sync
 from tests.support.transaction.live_aliases import OTHER
@@ -139,6 +141,20 @@ async def _stream_left_early_in_a_block(table: str) -> None:
     await insert("after it", table)
 
 
+async def _stream_open_at_the_end_of_a_block(table: str) -> None:
+    async def rows() -> Any:
+        async with current().stream(series_sql(50), None, 2) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    chunks = rows()
+    async with async_atomic():
+        await insert("in the block", table)
+        await anext(chunks)
+    await insert("after it", table)
+    await raised_by(chunks.aclose())
+
+
 async def _interceptor(table: str) -> None:
     async def audited(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
         result = await execute(sql, params, many, context)
@@ -190,6 +206,7 @@ STEPS: dict[str, Callable[[str], Awaitable[None]]] = {
     "failed array": _after_a_failed_array,
     "stream with writes": _stream_with_writes,
     "stream left early": _stream_left_early_in_a_block,
+    "stream open at the end of a block": _stream_open_at_the_end_of_a_block,
     "interceptor": _interceptor,
     "close and setup": _close_and_setup,
     "cancelled waiter": _cancelled_waiter,
@@ -239,6 +256,77 @@ async def wrong_foreign_key(*, in_a_block: bool, after_a_block: bool) -> tuple[V
         return production, await _violate(in_a_block=in_a_block)
 
 
+@dataclass(frozen=True)
+class Difference:
+    production: str | None
+    """The error of the block."""
+    production_failed_at: str
+    test: str | None
+    test_failed_at: str
+
+
+async def swallowed_error(table: str) -> Difference:
+    """A block catches the error of a statement and goes on to its end."""
+
+    async def block(steps: list[str]) -> None:
+        async with async_atomic():
+            await insert("a", table)
+            await raised_by(insert("a", table))
+            steps.append("end")
+
+    return await _difference(block)
+
+
+async def immediate_constraint(table: str) -> Difference:
+    """A constraint that is deferrable and initially immediate is violated."""
+    other = f"{table}_2"
+    create = f"CREATE TABLE {other} (n integer UNIQUE DEFERRABLE INITIALLY IMMEDIATE)"
+
+    async def block(steps: list[str]) -> None:
+        async with async_atomic():
+            await current().execute(f"INSERT INTO {other} VALUES (1)", None)
+            await current().execute(f"INSERT INTO {other} VALUES (1)", None)
+            steps.append("end")
+
+    await in_sync(partial(_run_sql, create))
+    try:
+        return await _difference(block)
+    finally:
+        await asyncopation.close()
+        await in_sync(partial(_drop_second_table, table))
+
+
+async def _difference(block: Callable[[list[str]], Awaitable[None]]) -> Difference:
+    found: list[Any] = []
+    for in_a_test in (False, True):
+        steps = ["statement"]
+        if in_a_test:
+            async with rolled_back():
+                error = await raised_by(block(steps))
+        else:
+            error = await raised_by(block(steps))
+        found += [None if error is None else type(error).__name__, steps[-1]]
+    return Difference(*found)
+
+
+def _run_sql(sql: str) -> None:
+    with connections[ALIAS].cursor() as cursor:
+        cursor.execute(sql)
+
+
+async def update_in_the_body_of_aiterator() -> tuple[list[str], list[str]]:
+    """The names in the test, and those that stayed."""
+    names = Tag.objects.filter(name__startswith="rolled-back").values_list("name", flat=True)
+    async with rolled_back():
+        for number in range(5):
+            await Tag.aobjects.acreate(name=f"rolled-back {number}")
+        tags = Tag.aobjects.filter(name__startswith="rolled-back").order_by("name")
+        async for tag in tags.aiterator(chunk_size=2):
+            await Tag.aobjects.filter(pk=tag.pk).aupdate(name=f"{tag.name}!")
+        inside = [tag.name for tag in await tags.alist()]
+    return inside, await in_sync(partial(list, names))
+
+
 # -- losing the transaction --------------------------------------------------------------------------
 async def _cancelled(table: str) -> BaseException | None:
     task = asyncio.create_task(raised_by(sleep_statement()))
@@ -268,8 +356,12 @@ async def _failed_to_create_a_table(table: str) -> BaseException | None:
 async def _deadlock(table: str) -> BaseException | None:
     """A second session changes ``y`` and more, we change ``x`` and wait for ``y``, then it wants ``x``: the server ends
     ours, which began to wait first and has changed less."""
-    waiting, changed = asyncio.Event(), asyncio.Event()
+    changed = asyncio.Event()
     loop = asyncio.get_running_loop()
+    session = await backend_pid()
+
+    async def we_wait() -> None:
+        await poll_server(partial(waits_for_a_lock, session), within=15)
 
     def second_session() -> None:
         with transaction.atomic(using=ALIAS), connections[ALIAS].cursor() as cursor:
@@ -277,7 +369,7 @@ async def _deadlock(table: str) -> BaseException | None:
                 cursor.execute(insert_sql(table), [f"weight{number}"])
             cursor.execute(_CHANGE.format(table), ["y"])
             loop.call_soon_threadsafe(changed.set)
-            asyncio.run_coroutine_threadsafe(waiting.wait(), loop).result(10)
+            asyncio.run_coroutine_threadsafe(we_wait(), loop).result(20)
             cursor.execute(_CHANGE.format(table), ["x"])
             transaction.set_rollback(True, using=ALIAS)
 
@@ -286,7 +378,6 @@ async def _deadlock(table: str) -> BaseException | None:
         async with async_atomic():
             await current().execute(_CHANGE.format(table), ("x",))
             await changed.wait()
-            loop.call_later(0.5, waiting.set)
             await current().execute(_CHANGE.format(table), ("y",))
 
     other = asyncio.create_task(in_sync(second_session))
@@ -306,6 +397,28 @@ LOSSES: dict[str, Callable[[str], Awaitable[BaseException | None]]] = {
 }
 
 
+@asynccontextmanager
+async def entered(
+    timeout: float = 5.0,  # noqa: ASYNC109 - of rolled_back()
+) -> AsyncGenerator[Callable[[], Awaitable[BaseException | None]]]:
+    """``rolled_back()``, and a function that leaves it and gives its error. A failed helper leaves it too: its
+    transaction would block the DROP TABLE of the fixture."""
+    context = rolled_back(timeout=timeout)
+    await context.__aenter__()
+    left = False
+
+    async def leave() -> BaseException | None:
+        nonlocal left
+        left = True
+        return await raised_by(context.__aexit__(None, None, None))
+
+    try:
+        yield leave
+    finally:
+        if not left:
+            await leave()
+
+
 @dataclass(frozen=True)
 class Lost:
     first: BaseException | None
@@ -322,17 +435,18 @@ async def lose(how: str, table: str) -> Lost:
     """``x`` and ``y`` are committed before the test, which writes ``test``."""
     await in_sync(partial(_commit_names, table, ["x", "y"]))
     await asyncopation.setup()
-    context = rolled_back()
-    await context.__aenter__()
-    await insert("test", table)
-    first = await LOSSES[how](table)
-    later = await raised_by(visible_names(table))
-    leaving = await raised_by(context.__aexit__(None, None, None))
-    after = await committed_names(table)
-    async with rolled_back():
-        await insert("next", table)
-        own = await visible_names(table)
-    await in_sync(partial(_drop_second_table, table))
+    try:
+        async with entered() as leave:
+            await insert("test", table)
+            first = await LOSSES[how](table)
+            later = await raised_by(visible_names(table))
+            leaving = await leave()
+        after = await committed_names(table)
+        async with rolled_back():
+            await insert("next", table)
+            own = await visible_names(table)
+    finally:
+        await in_sync(partial(_drop_second_table, table))
     return Lost(first, later, leaving, after, [name for name in own if name == "next"])
 
 
@@ -358,11 +472,33 @@ async def lost_in_a_block(table: str) -> tuple[BaseException | None, list[str]]:
             await on_commit(partial(ran.append, "hook"))
             await _cancelled_here(table)
 
-    context = rolled_back()
-    await context.__aenter__()
-    error = await raised_by(block())
-    await raised_by(context.__aexit__(None, None, None))
+    async with entered() as leave:
+        error = await raised_by(block())
+        await leave()
     return error, ran
+
+
+async def cancelled_somewhere(table: str, after: float) -> tuple[bool, list[str], list[str]]:
+    """A block with a few statements is cancelled ``after`` some time, which can be in each of its calls: whether a loss
+    was told exactly when a later query met it, what stayed, and what the next test sees."""
+
+    async def block() -> None:
+        async with async_atomic():
+            await insert("a", table)
+            async with async_atomic():
+                await insert("b", table)
+
+    async with entered() as leave:
+        task = asyncio.create_task(raised_by(block()))
+        await asyncio.sleep(after)
+        task.cancel()
+        await asyncio.wait({task})
+        later = await raised_by(visible_names(table))
+        told = isinstance(await leave(), TransactionLost) is isinstance(later, TransactionLost)
+    stayed = await committed_names(table)
+    async with rolled_back():
+        await insert("next", table)
+        return told, stayed, await visible_names(table)
 
 
 async def _cancelled_here(table: str) -> None:
@@ -377,20 +513,19 @@ async def _cancelled_here(table: str) -> None:
 async def leave_during_a_statement(table: str) -> tuple[BaseException | None, list[str], int]:
     """A task that the test did not await runs a slow statement: the error, what stayed, and the connections in use."""
     marker = f"rolled-back-{table}"
-    context = rolled_back(timeout=0.3)
     await asyncopation.setup()
-    await context.__aenter__()
-    await insert("test", table)
-    task = asyncio.create_task(
-        raised_by(current().fetch_all(slow_sql(marker, 5), None)), name="left running"
-    )
 
     async def runs() -> bool:
         return await statements_running(marker) > 0
 
-    await poll_server(runs)
-    error = await raised_by(context.__aexit__(None, None, None))
-    await task
+    async with entered(timeout=0.3) as leave:
+        await insert("test", table)
+        task = asyncio.create_task(
+            raised_by(current().fetch_all(slow_sql(marker, 5), None)), name="left running"
+        )
+        await poll_server(runs)
+        error = await leave()
+        await task
 
     async def settled() -> bool:
         return registry.pool_stats(ALIAS).in_use == 0

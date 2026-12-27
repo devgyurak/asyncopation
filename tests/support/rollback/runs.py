@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
+from django.conf import settings
 from django.db import connections
 
 from harness.catalog.models import Tag
@@ -20,6 +21,14 @@ from tests.support.seeded import in_sync
 
 ROOT = Path(__file__).resolve().parents[3]
 CASES = "tests.support.rollback.sample_cases"
+IN_ORDER = (
+    "Passing",
+    "LeavesATask",
+    "Failing",
+    "FactoryInSetUp",
+    "FactoryInSetUpTestData",
+    "AfterThem",
+)
 
 
 @dataclass(frozen=True)
@@ -35,16 +44,22 @@ class Report:
 
 
 def _run(command: list[str], **env: str) -> str:
-    done = subprocess.run(
-        [sys.executable, *command],
-        cwd=ROOT,
-        env={**os.environ, "DJANGO_SETTINGS_MODULE": "harness.settings", **env},
-        capture_output=True,
-        text=True,
-        timeout=100,
-        check=False,
-    )
-    return done.stdout + done.stderr
+    """In the settings of this session, which may name another database (``--ds``)."""
+    inherited = {name: value for name, value in os.environ.items() if name != "PYTEST_ADDOPTS"}
+    try:
+        done = subprocess.run(
+            [sys.executable, *command],
+            cwd=ROOT,
+            env={**inherited, "DJANGO_SETTINGS_MODULE": settings.SETTINGS_MODULE, **env},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=100,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AssertionError(f"still running after 100 s: {exc.output!r}") from exc
+    return done.stdout
 
 
 def _outcomes_of_pytest(report: Path) -> dict[str, str]:
@@ -60,7 +75,7 @@ def _outcomes_of_pytest(report: Path) -> dict[str, str]:
 
 def run_with_django(tmp_path: Path, *classes: str, processes: int = 0) -> Report:
     report = tmp_path / "report.json"
-    labels = [f"{CASES}.{name}" for name in classes] or [CASES]
+    labels = [f"{CASES}.{name}" for name in classes or IN_ORDER]
     output = _run(["-m", "tests.support.rollback.django_run", str(report), str(processes), *labels])
     assert report.exists(), output
     return Report(json.loads(report.read_text()), output)
@@ -69,9 +84,9 @@ def run_with_django(tmp_path: Path, *classes: str, processes: int = 0) -> Report
 def run_with_pytest(tmp_path: Path, module: str, *options: str, **env: str) -> Report:
     """With a configuration of its own, so that none of ours takes part."""
     report = tmp_path / "report.xml"
-    settings = tmp_path / "pytest.ini"
-    settings.write_text(f"[pytest]\npythonpath = {ROOT}\npython_files = {module}.py\n")
-    command = ["-m", "pytest", "-c", str(settings), "--rootdir", str(ROOT), "--noconftest"]
+    ini = tmp_path / "pytest.ini"
+    ini.write_text(f"[pytest]\npythonpath = {ROOT}\npython_files = {module}.py\n")
+    command = ["-m", "pytest", "-c", str(ini), "--rootdir", str(ROOT), "--noconftest"]
     command += ["--reuse-db", "-p", "no:cacheprovider", f"--junitxml={report}", *options]
     output = _run([*command, f"tests/support/rollback/{module}.py"], **env)
     assert report.exists(), output
@@ -110,6 +125,8 @@ PASSED = {
     "Passing.test_ends_a_task_that_was_left_running": "passed",
     "Passing.test_survives_the_lifespan_of_an_application": "passed",
     "Passing.test_is_skipped": "skipped",
-    "AfterThem.test_nothing_stayed": "passed",
+    "LeavesATask.test_that_is_in_a_statement": "passed",
+    "LeavesATask.test_that_is_in_a_block": "passed",
+    "AfterThem.test_django_may_write": "passed",
 }
 """What a run must say of the tests that do not fail."""

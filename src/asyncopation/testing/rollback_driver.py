@@ -30,6 +30,7 @@ from asyncopation.drivers.base import (
 
 type Row = tuple[Any, ...]
 
+DEFAULT_TIMEOUT = 5.0
 _START = "asyncopation_t0"
 _NEWEST = "asyncopation_t"
 _IMMEDIATE = "SET CONSTRAINTS ALL IMMEDIATE"
@@ -86,7 +87,7 @@ class _Turns:
     def names(self) -> list[str]:
         """The tasks that have it or wait for it."""
         held = [] if self.idle.is_set() else [self.holder_name]
-        return [*held, *(_named(task) for _, task in self._waiting)]
+        return [*held, *(named(task) for _, task in self._waiting)]
 
     async def take(self) -> None:
         task = asyncio.current_task()
@@ -124,11 +125,11 @@ class _Turns:
         return (
             f"rolled_back() has one connection, and {self.holder_name} has held it {where} for more than"
             f" {self.timeout:g} s. Usually a block waits for a task that needs the connection too. If a statement takes"
-            " that long, use rolled_back(timeout=...); code that needs two connections is tested with TransactionTestCase"
+            " that long, use rolled_back(timeout=...) or RollbackTestCase.rollback_timeout; code that needs two connections is tested with TransactionTestCase"
         )
 
     def _give_to(self, task: asyncio.Task[Any]) -> None:
-        self._holder, self.holder_name = weakref.ref(task), _named(task)
+        self._holder, self.holder_name = weakref.ref(task), named(task)
         self._times = 1
         self._since = asyncio.get_running_loop().time()
         self.idle.clear()
@@ -176,6 +177,11 @@ class RollbackDriver:
         self._manager: AbstractAsyncContextManager[AsyncDbConnection] | None = None
         self._raw: AsyncDbConnection | None = None
         self._leases: set[_Lease] = set()  # not given back yet
+        self.opened_here = False  # rolled_back() opened the pool, and closes it
+        self._quiet = asyncio.Event()  # nothing runs on the connection
+        self._quiet.set()
+        self._go_on = asyncio.Event()  # not set between pause() and resume()
+        self._go_on.set()
 
     # -- the contract of a driver ----------------------------------------------------------
     @property
@@ -250,7 +256,7 @@ class RollbackDriver:
         lost, self.lost_by = self.lost_by, None
         try:
             if lost is not None:
-                error: Exception = self._lost_error()
+                error: Exception = self._lost_error(left)
                 error.__cause__ = lost
                 return error
             if left:
@@ -272,20 +278,45 @@ class RollbackDriver:
                 holder.cancel("rolled_back() ended")
             del holder
             with suppress(TimeoutError):
-                async with asyncio.timeout(turns.timeout):
+                async with asyncio.timeout(self.limit):
                     await turns.idle.wait()
         for lease in list(self._leases):
             lease.revoke()
 
+    @property
+    def limit(self) -> float:
+        """For what must end, also when borrowers may wait for ever."""
+        return DEFAULT_TIMEOUT if self.turns.timeout is None else self.turns.timeout
+
+    async def pause(self) -> None:
+        """Wait for the statement that runs, and hold the next one back: a task that is cancelled now loses no
+        transaction. A statement that takes longer than the limit is not waited for."""
+        self._go_on.clear()
+        with suppress(TimeoutError):
+            async with asyncio.timeout(self.limit):
+                while not self._quiet.is_set():  # the driver may add a call of its own
+                    await self._quiet.wait()
+
+    def resume(self) -> None:
+        self._go_on.set()
+
+    async def _send(self, name: str, *args: Any) -> Any:
+        raw = self._raw
+        assert raw is not None
+        self._quiet.clear()
+        try:
+            return await getattr(raw, name)(*args)
+        finally:
+            self._quiet.set()
+
     # -- calls -----------------------------------------------------------------------------
     async def call(self, name: str, *args: Any) -> Any:
         """A call of the connection. A cancelled one, or a lost connection, ends the transaction (ADR-0003)."""
+        await self._go_on.wait()
         if self.lost_by is not None:
             raise self._lost_error() from self.lost_by
-        raw = self._raw
-        assert raw is not None
         try:
-            return await getattr(raw, name)(*args)
+            return await self._send(name, *args)
         except Exception as exc:
             if self.real.is_disconnect(exc):
                 self._lose(exc)
@@ -337,12 +368,11 @@ class RollbackDriver:
     async def _own(self, name: str, sid: str, because: BaseException | None = None) -> None:
         """A savepoint of this driver. That the server does not know one means that something has ended the
         transaction."""
+        await self._go_on.wait()
         if self.lost_by is not None:
             raise self._lost_error() from self.lost_by
-        raw = self._raw
-        assert raw is not None
         try:
-            await getattr(raw, name)(sid)
+            await self._send(name, sid)
         except Exception as exc:
             if not self.real.is_disconnect(exc):
                 self.rows_may_stay = True
@@ -357,25 +387,18 @@ class RollbackDriver:
         """Keep a savepoint that is newer than all others. It can be released without a loss, which tells whether the
         transaction is still the one it was set in."""
         if self.traits.may_end_silently:
-            await self.call_unasked("savepoint", _NEWEST)
-
-    async def call_unasked(self, name: str, sid: str) -> None:
-        raw = self._raw
-        assert raw is not None
-        try:
-            await getattr(raw, name)(sid)
-        except BaseException as exc:
-            self._lose(exc)
-            raise
+            try:
+                await self._send("savepoint", _NEWEST)
+            except BaseException as exc:
+                self._lose(exc)
+                raise
 
     async def _ask_whether_it_ended(self, exc: Exception) -> None:
         """MySQL and MariaDB: a deadlock, some lock timeouts and any DDL end the transaction, whose session then goes
         on in a new one."""
-        raw = self._raw
-        assert raw is not None
         try:
-            await raw.release_savepoint(_NEWEST)
-            await raw.savepoint(_NEWEST)
+            await self._send("release_savepoint", _NEWEST)
+            await self._send("savepoint", _NEWEST)
         except Exception as answer:
             self.rows_may_stay = not self.real.is_disconnect(answer)
             self._lose(exc)
@@ -391,7 +414,8 @@ class RollbackDriver:
                     f"asyncopation: this ended the transaction of rolled_back({self.alias!r})"
                 )
 
-    def _lost_error(self) -> TransactionLost:
+    def _lost_error(self, left: Sequence[str] = ()) -> TransactionLost:
+        """``left``: the tasks that had the connection, or waited for it, when the test ended."""
         if self.rows_may_stay:
             why = (
                 "a statement committed it (DDL, TRUNCATE or COMMIT), or the server rolled it back (a deadlock). Rows of"
@@ -400,7 +424,11 @@ class RollbackDriver:
         else:
             why = (
                 "a statement was cancelled while it ran, or the connection was lost. The server rolls back what the"
-                " test wrote"
+                " test wrote, unless a statement had committed it before (DDL, TRUNCATE or COMMIT)"
+            )
+        if left:
+            why += (
+                f". When rolled_back() ended, a query was under way or waited in {', '.join(left)}"
             )
         return TransactionLost(
             f"the transaction that rolled_back() holds for {self.alias!r} ended before the test: {why}. Such code is"
@@ -523,6 +551,6 @@ class _Lease:
                 self._driver.turns.give()
 
 
-def _named(task: asyncio.Task[Any]) -> str:
+def named(task: asyncio.Task[Any]) -> str:
     name = getattr(task.get_coro(), "__qualname__", None)
     return f"task {task.get_name()!r}" + ("" if name is None else f" ({name})")

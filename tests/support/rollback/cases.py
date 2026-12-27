@@ -1,0 +1,257 @@
+"""``RollbackTestCase`` over the fake drivers: each test here is run as a runner does, in a thread without an event loop,
+and without Django's own connection."""
+
+from __future__ import annotations
+
+import asyncio
+import unittest
+from dataclasses import dataclass
+from typing import Any, ClassVar
+
+from asgiref.sync import sync_to_async
+
+import asyncopation
+from asyncopation.connection import registry
+from asyncopation.connection.executor import current_executor
+from asyncopation.testing import RollbackTestCase
+from tests.support.executors.fakes import ExecEnv
+from tests.support.rollback.entering import is_open, query
+
+
+class WithoutDjangosConnection(RollbackTestCase):
+    """What a test needs is given to its class (``env``); what it did is in ``steps``."""
+
+    env: ClassVar[ExecEnv]
+    steps: ClassVar[list[str]]
+
+    @classmethod
+    def _pre_setup(cls) -> None:
+        pass
+
+    def _post_teardown(self) -> None:
+        pass
+
+
+class Steps(WithoutDjangosConnection):
+    async def asyncSetUp(self) -> None:
+        self.steps.append("setup")
+        if "setup_fails" in self._testMethodName:
+            raise ValueError("setup")
+
+    async def asyncTearDown(self) -> None:
+        self.steps.append("teardown")
+        if "teardown_fails" in self._testMethodName:
+            raise ValueError("teardown")
+
+    async def test_passes(self) -> None:
+        self.steps.append("test")
+
+    async def test_fails(self) -> None:
+        self.steps.append("test")
+        raise AssertionError("test")
+
+    async def test_setup_fails(self) -> None:
+        self.steps.append("test")
+
+    async def test_teardown_fails(self) -> None:
+        self.steps.append("test")
+
+    async def test_fails_and_teardown_fails(self) -> None:
+        self.steps.append("test")
+        raise AssertionError("test")
+
+
+class Ends(WithoutDjangosConnection):
+    """What a test leaves behind."""
+
+    task: asyncio.Task[Any]
+
+    async def test_half_read_stream(self) -> None:
+        self.env.default.results_by_sql["rows"] = [(1,), (2,)]
+
+        async def rows() -> Any:
+            async with current_executor("default").stream("rows", None, 1) as chunks:
+                async for chunk in chunks:
+                    yield chunk
+
+        stream = rows()
+        assert await anext(stream) == "something else"
+
+    async def test_task_in_a_statement(self) -> None:
+        hold = self.env.default.hold_sql("poll")
+
+        async def poll() -> None:
+            while True:
+                await query(sql="poll")
+
+        self.task = asyncio.create_task(poll())
+        await hold.wait_entered()
+        asyncio.get_running_loop().call_later(0.05, hold.release)
+
+    async def test_task_in_a_block(self) -> None:
+        opened = asyncio.Event()
+
+        async def block() -> None:
+            async with asyncopation.async_atomic():
+                opened.set()
+                await asyncio.Event().wait()
+
+        self.task = asyncio.create_task(block())
+        await opened.wait()
+
+    async def test_task_that_starts_another(self) -> None:
+        """Its cleanup starts one that writes in its own cleanup, and so on."""
+        self.task = asyncio.create_task(self._writes_when_it_ends(3))
+        await asyncio.sleep(0)
+
+    async def _writes_when_it_ends(self, others: int) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await query(sql=f"cleanup {others}")
+            if others:
+                self.task = asyncio.create_task(self._writes_when_it_ends(others - 1))
+                await asyncio.sleep(0)
+
+    async def test_task_that_never_stops_starting_others(self) -> None:
+        async def again() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                if not self.env.default.closed:  # or the loop could not end either
+                    self.task = asyncio.create_task(again())
+                    await asyncio.sleep(0)
+
+        self.task = asyncio.create_task(again(), name="hydra")
+        await asyncio.sleep(0)
+
+    async def test_task_that_ignores_the_cancel(self) -> None:
+        async def stubborn() -> None:
+            while True:
+                try:
+                    await asyncio.sleep(0.2)
+                except asyncio.CancelledError:
+                    if self.env.default.closed:  # the loop ends
+                        raise
+
+        self.task = asyncio.create_task(stubborn(), name="stubborn")
+        await asyncio.sleep(0)
+
+    async def test_generator_that_writes_when_the_loop_ends(self) -> None:
+        async def rows() -> Any:
+            try:
+                yield 1
+            finally:
+                await query(sql="too late")
+
+        self.rows = rows()
+        await anext(self.rows)
+
+    async def test_pool_of_another_alias(self) -> None:
+        """A pool with a task of its own, which ``close()`` ends."""
+        opened, closed = self.env.other.open, self.env.other.close
+
+        async def work() -> None:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError as exc:
+                self.steps.append(f"ended by {exc}")
+
+        async def open_with_a_task() -> None:
+            await opened()
+            self.task = asyncio.create_task(work())
+
+        async def close_the_task() -> None:
+            self.task.cancel("close()")
+            await self.task
+            await closed()
+
+        self.env.other.open, self.env.other.close = open_with_a_task, close_the_task
+        await asyncopation.setup()
+        await asyncio.sleep(0)
+        self.steps.append(f"other open: {is_open(self.env, 'other')}")
+
+    async def test_fails_with_a_pool_that_does_not_close(self) -> None:
+        async def refuse() -> None:
+            raise ValueError("close")
+
+        await asyncopation.setup()
+        self.env.other.close = refuse
+        raise AssertionError("test")
+
+
+class Both(WithoutDjangosConnection):
+    databases: ClassVar = {"default", "other"}
+
+    async def test_databases(self) -> None:
+        await query("default")
+        await query("other")
+
+
+class All(Both):
+    databases = "__all__"
+
+
+class Longer(WithoutDjangosConnection):
+    rollback_timeout = 7
+
+    async def test_limit(self) -> None:
+        found = registry.entry("default", asyncio.get_running_loop())
+        assert found is not None
+        self.steps.append(str(found.driver.turns.timeout))  # ty: ignore[missing-attribute]
+
+
+@dataclass(frozen=True)
+class Outcome:
+    failures: list[str]
+    """What the runner prints of each."""
+    errors: list[str]
+    steps: list[str]
+    sent: list[str]
+    """To ``default``."""
+    sent_to_other: list[str]
+    open: list[str]
+    """The aliases whose pool is open after it."""
+    leaked: list[Any]
+
+
+def run(env: ExecEnv, case: type[WithoutDjangosConnection], name: str) -> Outcome:
+    steps: list[str] = []
+    found = type(case.__name__, (case,), {"env": env, "steps": steps})(name)
+    result = unittest.TestResult()
+    found(result)
+    registry.purge_closed_loops()
+    return Outcome(
+        [text for _, text in result.failures],
+        [text for _, text in result.errors],
+        steps,
+        [str(s.sql or s.kind) for s in env.default.statements],
+        [str(s.sql or s.kind) for s in env.other.statements],
+        [name for name in env.drivers if is_open(env, name)],
+        registry.take_leaked(),
+    )
+
+
+async def outcome(env: ExecEnv, case: str, name: str) -> Outcome:
+    return await asyncio.to_thread(run, env, CASES[case], name)
+
+
+async def query_after_a_test_on_the_same_loop(env: ExecEnv) -> Any:
+    """A runner that is itself called with ``sync_to_async`` has its tests run on the loop of its caller."""
+    ran = await sync_to_async(run)(env, Steps, "test_passes")
+    assert ran.errors == ran.failures == []
+    env.default.opened = False
+    return await query()
+
+
+CASES: dict[str, type[WithoutDjangosConnection]] = {
+    "steps": Steps,
+    "ends": Ends,
+    "both": Both,
+    "all": All,
+    "longer": Longer,
+}
+
+
+def aliases_of(databases: Any) -> list[str]:
+    return type("Case", (RollbackTestCase,), {"databases": databases})._rolled_back_aliases()

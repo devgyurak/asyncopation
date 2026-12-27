@@ -8,6 +8,7 @@ import unittest
 from functools import partial
 
 from django.db import connection
+from django.test import TestCase
 
 import asyncopation
 from asyncopation import async_atomic, on_commit
@@ -127,8 +128,34 @@ class FactoryInSetUpTestData(RollbackTestCase):
         raise AssertionError
 
 
-class AfterThem(RollbackTestCase):
-    """The connection of Django is free again after a class that failed to start."""
+class LeavesATask(RollbackTestCase):
+    """Without a query in ``asyncTearDown()``, for which the task would have to wait."""
 
-    async def test_nothing_stayed(self) -> None:
-        assert await names() == []
+    async def test_that_is_in_a_statement(self) -> None:
+        async def forever() -> None:
+            while True:
+                await add("left")
+                await Tag.aobjects.filter(name=PREFIX + "left").adelete()
+
+        self.task = asyncio.create_task(forever())
+        await asyncio.sleep(0.02)
+
+    async def test_that_is_in_a_block(self) -> None:
+        opened = asyncio.Event()
+
+        async def forever() -> None:
+            async with async_atomic():
+                await add("left")
+                opened.set()
+                await asyncio.Event().wait()
+
+        self.task = asyncio.create_task(forever())
+        await opened.wait()
+
+
+class AfterThem(TestCase):
+    """The connection of Django may write again, also after a class that failed to start."""
+
+    def test_django_may_write(self) -> None:
+        Tag.objects.create(name=PREFIX + "django")
+        assert Tag.objects.filter(name=PREFIX + "django").exists()

@@ -192,17 +192,17 @@ class _Unit:
     """One in-flight unit of the registry, finished exactly once (a stream finalizer or a pin exit
     may race to finish it; the registry clamps a double finish and would hide the bug)."""
 
-    __slots__ = ("alias", "done")
+    __slots__ = ("alias", "done", "flight")
 
     def __init__(self, alias: str) -> None:
         self.alias = alias
         self.done = False
-        registry.statement_started(alias)
+        self.flight = registry.statement_started(alias)
 
     def finish(self) -> None:
         if not self.done:
             self.done = True
-            registry.statement_finished(self.alias)
+            registry.statement_finished(self.alias, self.flight)
 
 
 # -- borrowed --------------------------------------------------------------------------------
@@ -222,14 +222,14 @@ class BorrowedExecutor:
     async def _statement(self, kind: str, sql: str, params: Any) -> Any:
         alias = self._alias
         driver = await ensure_driver(alias)
-        registry.statement_started(alias)  # no await since ensure_driver returned
+        flight = registry.statement_started(alias)  # no await since ensure_driver returned
         try:
             subscribers = hooks.active()
             queued_at = perf_counter() if subscribers else None
             async with driver.connection() as connection:
                 return await _run(connection, subscribers, alias, queued_at, kind, sql, params)
         finally:
-            registry.statement_finished(alias)
+            registry.statement_finished(alias, flight)
 
     async def fetch_all(self, sql: str, params: Params) -> list[Row]:
         return await self._statement("fetch_all", sql, params)
@@ -247,7 +247,7 @@ class BorrowedExecutor:
         """Holds the connection (and the in-flight count) until the block ends."""
         alias = self._alias
         driver = await ensure_driver(alias)
-        registry.statement_started(alias)
+        flight = registry.statement_started(alias)
         try:
             subscribers = hooks.active()
             queued_at = perf_counter() if subscribers else None
@@ -259,7 +259,7 @@ class BorrowedExecutor:
             ):
                 yield chunks
         finally:
-            registry.statement_finished(alias)
+            registry.statement_finished(alias, flight)
 
 
 # -- pinned ----------------------------------------------------------------------------------

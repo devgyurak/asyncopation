@@ -149,7 +149,9 @@ Prior art:
    *Amended 2026-12-27 (#157, PR #164): the Oracle driver counts as asyncmy's does: `waiting` is every acquire in progress, and `in_use` includes the
    connections that are being opened or checked.*
    *Amended 2026-12-27 (#158, PR #168): for the time of a test, `rolled_back()` puts a driver of its own in front of the one of an entry (`put_in_front()`,
-   `take_away()`). While one is there, a query on another configured alias, or on the same alias from another loop, raises `RuntimeError` (ADR-0025 Decision 1). Outside tests nothing changes.*
+   `take_away()`). While one is there, a query on another configured alias, or on the same alias from another loop, raises `RuntimeError` (ADR-0025 Decision 1). What was in flight on
+   the exchanged driver does not count after it. Outside tests one thing changes: when a `close()` is itself interrupted, the pools that it did not reach stay registered, open, where
+   they were forgotten before.*
 7. **ASGI lifespan wrapper:** `asyncopation.connection.asgi.LifespanApp(django_asgi_app)` handles
    the `lifespan` scope (setup on startup, close on shutdown) and delegates `http` to Django.
    *Amended 2026-11-25 (#5, PR #52): the public surface is `LifespanApp(app)` only. It consumes

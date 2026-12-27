@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=12591b6e9289 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=7fb33775781c -->
 # 테스트
 
 ## 롤백하는 테스트
@@ -31,11 +31,13 @@ class RenameTests(RollbackTestCase):
 실행되며(`captureOnCommitCallbacks()`가 필요 없다), `AsyncClient`로 보낸 요청은 테스트가 만든 행을 본다. 몇 가지는 다르다.
 
 - **모든 태스크가 연결 하나를 같이 쓴다.** `gather()`의 쿼리는 하나씩 차례로 돌기 때문에, 그 사이의 경쟁 상태나 데드락은 테스트에 드러나지 않는다.
-  블록 안에서 연결이 필요한 다른 태스크를 기다리면 5초 뒤에 `RuntimeError`가 난다.
+  블록 안에서 연결이 필요한 다른 태스크를 기다리면 5초 뒤에 `RuntimeError`가 난다(클래스의 `rollback_timeout`이나 `rolled_back(timeout=...)`로 바꾼다).
 - **취소된 문장은 테스트를 오류로 끝낸다.** 연결을 잃기 때문이다. 쿼리를 감싼 `asyncio.timeout()`이 그 예다.
 - **스스로 커밋하는 것도 테스트를 끝낸다.** MySQL, MariaDB, Oracle의 `CREATE TABLE`, `TRUNCATE` 등과, raw SQL의 `COMMIT`이다.
   데이터베이스에 행이 남았을 수 있으면 오류가 그렇게 알려 준다.
 - **스트림은 열 때 끝까지 읽는다.**
+- **백그라운드 태스크는 테스트와 함께 끝난다.** 아직 도는 태스크는 `RollbackTestCase`가 취소한다. `rolled_back()`에서는 테스트가 끝날 때 쿼리 중인 태스크가
+  있으면 오류다. 테스트 안에서 기다리거나 취소한다.
 - 테스트 메서드는 모두 `async`다. 동기 코드는 Django의 `TestCase`에서 테스트한다.
 - 테스트는 `databases`에 적은 데이터베이스를 쓴다. 기본값은 `"default"` 하나다. 다른 데이터베이스에 쿼리하면 예외가 난다.
 

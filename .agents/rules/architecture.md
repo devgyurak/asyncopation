@@ -58,7 +58,7 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 `Collector`, `aq(qs).adelete()` and the engine write requests, 0014 async writes (`asave(obj)` and
 the write methods of `aq(qs)`), 0015 supported proxies, 0016 the check of Django's own connection
 in an open block, 0017 plain model instances, 0018 ASGI handler, 0019 `AsyncModel`, 0020 declared
-queries, 0021 writes of related managers, 0022 `raw()`, 0023 declared async versions
+queries, 0021 writes of related managers, 0022 `raw()`, 0023 declared async versions, 0024 the Oracle driver, 0025 tests that roll back
 (`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 

@@ -103,8 +103,7 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
     ):
         return entry.driver
     registry.purge_closed_loops()
-    if registry.rolled_back and (alias, loop) not in registry.rolled_back:
-        _refuse_outside_the_test(alias, lazy=lazy)
+    _refuse_outside_the_test(alias, loop, lazy=lazy)
     if registry.is_closing(loop):
         raise _closing_error(alias)
     _config(alias)  # fail early for an unknown or unsupported alias
@@ -112,6 +111,7 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
     async with entry.lock:
         if entry.closing:
             raise _closing_error(alias)
+        _refuse_outside_the_test(alias, loop, lazy=lazy)  # it may have begun while we queued
         if entry.driver is not None:
             return entry.driver
         config = _config(alias)  # re-read: configure() may have replaced it while we queued
@@ -143,6 +143,7 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
         try:
             if entry.closing:  # a close() began while we were opening: it must not get this pool
                 raise _closing_error(alias)
+            _refuse_outside_the_test(alias, loop, lazy=lazy)  # or while we were opening
             info = registry.server_info(alias)  # probed once per alias per process
             if info is None:
                 info = config.engine.probe(driver)
@@ -157,9 +158,15 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
         return driver
 
 
-def _refuse_outside_the_test(alias: str, *, lazy: bool) -> None:
+def _refuse_outside_the_test(alias: str, loop: asyncio.AbstractEventLoop, *, lazy: bool) -> None:
     """While ``rolled_back()`` is open, what it could not roll back raises (ADR-0025 Decision 1). ``setup()`` may open
     the pool of another alias (``lazy=False``): that writes nothing."""
+    if registry.has_ended(loop):
+        raise RuntimeError(
+            f"a query on {alias!r} after the test has ended: it would commit. Await every task before the test ends"
+        )
+    if not registry.rolled_back or (alias, loop) in registry.rolled_back:
+        return
     if registry.is_rolled_back(alias):
         raise RuntimeError(
             f"rolled_back() holds {alias!r} in another event loop: a query from this one would have a connection of its"

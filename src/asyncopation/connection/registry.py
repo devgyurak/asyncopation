@@ -75,6 +75,7 @@ _flights: dict[Key, _Flight] = {}
 _leaked: list[Key] = []
 _pins: dict[Key, weakref.WeakSet[Any]] = {}  # open pinned executors, for close()
 _pins_closed: set[asyncio.AbstractEventLoop] = set()  # close_pins ran, close() not finished
+_ended: set[asyncio.AbstractEventLoop] = set()  # their RollbackTestCase test is over
 rolled_back: set[Key] = set()
 """Where ``asyncopation.testing.rolled_back()`` is open (ADR-0025). Empty outside tests; every query asks."""
 
@@ -123,6 +124,8 @@ def purge_closed_loops() -> None:
         _pins_closed.discard(loop)
     for key in [key for key in tuple(rolled_back) if key[1].is_closed()]:
         rolled_back.discard(key)
+    for loop in [loop for loop in tuple(_ended) if loop.is_closed()]:
+        _ended.discard(loop)
     for key, found in list(_entries.items()):
         if not key[1].is_closed():
             continue
@@ -180,11 +183,29 @@ def put_in_front(alias: str, loop: asyncio.AbstractEventLoop, driver: AsyncDrive
 
 
 def take_away(alias: str, loop: asyncio.AbstractEventLoop) -> Entry:
-    """Give out the pool again."""
+    """Give out the pool again. What is still in flight cannot reach it: a stream that was not read to its end, for
+    example. ``close()`` and the next ``rolled_back()`` do not wait for it."""
     found = _entries[alias, loop]
     found.driver, found.real = found.real, None
     rolled_back.discard((alias, loop))
+    flight = _flights.pop((alias, loop), None)
+    if flight is not None:
+        flight.idle.set()  # for a close() that waits
     return found
+
+
+def end_test(loop: asyncio.AbstractEventLoop) -> None:
+    """No pool is opened in ``loop`` any more: a query after the rollback would commit."""
+    _ended.add(loop)
+
+
+def after_test(loop: asyncio.AbstractEventLoop) -> None:
+    """The runner has gone on. ``loop`` is closed by now, unless the runner itself runs in it."""
+    _ended.discard(loop)
+
+
+def has_ended(loop: asyncio.AbstractEventLoop) -> bool:
+    return loop in _ended
 
 
 def not_rolled_back(loop: asyncio.AbstractEventLoop) -> list[Entry]:
@@ -257,16 +278,18 @@ def _flight(alias: str) -> _Flight:
     return flight
 
 
-def statement_started(alias: str) -> None:
+def statement_started(alias: str) -> _Flight:
+    """The counter it is in, for ``statement_finished()``."""
     flight = _flight(alias)
     flight.count += 1
     flight.idle.clear()
+    return flight
 
 
-def statement_finished(alias: str) -> None:
+def statement_finished(alias: str, started: _Flight | None = None) -> None:
     flight = _flights.get((alias, asyncio.get_running_loop()))
-    if flight is None:  # the loop was closed meanwhile: nothing to account for
-        return
+    if flight is None or (started is not None and flight is not started):
+        return  # the loop was closed, or the test ended, meanwhile: nothing to account for
     flight.count = max(flight.count - 1, 0)
     if flight.count == 0:
         flight.idle.set()
@@ -325,4 +348,5 @@ def reset() -> None:
     _pins.clear()
     _pins_closed.clear()
     rolled_back.clear()
+    _ended.clear()
     _leaked.clear()

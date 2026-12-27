@@ -7,19 +7,34 @@ import asyncio
 import pytest
 from django.db import InterfaceError
 
-from asyncopation.testing.rollback_driver import TransactionLost
+from asyncopation.connection.engines import FACTORIES
+from asyncopation.drivers.base import PoolStats
+from asyncopation.testing import rollback_driver
+from asyncopation.testing.rollback_driver import TRAITS, TransactionLost
 from tests.support.executors.fakes import LostConnection
 from tests.support.rollback.unit import (
     block_that_waits_for_another_task,
     cancelled_waiters,
+    capabilities_in_front_of,
     commit_with_a_violated_constraint,
+    end_of_a_stream_whose_connection_was_given_back,
+    errors_that_win_over_a_loss,
+    failed_start,
+    leave_during_a_statement,
+    leave_in_the_task_that_holds_it,
     leave_with_a_borrower,
     log_of,
     log_of_the_frame,
     long_queue,
     lose,
+    notes_of,
     order_of_waiters,
+    passed_through,
+    rollback_that_fails_at_the_end,
+    second_borrow_inside_a_block,
     second_borrow_of_the_holder,
+    statement_beside_a_pause,
+    stream_inside_a_block,
     stream_outside_a_block,
     unknown_start_at_the_end,
     use_after_the_end,
@@ -133,6 +148,13 @@ async def test_a_violated_constraint_undoes_the_block_and_raises_like_a_failed_c
         ("disconnected", LostConnection, False),
         ("end of a block", TransactionLost, True),
         ("asked after a failure", ValueError, True),
+        ("lost at the end of a block", TransactionLost, False),
+        ("lost after a failure", ValueError, False),
+        ("cancelled BEGIN", asyncio.CancelledError, False),
+        ("cancelled COMMIT", asyncio.CancelledError, False),
+        ("cancelled ROLLBACK", asyncio.CancelledError, False),
+        ("cancelled while it asks", asyncio.CancelledError, False),
+        ("cancelled behind a savepoint", asyncio.CancelledError, False),
     ],
 )
 async def test_after_the_loss_of_the_transaction_every_call_raises(how, first, rows_may_stay):
@@ -140,6 +162,7 @@ async def test_after_the_loss_of_the_transaction_every_call_raises(how, first, r
     loss = await lose(how)
     # then: nothing is sent any more, and the first error is named as the reason
     assert isinstance(loss.first, first)
+    assert "this ended the transaction" in "".join(notes_of(loss.first))
     assert isinstance(loss.later, TransactionLost)
     assert loss.later.__cause__ is not None
     assert loss.sent_later == []
@@ -188,6 +211,45 @@ async def test_the_holder_may_borrow_again_outside_a_block():
     assert sent == ["inner"]
 
 
+async def test_a_second_borrow_inside_a_block_raises_instead_of_joining_it():
+    # when
+    error = await second_borrow_inside_a_block()
+    # then
+    assert type(error) is RuntimeError
+    assert "inside an async_atomic block" in str(error)
+
+
+async def test_a_stream_inside_a_block_keeps_the_connection():
+    # when
+    sent = await stream_inside_a_block()
+    # then: the other task has not got it
+    assert sent == ["save t1", "save t", "rows", "stmt"]
+
+
+async def test_the_end_of_a_stream_does_not_take_the_connection_from_another_task():
+    # when
+    error, sent = await end_of_a_stream_whose_connection_was_given_back()
+    # then: the third one waited for the block
+    assert isinstance(error, InterfaceError)
+    assert sent == ["rows", "in the block", "third"]
+
+
+async def test_a_rollback_that_fails_at_the_end_returns_the_connection():
+    # when: returning it rolls back too, or drops it
+    problem, released = await rollback_that_fails_at_the_end()
+    # then
+    assert problem is None
+    assert released == [True]
+
+
+async def test_what_is_known_of_the_server_and_the_pool_is_passed_on():
+    # when
+    server_data, stats = await passed_through()
+    # then
+    assert server_data == "what the server said"
+    assert stats == PoolStats(3, 2, 1)
+
+
 async def test_a_cancelled_waiter_loses_neither_the_turn_nor_the_transaction():
     # when
     sent, problem = await cancelled_waiters()
@@ -230,11 +292,84 @@ async def test_leaving_cancels_a_borrower_that_does_not_end():
     assert isinstance(left.borrower, asyncio.CancelledError)
     assert "the borrower" in str(left.problem)
     assert left.released == [True]
+    assert left.ended_first
+
+
+async def test_leaving_does_not_wait_for_ever_when_borrowers_may(monkeypatch):
+    # given
+    monkeypatch.setattr(rollback_driver, "DEFAULT_TIMEOUT", 0.05)
+    # when
+    left = await leave_with_a_borrower(ends=False, limit=None)
+    # then
+    assert isinstance(left.borrower, asyncio.CancelledError)
+    assert left.released == [True]
+
+
+async def test_leaving_names_the_task_whose_statement_it_cancelled():
+    # when
+    problem = await leave_during_a_statement()
+    # then
+    assert isinstance(problem, TransactionLost)
+    assert "'left running'" in str(problem)
+
+
+async def test_leaving_in_the_task_that_holds_the_connection_does_not_wait_for_it():
+    # when
+    problem, took = await leave_in_the_task_that_holds_it()
+    # then
+    assert isinstance(problem, RuntimeError)
+    assert took < 2
+
+
+@pytest.mark.parametrize("kind", ["begin", "savepoint"])
+async def test_a_failed_start_returns_the_connection(kind):
+    # when
+    error, released = await failed_start(kind)
+    # then
+    assert isinstance(error, ValueError)
+    assert released == [True]
+
+
+async def test_the_error_of_the_caller_wins_over_a_loss_while_cleaning_up():
+    # when
+    errors, reasons = await errors_that_win_over_a_loss()
+    # then: leaving names it as the reason, where the driver knew it
+    assert list(map(str, errors)) == ["refused", "body", "violated"]
+    assert list(map(str, reasons)) == ["refused", "no such savepoint", "violated"]
+
+
+async def test_a_pause_waits_for_the_statement_and_holds_the_next_call_back():
+    # when
+    waited, paused, resumed = await statement_beside_a_pause()
+    # then
+    assert waited
+    assert paused == ["save t1", "slow"]
+    assert resumed == ["save t1", "slow", "release t1"]
+
+
+def test_every_supported_engine_has_its_traits():
+    # when
+    engines = set(TRAITS)
+    # then
+    assert engines == set(FACTORIES)
+
+
+async def test_the_capabilities_know_no_stream_that_stays_open():
+    # when: with either of the two, leaving a block with an open stream could close the connection of the test
+    capabilities = await capabilities_in_front_of(
+        server_side_cursors=True, rollback_discards_open_streams=True
+    )
+    # then
+    assert not capabilities.server_side_cursors
+    assert not capabilities.rollback_discards_open_streams
 
 
 async def test_leaving_takes_the_connection_from_a_borrower_that_ignores_the_cancel():
     # when
     left = await leave_with_a_borrower(ends=False, stubborn=True)
-    # then
+    # then: what it does later cannot reach the connection
     assert "the borrower" in str(left.problem)
     assert left.released == [True]
+    assert not left.ended_first
+    assert isinstance(left.kept, InterfaceError)
+    assert "returned to rolled_back()" in str(left.kept)

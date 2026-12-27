@@ -4,6 +4,7 @@ import pytest
 from psycopg import sql
 
 from asyncopation import TransactionEscapeError, TransactionEscapeWarning
+from asyncopation.connection import django_guard
 from asyncopation.connection.statements import statement_kind, table_read
 from tests.support.django_guard import (
     READ,
@@ -176,6 +177,16 @@ async def test_a_write_anywhere_else_runs(django_sqlite, execenv, place):
     assert (ran.error, ran.warnings, ran.rows) == (None, [], 1)
 
 
+async def test_the_error_names_what_can_have_opened_the_transaction():
+    # when
+    message = django_guard._WHERE
+    # then
+    assert "async_atomic" in message
+    assert "adelete()" in message
+    assert "rolled_back()" in message
+    assert "RollbackTestCase" in message
+
+
 @pytest.mark.parametrize("place", ["in the block", "in a test", "between the tests of a class"])
 async def test_a_write_to_another_database_runs(django_sqlite, execenv, place):
     # when
@@ -184,9 +195,10 @@ async def test_a_write_to_another_database_runs(django_sqlite, execenv, place):
     assert (ran.error, ran.warnings, ran.rows) == (None, [], 1)
 
 
-async def test_a_read_in_an_open_block_warns_and_runs(django_sqlite, execenv):
+@pytest.mark.parametrize("place", ["in the block", "in a test"])
+async def test_a_read_in_an_open_block_warns_and_runs(django_sqlite, execenv, place):
     # when
-    ran = await django_runs(READ, "in the block")
+    ran = await django_runs(READ, place)
     # then: the warning names the table and the line of the caller
     assert (ran.error, len(ran.warnings)) == (None, 1)
     assert 'read "t" inside an open transaction' in ran.warnings[0]

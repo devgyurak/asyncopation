@@ -82,6 +82,17 @@ async def waiting_for_a_row_of(session: int) -> int:
     )
 
 
+async def oracle_session_waits(session: int) -> bool:
+    """Whether `session` (`SESSION_OF_ORACLE`) waits for a row that another transaction changed."""
+    return bool(
+        await admin_scalar(
+            "SELECT COUNT(*) FROM v$session WHERE audsid = %s AND state = 'WAITING'"
+            " AND event = 'enq: TX - row lock contention'",
+            [session],
+        )
+    )
+
+
 async def end_oracle_session(session: int) -> bool:
     """Disconnect a session of the tests (`SESSION_OF_ORACLE`) at once; whether there was one and it is gone."""
     async with admin_connection() as connection:

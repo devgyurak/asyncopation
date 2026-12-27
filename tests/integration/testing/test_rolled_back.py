@@ -9,11 +9,15 @@ from tests.support.backends import (
     MYSQL_FAMILY_ONLY,
     NO_DEFERRED_CONSTRAINT_CHECKS_ONLY,
     NOT_ON_ORACLE,
+    ORACLE_ONLY,
     POSTGRESQL_ONLY,
 )
 from tests.support.rollback.live import (
+    Difference,
     Violation,
     both_aliases,
+    cancelled_somewhere,
+    immediate_constraint,
     leave_during_a_statement,
     lose,
     lost_in_a_block,
@@ -21,6 +25,8 @@ from tests.support.rollback.live import (
     query_of_another_alias,
     request,
     rows_of,
+    swallowed_error,
+    update_in_the_body_of_aiterator,
     wrong_foreign_key,
 )
 from tests.support.transaction.live_scenarios import SCENARIOS, atomic_differential
@@ -38,6 +44,7 @@ from tests.support.transaction.live_scenarios import SCENARIOS, atomic_different
         ("failed block", ["a"]),
         ("stream with writes", ["n1", "n2", "n3", "n4", "n5"]),
         ("stream left early", ["after it", "in the block"]),
+        ("stream open at the end of a block", ["after it", "in the block"]),
         ("interceptor", ["a", "audit"]),
         ("close and setup", ["a", "b", "c"]),
         ("cancelled waiter", ["a", "b"]),
@@ -99,6 +106,46 @@ async def test_a_constraint_raises_at_its_statement(own_write_env, in_a_block):
     assert test == production == Violation("IntegrityError", statement_returned=False, left=0)
 
 
+@POSTGRESQL_ONLY
+async def test_a_block_that_swallowed_a_database_error_raises_at_its_end(table):
+    # when: production sends COMMIT, which the server turns into a ROLLBACK without an error
+    found = await swallowed_error(table)
+    # then
+    assert found == Difference(None, "end", "InternalError", "end")
+
+
+@DEFERRED_CONSTRAINT_CHECKS_ONLY
+async def test_a_constraint_that_is_initially_immediate_raises_at_the_end_of_a_block(table):
+    # when
+    found = await immediate_constraint(table)
+    # then: in production at the statement
+    assert found == Difference("IntegrityError", "statement", "IntegrityError", "end")
+
+
+async def test_the_body_of_aiterator_may_write(own_write_env):
+    # when
+    inside, after = await update_in_the_body_of_aiterator()
+    # then
+    assert inside == [
+        "rolled-back 0!",
+        "rolled-back 1!",
+        "rolled-back 2!",
+        "rolled-back 3!",
+        "rolled-back 4!",
+    ]
+    assert after == []
+
+
+@pytest.mark.parametrize("after", [0, 0.0005, 0.001, 0.0015, 0.002, 0.003, 0.004, 0.006])
+async def test_a_cancel_in_any_call_of_a_block_leaves_nothing(table, after):
+    # when
+    told, stayed, next_test = await cancelled_somewhere(table, after)
+    # then
+    assert told
+    assert stayed == []
+    assert next_test == ["next"]
+
+
 @pytest.mark.parametrize("how", ["cancelled statement", "terminated session"])
 async def test_a_lost_connection_ends_the_test_and_leaves_nothing(table, how):
     # when
@@ -126,6 +173,19 @@ async def test_a_failed_statement_that_ended_the_transaction_is_noticed_at_once(
     assert lost.next_test == ["next"]
 
 
+@ORACLE_ONLY
+@pytest.mark.parametrize("how", ["CREATE TABLE", "failed CREATE TABLE", "raw COMMIT"])
+async def test_oracle_tells_a_hidden_commit_when_the_test_ends(table, how):
+    # when
+    lost = await lose(how, table)
+    # then: the session goes on, in a new transaction
+    assert lost.later is None
+    assert isinstance(lost.leaving, TransactionLost)
+    assert "may have stayed" in str(lost.leaving)
+    assert lost.after == ["test", "x", "y"]
+    assert lost.next_test == ["next"]
+
+
 @NOT_ON_ORACLE
 async def test_a_raw_commit_is_told_with_the_rows_that_it_left(table):
     # when
@@ -147,12 +207,20 @@ async def test_a_hidden_commit_of_ddl_is_told_when_the_test_ends(table):
     assert lost.after == ["test", "x", "y"]
 
 
-@POSTGRESQL_ONLY
-@pytest.mark.parametrize("how", ["CREATE TABLE", "failed CREATE TABLE", "deadlock"])
-async def test_postgresql_keeps_the_transaction_through_ddl_and_a_deadlock(table, how):
+@pytest.mark.parametrize(
+    ("how", "first"),
+    [
+        pytest.param("CREATE TABLE", "NoneType", marks=POSTGRESQL_ONLY),
+        pytest.param("failed CREATE TABLE", "ProgrammingError", marks=POSTGRESQL_ONLY),
+        pytest.param("deadlock", "OperationalError", marks=POSTGRESQL_ONLY),
+        pytest.param("deadlock", "OperationalError", marks=ORACLE_ONLY),
+    ],
+)
+async def test_what_does_not_end_the_transaction_is_no_loss(table, how, first):
     # when
     lost = await lose(how, table)
     # then
+    assert type(lost.first).__name__ == first
     assert lost.later is None
     assert lost.leaving is None
     assert lost.after == ["x", "y"]
@@ -162,7 +230,7 @@ async def test_a_block_that_lost_the_transaction_runs_no_hook(table):
     # when: it caught the timeout, and was left without an error
     error, ran = await lost_in_a_block(table)
     # then
-    assert error is not None
+    assert type(error).__name__ == "TransactionManagementError"
     assert ran == []
 
 
@@ -170,7 +238,8 @@ async def test_leaving_stops_a_statement_that_the_test_did_not_await(table):
     # when
     error, after, in_flight = await leave_during_a_statement(table)
     # then
-    assert isinstance(error, RuntimeError)
+    assert isinstance(error, TransactionLost)
+    assert "'left running'" in str(error)
     assert after == []
     assert in_flight == 0
 

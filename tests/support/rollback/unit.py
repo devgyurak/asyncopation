@@ -7,8 +7,11 @@ import contextvars
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
+from asyncopation.drivers.base import Capabilities, PoolStats
+from asyncopation.testing import RecordingDriver
 from asyncopation.testing.rollback_driver import TRAITS, RollbackDriver
 from tests.support.aio import yield_to_the_loop
 from tests.support.executors.fakes import GatedDriver, LostConnection, opened_gated_driver
@@ -209,17 +212,110 @@ async def _unknown_savepoint_at_the_end_of_a_block(b: Bench) -> BaseException | 
     return await raised_by(run())
 
 
+async def _lost_at_the_end_of_a_block(b: Bench) -> BaseException | None:
+    async def run() -> None:
+        async with b.front.connection() as connection:
+            await connection.begin()
+            b.real.fail_next("release_savepoint", LostConnection("gone"))
+            await connection.commit()
+
+    return await raised_by(run())
+
+
+async def _lost_after_a_failure(b: Bench) -> BaseException | None:
+    b.real.fail_next("release_savepoint", LostConnection("gone"))
+    b.real.queue(ValueError("refused"))
+    return await raised_by(b.statement())
+
+
 async def _unknown_savepoint_after_a_failure(b: Bench) -> BaseException | None:
     b.real.fail_next("release_savepoint", ValueError("no such savepoint"))
     b.real.queue(ValueError("deadlock"))
     return await raised_by(b.statement())
 
 
+async def _cancelled_in(b: Bench, kind: str, *, end: str | None) -> BaseException | None:
+    """Cancelled in the first ``kind`` of a block that begins, or of its ``end``."""
+
+    async def run() -> None:
+        async with b.front.connection() as connection:
+            await connection.begin()
+            if end is not None:
+                reached.set()
+                await go_on.wait()
+                await getattr(connection, end)()
+
+    reached, go_on = asyncio.Event(), asyncio.Event()
+    if end is None:
+        hold = b.real.hold_controls()
+        task = asyncio.create_task(raised_by(run()))
+    else:
+        task = asyncio.create_task(raised_by(run()))
+        await reached.wait()
+        hold = b.real.hold_controls()
+        go_on.set()
+    await hold.wait_entered()
+    assert b.real.control_calls[-1] == kind
+    task.cancel()
+    error = await task
+    b.real.control_hold = None
+    return error
+
+
+async def _cancelled_while_it_asks(b: Bench) -> BaseException | None:
+    """After a failed statement, when the driver asks whether the transaction is still there."""
+    b.real.queue(ValueError("refused"))
+    hold = b.real.hold_controls()
+    task = asyncio.create_task(raised_by(b.statement()))
+    await hold.wait_entered()
+    task.cancel()
+    error = await task
+    b.real.control_hold = None
+    return error
+
+
+async def _cancelled_behind_a_savepoint(b: Bench) -> BaseException | None:
+    """When the driver sets its newest savepoint, after one of ``async_atomic``."""
+
+    async def run() -> None:
+        async with b.front.connection() as connection:
+            await connection.begin()
+            await connection.savepoint("s_x1")
+
+    sent = 0
+
+    async def second_savepoint() -> None:
+        nonlocal sent
+        sent += b.real.control_calls[-1] == "savepoint"
+        if sent == 4:  # t1, t, s_x1, t
+            reached.set()
+            await asyncio.Event().wait()
+
+    reached = asyncio.Event()
+    b.real.control_during = second_savepoint
+    task = asyncio.create_task(raised_by(run()))
+    await reached.wait()
+    task.cancel()
+    error = await task
+    b.real.control_during = None
+    return error
+
+
 LOSSES: dict[str, tuple[str, Callable[[Bench], Awaitable[BaseException | None]]]] = {
     "cancelled": ("postgresql", _cancelled_statement),
     "disconnected": ("oracle", _lost_connection),
     "end of a block": ("mysql", _unknown_savepoint_at_the_end_of_a_block),
+    "lost at the end of a block": ("mysql", _lost_at_the_end_of_a_block),
+    "lost after a failure": ("mysql", _lost_after_a_failure),
     "asked after a failure": ("mysql", _unknown_savepoint_after_a_failure),
+    "cancelled BEGIN": ("oracle", partial(_cancelled_in, kind="savepoint", end=None)),
+    "cancelled COMMIT": ("oracle", partial(_cancelled_in, kind="release_savepoint", end="commit")),
+    "cancelled ROLLBACK": (
+        "oracle",
+        partial(_cancelled_in, kind="rollback_to_savepoint", end="rollback"),
+    ),
+    "cancelled while it asks": ("mysql", _cancelled_while_it_asks),
+    "cancelled behind a savepoint": ("mysql", _cancelled_behind_a_savepoint),
 }
 
 
@@ -245,6 +341,7 @@ async def unknown_start_at_the_end() -> Exception | None:
 
 # -- who has the connection --------------------------------------------------------------------------
 async def order_of_waiters() -> list[int]:
+    """Five tasks ask while the connection is in use."""
     order: list[int] = []
 
     async def one(number: int) -> None:
@@ -253,7 +350,11 @@ async def order_of_waiters() -> list[int]:
             order.append(number)
 
     async with bench("mysql") as b:
-        await asyncio.gather(*(one(number) for number in range(5)))
+        async with b.front.connection():
+            waiting = [asyncio.create_task(one(number)) for number in range(5)]
+            await yield_to_the_loop()
+            assert len(b.front.turns.names()) == 6
+        await asyncio.gather(*waiting)
     return order
 
 
@@ -323,6 +424,113 @@ async def stream_outside_a_block() -> tuple[list[Any], list[str]]:
         return chunks, b.since_start()
 
 
+async def errors_that_win_over_a_loss() -> tuple[
+    list[BaseException | None], list[BaseException | None]
+]:
+    """The transaction is lost while the driver cleans up after an error: what the caller gets, and what leaving names
+    as the reason."""
+    refused, body, violated = ValueError("refused"), ValueError("body"), ValueError("violated")
+    unknown = ValueError("no such savepoint")
+
+    async def failing_body(b: Bench) -> None:
+        async with b.front.connection() as connection:
+            await connection.begin()
+            raise body
+
+    async def failing_commit(b: Bench) -> None:
+        async with b.front.connection() as connection:
+            await connection.begin()
+            b.real.queue(violated)
+            await connection.commit()
+
+    errors, reasons = [], []
+    for step in (Bench.statement, failing_body, failing_commit):
+        async with bench("postgresql") as b:
+            if step is Bench.statement:
+                b.real.queue(refused)
+            b.real.fail_next("rollback_to_savepoint", unknown)
+            errors.append(await raised_by(step(b)))
+            problem = await b.front.stop(asyncio.current_task())
+            assert problem is not None
+            reasons.append(problem.__cause__)
+    return errors, reasons
+
+
+async def second_borrow_inside_a_block() -> BaseException | None:
+    """A task asks for a connection of the pool inside its own block. It would wait for itself."""
+    async with bench("mysql", 0.05) as b, b.front.connection() as connection:
+        await connection.begin()
+        error = await raised_by(b.statement())
+        await connection.rollback()
+        return error
+
+
+async def stream_inside_a_block() -> list[str]:
+    """Another task asks while the stream is open, and after it: what was sent before the block ended."""
+    async with bench("mysql") as b:
+        async with b.front.connection() as connection:
+            await connection.begin()
+            async with connection.stream("rows", None, 1):
+                other = asyncio.create_task(b.statement("other"))
+                await yield_to_the_loop()
+            await connection.execute("stmt", None)
+            await yield_to_the_loop()
+            sent = b.since_start()
+            await connection.commit()
+        await other
+        return sent
+
+
+async def end_of_a_stream_whose_connection_was_given_back() -> tuple[
+    BaseException | None, list[str]
+]:
+    """Another task has the connection when the borrower of the stream ends: it keeps it. And what the borrower gets
+    that goes on with its own connection."""
+    async with bench("mysql") as b:
+        go_on, begun = asyncio.Event(), asyncio.Event()
+
+        async def block() -> None:
+            async with b.front.connection() as connection:
+                await connection.begin()
+                begun.set()
+                await go_on.wait()
+                await connection.execute("in the block", None)
+                await connection.commit()
+
+        async with b.front.connection() as connection, connection.stream("rows", None, 1):
+            other = asyncio.create_task(block())
+            await begun.wait()
+            error = await raised_by(connection.execute("stmt", None))
+        third = asyncio.create_task(b.statement("third"))
+        await yield_to_the_loop()
+        go_on.set()
+        await asyncio.gather(other, third)
+        return error, [sql for sql in b.since_start() if " " not in sql or sql == "in the block"]
+
+
+async def rollback_that_fails_at_the_end() -> tuple[Exception | None, list[bool]]:
+    async with bench("postgresql") as b:
+        b.real.fail_next("rollback", LostConnection("gone"))
+        return await b.front.stop(asyncio.current_task()), b.real.released
+
+
+async def statement_beside_a_pause() -> tuple[bool, list[str], list[str]]:
+    """Whether ``pause()`` waited for the statement that ran, and what was sent before and after ``resume()``."""
+    async with bench("postgresql") as b:
+        hold = b.real.hold_sql("slow")
+        slow = asyncio.create_task(b.statement("slow"))
+        await hold.wait_entered()
+        pausing = asyncio.create_task(b.front.pause())
+        await yield_to_the_loop()
+        waited = not pausing.done()
+        hold.release()
+        await pausing
+        paused = b.since_start()
+        b.front.resume()
+        await slow
+        return waited, paused, b.since_start()
+
+
 async def use_after_the_end() -> list[BaseException | None]:
     async with bench("mysql") as b:
         async with b.front.connection() as connection:
@@ -344,10 +552,17 @@ class Leaving:
     late: BaseException | None
     """What a borrower gets that comes when the driver was left."""
     released: list[bool]
+    ended_first: bool
+    """The borrower ended before ``stop()`` did."""
+    kept: BaseException | None
+    """What the next statement of a borrower raises that went on."""
 
 
-async def leave_with_a_borrower(*, ends: bool, stubborn: bool = False) -> Leaving:
-    release = asyncio.Event()
+async def leave_with_a_borrower(
+    *, ends: bool, stubborn: bool = False, limit: float | None = 0.05
+) -> Leaving:
+    release, go_on = asyncio.Event(), asyncio.Event()
+    kept: list[BaseException | None] = [None]
 
     async def borrower() -> None:
         async with b.front.connection() as connection:
@@ -357,9 +572,10 @@ async def leave_with_a_borrower(*, ends: bool, stubborn: bool = False) -> Leavin
             except asyncio.CancelledError:
                 if not stubborn:
                     raise
-                await asyncio.sleep(0.2)
+                await go_on.wait()
+                kept[0] = await raised_by(connection.execute("too late", None))
 
-    async with bench("mysql", 0.05) as b:
+    async with bench("mysql", limit) as b:
         holder = asyncio.create_task(borrower(), name="the borrower")
         await yield_to_the_loop()
         waiter = asyncio.create_task(b.statement())
@@ -367,6 +583,66 @@ async def leave_with_a_borrower(*, ends: bool, stubborn: bool = False) -> Leavin
         if ends:
             asyncio.get_running_loop().call_later(0.01, release.set)
         problem = await b.front.stop(asyncio.current_task())
+        ended_first = holder.done()
+        go_on.set()
         late = await raised_by(b.statement())
         errors = await asyncio.gather(holder, waiter, return_exceptions=True)
-        return Leaving(problem, errors[0], errors[1], late, b.real.released)
+        released = b.real.released
+        return Leaving(problem, errors[0], errors[1], late, released, ended_first, kept[0])
+
+
+async def leave_during_a_statement() -> Exception | None:
+    """A task that the test did not await is inside a statement."""
+    async with bench("mysql", 0.05) as b:
+        hold = b.real.hold_statements()
+        task = asyncio.create_task(raised_by(b.statement()), name="left running")
+        await hold.wait_entered()
+        problem = await b.front.stop(asyncio.current_task())
+        await task
+        return problem
+
+
+async def leave_in_the_task_that_holds_it() -> tuple[Exception | None, float]:
+    """The problem, and how long it took: nobody waits for itself."""
+    loop = asyncio.get_running_loop()
+    async with bench("mysql", 5) as b, b.front.connection() as connection:
+        await connection.begin()
+        begun = loop.time()
+        problem = await b.front.stop(asyncio.current_task())
+        return problem, loop.time() - begun
+
+
+async def failed_start(kind: str) -> tuple[BaseException | None, list[bool]]:
+    """The error, and whether the connection was returned."""
+    real = await opened_gated_driver()
+    real.fail_next(kind, ValueError("refused"))
+    front = RollbackDriver("default", real, TRAITS[ENGINES["mysql"]], 0.2)
+    return await raised_by(front.start()), real.released
+
+
+class DescribedDriver(RecordingDriver):
+    server_data = "what the server said"
+
+    def pool_stats(self) -> PoolStats:
+        return PoolStats(3, 2, 1)
+
+
+async def passed_through() -> tuple[object, PoolStats]:
+    real = DescribedDriver()
+    await real.open()
+    front = RollbackDriver("default", real, TRAITS[ENGINES["mysql"]], None)
+    return front.server_data, front.pool_stats()
+
+
+async def capabilities_in_front_of(**values: bool) -> Capabilities:
+    """What the layers above are told of a driver that has ``values``."""
+    known = Capabilities(server_version=(17, 0), atomic_execute_many=True, **values)
+    real = RecordingDriver(known)
+    await real.open()
+    return RollbackDriver("default", real, TRAITS[ENGINES["mysql"]], None).capabilities
+
+
+def notes_of(error: BaseException | None) -> list[str]:
+    """Its notes, or those of its cause: a loss that the driver tells itself has the server's error as its cause."""
+    assert error is not None
+    return [*getattr(error, "__notes__", []), *getattr(error.__cause__, "__notes__", [])]

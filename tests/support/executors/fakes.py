@@ -14,6 +14,7 @@ from typing import Any
 
 from asyncopation.drivers.base import ExecResult, Params
 from asyncopation.testing import RecordingDriver
+from asyncopation.testing.rollback_driver import TRAITS, Traits
 from tests.support.lifecycle.fakes import FAKE_ENGINE, FakeEnv, FakeInfo
 
 DEFAULT_ROWS: list[tuple[Any, ...]] = [(1,)]
@@ -316,6 +317,7 @@ def install_executor_environment(fake: FakeEnv, monkeypatch: Any) -> ExecEnv:
 
     engine = Engine(prepare=prepare, probe=probe, inject=inject)
     monkeypatch.setitem(engines.FACTORIES, FAKE_ENGINE, lambda: engine)
+    monkeypatch.setitem(TRAITS, FAKE_ENGINE, Traits())  # of rolled_back()
     configure()
     return env
 

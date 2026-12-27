@@ -9,15 +9,29 @@ from tests.support.executors.fakes import DEFAULT_ROWS
 from tests.support.rollback.entering import (
     close_and_go_on,
     close_refuses_while_it_waits,
+    close_that_has_begun_while_entering,
+    close_that_waits_for_the_test,
     close_while_entering,
+    failing_setup_of_another_alias,
     failing_test_with_a_loss,
+    failure_while_leaving_one_of_two,
+    garbage_of_a_loss,
+    half_read_stream,
     in_three_tasks,
+    late_end,
     leaving_is_cancelled,
+    leaving_is_cancelled_after_a_loss,
+    limits,
+    name_of_type,
     pool_after,
     pool_of_another_alias,
     query_after_the_loop_was_closed,
     refused,
+    refused_while_it_was_opening,
+    setup_that_fails_after_the_test_began,
+    statement_that_starts_meanwhile,
     two_aliases_of_which_one_fails,
+    two_tasks_enter_at_once,
 )
 
 
@@ -45,6 +59,7 @@ async def test_it_closes_the_pool_that_it_opened_and_no_other(execenv, open_befo
         ("a statement is under way", "is under way"),
         ("another alias", "rolled_back(..., 'other')"),
         ("another loop", "in another event loop"),
+        ("another loop with a pool", "in another event loop"),
         ("setup() in another loop", "in another event loop"),
     ],
 )
@@ -55,6 +70,103 @@ async def test_what_it_could_not_roll_back_raises(execenv, what, message):
     assert type(error) is RuntimeError
     assert message in str(error)
     assert not still_rolled_back
+
+
+@pytest.mark.parametrize("opened_by", ["query", "setup()"])
+async def test_a_query_that_waited_for_the_pool_of_another_alias_raises(execenv, opened_by):
+    # when: the pool was opening when the test began
+    error, sent, open_after = await refused_while_it_was_opening(execenv, opened_by)
+    # then
+    assert type(error) is RuntimeError
+    assert "rolled_back(..., 'other')" in str(error)
+    assert sent == []
+    assert not open_after
+
+
+async def test_a_statement_that_starts_while_it_is_entered_raises(execenv):
+    # when
+    error = await statement_that_starts_meanwhile(execenv)
+    # then
+    assert type(error) is RuntimeError
+    assert "is under way" in str(error)
+
+
+async def test_entering_fails_when_close_has_begun(execenv):
+    # when
+    error = await close_that_has_begun_while_entering(execenv)
+    # then
+    assert type(error) is RuntimeError
+    assert "while rolled_back() was being entered" in str(error)
+
+
+async def test_a_setup_that_fails_later_leaves_the_transaction_alone(execenv):
+    # when
+    error, connections = await setup_that_fails_after_the_test_began(execenv)
+    # then: the query after it did not open the pool again
+    assert isinstance(error, ValueError)
+    assert connections == 1
+
+
+async def test_a_failure_while_leaving_one_alias_does_not_keep_the_others(execenv, monkeypatch):
+    # when
+    error, still_rolled_back = await failure_while_leaving_one_of_two(monkeypatch)
+    # then
+    assert isinstance(error, ValueError)
+    assert not still_rolled_back
+
+
+async def test_the_limit_reaches_the_driver(execenv):
+    # when
+    found = await limits()
+    # then
+    assert found == [5.0, None, 7]
+
+
+async def test_a_stream_that_was_not_read_to_its_end_holds_nothing_up(execenv):
+    # when
+    error, next_test, closing = await half_read_stream(execenv)
+    # then
+    assert isinstance(error, AssertionError)
+    assert next_test == DEFAULT_ROWS
+    assert closing < 2
+
+
+@pytest.mark.parametrize("what", ["statement", "unit of a pin"])
+async def test_what_was_in_flight_in_a_test_does_not_count_after_it(execenv, what):
+    # when
+    in_flight = await late_end(what)
+    # then: only the one that began after the test
+    assert in_flight == 1
+
+
+async def test_a_close_does_not_wait_for_what_a_test_left(execenv):
+    # when
+    went_on = await close_that_waits_for_the_test(execenv)
+    # then
+    assert went_on
+
+
+async def test_a_failing_setup_leaves_the_transaction_alone(execenv):
+    # when
+    error, sent = await failing_setup_of_another_alias(execenv)
+    # then
+    assert isinstance(error, ValueError)
+    assert sent == ["before", "after"]
+
+
+async def test_the_faster_of_two_tasks_enters_and_closes_the_pool_of_the_other(execenv):
+    # when
+    errors, open_after = await two_tasks_enter_at_once(execenv)
+    # then
+    assert list(map(name_of_type, errors)) == ["RuntimeError", "NoneType"]
+    assert not open_after
+
+
+async def test_an_error_while_leaving_keeps_nothing_alive(execenv):
+    # when
+    gone = await garbage_of_a_loss(execenv)
+    # then
+    assert gone
 
 
 async def test_the_pool_of_another_alias_may_be_opened_and_closed(execenv):
@@ -113,6 +225,14 @@ async def test_a_cancel_while_leaving_does_not_stop_the_rollback(execenv):
     assert isinstance(error, asyncio.CancelledError)
     assert last == "rollback"
     assert not still_rolled_back
+
+
+async def test_a_cancel_while_leaving_does_not_hide_a_loss(execenv):
+    # when
+    error = await leaving_is_cancelled_after_a_loss(execenv)
+    # then
+    assert isinstance(error, asyncio.CancelledError)
+    assert "may have stayed" in "".join(error.__notes__)
 
 
 async def test_the_error_of_the_test_wins_over_the_loss_of_its_transaction(execenv):

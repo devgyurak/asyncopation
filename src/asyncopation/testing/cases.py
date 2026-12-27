@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import functools
 import inspect
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any, NoReturn
 
 from django.core.exceptions import ImproperlyConfigured
@@ -14,9 +14,9 @@ from django.test import TestCase
 
 from asyncopation.connection import registry
 from asyncopation.connection.django_guard import as_if_in_a_block
-from asyncopation.connection.lifecycle import close, close_entries, configure_if_changed
-from asyncopation.testing.rollback import DEFAULT_TIMEOUT, rolled_back
-from asyncopation.testing.rollback_driver import TRAITS
+from asyncopation.connection.lifecycle import close, configure_if_changed
+from asyncopation.testing.rollback import rolled_back
+from asyncopation.testing.rollback_driver import DEFAULT_TIMEOUT, TRAITS
 
 __all__ = ["RollbackTestCase"]
 
@@ -36,6 +36,9 @@ class RollbackTestCase(TestCase):
     Django's own connection is another session: what ``setUp()``, ``setUpTestData()`` or ``fixtures`` would write there
     raises ``TransactionEscapeError``.
     """
+
+    rollback_timeout: float | None = DEFAULT_TIMEOUT
+    """``timeout`` of ``rolled_back()``."""
 
     async def asyncSetUp(self) -> None:
         """Before each test, in the transaction of the test."""
@@ -90,16 +93,22 @@ class RollbackTestCase(TestCase):
         name = self._testMethodName
         method = getattr(self, name)
         before = self.__dict__.get(name)
-        setattr(self, name, self._wrapped(method))
+        loops: list[asyncio.AbstractEventLoop] = []
+        setattr(self, name, self._wrapped(method, loops))
         try:
             yield
         finally:
+            for loop in loops:
+                registry.after_test(loop)
             if before is None:
                 del self.__dict__[name]
             else:
                 setattr(self, name, before)
 
-    def _wrapped(self, method: Callable[..., Any]) -> Callable[..., Any]:
+    def _wrapped(
+        self, method: Callable[..., Any], loops: list[asyncio.AbstractEventLoop]
+    ) -> Callable[..., Any]:
+        """``method`` with everything around it; ``loops`` gets the event loop it ran in."""
         if not inspect.iscoroutinefunction(method):
 
             @functools.wraps(method)
@@ -113,38 +122,27 @@ class RollbackTestCase(TestCase):
 
         @functools.wraps(method)
         async def wrapped(*args: Any, **kwargs: Any) -> None:
-            try:
-                async with rolled_back(*self._rolled_back_aliases()):
-                    before = asyncio.all_tasks()  # those of the pools
-                    try:
-                        await self._run_test(functools.partial(method, *args, **kwargs))
-                    finally:
-                        await _end_tasks_since(before)
-            finally:
-                await close()
+            loops.append(asyncio.get_running_loop())
+            rollback = rolled_back(*self._rolled_back_aliases(), timeout=self.rollback_timeout)
+            async with _afterwards(close, "asyncopation.close()"), rollback:
+                end_tasks = functools.partial(rollback._end_tasks_since, asyncio.all_tasks())
+                async with _afterwards(end_tasks, "ending the tasks of the test"):
+                    await self.asyncSetUp()
+                    async with _afterwards(self.asyncTearDown, "asyncTearDown()"):
+                        await method(*args, **kwargs)
 
         return wrapped
 
-    async def _run_test(self, test: Callable[[], Any]) -> None:
-        await self.asyncSetUp()
+
+@asynccontextmanager
+async def _afterwards(step: Callable[[], Awaitable[None]], name: str) -> AsyncGenerator[None]:
+    """Run ``step`` after the body. When both fail, the error of the body counts, and gets a note."""
+    try:
+        yield
+    except BaseException as exc:
         try:
-            await test()
-        except BaseException as exc:
-            try:
-                await self.asyncTearDown()
-            except Exception as failure:  # the error of the test counts
-                exc.add_note(f"asyncTearDown() also raised {failure!r}")
-            raise
-        await self.asyncTearDown()
-
-
-async def _end_tasks_since(before: set[asyncio.Task[Any]]) -> None:
-    """End the tasks that the test left running: they would write after the rollback, or hold the connection."""
-    loop = asyncio.get_running_loop()
-    # The pools of other aliases, which setup() in the test may have opened, have tasks too.
-    await close_entries(registry.not_rolled_back(loop))
-    left = asyncio.all_tasks() - before
-    for task in left:
-        task.cancel("the test ended")
-    if left:
-        await asyncio.wait(left, timeout=DEFAULT_TIMEOUT)
+            await step()
+        except Exception as failure:
+            exc.add_note(f"{name} also raised {failure!r}")
+        raise
+    await step()

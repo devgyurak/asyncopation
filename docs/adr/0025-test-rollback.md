@@ -76,7 +76,10 @@ Option C.
    - `RollbackTestCase`: a `django.test.TestCase`, for Django's runner and pytest-django. Not a `SimpleTestCase`: pytest-django creates no test database for one, so the tests would run
      on the real one, and both runners would put it behind the `TransactionTestCase`s, which empty the tables. `asyncSetUp()`, the async test and `asyncTearDown()` run in one coroutine,
      inside `rolled_back()` for the aliases in `databases` (default `{"default"}`). `asyncTearDown()` runs when `asyncSetUp()` succeeded, also after a failed test. Tasks that the test left
-     running are then cancelled and awaited, the transaction is rolled back, and the pools are closed.
+     running, and those that they start while they end, are then cancelled and awaited, the transaction is rolled back, and the pools are closed. A statement that one of them is in may end first
+     (for up to 5 s): cancelling it would lose the transaction, and fail a test that passed, or not, depending on the moment. A task that does not end within 5 s fails the test, by name. After that
+     a query in the event loop of the test raises, so nothing that comes still later, such as an async generator that is finished when the loop is closed, can commit.
+     When several of these steps fail, the first error counts, usually the one of the test, and the others are its notes. `rollback_timeout` of the class is the `timeout` of `rolled_back()`.
      It overrides `__call__()`, `debug()`, `setUpClass()` and the two helpers named below only. `setUpClass()` calls `asyncopation.configure()` when `DATABASES` has changed since the last call. From there to the end
      of the class Decision 8 holds for Django's connection, so a factory in `setUp()`, `setUpTestData()` or `fixtures` raises instead of writing rows that the test does not see. A
      synchronous test method raises `TypeError`. `assertNumQueries()` and `captureOnCommitCallbacks()` raise and name `assert_num_queries()` and Decision 3.
@@ -86,9 +89,10 @@ Option C.
      does not see the rows of the other.
    - Nested use for one alias raises `RuntimeError`. With several aliases, all are entered or none.
    - **Entering** raises `RuntimeError` when a statement or a block of the alias is under way in the loop, since it would commit. The connection is borrowed and its transaction open before
-     the driver is exchanged; between the last check and the exchange there is no `await`.
+     the driver is exchanged; between the last check and the exchange there is no `await`. A query on another alias whose pool was still opening then raises as well.
    - **Leaving** first refuses new borrowers. A statement under way gets `timeout` seconds, then its task is cancelled. Then the transaction is rolled back, the connection returned and the
-     real driver put back, also when leaving is cancelled. If a task still held the connection or waited for it, leaving raises and names the task. A pool that `rolled_back()` opened itself
+     real driver put back, also when leaving is cancelled. If a task still held the connection or waited for it, leaving raises and names the task. What was in flight in the test, such as a stream that was not
+     read to its end, no longer counts: it cannot reach the connection, and neither `close()` nor the next test waits for it. A pool that `rolled_back()` opened itself
      is closed, one that was open stays open. A task that queries only after that uses the pool, and commits.
 2. **A borrower waits for the connection**, in the order of asking. `gather()` therefore works, one query after the other. When the connection has not changed hands for 5 seconds
    (`rolled_back(timeout=...)`, `None` for no limit), a waiter raises a `RuntimeError` that names the task that holds it: usually somebody waits, inside a block, for a task that needs the
@@ -113,7 +117,7 @@ Option C.
    From then on every query, savepoint and end of a block raises a `RuntimeError` that says so and has the first error as its cause; `is_disconnect()` is true for it, so an open block counts
    as broken and no hook runs. On MySQL and MariaDB the driver asks after each failed statement whether its savepoint is still there, because the session goes on in a new transaction.
    Otherwise the savepoint set at the start tells it at the end. Returning a lost connection never replaces the error of the borrower.
-   Leaving `rolled_back()` raises too, and says when rows may have stayed in the database. When the test itself failed, its error wins and gets a note about the loss.
+   Leaving `rolled_back()` raises too, names the tasks that still used the connection, and says when rows may have stayed in the database. When the test itself failed, its error wins and gets a note about the loss.
    The savepoints are called `asyncopation_t<n>`, with one counter per connection. On MySQL and MariaDB there is one more, `asyncopation_t`, which is always the newest: after a failed statement
    it is released and set again, and an unknown one means that the transaction has ended. They cannot meet those of `async_atomic` (`s_x<n>`), whose numbers start again in each outermost block.
 8. **Django's own connection** is another session. While `rolled_back()` is open the check of ADR-0016 treats the alias as if a block were open: a write raises `TransactionEscapeError`, a read warns, and

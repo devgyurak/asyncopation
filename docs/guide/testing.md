@@ -30,11 +30,13 @@ The code under test behaves as in production: `async_atomic(durable=True)` works
 `captureOnCommitCallbacks()`), and a request through `AsyncClient` sees the rows of the test. A few things differ:
 
 - **All tasks share one connection.** The queries of a `gather()` run one after the other, so a test shows no race or deadlock between them. A task
-  that waits inside a block for another task that needs the connection gets a `RuntimeError` after 5 seconds.
+  that waits inside a block for another task that needs the connection gets a `RuntimeError` after 5 seconds (`rollback_timeout` of the class, or `rolled_back(timeout=...)`).
 - **A cancelled statement ends the test** with an error, because its connection is lost. This concerns `asyncio.timeout()` around a query, for example.
 - **What commits by itself ends it too:** `CREATE TABLE`, `TRUNCATE` and the like on MySQL, MariaDB and Oracle, and a `COMMIT` in raw SQL.
   The error says when rows may have stayed in the database.
 - **A stream is read in full when it opens.**
+- **Background tasks end with the test.** `RollbackTestCase` cancels those that are still running. With `rolled_back()`, a task that still runs a query when
+  the test ends is an error: await or cancel it in the test.
 - Every test method is `async`. Put synchronous code in a `TestCase` of Django.
 - A test uses the databases in `databases`, by default only `"default"`. A query on another one raises.
 

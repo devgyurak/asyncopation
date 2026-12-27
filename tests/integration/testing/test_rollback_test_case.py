@@ -38,7 +38,7 @@ async def test_the_tests_of_a_project_run_and_leave_nothing(own_write_env, tmp_p
 @POSTGRESQL_ONLY  # what Django copies the database with is not installed everywhere for the others
 async def test_the_parallel_runner_of_django_runs_them(own_write_env, tmp_path):
     # when
-    report = run_with_django(tmp_path, "Passing", "AfterThem", processes=2)
+    report = run_with_django(tmp_path, "Passing", "LeavesATask", "AfterThem", processes=2)
     # then
     assert report.outcomes == PASSED, report.output
 

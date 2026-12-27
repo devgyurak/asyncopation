@@ -36,7 +36,8 @@ change for another reason is compiled every time.
 ADR-0016 ([Django's own connection inside an open block](adr/0016-django-connection-guard.md)): `configure()` puts a
 check in front of every statement of Django's connections (`_django.guard` hooks it in through `connection_created`,
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
-lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. It originates no statement
+lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. In tests an alias that `rolled_back()` holds, and those of a `RollbackTestCase`
+class, count like one with an open block, in the whole process (ADR-0025 Decision 8). It originates no statement
 and reads no `django.db.connections`.
 ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118): the materializer builds the
 instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field
@@ -705,7 +706,8 @@ server info by alias, read-only `PoolStats` and the in-flight statement counter 
 executors, `connection.executor`); `lifecycle.ensure_driver(alias)` is the single open path (build -> `open()` ->
 probe -> inject, under a per-`(alias, loop)` lock) shared by `setup()` and the lazy fallback;
 `close(timeout)` refuses new opens, waits for in-flight statements, open pin blocks and streams, closes the current loop's
-drivers and keeps the server info; an open fails closed when `DATABASES` changed after `configure()`
+drivers and keeps the server info; for a test, `asyncopation.testing.rolled_back()` exchanges the driver of an entry for its own (`registry.put_in_front()` /
+`take_away()`, ADR-0025): `close()` keeps such an entry, and until it is left `ensure_driver` refuses the other configured aliases and other loops, also those that were waiting for a pool to open; an open fails closed when `DATABASES` changed after `configure()`
 (the test runner's rename: call `asyncopation.configure()` again); whether
 `django.contrib.postgres` is installed is also fixed at `configure()` (a later `INSTALLED_APPS`
 change needs `asyncopation.configure()` again, ADR-0003 Decision 2); `setup()` opens only aliases with

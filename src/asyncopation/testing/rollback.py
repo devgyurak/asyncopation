@@ -9,11 +9,9 @@ from typing import Any
 
 from asyncopation.connection import registry
 from asyncopation.connection.lifecycle import close_entries, ensure_driver
-from asyncopation.testing.rollback_driver import TRAITS, RollbackDriver, Traits
+from asyncopation.testing.rollback_driver import DEFAULT_TIMEOUT, TRAITS, RollbackDriver, named
 
 __all__ = ["rolled_back"]
-
-DEFAULT_TIMEOUT = 5.0
 
 
 class rolled_back:
@@ -58,37 +56,73 @@ class rolled_back:
 
     async def _leave(self, exc: BaseException | None) -> None:
         held, self._held = self._held or [], []
-        leaver = asyncio.current_task()
-        problems: list[Exception] = await _to_the_end(_leave_all(held[::-1], leaver))
+        problems: list[Exception] = []
         try:
-            if not problems:
+            await _to_the_end(_leave_all(held[::-1], asyncio.current_task(), problems))
+        except asyncio.CancelledError as cancelled:
+            _add_notes(cancelled, problems)
+            raise
+        first = exc
+        try:
+            if first is None and problems:
+                first = problems.pop(0)
+            if first is None:
                 return
-            first = exc if exc is not None else problems.pop(0)
-            for problem in problems:  # the error of the test counts
-                first.add_note(f"rolled_back() also found: {problem}")
+            _add_notes(first, problems)  # the error of the test counts
             if exc is None:
                 raise first
         finally:
-            problems.clear()  # raised from this frame
+            del first  # raised from this frame
+            problems.clear()
+
+    async def _end_tasks_since(self, before: set[asyncio.Task[Any]]) -> None:
+        """End the tasks that a test left running, and those that they start while they end: they would write after
+        the rollback, or hold the connection. None of them is cancelled inside a statement, which would lose the
+        transaction and fail a test that passed."""
+        loop = asyncio.get_running_loop()
+        registry.end_test(loop)
+        # The pools of other aliases, which setup() in the test may have opened, have tasks too.
+        await close_entries(registry.not_rolled_back(loop))
+        drivers = [one.driver for one in self._held or []]
+        for _ in range(_ROUNDS):
+            if not asyncio.all_tasks() - before:
+                return
+            try:
+                for driver in drivers:
+                    await driver.pause()
+                left = asyncio.all_tasks() - before
+                for task in left:
+                    task.cancel("the test ended")
+            finally:
+                for driver in drivers:
+                    driver.resume()
+            if left and (await asyncio.wait(left, timeout=DEFAULT_TIMEOUT))[1]:
+                break
+        if left := asyncio.all_tasks() - before:
+            raise RuntimeError(
+                f"the test left {', '.join(sorted(named(task) for task in left))} running, which did not end when"
+                " cancelled"
+            )
+
+
+_ROUNDS = 10
+"""How often tasks may start others while they end."""
+
+
+def _add_notes(exc: BaseException, problems: list[Exception]) -> None:
+    for problem in problems:
+        exc.add_note(f"rolled_back() also found: {problem}")
 
 
 class _Held:
     """One alias that is rolled back."""
 
-    __slots__ = ("alias", "driver", "loop", "opened_here")
+    __slots__ = ("alias", "driver", "loop")
 
-    def __init__(
-        self,
-        alias: str,
-        loop: asyncio.AbstractEventLoop,
-        driver: RollbackDriver,
-        *,
-        opened_here: bool,
-    ) -> None:
+    def __init__(self, alias: str, loop: asyncio.AbstractEventLoop, driver: RollbackDriver) -> None:
         self.alias = alias
         self.loop = loop
         self.driver = driver
-        self.opened_here = opened_here
 
 
 async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 - for the driver
@@ -101,9 +135,8 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
     entry = registry.entry_or_create(alias, loop)
     opener = None if entry.opener is None else entry.opener()
     opened_here = not was_open and opener is asyncio.current_task()
-    driver = RollbackDriver(
-        alias, real, TRAITS.get(registry.configs()[alias].engine_name, Traits()), timeout
-    )
+    driver = RollbackDriver(alias, real, TRAITS[registry.configs()[alias].engine_name], timeout)
+    driver.opened_here = opened_here
     try:
         _check_nothing_runs(alias)
         await driver.start()
@@ -118,11 +151,14 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
             await _to_the_end(driver.stop(None))
             raise
     except BaseException:
-        if opened_here and entry.real is None:
-            await _to_the_end(_close(entry))
+        if opened_here:
+            if isinstance(entry.driver, RollbackDriver):  # another task was faster, with this pool
+                entry.driver.opened_here = True
+            else:
+                await _to_the_end(_close(entry))
         raise
     registry.put_in_front(alias, loop, driver)
-    return _Held(alias, loop, driver, opened_here=opened_here)
+    return _Held(alias, loop, driver)
 
 
 def _check_nothing_runs(alias: str) -> None:
@@ -132,8 +168,9 @@ def _check_nothing_runs(alias: str) -> None:
         )
 
 
-async def _leave_all(held: list[_Held], leaver: asyncio.Task[Any] | None) -> list[Exception]:
-    problems: list[Exception] = []
+async def _leave_all(
+    held: list[_Held], leaver: asyncio.Task[Any] | None, problems: list[Exception]
+) -> None:
     for one in held:
         try:
             problem = await one.driver.stop(leaver)
@@ -142,9 +179,8 @@ async def _leave_all(held: list[_Held], leaver: asyncio.Task[Any] | None) -> lis
         if problem is not None:
             problems.append(problem)
         entry = registry.take_away(one.alias, one.loop)
-        if one.opened_here:
+        if one.driver.opened_here:
             problems.extend(await _close(entry))
-    return problems
 
 
 async def _close(entry: registry.Entry) -> list[Exception]:

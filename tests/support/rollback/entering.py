@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import gc
+import weakref
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any
 
 import asyncopation
 from asyncopation import async_atomic
-from asyncopation.connection import registry
+from asyncopation.connection import executor, registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.testing import rolled_back
+from asyncopation.testing.rollback_driver import RollbackDriver
 from tests.support.aio import yield_to_the_loop
 from tests.support.executors.fakes import ExecEnv
 from tests.support.executors.ops import raised_by
@@ -78,12 +81,110 @@ async def _other_loop() -> None:
         await asyncio.to_thread(asyncio.run, query())
 
 
+async def _other_loop_with_a_pool() -> None:
+    """Its pool was open before."""
+    entered = asyncio.Event()
+    opened, loop = asyncio.Event(), asyncio.get_running_loop()
+
+    async def elsewhere() -> None:
+        await asyncopation.setup(["default"])
+        loop.call_soon_threadsafe(opened.set)
+        try:
+            await asyncio.to_thread(
+                asyncio.run_coroutine_threadsafe(entered.wait(), loop).result, 10
+            )
+            await query()
+        finally:
+            await asyncopation.close()
+
+    thread = asyncio.create_task(asyncio.to_thread(asyncio.run, elsewhere()))
+    await opened.wait()
+    async with rolled_back():
+        entered.set()
+        await thread
+
+
+async def _other_alias_that_was_opening(env: ExecEnv) -> None:
+    """Its query waited for the pool to open when the test began."""
+    opening, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow_open() -> None:
+        opening.set()
+        await go_on.wait()
+        env.other.opened = True
+
+    env.other.open = slow_open
+    waiting = asyncio.create_task(query("other"))
+    await opening.wait()
+    queued = asyncio.create_task(raised_by(query("other")))
+    await yield_to_the_loop()
+    async with rolled_back():
+        go_on.set()
+        error = await raised_by(waiting)
+        assert type(await queued) is type(error)
+        assert env.other.statements == []
+        if error is not None:
+            raise error
+
+
+async def _statement_that_starts_meanwhile(env: ExecEnv) -> None:
+    """While the connection of the test is being prepared, a task gets another one of the pool."""
+    await asyncopation.setup(["default"])
+    hold, slow = env.default.hold_controls(), env.default.hold_sql("slow")
+
+    async def enter() -> None:
+        async with rolled_back():
+            pass
+
+    entering = asyncio.create_task(raised_by(enter()))
+    await hold.wait_entered()
+    running = asyncio.create_task(query(sql="slow"))
+    await slow.wait_entered()
+    hold.release()
+    error = await entering
+    slow.release()
+    await running
+    if error is not None:
+        raise error
+
+
+async def _other_alias_that_setup_was_opening(env: ExecEnv) -> None:
+    """``setup()`` may open it; the query that waited for it may not go on."""
+    opening, go_on = asyncio.Event(), asyncio.Event()
+    original = env.other.open
+
+    async def slow_open() -> None:
+        opening.set()
+        await go_on.wait()
+        await original()
+
+    env.other.open = slow_open
+    setup = asyncio.create_task(asyncopation.setup(["other"]))
+    await opening.wait()
+    queued = asyncio.create_task(query("other"))
+    await yield_to_the_loop()
+    try:
+        async with rolled_back():
+            go_on.set()
+            await setup
+            await queued
+    finally:
+        await asyncopation.close()
+
+
+WHILE_OPENING: dict[str, Callable[[ExecEnv], Awaitable[None]]] = {
+    "query": _other_alias_that_was_opening,
+    "setup()": _other_alias_that_setup_was_opening,
+}
+
+
 async def _setup_in_another_loop() -> None:
     async with rolled_back():
         await asyncio.to_thread(asyncio.run, asyncopation.setup(["default"]))
 
 
 REFUSED: dict[str, Callable[[], Awaitable[None]]] = {
+    "another loop with a pool": _other_loop_with_a_pool,
     "nested": _nested,
     "entered twice": _entered_twice,
     "in a block": _in_a_block,
@@ -98,6 +199,90 @@ async def refused(what: str) -> tuple[BaseException | None, bool]:
     """The error, and whether something is still rolled back after it."""
     error = await raised_by(REFUSED[what]())
     return error, bool(registry.rolled_back)
+
+
+async def refused_while_it_was_opening(
+    env: ExecEnv, opened_by: str
+) -> tuple[BaseException | None, list[Any], bool]:
+    """The error, what was sent to the other alias, and whether its pool is open."""
+    error = await raised_by(WHILE_OPENING[opened_by](env))
+    return error, env.other.statements, is_open(env, "other")
+
+
+async def statement_that_starts_meanwhile(env: ExecEnv) -> BaseException | None:
+    return await raised_by(_statement_that_starts_meanwhile(env))
+
+
+async def close_that_has_begun_while_entering(env: ExecEnv) -> BaseException | None:
+    """``close()`` has not got to the pool yet when the connection of the test is ready."""
+    await asyncopation.setup(["default", "other"])
+    hold, closing, go_on = env.default.hold_controls(), asyncio.Event(), asyncio.Event()
+    original = env.other.close
+
+    async def slow_close() -> None:
+        closing.set()
+        await go_on.wait()
+        await original()
+
+    env.other.close = slow_close
+
+    async def enter() -> None:
+        async with rolled_back("default"):
+            pass
+
+    entering = asyncio.create_task(raised_by(enter()))
+    await hold.wait_entered()
+    key = ("default", asyncio.get_running_loop())
+    registry._entries[key] = registry._entries.pop(key)  # closed last
+    ending = asyncio.create_task(asyncopation.close())
+    await closing.wait()
+    hold.release()
+    error = await entering
+    go_on.set()
+    await ending
+    return error
+
+
+async def setup_that_fails_after_the_test_began(
+    env: ExecEnv,
+) -> tuple[BaseException | None, int]:
+    """It had opened the pool that is rolled back by then: its error, and how many connections the test
+    used."""
+    opening, go_on = asyncio.Event(), asyncio.Event()
+
+    async def refuse() -> None:
+        opening.set()
+        await go_on.wait()
+        raise ValueError("no server")
+
+    env.other.open = refuse
+    setup = asyncio.create_task(raised_by(asyncopation.setup(["default", "other"])))
+    await opening.wait()
+    async with rolled_back():
+        await query(sql="before")
+        go_on.set()
+        error = await setup
+        await query(sql="after")
+    return error, env.default.borrows
+
+
+async def failure_while_leaving_one_of_two(monkeypatch: Any) -> tuple[BaseException | None, bool]:
+    """The error, and whether something is still rolled back."""
+    stop = RollbackDriver.stop
+
+    async def failing(self: RollbackDriver, leaver: Any) -> Exception | None:
+        await stop(self, leaver)
+        if self.alias == "other":  # left first
+            raise ValueError("no way back")
+        return None
+
+    monkeypatch.setattr(RollbackDriver, "stop", failing)
+
+    async def run() -> None:
+        async with rolled_back("default", "other"):
+            await query()
+
+    return await raised_by(run()), bool(registry.rolled_back)
 
 
 async def pool_of_another_alias(env: ExecEnv) -> tuple[bool, bool]:
@@ -119,6 +304,7 @@ async def two_aliases_of_which_one_fails(env: ExecEnv) -> tuple[BaseException | 
             pass
 
     error = await raised_by(run())
+    assert env.default.released == env.other.released == [True]
     return error, [*env.default.kinds(), *(name for name in env.drivers if is_open(env, name))]
 
 
@@ -159,7 +345,9 @@ async def close_while_entering(env: ExecEnv) -> tuple[BaseException | None, bool
     await hold.wait_entered()
     await asyncopation.close()
     hold.release()
-    return await entering, bool(registry.rolled_back)
+    error = await entering
+    assert env.default.released == [True]
+    return error, bool(registry.rolled_back)
 
 
 async def leaving_is_cancelled(env: ExecEnv) -> tuple[BaseException | None, str, bool]:
@@ -189,8 +377,155 @@ async def failing_test_with_a_loss(env: ExecEnv) -> BaseException | None:
     return await raised_by(run())
 
 
+async def leaving_is_cancelled_after_a_loss(env: ExecEnv) -> BaseException | None:
+    await asyncopation.setup(["default"])
+    context = rolled_back()
+    await context.__aenter__()
+    env.default.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
+    hold = env.default.hold_controls()
+    leaving = asyncio.create_task(raised_by(context.__aexit__(None, None, None)))
+    await hold.wait_entered()
+    leaving.cancel()
+    await yield_to_the_loop()
+    hold.release()
+    return await leaving
+
+
+async def two_tasks_enter_at_once(env: ExecEnv) -> tuple[list[BaseException | None], bool]:
+    """The first one opens the pool, and the second one is the faster to enter: what each raised, and whether the pool
+    is open after both."""
+    calls = 0
+    first_begins, go_on = asyncio.Event(), asyncio.Event()
+
+    async def first_waits() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            first_begins.set()
+            await go_on.wait()
+
+    async def enter() -> None:
+        async with rolled_back():
+            go_on.set()
+            await first
+
+    env.default.control_during = first_waits
+    first = asyncio.create_task(raised_by(enter()))
+    await first_begins.wait()
+    second = await raised_by(enter())
+    return [await first, second], is_open(env)
+
+
+async def limits() -> list[float | None]:
+    """The limit of the driver by default, and as given."""
+    found: list[float | None] = []
+    for context in (rolled_back(), rolled_back(timeout=None), rolled_back(timeout=7)):
+        async with context:
+            held = registry.entry("default", asyncio.get_running_loop())
+            assert held is not None
+            found.append(held.driver.turns.timeout)  # ty: ignore[missing-attribute]
+    return found
+
+
+async def half_read_stream(env: ExecEnv) -> tuple[BaseException | None, Any, float]:
+    """A failed test keeps a stream alive that it did not read to its end, by its traceback: its error, what the next
+    test on the same loop reads, and how long ``close()`` takes after it."""
+    env.default.results_by_sql["rows"] = [(1,), (2,)]
+    await asyncopation.setup(["default"])
+
+    async def rows() -> AsyncGenerator[Any]:
+        async with current_executor("default").stream("rows", None, 1) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    async def failing() -> None:
+        async with rolled_back():
+            stream = rows()
+            assert await anext(stream) == "something else"
+
+    error = await raised_by(failing())
+    async with rolled_back():
+        found = await query()
+    loop = asyncio.get_running_loop()
+    begun = loop.time()
+    await asyncopation.close()
+    return error, found, loop.time() - begun
+
+
+def _statement() -> Callable[[], None]:
+    started = registry.statement_started("default")
+    return lambda: registry.statement_finished("default", started)
+
+
+STARTED: dict[str, Callable[[], Callable[[], None]]] = {
+    "statement": _statement,
+    "unit of a pin": lambda: executor._Unit("default").finish,
+}
+
+
+async def late_end(what: str) -> int:
+    """How many are in flight when one that began in a test ends beside one that began after it."""
+    async with rolled_back():
+        finish = STARTED[what]()
+    finish_the_new_one = _statement()
+    finish()
+    found = registry.in_flight("default")
+    finish_the_new_one()
+    return found
+
+
+async def close_that_waits_for_the_test(env: ExecEnv) -> bool:
+    """``close()`` waits for something that began in the test, which ends without it: whether ``close()`` goes on."""
+    async with rolled_back():
+        registry.statement_started("default")
+        closing = asyncio.create_task(asyncopation.close())
+        await yield_to_the_loop()
+    done, _ = await asyncio.wait({closing}, timeout=2)
+    return bool(done)
+
+
+async def failing_setup_of_another_alias(env: ExecEnv) -> tuple[BaseException | None, list[str]]:
+    """It closes what it opened, and not the pool that is rolled back: its error, and what was sent before and after."""
+
+    async def refuse() -> None:
+        raise ValueError("no server")
+
+    env.other.open = refuse
+    async with rolled_back():
+        await query(sql="before")
+        error = await raised_by(asyncopation.setup())
+        await query(sql="after")
+    return error, [str(s.sql) for s in env.default.statements if s.kind == "fetch_all"]
+
+
+async def garbage_of_a_loss(env: ExecEnv) -> bool:
+    """Whether what the caller had is gone with the error, without the collector of cycles."""
+
+    class Local:
+        pass
+
+    async def run() -> weakref.ref[Local]:
+        local = Local()
+        found = weakref.ref(local)
+        try:
+            async with rolled_back():
+                env.default.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("nothing raised")
+        return found
+
+    gc.disable()
+    try:
+        return (await run())() is None
+    finally:
+        gc.enable()
+
+
 async def query_after_the_loop_was_closed() -> Any:
-    """A loop that was closed without leaving ``rolled_back()`` does not count any more."""
+    """A loop that was closed without leaving ``rolled_back()`` does not count any more. Asked before anything purges
+    it, as Django's connection does."""
     loop = asyncio.new_event_loop()
 
     def enter() -> None:
@@ -198,7 +533,12 @@ async def query_after_the_loop_was_closed() -> Any:
         loop.close()
 
     await asyncio.to_thread(enter)
-    found = await query(), registry.is_rolled_back("other")
+    still = registry.is_rolled_back("other")
+    found = await query(), still
     registry.purge_closed_loops()
     registry.take_leaked()
     return found
+
+
+def name_of_type(value: object) -> str:
+    return type(value).__name__

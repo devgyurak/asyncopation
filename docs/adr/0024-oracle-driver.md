@@ -11,7 +11,7 @@
 
 - Amended: 2026-12-27 (#157, PR #165) - Decisions 10 (LOB values) and 11 (which lists are split) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #165); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
-- Amended: 2026-12-27 (#157, PR #166) - Decisions 9 (the release of a savepoint), 10 (errors and long texts in writes) and 11 (`abulk_update()` with composite keys) and Validation; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-27 (#157, PR #166) - Decisions 9 (the release of a savepoint), 10 (errors and long texts in writes) and 11 (`abulk_update()` with composite keys) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166: the limit of long texts and what differs after a failed COMMIT were asked for one by one; the rest is what was measured); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
@@ -169,7 +169,7 @@ Not looked into further: values and errors would have to be matched with those o
     another reason than `ORA-02291` or `ORA-00001`, Django lets the driver's own `oracledb.DatabaseError` or `oracledb.InterfaceError` through,
     which `except django.db.DatabaseError` does not catch; ours is `django.db.DatabaseError` (ADR-0003 Decision 4).
     Two things follow from it: we send a ROLLBACK then and Django sends none (ADR-0005 Decision 7), and Django keeps the `on_commit()` hooks of the
-    failed block and runs them after the next block that commits on that connection, while ours are dropped with the block.*
+    failed block on the connection: its next COMMIT runs them, unless a rollback or a close comes first. Ours are dropped with the block.*
     *Amended 2026-12-27 (#157, PR #166), long texts, measured on 23.26, the same for Django and for us: a text of more than 32,767 bytes fails with
     `ORA-01461` where the SQL has it in an expression: in `abulk_create()` (`TO_NCLOB(...)`), in `abulk_update()` (`CASE WHEN`), and in `asave()` and
     `acreate()` of a model whose INSERT returns no column, as one with a key of its own or the child table of a multi-table model (the last by

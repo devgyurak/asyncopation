@@ -684,7 +684,8 @@ UNCHANGED = [
 ]
 """Cases that end in an error, write nothing or write what is there."""
 CONFLICT_CASES = ["bulk-deferred", "bulk-ignore-conflicts", "bulk-update-conflicts"]
-"""Django refuses what they ask for on Oracle (tests/integration/oracle/test_writes_live.py)."""
+"""Django refuses what they ask for on Oracle. A new one needs a row there, in the list of
+`test_the_options_for_conflicts_are_refused_as_by_django` (tests/integration/oracle/test_writes_live.py)."""
 CHANGING = sorted(
     set(CASE_NAMES) - set(UNCHANGED) - set(CONFLICT_CASES if VENDOR == "oracle" else ())
 )

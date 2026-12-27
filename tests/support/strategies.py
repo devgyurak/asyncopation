@@ -501,6 +501,21 @@ def combined_read_queryset_specs() -> st.SearchStrategy[QuerySetSpec]:
     return read_queryset_specs().filter(lambda spec: spec.combinator is not None)
 
 
+def counts_no_column(spec: QuerySetSpec) -> bool:
+    """Whether `count()` asks for a subquery without a column. Django leaves the aggregates of the rows out of the subquery
+    it counts, and when the rows have nothing else it writes `SELECT FROM ...`: only PostgreSQL takes that."""
+    if spec.projection is None or spec.distinct or spec.combinator or spec.none:
+        return False
+    return set(spec.projection[1]) <= ANNOTATIONS.keys() - _WITH_A_VALUE
+
+
+def counted_queryset_specs() -> st.SearchStrategy[QuerySetSpec]:
+    """`read_queryset_specs()` that `count()` can count on this database."""
+    return read_queryset_specs().filter(
+        lambda spec: VENDOR == "postgresql" or not counts_no_column(spec)
+    )
+
+
 def get_queryset_specs() -> st.SearchStrategy[QuerySetSpec]:
     """`read_queryset_specs()` without a window or a combinator: `get()` filters, and Django refuses
     to filter a sliced or a combined QuerySet (`TypeError`, `NotSupportedError`), which would leave

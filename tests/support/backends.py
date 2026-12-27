@@ -52,6 +52,9 @@ SLICED_LOCKS_ONLY = pytest.mark.skipif(
 JSON_CONTAINS_ONLY = pytest.mark.skipif(
     VENDOR == "oracle", reason="Django refuses contains and contained_by of a JSONField"
 )
+EMPTY_SELECT_LIST_REFUSED = pytest.mark.skipif(
+    VENDOR == "postgresql", reason="PostgreSQL takes a SELECT without a column"
+)
 EMPTY_STRING_IS_A_VALUE = pytest.mark.skipif(
     VENDOR == "oracle",
     reason="an empty string is NULL (tests/integration/oracle/test_reads_live.py)",

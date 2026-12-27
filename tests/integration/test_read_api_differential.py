@@ -13,6 +13,7 @@ from harness.catalog.models import Author, AuthorProfile, Book, BookEdition, Pub
 from tests.support.backends import (
     CANCELLED_STATEMENT_RUNS_ON,
     CLIENT_BOUND_TO_BACKEND,
+    EMPTY_SELECT_LIST_REFUSED,
     NO_SERVER_SIDE_CANCEL_ONLY,
     POSTGRESQL_ONLY,
     SERVER_SIDE_CANCEL_ONLY,
@@ -70,6 +71,7 @@ from tests.support.strategies import (
     annotated_spec,
     build_queryset,
     combined_spec,
+    counted_queryset_specs,
     deferred_spec,
     get_queryset_specs,
     read_queryset_specs,
@@ -995,7 +997,29 @@ async def test_a_combined_queryset_of_a_fixed_shape_matches_sync(async_env, spec
 # -- random QuerySets -----------------------------------------------------------------------------
 
 
-@given(spec=read_queryset_specs())
+def _aggregates_alone():
+    return Book.objects.annotate(n=Count("tags")).values("n")
+
+
+@POSTGRESQL_ONLY
+async def test_acount_of_aggregates_alone_matches_sync(async_env):
+    # when
+    pair = await compare(_aggregates_alone, "acount")
+    # then
+    assert pair.sync.error is None
+    assert pair.async_ == pair.sync
+
+
+@EMPTY_SELECT_LIST_REFUSED
+async def test_acount_of_aggregates_alone_is_refused_as_in_django(async_env):
+    # when: Django counts a subquery without a column
+    pair = await compare(_aggregates_alone, "acount")
+    # then
+    assert pair.refused_by_the_database
+    assert pair.async_ == pair.sync
+
+
+@given(spec=counted_queryset_specs())
 async def test_acount_of_random_querysets_matches_sync(async_env, spec: QuerySetSpec):
     # given
     build = partial(build_queryset, spec)

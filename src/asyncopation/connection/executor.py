@@ -1027,6 +1027,8 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
                 # from the mapping: refused before the pool checkout, as a visible one is.
                 raise ConcurrentQueryError(_RETIRED_MESSAGE if sibling.retired else _REPIN_MESSAGE)
     if existing is not None and existing.retired:
+        if existing._is_owner():
+            _repair(alias, existing)
         raise ConcurrentQueryError(_RETIRED_MESSAGE)
     if existing is not None and existing.drivers_closed and existing._is_owner():
         raise ConcurrentQueryError(_DRIVERS_CLOSED_MESSAGE)  # no new block inside a lost one

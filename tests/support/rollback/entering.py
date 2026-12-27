@@ -10,7 +10,7 @@ import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import asyncopation
 from asyncopation import async_atomic
@@ -823,9 +823,16 @@ async def left_inside_a_block(
     return AfterLeavingInsideABlock(errors, sent, await query())
 
 
-async def task_after_a_signal_in_a_block_that_was_left(env: ExecEnv) -> BaseException | None:
-    """The Context loses the block after ``rolled_back()`` was left in it. A signal is sent (``pinned_snapshot()``),
-    which starts a task with a copy of the Context: what its query raises."""
+async def task_in_a_block_that_was_left(
+    env: ExecEnv, *, after: Literal["signal", "query", "block"]
+) -> BaseException | None:
+    """The Context loses the block after ``rolled_back()`` was left in it. Then its task sends a signal
+    (``pinned_snapshot()``), or tries a query or a block. What the query of a task raises that starts after this."""
+
+    async def block() -> None:
+        async with async_atomic():
+            await query(sql="late")
+
     this = asyncio.current_task()
     assert this is not None
     context = rolled_back()
@@ -841,7 +848,13 @@ async def task_after_a_signal_in_a_block_that_was_left(env: ExecEnv) -> BaseExce
             await raised_by(context.__aexit__(None, None, None))
             writer.release()
             await writing
-            executor.pinned_snapshot()
+            match after:
+                case "signal":
+                    executor.pinned_snapshot()
+                case "query":
+                    await raised_by(query(sql="late"))
+                case "block":
+                    await raised_by(block())
             error = await raised_by(asyncio.create_task(query(sql="late")))
     return error
 

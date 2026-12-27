@@ -43,7 +43,7 @@ from tests.support.rollback.entering import (
     refused_while_it_was_opening,
     setup_that_fails_after_the_test_began,
     statement_that_starts_meanwhile,
-    task_after_a_signal_in_a_block_that_was_left,
+    task_in_a_block_that_was_left,
     two_aliases_of_which_one_fails,
     two_tasks_enter_at_once,
     two_tasks_enter_side_by_side,
@@ -278,9 +278,12 @@ async def test_nothing_in_a_block_commits_when_the_test_was_left_inside_it(exece
     assert after.later == DEFAULT_ROWS
 
 
-async def test_the_receiver_of_a_signal_sent_in_a_block_that_was_left_is_refused(execenv):
+@pytest.mark.parametrize("after", ["signal", "query", "block"])
+async def test_a_task_in_a_block_that_was_left_is_refused_once_the_block_is_found_again(
+    execenv, after
+):
     # when
-    error = await task_after_a_signal_in_a_block_that_was_left(execenv)
+    error = await task_in_a_block_that_was_left(execenv, after=after)
     # then
     assert isinstance(error, ConcurrentQueryError)
 

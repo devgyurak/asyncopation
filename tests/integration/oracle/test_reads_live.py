@@ -223,7 +223,7 @@ async def test_django_cannot_read_a_json_object_of_the_server(async_env):
     pair = await compare(json_objects, "alist")
     # then
     assert pair.sync.error_type == "oracledb.exceptions.DatabaseError"
-    assert "ORA-" in pair.sync.message, pair.sync.message
+    assert "ORA-24826" in pair.sync.message  # the LOB is gone when the converter reads it
     assert pair.async_.error is None
 
 

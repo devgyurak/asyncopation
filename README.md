@@ -177,8 +177,9 @@ Requests per second and p95 latency of one Django site, 50 concurrent clients, m
   that shortened the p95 of Asyncopation when requests wait for a connection.
 - It mostly has more throughput than WSGI here (on MySQL not for the insert, and mostly with a higher p95), but that is no reason to move to ASGI: it takes a site without synchronous middlewares, and on a machine with 4 CPUs, before we
   had the handler, WSGI was faster. Asyncopation is for applications that need ASGI.
+- On Oracle, measured on machines with 4 CPUs, it has 1.9-2.6 times the throughput of Django's async ORM with Django's pool, and about that of WSGI.
 - The database ran on the same machine, in memory and without waiting for the disk, so writes are faster than on a real server.
-- The machine was busy and single runs differ a lot. The ranges, MariaDB and the method are in [docs/benchmarks.md](docs/benchmarks.md).
+- The machine was busy and single runs differ a lot. The ranges, MariaDB, Oracle and the method are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Development
 

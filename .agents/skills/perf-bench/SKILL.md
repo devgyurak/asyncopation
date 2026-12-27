@@ -129,7 +129,7 @@ says to disable persistent connections under ASGI and to use the backend's pool,
 |---|---|---|
 | `wsgi` | persistent (`CONN_MAX_AGE=600`), one per thread | `--connections` threads |
 | `asgi-core` | a new one per request (`CONN_MAX_AGE=0`, Django's default). Never set it higher: under ASGI each request has a thread of its own, so a kept connection is not used again and they pile up to the server's limit | none |
-| `asgi-core-pool` | Django's pool; PostgreSQL only, `unavailable` on MySQL / MariaDB, where Django has none | `--connections` |
+| `asgi-core-pool` | Django's pool; PostgreSQL and Oracle, `unavailable` on MySQL / MariaDB, where Django has none | `--connections` |
 | `asyncopation` | its own pool | `--connections` |
 
 `asyncopation` is also served by our ASGI handler; the other ASGI configs keep Django's (`ASYNCOPATION_ASGI_HANDLER=django`, ADR-0018).
@@ -138,7 +138,7 @@ much of a difference is the handler and how much the ORM. The harness site has n
 a synchronous one takes the handler's gain away.
 
 `--connections` defaults to 10. Say with every published number:
-- **PostgreSQL:** `asgi-core-pool` is Django's recommended set-up, so compare `asyncopation` with it. The
+- **PostgreSQL and Oracle:** `asgi-core-pool` is Django's recommended set-up, so compare `asyncopation` with it. The
   difference to `asgi-core` contains the cost of a connection per request.
 - **MySQL / MariaDB:** the only async Django row is `asgi-core`, so its difference to `asyncopation` always contains
   the cost of a connection per request. `wsgi` is the only Django row without that cost. A third-party

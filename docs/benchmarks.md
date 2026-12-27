@@ -1,6 +1,6 @@
 # Benchmarks
 
-One Django site, four ways to run its ORM, measured on 2026-12-24 with `make bench`. The numbers are for comparing the
+One Django site, four ways to run its ORM, measured on 2026-12-24 with `make bench` (Oracle on 2026-12-27). The numbers are for comparing the
 configs with each other on one machine; they do not say how fast your application will be.
 
 ## Summary
@@ -12,6 +12,7 @@ Throughput of Asyncopation as a multiple of the other configs: the lowest and hi
 | PostgreSQL | 1.8-2.6 | 3.3-7.8 | 1.3-2.0 |
 | MySQL | Django has none | 3.9-10.8 | 1.0-1.9 |
 | MariaDB | Django has none | 4.6-11.5 | 1.4-2.2 |
+| Oracle ([on other machines](#oracle)) | 1.9-2.6 | 17-30 | 0.9-1.0 |
 
 - **PostgreSQL, against Django's async ORM with Django's own pool** (the set-up Django recommends under ASGI): more in every one of the five runs. Our ORM and
   driver give 1.2-1.4 times of it, our [ASGI handler](guide/setup.md) the rest ([below](#the-orm-and-the-asgi-handler)); single runs differ more than that.
@@ -33,7 +34,7 @@ Throughput of Asyncopation as a multiple of the other configs: the lowest and hi
 |---|---|---|---|
 | `wsgi` | gunicorn, 4 workers of 10 threads | synchronous | persistent, one per thread |
 | `asgi-core` | uvicorn, 4 workers | Django's `a*` methods | a new one per request (Django's default), no limit |
-| `asgi-core-pool` | uvicorn, 4 workers | Django's `a*` methods | Django's pool, at most 10 per worker (PostgreSQL only) |
+| `asgi-core-pool` | uvicorn, 4 workers | Django's `a*` methods | Django's pool, at most 10 per worker (PostgreSQL and Oracle) |
 | `asyncopation` | uvicorn, 4 workers, our ASGI handler | Asyncopation | its pool, at most 10 per worker |
 
 | Scenario | Request |
@@ -117,6 +118,45 @@ From before #115, as the table for MySQL.
 | `write` | `wsgi` | 2583 | 1421-3651 | 17 | 32 | 25-95 | 43 | 40 | 320 |
 | `write` | `asgi-core` | 588 | 260-731 | 76 | 128 | 113-324 | 160 | 48 | 428 |
 | `write` | `asyncopation` | 4297 | 3270-5053 | 9 | 23 | 17-35 | 31 | 34 | 329 |
+
+## Oracle
+
+Measured on 2026-12-27, and **not on the machine above**: five runs, each on a GitHub runner of its own (4 CPUs, 16 GB) with Oracle Database Free 23 in
+Docker, which uses at most two CPUs. The servers, k6 and the database shared those 4 CPUs. Do not compare the numbers with the other tables.
+
+| Scenario | Config | req/s | range | p50 ms | p95 ms | range | p99 ms | DB connections (peak) | Memory MB |
+|---|---|---|---|---|---|---|---|---|---|
+| `single` | `wsgi` | 2072 | 2003-3131 | 16 | 55 | 36-73 | 69 | 38 | 321 |
+| `single` | `asgi-core` | 87 | 66-103 | 562 | 690 | 577-906 | 1293 | 7 | 385 |
+| `single` | `asgi-core-pool` | 833 | 623-1018 | 55 | 100 | 80-166 | 134 | 40 | 373 |
+| `single` | `asyncopation` | 2424 | 1993-3178 | 16 | 42 | 27-52 | 57 | 37 | 363 |
+| `gather` | `wsgi` | 1389 | 1057-1600 | 29 | 92 | 55-100 | 106 | 35 | 319 |
+| `gather` | `asgi-core` | 43 | 36-54 | 1140 | 1283 | 1039-1771 | 2168 | 7 | 379 |
+| `gather` | `asgi-core-pool` | 496 | 372-605 | 95 | 156 | 136-208 | 236 | 40 | 373 |
+| `gather` | `asyncopation` | 1020 | 990-1472 | 34 | 70 | 54-89 | 95 | 40 | 362 |
+| `nplus1` | `wsgi` | 827 | 614-1043 | 40 | 133 | 92-195 | 154 | 37 | 324 |
+| `nplus1` | `asgi-core` | 46 | 39-53 | 1050 | 1196 | 1040-1665 | 1994 | 7 | 383 |
+| `nplus1` | `asgi-core-pool` | 463 | 312-550 | 94 | 169 | 147-255 | 226 | 40 | 373 |
+| `nplus1` | `asyncopation` | 956 | 768-1063 | 51 | 83 | 74-123 | 118 | 39 | 364 |
+| `write` | `wsgi` | 1531 | 1150-1744 | 22 | 76 | 65-99 | 128 | 37 | 319 |
+| `write` | `asgi-core` | 84 | 73-100 | 570 | 764 | 593-810 | 1563 | 10 | 377 |
+| `write` | `asgi-core-pool` | 723 | 561-886 | 59 | 127 | 88-141 | 166 | 40 | 373 |
+| `write` | `asyncopation` | 1304 | 1152-1801 | 31 | 63 | 61-136 | 91 | 37 | 362 |
+
+Throughput of `asyncopation` as a multiple of the others: median and range of the ratios inside each run, which had one machine for all configs.
+
+| Scenario | `asgi-core-pool` | `asgi-core` | `wsgi` |
+|---|---|---|---|
+| `single` | 2.6 (2.4-3.8) | 30 (23-36) | 0.97 (0.97-1.21) |
+| `gather` | 2.2 (1.7-3.0) | 28 (19-34) | 0.92 (0.73-0.95) |
+| `nplus1` | 1.9 (1.8-2.5) | 20 (18-22) | 1.00 (0.93-1.29) |
+| `write` | 1.9 (1.6-2.3) | 17 (14-21) | 0.99 (0.75-1.18) |
+
+- **Against Django's async ORM with its own pool:** more in every run. As on PostgreSQL, a part of it is our ASGI handler; it was not measured apart.
+- **Against WSGI: no faster**, and slower in `gather` in every run. The median p95 was lower. On these 4 CPUs WSGI did better on PostgreSQL too ([Summary](#summary)).
+- **`asgi-core` opens a connection per request**, and Oracle takes long for that: do not use it without a pool. The multiple says that, and nothing about the ORM.
+  In a first attempt Oracle's listener even refused 75-96 % of its requests, because it learns once a minute how many sessions have ended. For these
+  runs the benchmark told it five times a second, for all configs.
 
 `DB connections` is the median over the runs of the highest number of connections, sampled every 250 ms. `Memory` is the
 resident memory of all processes of the server.
@@ -212,10 +252,10 @@ With one client and no HTTP, `adelete()` of an author with 120 dependent rows ta
 
 ```bash
 make db-up
-ASYNCOPATION_DB=postgresql make bench   # or mysql, mariadb; writes bench/results/load-<time>.json
+ASYNCOPATION_DB=postgresql make bench   # or mysql, mariadb, oracle (make oracle-up); writes bench/results/load-<time>.json
 uv run python -m bench.combine combined.json bench/results/load-A.json bench/results/load-B.json
 make bench-external-wait                # PostgreSQL, one minute; prints the table (BENCH_ARGS="--connections 50" for the larger pool)
 ```
 
-The data behind the three main tables is in [`bench/baseline/`](../bench/baseline/README.md), and that of the handler and the pool size in
+The data behind the first three tables is in [`bench/baseline/`](../bench/baseline/README.md), and that of Oracle, the handler and the pool size in
 [`bench/report/`](../bench/report/) (medians and ranges). The single runs, the driver costs, the requests that wait, the figures for #115 and the run on the GitHub runner are not in the repository.

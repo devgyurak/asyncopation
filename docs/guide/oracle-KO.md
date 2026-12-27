@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=dea6470a5247 -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=c8e9562dc5ea -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -86,7 +86,8 @@ DATABASES = {
   Asyncopation은 언제나 `django.db`의 오류를 내며, 원래 오류는 `__cause__`에 있다. 또 Django는 실패한 블록의 `on_commit()` 훅을 남겨 두었다가,
   그 전에 롤백하거나 연결을 닫지 않으면 같은 연결의 다음 COMMIT 때 실행한다. Asyncopation은 블록과 함께 버린다.
 - **LOB 값**은 행과 함께 온다. 어떤 필드에도 속하지 않는 `raw()`의 컬럼처럼 Django가 읽어야 하는 `oracledb.LOB`을 주는 곳에서 `str`이나 `bytes`를
-  받는다. NULL이 아닌 빈 LOB은 그런 컬럼과 `JSONField`에서 `None`이다.
+  받는다. NULL이 아닌 빈 LOB은 그런 컬럼과 `JSONField`에서 `None`이다. Oracle 21에서 `JSONObject()`가 있는 쿼리는 값을 주는데,
+  Django 6.1은 `ORA-24826`으로 실패할 수 있다.
 - **외래 키의 `prefetch_related()`**는 서로 다른 키가 1000개를 넘어도 된다. Django 6.1은 Oracle 23.4부터 실패한다.
 
 이유와 측정값은 [ADR-0024](../adr/0024-oracle-driver.md)에 있다.

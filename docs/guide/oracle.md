@@ -84,7 +84,8 @@ with a primary key of its own, such as a `UUIDField`. With an automatic key, and
   raises an error of `django.db`; the original one is its `__cause__`. Django also keeps the `on_commit()` hooks of the failed block, and its next
   COMMIT on that connection runs them, unless a rollback or a close comes first. Asyncopation drops them with the block.
 - **LOB values** come with their row. Where Django gives an `oracledb.LOB` to read, as for a column of `raw()` that belongs to no field, you get `str` or
-  `bytes`. An empty LOB that is not NULL is `None` in such a column and in a `JSONField`.
+  `bytes`. An empty LOB that is not NULL is `None` in such a column and in a `JSONField`. On Oracle 21 a query with `JSONObject()`
+  gives its values, where Django 6.1 can fail with `ORA-24826`.
 - **`prefetch_related()` of a foreign key** works with more than 1000 different keys. Django 6.1 fails there from Oracle 23.4 on.
 
 [ADR-0024](../adr/0024-oracle-driver.md) has the reasons and the measurements.

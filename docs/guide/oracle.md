@@ -22,7 +22,8 @@ To leave an Oracle database to Django alone, name the others in [your own lifesp
 ## Options
 
 `ENGINE` stays `django.db.backends.oracle`. `OPTIONS` are shared with Django. An option that python-oracledb does not know raises
-`ImproperlyConfigured`, and so do options that fetch a token with code of their own, and `"use_returning_into": False`.
+`ImproperlyConfigured`, and so do options that fetch a token with code of their own, `params`, `pool_alias`, `conn_class`, the callbacks (`on_connect_callback` and others)
+and `"use_returning_into": False`.
 
 The pool has a setting of its own, because `OPTIONS["pool"]` is for Django's connections:
 
@@ -58,7 +59,8 @@ stop the statement and waits at most 0.5 s for the answer.
 - **A computing query** stops within milliseconds, and the connection is kept.
 - **A wait for a row lock or a sleep** does not stop. The connection is closed after the 0.5 s and the **server goes on** until the wait
   ends. Outside a transaction a cancelled write that waited for a lock **is still written** then.
-- **Inside a transaction** the connection is always closed, and the transaction is rolled back.
+- **Inside a transaction** the connection is always closed. The server rolls the transaction back, at the latest when the wait ends, and keeps its
+  locks until then. If the COMMIT itself was cancelled, it may have been committed.
 - The server can have more sessions than `max_size` for a while. Leave room in `SESSIONS_PER_USER` and `processes`.
 - Above about 0.15 s per round trip to the server, every cancel costs the connection.
 
@@ -82,7 +84,8 @@ with a primary key of its own, such as a `UUIDField`. With an automatic key, and
 
 **More than 1000 rows with a composite key** need `batch_size=1000` in `abulk_update()`, from Oracle 23.4 on.
 
-**A lost connection** raises `DatabaseError`; the other databases give `OperationalError`.
+**A lost connection** usually raises `DatabaseError`; the other databases give `OperationalError`. A further statement on that connection can raise
+`InterfaceError`.
 
 ### Different from Django
 

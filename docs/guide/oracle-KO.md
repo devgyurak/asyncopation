@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=1a1382d48d58 -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=c61a5551a61e -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -18,13 +18,13 @@ pip install "django-asyncopation[oracle]"
   요청하면 python-oracledb가 거부한다.
 - **암호화:** Thin 모드에는 Oracle 고유의 네트워크 암호화가 없다. TLS를 쓴다.
 
-Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan 핸들러](setup-KO.md)에서 나머지의 이름을 적는다:
+Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan 핸들러](setup-KO.md#구성)에서 나머지의 이름을 적는다:
 `await asyncopation.setup(["default"])`.
 
 ## 옵션
 
 `ENGINE`은 `django.db.backends.oracle` 그대로다. `OPTIONS`는 Django와 함께 쓴다. python-oracledb가 모르는 옵션은 `ImproperlyConfigured`를
-내고, 자체 코드로 토큰을 가져오는 옵션과 `"use_returning_into": False`도 그렇다.
+내고, 자체 코드로 토큰을 가져오는 옵션, `params`, `pool_alias`, `conn_class`, 콜백(`on_connect_callback` 등), `"use_returning_into": False`도 그렇다.
 
 `OPTIONS["pool"]`은 Django의 연결에 쓰이므로 풀 설정은 따로 있다.
 
@@ -60,7 +60,8 @@ DATABASES = {
 - **계산 중인 쿼리**는 몇 밀리초 안에 멈추고 연결은 그대로 쓴다.
 - **행 락 대기나 sleep**은 멈추지 않는다. 0.5초 뒤에 연결을 닫고, **서버는** 대기가 끝날 때까지 **계속한다**. 트랜잭션 밖에서 락을
   기다리다 취소된 쓰기는 그때 **실제로 저장된다**.
-- **트랜잭션 안에서는** 언제나 연결을 닫고, 트랜잭션은 롤백된다.
+- **트랜잭션 안에서는** 언제나 연결을 닫는다. 서버는 늦어도 대기가 끝날 때 트랜잭션을 롤백하고, 그때까지 락을 잡고 있다. COMMIT 자체가
+  취소됐다면 이미 커밋됐을 수도 있다.
 - 서버의 세션이 한동안 `max_size`보다 많을 수 있다. `SESSIONS_PER_USER`와 `processes`에 여유를 둔다.
 - 서버까지 왕복이 약 0.15초를 넘으면 취소할 때마다 연결을 잃는다.
 
@@ -84,7 +85,8 @@ DATABASES = {
 
 **복합 키를 쓰는 1000개 넘는 행**은 Oracle 23.4부터 `abulk_update()`에 `batch_size=1000`이 필요하다.
 
-**연결이 끊기면** `DatabaseError`가 난다. 다른 데이터베이스에서는 `OperationalError`다.
+**연결이 끊기면** 보통 `DatabaseError`가 난다. 다른 데이터베이스에서는 `OperationalError`다. 그 연결에서 문장을 더 실행하면 `InterfaceError`가 날 수
+있다.
 
 ### Django와 다른 점
 

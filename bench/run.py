@@ -447,24 +447,24 @@ def main() -> None:
     if not args.skip_seed:
         ensure_bench_db()
     pk_range = book_pk_range()
-    with listener(args.vendor):
+    with listener(args.vendor):  # it can fail at its end: the results are written before
         rows = asyncio.run(main_async(args, pk_range))
-    payload = {
-        "kind": "load",
-        "meta": {
-            "timestamp": dt.datetime.now(dt.UTC).isoformat(),
-            "commit": commit(),
-            "backend": args.vendor,
-            "machine": f"{platform.system()} {platform.machine()} cpus={os.cpu_count()}",
-            "duration": args.duration,
-            "vus": args.vus,
-            "workers": args.workers,
-            "connections_per_worker": args.connections,
-        },
-        "results": rows,
-    }
-    out = RESULTS / f"load-{dt.datetime.now():%Y%m%d-%H%M%S}.json"
-    out.write_text(json.dumps(payload, indent=2))
+        payload = {
+            "kind": "load",
+            "meta": {
+                "timestamp": dt.datetime.now(dt.UTC).isoformat(),
+                "commit": commit(),
+                "backend": args.vendor,
+                "machine": f"{platform.system()} {platform.machine()} cpus={os.cpu_count()}",
+                "duration": args.duration,
+                "vus": args.vus,
+                "workers": args.workers,
+                "connections_per_worker": args.connections,
+            },
+            "results": rows,
+        }
+        out = RESULTS / f"load-{dt.datetime.now():%Y%m%d-%H%M%S}.json"
+        out.write_text(json.dumps(payload, indent=2))
     print(render(rows))
     print(f"\nwritten: {out.relative_to(ROOT)}")
 

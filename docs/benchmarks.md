@@ -5,7 +5,8 @@ configs with each other on one machine; they do not say how fast your applicatio
 
 ## Summary
 
-Throughput of Asyncopation as a multiple of the other configs: the lowest and highest of the four scenarios, medians of five runs.
+Throughput of Asyncopation as a multiple of the other configs: the lowest and highest of the four scenarios, medians of five runs. For
+Oracle they are the medians of the ratios inside each run, because every run had another machine.
 
 | Database | Django's async ORM with its pool | Django's async ORM | WSGI, synchronous ORM |
 |---|---|---|---|
@@ -123,6 +124,7 @@ From before #115, as the table for MySQL.
 
 Measured on 2026-12-27, and **not on the machine above**: five runs, each on a GitHub runner of its own (4 CPUs, 16 GB) with Oracle Database Free 23 in
 Docker, which uses at most two CPUs. The servers, k6 and the database shared those 4 CPUs. Do not compare the numbers with the other tables.
+Python 3.13, Django 6.1.4, python-oracledb 26.2.0; the pause after an `asgi-core` row was 62 s.
 
 | Scenario | Config | req/s | range | p50 ms | p95 ms | range | p99 ms | DB connections (peak) | Memory MB |
 |---|---|---|---|---|---|---|---|---|---|

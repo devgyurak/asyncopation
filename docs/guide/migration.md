@@ -83,6 +83,6 @@ Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either:
   call them either. Also an override of `_fetch_all()`, `__iter__()`, `aiterator()` or `__aiter__()`, a method set on a QuerySet instance, and one that a package patches onto Django's `QuerySet` class itself, which **Django does call**: check the packages that you use for them. `get_queryset()` and chaining methods of your own apply.
 - A custom `on_delete` handler gets a collector that records, which has [a part of Django's methods](writing.md#your-own-code-in-a-deletion).
 - A cancelled statement on MySQL and MariaDB goes on running on the server, unless you turn on
-  `kill_on_cancel` ([MySQL](mysql.md)).
+  `kill_on_cancel` ([MySQL](mysql.md)). On Oracle a statement that waits for a lock goes on too ([Oracle](oracle.md#cancelled-statements)).
 - Django's deprecation warnings can point at a file of Asyncopation instead of yours
   ([reading](reading.md)).

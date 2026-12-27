@@ -6,6 +6,7 @@
   `async_atomic` block before 0.1.0, warn about reads, offer an explicit way out; acceptance of this text was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-24); the changes are in this text and in the code
 - Amended: 2026-12-25 (#129, PR #134) - Consequences (many-to-many writes exist); decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
+- Amended: 2026-12-27 (#157, PR #166) - Decision 4 (`ALTER SESSION` passes, as `SET` does); approved by: to be confirmed in the PR review; architect verdict: pending
 - Clarifies: [ADR-0013](0013-async-collector-and-adelete.md) Decision 10 and
   [ADR-0014](0014-async-writes.md) Decision 4 (what a synchronous receiver does on Django's connection inside a
   transaction of ours is refused or warned about now, no longer only documented),
@@ -91,6 +92,7 @@ Option B.
      statement, so that the interpreter's once-per-text memory stays small. Reads of no table and of the server's
      catalogs, which Django sends when it connects, are silent;
    - transaction control and `SET` pass: they accompany a statement that is judged itself.
+     *Amended 2026-12-27 (#157, PR #166): so does `ALTER SESSION`, which is Oracle's `SET`.*
 5. **`asyncopation.allow_django_connection()`** is the way out, a synchronous context manager for async and synchronous
    code: an audit row that must survive a rollback, `alogin()`, a receiver that means it. For a receiver of a package that
    cannot be edited it goes around the call that sends the signal: `with allow_django_connection(): await adelete(obj)`. It

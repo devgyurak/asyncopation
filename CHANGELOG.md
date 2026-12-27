@@ -11,6 +11,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ### Fixed
 - A declared query compared with `""` does what `filter()` does when Oracle is the project's `default` database, where an empty string is NULL: `IS NULL`, with the same rows. A negated filter in a query with annotations raises `ValueError` for `""`, and so does a filter on a relation that may be missing in a query with annotations, expressions, an XOR and the like. Nothing changes for other projects (#157, #163).
 - `SELECT ... FROM DUAL` on Django's own connection inside an open `async_atomic` block no longer gives a `TransactionEscapeWarning`: DUAL is no table. That holds on MySQL and MariaDB too. A table below DUAL, or beside it in the usual forms (`FROM DUAL, t`, `FROM DUAL JOIN t`), still gives the warning (#157, #165).
+- `ALTER SESSION` on Django's own connection inside an open `async_atomic` block no longer raises `TransactionEscapeError`: it is Oracle's `SET`, which passed already (#157, #166).
 
 ## [0.1.1] - 2026-12-26
 

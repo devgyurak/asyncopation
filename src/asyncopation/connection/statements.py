@@ -23,6 +23,7 @@ _READS = frozenset(
 _CONTROL = frozenset(
     {"SAVEPOINT", "RELEASE", "ROLLBACK", "COMMIT", "BEGIN", "START", "SET", "RESET", "CLOSE"}
 )
+_ORACLE_SET = re.compile(r"\s*ALTER\s+SESSION\b", re.IGNORECASE)  # what `SET` is elsewhere
 # MariaDB: `SET STATEMENT max_statement_time=1 FOR <statement>` and `ANALYZE [FORMAT=JSON] <statement>`,
 # which runs a statement and explains it (`ANALYZE TABLE`, and PostgreSQL's `ANALYZE t`, write statistics).
 _PREFIX = re.compile(
@@ -75,7 +76,7 @@ def _kind(statement: str) -> Kind:
     statement = _PREFIX.sub("", statement, count=1)
     first = _FIRST_WORD.match(statement)
     word = first[1].upper() if first is not None else ""
-    if word in _CONTROL:
+    if word in _CONTROL or _ORACLE_SET.match(statement) is not None:
         return "control"
     if word == "EXPLAIN" and _EXPLAINED_WRITES.search(statement) is not None:
         return "write"

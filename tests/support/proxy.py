@@ -1194,7 +1194,7 @@ async def clients_named(name: str) -> int:
     return sum(1 for c in clients if c.get("application_name") == name)
 
 
-# One test that every database runs: a skipped test before it would count as run.
+# A parametrized test that every database runs: a skipped test before it would count as run.
 SECOND_RUN_TEST = (
     "tests/integration/test_harness_selfcheck.py::test_seed_creates_expected_row_counts"
 )

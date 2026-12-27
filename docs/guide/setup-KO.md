@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=8b9493c515f9 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=52ff804a81af -->
 # 설정
 
 ## 설치
@@ -100,5 +100,8 @@ Django의 연결을 쓴다. `OPTIONS["pool"]`을 설정하면 Django도 같은 �
 **`max_size`는** 한 프로세스에서 동시에 실행되는 쿼리 수로 정한다. 진행 중인 요청 수에, 각 요청이 `gather()`로 함께 실행하는
 쿼리 수를 곱한다. 빈 연결을 찾지 못한 쿼리는 `timeout`초를 기다린 뒤 `OperationalError`를 낸다. `aiterator()` 루프와
 `async_atomic` 블록은 도는 내내 연결을 잡고 있다.
+
+**`CONN_HEALTH_CHECKS`를** 켜면 어느 데이터베이스에서나 풀이 연결을 빌려줄 때마다 연결을 확인한다. 그래서 트랜잭션 밖의 쿼리마다 왕복이 한 번
+늘어난다. Django는 요청마다 한 번만 확인한다.
 
 PgBouncer, ProxySQL 같은 풀러 뒤에서는 [커넥션 프록시](proxies-KO.md)를 보라.

@@ -113,4 +113,7 @@ times the queries each runs with `gather()`. A query that finds no free connecti
 seconds, then raises `OperationalError`. An `aiterator()` loop and an `async_atomic` block keep their
 connection for their whole duration.
 
+**`CONN_HEALTH_CHECKS`** checks a connection each time the pool lends it, on every database. That is one more round trip for every query outside a
+transaction; Django checks once per request.
+
 Behind PgBouncer, ProxySQL or another pooler, see [connection proxies](proxies.md).

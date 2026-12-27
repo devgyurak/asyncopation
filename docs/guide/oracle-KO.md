@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=fdc4d00cdeeb -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=a4f5ab50cd98 -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -14,9 +14,9 @@ pip install "django-asyncopation[oracle]"
 - **python-oracledb 26.2.** 취소된 문장이 남기는 상태가 버전마다 다르므로, 다른 마이너 버전은 거부한다.
 - **Oracle 19c 이상**, Django 6.1과 같다. 테스트는 변경마다 23에서, 매일 밤 21에서 돈다. 19c에서는 테스트하지 않는다.
 - **Thick 모드는 안 된다.** settings에서 `init_oracle_client()`를 부르거나 python-oracledb 버전이 맞지 않으면 `setup()`은 경고를 남기고
-  Oracle 데이터베이스를 건너뛰며, 그 데이터베이스에 쿼리하면 `ImproperlyConfigured`가 난다. 반드시 settings에서
-  부른다. `asgi.py`나 Asyncopation 다음에 실행되는 `AppConfig.ready()`처럼 더 늦게 부르면 `setup()`이 실패하고, 모든 데이터베이스에서 시작이 실패한다. Asyncopation이
-  연결한 뒤에는 python-oracledb가 Thick 모드를 거부한다.
+  Oracle 데이터베이스를 건너뛰며, 그 데이터베이스에 쿼리하면 `ImproperlyConfigured`가 난다. 반드시 settings에서 부른다.
+  `asgi.py`의 `get_asgi_application()` 뒤나 Asyncopation 다음에 실행되는 `AppConfig.ready()`처럼 더 늦게 부르면 `setup()`이 실패하고,
+  모든 데이터베이스에서 시작이 실패한다. Asyncopation이 연결한 뒤에는 python-oracledb가 Thick 모드를 거부한다.
 - **암호화:** Thin 모드에는 Oracle 고유의 네트워크 암호화가 없다. TLS를 쓴다.
 
 Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan 핸들러](setup-KO.md#구성)에서 나머지의 이름을 적는다:

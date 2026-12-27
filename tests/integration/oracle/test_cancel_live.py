@@ -1,4 +1,4 @@
-"""Cancels at random moments of every kind of call, on a server (ADR-0024 Decision 7 and Validation)."""
+"""Cancels at random and at chosen moments of every kind of call, on a server (ADR-0024 Decision 7 and Validation)."""
 
 import asyncio
 
@@ -31,7 +31,7 @@ PARTS = {
 @pytest.mark.parametrize(("call", "parts"), list(PARTS.items()), ids=list(PARTS))
 def test_cancels_leave_no_wrong_answer_no_half_transaction_and_no_call(call, parts, times):
     # when
-    storm = asyncio.run(cancel_storm(call, times=times))
+    storm = asyncio.run(cancel_storm(call, times=times, aims=parts))
     # then
     assert storm.damage == {}
     assert storm.cancelled > 20

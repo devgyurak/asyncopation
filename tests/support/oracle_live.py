@@ -9,7 +9,7 @@ import random
 import secrets
 import time
 from collections import Counter
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -388,16 +388,29 @@ class Storm:
 
 
 class _Watched:
-    """A borrowed connection that knows which of its methods was called last."""
+    """A borrowed connection that knows which of its methods was called last, and says when it is ``aim``."""
 
-    def __init__(self) -> None:
+    def __init__(self, aim: str | None = None) -> None:
         self.connection: Any = None
         self.session: Any = None
-        self.under_way = "borrow"
+        self.aim = aim
+        self.reached = asyncio.Event()
+        self.now("borrow")
+
+    def now(self, name: str) -> None:
+        self.under_way = name
+        if name == self.aim:
+            self.reached.set()
 
     def __getattr__(self, name: str) -> Any:
-        self.under_way = name
+        self.now(name)
         return getattr(self.connection, name)
+
+    async def reached_by(self, task: asyncio.Task[Any]) -> None:
+        """Until ``task`` waits for the server in ``aim``, or has ended."""
+        reached = asyncio.create_task(self.reached.wait())
+        await asyncio.wait({task, reached}, return_when=asyncio.FIRST_COMPLETED)
+        reached.cancel()
 
 
 def _collect_reports(storm: Storm) -> None:
@@ -412,10 +425,17 @@ def _collect_reports(storm: Storm) -> None:
 
 
 async def cancel_storm(
-    call: str, *, times: int, count: int = 240, reconnect: bool = False, health_checks: bool = False
+    call: str,
+    *,
+    times: int,
+    count: int = 240,
+    aims: Iterable[str] = (),
+    reconnect: bool = False,
+    health_checks: bool = False,
 ) -> Storm:
     """Eight tasks share four connections. Each runs ``call``, is cancelled at a random moment, and asks a question of its
-    own afterwards. ``reconnect``: each borrow opens a connection."""
+    own afterwards. Every fourth cancel is not random when there are ``aims``: it comes when the next of these methods
+    has begun, since random ones may miss a short one. ``reconnect``: each borrow opens a connection."""
     storm = Storm()
     _collect_reports(storm)
     moments = random.Random(f"{call} {times}")
@@ -423,14 +443,14 @@ async def cancel_storm(
     settings["ASYNCOPATION"] = {"pool": {"max_size": 4}}
     driver = OracleDriver.from_settings("default", settings, use_tz=True)
     await driver.open()
+    targets = itertools.cycle(sorted(aims) or [None])
 
-    async def run(number: int) -> None:
-        watched: Any = _Watched()
+    async def run(number: int, watched: Any) -> None:
         try:
             async with driver.connection() as connection:
                 watched.connection, watched.session = connection, connection._session
                 await CALLS[call](watched, number)
-                watched.under_way = "return"
+                watched.now("return")
         except asyncio.CancelledError:
             storm.hit[watched.under_way] += 1
             storm.kept += watched.session is not None and watched.session.connected
@@ -440,10 +460,14 @@ async def cancel_storm(
         for number in numbers:
             if reconnect:
                 grow_old(driver, 10_000)
-            task = asyncio.create_task(run(number))
-            await asyncio.sleep(
-                moments.choice([0, moments.uniform(0, 0.004), moments.uniform(0, 0.03)])
-            )
+            watched = _Watched(next(targets) if number % 4 == 0 else None)
+            task = asyncio.create_task(run(number, watched))
+            if watched.aim is not None:
+                await watched.reached_by(task)
+            else:
+                await asyncio.sleep(
+                    moments.choice([0, moments.uniform(0, 0.004), moments.uniform(0, 0.03)])
+                )
             started = time.perf_counter()
             for _ in range(times):
                 task.cancel()

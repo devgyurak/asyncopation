@@ -25,12 +25,12 @@ from asyncopation import async_atomic, intercept, on_commit
 from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.testing import rolled_back
-from asyncopation.testing.rollback_driver import TransactionLost
 from harness.catalog.models import Author, Book, Order, Tag
 from tests.support.aio import gather_or_stop_all, wait_until
 from tests.support.executors.ops import raised_by
 from tests.support.live_backend import (
     IS_ORACLE,
+    VENDOR,
     poll_server,
     series_sql,
     slow_sql,
@@ -494,19 +494,29 @@ async def lost_in_a_block(table: str) -> tuple[BaseException | None, list[str]]:
     return error, ran
 
 
-def _cancel_in_call(number: int, task: Callable[[], asyncio.Task[Any]]) -> list[str]:
-    """Cancel ``task`` while the connection of the test is in its ``number``-th call from now on. The list gets the name
-    of each call."""
+CALLS_OF_A_BLOCK = {"postgresql": 8, "oracle": 6}.get(VENDOR, 10)
+"""How often ``cancelled_in_call()`` goes to the server. Oracle has no RELEASE SAVEPOINT."""
+
+
+def _cancel_in_call(number: int, task: Callable[[], asyncio.Task[Any]]) -> list[bool]:
+    """Cancel ``task`` while the connection of the test is in its ``number``-th call from now on that goes to the server.
+    The list gets, for each, whether the cancel met it."""
     entry = registry.entry(ALIAS, asyncio.get_running_loop())
     assert entry is not None
     front: Any = entry.driver
-    send, calls = front._send, list[str]()
+    send, calls = front._send, list[bool]()
 
     async def cancelled_here(name: str, *args: Any) -> Any:
-        calls.append(name)
+        if IS_ORACLE and name == "release_savepoint":
+            return await send(name, *args)
+        calls.append(False)
         if len(calls) == number:
-            asyncio.get_running_loop().call_soon(task().cancel)
-        return await send(name, *args)
+            task().cancel()
+        try:
+            return await send(name, *args)
+        except asyncio.CancelledError:
+            calls[-1] = True
+            raise
 
     front._send = cancelled_here
     return calls
@@ -515,9 +525,10 @@ def _cancel_in_call(number: int, task: Callable[[], asyncio.Task[Any]]) -> list[
 @dataclass(frozen=True)
 class CancelledCall:
     error: BaseException | None
-    calls: int
-    is_told: bool
-    """A loss was told when the test ended, exactly when a later query met it."""
+    calls: list[bool]
+    later: BaseException | None
+    """What the next query raised."""
+    leaving: BaseException | None
     stayed: list[str]
     next_test: list[str]
 
@@ -535,13 +546,13 @@ async def cancelled_in_call(table: str, number: int) -> CancelledCall:
         calls = _cancel_in_call(number, lambda: task)
         task = asyncio.create_task(raised_by(block()))
         error = await task
-        begun = len(calls)
+        met = calls[:number]
         later = await raised_by(visible_names(table))
-        told = isinstance(await leave(), TransactionLost) is isinstance(later, TransactionLost)
+        leaving = await leave()
     stayed = await committed_names(table)
     async with rolled_back():
         await insert("next", table)
-        return CancelledCall(error, begun, told, stayed, await visible_names(table))
+        return CancelledCall(error, met, later, leaving, stayed, await visible_names(table))
 
 
 async def _cancelled_here(table: str) -> None:

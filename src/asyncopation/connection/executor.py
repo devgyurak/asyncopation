@@ -79,6 +79,7 @@ _BUSY_MESSAGE = (
 _CLOSED_MESSAGE = (
     "the pinned connection was returned to the pool when its block exited and can no longer be used"
 )
+_RETIRED_MESSAGE = "the test that opened this async_atomic block has ended, and rolled it back; its connection is gone"
 _DRIVERS_CLOSED_MESSAGE = (
     "the pinned connection can no longer be used: the drivers were closed by close() while this "
     "block was still open"
@@ -449,6 +450,7 @@ class PinnedExecutor:
         self.depth = 1
         self._closed_message = _CLOSED_MESSAGE
         self.drivers_closed = False  # close() gave up on this pin (its block is still open)
+        self.retired = False
         self.transaction: TransactionState | None = None  # set by the outermost async_atomic
         # The async generator whose body opened this pin (ADR-0001 Decision 3 amendment): its
         # frame's identity and code, never the frame (that would keep its locals alive).
@@ -464,6 +466,11 @@ class PinnedExecutor:
         self.drivers_closed = True
         self.closed = True
         self._closed_message = _DRIVERS_CLOSED_MESSAGE
+
+    def retire(self) -> None:
+        """``rolled_back()`` has ended over the open block (ADR-0025): that is over too, and the task may open others."""
+        self.closed = self.retired = True
+        self._closed_message = _RETIRED_MESSAGE
 
     @property
     def alias(self) -> str:
@@ -501,7 +508,8 @@ class PinnedExecutor:
         """The closed and owner checks (not the busy check): ``on_commit`` uses it. A pin opened
         inside an async generator is usable only while that generator runs."""
         owned = self._is_owner()
-        if not owned and _generator_pins and _foreign_generator_pin(self.alias) is self:
+        is_foreign = not owned and not self.retired
+        if is_foreign and _generator_pins and _foreign_generator_pin(self.alias) is self:
             raise ConcurrentQueryError(_GENERATOR_STEP_MESSAGE)
         if self.closed:
             raise ConcurrentQueryError(self._closed_message)
@@ -980,7 +988,7 @@ def leave_generators(keys: Sequence[tuple[str, int]], executor: PinnedExecutor) 
 def _foreign_generator_pin(alias: str) -> PinnedExecutor | None:
     """The pin of ``alias`` around the innermost async generator on the stack that is inside a block, when
     another task owns it (closed once that task is gone): that task ran the step that opened the block,
-    the current task runs a later one."""
+    the current task runs a later one. Also when the test that opened the block has ended (``retire()``)."""
     try:
         root = _task_root()
     except RuntimeError:  # no running loop: no generator of a task runs here
@@ -992,7 +1000,8 @@ def _foreign_generator_pin(alias: str) -> PinnedExecutor | None:
             if row is not None and row.code is frame.f_code:
                 executor = row.pin()
                 if executor is not None:
-                    return None if executor._is_owner() else executor
+                    is_usable = executor._is_owner() and not executor.retired
+                    return None if is_usable else executor
         if frame is root:
             return None
         frame = frame.f_back
@@ -1004,8 +1013,8 @@ async def pin(alias: str) -> AsyncGenerator[PinnedExecutor]:
     """Pin one connection of ``alias`` to the current task for the block (``async_atomic``,
     ADR-0011). The owner pinning the same alias again reuses the executor; another task
     doing so raises ``ConcurrentQueryError``; another alias is independent."""
-    if _generator_pins and _foreign_generator_pin(alias) is not None:
-        raise ConcurrentQueryError(_GENERATOR_STEP_MESSAGE)
+    if _generator_pins and (foreign := _foreign_generator_pin(alias)) is not None:
+        raise ConcurrentQueryError(_RETIRED_MESSAGE if foreign.retired else _GENERATOR_STEP_MESSAGE)
     existing = _own_pin(alias) if _live_pins else None
     if existing is None:
         existing = _pinned.get().get(alias)
@@ -1185,7 +1194,7 @@ def current_executor(alias: str) -> Executor:
             if held._owner() is task:
                 _repair(alias, held)  # the owner's own: put it back
             return held  # a sibling's (another task of this Context): its owner check refuses
-    if found is not None and not (found.closed and found._is_owner()):
+    if found is not None and not (found.closed and (found.retired or found._is_owner())):
         return found
     borrowed = _borrowed.get(alias)
     if borrowed is None:

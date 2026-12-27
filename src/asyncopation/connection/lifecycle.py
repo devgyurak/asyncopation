@@ -129,11 +129,20 @@ async def ensure_driver(alias: str, *, lazy: bool = True) -> AsyncDriver:
         # The open runs in its own task so that close() can cancel just the open, never the caller
         # (a request handler that opened the pool lazily). The driver's open() cleans up after
         # itself when it fails or is cancelled (ADR-0003).
-        opening = asyncio.ensure_future(driver.open())
+        is_open = False
+
+        async def open_it() -> None:
+            nonlocal is_open
+            await driver.open()
+            is_open = True  # also when a cancel comes now, which makes this a cancelled task
+
+        opening = asyncio.ensure_future(open_it())
         entry.opening = opening
         try:
             await opening  # a caller cancelled here cancels `opening` too
         except asyncio.CancelledError:
+            if is_open:
+                await _discard(driver)  # nobody has it
             caller = asyncio.current_task()
             if entry.closing and caller is not None and caller.cancelling() == 0:
                 raise _closing_error(alias) from None  # close() cancelled the open, not us
@@ -166,7 +175,7 @@ def _refuse_outside_the_test(alias: str, loop: asyncio.AbstractEventLoop, *, laz
             f"a query on {alias!r} after the test has ended: it would commit. Await every task before the test ends, and"
             " use asyncTearDown() instead of tearDown()"
         )
-    if registry.is_before_its_test():
+    if lazy and registry.is_before_its_test():  # a fixture may call setup() there
         raise RuntimeError(
             f"a query on {alias!r} outside the transaction of a RollbackTestCase: it would commit. Use asyncSetUp() and"
             " asyncTearDown() instead of setUp(), setUpTestData() and the like"

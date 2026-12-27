@@ -9,17 +9,20 @@ commits and rolls back here. The savepoints of this driver are called ``asyncopa
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import itertools
 import weakref
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
 from django.db import InterfaceError
 
+from asyncopation.connection.executor import describe_error
 from asyncopation.drivers.base import (
     AsyncDbConnection,
     AsyncDriver,
@@ -241,7 +244,7 @@ class RollbackDriver:
             try:  # a second cancel must not keep the connection from the pool
                 await to_the_end(_give_back(manager, exc))
             except Exception as failure:
-                exc.add_note(f"returning the connection also raised {failure!r}")
+                exc.add_note(f"returning the connection also raised {describe_error(failure)}")
             raise
         self._manager = manager
 
@@ -284,7 +287,9 @@ class RollbackDriver:
             else:
                 return not_returned
             if not_returned is not None:
-                error.add_note(f"returning the connection also raised {not_returned!r}")
+                error.add_note(
+                    f"returning the connection also raised {describe_error(not_returned)}"
+                )
             return error
         finally:
             del lost, error, not_returned  # their tracebacks may have this frame
@@ -346,7 +351,9 @@ class RollbackDriver:
         example, between which a cancel would leave the transaction in no state to be used. It runs in a task of its
         own. A cancel of the borrower is handed on to it, as in production, but not when the test is ending: that of
         ``rolled_back()``, and a second one as a ``TaskGroup`` sends it, are raised after the unit."""
-        helper = asyncio.ensure_future(self._run_unit(work))
+        context = contextvars.copy_context()
+        context.run(_of_a_driver.set, True)
+        helper = asyncio.create_task(self._run_unit(work), context=context)
         self.helpers.add(helper)
         helper.add_done_callback(self.helpers.discard)
         try:
@@ -630,6 +637,14 @@ class _Lease:
             self._ended = True
             if not self._gone:
                 self._driver.turns.give()
+
+
+_of_a_driver: ContextVar[bool] = ContextVar("asyncopation_of_a_driver", default=False)
+
+
+def is_of_a_driver(task: asyncio.Task[Any]) -> bool:
+    """A unit, or what the real driver began in one, such as a call of python-oracledb. Who waits for it cancels it."""
+    return task.get_context().get(_of_a_driver, False)
 
 
 def named(task: asyncio.Task[Any]) -> str:

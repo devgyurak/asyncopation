@@ -9,11 +9,12 @@ import threading
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any
 
 import asyncopation
 from asyncopation import async_atomic
-from asyncopation.connection import executor, registry
+from asyncopation.connection import django_guard, executor, registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.connection.lifecycle import ensure_driver
 from asyncopation.testing import rolled_back
@@ -593,6 +594,82 @@ async def limits() -> list[float | None]:
             assert held is not None
             found.append(held.driver.turns.timeout)  # ty: ignore[missing-attribute]
     return found
+
+
+@dataclass(frozen=True)
+class AfterAnAbandonedBlock:
+    leaving: BaseException | None
+    guarded: bool
+    """Django's connection is still checked as inside a block."""
+    of_the_generator: list[BaseException | None]
+    """What a query and a block of the old generator raise inside the next test."""
+    sent: list[str]
+    """By the next test."""
+    still_in_its_block: bool
+
+
+async def block_in_a_generator_that_nobody_finishes(
+    env: ExecEnv, *, same_task: bool
+) -> AfterAnAbandonedBlock:
+    """The test leaves it behind, and the next one, in the same task or in one that shares its Context, as those of a
+    pytest plugin do, opens a block of its own."""
+
+    async def block() -> None:
+        async with async_atomic():
+            await query(sql="of the old one")
+
+    async def rows() -> AsyncGenerator[list[BaseException | None]]:
+        async with async_atomic():
+            yield []
+            yield [await raised_by(query(sql="of the old one")), await raised_by(block())]
+
+    generator = rows()
+
+    async def abandon() -> None:
+        async with rolled_back():
+            await anext(generator)
+
+    leaving = await raised_by(abandon())
+
+    async def go_on() -> AfterAnAbandonedBlock:
+        guarded = django_guard._in_a_transaction("default")
+        before = len(env.default.statements)
+        async with rolled_back():
+            await query(sql="outside a block")
+            async with async_atomic():
+                of_the_generator = await anext(generator)
+                await query(sql="first")
+                with suppress(Exception):
+                    await generator.aclose()
+                await query(sql="second")
+                still_in_its_block = current_executor("default").pinned
+            sent = [str(s.sql) for s in env.default.statements[before:] if s.kind == "fetch_all"]
+        return AfterAnAbandonedBlock(leaving, guarded, of_the_generator, sent, still_in_its_block)
+
+    if same_task:
+        return await go_on()
+    task = asyncio.current_task()
+    assert task is not None
+    return await asyncio.create_task(go_on(), context=task.get_context())
+
+
+async def cancelled_when_the_pool_was_just_open(
+    env: ExecEnv, *, later: bool
+) -> tuple[BaseException | None, bool]:
+    """The cancel comes in the step of the loop in which ``open()`` returns, or in the next one: the error, and whether
+    the pool is open."""
+    opened = env.default.open
+
+    async def open_and_cancel() -> None:
+        await opened()
+        if later:
+            asyncio.get_running_loop().call_soon(entering.cancel)
+        else:
+            entering.cancel()
+
+    env.default.open = open_and_cancel
+    entering = asyncio.create_task(raised_by(ensure_driver("default")))
+    return await entering, env.default.opened
 
 
 async def half_read_stream(env: ExecEnv) -> tuple[BaseException | None, Any, float]:

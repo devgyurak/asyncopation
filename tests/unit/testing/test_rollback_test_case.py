@@ -18,12 +18,17 @@ from tests.support.rollback.cases import (
     cancelled_while_a_pool_closes,
     child_of_another_task,
     class_that_cannot_be_configured,
+    class_that_is_skipped_in_its_setup,
     expected_failure,
+    in_the_context_of_the_class,
     outcome,
     query_after_a_test_on_the_same_loop,
     query_between_the_rollback_and_the_end,
     query_in_a_hook,
     stopped_by,
+    task_of_a_synchronous_hook,
+    with_a_task_of_the_driver,
+    with_a_task_of_the_pool,
 )
 from tests.support.rollback.unit import notes_of
 
@@ -112,9 +117,12 @@ async def test_a_cancel_while_another_pool_closes_at_the_end_loses_nothing(exece
     ("name", "expected"),
     [("test_interrupted", KeyboardInterrupt), ("test_is_cancelled", asyncio.CancelledError)],
 )
-async def test_what_stops_the_run_in_a_teardown_wins_over_a_failed_test(execenv, name, expected):
+@pytest.mark.parametrize("is_expected", [False, True])
+async def test_what_stops_the_run_in_a_teardown_wins_over_a_failed_test(
+    execenv, name, expected, is_expected
+):
     # when
-    error = await stopped_by(execenv, name)
+    error = await stopped_by(execenv, name, is_expected=is_expected)
     # then
     assert isinstance(error, expected)
     assert notes_of(error) == ["the test had raised AssertionError('test')"]
@@ -128,14 +136,44 @@ def test_a_class_that_cannot_be_configured_leaves_no_transaction_of_django(exece
     assert errors == ["RuntimeError: a driver is open"]
 
 
-async def test_a_failing_repr_does_not_replace_the_error_of_the_test(execenv):
+@pytest.mark.parametrize(
+    ("name", "note"),
+    [("test_without_a_repr", "Odd (its repr failed)"), ("test_without_a_str", "found: Odd()")],
+)
+async def test_a_failing_repr_does_not_replace_the_error_of_the_test(execenv, name, note):
     # when
-    ran = await outcome(execenv, "fails twice", "test_without_a_repr")
+    ran = await outcome(execenv, "fails twice", name)
     # then
     assert ran.errors == []
-    assert (
-        "AssertionError: test\nasyncTearDown() also raised Odd (its repr failed)" in ran.failures[0]
-    )
+    assert "AssertionError: test\n" in ran.failures[0]
+    assert note in ran.failures[0]
+
+
+def test_a_skip_in_the_setup_of_a_class_leaves_nothing_behind(execenv, monkeypatch):
+    # when: neither Django nor pytest undoes a class for it
+    done, is_checked, is_in_the_class = class_that_is_skipped_in_its_setup(monkeypatch)
+    # then
+    assert done == ["begin", "roll back"]
+    assert not is_checked
+    assert not is_in_the_class
+
+
+async def test_a_task_that_setup_left_does_not_query_before_the_transaction(execenv):
+    # when
+    error, sent = await task_of_a_synchronous_hook(execenv)
+    # then
+    assert type(error) is RuntimeError
+    assert sent == []
+
+
+async def test_a_task_of_the_driver_is_ended_by_the_driver(execenv, monkeypatch):
+    # given
+    monkeypatch.setattr(rollback, "DEFAULT_TIMEOUT", 0.05)
+    # when
+    ended, errors = await with_a_task_of_the_driver(execenv)
+    # then: the statement was cancelled, which is told
+    assert ended == ["by the driver"]
+    assert "a query was under way" in errors[0]
 
 
 @pytest.mark.parametrize(
@@ -143,7 +181,7 @@ async def test_a_failing_repr_does_not_replace_the_error_of_the_test(execenv):
     [
         ("setUpTestData", "Use asyncSetUp()"),
         ("setUp", "Use asyncSetUp()"),
-        ("tearDown", "use asyncTearDown()"),
+        ("tearDown", "asyncTearDown() instead"),
     ],
 )
 def test_a_query_in_a_synchronous_hook_is_refused(execenv, monkeypatch, hook, message):
@@ -155,6 +193,24 @@ def test_a_query_in_a_synchronous_hook_is_refused(execenv, monkeypatch, hook, me
     assert sent == []
 
 
+async def test_a_fixture_may_open_the_pools_and_query_nothing(execenv):
+    # when
+    opened, error, sent = await in_the_context_of_the_class(execenv)
+    # then
+    assert opened == ["default", "other"]
+    assert type(error) is RuntimeError
+    assert "Use asyncSetUp()" in str(error)
+    assert sent == []
+
+
+async def test_the_tasks_of_the_pool_are_not_ended_with_those_of_the_test(execenv):
+    # when: MySQL has one that kills cancelled statements, also when the connection is returned
+    of_the_pool, of_the_test = await with_a_task_of_the_pool(execenv)
+    # then
+    assert of_the_pool == ["close()"]
+    assert of_the_test == ["the test ended"]
+
+
 @pytest.mark.parametrize(
     ("name", "expected", "unexpected", "error"),
     [
@@ -164,6 +220,9 @@ def test_a_query_in_a_synchronous_hook_is_refused(execenv, monkeypatch, hook, me
         ("test_fails_and_is_lost", 0, 0, "ended before the test"),
         ("test_passes_and_teardown_fails", 0, 0, "ValueError: teardown"),
         ("test_setup_fails", 0, 0, "ValueError: setup"),
+        ("test_setup_of_pytest_fails", 0, 0, "Failed: setup"),
+        ("test_teardown_of_pytest_fails", 0, 0, "Failed: teardown"),
+        ("test_fails_and_teardown_skips", 1, 0, None),
     ],
 )
 def test_an_expected_failure_is_that_of_the_test_method_only(
@@ -318,10 +377,13 @@ async def test_a_skip_does_not_hide_what_went_wrong(execenv, monkeypatch, name, 
 @pytest.mark.parametrize(
     ("name", "note"),
     [
-        ("test_skip", "teardown"),
-        ("test_pytest_fail", "teardown"),
-        ("test_cancelled_task", "CancelledError()"),
-        ("test_cancelled_task_after_a_cancel_that_was_caught", "CancelledError()"),
+        ("test_skip", ""),  # it is no error
+        ("test_pytest_fail", "\nasyncTearDown() also raised teardown"),
+        ("test_cancelled_task", "\nasyncTearDown() also raised CancelledError()"),
+        (
+            "test_cancelled_task_after_a_cancel_that_was_caught",
+            "\nasyncTearDown() also raised CancelledError()",
+        ),
     ],
 )
 async def test_what_the_teardown_raises_does_not_replace_the_failure(execenv, name, note):
@@ -329,7 +391,7 @@ async def test_what_the_teardown_raises_does_not_replace_the_failure(execenv, na
     ran = await outcome(execenv, "fails twice", name)
     # then
     assert ran.errors == ran.skipped == []
-    assert ran.failures[0].strip().endswith(f"test\nasyncTearDown() also raised {note}")
+    assert ran.failures[0].strip().endswith(f"AssertionError: test{note}")
 
 
 async def test_a_task_that_does_not_end_is_logged_as_well(execenv, monkeypatch, caplog):

@@ -16,6 +16,7 @@ from asyncopation.testing.rollback_driver import (
     DEFAULT_TIMEOUT,
     TRAITS,
     RollbackDriver,
+    is_of_a_driver,
     named,
     to_the_end,
 )
@@ -89,7 +90,7 @@ class rolled_back:
             del first  # raised from this frame
             problems.clear()
 
-    async def _end_tasks_since(self, before: set[asyncio.Task[Any]]) -> None:
+    async def _end_tasks_since(self, before: set[asyncio.Task[Any]], *, is_shared: bool) -> None:
         """End the tasks that a test left running, and those that they start while they end: they would write after
         the rollback, or hold the connection. None of them is interrupted inside a statement, which would lose the
         transaction and fail a test that passed (``RollbackDriver.unit()``)."""
@@ -101,17 +102,17 @@ class rolled_back:
         # The pools of other aliases, which setup() in the test may have opened, have tasks too.
         others = registry.not_rolled_back(loop)
         problems = await close_entries(others, loop.time() + DEFAULT_TIMEOUT)
-        # In a loop that goes on after the test, other tasks may start some: those are not ours.
-        is_shared = len(before) > 1
         this = asyncio.current_task()
 
         def running() -> set[asyncio.Task[Any]]:
-            """Without the helpers of the driver: they end before the task that they work for."""
-            found = asyncio.all_tasks() - before - {h for driver in drivers for h in driver.helpers}
+            """Without those of the driver: they end before the task that they work for. In a loop that
+            ``is_shared`` with others, only what began in the test: they may have started tasks too."""
             return {
                 task
-                for task in found
-                if task is not this and (not is_shared or registry.is_of_this_test(task))
+                for task in asyncio.all_tasks() - before
+                if task is not this
+                and not is_of_a_driver(task)
+                and (not is_shared or registry.is_of_this_test(task))
             }
 
         for _ in range(_ROUNDS):
@@ -167,7 +168,14 @@ def is_a_skip(exc: BaseException) -> bool:
 
 def _add_notes(exc: BaseException, problems: list[Exception]) -> None:
     for problem in problems:
-        exc.add_note(f"rolled_back() also found: {problem}")
+        exc.add_note(f"rolled_back() also found: {_text(problem)}")
+
+
+def _text(exc: Exception) -> str:
+    try:
+        return str(exc)
+    except Exception:
+        return describe_error(exc)
 
 
 class _Held:

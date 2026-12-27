@@ -150,8 +150,8 @@ Prior art:
    connections that are being opened or checked.*
    *Amended 2026-12-27 (#158, PR #168): for the time of a test, `rolled_back()` puts a driver of its own in front of the one of an entry (`put_in_front()`,
    `take_away()`). While one is there, a query on another configured alias, or on the same alias from another loop, raises `RuntimeError` (ADR-0025 Decision 1). What was in flight on
-   the exchanged driver does not count after it. Outside tests one thing changes: when a `close()` is itself interrupted, the pools that it did not reach stay registered, open, where
-   they were forgotten before. A `setup()` that fails during a test leaves the pool that the test uses to `rolled_back()`, which closes it (Decision 3). The driver of `rolled_back()` is also the third place that may start tasks (async-correctness rule 6): each call runs in one of its own, which the
+   the exchanged driver does not count after it. Outside tests two things change: when a `close()` is itself interrupted, the pools that it did not reach stay registered, open, where
+   they were forgotten before; and a cancel that comes in the moment in which `open()` of a driver has succeeded closes that pool again: nobody had it, and it stayed open. A `setup()` that fails during a test leaves the pool that the test uses to `rolled_back()`, which closes it (Decision 3). A block that a test left open is over with the test (`PinnedExecutor.retire()`). The driver of `rolled_back()` is also the third place that may start tasks (async-correctness rule 6): each call runs in one of its own, which the
    borrower waits for, so a failed statement and its undo are never separated by a cancel.*
 7. **ASGI lifespan wrapper:** `asyncopation.connection.asgi.LifespanApp(django_asgi_app)` handles
    the `lifespan` scope (setup on startup, close on shutdown) and delegates `http` to Django.

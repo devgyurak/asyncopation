@@ -15,6 +15,7 @@ from tests.support.backends import (
     POSTGRESQL_ONLY,
 )
 from tests.support.rollback.live import (
+    CALLS_OF_A_BLOCK,
     Difference,
     Violation,
     both_aliases,
@@ -138,14 +139,16 @@ async def test_the_body_of_aiterator_may_write(own_write_env):
     assert after == []
 
 
-@pytest.mark.parametrize("number", range(1, 9))  # each database needs at least 8
+@pytest.mark.parametrize("number", range(1, CALLS_OF_A_BLOCK + 1))
 async def test_a_cancel_in_any_call_of_a_block_leaves_nothing(table, number):
     # when
     found = await cancelled_in_call(table, number)
     # then
     assert isinstance(found.error, asyncio.CancelledError)
-    assert found.calls >= number
-    assert found.is_told
+    assert found.calls == [False] * (number - 1) + [True]
+    # it is told, to the next query and at the end
+    assert isinstance(found.later, TransactionLost)
+    assert isinstance(found.leaving, TransactionLost)
     assert found.stayed == []
     assert found.next_test == ["next"]
 

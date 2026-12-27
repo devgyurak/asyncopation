@@ -208,6 +208,9 @@ def take_away(alias: str, loop: asyncio.AbstractEventLoop) -> Entry:
     flight = _flights.pop((alias, loop), None)
     if flight is not None:
         flight.idle.set()  # for a close() that waits
+    # A block that is still open: in a generator that nobody finished, for example.
+    for pin in list(_pins.pop((alias, loop), ())):
+        pin.retire()
     return found
 
 

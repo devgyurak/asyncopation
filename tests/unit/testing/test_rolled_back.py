@@ -5,9 +5,12 @@ import asyncio
 
 import pytest
 
+from asyncopation.errors import ConcurrentQueryError
 from tests.support.executors.fakes import DEFAULT_ROWS
 from tests.support.rollback.entering import (
     begun_in_another_thread_at_the_last_moment,
+    block_in_a_generator_that_nobody_finishes,
+    cancelled_when_the_pool_was_just_open,
     close_and_go_on,
     close_refuses_while_it_waits,
     close_that_has_begun_while_entering,
@@ -213,6 +216,31 @@ async def test_of_two_tasks_that_enter_side_by_side_one_raises(execenv):
     found = await two_tasks_enter_side_by_side()
     # then: and it stands in front of the pool, not of the other one
     assert found == ["NoneType", "RuntimeError", "GatedDriver"]
+
+
+@pytest.mark.parametrize("same_task", [True, False])
+async def test_a_block_that_a_test_abandoned_does_not_reach_the_next_one(execenv, same_task):
+    # when
+    after = await block_in_a_generator_that_nobody_finishes(execenv, same_task=same_task)
+    # then: the test that left it is told
+    assert type(after.leaving) is RuntimeError
+    assert not after.guarded
+    # and the next one is not disturbed
+    of_a_query, of_a_block = after.of_the_generator
+    assert type(of_a_query) is type(of_a_block) is ConcurrentQueryError
+    assert "the test that opened this async_atomic block has ended" in str(of_a_query)
+    assert str(of_a_block) == str(of_a_query)
+    assert after.sent == ["outside a block", "first", "second"]
+    assert after.still_in_its_block
+
+
+@pytest.mark.parametrize("later", [False, True])
+async def test_a_cancel_when_the_pool_was_just_open_does_not_leave_it_open(execenv, later):
+    # when
+    error, is_open = await cancelled_when_the_pool_was_just_open(execenv, later=later)
+    # then: nobody could close it any more
+    assert isinstance(error, asyncio.CancelledError)
+    assert not is_open
 
 
 async def test_a_failed_statement_keeps_nothing_alive(execenv):

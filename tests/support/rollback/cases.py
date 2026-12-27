@@ -4,7 +4,9 @@ and without Django's own connection."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, ClassVar
@@ -14,7 +16,7 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.test import TestCase
 
 import asyncopation
-from asyncopation.connection import registry
+from asyncopation.connection import django_guard, registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.testing import RollbackTestCase, rolled_back
 from asyncopation.testing import cases as rollback_cases
@@ -301,6 +303,8 @@ class FailsTwice(WithoutDjangosConnection):
             pytest.fail("teardown")
         if "interrupted" in self._testMethodName:
             raise KeyboardInterrupt
+        if "without_a_str" in self._testMethodName:
+            self.env.default.close = _close_without_a_str
         if "without_a_repr" in self._testMethodName:
             raise type("Odd", (ValueError,), {"__repr__": _broken_repr})
         if "is_cancelled" in self._testMethodName:
@@ -317,6 +321,9 @@ class FailsTwice(WithoutDjangosConnection):
         raise AssertionError("test")
 
     async def test_pytest_fail(self) -> None:
+        raise AssertionError("test")
+
+    async def test_without_a_str(self) -> None:
         raise AssertionError("test")
 
     async def test_without_a_repr(self) -> None:
@@ -438,8 +445,15 @@ def run(env: ExecEnv, case: type[WithoutDjangosConnection], name: str) -> Outcom
     )
 
 
+async def run_alone(env: ExecEnv, case: type[WithoutDjangosConnection], name: str) -> Outcome:
+    """``run()`` with a loop of its own. Not with ``to_thread()``: that may take a thread that ``sync_to_async()`` has used
+    in an earlier test, and asgiref then goes on using the loop of that call, which is the one of all tests here."""
+    with ThreadPoolExecutor(max_workers=1) as thread:
+        return await asyncio.get_running_loop().run_in_executor(thread, run, env, case, name)
+
+
 async def outcome(env: ExecEnv, case: str, name: str) -> Outcome:
-    return await asyncio.to_thread(run, env, CASES[case], name)
+    return await run_alone(env, CASES[case], name)
 
 
 async def query_after_a_test_on_the_same_loop(env: ExecEnv) -> Any:
@@ -526,6 +540,10 @@ def _broken_repr(_: BaseException) -> str:
     raise RuntimeError("no repr")
 
 
+async def _close_without_a_str() -> None:
+    raise type("Odd", (ValueError,), {"__str__": _broken_repr, "__repr__": lambda _: "Odd()"})
+
+
 class InSynchronousHooks(WithoutDjangosConnection):
     """Each hook runs a query in a loop of its own, as code with ``async_to_sync()`` does."""
 
@@ -550,6 +568,61 @@ class InSynchronousHooks(WithoutDjangosConnection):
         self.steps.append("test")
 
 
+class LeavesATaskWithoutItsContext(WithoutDjangosConnection):
+    """As ``ApplicationCommunicator`` runs an application."""
+
+    async def test_task(self) -> None:
+        async def work() -> None:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError as exc:
+                self.steps.append(str(exc))
+
+        self.task = asyncio.create_task(work(), context=contextvars.Context())
+        await asyncio.sleep(0)
+
+
+async def with_a_task_of_the_pool(env: ExecEnv) -> tuple[list[str], list[str]]:
+    """The pool that the test opens has a task: what ended it, and what ended the one of the test."""
+    opened, closed = env.default.open, env.default.close
+    ended: list[str] = []
+    tasks: list[asyncio.Task[None]] = []
+
+    async def work() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as exc:
+            ended.append(str(exc))
+
+    async def open_with_a_task() -> None:
+        await opened()
+        tasks.append(asyncio.create_task(work()))
+        await asyncio.sleep(0)
+
+    async def close_the_task() -> None:
+        tasks[0].cancel("close()")
+        await tasks[0]
+        await closed()
+
+    env.default.open, env.default.close = open_with_a_task, close_the_task
+    ran = await run_alone(env, LeavesATaskWithoutItsContext, "test_task")
+    assert ran.errors == ran.failures == []
+    return ended, ran.steps
+
+
+async def in_the_context_of_the_class(
+    env: ExecEnv,
+) -> tuple[list[str], BaseException | None, list[str]]:
+    """What a fixture does between ``setUpClass()`` and the test: the pools that ``setup()`` opens, the error of a query
+    on them, and what was sent."""
+    with registry.around_a_test():
+        await asyncopation.setup()
+        found = [name for name in env.drivers if is_open(env, name)]
+        error = await raised_by(query())
+        await asyncopation.close()
+    return found, error, [str(s.sql) for s in env.default.statements]
+
+
 def query_in_a_hook(env: ExecEnv, hook: str, monkeypatch: Any) -> tuple[list[str], list[str]]:
     """The errors of a whole class, and what was sent."""
     monkeypatch.setattr(TestCase, "setUpClass", classmethod(lambda cls: cls.setUpTestData()))
@@ -569,10 +642,16 @@ class Expected(WithoutDjangosConnection):
     """``expectedFailure`` with something else that fails."""
 
     async def asyncSetUp(self) -> None:
+        if "setup_of_pytest" in self._testMethodName:
+            pytest.fail("setup")
         if "setup" in self._testMethodName:
             raise ValueError("setup")
 
     async def asyncTearDown(self) -> None:
+        if "teardown_of_pytest" in self._testMethodName:
+            pytest.fail("teardown")
+        if "teardown_skips" in self._testMethodName:
+            self.skipTest("teardown")
         if "teardown" in self._testMethodName:
             raise ValueError("teardown")
 
@@ -597,6 +676,15 @@ class Expected(WithoutDjangosConnection):
 
     async def test_setup_fails(self) -> None:
         pass
+
+    async def test_setup_of_pytest_fails(self) -> None:
+        pass
+
+    async def test_teardown_of_pytest_fails(self) -> None:
+        pass
+
+    async def test_fails_and_teardown_skips(self) -> None:
+        raise AssertionError("test")
 
 
 def expected_failure(env: ExecEnv, name: str) -> tuple[int, int, list[str]]:
@@ -644,13 +732,12 @@ async def cancelled_while_a_pool_closes(
     case = type("Case", (LeavesAWorker,), {"env": env, "steps": [], "worker": worker})(
         "test_worker"
     )
-    with registry.around_a_test() as test:
-        running = asyncio.create_task(raised_by(case._wrapped(case.test_worker, [], test)()))
-        await closing.wait()
-        running.cancel()
-        await yield_to_the_loop()
-        go_on.set()
-        error = await running
+    running = asyncio.create_task(raised_by(case._wrapped(case.test_worker, [])()))
+    await closing.wait()
+    running.cancel()
+    await yield_to_the_loop()
+    go_on.set()
+    error = await running
     registry.after_test(loop)
     found = [name for name in env.drivers if is_open(env, name)]
     ended = worker[0].done()
@@ -683,17 +770,88 @@ async def child_of_another_task(env: ExecEnv) -> bool:
     return is_running
 
 
-async def stopped_by(env: ExecEnv, name: str) -> BaseException | None:
-    """What reaches the caller of the test method itself, without a runner that catches it."""
-    case = type("Case", (FailsTwice,), {"env": env, "steps": []})(name)
-    with registry.around_a_test() as test:
+async def stopped_by(env: ExecEnv, name: str, *, is_expected: bool) -> BaseException | None:
+    """What reaches the caller of the test method itself, without a runner that catches it. The failure of the test may
+    be an expected one."""
+    attributes = {"env": env, "steps": [], "__unittest_expecting_failure__": is_expected}
+    case = type("Case", (FailsTwice,), attributes)(name)
+    error = await raised_by(case._wrapped(getattr(case, name), [])())
+    registry.after_test(asyncio.get_running_loop())
+    return error
+
+
+def class_that_is_skipped_in_its_setup(monkeypatch: Any) -> tuple[list[str], bool, bool]:
+    """``pytest.skip()`` in ``setUpTestData()``, called as pytest does it: what was done to Django's side, and whether a
+    later test finds the check of Django's connection, or the Context of the class."""
+    done: list[str] = []
+
+    def begin_and_skip(_: type[TestCase]) -> None:
+        done.append("begin")
+        pytest.skip("no data")
+
+    monkeypatch.setattr(TestCase, "setUpClass", classmethod(begin_and_skip))
+    monkeypatch.setattr(TestCase, "tearDownClass", classmethod(lambda _: done.append("roll back")))
+    case = type("Case", (Steps,), {})
+    with suppress(pytest.skip.Exception):
+        case.setUpClass()
+    return done, django_guard._in_a_transaction("default"), registry.is_before_its_test()
+
+
+async def task_of_a_synchronous_hook(env: ExecEnv) -> tuple[BaseException | None, list[str]]:
+    """``setUp()`` starts a task on the loop of the runner, which queries in the moment in which the transaction is about
+    to be opened: its error, and what was sent before BEGIN."""
+    late: list[asyncio.Task[Any]] = []
+    hold = env.default.hold_controls()
+
+    async def start() -> None:
+        async def later() -> BaseException | None:
+            await hold.wait_entered()
+            error = await raised_by(query(sql="early"))
+            hold.release()
+            return error
+
+        late.append(asyncio.create_task(later()))
+
+    class InSetUp(Steps):
+        def setUp(self) -> None:
+            async_to_sync(start)()
+
+    await asyncopation.setup(["default"])
+    ran = await sync_to_async(run)(env, InSetUp, "test_passes")
+    assert ran.errors == ran.failures == []
+    return await late[0], [sql for sql in ran.sent if sql == "early"]
+
+
+async def with_a_task_of_the_driver(env: ExecEnv) -> tuple[list[str], list[str]]:
+    """A driver whose statements run in tasks of their own, as those of python-oracledb do, and one that takes longer than
+    the limit when the test ends: who cancelled it, and the errors of the runner."""
+    ended: list[str] = []
+
+    async def on_the_wire() -> None:
         try:
-            await case._wrapped(getattr(case, name), [], test)()
-        except BaseException as exc:
-            return exc
-        finally:
-            registry.after_test(asyncio.get_running_loop())
-    return None
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as exc:
+            ended.append(str(exc))
+
+    async def statement() -> None:
+        call = asyncio.create_task(on_the_wire())
+        try:
+            await asyncio.wait({call})
+        except asyncio.CancelledError:
+            call.cancel("by the driver")
+            await asyncio.wait({call})
+            raise
+
+    class Slow(WithoutDjangosConnection):
+        rollback_timeout = 0.05
+
+        async def test_slow(self) -> None:
+            self.env.default.during = statement
+            self.task = asyncio.create_task(query(sql="slow"))
+            await asyncio.sleep(0.01)
+
+    ran = await run_alone(env, Slow, "test_slow")
+    return ended, ran.errors
 
 
 def class_that_cannot_be_configured(monkeypatch: Any) -> tuple[list[str], list[str]]:

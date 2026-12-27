@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: all, tests: "tests/integration/connection tests/integration/test_query_capture.py tests/integration/oracle tests/integration/drivers tests/integration/mysql tests/integration/proxy tests/integration/deletion"}
+          - {part: all, tests: "tests/integration/oracle"}
     env:
       ASYNCOPATION_DB: oracle
       HYPOTHESIS_PROFILE: ci

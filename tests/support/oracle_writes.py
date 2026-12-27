@@ -35,49 +35,53 @@ LONGEST_TEXT = (
 )  # longer than a text may be in an expression, so only the write of one row takes it
 
 
-def _comment(body: str) -> Comment:
+FIRST_OBJECT = 10_000_000  # no row of the seed has such an `object_id`
+
+
+def _comments(texts: list[str]) -> list[Comment]:
+    """A new comment for each of ``texts``, numbered: `bulk_create()` gives no keys back on Oracle."""
     kind = ContentType.objects.get_for_model(Book)
-    return Comment(content_type=kind, object_id=1, body=body, created_at=timezone.now())
+    return [
+        Comment(content_type=kind, object_id=number, body=text, created_at=timezone.now())
+        for number, text in enumerate(texts, start=FIRST_OBJECT)
+    ]
 
 
-def _stored(comments: list[Comment]) -> list[str]:
-    rows = dict(Comment.objects.filter(pk__in=[c.pk for c in comments]).values_list("pk", "body"))
-    return [rows[comment.pk] for comment in comments]
+def _stored() -> list[str]:
+    """The texts of the new comments."""
+    rows = Comment.objects.filter(object_id__gte=FIRST_OBJECT).order_by("object_id")
+    return list(rows.values_list("body", flat=True))
 
 
 def _saved(texts: list[str]) -> list[Comment]:
     """A row for each of ``texts``, which has another text yet."""
-    return Comment.objects.bulk_create(_comment("before") for _ in texts)
+    Comment.objects.bulk_create(_comments(["before"] * len(texts)))
+    return list(Comment.objects.filter(object_id__gte=FIRST_OBJECT).order_by("object_id"))
 
 
-async def _created_in_bulk(texts: list[str]) -> list[Comment]:
-    comments = await in_sync(lambda: [_comment(text) for text in texts])
-    return await Comment.aobjects.abulk_create(comments)
+async def _created_in_bulk(texts: list[str]) -> None:
+    await Comment.aobjects.abulk_create(await in_sync(lambda: _comments(texts)))
 
 
-async def _created_one_by_one(texts: list[str]) -> list[Comment]:
-    comments = await in_sync(lambda: [_comment(text) for text in texts])
-    for comment in comments:
+async def _created_one_by_one(texts: list[str]) -> None:
+    for comment in await in_sync(lambda: _comments(texts)):
         await asave(comment)
-    return comments
 
 
-async def _updated_in_bulk(texts: list[str]) -> list[Comment]:
+async def _updated_in_bulk(texts: list[str]) -> None:
     comments = await in_sync(lambda: _saved(texts))
     for comment, text in zip(comments, texts, strict=True):
         comment.body = text
     await Comment.aobjects.abulk_update(comments, ["body"])
-    return comments
 
 
-async def _updated_one_by_one(texts: list[str]) -> list[Comment]:
+async def _updated_one_by_one(texts: list[str]) -> None:
     comments = await in_sync(lambda: _saved(texts))
     for comment, text in zip(comments, texts, strict=True):
         await Comment.aobjects.filter(pk=comment.pk).aupdate(body=text)
-    return comments
 
 
-LONG_TEXT_WRITES: dict[str, Callable[[list[str]], Awaitable[list[Comment]]]] = {
+LONG_TEXT_WRITES: dict[str, Callable[[list[str]], Awaitable[None]]] = {
     "abulk_create": _created_in_bulk,
     "abulk_update": _updated_in_bulk,
     "asave": _created_one_by_one,
@@ -87,8 +91,8 @@ LONG_TEXT_WRITES: dict[str, Callable[[list[str]], Awaitable[list[Comment]]]] = {
 
 async def stored_by(write: str, texts: list[str]) -> list[str]:
     """What the server has after ``write`` of ``texts``."""
-    comments = await LONG_TEXT_WRITES[write](texts)
-    return await in_sync(lambda: _stored(comments))
+    await LONG_TEXT_WRITES[write](texts)
+    return await in_sync(_stored)
 
 
 def _with_the_longest_text() -> list[Comment]:
@@ -129,7 +133,7 @@ DJANGO_S: dict[str, Callable[[], Any]] = {
         _editions(), ["isbn"]
     ),
     "longest-text-in-new-rows": lambda: Comment.objects.bulk_create(
-        [_comment(LONGEST_TEXT), _comment("short")]
+        _comments([LONGEST_TEXT, "short"])
     ),
     "longest-text-in-rows": lambda: Comment.objects.bulk_update(_with_the_longest_text(), ["body"]),
 }

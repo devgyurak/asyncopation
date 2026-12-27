@@ -35,8 +35,8 @@ def informed_listener() -> Generator[None]:
     ended: it then refuses new ones (ORA-12516) although the server has room. Only the root container can tell it."""
     address, service = connections.settings["default"]["NAME"].rsplit("/", 1)
     root: Any = None
-    done = threading.Event()
-    failed: list[Exception] = []  # what the last attempts raised; emptied by one that works
+    told, done = threading.Event(), threading.Event()
+    failed: list[Exception] = []  # what the attempts since the last one that worked raised
 
     def tell() -> None:
         nonlocal root
@@ -47,24 +47,30 @@ def informed_listener() -> Generator[None]:
                 )
                 with root.cursor() as cursor:
                     cursor.execute("ALTER SYSTEM REGISTER")
-                failed.clear()
-            except oracledb.Error as exc:
+            except Exception as exc:
                 failed.append(exc)
                 root = None  # the next attempt has a new connection
+            else:
+                failed.clear()
+                told.set()
+
+    def check(works: bool) -> None:
+        if not works:
+            raise RuntimeError("the listener is not told the number of sessions") from next(
+                iter(failed), None
+            )
 
     thread = threading.Thread(target=tell, name="informed-listener", daemon=True)
     thread.start()
     try:
+        check(told.wait(timeout=30))
         yield
     finally:
         done.set()
         thread.join(timeout=10)
         if root is not None and not thread.is_alive():
             root.close()
-    if failed or thread.is_alive():
-        raise RuntimeError("the listener was no longer told the number of sessions") from next(
-            iter(failed), None
-        )
+    check(len(failed) < 5 and not thread.is_alive())  # one second without an answer
 
 
 async def oracle_statements_running(token: str) -> int:

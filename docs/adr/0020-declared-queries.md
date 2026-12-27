@@ -140,5 +140,5 @@ Option C.
 - *Added 2026-12-27 (#157, PR #163):* `tests/unit/compile/test_oracle_empty_strings.py`: `""` on Oracle against `filter()`: the SQL of each kind of filter, what is refused, and the
   rows of random queries (the statements run on SQLite, on data with NULL for `""`): plain ones, which may not be refused, and others,
   which may be, but may not find other rows.
-- *Added 2026-12-27 (#157, PR #165):* `tests/integration/oracle/test_reads_live.py`: the same on an Oracle server, against the rows of `filter()`.
+- *Added 2026-12-27 (#157, PR #165):* `tests/integration/oracle/test_reads_live.py`: eight kinds of filter with `""` on an Oracle server, against the rows of `filter()`, and two that are refused.
 - `make bench-micro`, cases `declared_aget` and `declared_list20`.

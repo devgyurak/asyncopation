@@ -303,7 +303,7 @@ def test_a_timezone_override_reaches_the_generated_sql(readonly_db):
 
 @PLAIN_VALUES_ONLY
 def test_an_aware_value_compiles_identically_after_the_timezone_settings_changed(readonly_db):
-    """Detects a wrapper kept across a ``USE_TZ`` change on MySQL / MariaDB only.
+    """Detects a wrapper kept across a ``USE_TZ`` change on MySQL, MariaDB and Oracle only.
 
     Only their ``adapt_datetimefield_value`` reads the connection time zone; PostgreSQL passes an
     aware value through untouched, so this case would pass there even if the wrapper was never

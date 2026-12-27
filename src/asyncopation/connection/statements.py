@@ -40,7 +40,7 @@ _EXPLAINED_WRITES = re.compile(r"\b(?:CREATE|REFRESH|EXECUTE)\b", re.IGNORECASE)
 # Not `FROM unnest(...)` nor `EXTRACT(YEAR FROM NOW())`: a name before a bracket is a function. DUAL is Oracle's
 # table of one row for a `SELECT` without a table: the one beside it counts.
 _TABLE = re.compile(
-    r"""(?:\bFROM\s+(?:DUAL\b\s*(?:\w*\s*,\s*|(?:\w+\s+){0,3}JOIN\s+))?|\A\s*TABLE\s+)"""
+    r"""(?:\bFROM\s+(?:DUAL\b\s*+(?:\w*+\s*+,\s*+|(?:\w++\s++){0,4}?JOIN\s++))*|\A\s*TABLE\s+)"""
     r"""("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""",
     re.IGNORECASE,
 )

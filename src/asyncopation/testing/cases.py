@@ -15,7 +15,7 @@ from django.test import TestCase
 from asyncopation.connection import registry
 from asyncopation.connection.django_guard import as_if_in_a_block
 from asyncopation.connection.lifecycle import close, configure_if_changed
-from asyncopation.testing.rollback import rolled_back
+from asyncopation.testing.rollback import is_a_skip, rolled_back
 from asyncopation.testing.rollback_driver import DEFAULT_TIMEOUT, TRAITS
 
 __all__ = ["RollbackTestCase"]
@@ -136,10 +136,13 @@ class RollbackTestCase(TestCase):
 
 @asynccontextmanager
 async def _afterwards(step: Callable[[], Awaitable[None]], name: str) -> AsyncGenerator[None]:
-    """Run ``step`` after the body. When both fail, the error of the body counts, and gets a note."""
+    """Run ``step`` after the body. When both fail, the error of the body counts, and gets a note. A skip is no error."""
     try:
         yield
     except BaseException as exc:
+        if is_a_skip(exc):
+            await step()
+            raise
         try:
             await step()
         except Exception as failure:

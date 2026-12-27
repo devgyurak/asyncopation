@@ -7,6 +7,7 @@ import pytest
 
 from tests.support.executors.fakes import DEFAULT_ROWS
 from tests.support.rollback.entering import (
+    cancelled_while_the_pool_of_another_alias_closes,
     close_and_go_on,
     close_refuses_while_it_waits,
     close_that_has_begun_while_entering,
@@ -32,6 +33,7 @@ from tests.support.rollback.entering import (
     statement_that_starts_meanwhile,
     two_aliases_of_which_one_fails,
     two_tasks_enter_at_once,
+    two_tasks_enter_side_by_side,
 )
 
 
@@ -159,6 +161,20 @@ async def test_the_faster_of_two_tasks_enters_and_closes_the_pool_of_the_other(e
     errors, open_after = await two_tasks_enter_at_once(execenv)
     # then
     assert list(map(name_of_type, errors)) == ["RuntimeError", "NoneType"]
+    assert not open_after
+
+
+async def test_of_two_tasks_that_enter_side_by_side_one_raises(execenv):
+    # when
+    found = await two_tasks_enter_side_by_side()
+    # then: and it stands in front of the pool, not of the other one
+    assert found == ["NoneType", "RuntimeError", "GatedDriver"]
+
+
+async def test_a_cancel_does_not_leave_the_pool_of_another_alias_open(execenv):
+    # when
+    open_after = await cancelled_while_the_pool_of_another_alias_closes(execenv)
+    # then
     assert not open_after
 
 

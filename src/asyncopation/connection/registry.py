@@ -75,9 +75,10 @@ _flights: dict[Key, _Flight] = {}
 _leaked: list[Key] = []
 _pins: dict[Key, weakref.WeakSet[Any]] = {}  # open pinned executors, for close()
 _pins_closed: set[asyncio.AbstractEventLoop] = set()  # close_pins ran, close() not finished
-_ended: set[asyncio.AbstractEventLoop] = set()  # their RollbackTestCase test is over
 rolled_back: set[Key] = set()
 """Where ``asyncopation.testing.rolled_back()`` is open (ADR-0025). Empty outside tests; every query asks."""
+ended: set[asyncio.AbstractEventLoop] = set()
+"""Whose ``RollbackTestCase`` test is over. Empty outside tests too."""
 
 
 # -- configuration ---------------------------------------------------------------------------
@@ -124,8 +125,8 @@ def purge_closed_loops() -> None:
         _pins_closed.discard(loop)
     for key in [key for key in tuple(rolled_back) if key[1].is_closed()]:
         rolled_back.discard(key)
-    for loop in [loop for loop in tuple(_ended) if loop.is_closed()]:
-        _ended.discard(loop)
+    for loop in [loop for loop in tuple(ended) if loop.is_closed()]:
+        ended.discard(loop)
     for key, found in list(_entries.items()):
         if not key[1].is_closed():
             continue
@@ -196,16 +197,12 @@ def take_away(alias: str, loop: asyncio.AbstractEventLoop) -> Entry:
 
 def end_test(loop: asyncio.AbstractEventLoop) -> None:
     """No pool is opened in ``loop`` any more: a query after the rollback would commit."""
-    _ended.add(loop)
+    ended.add(loop)
 
 
 def after_test(loop: asyncio.AbstractEventLoop) -> None:
     """The runner has gone on. ``loop`` is closed by now, unless the runner itself runs in it."""
-    _ended.discard(loop)
-
-
-def has_ended(loop: asyncio.AbstractEventLoop) -> bool:
-    return loop in _ended
+    ended.discard(loop)
 
 
 def not_rolled_back(loop: asyncio.AbstractEventLoop) -> list[Entry]:
@@ -348,5 +345,5 @@ def reset() -> None:
     _pins.clear()
     _pins_closed.clear()
     rolled_back.clear()
-    _ended.clear()
+    ended.clear()
     _leaked.clear()

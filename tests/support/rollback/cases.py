@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, ClassVar
 
+import pytest
 from asgiref.sync import sync_to_async
 
 import asyncopation
@@ -15,6 +18,7 @@ from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.testing import RollbackTestCase
 from tests.support.executors.fakes import ExecEnv
+from tests.support.executors.ops import raised_by
 from tests.support.rollback.entering import is_open, query
 
 
@@ -99,6 +103,51 @@ class Ends(WithoutDjangosConnection):
         self.task = asyncio.create_task(block())
         await opened.wait()
 
+    async def test_task_in_a_statement_that_fails(self) -> None:
+        """What the server refused is undone before the next statement of the task, which it sends when it ends."""
+        hold = self.env.default.hold_sql("refused")
+        self.env.default.results_by_sql["refused"] = ValueError("refused")
+
+        async def work() -> None:
+            try:
+                await query(sql="refused")
+            finally:
+                await query(sql="status")
+
+        self.task = asyncio.create_task(work())
+        await hold.wait_entered()
+        asyncio.get_running_loop().call_later(0.05, hold.release)
+
+    async def test_task_group_with_a_block(self) -> None:
+        """The group cancels its task again, while that rolls its block back."""
+        opened = asyncio.Event()
+
+        async def block() -> None:
+            async with asyncopation.async_atomic():
+                self.env.default.control_during = partial(asyncio.sleep, 0.01)
+                opened.set()
+                await asyncio.Event().wait()
+
+        async def group() -> None:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(block())
+
+        self.task = asyncio.create_task(group())
+        await opened.wait()
+
+    async def test_task_whose_last_statement_hangs(self) -> None:
+        hold = self.env.default.hold_sql("hangs")
+
+        async def work() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await query(sql="hangs")
+
+        self.task = asyncio.create_task(work(), name="hanging")
+        await asyncio.sleep(0)
+        self.steps.append(f"entered: {hold.entered}")
+
     async def test_task_that_starts_another(self) -> None:
         """Its cleanup starts one that writes in its own cleanup, and so on."""
         self.task = asyncio.create_task(self._writes_when_it_ends(3))
@@ -180,6 +229,38 @@ class Ends(WithoutDjangosConnection):
         raise AssertionError("test")
 
 
+class Skips(WithoutDjangosConnection):
+    """Each says that it did not fail, and leaves something that did."""
+
+    async def asyncTearDown(self) -> None:
+        if "teardown" in self._testMethodName:
+            raise ValueError("teardown")
+
+    async def test_nothing_else(self) -> None:
+        self.skipTest("why")
+
+    async def test_teardown_fails(self) -> None:
+        self.skipTest("why")
+
+    async def test_transaction_is_lost(self) -> None:
+        self.env.default.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
+        self.skipTest("why")
+
+    async def test_transaction_is_lost_for_pytest(self) -> None:
+        self.env.default.fail_next("rollback_to_savepoint", ValueError("no such savepoint"))
+        pytest.skip("why")
+
+    async def test_task_does_not_end(self) -> None:
+        async def stubborn() -> None:
+            while not self.env.default.closed:
+                with suppress(asyncio.CancelledError):
+                    await asyncio.sleep(0.2)
+
+        self.task = asyncio.create_task(stubborn())
+        await asyncio.sleep(0)
+        self.skipTest("why")
+
+
 class Both(WithoutDjangosConnection):
     databases: set[str] | str = {"default", "other"}  # noqa: RUF012 - as Django declares it
 
@@ -206,6 +287,7 @@ class Outcome:
     failures: list[str]
     """What the runner prints of each."""
     errors: list[str]
+    skipped: list[str]
     steps: list[str]
     sent: list[str]
     """To ``default``."""
@@ -224,6 +306,7 @@ def run(env: ExecEnv, case: type[WithoutDjangosConnection], name: str) -> Outcom
     return Outcome(
         [text for _, text in result.failures],
         [text for _, text in result.errors],
+        [reason for _, reason in result.skipped],
         steps,
         [str(s.sql or s.kind) for s in env.default.statements],
         [str(s.sql or s.kind) for s in env.other.statements],
@@ -244,9 +327,29 @@ async def query_after_a_test_on_the_same_loop(env: ExecEnv) -> Any:
     return await query()
 
 
+async def query_between_the_rollback_and_the_end(env: ExecEnv, monkeypatch: Any) -> Any:
+    """The runner's loop has a pool of its own, which the test used: a task asks for it when the transaction is gone and
+    ``close()`` has not begun. Its error, and what was sent."""
+    await asyncopation.setup(["default"])
+    late: list[asyncio.Task[Any]] = []
+    take_away = registry.take_away
+
+    def then_ask(alias: str, loop: asyncio.AbstractEventLoop) -> registry.Entry:
+        entry = take_away(alias, loop)
+        late.append(loop.create_task(raised_by(query(sql="late"))))
+        return entry
+
+    monkeypatch.setattr(registry, "take_away", then_ask)
+    ran = await sync_to_async(run)(env, Steps, "test_passes")
+    assert ran.errors == ran.failures == []
+    return await late[0], ran.sent
+
+
 CASES: dict[str, type[WithoutDjangosConnection]] = {
     "steps": Steps,
     "ends": Ends,
+    "skips": Skips,
+    "hanging": type("Hanging", (Ends,), {"rollback_timeout": 0.05}),
     "both": Both,
     "all": All,
     "longer": Longer,

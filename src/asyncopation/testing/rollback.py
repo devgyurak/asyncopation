@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+import sys
 from types import TracebackType
 from typing import Any
+from unittest import SkipTest
 
 from asyncopation.connection import registry
 from asyncopation.connection.lifecycle import close_entries, ensure_driver
-from asyncopation.testing.rollback_driver import DEFAULT_TIMEOUT, TRAITS, RollbackDriver, named
+from asyncopation.testing.rollback_driver import (
+    DEFAULT_TIMEOUT,
+    TRAITS,
+    RollbackDriver,
+    named,
+    to_the_end,
+)
 
 __all__ = ["rolled_back"]
 
@@ -58,18 +65,19 @@ class rolled_back:
         held, self._held = self._held or [], []
         problems: list[Exception] = []
         try:
-            await _to_the_end(_leave_all(held[::-1], asyncio.current_task(), problems))
+            await to_the_end(_leave_all(held[::-1], asyncio.current_task(), problems))
         except asyncio.CancelledError as cancelled:
             _add_notes(cancelled, problems)
             raise
-        first = exc
+        failed = exc is not None and not is_a_skip(exc)
+        first = exc if failed else None
         try:
             if first is None and problems:
                 first = problems.pop(0)
             if first is None:
                 return
             _add_notes(first, problems)  # the error of the test counts
-            if exc is None:
+            if not failed:
                 raise first
         finally:
             del first  # raised from this frame
@@ -77,20 +85,26 @@ class rolled_back:
 
     async def _end_tasks_since(self, before: set[asyncio.Task[Any]]) -> None:
         """End the tasks that a test left running, and those that they start while they end: they would write after
-        the rollback, or hold the connection. None of them is cancelled inside a statement, which would lose the
-        transaction and fail a test that passed."""
+        the rollback, or hold the connection. None of them is interrupted inside a statement, which would lose the
+        transaction and fail a test that passed (``RollbackDriver.unit()``)."""
         loop = asyncio.get_running_loop()
         registry.end_test(loop)
         # The pools of other aliases, which setup() in the test may have opened, have tasks too.
-        await close_entries(registry.not_rolled_back(loop))
+        others = registry.not_rolled_back(loop)
+        await asyncio.shield(close_entries(others, loop.time() + DEFAULT_TIMEOUT))
         drivers = [one.driver for one in self._held or []]
+
+        def running() -> set[asyncio.Task[Any]]:
+            """Without the helpers of the driver: they end before the task that they work for."""
+            return asyncio.all_tasks() - before - {h for driver in drivers for h in driver.helpers}
+
         for _ in range(_ROUNDS):
-            if not asyncio.all_tasks() - before:
+            if not running():
                 return
             try:
                 for driver in drivers:
                     await driver.pause()
-                left = asyncio.all_tasks() - before
+                left = running()
                 for task in left:
                     task.cancel("the test ended")
             finally:
@@ -98,7 +112,7 @@ class rolled_back:
                     driver.resume()
             if left and (await asyncio.wait(left, timeout=DEFAULT_TIMEOUT))[1]:
                 break
-        if left := asyncio.all_tasks() - before:
+        if left := running():
             raise RuntimeError(
                 f"the test left {', '.join(sorted(named(task) for task in left))} running, which did not end when"
                 " cancelled"
@@ -107,6 +121,13 @@ class rolled_back:
 
 _ROUNDS = 10
 """How often tasks may start others while they end."""
+
+
+def is_a_skip(exc: BaseException) -> bool:
+    """It says that the test did not fail, so what goes wrong after it is the first error."""
+    pytest = sys.modules.get("pytest")  # it can only raise its own when it was imported
+    of_pytest = () if pytest is None else (pytest.skip.Exception, pytest.xfail.Exception)
+    return isinstance(exc, (SkipTest, *of_pytest))
 
 
 def _add_notes(exc: BaseException, problems: list[Exception]) -> None:
@@ -138,6 +159,8 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
     driver = RollbackDriver(alias, real, TRAITS[registry.configs()[alias].engine_name], timeout)
     driver.opened_here = opened_here
     try:
+        if (alias, loop) in registry.rolled_back:  # another task was faster
+            raise RuntimeError(f"rolled_back() is already open for {alias!r}")
         _check_nothing_runs(alias)
         await driver.start()
         try:
@@ -148,14 +171,14 @@ async def _enter(alias: str, timeout: float | None) -> _Held:  # noqa: ASYNC109 
                 )
             _check_nothing_runs(alias)
         except BaseException:
-            await _to_the_end(driver.stop(None))
+            await to_the_end(driver.stop(None))
             raise
     except BaseException:
         if opened_here:
             if isinstance(entry.driver, RollbackDriver):  # another task was faster, with this pool
                 entry.driver.opened_here = True
             else:
-                await _to_the_end(_close(entry))
+                await to_the_end(_close(entry))
         raise
     registry.put_in_front(alias, loop, driver)
     return _Held(alias, loop, driver)
@@ -178,6 +201,7 @@ async def _leave_all(
             problem = exc
         if problem is not None:
             problems.append(problem)
+        del problem  # its traceback, or that of its cause, may have this frame
         entry = registry.take_away(one.alias, one.loop)
         if one.driver.opened_here:
             problems.extend(await _close(entry))
@@ -189,22 +213,3 @@ async def _close(entry: registry.Entry) -> list[Exception]:
         return await close_entries([entry])
     finally:
         registry.forget(entry)
-
-
-async def _to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
-    """The result of ``work``, which goes on when this task is cancelled. The cancellation is raised after it."""
-    task = asyncio.ensure_future(work)
-    cancelled: asyncio.CancelledError | None = None
-    while not task.done():
-        try:
-            await asyncio.wait({task})
-        except asyncio.CancelledError as exc:
-            cancelled = exc
-    if cancelled is not None:
-        if not task.cancelled():
-            task.exception()  # read: the cancellation is what the caller gets
-        try:
-            raise cancelled
-        finally:
-            del cancelled
-    return task.result()

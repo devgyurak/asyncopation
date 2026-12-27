@@ -15,6 +15,7 @@ from tests.support.executors.fakes import LostConnection
 from tests.support.rollback.unit import (
     block_that_waits_for_another_task,
     cancelled_waiters,
+    cancelled_while_the_test_ends,
     capabilities_in_front_of,
     commit_with_a_violated_constraint,
     end_of_a_stream_whose_connection_was_given_back,
@@ -338,13 +339,24 @@ async def test_the_error_of_the_caller_wins_over_a_loss_while_cleaning_up():
     assert list(map(str, reasons)) == ["refused", "no such savepoint", "violated"]
 
 
-async def test_a_pause_waits_for_the_statement_and_holds_the_next_call_back():
+async def test_a_pause_waits_for_the_statement_and_holds_the_next_one_back():
     # when
     waited, paused, resumed = await statement_beside_a_pause()
-    # then
+    # then: the statement and what this driver adds to it are one unit
     assert waited
-    assert paused == ["save t1", "slow"]
-    assert resumed == ["save t1", "slow", "release t1"]
+    assert paused == ["save t1", "slow", "release t1"]
+    assert resumed == [*paused, "save t2", "next", "release t2"]
+
+
+@pytest.mark.parametrize(
+    "call", [("begin",), ("commit",), ("rollback",), ("savepoint", "s"), ("release_savepoint", "s")]
+)
+async def test_a_cancel_while_the_test_ends_is_raised_after_the_call(call):
+    # when
+    error, problem = await cancelled_while_the_test_ends(*call)
+    # then: the transaction is not lost
+    assert isinstance(error, asyncio.CancelledError)
+    assert problem is None
 
 
 def test_every_supported_engine_has_its_traits():

@@ -6,12 +6,14 @@ from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation.connection import configure
 from asyncopation.testing import rollback
+from asyncopation.testing.rollback_driver import TRAITS, Traits
 from tests.support.executors.fakes import DEFAULT_ROWS
-from tests.support.lifecycle.fakes import UNSUPPORTED_ENGINE
+from tests.support.lifecycle.fakes import FAKE_ENGINE, UNSUPPORTED_ENGINE
 from tests.support.rollback.cases import (
     aliases_of,
     outcome,
     query_after_a_test_on_the_same_loop,
+    query_between_the_rollback_and_the_end,
 )
 
 FRAME = ["begin", "asyncopation_t0", "asyncopation_t0", "rollback"]
@@ -56,11 +58,35 @@ async def test_a_failed_test_with_a_half_read_stream_reports_its_own_error(exece
 
 
 async def test_a_task_that_was_left_in_a_statement_does_not_fail_the_test(execenv):
-    # when: it is cancelled between two statements, which loses no transaction
+    # when: it is cancelled after a statement, which loses no transaction
     ran = await outcome(execenv, "ends", "test_task_in_a_statement")
+    # then: at most the statement that it began before the cancel came
+    assert ran.errors == ran.failures == []
+    assert ran.sent[:3] == ["begin", "asyncopation_t0", "poll"]
+    assert ran.sent[-2:] == ["asyncopation_t0", "rollback"]
+
+
+async def test_a_task_that_was_left_in_a_failing_statement_leaves_it_undone(execenv, monkeypatch):
+    # given: a server that takes no other statement until the failed one is undone
+    monkeypatch.setitem(TRAITS, FAKE_ENGINE, Traits(failure_spoils=True))
+    # when
+    ran = await outcome(execenv, "ends", "test_task_in_a_statement_that_fails")
+    # then: undone and released, before the statement of its cleanup
+    assert ran.errors == ran.failures == []
+    assert ran.sent == [
+        *FRAME[:2],
+        *["asyncopation_t1", "refused", "asyncopation_t1", "asyncopation_t1"],
+        *["asyncopation_t2", "status", "asyncopation_t2"],
+        *FRAME[2:],
+    ]
+
+
+async def test_a_second_cancel_does_not_interrupt_the_end_of_a_block(execenv):
+    # when
+    ran = await outcome(execenv, "ends", "test_task_group_with_a_block")
     # then
     assert ran.errors == ran.failures == []
-    assert ran.sent == ["begin", "asyncopation_t0", "poll", "asyncopation_t0", "rollback"]
+    assert ran.sent[-3:] == ["asyncopation_t1", "asyncopation_t0", "rollback"]
 
 
 @pytest.mark.timeout(4)  # nothing waits for the limit of 5 s
@@ -105,6 +131,48 @@ async def test_a_task_that_does_not_end_is_named(execenv, monkeypatch, name, tas
     assert task in ran.errors[0]
     assert "did not end when cancelled" in ran.errors[0]
     assert ran.sent == FRAME
+
+
+async def test_a_statement_that_hangs_at_the_end_is_stopped(execenv, monkeypatch):
+    # given
+    monkeypatch.setattr(rollback, "DEFAULT_TIMEOUT", 0.05)
+    # when
+    ran = await outcome(execenv, "hanging", "test_task_whose_last_statement_hangs")
+    # then: the transaction is lost with it, which is told after the first error
+    assert "task 'hanging'" in ran.errors[0]
+    assert "did not end when cancelled" in ran.errors[0]
+    assert "rolled_back() also found: the transaction" in ran.errors[0]
+    assert ran.open == ran.leaked == []
+
+
+@pytest.mark.parametrize(
+    ("name", "error", "skipped"),
+    [
+        ("test_nothing_else", "", ["why"]),
+        ("test_teardown_fails", "ValueError: teardown", []),
+        ("test_transaction_is_lost", "TransactionLost", []),
+        ("test_transaction_is_lost_for_pytest", "TransactionLost", []),
+        ("test_task_does_not_end", "did not end when cancelled", []),
+    ],
+)
+async def test_a_skip_does_not_hide_what_went_wrong(execenv, monkeypatch, name, error, skipped):
+    # given
+    monkeypatch.setattr(rollback, "DEFAULT_TIMEOUT", 0.05)
+    # when
+    ran = await outcome(execenv, "skips", name)
+    # then
+    assert ran.skipped == skipped
+    assert error in "".join(ran.errors)
+    assert len(ran.errors) == bool(error)
+
+
+async def test_a_query_between_the_rollback_and_the_end_is_refused(execenv, monkeypatch):
+    # when: the pool of the loop is still open
+    error, sent = await query_between_the_rollback_and_the_end(execenv, monkeypatch)
+    # then
+    assert type(error) is RuntimeError
+    assert "after the test has ended" in str(error)
+    assert sent == FRAME
 
 
 async def test_a_query_after_the_rollback_is_refused_and_opens_no_pool(execenv):

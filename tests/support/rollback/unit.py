@@ -525,10 +525,39 @@ async def statement_beside_a_pause() -> tuple[bool, list[str], list[str]]:
         waited = not pausing.done()
         hold.release()
         await pausing
+        await slow
+        following = asyncio.create_task(b.statement("next"))
+        await yield_to_the_loop()
         paused = b.since_start()
         b.front.resume()
-        await slow
+        await following
         return waited, paused, b.since_start()
+
+
+async def cancelled_while_the_test_ends(call: str, *args: Any) -> tuple[BaseException | None, Any]:
+    """What a borrower raised that was cancelled inside ``call``, and what leaving has to tell."""
+    async with bench("mysql") as b:
+        await b.front.pause()
+        b.front.resume()
+
+        async def run() -> None:
+            nonlocal hold
+            async with b.front.connection() as connection:
+                if call != "begin":
+                    await connection.begin()
+                hold = b.real.hold_controls()
+                ready.set()
+                await getattr(connection, call)(*args)
+
+        hold, ready = b.real.hold_controls(), asyncio.Event()
+        hold.release()
+        task = asyncio.create_task(raised_by(run()))
+        await ready.wait()
+        await hold.wait_entered()
+        task.cancel()
+        await yield_to_the_loop()
+        hold.release()
+        return await task, await b.front.stop(asyncio.current_task())
 
 
 async def use_after_the_end() -> list[BaseException | None]:

@@ -12,9 +12,10 @@ import asyncio
 import itertools
 import weakref
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
 
 from django.db import InterfaceError
@@ -178,10 +179,12 @@ class RollbackDriver:
         self._raw: AsyncDbConnection | None = None
         self._leases: set[_Lease] = set()  # not given back yet
         self.opened_here = False  # rolled_back() opened the pool, and closes it
-        self._quiet = asyncio.Event()  # nothing runs on the connection
+        self._quiet = asyncio.Event()  # no unit runs
         self._quiet.set()
         self._go_on = asyncio.Event()  # not set between pause() and resume()
         self._go_on.set()
+        self._ending = False  # pause() was called: a cancel no longer interrupts a unit
+        self.helpers: set[asyncio.Task[Any]] = set()  # which run the units then
 
     # -- the contract of a driver ----------------------------------------------------------
     @property
@@ -254,9 +257,10 @@ class RollbackDriver:
         finally:
             await manager.__aexit__(None, None, None)
         lost, self.lost_by = self.lost_by, None
+        error: Exception | None = None
         try:
             if lost is not None:
-                error: Exception = self._lost_error(left)
+                error = self._lost_error(left)
                 error.__cause__ = lost
                 return error
             if left:
@@ -266,7 +270,7 @@ class RollbackDriver:
                 )
             return None
         finally:
-            del lost  # its traceback may have this frame
+            del lost, error  # the traceback of the first may have this frame
 
     async def _take_back(self, leaver: asyncio.Task[Any] | None) -> None:
         turns = self.turns
@@ -276,6 +280,8 @@ class RollbackDriver:
                 break  # nobody will give it back
             if cancel:
                 holder.cancel("rolled_back() ended")
+                for helper in self.helpers:
+                    helper.cancel("rolled_back() ended")
             del holder
             with suppress(TimeoutError):
                 async with asyncio.timeout(self.limit):
@@ -289,30 +295,48 @@ class RollbackDriver:
         return DEFAULT_TIMEOUT if self.turns.timeout is None else self.turns.timeout
 
     async def pause(self) -> None:
-        """Wait for the statement that runs, and hold the next one back: a task that is cancelled now loses no
-        transaction. A statement that takes longer than the limit is not waited for."""
+        """The test is ending. Wait for the unit that runs, and hold the next one back: a task that is cancelled now
+        loses no transaction. A unit that takes longer than the limit is not waited for."""
+        self._ending = True
         self._go_on.clear()
         with suppress(TimeoutError):
             async with asyncio.timeout(self.limit):
-                while not self._quiet.is_set():  # the driver may add a call of its own
-                    await self._quiet.wait()
+                await self._quiet.wait()
 
     def resume(self) -> None:
         self._go_on.set()
 
+    async def unit[T](self, work: Callable[[], Coroutine[Any, Any, T]]) -> T:
+        """What a borrower asks for, with all that this driver adds to it: a failed statement and its undo, for
+        example, between which a cancel would leave the transaction in no state to be used. While the test is ending, a
+        cancel is raised after the unit: that of ``rolled_back()``, and a second one, as a ``TaskGroup`` sends it."""
+        if not self._ending:
+            await self._go_on.wait()
+            return await self._run_unit(work)
+        return await self._by_a_helper(self._run_unit(work))
+
+    async def _run_unit[T](self, work: Callable[[], Coroutine[Any, Any, T]]) -> T:
+        await self._go_on.wait()
+        self._quiet.clear()
+        try:
+            return await work()
+        finally:
+            self._quiet.set()
+
+    async def _by_a_helper[T](self, work: Coroutine[Any, Any, T]) -> T:
+        helper = asyncio.ensure_future(work)
+        self.helpers.add(helper)
+        helper.add_done_callback(self.helpers.discard)
+        return await to_the_end(helper)
+
     async def _send(self, name: str, *args: Any) -> Any:
         raw = self._raw
         assert raw is not None
-        self._quiet.clear()
-        try:
-            return await getattr(raw, name)(*args)
-        finally:
-            self._quiet.set()
+        return await getattr(raw, name)(*args)
 
     # -- calls -----------------------------------------------------------------------------
     async def call(self, name: str, *args: Any) -> Any:
         """A call of the connection. A cancelled one, or a lost connection, ends the transaction (ADR-0003)."""
-        await self._go_on.wait()
         if self.lost_by is not None:
             raise self._lost_error() from self.lost_by
         try:
@@ -368,7 +392,6 @@ class RollbackDriver:
     async def _own(self, name: str, sid: str, because: BaseException | None = None) -> None:
         """A savepoint of this driver. That the server does not know one means that something has ended the
         transaction."""
-        await self._go_on.wait()
         if self.lost_by is not None:
             raise self._lost_error() from self.lost_by
         try:
@@ -465,7 +488,11 @@ class _Lease:
         return await self._statement("execute_many", sql, batch)
 
     async def _statement(self, name: str, *args: Any) -> Any:
-        driver = self._own()
+        self._own()
+        return await self._driver.unit(partial(self._run_statement, name, *args))
+
+    async def _run_statement(self, name: str, *args: Any) -> Any:
+        driver = self._own()  # also after waiting for resume()
         traits = driver.traits
         needs = traits.failure_spoils or (traits.array_leaves_rows and name == "execute_many")
         if needs and self._block is None:
@@ -491,12 +518,21 @@ class _Lease:
 
     # -- transactions ------------------------------------------------------------------------
     async def begin(self) -> None:
+        await self._own().unit(self._begin)
+
+    async def commit(self) -> None:
+        await self._own().unit(self._commit)
+
+    async def rollback(self) -> None:
+        await self._own().unit(self._rollback)
+
+    async def _begin(self) -> None:
         driver = self._own()
         sid = await driver.new_savepoint()
         self._block, driver.turns.in_block = sid, True
         await driver.defer_constraints()
 
-    async def commit(self) -> None:
+    async def _commit(self) -> None:
         driver = self._own()
         sid = self._leave_block()
         if sid is None:
@@ -510,7 +546,7 @@ class _Lease:
             raise
         await driver.keep(sid)
 
-    async def rollback(self) -> None:
+    async def _rollback(self) -> None:
         driver = self._own()
         sid = self._leave_block()
         if sid is not None:
@@ -523,13 +559,17 @@ class _Lease:
         return sid
 
     async def savepoint(self, sid: str) -> None:
-        await self._own().pass_savepoint("savepoint", sid)
+        await self._pass_savepoint("savepoint", sid)
 
     async def release_savepoint(self, sid: str) -> None:
-        await self._own().pass_savepoint("release_savepoint", sid)
+        await self._pass_savepoint("release_savepoint", sid)
 
     async def rollback_to_savepoint(self, sid: str) -> None:
-        await self._own().pass_savepoint("rollback_to_savepoint", sid)
+        await self._pass_savepoint("rollback_to_savepoint", sid)
+
+    async def _pass_savepoint(self, name: str, sid: str) -> None:
+        driver = self._own()
+        await driver.unit(partial(driver.pass_savepoint, name, sid))
 
     # -- giving it back ----------------------------------------------------------------------
     async def end(self) -> None:
@@ -554,3 +594,22 @@ class _Lease:
 def named(task: asyncio.Task[Any]) -> str:
     name = getattr(task.get_coro(), "__qualname__", None)
     return f"task {task.get_name()!r}" + ("" if name is None else f" ({name})")
+
+
+async def to_the_end[T](work: Coroutine[Any, Any, T] | asyncio.Future[T]) -> T:
+    """The result of ``work``, which goes on when this task is cancelled. The cancellation is raised after it."""
+    task = asyncio.ensure_future(work)
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        if not task.cancelled():
+            task.exception()  # read: the cancellation is what the caller gets
+        try:
+            raise cancelled
+        finally:
+            del cancelled
+    return task.result()

@@ -416,6 +416,42 @@ async def two_tasks_enter_at_once(env: ExecEnv) -> tuple[list[BaseException | No
     return [await first, second], is_open(env)
 
 
+async def two_tasks_enter_side_by_side() -> list[str]:
+    """Neither waits for the server, so both find the alias free when they ask."""
+    contexts = [rolled_back(), rolled_back()]
+    found = await asyncio.gather(
+        *(context.__aenter__() for context in contexts), return_exceptions=True
+    )
+    front = registry.entry("default", asyncio.get_running_loop())
+    assert front is not None
+    behind = type(front.real).__name__
+    await contexts[0].__aexit__(None, None, None)
+    return [*(type(one).__name__ for one in found), behind]
+
+
+async def cancelled_while_the_pool_of_another_alias_closes(env: ExecEnv) -> bool:
+    """The end of a test is cancelled then: whether that pool is open at last."""
+    closing, go_on, closed = asyncio.Event(), asyncio.Event(), env.other.close
+
+    async def slow_close() -> None:
+        closing.set()
+        await go_on.wait()
+        await closed()
+
+    env.other.close = slow_close
+    context = rolled_back()
+    async with context:
+        await asyncopation.setup(["other"])
+        ending = asyncio.create_task(context._end_tasks_since(asyncio.all_tasks()))
+        await closing.wait()
+        ending.cancel()
+        assert isinstance(await raised_by(ending), asyncio.CancelledError)
+        go_on.set()
+        await yield_to_the_loop()
+    registry.after_test(asyncio.get_running_loop())
+    return is_open(env, "other")
+
+
 async def limits() -> list[float | None]:
     """The limit of the driver by default, and as given."""
     found: list[float | None] = []

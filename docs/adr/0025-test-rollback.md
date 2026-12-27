@@ -76,10 +76,12 @@ Option C.
    - `RollbackTestCase`: a `django.test.TestCase`, for Django's runner and pytest-django. Not a `SimpleTestCase`: pytest-django creates no test database for one, so the tests would run
      on the real one, and both runners would put it behind the `TransactionTestCase`s, which empty the tables. `asyncSetUp()`, the async test and `asyncTearDown()` run in one coroutine,
      inside `rolled_back()` for the aliases in `databases` (default `{"default"}`). `asyncTearDown()` runs when `asyncSetUp()` succeeded, also after a failed test. Tasks that the test left
-     running, and those that they start while they end, are then cancelled and awaited, the transaction is rolled back, and the pools are closed. A statement that one of them is in may end first
-     (for up to 5 s): cancelling it would lose the transaction, and fail a test that passed, or not, depending on the moment. A task that does not end within 5 s fails the test, by name. After that
+     running, and those that they start while they end, are then cancelled and awaited, the transaction is rolled back, and the pools are closed. A statement that one of them is in may end first,
+     with what is added to it, such as the undo of a failed one (each time for up to `rollback_timeout`, or 5 s without one): cancelling it would lose the transaction, and fail a test that
+     passed, or not, depending on the moment. From then on a cancel, also a second one as a `TaskGroup` sends it, is raised after the call that it meets. A task that does not end within 5 s of its
+     cancel fails the test, by name. After that
      a query in the event loop of the test raises, so nothing that comes still later, such as an async generator that is finished when the loop is closed, can commit.
-     When several of these steps fail, the first error counts, usually the one of the test, and the others are its notes. `rollback_timeout` of the class is the `timeout` of `rolled_back()`.
+     When several of these steps fail, the first error counts, usually the one of the test, and the others are its notes. A skip is no error: what fails after it is reported. `rollback_timeout` of the class is the `timeout` of `rolled_back()`.
      It overrides `__call__()`, `debug()`, `setUpClass()` and the two helpers named below only. `setUpClass()` calls `asyncopation.configure()` when `DATABASES` has changed since the last call. From there to the end
      of the class Decision 8 holds for Django's connection, so a factory in `setUp()`, `setUpTestData()` or `fixtures` raises instead of writing rows that the test does not see. A
      synchronous test method raises `TypeError`. `assertNumQueries()` and `captureOnCommitCallbacks()` raise and name `assert_num_queries()` and Decision 3.

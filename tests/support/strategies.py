@@ -506,7 +506,10 @@ def counts_no_column(spec: QuerySetSpec) -> bool:
     it counts, and when the rows have nothing else it writes `SELECT FROM ...`: only PostgreSQL takes that."""
     if spec.projection is None or spec.distinct or spec.combinator or spec.none:
         return False
-    return set(spec.projection[1]) <= ANNOTATIONS.keys() - _WITH_A_VALUE
+    return all(
+        name in ANNOTATIONS and getattr(ANNOTATIONS[name](), "contains_aggregate", False)
+        for name in spec.projection[1]
+    )
 
 
 def counted_queryset_specs() -> st.SearchStrategy[QuerySetSpec]:

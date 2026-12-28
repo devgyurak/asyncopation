@@ -22,6 +22,7 @@ from asyncopation._django.sessions import (
     CreateError,
     DjangoSessionStore,
     UpdateError,
+    refuse_async_init_receivers,
     saves_on_the_loop,
     timezone,
 )
@@ -39,6 +40,7 @@ class SessionStore(DjangoSessionStore):
     method, ``create_model_instance()`` for example, defines the async one beside it."""
 
     async def _aget_session_from_db(self) -> Any:
+        refuse_async_init_receivers(self.model)
         try:
             return await aq(self.model.objects).aget(
                 session_key=self.session_key, expire_date__gt=timezone.now()
@@ -56,6 +58,7 @@ class SessionStore(DjangoSessionStore):
         """See save(). A block of its own, so a savepoint inside an open ``async_atomic()``."""
         if self.session_key is None:
             return await self.acreate()
+        refuse_async_init_receivers(self.model)
         data = await self._aget_session(no_load=must_create)
         obj = await self.acreate_model_instance(data)
         using = write_alias(self.model, obj)
@@ -78,6 +81,7 @@ class SessionStore(DjangoSessionStore):
             if self.session_key is None:
                 return
             session_key = self.session_key
+        refuse_async_init_receivers(self.model)
         try:
             obj = await aq(self.model.objects).aget(session_key=session_key)
             await adelete(obj)
@@ -86,4 +90,6 @@ class SessionStore(DjangoSessionStore):
 
     @classmethod
     async def aclear_expired(cls) -> None:
-        await aq(cls.get_model_class().objects.filter(expire_date__lt=timezone.now())).adelete()
+        model = cls.get_model_class()
+        refuse_async_init_receivers(model)
+        await aq(model.objects.filter(expire_date__lt=timezone.now())).adelete()

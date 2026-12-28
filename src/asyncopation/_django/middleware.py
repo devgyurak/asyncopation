@@ -162,8 +162,8 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
         session = getattr(request, "session", None)
         in_a_test = getattr(request, IN_A_TEST, False)
         if not (
-            may_save_on_the_loop(session, in_a_test=in_a_test)
-            and _is_django_s_own(self, "process_response")
+            _is_django_s_own(self, "process_response")
+            and may_save_on_the_loop(session, in_a_test=in_a_test)
         ):
             return await super().respond_without_blocking(request, response)
         return await self._save_on_the_loop(request, response)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from typing import Any
 
@@ -10,7 +11,7 @@ from django.contrib.sessions.backends.base import SessionBase
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.contrib.sessions.backends.signed_cookies import SessionStore as CookieStore
 from django.contrib.sessions.models import Session
-from django.db.models import Model
+from django.db.models import Manager, Model
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.urls import path
@@ -211,6 +212,33 @@ class ModelFromTheDatabase:
         return Session
 
 
+class ModelNotOnTheLoop:
+    """Its ``get_model_class()`` may do what must not run on the event loop."""
+
+    @classmethod
+    def get_model_class(cls) -> type[Model]:
+        if asyncio._get_running_loop() is not None:
+            raise RuntimeError("on the event loop")
+        return Session
+
+
+class ShortManager(Manager[Session]):
+    """The rows it gives expire in a minute."""
+
+    def get(self, *args: Any, **kwargs: Any) -> Any:
+        row = super().get(*args, **kwargs)
+        row.session_data = DjangoStore().encode({"_session_expiry": 60})
+        return row
+
+
+class ShortLived(Session):
+    objects = ShortManager()
+
+    class Meta:
+        proxy = True
+        app_label = "sessions"
+
+
 class ModelOfAFunction:
     @staticmethod
     def get_model_class() -> type[Model]:
@@ -264,6 +292,14 @@ STORES: dict[str, dict[str, type[SessionBase]]] = {
     "model with a save_base()": {
         "ours": type("SessionStore", (OurStore,), {"model": OwnStep}),
         "django": type("SessionStore", (DjangoStore,), {"model": OwnStep}),
+    },
+    "model not on the loop": {
+        "ours": _named(ModelNotOnTheLoop, OurStore),
+        "django": _named(ModelNotOnTheLoop, DjangoStore),
+    },
+    "model with a manager": {
+        "ours": type("SessionStore", (OurStore,), {"model": ShortLived}),
+        "django": type("SessionStore", (DjangoStore,), {"model": ShortLived}),
     },
     "model of a function": {
         "ours": _named(ModelOfAFunction, OurStore),

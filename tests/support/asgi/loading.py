@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 from django.conf import settings
 from django.core.handlers import base
+from django.core.handlers.asgi import ASGIHandler as DjangoASGIHandler
 from django.test import override_settings
 
+from asyncopation._django.handler import OurMiddlewares
 from asyncopation._django.middleware import NATIVE
 from tests.support.asgi.run import HANDLERS, MIDDLEWARES
 
@@ -47,6 +49,72 @@ def factory(get_response: Callable[..., Any]) -> Callable[..., Any]:
         if loading.inside != "nothing":
             HANDLERS[loading.inside]()
     return get_response
+
+
+class Reads(HANDLERS["ours"]):
+    """A handler of the project that logs the setting while it loads."""
+
+    read: ClassVar[list[str]] = []
+
+    def load_middleware(self, is_async: bool = False) -> None:
+        type(self).read = list(reversed(settings.MIDDLEWARE))
+        super().load_middleware(is_async)
+        type(self).read += reversed(settings.MIDDLEWARE)
+
+
+OTHERS = ["django.middleware.common.CommonMiddleware"]
+
+
+class SetsTheSetting:
+    """A handler of the project that makes a setting of its own whenever it loads."""
+
+    def load_middleware(self, is_async: bool = False) -> None:
+        loads.append(self)
+        settings.MIDDLEWARE = list(OTHERS)
+        super().load_middleware(is_async)  # ty: ignore[missing-attribute]
+
+
+class BehindOurs(OurMiddlewares, SetsTheSetting, DjangoASGIHandler):
+    pass
+
+
+loads: list[Any] = []
+
+
+def set_by_the_project() -> tuple[int, Any]:
+    """How often a handler loads whose project makes another setting each time, and the setting afterwards."""
+    loads.clear()
+    with override_settings(MIDDLEWARE=MIDDLEWARES):
+        BehindOurs()
+        return len(loads), settings.MIDDLEWARE
+
+
+def put_back_meanwhile(times: int) -> tuple[list[str], int, Any]:
+    """Another handler puts the setting back before Django reads it for ours: what ours loaded in the end, how often it
+    loaded, and the setting afterwards."""
+    original: Any = base.BaseHandler.load_middleware
+    calls: list[Any] = []
+    paths: list[str] = []
+    import_string: Any = base.import_string  # ty: ignore[missing-attribute]
+
+    def noted(path: str) -> Any:
+        paths.append(path)
+        return import_string(path)
+
+    def disturbed(self: Any, is_async: bool = False) -> None:
+        paths.clear()
+        calls.append(self)
+        if len(calls) <= times:
+            settings.MIDDLEWARE = MIDDLEWARES
+        original(self, is_async)
+
+    with (
+        mock.patch.object(base, "import_string", noted),
+        mock.patch.object(base.BaseHandler, "load_middleware", disturbed),
+        override_settings(MIDDLEWARE=MIDDLEWARES),
+    ):
+        HANDLERS["ours"]()
+        return paths, len(calls), settings.MIDDLEWARE
 
 
 def read_before(whose: str) -> tuple[list[str], list[str]]:

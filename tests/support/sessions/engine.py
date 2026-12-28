@@ -116,6 +116,8 @@ PROJECT_STORES: dict[tuple[str, bool], Any] = {
     ("both behind ours, hidden", False): InFrontOfBoth,
     ("a synchronous method behind ours", False): STORES["in front of an existing store"]["ours"],
     ("a model as an attribute", False): STORES["model as an attribute"]["ours"],
+    ("a model of the class", False): STORES["model of the class"]["ours"],
+    ("a model with a manager", False): STORES["model with a manager"]["ours"],
     ("a mixin with both", True): STORES["async override"]["ours"],
     ("the synchronous method in front", False): SyncBelow,
     ("a private synchronous method", False): PrivateSync,

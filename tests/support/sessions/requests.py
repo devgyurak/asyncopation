@@ -7,12 +7,14 @@ import asyncio
 import contextlib
 import sys
 from collections.abc import Awaitable, Callable, Generator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from types import ModuleType
 from typing import Any, ClassVar
 from unittest import mock
 
+from asgiref.sync import sync_to_async
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.contrib.sessions.models import Session
 from django.db import transaction
@@ -47,13 +49,13 @@ class Served:
     answer: Answer
     row: Any
     others: list[Any]
-    # Of the cookie that was sent: whether it is the key of a row, and its date.
-    names_a_row: bool | None = None
+    # Of the cookie that was sent: what the next request reads with it, and its date.
+    read_next: str | None = None
     expires: str = ""
 
     @property
     def visible(self) -> tuple[Any, ...]:
-        return self.answer.visible, self.row, self.others, self.names_a_row, self.expires
+        return self.answer.visible, self.row, self.others, self.read_next, self.expires
 
 
 def _stored() -> str:
@@ -71,12 +73,12 @@ def _content(row: Session) -> tuple[Any, int]:
     return data, round(seconds / 100)
 
 
-def _sent_cookie(answer: Answer) -> tuple[bool | None, str]:
-    """``None``: no key was sent."""
+def _sent_cookie(answer: Answer) -> tuple[str, str]:
+    """Its key and its date; empty when no key was sent."""
     morsel = SimpleCookie("; ".join(answer.cookies)).get("sessionid")
     if morsel is None or not morsel.value:
-        return None, ""
-    return Session.objects.filter(session_key=morsel.value).exists(), morsel["expires"]
+        return "", ""
+    return morsel.value, morsel["expires"]
 
 
 def _table(key: str) -> tuple[Any, list[Any]]:
@@ -84,7 +86,23 @@ def _table(key: str) -> tuple[Any, list[Any]]:
     return rows.pop(key, None), sorted(rows.values(), key=str)
 
 
-async def serve(whose: str, view: str, *, store: str, cookie: bool, **settings: Any) -> Served:
+async def _read_with(whose: str, key: str) -> str:
+    """What the view ``read`` answers to a request with this cookie."""
+    request = Request("/read/", headers=((b"cookie", f"sessionid={key}".encode()),))
+    answer = await send_to(HANDLERS[whose](), request)
+    return b"".join(message.get("body", b"") for message in answer.messages).decode()
+
+
+async def serve(
+    whose: str,
+    view: str,
+    *,
+    store: str,
+    cookie: bool,
+    during: AbstractContextManager[Any] | None = None,
+    **settings: Any,
+) -> Served:
+    """``during`` is entered for the request only, and not while the rows are made and read."""
     await empty_table()
     key = await in_sync(_stored)
     headers = ((b"cookie", f"sessionid={key}".encode()),) if cookie else ()
@@ -100,29 +118,34 @@ async def serve(whose: str, view: str, *, store: str, cookie: bool, **settings: 
         ),
         mock.patch("time.time", return_value=NOW),
     ):
-        answer = await send_to(HANDLERS[whose](), Request(f"/{view}/", headers=headers))
-    row, others = await in_sync(lambda: _table(key))
-    names_a_row, expires = await in_sync(lambda: _sent_cookie(answer))
+        with during or contextlib.nullcontext():
+            answer = await send_to(HANDLERS[whose](), Request(f"/{view}/", headers=headers))
+        row, others = await in_sync(lambda: _table(key))
+        sent, expires = _sent_cookie(answer)
+        read_next = await _read_with(whose, sent) if sent else None
     await empty_table()
-    return Served(answer, row, others, names_a_row, expires)
+    return Served(answer, row, others, read_next, expires)
 
 
 @contextlib.contextmanager
-def receiver(*, is_async: bool, signal: Any = post_save) -> Generator[list[Any]]:
-    """A receiver of the project, and what it saw: the synchronous one waits for the commit of the session."""
-    seen: list[Any] = []
+def receiver(
+    seen: list[Any], *, is_async: bool, signal: Any = post_save, fails: bool = False
+) -> Generator[None]:
+    """A receiver of the project. It notes in ``seen`` that Django committed, and whether it was called in a block."""
 
-    def note(sender: Any, instance: Any, **kwargs: Any) -> None:
+    def note(sender: Any, **kwargs: Any) -> None:
         in_block = transaction.get_connection().in_atomic_block
         transaction.on_commit(lambda: seen.append(("committed", in_block)))
+        if fails:
+            raise ValueError("a receiver")
 
     async def anote(sender: Any, **kwargs: Any) -> None:
-        seen.append("async")
+        await sync_to_async(note)(sender, **kwargs)
 
     used = anote if is_async else note
     signal.connect(used, sender=Session)
     try:
-        yield seen
+        yield
     finally:
         signal.disconnect(used, sender=Session)
 

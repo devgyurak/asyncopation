@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import Any
 
 import asyncopation
+from tools.guards.langlint import config, translation_of
 
 ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "README.md"
 GUIDE = ROOT / "docs" / "guide"
-PAGES = sorted([README, ROOT / "README-KO.md", *GUIDE.glob("*.md")])
+PAGES = sorted([*ROOT.glob("README*.md"), *GUIDE.glob("*.md")])
 PAGE_NAMES = [str(page.relative_to(ROOT)) for page in PAGES]
 _FENCE = re.compile(r"```python\n(.*?)```", re.DOTALL)
 
@@ -89,11 +90,43 @@ def code_without_comments(name: str) -> list[str]:
     return [_COMMENT.sub("", block) for block in re.findall(r"```(.*?)```", text, re.DOTALL)]
 
 
-SOURCE_PAGES = [name for name in PAGE_NAMES if not name.endswith("-KO.md")]
+_LANGUAGES, _REQUIRED = config()
+# (translation, English source) of every translated page, in the languages of docs/i18n.toml
+TRANSLATED_PAGES = [
+    (name, found[1]) for name in PAGE_NAMES if (found := translation_of(name, _LANGUAGES))
+]
 
 
-def korean(name: str) -> str:
-    return name.replace(".md", "-KO.md")
+def with_translations(source: str) -> list[str]:
+    """An English page and its translations."""
+    return [source, *(name for name, english in TRANSLATED_PAGES if english == source)]
+
+
+def missing_translations() -> list[str]:
+    """The pages without a translation in a language of docs/i18n.toml, or whose entry in its ``[required]``
+    names other languages (the guard L203 only knows the pages listed there)."""
+    translations = {name for name, _ in TRANSLATED_PAGES}
+    missing = []
+    for page in PAGE_NAMES:
+        if page in translations:
+            continue
+        if set(_REQUIRED.get(page, [])) != _LANGUAGES:
+            missing.append(f"{page}: [required]")
+        files = [page.replace(".md", f"-{language}.md") for language in sorted(_LANGUAGES)]
+        missing += [file for file in files if file not in translations]
+    return missing
+
+
+def structure(name: str) -> dict[str, Any]:
+    """What a translation keeps besides the code: the levels of the headings and the number of table rows,
+    list items and links."""
+    text = re.sub(r"```.*?```", "", (ROOT / name).read_text(encoding="utf-8"), flags=re.DOTALL)
+    return {
+        "headings": re.findall(r"^#+(?= )", text, re.MULTILINE),
+        "table rows": len(re.findall(r"^\|", text, re.MULTILINE)),
+        "list items": len(re.findall(r"^ *(?:[-*]|\d+\.) ", text, re.MULTILINE)),
+        "links": len(_LINK.findall(text)),
+    }
 
 
 def compile_errors(snippets: list[str]) -> list[str]:

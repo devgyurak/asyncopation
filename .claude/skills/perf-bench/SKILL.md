@@ -184,8 +184,8 @@ that is not quiet.
 
 ## Updating the baseline
 Only on a quiet machine, after a reviewed perf change, and the maintainer decides about it (`docs/workflow.md`). (The first baselines are from a busy machine; their `meta.machine` says so.)
-Write a combined result to `bench/baseline/<backend>.json` (Oracle: `bench/report/load-oracle.json`, from GitHub runners), update the tables of `docs/benchmarks.md` and of the README (they quote
-the baselines) and commit with `UPT: update the <backend> baseline` explaining why.
+Write a combined result to `bench/baseline/<backend>.json` (Oracle: `bench/report/load-oracle.json`, from GitHub runners), update the tables of `docs/benchmarks.md` and of the README and its
+translations (they quote the baselines) and commit with `UPT: update the <backend> baseline` explaining why.
 
 ## Threads and processes without the GIL
 `make bench-free-threading` (`bench/free_threading/`, PostgreSQL, in a container with Python 3.14 and 3.14t) runs

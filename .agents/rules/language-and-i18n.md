@@ -10,6 +10,8 @@ paths:
 
 - **English everywhere by default:** code comments, docstrings, commit messages, PR text,
   docs, ADRs, agent files (`AGENTS.md`, `CLAUDE.md`, `.agents/**`).
+  The guard sees other scripts only (Korean, Japanese, Chinese): Spanish or Portuguese text in an
+  English file is for the reviewer to find.
 - **String literals are data** and may use any language (e.g. Unicode test fixtures).
 - **Translations** are separate files next to the English source, named
   `<stem>-<LANG><suffix>` with an upper-case ISO 639-1 code: `README-KO.md`,

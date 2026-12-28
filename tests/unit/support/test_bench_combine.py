@@ -11,6 +11,7 @@ from tests.support.bench_settings import (
     report_rows,
     summary_row,
 )
+from tests.support.readme import with_translations
 
 
 def test_a_row_is_the_median_of_the_runs_with_their_range():
@@ -91,7 +92,7 @@ def test_the_report_quotes_the_baseline(backend):
     assert missing_lines(rows, "docs/benchmarks.md") == []
 
 
-@pytest.mark.parametrize("readme", ["README.md", "README-KO.md"])
+@pytest.mark.parametrize("readme", with_translations("README.md"))
 @pytest.mark.parametrize("backend", ["postgresql", "mysql"])
 def test_the_readme_quotes_the_baseline(backend, readme):
     # when

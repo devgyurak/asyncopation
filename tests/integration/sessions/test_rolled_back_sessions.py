@@ -75,6 +75,13 @@ async def test_synchronous_code_does_not_leave_a_deleted_session_there(session_e
     assert kept == "written"
 
 
+async def test_synchronous_code_can_start_a_session(session_env):
+    # when
+    seen = await two_requests(first="write_in_a_thread")
+    # then
+    assert (seen.first, seen.second) == ("written", "written by a synchronous view")
+
+
 async def test_synchronous_code_uses_a_session_that_async_code_loaded(session_env):
     # when
     answer, kept = await then("read_and_add_message", **IN_THE_THREAD["add_message"])

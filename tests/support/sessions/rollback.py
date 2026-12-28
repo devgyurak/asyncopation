@@ -61,16 +61,16 @@ async def status_of(view: str, *, store: str) -> int:
             return (await AsyncClient().get(f"/{view}/")).status_code
 
 
-async def two_requests(middlewares: list[str] | None = None) -> Seen:
+async def two_requests(middlewares: list[str] | None = None, *, first: str = "write") -> Seen:
     """The first request writes into a new session, the second one has its cookie."""
     with override_settings(**{**SETTINGS, "MIDDLEWARE": middlewares or [SESSIONS]}):
         async with rolled_back():
             client: Any = AsyncClient()
-            first = await client.get("/write/")
+            wrote = await client.get(f"/{first}/")
             second = await client.get("/read/")
             session = await client.asession()
             seen = Seen(
-                first.content.decode(),
+                wrote.content.decode(),
                 second.content.decode(),
                 await session.aget("k"),
                 await aq(Session.objects.all()).acount(),

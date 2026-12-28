@@ -64,7 +64,7 @@ except OutOfStock:
 
 Only a session that is Django's in every part is saved without a thread. As with Django's engine, a thread saves it when your project has
 
-- a session engine of its own, also a subclass of this one, or a session model of its own;
+- a session engine of its own, also a subclass of this one, a session model of its own, or a manager of its own on Django's `Session`;
 - a `SESSION_SERIALIZER` other than Django's default;
 - a receiver of `pre_save`, `post_save`, `pre_init` or `post_init` for the session model, also one that is connected for all models;
 - a package that replaces `SessionMiddleware.process_response`, to trace it for example.
@@ -114,8 +114,9 @@ or a step of it such as `save_base()`.
 `asyncopation.testing.AsyncClient`, because Django's client saves on Django's connection, which raises `TransactionEscapeError` there ([testing](testing.md)).
 [Your own engine](#a-session-engine-of-your-own), a model, a serializer or a receiver does not send the session to a thread here: it is saved with the async methods. A few things cannot work there:
 
-- **Synchronous code that is the first to use a session, or that deletes one**, raises `TransactionEscapeError`, because Django's connection does not see the sessions of the test: a synchronous view, messages in the
+- **Synchronous code that is the first to load a stored session, or that deletes one**, raises `TransactionEscapeError`, because Django's connection does not see the sessions of the test: a synchronous view, messages in the
   session, `CSRF_USE_SESSIONS`, or `flush()`. If async code loads the session before, for example with `await request.session.aget("cart")`, synchronous code can read and change what it loaded.
+  A visitor without a session is no problem: synchronous code can start one, and it is saved with the async methods.
 - An engine that overrides a synchronous method without the async one beside it, or something that has no async one, such as `encode()`, raises `TransactionEscapeError` when the session is saved.
   So does a package that replaces `SessionMiddleware.process_response`.
 - An async receiver of `pre_init` or `post_init` raises `NotImplementedError`.

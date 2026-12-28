@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=0a41c1c8216b -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=b0f75f6c1877 -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -65,7 +65,7 @@ except OutOfStock:
 
 모든 부분이 Django의 것인 세션만 스레드 없이 저장한다. 프로젝트에 다음이 있으면 Django의 엔진처럼 스레드에서 저장한다.
 
-- 직접 만든 세션 엔진(이 엔진의 서브클래스 포함)이나 세션 모델
+- 직접 만든 세션 엔진(이 엔진의 서브클래스 포함), 세션 모델, 또는 Django의 `Session`에 직접 붙인 매니저
 - Django의 기본값이 아닌 `SESSION_SERIALIZER`
 - 세션 모델에 대한 `pre_save`, `post_save`, `pre_init`, `post_init`의 리시버(모든 모델에 연결한 리시버 포함)
 - 추적 도구처럼 `SessionMiddleware.process_response`를 바꿔 넣는 패키지
@@ -115,8 +115,9 @@ async 메서드는 `await request.session.asave()`와 세션을 읽을 때 쓰�
 쓴다. Django의 클라이언트는 Django의 연결로 저장하므로 거기서 `TransactionEscapeError`를 낸다([테스트](testing-KO.md)).
 [직접 만든 엔진](#직접-만드는-세션-엔진), 모델, 시리얼라이저, 리시버가 있어도 여기서는 스레드가 아니라 async 메서드로 저장한다. 다음은 동작하지 않는다.
 
-- **동기 코드가 세션을 처음 쓰거나 삭제하면** `TransactionEscapeError`를 낸다. Django의 연결에서는 테스트의 세션이 보이지 않기 때문이다. 동기 뷰, 세션에 저장하는 메시지, `CSRF_USE_SESSIONS`, `flush()`가 그렇다.
+- **동기 코드가 저장된 세션을 처음 로드하거나 삭제하면** `TransactionEscapeError`를 낸다. Django의 연결에서는 테스트의 세션이 보이지 않기 때문이다. 동기 뷰, 세션에 저장하는 메시지, `CSRF_USE_SESSIONS`, `flush()`가 그렇다.
   `await request.session.aget("cart")`처럼 async 코드가 먼저 세션을 로드하면 동기 코드는 그 내용을 읽고 바꿀 수 있다.
+  아직 세션이 없는 방문자는 문제가 없다. 동기 코드가 새 세션을 시작할 수 있고, 그 세션은 async 메서드로 저장된다.
 - 엔진이 동기 메서드를 오버라이드하면서 async 메서드를 함께 정의하지 않았거나 `encode()`처럼 async로 된 짝이 없는 것을 오버라이드했다면, 세션을 저장할 때 `TransactionEscapeError`를 낸다.
   `SessionMiddleware.process_response`를 바꿔 넣는 패키지도 그렇다.
 - `pre_init`이나 `post_init`의 async 리시버가 있으면 `NotImplementedError`를 낸다.

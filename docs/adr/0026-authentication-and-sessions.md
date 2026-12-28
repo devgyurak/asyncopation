@@ -10,7 +10,7 @@
   [ADR-0018](0018-asgi-handler.md) Decision 2 (a session of our store is saved on the event loop),
   [ADR-0025](0025-test-rollback.md) Consequences (logins in tests that roll back)
 - Amended: 2026-12-28 (#159, PR #171) - Decision 4 (the test client), Decision 6 (what a rollback leaves in the request, and the remedy), Decision 7 (only a session that is Django's in every part is saved on the event loop; the middleware is async only; an async receiver of a new instance is refused), Consequences (which sessions need no thread, and which save a disconnect cancels), Validation (custom models, managers, serializers and receivers, a synchronous middleware); found in the reviews of PR #171; approved by: maintainer (@devgyurak), 2026-12-28 (confirmed in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
-- Amended: 2026-12-28 (#159, PR #171) - Decisions 1 and 4 (in a test that rolls back, synchronous code that loads or deletes a session is refused), Decision 6 (Django's store in a block), Validation (the same); found in the third review of PR #171; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171) - Decisions 1 and 4 (in a test that rolls back, synchronous code that loads or deletes a session is refused), Decision 6 (Django's store in a block), Decision 7 (a manager on Django's `Session`), Validation (the same); found in the third review of PR #171; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 
 ## Context
 Issue #159. The ASGI handler runs Django's middlewares on the event loop (ADR-0018), but the user and the session of a
@@ -97,7 +97,7 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
    in its thread. In our test client the thread may not write: there a model, a serializer or a receiver of the project does not count, and every subclass whose synchronous overrides have an async twin is saved with its async methods.
    One with an override without a twin raises `TransactionEscapeError`. An engine that overrides
    what the middleware asks every session, such as `is_empty()`, is asked in the thread. The middleware is async only, so that a synchronous middleware behind it does not move the save to the thread. A read, an `asave()` or a delete with an async receiver of
-   `pre_init` or `post_init` raises `NotImplementedError`: Django calls it with `async_to_sync`, which cannot run on the event loop.* Messages and `CSRF_USE_SESSIONS` stay in the thread.
+   `pre_init` or `post_init` raises `NotImplementedError`: Django calls it with `async_to_sync`, which cannot run on the event loop.* *Amended 2026-12-28 (#159, PR #171): a manager that a project puts on Django's `Session` takes part too.* Messages and `CSRF_USE_SESSIONS` stay in the thread.
 8. **Not included:** `cached_db` (most cache backends block; Django's keeps working), `RemoteUserBackend`, `with_perm()` (it returns a QuerySet: `aq(...)` runs it), and `acreate_user()`.
 9. **Layers.** `asyncopation.auth` and `asyncopation.sessions` lie between `testing` and `query` and do not know each other. What does no I/O, and the receiver, is in `_django`. `import asyncopation.auth` imports no model.
 

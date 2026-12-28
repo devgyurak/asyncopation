@@ -123,7 +123,12 @@ PORTED: Pins = {
     ("contrib/sessions/middleware.py", "SessionMiddleware.process_response"): ("c0e04d2ef912bad2",),
     # The authentication backend (ADR-0026, `auth/backends.py`, `_django/passwords.py`, `_django/user_model.py`).
     ("contrib/auth/backends.py", "ModelBackend.aauthenticate"): ("034797b9a8845517",),
-    ("contrib/auth/backends.py", "ModelBackend._aget_permissions"): ("68e0d87a49b5ebe3",),
+    ("contrib/auth/backends.py", "ModelBackend._aget_permissions"): (
+        "68e0d87a49b5ebe3",
+        # Django main, reviewed 2026-12-29 (main at 5f877541b405): closes the iterator of its `async for` (9e06baf); ours
+        # is an `alist()`, which leaves none.
+        "5d399b16bab751bc",
+    ),
     ("contrib/auth/backends.py", "ModelBackend.aget_user"): ("1e97ed2334b399e1",),
     ("contrib/auth/base_user.py", "AbstractBaseUser.acheck_password"): ("13c931eb5539582e",),
     ("contrib/auth/checks.py", "check_user_model"): ("5ec4cb28324471eb",),

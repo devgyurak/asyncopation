@@ -63,16 +63,19 @@ async def test_a_package_that_wraps_the_method_of_the_middleware_is_called():
     assert answer.seen == [("traced", "thread"), ("save", "thread")]
 
 
-@pytest.mark.parametrize("when", ["before", "after"])
 @pytest.mark.parametrize(
-    ("how", "expected"),
+    ("how", "when", "expected"),
     [
-        ("function", "traced 200 save thread"),
-        ("proxy", "traced 200 save thread"),
-        ("nothing", "200 asave loop"),
+        ("function", "before", "traced 200 save thread"),
+        ("function", "after", "traced 200 save thread"),
+        ("proxy", "before", "traced 200 save thread"),
+        ("proxy", "after", "traced 200 save thread"),
+        ("class", "before", "traced 200 save thread"),
+        ("unrelated class", "before", "200 asave loop"),
+        ("nothing", "before", "200 asave loop"),
     ],
 )
-def test_a_patch_of_the_middleware_is_called_whenever_it_was_made(how, expected, when):
+def test_a_patch_of_the_middleware_is_called_whenever_it_was_made(how, when, expected):
     # when
     printed = patched(how, when)
     # then

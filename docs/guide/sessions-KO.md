@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=39b73749acbd -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=c68a4ec6b454 -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -34,6 +34,7 @@ async def add_to_cart(request, pk):
 - `await request.auser()`는 여전히 Django ORM으로 사용자를 읽는다.
 - `manage.py clearsessions`는 전과 같이 동작한다. async 코드에서는 `await SessionStore.aclear_expired()`를 쓴다.
 - Django의 `cached_db` 엔진은 그대로다.
+- 스토어를 바꾸려면 서브클래스를 만든다. 우리 스토어나 Django 스토어의 메서드를 패치하지 않는다. 패치한 `save()`를 `asave()`는 부르지 않는다.
 
 ## 직접 만드는 세션 엔진
 
@@ -71,5 +72,7 @@ async 메서드가 없거나, 상속 목록에서 우리 클래스 뒤에 있는
 쓴다. Django의 클라이언트는 Django의 연결로 저장하므로 거기서 `TransactionEscapeError`를 낸다([테스트](testing-KO.md)).
 
 **이 엔진과 async 뷰를 Django의 `TestCase`로 테스트할 수는 없다.** `self.client.force_login(user)`나 `self.client.session`이 저장한 세션은 Django 연결의 열린 트랜잭션에
-있다. async 뷰는 우리 연결에서 세션을 읽으므로 찾지 못하고, 오류 없이 익명 사용자가 된다. `RollbackTestCase`나 `TransactionTestCase`를 쓰거나, 테스트 설정에서는
-Django의 엔진을 그대로 쓴다.
+있다. async 뷰는 우리 연결에서 세션을 읽으므로 찾지 못하고, 사용자는 익명이 된다. `asyncopation.configure()`를 부르기 전이면 뷰가 `ImproperlyConfigured`를 낸다.
+
+**로그인이 있는 테스트**에는 `TransactionTestCase`와 `asyncopation.configure()`를 쓰거나([테스트](testing-KO.md)), 테스트 설정에서 Django의 엔진을 그대로 쓴다.
+`RollbackTestCase`에서는 테스트 클라이언트의 로그인이 Django의 연결에 쓰기 때문에 `TransactionEscapeError`를 낸다.

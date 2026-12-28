@@ -23,6 +23,7 @@ from typing import Any
 
 from django.conf import settings
 from django.contrib.messages.middleware import MessageMiddleware as DjangoMessageMiddleware
+from django.contrib.sessions import middleware as _django_s_sessions
 from django.contrib.sessions.exceptions import (
     SessionInterrupted,  # ty: ignore[missing-module-member] - missing from django-types
 )
@@ -217,7 +218,8 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
         return response
 
 
-_DJANGO_S_FILE = inspect.getfile(DjangoSessionMiddleware)
+# Of the module: a package may have put a class of its own there.
+_DJANGO_S_FILE = _django_s_sessions.__file__
 
 
 def _is_django_s_own(middleware: Any, name: str) -> bool:

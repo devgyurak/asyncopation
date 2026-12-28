@@ -33,6 +33,7 @@ handler the engine works too, but this save runs in a thread, on Django's connec
 - `await request.auser()` still reads the user with Django's ORM.
 - `manage.py clearsessions` works as before. In async code: `await SessionStore.aclear_expired()`.
 - Django's `cached_db` engine stays as it is.
+- Subclass the store to change it, do not patch its methods or those of Django's: a patched `save()` is not called by `asave()`.
 
 ## A session engine of your own
 
@@ -70,5 +71,8 @@ overrides `save()` without an [`asave()`](writing.md#models-that-override-save).
 `asyncopation.testing.AsyncClient`, because Django's client saves on Django's connection, which raises `TransactionEscapeError` there ([testing](testing.md)).
 
 **Django's `TestCase` does not work with this engine and async views.** The session that `self.client.force_login(user)` or `self.client.session` saves is in the open
-transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous, without an error. Use `RollbackTestCase` or
-`TransactionTestCase`, or keep Django's engine in the settings of the tests.
+transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous. Before `asyncopation.configure()` the view raises
+`ImproperlyConfigured`.
+
+**Tests with a login** use `TransactionTestCase` with `asyncopation.configure()` ([testing](testing.md)), or Django's engine in the settings of the tests. In a
+`RollbackTestCase` the logins of the test client raise `TransactionEscapeError`, because they write on Django's connection.

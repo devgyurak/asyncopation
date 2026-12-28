@@ -174,10 +174,22 @@ class Proxy:
         print(self.called, end=" ")
         return self.wrapped(*args)
 
-def patch():
-    SessionMiddleware.process_response = WITH
+class Replaced(SessionMiddleware):
+    def process_response(self, request, response):
+        print("traced", end=" ")
+        return super().process_response(request, response)
 
-WITH = {"function": traced, "proxy": Proxy(original, "traced"), "nothing": original}[HOW]
+class Unrelated(SessionMiddleware):
+    def process_request(self, request):
+        return super().process_request(request)
+
+def patch():
+    if isinstance(WITH, type):
+        django.contrib.sessions.middleware.SessionMiddleware = WITH
+    else:
+        SessionMiddleware.process_response = WITH
+
+WITH = {"function": traced, "proxy": Proxy(original, "traced"), "nothing": original, "class": Replaced, "unrelated class": Unrelated}[HOW]
 if WHEN == "before":
     patch()
 from tests.support.sessions.engine import InMemory

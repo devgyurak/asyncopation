@@ -236,9 +236,10 @@ async def test_a_serializer_of_the_project_does_not_empty_a_session(session_env)
     assert ours.row[0] == {"k": "stored"}
 
 
-async def test_an_engine_that_is_asked_in_a_thread_answers_a_view_without_a_session(session_env):
+@pytest.mark.parametrize("store", ["asked in the thread", "without django's init"])
+async def test_an_unusual_engine_answers_a_view_without_a_session(session_env, store):
     # when
-    ours, django_s = await served("nothing", store="asked in the thread")
+    ours, django_s = await served("nothing", store=store)
     # then
     assert ours.visible == django_s.visible
     assert ours.answer.messages[0]["status"] == 200

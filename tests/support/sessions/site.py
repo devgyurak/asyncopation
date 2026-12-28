@@ -266,6 +266,13 @@ class AskedInTheThread(CookieStore):
         return super().is_empty()
 
 
+class WithoutDjangosInit(SessionBase):
+    """Django answers without a session cookie when a session has no ``modified``."""
+
+    def __init__(self, session_key: str | None = None) -> None:
+        self._session_key = session_key
+
+
 class ModelOfAFunction:
     @staticmethod
     def get_model_class() -> type[Model]:
@@ -331,6 +338,10 @@ STORES: dict[str, dict[str, type[SessionBase]]] = {
     "model on the instance": {
         "ours": _named(ModelOnTheInstance, OurStore),
         "django": _named(ModelOnTheInstance, DjangoStore),
+    },
+    "without django's init": {
+        "ours": type("SessionStore", (WithoutDjangosInit,), {}),
+        "django": type("SessionStore", (WithoutDjangosInit,), {}),
     },
     "asked in the thread": {
         "ours": type("SessionStore", (AskedInTheThread,), {}),

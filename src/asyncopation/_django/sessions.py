@@ -132,9 +132,10 @@ def _is_ours(store: type[Any]) -> bool:
             continue
         for name in methods.keys() & _METHODS:
             twin = _TWINS.get(name)
-            # Behind our class its async methods hide those of the project. A method without a twin,
+            # Behind our class its async methods hide those of the project, but for `acreate()`, which calls them. A method without a twin,
             # `get_session_cookie_age()` for example, may block.
-            if twin is None or twin in ours or twin not in methods:
+            hidden = twin in ours and twin != "acreate"
+            if twin is None or hidden or twin not in methods:
                 return False
     return True
 

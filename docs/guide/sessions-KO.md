@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=c06d0b380cf8 -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=0535b56e47e1 -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -70,7 +70,7 @@ except OutOfStock:
 - 세션 모델에 대한 `pre_save`, `post_save`, `pre_init`, `post_init`의 리시버(모든 모델에 연결한 리시버 포함)
 - 추적 도구처럼 `SessionMiddleware.process_response`를 바꿔 넣는 패키지
 
-이때도 뷰에서 세션을 읽는 것과 `await request.session.asave()`는 Asyncopation의 연결에서 실행된다. 직접 만든 시리얼라이저는 Django의 async 메서드에서처럼 이벤트 루프에서
+이 엔진이나 그 서브클래스를 쓰면 이때도 뷰에서 세션을 읽는 것과 `await request.session.asave()`는 Asyncopation의 연결에서 실행된다. 직접 만든 시리얼라이저는 Django의 async 메서드에서처럼 이벤트 루프에서
 실행된다. 데이터베이스를 쿼리하는 등의 이유로 `loads()`가 실패하면 세션은 비어 있게 된다.
 
 ## 직접 만드는 세션 엔진

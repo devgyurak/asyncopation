@@ -69,7 +69,7 @@ Only a session that is Django's in every part is saved without a thread. As with
 - a receiver of `pre_save`, `post_save`, `pre_init` or `post_init` for the session model, also one that is connected for all models;
 - a package that replaces `SessionMiddleware.process_response`, to trace it for example.
 
-Reads and `await request.session.asave()` in your views still run on Asyncopation's connections. A serializer of your own runs on the event loop there, as with Django's async methods: if its
+With this engine or a subclass of it, reads and `await request.session.asave()` in your views still run on Asyncopation's connections. A serializer of your own runs on the event loop there, as with Django's async methods: if its
 `loads()` fails, for example because it queries the database, the session is empty.
 
 ## A session engine of your own

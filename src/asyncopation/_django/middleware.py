@@ -167,7 +167,7 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
         return (
             settings.SESSION_SAVE_EVERY_REQUEST
             or not is_asked_without_blocking(session)
-            or session.modified
+            or getattr(session, "modified", False)
         )
 
     async def respond_without_blocking(self, request: Any, response: Any) -> Any:
@@ -243,7 +243,7 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
 def is_code_of_django(code: Any, path: str) -> bool:
     """By the end of its file name, which it keeps in an installation without source files, and wherever it was
     compiled."""
-    return Path(code.co_filename).as_posix().endswith(f"/django/{path}")
+    return f"/{Path(code.co_filename).as_posix()}".endswith(f"/django/{path}")
 
 
 def _is_django_s_own(middleware: Any, name: str) -> bool:

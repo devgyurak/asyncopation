@@ -99,6 +99,18 @@ class ExistingModel(DjangoSessionStore):
         return await super().acreate_model_instance(data)
 
 
+class ExistingCreate(DjangoSessionStore):
+    def create(self) -> None:
+        super().create()
+
+    async def acreate(self) -> None:
+        await super().acreate()
+
+
+class InFrontOfCreate(OurStore, ExistingCreate):
+    """Our ``acreate()`` calls the one of the project."""
+
+
 class InFrontOfAModel(OurStore, ExistingModel):
     """Our class does not define ``acreate_model_instance()``, so the one of the project runs."""
 
@@ -114,6 +126,7 @@ PROJECT_STORES: dict[tuple[str, bool], Any] = {
     ("two layers, one without a twin", False): STORES["expiry in two classes"]["ours"],
     ("a model with a save_base()", True): STORES["model with a save_base()"]["ours"],
     ("both behind ours", True): InFrontOfAModel,
+    ("create() behind ours", True): InFrontOfCreate,
     ("both behind ours, hidden", False): InFrontOfBoth,
     ("a synchronous method behind ours", False): STORES["in front of an existing store"]["ours"],
     ("a model as an attribute", True): STORES["model as an attribute"]["ours"],

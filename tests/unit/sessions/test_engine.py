@@ -5,6 +5,7 @@ from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.db.models import signals
 from django.utils import timezone
 
+from asyncopation._django.middleware import is_code_of_django
 from asyncopation._django.sessions import may_save_on_the_loop
 from asyncopation.sessions import db as sessions_db
 from asyncopation.sessions.db import SessionStore
@@ -83,6 +84,24 @@ async def test_a_refused_session_gets_no_key(method):
         await getattr(session, method)()
     # then: a later save would otherwise update a row that does not exist
     assert session.session_key is None
+
+
+@pytest.mark.parametrize(
+    ("file", "expected"),
+    [
+        ("/venv/site-packages/django/core/handlers/base.py", True),
+        ("django/core/handlers/base.py", True),
+        ("/project/mydjango/core/handlers/base.py", False),
+        ("/project/shop/handlers.py", False),
+    ],
+)
+def test_code_of_django_is_known_by_its_file(file, expected):
+    # given
+    code = compile("", file, "exec")
+    # when
+    known = is_code_of_django(code, "core/handlers/base.py")
+    # then
+    assert known is expected
 
 
 def test_the_engine_is_imported_before_the_sessions_app_is_installed():

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=49d106857462 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=66bee9cfe614 -->
 # 테스트
 
 ## 롤백하는 테스트

@@ -38,16 +38,18 @@ def test_non_english_markdown_outside_translations_is_reported():
 
 
 @pytest.mark.parametrize(
-    ("path", "expected"),
+    ("path", "languages", "expected"),
     [
-        ("README-KO.md", ("KO", "README.md")),
-        ("docs/design/plan-KO.md", ("KO", "docs/design/plan.md")),
-        ("docs/plan-V2.md", None),
-        ("docs/adr/0001-connection-ownership.md", None),
+        ("README-KO.md", {"KO"}, ("KO", "README.md")),
+        ("docs/design/plan-KO.md", {"KO"}, ("KO", "docs/design/plan.md")),
+        ("docs/guide/reading-PT.md", {"ES", "KO", "PT"}, ("PT", "docs/guide/reading.md")),
+        ("README-ES.md", {"KO"}, None),
+        ("docs/plan-V2.md", {"KO"}, None),
+        ("docs/adr/0001-connection-ownership.md", {"KO"}, None),
     ],
 )
-def test_translation_files_are_recognised_by_suffix(path, expected):
+def test_translation_files_are_recognised_by_suffix(path, languages, expected):
     # when
-    result = translation_of(path, {"KO"})
+    result = translation_of(path, languages)
     # then
     assert result == expected

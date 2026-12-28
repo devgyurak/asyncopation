@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=05ba0c7fac91 -->
+<!-- i18n: source=README.md source-sha256=b14ae7755fc5 -->
 <div align="center">
 
 <p>
@@ -10,7 +10,7 @@
 
 **Django ORM을 위한 진짜 비동기 실행 계층**
 
-[빠른 시작](#빠른-시작) · [가이드](#가이드) · [Django async ORM에서 옮겨오기](docs/guide/migration-KO.md) · [API 참조](docs/guide/reference-KO.md) · [English](README.md)
+[빠른 시작](#빠른-시작) · [가이드](#가이드) · [Django async ORM에서 옮겨오기](docs/guide/migration-KO.md) · [API 참조](docs/guide/reference-KO.md) · [English](README.md) · [스페인어](README-ES.md) · [포르투갈어](README-PT.md)
 
 [![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)

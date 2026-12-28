@@ -1,10 +1,11 @@
 # ADR-0026: Authentication and database sessions on our connections
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
-- Deciders: maintainer (@devgyurak)
+- Deciders: maintainer (@devgyurak), 2026-12-28: all decisions as recommended, and the thread of Decision 3 as a further
+  exception to non-negotiable 1, because a hash is work for the CPU
 - Architect review: APPROVE WITH CHANGES (2026-12-28, required changes applied)
-- Amends, when accepted: [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decisions 1 and 4 (async methods ported on top of cores),
+- Amends: [ADR-0007](0007-sans-io-ports-and-django-boundary.md) Decisions 1 and 4 (async methods ported on top of cores),
   [ADR-0016](0016-django-connection-guard.md) Consequences (`alogin()` and session saves no longer need the way out),
   [ADR-0018](0018-asgi-handler.md) Decision 2 (a session of our store is saved on the event loop),
   [ADR-0025](0025-test-rollback.md) Consequences (logins in tests that roll back)
@@ -61,7 +62,7 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
    setting. The same holds for the way back. The expiry of a session moves with each save, so there is no date after which no old session is left: the guide says that
    removing the second entry logs its users out, and how to rewrite the entry in the session instead. While both are listed, a failed login is checked twice. That tells an attacker nothing: a missing
    user costs two hashes as well.
-3. **Passwords are hashed in a thread. This needs the maintainer's word**, because it is a thread that code in `src/` asks for, and the list of exceptions to non-negotiable 1 is closed.
+3. **Passwords are hashed in a thread.** Code in `src/` asks for this thread, which non-negotiable 1 forbids. **The maintainer allowed it on 2026-12-28 as an exception; the list stays closed for others.**
    `aauthenticate()` reads the user on our connection and gives the check to Django's public `acheck_password()`. A hash that is outdated is made again in the thread of the request
    (`_django.threads`, ADR-0018 Decision 4), where Django blocks the event loop. No query runs in either. Both calls are in one module of `_django`, with an import contract and a guard; A101 and A102 do not change.
    The alternatives: (b) leave `aauthenticate()` to Django: no exception, but a password login keeps the second connection and fails in tests that roll back; (c) the project passes a function that hashes: each project writes

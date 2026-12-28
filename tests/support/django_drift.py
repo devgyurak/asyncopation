@@ -260,9 +260,8 @@ def _requirement_named(dependency: str, package: str) -> Requirement | None:
 
 
 # Modules that import models of an app the test settings do not install.
-_NEEDS_APPS = {
-    "django.contrib.auth.middleware": ["django.contrib.contenttypes", "django.contrib.auth"]
-}
+_AUTH = ["django.contrib.contenttypes", "django.contrib.auth"]
+_NEEDS_APPS: dict[str, list[str]] = {"django.contrib.auth.middleware": _AUTH}
 
 
 def _import_problem_with_apps(module: str, name: str) -> str | None:

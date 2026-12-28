@@ -121,6 +121,12 @@ PORTED: Pins = {
     ("contrib/sessions/backends/db.py", "SessionStore.adelete"): ("f2ae9a5ba1024dba",),
     ("contrib/sessions/backends/db.py", "SessionStore.aclear_expired"): ("c114b265882eab25",),
     ("contrib/sessions/middleware.py", "SessionMiddleware.process_response"): ("c0e04d2ef912bad2",),
+    # The authentication backend (ADR-0026, `auth/backends.py`, `_django/passwords.py`, `_django/user_model.py`).
+    ("contrib/auth/backends.py", "ModelBackend.aauthenticate"): ("034797b9a8845517",),
+    ("contrib/auth/backends.py", "ModelBackend._aget_permissions"): ("68e0d87a49b5ebe3",),
+    ("contrib/auth/backends.py", "ModelBackend.aget_user"): ("1e97ed2334b399e1",),
+    ("contrib/auth/base_user.py", "AbstractBaseUser.acheck_password"): ("13c931eb5539582e",),
+    ("contrib/auth/checks.py", "check_user_model"): ("5ec4cb28324471eb",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
     # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
     # the peers list (#15, PR #85, ADR-0006 Decision 4).
@@ -527,6 +533,29 @@ REUSED: Pins = {
     ("contrib/sessions/backends/base.py", "SessionBase.acycle_key"): ("a071bc612dbe8808",),
     ("contrib/sessions/backends/base.py", "SessionBase.encode"): ("56e030fd95ad6e7e",),
     ("contrib/sessions/backends/base.py", "SessionBase.decode"): ("e1e69fff468a6572",),
+    # What calls our authentication backend, and what it inherits (ADR-0026).
+    ("contrib/auth/__init__.py", "aauthenticate"): ("6be88f6ad7c027aa",),
+    ("contrib/auth/__init__.py", "alogin"): ("9f59f6869eff041f",),
+    ("contrib/auth/__init__.py", "aget_user"): ("2a9a70c1a59feb82",),
+    ("contrib/auth/__init__.py", "acheck_password_with_timing_attack_mitigation"): (
+        "0ef73efd43dec6b6",
+    ),
+    ("contrib/auth/backends.py", "ModelBackend.aget_user_permissions"): ("a9e6ff43920e2fd6",),
+    ("contrib/auth/backends.py", "ModelBackend.aget_group_permissions"): ("36834d96752932bc",),
+    ("contrib/auth/backends.py", "ModelBackend.ahas_perm"): ("d4171ed47910f1f6",),
+    ("contrib/auth/backends.py", "ModelBackend.ahas_module_perms"): ("adfef219644a7a5b",),
+    ("contrib/auth/backends.py", "ModelBackend._get_user_permissions"): ("da53a208440e6925",),
+    ("contrib/auth/backends.py", "ModelBackend._get_group_permissions"): ("561fd68e0101f4e2",),
+    ("contrib/auth/backends.py", "BaseBackend.aget_all_permissions"): ("ac6062596eec6cd9",),
+    ("contrib/auth/backends.py", "BaseBackend.ahas_perm"): ("f707165c0d5a87ae",),
+    ("contrib/auth/hashers.py", "acheck_password"): ("7c2b74d403654c4c",),
+    ("contrib/auth/models.py", "update_last_login"): ("b0f51f0755ebd0b5",),
+    # Connects `update_last_login` under the `dispatch_uid` that ours takes.
+    ("contrib/auth/apps.py", "AuthConfig.ready"): ("12a3053f16311bf2",),
+    ("contrib/auth/base_user.py", "BaseUserManager.aget_by_natural_key"): ("1180cf40fb0b46ff",),
+    ("test/client.py", "ClientMixin._alogin"): ("a9b1b33c6fe971c1",),
+    ("test/client.py", "ClientMixin.alogin"): ("cb8baa33b569ed44",),
+    ("test/client.py", "ClientMixin.aforce_login"): ("a2774efd8343d5eb",),
     # What the handler leaves to Django: loading the middlewares, and the thread of the request.
     ("core/handlers/base.py", "BaseHandler.load_middleware"): ("5bd3dcfc4e050707",),
     ("core/handlers/base.py", "BaseHandler.adapt_method_mode"): ("9078530bbc693758",),
@@ -948,6 +977,20 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
     ("core/cache/__init__.py", "close_caches"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
     ("core/handlers/base.py", "reset_urlconf"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
     ("core/handlers/asgi.py", "ASGIRequest.close"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("contrib/auth/__init__.py", "aauthenticate"): ("contrib/auth/backends.py", "ModelBackend"),
+    ("contrib/auth/__init__.py", "aget_user"): ("contrib/auth/backends.py", "ModelBackend"),
+    ("contrib/auth/backends.py", "BaseBackend.aget_all_permissions"): (
+        "contrib/auth/backends.py",
+        "ModelBackend",
+    ),
+    ("contrib/auth/backends.py", "BaseBackend.ahas_perm"): (
+        "contrib/auth/backends.py",
+        "ModelBackend",
+    ),
+    ("contrib/auth/apps.py", "AuthConfig.ready"): ("contrib/auth/models.py", "update_last_login"),
+    ("test/client.py", "ClientMixin._alogin"): ("test/client.py", "AsyncClient"),
+    ("test/client.py", "ClientMixin.alogin"): ("test/client.py", "AsyncClient"),
+    ("test/client.py", "ClientMixin.aforce_login"): ("test/client.py", "AsyncClient"),
     ("contrib/sessions/backends/base.py", "SessionBase.__init__"): (
         "contrib/sessions/middleware.py",
         "SessionMiddleware",
@@ -1056,6 +1099,9 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
+    "_django/passwords.py",
+    "_django/user_model.py",
+    "auth/backends.py",
     "_django/oracle_params.py",
     "drivers/oracle/connection.py",
     "drivers/oracle/errors.py",

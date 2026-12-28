@@ -156,7 +156,7 @@ type = "layers"
 layers = [
     "asyncopation.apps | asyncopation.asgi",
     "asyncopation.testing",
-    "asyncopation.sessions",
+    "asyncopation.auth | asyncopation.sessions",
     "asyncopation.query",
     "asyncopation.relations",
     "asyncopation.deletion | asyncopation.writes",
@@ -180,10 +180,16 @@ type = "independence"
 modules = ["asyncopation.drivers.postgresql", "asyncopation.drivers.mysql", "asyncopation.drivers.oracle"]
 
 [[tool.importlinter.contracts]]
-name = "only the ASGI handler sends a call to the thread of the request (ADR-0018)"
+name = "only the ASGI handler, and a new hash of a password, use the thread of the request (ADR-0018, ADR-0026)"
 type = "protected"
 protected_modules = ["asyncopation._django.threads"]
-allowed_importers = ["asyncopation._django.handler", "asyncopation._django.middleware"]
+allowed_importers = ["asyncopation._django.handler", "asyncopation._django.middleware", "asyncopation._django.passwords"]
+
+[[tool.importlinter.contracts]]
+name = "only the authentication backend hashes passwords, in a thread (ADR-0026)"
+type = "protected"
+protected_modules = ["asyncopation._django.passwords"]
+allowed_importers = ["asyncopation.auth.backends"]
 
 [[tool.importlinter.contracts]]
 name = "only the Oracle driver prepares statements with Django's Oracle cursor (ADR-0024)"

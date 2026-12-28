@@ -13,11 +13,11 @@ from typing import Any, NoReturn
 from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase
 
-from asyncopation._django.client import AsyncClient
 from asyncopation.connection import registry
 from asyncopation.connection.django_guard import as_if_in_a_block
 from asyncopation.connection.executor import describe_error
 from asyncopation.connection.lifecycle import close, configure_if_changed
+from asyncopation.testing.client import AsyncClient
 from asyncopation.testing.rollback import is_a_skip, rolled_back
 from asyncopation.testing.rollback_driver import DEFAULT_TIMEOUT, TRAITS, to_the_end
 

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=258319377f50 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=f19e36a6993d -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -64,8 +64,8 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 
 ## Django에 남는 것
 
-마이그레이션, admin, 인증(`request.auser()`, `aauthenticate()`), 폼, 동기 뷰는 계속 Django의 연결을 쓰며, async 코드에서
-부르면 스레드에서 실행된다. 세션도 [Asyncopation의 세션 엔진](sessions-KO.md)을 고르기 전까지는 그렇다. Asyncopation과 함께 써도 안전하다. `ATOMIC_REQUESTS`는 Django에서도 async 뷰와 함께 쓸 수 없으니
+마이그레이션, admin, 폼, 동기 뷰는 계속 Django의 연결을 쓰며, async 코드에서
+부르면 스레드에서 실행된다. 세션과 인증(`request.auser()`, `aauthenticate()`)도 Asyncopation의 [세션 엔진](sessions-KO.md)과 [인증 백엔드](authentication-KO.md)를 고르기 전까지는 그렇다. Asyncopation과 함께 써도 안전하다. `ATOMIC_REQUESTS`는 Django에서도 async 뷰와 함께 쓸 수 없으니
 뷰에 `@async_atomic`을 붙인다.
 
 ## 알려진 제한

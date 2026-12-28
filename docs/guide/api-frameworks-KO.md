@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=7621746aaece -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=18ebeef71f2c -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -395,7 +395,7 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
   스레드에서 Django ORM으로 읽는다. `Serializer`는 행마다 한 번씩 읽는다. 응답만 봐서는 알 수 없다. 페이지네이션 어댑터는 `Serializer`가 읽는 것을 미리
   로드하고(bolt 자체와 마찬가지로 `only()`, `defer()`, `union()`과는 함께 쓸 수 없다), 중첩된 `Struct`에는 `FieldFetchBlocked`를 낸다.
 - `APIKeyAuthentication`은 정해진 키 집합만 받으므로 예제는 데이터베이스에 묻는 dependency를 쓴다. `JWTAuthentication`은 쿼리 없이 토큰을 확인하지만
-  `request.user`와 `await request.auser()`는 Django ORM으로 사용자를 읽는다. `auser()`는 상속한 클래스에서 `get_user()`를 재정의하면 된다.
+  `request.user`와 `await request.auser()`는 Django ORM으로 사용자를 읽는다. `auser()`는 상속한 클래스에서 `get_user()`를 재정의하면 된다. [인증 백엔드](authentication-KO.md)를 거치지 않는다.
 
 ## adrf
 
@@ -575,5 +575,5 @@ urlpatterns = [
 - **쿼리하는 검증은 어댑터가 다루지 않는다.** `ModelSerializer`가 unique 필드마다 넣는 `UniqueValidator`와 관련 객체를 받는 필드는 `is_valid()`에서 쿼리한다.
   제네릭 뷰에서는 Django의 연결로 돌고, 직접 쓴 뷰에서는 `SynchronousOnlyOperation`이 난다. `AuthorSerializer`처럼 검증기를 빼고 INSERT의 `IntegrityError`를
   처리한다. 동시 요청 때문에 어차피 필요한 처리다.
-- REST framework의 기본 인증 클래스(세션, basic)는 Django ORM으로 사용자를 읽는다. 예제는 `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`에서
+- REST framework의 기본 인증 클래스(세션, basic)는 [인증 백엔드](authentication-KO.md)와 상관없이 동기 코드와 Django ORM으로 사용자를 읽는다. 예제는 `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`에서
   이를 껐다.

@@ -70,7 +70,7 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
 4. **`asyncopation.auth.alogin()`** does what Django's does, and writes `last_login` on our connection. It calls Django's function. For the time of this call Django's receiver `update_last_login` leaves the write to us:
    - `AppConfig.ready()` puts a receiver in its place, with the same `dispatch_uid`. Without `alogin()` of ours around it, also in a synchronous `login()`, it calls Django's. It is put there only when auth is installed and `last_login`
      is a field, and, when auth was ready first, only if Django's was still connected.
-   - `alogin()` puts an object into the Context that the receiver fills with the user and the time. Only when it was filled is the row written, after the other receivers. When the call ends, the object is
+   - `alogin()` puts an object into the Context that the receiver fills with the user and the time. Only when it was filled is the row written, after the other receivers; when one of them raises, it is not. When the call ends, the object is
      void, so that a later login in a task that was started meanwhile is not lost.
    - The receiver is synchronous, so `asend()` still starts the thread of the request. The second connection is gone.
 

@@ -69,10 +69,11 @@ deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)
 - `asgiref.sync` (`sync_to_async`, `async_to_sync`), `threading`, `concurrent.futures`,
-  `multiprocessing` - a thread hop is exactly what this project removes. The one exception (ADR-0018
+  `multiprocessing` - a thread hop is exactly what this project removes. Two exceptions. The first (ADR-0018
   Decision 4, allowed by the maintainer on 2026-12-24): `_django/threads.py` sends what may block in a request to the
-  request's thread through Django's `adapt_method_mode`, for `_django.handler` and `_django.middleware` only (import-linter,
-  A106). Do not use it for anything else.
+  request's thread through Django's `adapt_method_mode`, for `_django.handler`, `_django.middleware` and `_django.passwords` only (import-linter,
+  A106). The second (ADR-0026 Decision 3, allowed on 2026-12-28): `_django/passwords.py` hashes passwords in a thread, for
+  `auth.backends` only (import-linter, A107). Do not use them for anything else; the list is closed.
 - `django.db.connection(s)`, `django.db.transaction`, `django.db.router` sync machinery (the only
   exceptions: the `compile_scope` swap and the read-only `configured_databases()` in
   `_django/connections.py`, ADR-0008, and `from django.db.transaction import

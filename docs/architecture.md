@@ -48,7 +48,9 @@ that run on the event loop (`_django.middleware`) and calls `response.close()` i
 Django's own adapter) only when synchronous code ran there or a foreign receiver, a cache or a closer needs it.
 ADR-0026 ([authentication and database sessions](adr/0026-authentication-and-sessions.md), #159): `SESSION_ENGINE = "asyncopation.sessions.db"`. `_django.sessions` marks the class and
 tells the session middleware of the handler whether a store may be saved on the event loop: not when a subclass overrides a synchronous method without its async twin.
-`_django.client` is Django's `AsyncClient` with the middlewares of the handler, for tests that roll back. Authentication follows.
+`_django.client` is Django's `AsyncClient` with the middlewares of the handler, for tests that roll back.
+`asyncopation.auth` has the backend for `AUTHENTICATION_BACKENDS` and `alogin()`. Hashes are made in a thread by `_django.passwords`; `_django.last_login` takes the place of Django's receiver of `user_logged_in`,
+which leaves the write to `alogin()` while that is running; `_django.user_model` serves the system check.
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.
@@ -89,6 +91,7 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 11 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
 | 11 | `asyncopation.asgi` | `get_asgi_application()`: Django's ASGI entry point with our handler (entry module: nothing imports it; [ADR-0018](adr/0018-asgi-handler.md)) | - |
 | 10 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported); `AsyncClient` (ADR-0026); `rolled_back()` and `RollbackTestCase` ([ADR-0025](adr/0025-test-rollback.md)): a driver in front of the real one, which holds one connection with an open transaction and turns the borrowers' transactions into savepoints | use executors, drivers or monkeypatching to capture |
+| 9 | `asyncopation.auth` | `auth.alogin()`, and `auth.backends.ModelBackend`: Django's backend, whose async methods run the same queries through `aq()` and save a new hash with `asave()` ([ADR-0026](adr/0026-authentication-and-sessions.md)). Beside `asyncopation.sessions`, neither knows the other. The package imports no model, `auth.backends` those of Django's auth app | hold a statement of its own; hash a password |
 | 9 | `asyncopation.sessions` | `sessions.db.SessionStore`: Django's database session store, whose async methods compose `aq()`, `asave()`, `adelete()` and `async_atomic` ([ADR-0026](adr/0026-authentication-and-sessions.md), #159). A project names it in `SESSION_ENGINE`; `testing` is above it, `query` below | hold a statement of its own |
 | 8 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), `AsyncRawQuerySet` (`raw()`; [ADR-0022](adr/0022-raw-queries.md)), `declare()` / `Param` (`query.declared`; ADR-0020), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)); `query.contenttypes.aprime_content_types` (re-exported lazily by the package root, never imported by `asyncopation.query` itself) plans with `_django.contenttypes`, evaluates with `engine.evaluate.evaluate_list` and fills Django's ContentType cache ([ADR-0012](adr/0012-content-type-cache-priming.md)) | fall through to Django's `sync_to_async` methods |
 | 7 | `asyncopation.relations` | the writes of Django's related managers, `aadd()`, `aremove()`, `aclear()`, `aset()` and the many-to-many `acreate()` family (`relations.many`, `relations.reverse`; `relations.api` tells the managers apart), composed of the entry functions of `writes` and `deletion` ([ADR-0021](adr/0021-related-manager-writes.md), #129) | port what `writes` or `deletion` has |
@@ -338,10 +341,11 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 
 ## Invariants
 
-1. No thread hops: no `sync_to_async`, threads or executors in `src/`. There is one exception, allowed by the maintainer
-   on 2026-12-24 (ADR-0018 Decision 4): the ASGI handler sends what may block to the request's thread
-   through Django's `adapt_method_mode`, as Django's handler does. Our queries never use it. Only `_django.handler` and `_django.middleware` may use it
-   (import-linter, A106).
+1. No thread hops: no `sync_to_async`, threads or executors in `src/`. There are two exceptions, allowed by the maintainer.
+   The first, of 2026-12-24 (ADR-0018 Decision 4): the ASGI handler sends what may block to the request's thread
+   through Django's `adapt_method_mode`, as Django's handler does. Our queries never use it. Only `_django.handler` and `_django.middleware` may use it,
+   and `_django.passwords` (import-linter, A106). The second, of 2026-12-28 (ADR-0026 Decision 3): `_django.passwords` checks a password with Django's `acheck_password()`,
+   which does so in a thread, and makes an outdated hash again in the request's thread. Only `auth.backends` may import it, and no other module may name a function that hashes (A107).
 2. No Django sync connection/transaction machinery in `src/`. There are three exceptions: the
    synchronous `compile_scope` swap of `connections[alias]` in `_django.connections` (ADR-0008; no
    `await` inside), the read-only `configured_databases()` in the same module (ADR-0008 D6, #5a),

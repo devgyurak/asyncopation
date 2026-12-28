@@ -2,8 +2,8 @@
 
 ``as_django_runs_it`` is a thread hop: Django's request handler wraps the function in asgiref's
 ``sync_to_async``, as it does with every synchronous middleware. Django's handler makes the same hop for
-the same calls; ours makes it only for some of them. Only ``_django.handler`` and ``_django.middleware``
-may import this module (import-linter), and nothing else may use ``adapt_method_mode`` (guard A106).
+the same calls; ours makes it only for some of them. Only ``_django.handler``, ``_django.middleware`` and
+``_django.passwords`` (ADR-0026 Decision 3) may import this module (import-linter), and nothing else may use ``adapt_method_mode`` (guard A106).
 """
 
 from __future__ import annotations

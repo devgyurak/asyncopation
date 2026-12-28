@@ -15,7 +15,7 @@ and it is natively async. Never make `as_sql()` or any expression/lookup method 
 ```
 apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
-sessions       the database session store (SESSION_ENGINE = "asyncopation.sessions.db"), composed of the layers below (ADR-0026)
+auth | sessions   the backend for AUTHENTICATION_BACKENDS and alogin(); the database session store (SESSION_ENGINE = "asyncopation.sessions.db"); composed of the layers below (ADR-0026)
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
 relations      the writes of related managers (aadd, aremove, aclear, aset; #129), composed of the two below
 deletion | writes   sans-I/O cores of the Collector; of save, create and bulk_create (neither imports the other)
@@ -66,10 +66,11 @@ deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)
 - `asgiref.sync` (`sync_to_async`, `async_to_sync`), `threading`, `concurrent.futures`,
-  `multiprocessing` - a thread hop is exactly what this project removes. The one exception (ADR-0018
+  `multiprocessing` - a thread hop is exactly what this project removes. Two exceptions. The first (ADR-0018
   Decision 4, allowed by the maintainer on 2026-12-24): `_django/threads.py` sends what may block in a request to the
-  request's thread through Django's `adapt_method_mode`, for `_django.handler` and `_django.middleware` only (import-linter,
-  A106). Do not use it for anything else.
+  request's thread through Django's `adapt_method_mode`, for `_django.handler`, `_django.middleware` and `_django.passwords` only (import-linter,
+  A106). The second (ADR-0026 Decision 3, allowed on 2026-12-28): `_django/passwords.py` hashes passwords in a thread, for
+  `auth.backends` only (import-linter); no other module may name a function that hashes (A107). Do not use them for anything else; the list is closed.
 - `django.db.connection(s)`, `django.db.transaction`, `django.db.router` sync machinery (the only
   exceptions: the `compile_scope` swap and the read-only `configured_databases()` in
   `_django/connections.py`, ADR-0008, and `from django.db.transaction import
@@ -122,7 +123,7 @@ re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` / `AsyncRawQuer
 `asyncopation.testing` (`__all__`: `capture_queries`, `assert_num_queries`, `QueryCapture`,
 `CapturedQuery`, `RecordingDriver`, `RecordingConnection`, `Statement`, `NoQueuedResult`,
 `Capabilities`, `ExecResult`, `rolled_back`, `RollbackTestCase` and `AsyncClient` (loaded lazily, they import `django.test`); ADR-0025, ADR-0026) and
-the session engine `asyncopation.sessions.db` (ADR-0026). `asyncopation.drivers` is internal and
+the session engine `asyncopation.sessions.db`, `asyncopation.auth.alogin()` and `asyncopation.auth.backends.ModelBackend` (ADR-0026). `asyncopation.drivers` is internal and
 experimental, not public API.
 A public API that pins a connection outside a transaction must first settle ADR-0001 Decision 6c's MySQL/MariaDB limit (maintainer decision 2026-11-30).
 Changing a public signature needs an ADR (`write-adr` skill) and a CHANGELOG entry.

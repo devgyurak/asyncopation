@@ -28,7 +28,7 @@ handler the engine works too, but this save runs in a thread, on Django's connec
   `SynchronousOnlyOperation` when it has to load the session, as with Django's engine.
 - **What `await request.session.asave()` writes in a block belongs to the block**, but a rollback does not change `request.session`. It keeps your changes, and the end of the request
   saves them again, as it saves what `aset()` changed. If the block gave the session a new key, with
-  `acycle_key()` or the login of a visitor, the row of that key is gone, and a save at the end of the request answers with status 400. Both are so with Django's
+  `acycle_key()` or the [login](authentication.md) of a visitor, the row of that key is gone, and a save at the end of the request answers with status 400. Both are so with Django's
   engine and `transaction.atomic()`: [open the session again](#after-a-rollback). In an `async_atomic()` block Django's engine raises `TransactionEscapeError` when it saves.
 - **A client that disconnects** cancels the request, and with it a save of the session that is not committed yet. The row then keeps its old data. A save in a thread goes on, as with Django's
   engine.
@@ -36,9 +36,9 @@ handler the engine works too, but this save runs in a thread, on Django's connec
   - a synchronous one of `pre_save` or `post_save` on Django's connection, outside of the transaction of the save. A write with Django's ORM raises
     `TransactionEscapeError`, and an `on_commit()` of Django does not wait for the session. An async one that queries the same database with Asyncopation raises `ConcurrentQueryError`.
   - `pre_init` and `post_init` are sent while the instance is made, before that transaction, also when a session is read or deleted. A synchronous receiver runs on the event loop, where a query
-    with Django's ORM raises `SynchronousOnlyOperation`. An async one raises `NotImplementedError`: use Django's engine if your project has one.
+    with Django's ORM raises `SynchronousOnlyOperation`. An async one raises `NotImplementedError`: use Django's engine if your project has such a receiver.
 - **Messages and `CSRF_USE_SESSIONS`** still use the session in a thread, on Django's connection.
-- `await request.auser()` still reads the user with Django's ORM.
+- `await request.auser()` reads the user with Django's ORM, unless the user logged in with the [authentication backend of Asyncopation](authentication.md).
 - `manage.py clearsessions` works as before. In async code: `await SessionStore.aclear_expired()`.
 - Django's `cached_db` engine stays as it is.
 - Subclass the store to change it, do not patch its methods or those of Django's: a patched `save()` is not called by `asave()`.
@@ -126,7 +126,6 @@ or a step of it such as `save_base()`.
 transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous. Before `asyncopation.configure()` the view raises
 `ImproperlyConfigured`.
 
-**Tests with a login** use `TransactionTestCase` with `asyncopation.configure()`, `await self.async_client.aforce_login(user)` and the `pools()` of the
+**Tests with a login** use [`RollbackTestCase`](authentication.md#in-tests), or `TransactionTestCase` with `asyncopation.configure()`, `await self.async_client.aforce_login(user)` and the `pools()` of the
 [testing page](testing.md#with-transactiontestcase), or Django's engine in the settings of the tests. With the synchronous `self.client` nobody closes the pool that the
-view opened, and PostgreSQL then refuses to drop the test database. In a
-`RollbackTestCase` the logins of the test client raise `TransactionEscapeError`, because they write on Django's connection.
+view opened, and PostgreSQL then refuses to drop the test database.

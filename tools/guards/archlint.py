@@ -26,6 +26,9 @@ Codes
     A106  ``adapt_method_mode`` (Django's handler wraps a synchronous callable in asgiref's
           ``sync_to_async`` with it) outside ``_django/threads.py`` and, for the override that
           calls Django's own, ``_django/handler.py`` (ADR-0018 Decision 4)
+    A107  Django's functions that hash a password (``acheck_password`` and its relatives, which start a
+          thread, and the synchronous ones, which block the event loop) outside
+          ``_django/passwords.py`` (ADR-0026 Decision 3), imported or as an attribute of any object
     A201  Django import not covered by docs/django-api-ledger.toml
     A202  stale ledger entry (full scans only): an [[internal]] item (not marked ``ported``)
           not imported under ``asyncopation/_django/``, or an [[attribute]] name never accessed
@@ -146,6 +149,18 @@ THREAD_ADAPTER_FILES = {
     "src/asyncopation/_django/threads.py",
     "src/asyncopation/_django/handler.py",
 }
+
+# The hash of a password is made in a thread, in one module (ADR-0026 Decision 3).
+PASSWORD_HASHERS = {
+    "acheck_password",
+    "acheck_password_with_timing_attack_mitigation",
+    "check_password",
+    "check_password_with_timing_attack_mitigation",
+    "make_password",
+    "set_password",
+    "verify_password",
+}
+PASSWORD_FILE = "src/asyncopation/_django/passwords.py"
 
 BANNED_METHODS = {"run_until_complete": "the library never drives the event loop"}
 DRIVER_LIBS = ("psycopg", "psycopg_pool", "asyncmy", "oracledb")
@@ -521,6 +536,18 @@ def check(path: str, source: str, ledger: Ledger | None = None) -> list[Violatio
                     getattr(node, "lineno", 1),
                     "A106",
                     f"`.{THREAD_ADAPTER}` sends a call to a thread; only the ASGI handler does (ADR-0018)",
+                )
+            )
+        named = {getattr(node, "attr", None), _const_getattr_name(node)}
+        if isinstance(node, ast.ImportFrom):
+            named |= {a.name for a in node.names}
+        if path != PASSWORD_FILE and (hashed := PASSWORD_HASHERS & named):
+            out.append(
+                Violation(
+                    path,
+                    getattr(node, "lineno", 1),
+                    "A107",
+                    f"`{min(hashed)}` hashes a password; only `_django/passwords.py` does (ADR-0026)",
                 )
             )
         if isinstance(node, ast.Name) and node.id == "__builtins__":

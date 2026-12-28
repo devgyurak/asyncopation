@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=4ecbd26fb0e1 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=3027f6d36785 -->
 # Frameworks de API
 
 As views assíncronas de [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -394,7 +394,7 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
   uma relação que falta com o ORM do Django em uma thread; para um `Serializer`, uma vez por linha. A resposta não mostra isso. O adaptador de paginação carrega o que um `Serializer`
   lê (como no próprio bolt, não em conjunto com `only()`, `defer()` ou `union()`); para um `Struct` aninhado, ele lança `FieldFetchBlocked`.
 - `APIKeyAuthentication` aceita um conjunto fixo de chaves, por isso o exemplo tem uma dependência que consulta o banco de dados. `JWTAuthentication` verifica o token sem fazer consultas, mas
-  `request.user` e `await request.auser()` leem o usuário com o ORM do Django; para `auser()`, sobrescreva `get_user()` em uma subclasse.
+  `request.user` e `await request.auser()` leem o usuário com o ORM do Django; para `auser()`, sobrescreva `get_user()` em uma subclasse. Ele não consulta o [backend de autenticação](authentication-PT.md).
 
 ## adrf
 
@@ -574,5 +574,5 @@ urlpatterns = [
 - **As verificações que fazem consultas não são cobertas pelo adaptador.** Um `UniqueValidator`, que um `ModelSerializer` adiciona para cada campo único, e um campo para um objeto
   relacionado fazem consultas em `is_valid()`: na conexão do Django em uma view genérica, e com um `SynchronousOnlyOperation` em uma view sua. Remova o validador e trate o
   `IntegrityError` da inserção, como faz `AuthorSerializer`; você precisa disso para requisições concorrentes de qualquer forma.
-- As classes de autenticação padrão do REST framework, session e basic, leem o usuário com o ORM do Django. O exemplo as desativa em
+- As classes de autenticação padrão do REST framework, session e basic, leem o usuário com código síncrono e o ORM do Django, seja qual for o [backend de autenticação](authentication-PT.md). O exemplo as desativa em
   `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`.

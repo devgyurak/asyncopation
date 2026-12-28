@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=d7715badbdeb -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=2aa60fc91242 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -74,11 +74,18 @@
 | `capture_queries(using="default", *, params=False)` | 블록이 실행한 쿼리([테스트](testing-KO.md)). `CapturedQuery`를 담은 `QueryCapture`를 돌려준다 |
 | `assert_num_queries(n, *, using="default")` | 블록이 실행한 쿼리 수가 다르면 실패한다 |
 | `rolled_back(*aliases, timeout=5.0)` | async 컨텍스트 매니저. 테스트가 쓴 것을 롤백한다([테스트](testing-KO.md#롤백하는-테스트)) |
-| `AsyncClient()` | 롤백하는 테스트를 위한 Django의 `AsyncClient`. 요청의 [세션](sessions-KO.md#테스트에서)을 테스트의 트랜잭션에서 저장한다. `RollbackTestCase.async_client`가 이것이다 |
+| `AsyncClient()` | 롤백하는 테스트를 위한 Django의 `AsyncClient`. 요청의 [세션](sessions-KO.md#테스트에서)과 [로그인](authentication-KO.md#테스트에서)을 테스트의 트랜잭션에서 저장한다. `RollbackTestCase.async_client`가 이것이다 |
 | `RollbackTestCase` | async 테스트를 롤백하는 Django `TestCase`. `asyncSetUp()`, `asyncTearDown()`과 속성 `rollback_timeout`(5.0)이 있다 |
 | `RecordingDriver(capabilities=None)` | 데이터베이스 없는 드라이버. 결과를 큐에 넣고, 실행된 `Statement`의 기록을 본다. 연결은 `RecordingConnection`이다 |
 | `ExecResult`, `Capabilities` | 문장의 결과와, 드라이버가 할 수 있는 것 |
 | `NoQueuedResult` | 큐에 결과가 없는데 문장이 실행됐다 |
+
+## `asyncopation.auth`
+
+| 이름 | 하는 일 |
+|---|---|
+| `await alogin(request, user, backend=None)` | `last_login`을 Asyncopation의 연결로 쓰는 [`django.contrib.auth.alogin()`](authentication-KO.md) |
+| `backends.ModelBackend` | Asyncopation의 연결을 쓰는 async 메서드를 가진 Django의 `ModelBackend`. `AUTHENTICATION_BACKENDS`에 적는다. 로그인할 수 있는 사용자를 바꾸려면 [상속한다](authentication-KO.md#직접-만든-사용자-모델이나-백엔드) |
 
 ## 설정
 
@@ -90,3 +97,4 @@
 | `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | 전부 | 연결을 빌릴 때마다 확인한다. 왕복이 한 번 늘어난다([설정](setup-KO.md#커넥션-풀)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | 전부 | Django와 같다. [일부 풀러 뒤에서](proxies-KO.md) 필요하다 |
 | `SESSION_ENGINE = "asyncopation.sessions.db"` | 전부 | Asyncopation의 연결을 쓰는 [데이터베이스 세션](sessions-KO.md) |
+| `AUTHENTICATION_BACKENDS = ["asyncopation.auth.backends.ModelBackend", ...]` | 전부 | Asyncopation의 연결을 쓰는 [사용자와 권한](authentication-KO.md) |

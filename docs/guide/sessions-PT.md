@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=b0f75f6c1877 -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=e41271772821 -->
 # Sessões
 
 As sessões em banco de dados do Django (`django.contrib.sessions.backends.db`) são lidas e escritas com o ORM do Django. Uma view assíncrona que as usa precisa de uma thread
@@ -29,7 +29,7 @@ handler do Django o mecanismo também funciona, mas esse salvamento roda em uma 
   `SynchronousOnlyOperation` quando precisa carregar a sessão, como com o mecanismo do Django.
 - **O que `await request.session.asave()` escreve em um bloco pertence ao bloco**, mas um rollback não altera `request.session`. Ela mantém as suas alterações, e o fim da requisição
   as salva de novo, assim como salva o que `aset()` alterou. Se o bloco deu à sessão uma chave nova, com
-  `acycle_key()` ou com o login de um visitante, a linha dessa chave não existe mais, e salvá-la no fim da requisição responde com o status 400. As duas coisas também acontecem com o mecanismo
+  `acycle_key()` ou com o [login](authentication-PT.md) de um visitante, a linha dessa chave não existe mais, e salvá-la no fim da requisição responde com o status 400. As duas coisas também acontecem com o mecanismo
   do Django e `transaction.atomic()`: [abra a sessão de novo](#depois-de-um-rollback). Em um bloco `async_atomic()`, o mecanismo do Django lança `TransactionEscapeError` quando salva.
 - **Um cliente que se desconecta** cancela a requisição e, com ela, um salvamento da sessão que ainda não foi confirmado. A linha mantém então os dados antigos. Um salvamento em uma thread continua, como com o
   mecanismo do Django.
@@ -37,9 +37,9 @@ handler do Django o mecanismo também funciona, mas esse salvamento roda em uma 
   - um síncrono de `pre_save` ou `post_save`, na conexão do Django, fora da transação do salvamento. Uma escrita com o ORM do Django lança
     `TransactionEscapeError`, e um `on_commit()` do Django não espera pela sessão. Um assíncrono que consulta o mesmo banco de dados com o Asyncopation lança `ConcurrentQueryError`.
   - `pre_init` e `post_init` são enviados enquanto a instância é criada, antes dessa transação, também quando uma sessão é lida ou excluída. Um receptor síncrono roda no event loop, onde uma consulta
-    com o ORM do Django lança `SynchronousOnlyOperation`. Um assíncrono lança `NotImplementedError`: use o mecanismo do Django se o seu projeto tiver um.
+    com o ORM do Django lança `SynchronousOnlyOperation`. Um assíncrono lança `NotImplementedError`: use o mecanismo do Django se o seu projeto tiver um receptor assim.
 - **As mensagens e `CSRF_USE_SESSIONS`** continuam usando a sessão em uma thread, na conexão do Django.
-- `await request.auser()` continua lendo o usuário com o ORM do Django.
+- `await request.auser()` lê o usuário com o ORM do Django, a menos que o usuário tenha feito login com o [backend de autenticação do Asyncopation](authentication-PT.md).
 - `manage.py clearsessions` funciona como antes. Em código assíncrono: `await SessionStore.aclear_expired()`.
 - O mecanismo `cached_db` do Django continua como está.
 - Crie uma subclasse do store para alterá-lo; não faça monkey patch nos métodos dele nem nos do Django: `asave()` não chama um `save()` alterado assim.
@@ -127,7 +127,6 @@ ou uma etapa dele, como `save_base()`.
 aberta da conexão do Django. Uma view assíncrona a lê na nossa e não a encontra: o usuário é anônimo. Antes de `asyncopation.configure()` a view lança
 `ImproperlyConfigured`.
 
-**Testes com login** usam `TransactionTestCase` com `asyncopation.configure()`, `await self.async_client.aforce_login(user)` e o `pools()` da
+**Testes com login** usam [`RollbackTestCase`](authentication-PT.md#nos-testes), ou `TransactionTestCase` com `asyncopation.configure()`, `await self.async_client.aforce_login(user)` e o `pools()` da
 [página de testes](testing-PT.md#com-transactiontestcase), ou o mecanismo do Django nas configurações dos testes. Com o `self.client` síncrono ninguém fecha o pool que a
-view abriu, e o PostgreSQL então se recusa a excluir o banco de dados de teste. Em uma
-`RollbackTestCase`, os logins do cliente de teste lançam `TransactionEscapeError`, porque escrevem na conexão do Django.
+view abriu, e o PostgreSQL então se recusa a excluir o banco de dados de teste.

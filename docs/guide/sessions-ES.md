@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=b0f75f6c1877 -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=e41271772821 -->
 # Sesiones
 
 Las sesiones en base de datos de Django (`django.contrib.sessions.backends.db`) se leen y se escriben con el ORM de Django. Una vista asíncrona que las usa necesita un hilo
@@ -29,7 +29,7 @@ handler de Django el motor también funciona, pero ese guardado se ejecuta en un
   `SynchronousOnlyOperation` cuando tiene que cargar la sesión, igual que con el motor de Django.
 - **Lo que `await request.session.asave()` escribe en un bloque pertenece al bloque**, pero revertirlo no cambia `request.session`. Conserva tus cambios, y el final de la solicitud
   los guarda de nuevo, igual que guarda lo que cambió `aset()`. Si el bloque le dio a la sesión una clave nueva, con
-  `acycle_key()` o con el inicio de sesión de un visitante, la fila de esa clave ya no existe, y guardarla al final de la solicitud responde con el estado 400. Ambas cosas ocurren también con el motor
+  `acycle_key()` o con el [inicio de sesión](authentication-ES.md) de un visitante, la fila de esa clave ya no existe, y guardarla al final de la solicitud responde con el estado 400. Ambas cosas ocurren también con el motor
   de Django y `transaction.atomic()`: [abre la sesión de nuevo](#después-de-revertir). En un bloque `async_atomic()`, el motor de Django lanza `TransactionEscapeError` cuando guarda.
 - **Un cliente que se desconecta** cancela la solicitud y, con ella, un guardado de la sesión que todavía no se confirmó. La fila conserva entonces sus datos anteriores. Un guardado en un hilo continúa, igual que con el
   motor de Django.
@@ -37,9 +37,9 @@ handler de Django el motor también funciona, pero ese guardado se ejecuta en un
   - uno síncrono de `pre_save` o `post_save`, en la conexión de Django, fuera de la transacción del guardado. Una escritura con el ORM de Django lanza
     `TransactionEscapeError`, y un `on_commit()` de Django no espera a la sesión. Uno asíncrono que consulta la misma base de datos con Asyncopation lanza `ConcurrentQueryError`.
   - `pre_init` y `post_init` se envían mientras se crea la instancia, antes de esa transacción, también cuando se lee o se elimina una sesión. Un receptor síncrono se ejecuta en el event loop, donde una consulta
-    con el ORM de Django lanza `SynchronousOnlyOperation`. Uno asíncrono lanza `NotImplementedError`: usa el motor de Django si tu proyecto tiene uno.
+    con el ORM de Django lanza `SynchronousOnlyOperation`. Uno asíncrono lanza `NotImplementedError`: usa el motor de Django si tu proyecto tiene un receptor así.
 - **Los mensajes y `CSRF_USE_SESSIONS`** siguen usando la sesión en un hilo, en la conexión de Django.
-- `await request.auser()` sigue leyendo al usuario con el ORM de Django.
+- `await request.auser()` lee al usuario con el ORM de Django, salvo que el usuario haya iniciado sesión con el [backend de autenticación de Asyncopation](authentication-ES.md).
 - `manage.py clearsessions` funciona como antes. En código asíncrono: `await SessionStore.aclear_expired()`.
 - El motor `cached_db` de Django queda como está.
 - Crea una subclase del store para cambiarlo; no apliques parches a sus métodos ni a los de Django: `asave()` no llama a un `save()` parcheado.
@@ -127,7 +127,6 @@ o un paso de él como `save_base()`.
 abierta de la conexión de Django. Una vista asíncrona la lee en la nuestra y no la encuentra: el usuario es anónimo. Antes de `asyncopation.configure()` la vista lanza
 `ImproperlyConfigured`.
 
-**Las pruebas con un inicio de sesión** usan `TransactionTestCase` con `asyncopation.configure()`, `await self.async_client.aforce_login(user)` y el `pools()` de la
+**Las pruebas con un inicio de sesión** usan [`RollbackTestCase`](authentication-ES.md#en-las-pruebas), o `TransactionTestCase` con `asyncopation.configure()`, `await self.async_client.aforce_login(user)` y el `pools()` de la
 [página de pruebas](testing-ES.md#con-transactiontestcase), o el motor de Django en los settings de las pruebas. Con el `self.client` síncrono nadie cierra el pool que
-abrió la vista, y PostgreSQL se niega entonces a eliminar la base de datos de prueba. En un
-`RollbackTestCase`, los inicios de sesión del cliente de pruebas lanzan `TransactionEscapeError`, porque escriben en la conexión de Django.
+abrió la vista, y PostgreSQL se niega entonces a eliminar la base de datos de prueba.

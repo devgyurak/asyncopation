@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=97b7be9ae603 -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=af55ba17fd59 -->
 # Concurrencia y transacciones
 
 Fuera de una transacción, cada sentencia toma prestada su propia conexión del pool, así que las sentencias bajo
@@ -39,7 +39,7 @@ dentro de un bloque abierto, Asyncopation vigila la conexión de Django a la mis
 | `await asave(obj)`, `await Tag.aobjects.acreate(...)`, `await adelete(obj)` | forma parte del bloque |
 | `await obj.asave()`, `await Tag.objects.acreate(...)`, `await obj.adelete()`, `await book.tags.aadd(tag)` | lanza `TransactionEscapeError`, no se escribe nada |
 | `Book.objects.select_for_update()` ejecutado por Django | lanza `TransactionEscapeError` |
-| `await Tag.objects.aget(...)`, `await request.auser()` | se ejecuta con una `TransactionEscapeWarning`: no ve lo que escribió el bloque |
+| `await Tag.objects.aget(...)`, `await request.auser()` sin el [backend de Asyncopation](authentication-ES.md) | se ejecuta con una `TransactionEscapeWarning`: no ve lo que escribió el bloque |
 
 - **Los helpers `sync_to_async`, los receptores de señales síncronos y el código de terceros** también se comprueban, incluso en las tareas hijas del
   bloque, y dejan de comprobarse cuando el bloque termina.

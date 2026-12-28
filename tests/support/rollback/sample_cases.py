@@ -9,6 +9,7 @@ from functools import partial
 from typing import Any
 
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.db import connection
 from django.test import TestCase, override_settings
@@ -136,6 +137,7 @@ class FactoryInSetUpTestData(RollbackTestCase):
     ROOT_URLCONF="tests.support.sessions.site",
     MIDDLEWARE=["django.contrib.sessions.middleware.SessionMiddleware"],
     SESSION_ENGINE="asyncopation.sessions.db",
+    AUTHENTICATION_BACKENDS=["asyncopation.auth.backends.ModelBackend"],
 )
 class WithASession(RollbackTestCase):
     async_client: Any  # missing from django-types
@@ -150,6 +152,11 @@ class WithASession(RollbackTestCase):
 
     async def test_of_a_request_in_another_test(self) -> None:
         await self._write_and_read()
+
+    async def test_of_a_login(self) -> None:
+        user = await aq(User.objects).acreate(username="ann")
+        await self.async_client.aforce_login(user)
+        assert (await aq(User.objects).aget()).last_login is not None
 
 
 class LeavesATask(RollbackTestCase):

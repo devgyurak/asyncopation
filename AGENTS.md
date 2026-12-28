@@ -39,7 +39,7 @@ saying why (prefer the stack in the plan; otherwise justify in the PR).
    `from django.db.transaction import TransactionManagementError` in `_django/transaction.py`,
    ADR-0007 D5, ADR-0001 6c; and `_django/threads.py`, through which the ASGI handler and its middlewares send
    what may block to the request's thread with Django's `adapt_method_mode`, ADR-0018 D4, allowed by the
-   maintainer on 2026-12-24). The list above is closed: no further exceptions, and guards A101/A102 are never narrowed for one (maintainer decision, 2026-11-25).
+   maintainer on 2026-12-24; and `_django/passwords.py`, which hashes passwords in a thread, ADR-0026 D3, allowed on 2026-12-28). The list above is closed: no further exceptions, and guards A101/A102 are never narrowed for one (maintainer decision, 2026-11-25).
    SQL generation stays sync; I/O is async.
 2. **Layering** is enforced (`make guard`). Drivers are the only importers of psycopg/asyncmy/oracledb.
 3. **Tests:** Given/When/Then markers and **zero control flow** (`for/while/if/try/match/

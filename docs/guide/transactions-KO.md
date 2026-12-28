@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=97b7be9ae603 -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=af55ba17fd59 -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
@@ -36,7 +36,7 @@ Asyncopation이 검사한다([ADR-0016](../adr/0016-django-connection-guard.md))
 | `await asave(obj)`, `await Tag.aobjects.acreate(...)`, `await adelete(obj)` | 블록에 들어간다 |
 | `await obj.asave()`, `await Tag.objects.acreate(...)`, `await obj.adelete()`, `await book.tags.aadd(tag)` | `TransactionEscapeError`를 내고 아무것도 쓰지 않는다 |
 | Django가 실행하는 `Book.objects.select_for_update()` | `TransactionEscapeError`를 낸다 |
-| `await Tag.objects.aget(...)`, `await request.auser()` | `TransactionEscapeWarning`과 함께 실행된다. 블록이 쓴 것을 보지 못한다 |
+| `await Tag.objects.aget(...)`, [Asyncopation의 백엔드](authentication-KO.md) 없는 `await request.auser()` | `TransactionEscapeWarning`과 함께 실행된다. 블록이 쓴 것을 보지 못한다 |
 
 - **`sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드**도 검사한다. 블록의 자식 태스크에서도 검사하고, 블록이 끝난 뒤에는
   검사하지 않는다.

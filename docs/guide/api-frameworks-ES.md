@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=4ecbd26fb0e1 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=3027f6d36785 -->
 # Frameworks de API
 
 Las vistas asíncronas de [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -394,7 +394,7 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
   una relación que falta con el ORM de Django en un hilo, y en el caso de un `Serializer`, una vez por fila. La respuesta no lo muestra. El adaptador de paginación carga lo que lee un `Serializer`
   (como en el propio bolt, no junto con `only()`, `defer()` o `union()`); para un `Struct` anidado lanza `FieldFetchBlocked`.
 - `APIKeyAuthentication` acepta un conjunto fijo de claves, así que el ejemplo tiene una dependencia que consulta la base de datos. `JWTAuthentication` comprueba el token sin una consulta, pero
-  `request.user` y `await request.auser()` leen el usuario con el ORM de Django; para `auser()`, sobrescribe `get_user()` en una subclase.
+  `request.user` y `await request.auser()` leen el usuario con el ORM de Django; para `auser()`, sobrescribe `get_user()` en una subclase. No consulta el [backend de autenticación](authentication-ES.md).
 
 ## adrf
 
@@ -574,5 +574,5 @@ urlpatterns = [
 - **El adaptador no cubre las comprobaciones que hacen consultas.** Un `UniqueValidator`, que un `ModelSerializer` agrega para cada campo único, y un campo para un objeto
   relacionado consultan en `is_valid()`: en la conexión de Django en una vista genérica, y con un `SynchronousOnlyOperation` en una vista propia. Quita el validador y maneja el
   `IntegrityError` de la inserción, como hace `AuthorSerializer`; de todos modos lo necesitas para las solicitudes concurrentes.
-- Las clases de autenticación por defecto de REST framework, session y basic, leen el usuario con el ORM de Django. El ejemplo las desactiva en
+- Las clases de autenticación por defecto de REST framework, session y basic, leen el usuario con código síncrono y el ORM de Django, sea cual sea el [backend de autenticación](authentication-ES.md). El ejemplo las desactiva en
   `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`.

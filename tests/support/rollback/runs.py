@@ -127,6 +127,7 @@ PASSED = {
     "Passing.test_ends_a_task_that_was_left_running": "passed",
     "Passing.test_survives_the_lifespan_of_an_application": "passed",
     "Passing.test_is_skipped": "skipped",
+    "WithASession.test_of_a_login": "passed",
     "WithASession.test_of_a_request": "passed",
     "WithASession.test_of_a_request_in_another_test": "passed",
     "LeavesATask.test_that_is_in_a_statement": "passed",

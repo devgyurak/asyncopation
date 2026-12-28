@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=d7715badbdeb -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=2aa60fc91242 -->
 # Referencia de la API
 
 Todos los nombres públicos, con la página que explica cada uno. Todo lo demás, y cada módulo o atributo que empieza
@@ -76,11 +76,18 @@ manager) es de Django, y un QuerySet que devuelva se envuelve de nuevo.
 | `capture_queries(using="default", *, params=False)` | las consultas de un bloque ([pruebas](testing-ES.md)); devuelve un `QueryCapture` de `CapturedQuery` |
 | `assert_num_queries(n, *, using="default")` | falla cuando un bloque ejecuta otro número de consultas |
 | `rolled_back(*aliases, timeout=5.0)` | un context manager asíncrono: revierte lo que escribe la prueba ([pruebas](testing-ES.md#pruebas-que-se-revierten)) |
-| `AsyncClient()` | el `AsyncClient` de Django, para pruebas que se revierten: guarda la [sesión](sessions-ES.md#en-las-pruebas) de una solicitud en la transacción de la prueba. `RollbackTestCase.async_client` es uno |
+| `AsyncClient()` | el `AsyncClient` de Django, para pruebas que se revierten: guarda la [sesión](sessions-ES.md#en-las-pruebas) de una solicitud, y un [inicio de sesión](authentication-ES.md#en-las-pruebas), en la transacción de la prueba. `RollbackTestCase.async_client` es uno |
 | `RollbackTestCase` | un `TestCase` de Django cuyas pruebas asíncronas se revierten, con `asyncSetUp()`, `asyncTearDown()` y el atributo `rollback_timeout` (5.0) |
 | `RecordingDriver(capabilities=None)` | un driver sin base de datos: entran resultados en cola y sale un registro de objetos `Statement`; sus conexiones son objetos `RecordingConnection` |
 | `ExecResult`, `Capabilities` | el resultado de una sentencia, y lo que puede hacer un driver |
 | `NoQueuedResult` | se ejecutó una sentencia y no había ningún resultado en cola para ella |
+
+## `asyncopation.auth`
+
+| Nombre | Qué hace |
+|---|---|
+| `await alogin(request, user, backend=None)` | [`django.contrib.auth.alogin()`](authentication-ES.md) que escribe `last_login` en la conexión de Asyncopation |
+| `backends.ModelBackend` | el `ModelBackend` de Django con métodos asíncronos en las conexiones de Asyncopation, para `AUTHENTICATION_BACKENDS`; [crea una subclase](authentication-ES.md#un-modelo-de-usuario-o-un-backend-propio) para cambiar quién puede iniciar sesión |
 
 ## Configuración
 
@@ -92,3 +99,4 @@ manager) es de Django, y un QuerySet que devuelva se envuelve de nuevo.
 | `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | todas | comprueba una conexión en cada préstamo, un viaje de ida y vuelta más ([puesta en marcha](setup-ES.md#pools-de-conexiones)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | todas | como en Django; necesario [detrás de algunos poolers](proxies-ES.md) |
 | `SESSION_ENGINE = "asyncopation.sessions.db"` | todas | [sesiones en base de datos](sessions-ES.md) en las conexiones de Asyncopation |
+| `AUTHENTICATION_BACKENDS = ["asyncopation.auth.backends.ModelBackend", ...]` | todas | [usuarios y permisos](authentication-ES.md) en las conexiones de Asyncopation |

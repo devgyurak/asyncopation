@@ -38,7 +38,7 @@ inside an open block Asyncopation checks Django's connection to the same databas
 | `await asave(obj)`, `await Tag.aobjects.acreate(...)`, `await adelete(obj)` | part of the block |
 | `await obj.asave()`, `await Tag.objects.acreate(...)`, `await obj.adelete()`, `await book.tags.aadd(tag)` | raises `TransactionEscapeError`, nothing is written |
 | `Book.objects.select_for_update()` run by Django | raises `TransactionEscapeError` |
-| `await Tag.objects.aget(...)`, `await request.auser()` | runs with a `TransactionEscapeWarning`: it does not see what the block wrote |
+| `await Tag.objects.aget(...)`, `await request.auser()` without the [backend of Asyncopation](authentication.md) | runs with a `TransactionEscapeWarning`: it does not see what the block wrote |
 
 - **`sync_to_async` helpers, synchronous signal receivers and third-party code** are checked as well, in child tasks of the
   block too, and no longer once the block has ended.

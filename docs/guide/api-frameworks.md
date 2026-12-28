@@ -393,7 +393,7 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
   a relation that is missing with Django's ORM in a thread, for a `Serializer` once per row. The response does not show it. The pagination adapter loads what a `Serializer`
   reads (as in bolt itself, not together with `only()`, `defer()` or `union()`); for a nested `Struct` it raises `FieldFetchBlocked`.
 - `APIKeyAuthentication` takes a fixed set of keys, so the example has a dependency that asks the database. `JWTAuthentication` checks the token without a query, but
-  `request.user` and `await request.auser()` read the user with Django's ORM; for `auser()`, override `get_user()` in a subclass.
+  `request.user` and `await request.auser()` read the user with Django's ORM; for `auser()`, override `get_user()` in a subclass. It does not ask the [authentication backend](authentication.md).
 
 ## adrf
 
@@ -573,5 +573,5 @@ urlpatterns = [
 - **Checks that query are not covered by the adapter.** A `UniqueValidator`, which a `ModelSerializer` adds for every unique field, and a field for a related
   object query in `is_valid()`: on Django's connection in a generic view, and with a `SynchronousOnlyOperation` in a view of your own. Remove the validator and handle the
   `IntegrityError` of the insert, as `AuthorSerializer` does; you need that for concurrent requests anyway.
-- REST framework's default authentication classes, session and basic, read the user with Django's ORM. The example turns them off in
+- REST framework's default authentication classes, session and basic, read the user with synchronous code and Django's ORM, whatever the [authentication backend](authentication.md). The example turns them off in
   `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`.

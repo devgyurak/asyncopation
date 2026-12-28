@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=7171fafebb91 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=c534cf3ac8cb -->
 # Como migrar do ORM assíncrono do Django
 
 No Django, `aget()`, `acreate()`, `asave()` e `async for` executam o ORM síncrono em uma thread
@@ -67,9 +67,9 @@ bloco `async_atomic`, as escritas deles lançam `TransactionEscapeError` e as le
 
 ## O que continua com o Django
 
-As migrações, o admin, a autenticação (`request.auser()`, `aauthenticate()`), os formulários e as views
-síncronas continuam usando a conexão do Django, em uma thread quando são chamados de código assíncrono. As sessões também, até você escolher o
-[mecanismo de sessão do Asyncopation](sessions-PT.md). Isso é seguro ao lado do Asyncopation. Nem no próprio Django `ATOMIC_REQUESTS` funciona com views assíncronas: use `@async_atomic` na view.
+As migrações, o admin, os formulários e as views
+síncronas continuam usando a conexão do Django, em uma thread quando são chamados de código assíncrono. As sessões e a autenticação (`request.auser()`, `aauthenticate()`) também, até você escolher o
+[mecanismo de sessão](sessions-PT.md) e o [backend de autenticação](authentication-PT.md) do Asyncopation. Isso é seguro ao lado do Asyncopation. Nem no próprio Django `ATOMIC_REQUESTS` funciona com views assíncronas: use `@async_atomic` na view.
 
 ## Limitações conhecidas
 

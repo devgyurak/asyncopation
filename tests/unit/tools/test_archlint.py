@@ -91,6 +91,30 @@ def test_only_the_asgi_handler_adapts_a_call_to_a_thread(source, path, expected)
     assert codes == expected
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "async def f(user, raw):\n    return await user.acheck_password(raw)\n",
+        "def f(user, raw):\n    getattr(user, 'set_password')(raw)\n",
+        "from asyncopation._django.passwords import make_password\n",
+    ],
+    ids=["attribute", "getattr", "import"],
+)
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src/asyncopation/auth/backends.py", ["A107"]),
+        ("src/asyncopation/_django/threads.py", ["A107"]),
+        ("src/asyncopation/_django/passwords.py", []),
+    ],
+)
+def test_only_one_module_hashes_passwords(source, path, expected):
+    # when
+    codes = lint_src_module(source, path=path)
+    # then
+    assert codes == expected
+
+
 def test_ledgered_internal_import_is_allowed():
     # given
     ledger = Ledger(

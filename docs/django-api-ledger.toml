@@ -788,8 +788,8 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_default_manager"]
-used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/_django/relations.py", "src/asyncopation/query/objects.py"]
-reason = "The through table of a many-to-many relation is read and written through it (ADR-0021). The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
+used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/_django/relations.py", "src/asyncopation/auth/backends.py", "src/asyncopation/query/objects.py"]
+reason = "The authentication backend looks users up with it, as Django's does (ADR-0026 Decision 5). The through table of a many-to-many relation is read and written through it (ADR-0021). The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
 verified_against = "6.1.4"
 
 # --------------------------------------------------------------------------- ContentType cache priming (#18, ADR-0012)
@@ -1018,8 +1018,8 @@ signatures = { _validate_values_are_expressions = "(values, method_name)" }
 [[attribute]]
 owner = "django.db.models.options.Options"
 names = ["total_unique_constraints", "get_latest_by"]
-used_by = ["src/asyncopation/_django/in_bulk.py", "src/asyncopation/_django/reads.py"]
-reason = "Read by the ported `in_bulk` (is `field_name` unique) and `_earliest` (the default ordering)"
+used_by = ["src/asyncopation/_django/in_bulk.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/user_model.py"]
+reason = "Read by the ported `in_bulk` (is `field_name` unique), `_earliest` (the default ordering) and the check of a `USERNAME_FIELD` that is not unique"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1976,7 +1976,7 @@ ported = true
 [[internal]]
 module = "django.utils.timezone"
 names = ["*"]
-used_by = ["src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py"]
+used_by = ["src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py", "src/asyncopation/_django/last_login.py"]
 reason = "`now()`, which the expiry of a session is compared with; looked up at each call, so that a test can set the time"
 verified_against = "6.1.4"
 
@@ -2165,3 +2165,135 @@ used_by = ["src/asyncopation/_django/oracle_params.py"]
 reason = "Ported into the Oracle driver: the rows of `RETURNING ... INTO`, the names of savepoints"
 verified_against = "6.1.4"
 ported = true
+
+# -- Authentication (#159, ADR-0026) -----------------------------------------------------------------
+[[internal]]
+module = "django.contrib.auth"
+names = ["alogin", "acheck_password_with_timing_attack_mitigation", "get_user_model"]
+used_by = ["src/asyncopation/_django/last_login.py", "src/asyncopation/_django/passwords.py", "src/asyncopation/_django/auth_backend.py"]
+reason = "Our `alogin()` calls Django's; the hash for a missing user, and the check of a user model with an `acheck_password()` of its own; the user model is looked up at each call"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.backends"
+names = ["ModelBackend"]
+used_by = ["src/asyncopation/_django/auth_backend.py"]
+reason = "Base class of our backend, which inherits the synchronous methods and the hooks (AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.backends"
+names = ["ModelBackend.aauthenticate", "ModelBackend._aget_permissions", "ModelBackend.aget_user"]
+used_by = ["src/asyncopation/auth/backends.py"]
+reason = "Ported: the async methods that query, on our connections (AST pinned in `PORTED`)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.contrib.auth.base_user"
+names = ["BaseUserManager", "AbstractBaseUser"]
+used_by = ["src/asyncopation/_django/auth_backend.py", "src/asyncopation/_django/passwords.py"]
+reason = "Tells an `aget_by_natural_key()` or `acheck_password()` of the project from Django's"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.contrib.auth.base_user.AbstractBaseUser"
+names = ["_password"]
+used_by = ["src/asyncopation/_django/passwords.py", "src/asyncopation/_django/save.py"]
+reason = "The raw password that `set_password()` keeps for the validators until the user is saved: read and cleared after a save, and cleared when only the hash was made again, as Django does"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.base_user"
+names = ["AbstractBaseUser.acheck_password"]
+used_by = ["src/asyncopation/_django/passwords.py"]
+reason = "Ported, so that an outdated hash is not made again on the event loop (AST pinned in `PORTED`)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.contrib.auth.hashers"
+names = ["acheck_password"]
+used_by = ["src/asyncopation/_django/passwords.py"]
+reason = "Checks a password in a thread (ADR-0026 Decision 3; AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.models"
+names = ["Permission", "update_last_login"]
+used_by = ["src/asyncopation/_django/auth_backend.py", "src/asyncopation/_django/last_login.py"]
+reason = "The permissions of a superuser; the receiver that ours calls when `asyncopation.auth.alogin()` is not around it (AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.signals"
+names = ["user_logged_in"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "Our receiver takes the place of Django's in `Signal.receivers`, with the same key"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.checks"
+names = ["check_user_model"]
+used_by = ["src/asyncopation/_django/user_model.py"]
+reason = "Ported in part: the error for a `USERNAME_FIELD` that is not unique, which Django lowers to a warning when a backend is not its own"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.views.decorators.debug"
+names = ["sensitive_variables"]
+used_by = ["src/asyncopation/_django/auth_backend.py", "src/asyncopation/_django/passwords.py"]
+reason = "Keeps the password out of the error reports, on every coroutine that has it"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.test.client.ClientMixin"
+names = ["_set_login_cookies"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "Called by the ported `_alogin`, where Django calls it"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.http"
+names = ["HttpRequest"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "The request that the ported `_alogin` of the test client makes up, as Django's does"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.test.client"
+names = ["ClientMixin._alogin"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "Ported, and overridden in `asyncopation.testing.client`, whose `alogin()` and `aforce_login()` call it: Django's imports Django's `alogin()` inside, and the session must not be saved when the write of `last_login` fails (AST pinned in `PORTED`)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.utils.functional"
+names = ["LazyObject"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "`request.user` is a `SimpleLazyObject`: the login checks and saves the user behind it"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.utils.functional.LazyObject"
+names = ["_wrapped"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "The user behind `request.user`"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.dispatch.dispatcher.Signal"
+names = ["receivers", "lock", "sender_receivers_cache"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "`disconnect()` and `connect()` would move the receiver of `last_login` to the end. Its entry is `(key, receiver, ...)`: `test_start.py` exchanges it in each order of the apps"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.checks"
+names = ["_subclass_index"]
+used_by = ["src/asyncopation/_django/user_model.py"]
+reason = "Whether our backend, or a subclass, is in `AUTHENTICATION_BACKENDS`, as Django's checks ask it"
+verified_against = "6.1.4"
+signatures = { _subclass_index = "(class_path, candidate_paths)" }

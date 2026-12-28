@@ -7,7 +7,7 @@
 - Amends: [ADR-0004](0004-lifecycle-and-registry.md) Decision 5 (`close()` keeps an entry that `rolled_back()` holds) and Decision 6 (the driver of an entry can be exchanged), and
   [ADR-0016](0016-django-connection-guard.md) Decision 3 (an open `rolled_back()` counts like an open block)
 - Amended: 2026-12-28 (#159, PR #171) - Consequences (database sessions in tests that roll back); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 4; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
-- Amended: 2026-12-28 (#159, PR #171) - Decision 8 (a session that synchronous code loads or deletes is refused, not only warned about); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 4; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171) - Decision 8 (a session that synchronous code loads or deletes is refused, not only warned about); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 4; approved by: maintainer (@devgyurak), 2026-12-29 (confirmed in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 
 ## Context
 Issue #158. Django's `TestCase` runs each test in a transaction of Django's connection. Asyncopation has connections of its own, so it neither sees nor

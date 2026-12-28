@@ -42,6 +42,7 @@ from asyncopation._django.sessions import UpdateError, may_save_on_the_loop
 from asyncopation._django.threads import as_django_runs_it
 
 __all__ = [
+    "IN_A_TEST",
     "NATIVE",
     "CommonMiddleware",
     "ContentSecurityPolicyMiddleware",
@@ -54,6 +55,8 @@ __all__ = [
     "check_view",
 ]
 
+# An attribute of the requests of our test client.
+IN_A_TEST = "_asyncopation_in_a_test"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 
 
@@ -157,7 +160,11 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
     async def respond_without_blocking(self, request: Any, response: Any) -> Any:
         # The session of this request, which need not be of the engine in the settings.
         session = getattr(request, "session", None)
-        if not (may_save_on_the_loop(session) and _is_django_s_own(self, "process_response")):
+        in_a_test = getattr(request, IN_A_TEST, False)
+        if not (
+            may_save_on_the_loop(session, in_a_test=in_a_test)
+            and _is_django_s_own(self, "process_response")
+        ):
             return await super().respond_without_blocking(request, response)
         return await self._save_on_the_loop(request, response)
 

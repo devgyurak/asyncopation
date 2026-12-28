@@ -145,6 +145,18 @@ async def test_a_method_of_the_project_that_may_block_runs_as_under_django(
     assert ours.visible == django_s.visible
 
 
+@pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
+@pytest.mark.parametrize(
+    "store", ["model of a function", "model of the instance", "model of the class"]
+)
+async def test_a_store_that_names_its_model_needs_no_thread(session_env, store, cookie):
+    # when
+    ours, django_s = await served("write", store=store, cookie=cookie)
+    # then
+    assert ours.visible == django_s.visible
+    assert ours.answer.hops == 0
+
+
 async def test_the_model_is_not_asked_for_when_nothing_is_saved(session_env):
     # when
     ours, django_s = await served(

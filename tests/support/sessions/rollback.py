@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Generator
 from dataclasses import dataclass
 from typing import Any
 
 from django.contrib.sessions.models import Session
 from django.core.signals import request_started
+from django.db.models.signals import post_save
 from django.test import override_settings
 from django.test.client import AsyncClientHandler
 
@@ -29,6 +32,21 @@ class Seen:
     in_the_client: Any
     rows: int
     left: int
+
+
+@contextlib.contextmanager
+def receiver_for_all_models() -> Generator[list[str]]:
+    """As audit and search packages connect one: without a sender."""
+    called: list[str] = []
+
+    def receiver(sender: Any, **kwargs: Any) -> None:
+        called.append(sender.__name__)
+
+    post_save.connect(receiver)
+    try:
+        yield called
+    finally:
+        post_save.disconnect(receiver)
 
 
 async def two_requests() -> Seen:

@@ -11,6 +11,7 @@ from typing import Any
 
 from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.db import SessionStore
+from django.core.exceptions import SynchronousOnlyOperation
 from django.db.models import signals
 from django.utils import timezone
 
@@ -65,15 +66,18 @@ _METHODS = frozenset(
 )
 
 
-def may_save_on_the_loop(session: Any) -> bool:
+def may_save_on_the_loop(session: Any, *, in_a_test: bool = False) -> bool:
     """Whether the async methods of a session do all that ``save()`` would do, and block nothing. If not, it is saved
-    by ``save()`` in the thread, as with Django's store."""
+    by ``save()`` in the thread, as with Django's store. ``in_a_test`` that rolls back the thread may not write, so
+    the receivers run as with every ``asave()``."""
     if not _is_ours(type(session)):
         return False
     if session.is_empty():
         return True  # nothing is saved, so its model is not asked for
     model = _model_of(session)
-    return model is not None and _is_saved_by_asave(model) and not _has_receivers(model)
+    if model is None or not _is_saved_by_asave(model):
+        return False
+    return in_a_test or not _has_receivers(model)
 
 
 @functools.cache
@@ -100,18 +104,11 @@ def _is_ours(store: type[Any]) -> bool:
 
 
 def _model_of(session: Any) -> Any:
-    """The model of a session, or ``None`` when code of the project that may block has yet to choose it."""
-    chosen = vars(session).get("model")  # by an async method, on the event loop
-    if chosen is not None:
-        return chosen
-    declared = inspect.getattr_static(type(session), "model")
-    if isinstance(declared, type):
-        return declared
-    is_django_s = (
-        declared is vars(DjangoSessionStore)["model"]
-        and type(session).get_model_class.__func__ is DjangoSessionStore.get_model_class.__func__
-    )
-    return session.model if is_django_s else None
+    """The model of a session, or ``None`` when the project's ``get_model_class()`` asks the database for it."""
+    try:
+        return session.model
+    except SynchronousOnlyOperation:
+        return None
 
 
 @functools.cache

@@ -210,6 +210,25 @@ class ModelFromTheDatabase:
         return Session
 
 
+class ModelOfAFunction:
+    @staticmethod
+    def get_model_class() -> type[Model]:
+        return Session
+
+
+class ModelOfTheInstance:
+    def get_model_class(self) -> type[Model]:
+        return Session
+
+
+class ModelOfTheClass:
+    """As in the guide."""
+
+    @classmethod
+    def get_model_class(cls) -> type[Model]:
+        return Session
+
+
 # `SESSION_ENGINE` names a module, so each of these is the `SessionStore` of one: see `engine()` in `requests.py`.
 def _named(*bases: Any) -> type[SessionBase]:
     return type("SessionStore", bases, {})
@@ -244,6 +263,18 @@ STORES: dict[str, dict[str, type[SessionBase]]] = {
     "model with a save_base()": {
         "ours": type("SessionStore", (OurStore,), {"model": OwnStep}),
         "django": type("SessionStore", (DjangoStore,), {"model": OwnStep}),
+    },
+    "model of a function": {
+        "ours": _named(ModelOfAFunction, OurStore),
+        "django": _named(ModelOfAFunction, DjangoStore),
+    },
+    "model of the instance": {
+        "ours": _named(ModelOfTheInstance, OurStore),
+        "django": _named(ModelOfTheInstance, DjangoStore),
+    },
+    "model of the class": {
+        "ours": _named(ModelOfTheClass, OurStore),
+        "django": _named(ModelOfTheClass, DjangoStore),
     },
     "model from the database": {
         "ours": _named(ModelFromTheDatabase, OurStore),

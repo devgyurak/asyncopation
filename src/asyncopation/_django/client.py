@@ -16,6 +16,7 @@ from django.test.client import (
 )
 
 from asyncopation._django.handler import OurMiddlewares
+from asyncopation._django.middleware import IN_A_TEST
 
 __all__ = ["AsyncClient"]
 
@@ -25,6 +26,11 @@ class _Handler(OurMiddlewares, DjangoHandler):
     def __class__(self) -> Any:
         """The sender of ``request_started``: a receiver may be connected for Django's class."""
         return DjangoHandler
+
+    async def get_response_async(self, request: Any) -> Any:
+        setattr(request, IN_A_TEST, True)
+        django_s: Any = super()
+        return await django_s.get_response_async(request)
 
 
 class AsyncClient(DjangoAsyncClient):

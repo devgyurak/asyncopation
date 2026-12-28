@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=d9b0c79975cd -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=44372b78d436 -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -41,7 +41,8 @@ async def add_to_cart(request, pk):
 
 ## 롤백한 뒤
 
-블록 이전의 세션으로 돌아가려면 세션을 다시 연다.
+저장되어 있는 세션으로 돌아가려면 세션을 다시 연다. 블록 전에 바꾸고 저장하지 않은 내용도 사라지므로, 그런 변경은 블록 전에
+`await request.session.asave()`로 저장한다.
 
 ```python
 key = request.session.session_key
@@ -85,7 +86,7 @@ class SessionStore(DatabaseSession):
 - 동기 메서드를 오버라이드한 클래스가 async 메서드를 직접 정의하지 않았거나, 그 클래스가 상속 목록에서 우리 클래스 뒤에 있고 우리 클래스에 그 async 메서드가 있다.
 - `get_session_cookie_age()`나 `encode()`처럼 async 메서드가 따로 없는 메서드를 오버라이드했다.
 - 모델이 [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이 `save()`를 오버라이드했거나, `save_base()`처럼 그 안의 단계를 오버라이드했다.
-- 클래스에 자체 `get_model_class()`가 있고 세션이 새것이라 아직 모델을 묻지 않았다.
+- `get_model_class()`가 데이터베이스를 조회한다.
 
 `await request.session.asave()`는 Django에서처럼 동기 메서드를 쓰지 않으며, 그런 모델은 거부한다.
 
@@ -93,6 +94,7 @@ class SessionStore(DatabaseSession):
 
 `RollbackTestCase`는 세션도 롤백한다. `self.async_client`는 요청의 세션을 테스트의 트랜잭션에서 저장한다. `rolled_back()`에서는 `asyncopation.testing.AsyncClient`를
 쓴다. Django의 클라이언트는 Django의 연결로 저장하므로 거기서 `TransactionEscapeError`를 낸다([테스트](testing-KO.md)).
+[직접 만든 엔진](#직접-만드는-세션-엔진) 때문에 스레드에서 저장해야 하는 세션도 같은 오류를 낸다. 시그널 때문이라면 여기서는 스레드에서 저장하지 않으며, 리시버는 다른 `asave()`에서처럼 실행된다.
 
 **이 엔진과 async 뷰를 Django의 `TestCase`로 테스트할 수는 없다.** `self.client.force_login(user)`나 `self.client.session`이 저장한 세션은 Django 연결의 열린 트랜잭션에
 있다. async 뷰는 우리 연결에서 세션을 읽으므로 찾지 못하고, 사용자는 익명이 된다. `asyncopation.configure()`를 부르기 전이면 뷰가 `ImproperlyConfigured`를 낸다.

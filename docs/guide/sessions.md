@@ -40,7 +40,8 @@ handler the engine works too, but this save runs in a thread, on Django's connec
 
 ## After a rollback
 
-To go back to the session before the block, open it again:
+To go back to the session as it is stored, open it again. Changes from before the block that were not saved are lost too: save them with
+`await request.session.asave()` before the block.
 
 ```python
 key = request.session.session_key
@@ -84,7 +85,7 @@ The end of the request saves the session in a thread, with the synchronous metho
 - a class overrides a synchronous method and does not define the async one itself, or it is behind ours in the bases and our class has that async method;
 - a class overrides a method that has no async one, such as `get_session_cookie_age()` or `encode()`;
 - the model overrides `save()` without an [`asave()`](writing.md#models-that-override-save), or a step of it such as `save_base()`;
-- the class has its own `get_model_class()` and the session is new, so that the model has not been asked for yet.
+- `get_model_class()` queries the database.
 
 `await request.session.asave()` does not use your synchronous methods, as in Django, and refuses such a model.
 
@@ -92,6 +93,8 @@ The end of the request saves the session in a thread, with the synchronous metho
 
 `RollbackTestCase` rolls sessions back too. Its `self.async_client` saves the session of a request in the transaction of the test. With `rolled_back()` use
 `asyncopation.testing.AsyncClient`, because Django's client saves on Django's connection, which raises `TransactionEscapeError` there ([testing](testing.md)).
+A session that would be saved in a thread because of [your own engine](#a-session-engine-of-your-own) raises it too. Because of a signal it is not saved in a thread here: the receivers run
+as in every `asave()`.
 
 **Django's `TestCase` does not work with this engine and async views.** The session that `self.client.force_login(user)` or `self.client.session` saves is in the open
 transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous. Before `asyncopation.configure()` the view raises

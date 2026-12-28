@@ -112,7 +112,6 @@ PROJECT_STORES: dict[tuple[str, bool], Any] = {
     ("a constant", True): Constant,
     ("two layers, one without a twin", False): STORES["expiry in two classes"]["ours"],
     ("a model with a save_base()", False): STORES["model with a save_base()"]["ours"],
-    ("a model that is chosen", False): STORES["model from the database"]["ours"],
     ("both behind ours", True): InFrontOfAModel,
     ("both behind ours, hidden", False): InFrontOfBoth,
     ("a synchronous method behind ours", False): STORES["in front of an existing store"]["ours"],

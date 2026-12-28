@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=52ff804a81af -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=ffd6b9f193fb -->
 # Puesta en marcha
 
 ## Instalación
@@ -43,7 +43,7 @@ que ejecutaron código síncrono ([ADR-0018](../adr/0018-asgi-handler.md)), y ej
 autenticación y mensajes. `MIDDLEWARE` queda como está. El hilo vuelve a usarse en una solicitud con
 
 - una vista síncrona, una respuesta de streaming o de archivo, un archivo subido o un cuerpo mayor que `FILE_UPLOAD_MAX_MEMORY_SIZE`;
-- una consulta del ORM de Django, una sesión que se guarda (todas, con `SESSION_SAVE_EVERY_REQUEST`), un mensaje o una comprobación CSRF
+- una consulta del ORM de Django, una sesión que se guarda (todas, con `SESSION_SAVE_EVERY_REQUEST`) salvo que sea una de [`asyncopation.sessions.db`](sessions-ES.md) sin [partes propias](sessions-ES.md#cuándo-se-guarda-la-sesión-en-un-hilo), un mensaje o una comprobación CSRF
   (POST, PUT, PATCH, DELETE; todas las solicitudes, con `CSRF_USE_SESSIONS`);
 - un backend de caché con un `close()` propio, como Memcached y Redis, una vez que se usó la caché; un motor de sesiones o un almacenamiento
   de mensajes tuyo;
@@ -53,7 +53,7 @@ autenticación y mensajes. `MIDDLEWARE` queda como está. El hilo vuelve a usars
 Con un `asgiref` distinto de 3.13 y 3.14, cada solicitud recibe su hilo, como en Django, hasta que una versión de Asyncopation lo admita.
 
 Un paquete que se engancha a la carga de los middlewares, como uno de trazado, ve `asyncopation._django.middleware.…` en lugar de
-las rutas de Django.
+las rutas de Django. Quien lee `settings.MIDDLEWARE` obtiene lo que escribiste ahí.
 
 Los scripts y las pruebas llaman por su cuenta a `await asyncopation.setup()` y `await asyncopation.close(timeout=10)`.
 Usar una base de datos antes de `setup()` (la ruta de las consultas, p. ej. `alist()`) abre su pool una sola vez, de forma diferida, y registra una

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=52ff804a81af -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=ffd6b9f193fb -->
 # 설정
 
 ## 설치
@@ -42,14 +42,14 @@ Django의 security, common, CSRF, X-Frame-Options, CSP, session, authentication,
 그대로 둔다. 다음과 같은 요청에서는 스레드를 다시 쓴다.
 
 - 동기 뷰, 스트리밍이나 파일 응답, 업로드된 파일, `FILE_UPLOAD_MAX_MEMORY_SIZE`보다 큰 본문
-- Django ORM의 쿼리, 저장되는 세션(`SESSION_SAVE_EVERY_REQUEST`면 매번), 메시지, CSRF 검사(POST, PUT, PATCH, DELETE.
+- Django ORM의 쿼리, 저장되는 세션(`SESSION_SAVE_EVERY_REQUEST`면 매번. [직접 만든 부분](sessions-KO.md#세션을-스레드에서-저장하는-경우)이 없는 [`asyncopation.sessions.db`](sessions-KO.md)의 세션은 예외), 메시지, CSRF 검사(POST, PUT, PATCH, DELETE.
   `CSRF_USE_SESSIONS`면 모든 요청)
 - Memcached나 Redis처럼 자기 `close()`가 있는 캐시 백엔드를 사용한 요청, 직접 만든 세션 엔진이나 메시지 저장소
 - 동기이거나 `MiddlewareMixin`만 상속한 다른 미들웨어, 직접 만들었거나 패키지에 있는 `request_started` / `request_finished` 리시버
 
 `asgiref`가 3.13이나 3.14가 아니면 Asyncopation의 릴리스가 지원할 때까지 Django처럼 모든 요청이 스레드를 쓴다.
 
-추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다.
+추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다. `settings.MIDDLEWARE`를 읽으면 언제나 직접 쓴 값이 나온다.
 
 스크립트와 테스트는 `await asyncopation.setup()`과 `await asyncopation.close(timeout=10)`을 직접 호출한다. `setup()` 이전에 데이터베이스를 사용하면(쿼리 경로, 예: `alist()`) 풀이 지연 방식으로 한 번 열리며, lifespan 래퍼 사용을 권장하는 경고가 로그에 남는다. `setup()`은 엔진이 지원되는 모든 데이터베이스(`django.db.backends.postgresql`, MySQL과 MariaDB를 함께 맡는 `django.db.backends.mysql`, `django.db.backends.oracle`)를 열고 나머지는 건너뛴다.
 

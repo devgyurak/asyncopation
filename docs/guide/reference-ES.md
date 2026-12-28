@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=b791c0e346e8 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=d7715badbdeb -->
 # Referencia de la API
 
 Todos los nombres públicos, con la página que explica cada uno. Todo lo demás, y cada módulo o atributo que empieza
@@ -39,7 +39,7 @@ con un guion bajo, es interno y puede cambiar sin previo aviso.
 | `allow_django_connection()` | `with allow_django_connection():` permite que [la conexión propia de Django](transactions-ES.md#salir-del-bloque-a-propósito) escriba dentro de un bloque abierto |
 | `ConcurrentQueryError` | otra tarea usó una conexión que pertenece a una tarea, o se usó mientras estaba ocupada |
 | `SyncEvaluationError` | una evaluación síncrona (`list()`, `len()`, `get()`) de un QuerySet de `aq()`, o un QuerySet que se pasó a `aprefetch_related_objects()` |
-| `TransactionEscapeError` | la conexión propia de Django estaba a punto de [escribir dentro de un bloque abierto](transactions-ES.md#los-métodos-propios-de-django-no-forman-parte-del-bloque) |
+| `TransactionEscapeError` | la conexión propia de Django estaba a punto de [escribir dentro de un bloque abierto](transactions-ES.md#los-métodos-propios-de-django-no-forman-parte-del-bloque) o, en una prueba que se revierte, de [cargar o eliminar una sesión guardada](sessions-ES.md#en-las-pruebas) |
 | `TransactionEscapeWarning` | leyó ahí; es una `RuntimeWarning` |
 
 ## `AsyncQuerySet` y `AsyncObjects`
@@ -76,6 +76,7 @@ manager) es de Django, y un QuerySet que devuelva se envuelve de nuevo.
 | `capture_queries(using="default", *, params=False)` | las consultas de un bloque ([pruebas](testing-ES.md)); devuelve un `QueryCapture` de `CapturedQuery` |
 | `assert_num_queries(n, *, using="default")` | falla cuando un bloque ejecuta otro número de consultas |
 | `rolled_back(*aliases, timeout=5.0)` | un context manager asíncrono: revierte lo que escribe la prueba ([pruebas](testing-ES.md#pruebas-que-se-revierten)) |
+| `AsyncClient()` | el `AsyncClient` de Django, para pruebas que se revierten: guarda la [sesión](sessions-ES.md#en-las-pruebas) de una solicitud en la transacción de la prueba. `RollbackTestCase.async_client` es uno |
 | `RollbackTestCase` | un `TestCase` de Django cuyas pruebas asíncronas se revierten, con `asyncSetUp()`, `asyncTearDown()` y el atributo `rollback_timeout` (5.0) |
 | `RecordingDriver(capabilities=None)` | un driver sin base de datos: entran resultados en cola y sale un registro de objetos `Statement`; sus conexiones son objetos `RecordingConnection` |
 | `ExecResult`, `Capabilities` | el resultado de una sentencia, y lo que puede hacer un driver |
@@ -90,3 +91,4 @@ manager) es de Django, y un QuerySet que devuelva se envuelve de nuevo.
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | detiene en el servidor la sentencia de una tarea cancelada |
 | `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | todas | comprueba una conexión en cada préstamo, un viaje de ida y vuelta más ([puesta en marcha](setup-ES.md#pools-de-conexiones)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | todas | como en Django; necesario [detrás de algunos poolers](proxies-ES.md) |
+| `SESSION_ENGINE = "asyncopation.sessions.db"` | todas | [sesiones en base de datos](sessions-ES.md) en las conexiones de Asyncopation |

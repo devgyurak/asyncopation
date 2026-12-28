@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=52ff804a81af -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=ffd6b9f193fb -->
 # Instalação e configuração
 
 ## Instalação
@@ -43,7 +43,7 @@ que executou código síncrono ([ADR-0018](../adr/0018-asgi-handler.md)), e exec
 autenticação e mensagens. `MIDDLEWARE` continua como está. A thread volta em uma requisição com
 
 - uma view síncrona, uma resposta de streaming ou de arquivo, um arquivo enviado ou um corpo maior que `FILE_UPLOAD_MAX_MEMORY_SIZE`;
-- uma consulta do ORM do Django, uma sessão que é salva (todas, com `SESSION_SAVE_EVERY_REQUEST`), uma mensagem ou uma verificação de CSRF
+- uma consulta do ORM do Django, uma sessão que é salva (todas, com `SESSION_SAVE_EVERY_REQUEST`), a menos que seja uma de [`asyncopation.sessions.db`](sessions-PT.md) sem [partes próprias](sessions-PT.md#quando-a-sessão-é-salva-em-uma-thread), uma mensagem ou uma verificação de CSRF
   (POST, PUT, PATCH, DELETE; todas as requisições, com `CSRF_USE_SESSIONS`);
 - um backend de cache com um `close()` próprio, como Memcached e Redis, depois que o cache foi usado; um mecanismo de sessão ou um armazenamento de
   mensagens seu;
@@ -53,7 +53,7 @@ autenticação e mensagens. `MIDDLEWARE` continua como está. A thread volta em 
 Com um `asgiref` diferente de 3.13 e 3.14, toda requisição recebe sua thread, como no Django, até que uma versão do Asyncopation ofereça suporte a ele.
 
 Um pacote que intercepta o carregamento dos middlewares, como um de tracing, vê `asyncopation._django.middleware.…` em vez dos
-caminhos do Django.
+caminhos do Django. Quem lê `settings.MIDDLEWARE` recebe o que você escreveu ali.
 
 Scripts e testes chamam por conta própria `await asyncopation.setup()` e `await asyncopation.close(timeout=10)`.
 Usar um banco de dados antes de `setup()` (no caminho das consultas, por exemplo `alist()`) abre o pool dele uma vez, sob demanda, e registra no log

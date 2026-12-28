@@ -6,13 +6,15 @@ from __future__ import annotations
 import asyncio
 import unittest
 from functools import partial
+from typing import Any
 
 from django.conf import settings
+from django.contrib.sessions.models import Session
 from django.db import connection
 from django.test import TestCase, override_settings
 
 import asyncopation
-from asyncopation import async_atomic, on_commit
+from asyncopation import aq, async_atomic, on_commit
 from asyncopation.connection import registry
 from asyncopation.connection.executor import current_executor
 from asyncopation.testing import RollbackTestCase, assert_num_queries
@@ -128,6 +130,26 @@ class FactoryInSetUpTestData(RollbackTestCase):
 
     async def test_never_runs(self) -> None:
         raise AssertionError
+
+
+@override_settings(
+    ROOT_URLCONF="tests.support.sessions.site",
+    MIDDLEWARE=["django.contrib.sessions.middleware.SessionMiddleware"],
+    SESSION_ENGINE="asyncopation.sessions.db",
+)
+class WithASession(RollbackTestCase):
+    async_client: Any  # missing from django-types
+
+    async def _write_and_read(self) -> None:
+        await self.async_client.get("/write/")
+        assert (await self.async_client.get("/read/")).content == b"written"
+        assert await aq(Session.objects.all()).acount() == 1
+
+    async def test_of_a_request(self) -> None:
+        await self._write_and_read()
+
+    async def test_of_a_request_in_another_test(self) -> None:
+        await self._write_and_read()
 
 
 class LeavesATask(RollbackTestCase):

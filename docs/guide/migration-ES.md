@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=1f0b6807e3c6 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=7171fafebb91 -->
 # Migrar desde el ORM asíncrono del núcleo de Django
 
 `aget()`, `acreate()`, `asave()` y `async for` de Django ejecutan el ORM síncrono en un hilo
@@ -67,9 +67,9 @@ bloque `async_atomic`, sus escrituras lanzan `TransactionEscapeError` y sus lect
 
 ## Qué queda en manos de Django
 
-Las migraciones, el admin, las sesiones, la autenticación (`request.auser()`, `aauthenticate()`), los formularios y las vistas
-síncronas siguen usando la conexión de Django, en un hilo cuando se llaman desde código asíncrono. Eso es seguro junto a
-Asyncopation. `ATOMIC_REQUESTS` tampoco funciona con vistas asíncronas en Django: usa `@async_atomic` en la vista.
+Las migraciones, el admin, la autenticación (`request.auser()`, `aauthenticate()`), los formularios y las vistas
+síncronas siguen usando la conexión de Django, en un hilo cuando se llaman desde código asíncrono. Las sesiones también, hasta que elijas el
+[motor de sesiones de Asyncopation](sessions-ES.md). Eso es seguro junto a Asyncopation. `ATOMIC_REQUESTS` tampoco funciona con vistas asíncronas en Django: usa `@async_atomic` en la vista.
 
 ## Limitaciones conocidas
 

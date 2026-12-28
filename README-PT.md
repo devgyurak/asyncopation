@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=f2f8192c8445 -->
+<!-- i18n: source=README.md source-sha256=b14ae7755fc5 -->
 <div align="center">
 
 <p>
@@ -142,6 +142,7 @@ consultar sem você saber: `book.author` precisa de `select_related("author")` o
 | [Carregamento de relações](docs/guide/relations-PT.md) | `afetch()` |
 | [Escrita e exclusão](docs/guide/writing-PT.md) | `asave()`, `acreate()`, escritas em massa, sinais, `adelete()` |
 | [Transações](docs/guide/transactions-PT.md) | `async_atomic`, `on_commit`, concorrência |
+| [Sessões](docs/guide/sessions-PT.md) | sessões em banco de dados sem uma thread |
 | [Frameworks de API](docs/guide/api-frameworks-PT.md) | django-modern-rest, django-ninja, django-bolt e adrf, com adaptadores para a paginação e as views genéricas deles |
 | [MySQL e MariaDB](docs/guide/mysql-PT.md) | mysqlclient, opções, instruções canceladas |
 | [Oracle](docs/guide/oracle-PT.md) | Thin mode, opções, instruções canceladas, o que é diferente |

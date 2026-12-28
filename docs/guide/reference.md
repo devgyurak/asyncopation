@@ -38,7 +38,7 @@ with an underscore, is internal and may change without notice.
 | `allow_django_connection()` | `with allow_django_connection():` lets [Django's own connection](transactions.md#leaving-the-block-on-purpose) write inside an open block |
 | `ConcurrentQueryError` | a connection that belongs to one task was used by another, or while busy |
 | `SyncEvaluationError` | a synchronous evaluation (`list()`, `len()`, `get()`) of an `aq()` QuerySet, or a QuerySet given to `aprefetch_related_objects()` |
-| `TransactionEscapeError` | Django's own connection was about to [write inside an open block](transactions.md#djangos-own-methods-are-not-part-of-the-block) |
+| `TransactionEscapeError` | Django's own connection was about to [write inside an open block](transactions.md#djangos-own-methods-are-not-part-of-the-block), or, in a test that rolls back, to [load or delete a stored session](sessions.md#in-tests) |
 | `TransactionEscapeWarning` | it read there; a `RuntimeWarning` |
 
 ## `AsyncQuerySet` and `AsyncObjects`
@@ -75,6 +75,7 @@ methods) is Django's, and a QuerySet it returns is wrapped again.
 | `capture_queries(using="default", *, params=False)` | the queries of a block ([testing](testing.md)); returns a `QueryCapture` of `CapturedQuery` |
 | `assert_num_queries(n, *, using="default")` | fails when a block runs another number of queries |
 | `rolled_back(*aliases, timeout=5.0)` | an async context manager: rolls back what the test writes ([testing](testing.md#tests-that-roll-back)) |
+| `AsyncClient()` | Django's `AsyncClient`, for tests that roll back: it saves the [session](sessions.md#in-tests) of a request in the transaction of the test. `RollbackTestCase.async_client` is one |
 | `RollbackTestCase` | a Django `TestCase` whose async tests roll back, with `asyncSetUp()`, `asyncTearDown()` and the attribute `rollback_timeout` (5.0) |
 | `RecordingDriver(capabilities=None)` | a driver without a database: queued results in, a log of `Statement`s out; its connections are `RecordingConnection`s |
 | `ExecResult`, `Capabilities` | a statement's result, and what a driver can do |
@@ -89,3 +90,4 @@ methods) is Django's, and a QuerySet it returns is wrapped again.
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | stops the statement of a cancelled task on the server |
 | `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | all | checks a connection at every borrow, one more round trip ([setup](setup.md#connection-pools)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | all | as in Django; needed [behind some poolers](proxies.md) |
+| `SESSION_ENGINE = "asyncopation.sessions.db"` | all | [database sessions](sessions.md) on Asyncopation's connections |

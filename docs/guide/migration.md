@@ -66,9 +66,9 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers (`aad
 
 ## What stays with Django
 
-Migrations, the admin, sessions, authentication (`request.auser()`, `aauthenticate()`), forms and synchronous
-views keep using Django's connection, in a thread when called from async code. That is safe next to
-Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either: use `@async_atomic` on the view.
+Migrations, the admin, authentication (`request.auser()`, `aauthenticate()`), forms and synchronous
+views keep using Django's connection, in a thread when called from async code. So do sessions, until you choose the
+[session engine of Asyncopation](sessions.md). That is safe next to Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either: use `@async_atomic` on the view.
 
 ## Known limitations
 

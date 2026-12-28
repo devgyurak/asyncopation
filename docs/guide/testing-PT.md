@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=a0184f4460e8 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=66bee9cfe614 -->
 # Testes
 
 ## Testes com rollback
@@ -29,7 +29,8 @@ com `--parallel`, e com o pytest-django.
 > lança `RuntimeError`: a transação só está aberta de `asyncSetUp()` até `asyncTearDown()`.
 
 O código testado se comporta como em produção: `async_atomic(durable=True)` funciona, os hooks de `on_commit()` rodam quando o bloco mais externo termina (sem
-`captureOnCommitCallbacks()`), e uma requisição por meio de `AsyncClient` vê as linhas do teste. Algumas coisas diferem:
+`captureOnCommitCallbacks()`), e uma requisição por meio de `AsyncClient` vê as linhas do teste. Para as [sessões](sessions-PT.md#nos-testes) use `self.async_client` ou
+`asyncopation.testing.AsyncClient`. Algumas coisas diferem:
 
 - **Todas as tarefas compartilham uma conexão.** As consultas de um `gather()` são executadas uma após a outra, então um teste não revela nenhuma condição de corrida nem deadlock entre elas. Uma tarefa
   que espera dentro de um bloco por outra tarefa que precisa da conexão recebe um `RuntimeError` depois de 5 segundos (`rollback_timeout` da classe, ou `rolled_back(timeout=...)`).

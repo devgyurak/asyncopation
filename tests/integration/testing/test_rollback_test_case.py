@@ -39,7 +39,13 @@ async def test_the_tests_of_a_project_run_and_leave_nothing(own_write_env, tmp_p
 async def test_the_parallel_runner_of_django_runs_them(own_write_env, tmp_path):
     # when
     report = run_with_django(
-        tmp_path, "Passing", "LeavesATask", "InAnotherZone", "AfterThem", processes=2
+        tmp_path,
+        "Passing",
+        "WithASession",
+        "LeavesATask",
+        "InAnotherZone",
+        "AfterThem",
+        processes=2,
     )
     # then
     assert report.outcomes == PASSED, report.output

@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=f2f8192c8445 -->
+<!-- i18n: source=README.md source-sha256=b14ae7755fc5 -->
 <div align="center">
 
 <p>
@@ -140,6 +140,7 @@ async def rename(request, pk):
 | [관계 로드하기](docs/guide/relations-KO.md) | `afetch()` |
 | [쓰기와 삭제](docs/guide/writing-KO.md) | `asave()`, `acreate()`, 여러 행 쓰기, 시그널, `adelete()` |
 | [트랜잭션](docs/guide/transactions-KO.md) | `async_atomic`, `on_commit`, 동시성 |
+| [세션](docs/guide/sessions-KO.md) | 스레드 없는 데이터베이스 세션 |
 | [API 프레임워크](docs/guide/api-frameworks-KO.md) | django-modern-rest, django-ninja, django-bolt, adrf. 페이지네이션과 제네릭 뷰용 어댑터 포함 |
 | [MySQL과 MariaDB](docs/guide/mysql-KO.md) | mysqlclient, 옵션, 취소된 문장 |
 | [Oracle](docs/guide/oracle-KO.md) | Thin 모드, 옵션, 취소된 문장, 다른 점 |

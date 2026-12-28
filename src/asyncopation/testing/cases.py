@@ -13,6 +13,7 @@ from typing import Any, NoReturn
 from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase
 
+from asyncopation._django.client import AsyncClient
 from asyncopation.connection import registry
 from asyncopation.connection.django_guard import as_if_in_a_block
 from asyncopation.connection.executor import describe_error
@@ -38,6 +39,8 @@ class RollbackTestCase(TestCase):
     Django's own connection is another session: what ``setUp()``, ``setUpTestData()`` or ``fixtures`` would write there
     raises ``TransactionEscapeError``.
     """
+
+    async_client_class = AsyncClient
 
     rollback_timeout: float | None = DEFAULT_TIMEOUT
     """``timeout`` of ``rolled_back()``."""

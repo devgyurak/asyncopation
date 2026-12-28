@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=b791c0e346e8 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=d7715badbdeb -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -38,7 +38,7 @@
 | `allow_django_connection()` | `with allow_django_connection():` 안에서는 열린 블록에서도 [Django 자체 연결](transactions-KO.md#일부러-블록을-벗어나기)로 쓸 수 있다 |
 | `ConcurrentQueryError` | 한 태스크에 속한 연결을 다른 태스크가 쓰거나, 사용 중에 다시 썼다 |
 | `SyncEvaluationError` | `aq()` QuerySet을 동기로 평가했거나(`list()`, `len()`, `get()`), `aprefetch_related_objects()`에 QuerySet을 넘겼다 |
-| `TransactionEscapeError` | Django 자체 연결이 [열린 블록 안에서 쓰려고](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다) 했다 |
+| `TransactionEscapeError` | Django 자체 연결이 [열린 블록 안에서 쓰려고](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다) 했거나, 롤백하는 테스트에서 [저장된 세션을 로드하거나 삭제하려고](sessions-KO.md#테스트에서) 했다 |
 | `TransactionEscapeWarning` | 거기서 읽었다. `RuntimeWarning`이다 |
 
 ## `AsyncQuerySet`과 `AsyncObjects`
@@ -74,6 +74,7 @@
 | `capture_queries(using="default", *, params=False)` | 블록이 실행한 쿼리([테스트](testing-KO.md)). `CapturedQuery`를 담은 `QueryCapture`를 돌려준다 |
 | `assert_num_queries(n, *, using="default")` | 블록이 실행한 쿼리 수가 다르면 실패한다 |
 | `rolled_back(*aliases, timeout=5.0)` | async 컨텍스트 매니저. 테스트가 쓴 것을 롤백한다([테스트](testing-KO.md#롤백하는-테스트)) |
+| `AsyncClient()` | 롤백하는 테스트를 위한 Django의 `AsyncClient`. 요청의 [세션](sessions-KO.md#테스트에서)을 테스트의 트랜잭션에서 저장한다. `RollbackTestCase.async_client`가 이것이다 |
 | `RollbackTestCase` | async 테스트를 롤백하는 Django `TestCase`. `asyncSetUp()`, `asyncTearDown()`과 속성 `rollback_timeout`(5.0)이 있다 |
 | `RecordingDriver(capabilities=None)` | 데이터베이스 없는 드라이버. 결과를 큐에 넣고, 실행된 `Statement`의 기록을 본다. 연결은 `RecordingConnection`이다 |
 | `ExecResult`, `Capabilities` | 문장의 결과와, 드라이버가 할 수 있는 것 |
@@ -88,3 +89,4 @@
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | 취소된 태스크의 문장을 서버에서 멈춘다 |
 | `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | 전부 | 연결을 빌릴 때마다 확인한다. 왕복이 한 번 늘어난다([설정](setup-KO.md#커넥션-풀)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | 전부 | Django와 같다. [일부 풀러 뒤에서](proxies-KO.md) 필요하다 |
+| `SESSION_ENGINE = "asyncopation.sessions.db"` | 전부 | Asyncopation의 연결을 쓰는 [데이터베이스 세션](sessions-KO.md) |

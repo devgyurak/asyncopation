@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=718684166efe -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=97b7be9ae603 -->
 # Concorrência e transações
 
 Fora de uma transação, cada instrução pega emprestada sua própria conexão do pool, então as instruções executadas com
@@ -46,7 +46,8 @@ dentro de um bloco aberto, o Asyncopation verifica a conexão do Django com o me
 - **Não são verificados**, e portanto ainda podem sair do bloco silenciosamente: código que não carrega o contexto (`loop.run_in_executor()`, uma
   `threading.Thread` que você inicia), `cursor.callproc()` e o cursor do próprio driver, uma conexão que o Django abriu antes que
   o app `asyncopation` estivesse pronto e outro alias do mesmo banco de dados.
-- **Algumas chamadas só escrevem às vezes.** `request.auser()` renova uma sessão depois de uma mudança de `SECRET_KEY`, uma leitura do
+- **Algumas chamadas só escrevem às vezes.** `request.auser()` renova uma sessão depois de uma mudança de `SECRET_KEY` (na conexão do bloco com o
+  [mecanismo de sessão do Asyncopation](sessions-PT.md)), uma leitura do
   cache em banco de dados exclui entradas expiradas, `ContentType.objects.get_for_model()` insere uma linha que falta. Faça-as
   antes do bloco ou permita-as.
 - **As transações dos métodos do próprio Asyncopation contam**: `adelete()`, `aget_or_create()` e `aupdate_or_create()` abrem uma, então um

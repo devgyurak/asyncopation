@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=a0184f4460e8 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=66bee9cfe614 -->
 # Pruebas
 
 ## Pruebas que se revierten
@@ -29,7 +29,8 @@ con `--parallel`, y con pytest-django.
 > lanza `RuntimeError`: la transacción solo está abierta desde `asyncSetUp()` hasta `asyncTearDown()`.
 
 El código que se prueba se comporta como en producción: `async_atomic(durable=True)` funciona, los hooks de `on_commit()` se ejecutan cuando termina el bloque más externo (sin
-`captureOnCommitCallbacks()`), y una solicitud a través de `AsyncClient` ve las filas de la prueba. Algunas cosas son diferentes:
+`captureOnCommitCallbacks()`), y una solicitud a través de `AsyncClient` ve las filas de la prueba. Para las [sesiones](sessions-ES.md#en-las-pruebas) usa `self.async_client` o
+`asyncopation.testing.AsyncClient`. Algunas cosas son diferentes:
 
 - **Todas las tareas comparten una sola conexión.** Las consultas de un `gather()` se ejecutan una tras otra, así que una prueba no muestra ninguna condición de carrera ni deadlock entre ellas. Una tarea
   que dentro de un bloque espera a otra tarea que necesita la conexión recibe un `RuntimeError` después de 5 segundos (`rollback_timeout` de la clase, o `rolled_back(timeout=...)`).

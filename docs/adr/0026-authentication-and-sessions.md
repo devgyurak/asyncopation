@@ -74,7 +74,8 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
      void, so that a later login in a task that was started meanwhile is not lost.
    - The receiver is synchronous, so `asend()` still starts the thread of the request. The second connection is gone.
 
-   Django's own `alogin()` keeps working, with its connection. `alogout()` needs nothing of ours. For tests, `RollbackTestCase` gets an async client whose `alogin()` and `aforce_login()` do the same.
+   Django's own `alogin()` keeps working, with its connection. `alogout()` needs nothing of ours. For tests, `RollbackTestCase` gets an async client whose `alogin()` and `aforce_login()` do the same. Its handler
+   loads our middlewares, since Django's saves the session of a request on Django's connection; `asyncopation.testing.AsyncClient` is the same client for `rolled_back()`. It comes with the sessions.
 5. **Custom users.** Queries go through `_default_manager`, looked up at each use. A manager with an `aget_by_natural_key()` of its own is called as it is, and so is a user model with an `acheck_password()` of its own. The hooks
    `user_can_authenticate()`, `_get_user_permissions()` and `_get_group_permissions()` are respected. A user model that overrides `save()` without an `asave()` is refused by `aauthenticate()` and `alogin()` at their start, not only when a hash is
    outdated, and a system check reports it. A second check restores Django's error for a `USERNAME_FIELD` that is not unique, which Django lowers to a warning when the backend is not its own.

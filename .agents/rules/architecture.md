@@ -15,6 +15,7 @@ and it is natively async. Never make `as_sql()` or any expression/lookup method 
 ```
 apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
+sessions       the database session store (SESSION_ENGINE = "asyncopation.sessions.db"), composed of the layers below (ADR-0026)
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
 relations      the writes of related managers (aadd, aremove, aclear, aset; #129), composed of the two below
 deletion | writes   sans-I/O cores of the Collector; of save, create and bulk_create (neither imports the other)
@@ -45,8 +46,8 @@ errors         (outside the stack) public exceptions such as ConcurrentQueryErro
   and every private attribute we access, inside `_django` or not, is a ledger `[[attribute]]`
   entry (ADR-0007).
 - Ported orchestration is a sans-I/O generator core driven by the `engine` runner - never an
-  `async def` copy of a Django function (ADR-0007). Two exceptions compose coroutines and have no statement of their
-  own: `get_or_create()` and its relatives (ADR-0014 Decision 12) and the writes of related managers (ADR-0021 Decision 2). The `async_atomic` control cores live in
+  `async def` copy of a Django function (ADR-0007). Three exceptions compose coroutines and have no statement of their
+  own: `get_or_create()` and its relatives (ADR-0014 Decision 12), the writes of related managers (ADR-0021 Decision 2) and the session store (ADR-0026). The `async_atomic` control cores live in
   `transaction` (below `engine`) and are driven by that layer's own loop with the same contract
   (ADR-0007 Decision 1 amendment, ADR-0011).
 
@@ -58,7 +59,8 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 `Collector`, `aq(qs).adelete()` and the engine write requests, 0014 async writes (`asave(obj)` and
 the write methods of `aq(qs)`), 0015 supported proxies, 0016 the check of Django's own connection
 in an open block, 0017 plain model instances, 0018 ASGI handler, 0019 `AsyncModel`, 0020 declared
-queries, 0021 writes of related managers, 0022 `raw()`, 0023 declared async versions, 0024 the Oracle driver, 0025 tests that roll back
+queries, 0021 writes of related managers, 0022 `raw()`, 0023 declared async versions, 0024 the Oracle driver, 0025 tests that roll back,
+0026 authentication and database sessions
 (`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 
@@ -119,7 +121,8 @@ re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` / `AsyncRawQuer
 `_django.fetch_modes` is not public) and
 `asyncopation.testing` (`__all__`: `capture_queries`, `assert_num_queries`, `QueryCapture`,
 `CapturedQuery`, `RecordingDriver`, `RecordingConnection`, `Statement`, `NoQueuedResult`,
-`Capabilities`, `ExecResult`, `rolled_back`, `RollbackTestCase` (loaded lazily, it imports `django.test`); ADR-0025). `asyncopation.drivers` is internal and
+`Capabilities`, `ExecResult`, `rolled_back`, `RollbackTestCase` and `AsyncClient` (loaded lazily, they import `django.test`); ADR-0025, ADR-0026) and
+the session engine `asyncopation.sessions.db` (ADR-0026). `asyncopation.drivers` is internal and
 experimental, not public API.
 A public API that pins a connection outside a transaction must first settle ADR-0001 Decision 6c's MySQL/MariaDB limit (maintainer decision 2026-11-30).
 Changing a public signature needs an ADR (`write-adr` skill) and a CHANGELOG entry.

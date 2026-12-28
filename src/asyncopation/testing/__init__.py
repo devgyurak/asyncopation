@@ -1,4 +1,4 @@
-"""Layer 8 - public test utilities (async query capture, ``assert_num_queries``, tests that roll back).
+"""Layer 10 - public test utilities (async query capture, ``assert_num_queries``, tests that roll back).
 
 ``capture_queries()`` / ``assert_num_queries(n)`` capture the queries asyncopation runs in a task
 tree, built on the ADR-0005 observers (``capture``). ``RecordingDriver`` is an ``AsyncDriver``

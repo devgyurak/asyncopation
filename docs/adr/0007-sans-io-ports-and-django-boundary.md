@@ -14,6 +14,7 @@
 - Amended: 2026-12-22 (#20, PR #106) - Decision 1 (`Returning(query, fields)`, a request that compiles, executes and converts one statement; `Scopeless(core)`, a nested scopeless core; #21's `get_or_create` is an `async def` function, not a core) and Validation (the same); decided by [ADR-0014](0014-async-writes.md) Decisions 5, 6 and 12; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0014, 2026-12-22, required changes applied)
 - Amended: 2026-12-25 (#129, PR #134) - Decision 1 (the writes of related managers are `async def` functions over `async_atomic`, not cores); decided by [ADR-0021](0021-related-manager-writes.md) Decision 2; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
 - Amended: 2026-12-25 (#132, PR #137) - Decision 1 (the request `Await(call)`, served by both runners), Decision 3 and Consequences (`SET(function)` and custom handlers run); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
+- Amended: 2026-12-28 (#159, PR #PRNUM) - Decision 1 (the async methods of the session store are `async def` functions over `aq()`, `asave()`, `adelete()` and `async_atomic`, not cores) and Decision 4 (`SessionMiddleware.process_response` is ported for our session store); decided by [ADR-0026](0026-authentication-and-sessions.md) Decisions 1 and 7; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #PRNUM); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
 
 ## Context
 Plan §4.4 requires rewriting Django code that interleaves I/O and logic as async:
@@ -135,6 +136,8 @@ differential tests of the core itself. - generator protocol is less familiar.
    *Amended 2026-12-25 (#129, PR #134): the writes of related managers are `async def` functions too
    ([ADR-0021](0021-related-manager-writes.md) Decision 2): they contain no statement of their own and compose the coroutines of
    `writes` and `deletion`, one of which may be the application's `asave()`.*
+   *Amended 2026-12-28 (#159, PR #PRNUM): so are the async methods of the session store in `sessions/db.py`
+   ([ADR-0026](0026-authentication-and-sessions.md)), for the same reason.*
    *Amended 2026-12-25 (#132, PR #137): `Await(call)` awaits code of the project in the task of the run and
    outside any scope; both runners serve it ([ADR-0023](0023-declared-async-overrides.md) Decision 10).*
 2. **Fan-out.** The runner executes a `Batch` in parallel only with a borrowed executor, capped at
@@ -167,6 +170,8 @@ differential tests of the core itself. - generator protocol is less familiar.
    *Clarified 2026-12-25 by [ADR-0018](0018-asgi-handler.md) (#119, PR #123): the synchronous methods of Django's middlewares
    are called, not copied; ported are `ASGIHandler.handle`, `MiddlewareMixin.__acall__` and, without its
    signal, `HttpResponseBase.close`.*
+   *Amended 2026-12-28 (#159, PR #PRNUM): and `SessionMiddleware.process_response`, for a session of our own store
+   ([ADR-0026](0026-authentication-and-sessions.md) Decision 7).*
 5. **`asyncopation._django`** (new bottom layer) is the only package that imports non-public Django
    APIs. Private attribute access (`qs._fetch_mode`, `compiler.klass_info`, `obj._state.peers`,
    `_prefetch_related_lookups`, ...) goes through `_django` accessors, and every such attribute is

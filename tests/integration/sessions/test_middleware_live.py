@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.support.sessions.requests import cancelled_in_the_save, served
+from tests.support.sessions.requests import cancelled_in_the_save, serve, served
 
 
 @pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
@@ -62,6 +62,21 @@ async def test_a_session_that_was_deleted_meanwhile_is_refused(session_env):
     # then
     assert ours.answer.messages[0]["status"] == 400
     assert ours.row is None
+
+
+@pytest.mark.parametrize(
+    ("view", "status"),
+    [
+        pytest.param("roll_back", 400, id="the-row-is-gone"),
+        pytest.param("roll_back_and_flush", 200, id="flushed-afterwards"),
+    ],
+)
+async def test_a_session_whose_block_was_rolled_back_needs_a_flush(session_env, view, status):
+    # when
+    ours = await serve("ours", view, store="plain", cookie=True)
+    # then
+    assert ours.answer.messages[0]["status"] == status
+    assert ours.others == []
 
 
 @pytest.mark.parametrize(

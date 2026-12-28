@@ -42,7 +42,7 @@ that ran synchronous code ([ADR-0018](../adr/0018-asgi-handler.md)), and runs Dj
 authentication and message middlewares on the event loop. `MIDDLEWARE` stays as it is. The thread comes back for a request with
 
 - a synchronous view, a streaming or file response, an uploaded file, or a body larger than `FILE_UPLOAD_MAX_MEMORY_SIZE`;
-- a query of Django's ORM, a session that is saved (every one with `SESSION_SAVE_EVERY_REQUEST`), a message, or a CSRF check
+- a query of Django's ORM, a session that is saved (every one with `SESSION_SAVE_EVERY_REQUEST`) unless it is one of [`asyncopation.sessions.db`](sessions.md), a message, or a CSRF check
   (POST, PUT, PATCH, DELETE; every request with `CSRF_USE_SESSIONS`);
 - a cache backend with a `close()` of its own, such as Memcached and Redis, once the cache was used; a session engine or message
   storage of your own;

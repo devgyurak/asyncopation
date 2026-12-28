@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=ee504f26bbf1 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=49d106857462 -->
 # 테스트
 
 ## 롤백하는 테스트
@@ -29,7 +29,8 @@ class RenameTests(RollbackTestCase):
 > 실행하면 `RuntimeError`가 난다. 트랜잭션은 `asyncSetUp()`부터 `asyncTearDown()`까지만 열려 있기 때문이다.
 
 테스트 대상 코드는 프로덕션에서와 같이 동작한다. `async_atomic(durable=True)`를 쓸 수 있고, `on_commit()` 훅은 가장 바깥 블록이 끝날 때
-실행되며(`captureOnCommitCallbacks()`가 필요 없다), `AsyncClient`로 보낸 요청은 테스트가 만든 행을 본다. 몇 가지는 다르다.
+실행되며(`captureOnCommitCallbacks()`가 필요 없다), `AsyncClient`로 보낸 요청은 테스트가 만든 행을 본다. [세션](sessions-KO.md#테스트에서)을 쓰는 요청은 `self.async_client`나
+`asyncopation.testing.AsyncClient`로 보낸다. 몇 가지는 다르다.
 
 - **모든 태스크가 연결 하나를 같이 쓴다.** `gather()`의 쿼리는 하나씩 차례로 돌기 때문에, 그 사이의 경쟁 상태나 데드락은 테스트에 드러나지 않는다.
   블록 안에서 연결이 필요한 다른 태스크를 기다리면 5초 뒤에 `RuntimeError`가 난다(클래스의 `rollback_timeout`이나 `rolled_back(timeout=...)`로 바꾼다).

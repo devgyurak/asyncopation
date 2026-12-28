@@ -45,7 +45,8 @@ inside an open block Asyncopation checks Django's connection to the same databas
 - **Not checked**, so still able to leave the block silently: code that does not carry the context (`loop.run_in_executor()`, a
   `threading.Thread` you start), `cursor.callproc()` and the driver's own cursor, a connection Django opened before
   `asyncopation`'s app was ready, and another alias of the same database.
-- **Some calls write only at times.** `request.auser()` renews a session after a change of `SECRET_KEY`, a read of the
+- **Some calls write only at times.** `request.auser()` renews a session after a change of `SECRET_KEY` (on the block's connection with the
+  [session engine of Asyncopation](sessions.md)), a read of the
   database cache deletes expired entries, `ContentType.objects.get_for_model()` inserts a missing row. Call them
   before the block, or allow them.
 - **The transactions of Asyncopation's own methods count**: `adelete()`, `aget_or_create()` and `aupdate_or_create()` open one, so a

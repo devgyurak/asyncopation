@@ -11,6 +11,7 @@
   the synchronous methods of Django's middlewares are called, not copied; ported are `ASGIHandler.handle`, `MiddlewareMixin.__acall__` and
   `HttpResponseBase.close` without its signal). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-26 (#105, PR #149) - Decision 4 (asgiref 3.14 was read as well); no decision changes; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE (architect review 2026-12-26)
+- Amended: 2026-12-28 (#159, PR #PRNUM) - Decision 2 (a session of our own store is saved on the event loop); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 7; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #PRNUM); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
 
 ## Context
 Our queries need no thread, but the request around them does. Django's `ASGIHandler` gives every request a thread of its
@@ -52,7 +53,9 @@ Option C.
      packages wrap the methods of middlewares in synchronous functions: the handler's `adapt_method_mode` recognises ours by
      identity, and a wrapped one goes to the thread as under Django;
    - Session: `process_response` when the session was modified or `SESSION_SAVE_EVERY_REQUEST` is set; `process_request` when
-     the engine's `__init__` is not Django's;
+     the engine's `__init__` is not Django's.
+     *Amended 2026-12-28 (#159, PR #PRNUM): a session of `asyncopation.sessions.db` is saved on the event loop, in a port of `process_response`, unless
+     a subclass or its model overrides a synchronous method only, or a package wrapped the method ([ADR-0026](0026-authentication-and-sessions.md) Decision 7);*
    - Message: `process_response` when messages were added or read; both methods when the storage is not one of Django's.
 3. **Signals and `close()`.** `ASGIHandler.handle` is ported. The receivers Django connects itself are not called when
    there is nothing for them to do; `response.close()` then only closes the request and resets the URLconf. All of these

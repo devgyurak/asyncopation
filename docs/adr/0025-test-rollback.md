@@ -6,6 +6,7 @@
 - Architect review: APPROVE WITH CHANGES (2026-12-27); the required changes are in this text
 - Amends: [ADR-0004](0004-lifecycle-and-registry.md) Decision 5 (`close()` keeps an entry that `rolled_back()` holds) and Decision 6 (the driver of an entry can be exchanged), and
   [ADR-0016](0016-django-connection-guard.md) Decision 3 (an open `rolled_back()` counts like an open block)
+- Amended: 2026-12-28 (#159, PR #PRNUM) - Consequences (database sessions in tests that roll back); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 4; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #PRNUM); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
 
 ## Context
 Issue #158. Django's `TestCase` runs each test in a transaction of Django's connection. Asyncopation has connections of its own, so it neither sees nor
@@ -143,6 +144,8 @@ Option C.
   second loop and the check of ADR-0016 ask whether it is rolled back.
 - Tests do not show races between the queries of a `gather()`, nor deadlocks and isolation between sessions.
 - Factories built on Django's ORM (factory_boy) do not work inside it. This is the most likely complaint; the guide says it first. Database sessions and `alogin()` raise until #159.
+  *Amended 2026-12-28 (#159, PR #PRNUM): sessions of `asyncopation.sessions.db` are rolled back too, those of requests with `asyncopation.testing.AsyncClient`,
+  the client of `RollbackTestCase` ([ADR-0026](0026-authentication-and-sessions.md)). `alogin()` still raises.*
 - On PostgreSQL `NOW()` and `CURRENT_TIMESTAMP` in raw SQL stand still; Django's `Now()` does not, it is `STATEMENT_TIMESTAMP()`. Numbers of sequences are not given back. Both are so in
   Django's `TestCase`.
 - Each test with a loop of its own opens its own pool. The 1 to 2 ms above are without that. With it, a `RollbackTestCase` test that writes and reads one row took 14 ms on PostgreSQL and 6 ms on

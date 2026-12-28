@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from django.contrib.sessions.backends.base import SessionBase
@@ -12,6 +13,7 @@ from django.db.models import Model
 from django.http import HttpResponse
 from django.urls import path
 
+from asyncopation import async_atomic
 from asyncopation.sessions.db import SessionStore as OurStore
 
 
@@ -75,11 +77,30 @@ async def another_store(request: Any) -> HttpResponse:
     return HttpResponse("replaced")
 
 
+class Undone(Exception):
+    pass
+
+
+async def roll_back(request: Any) -> HttpResponse:
+    """A block that gave the session a new row is rolled back: its key names a row that does not exist."""
+    with contextlib.suppress(Undone):
+        async with async_atomic():
+            await request.session.acycle_key()
+            raise Undone
+    return HttpResponse("never sent")
+
+
+async def roll_back_and_flush(request: Any) -> HttpResponse:
+    await roll_back(request)
+    await request.session.aflush()
+    return HttpResponse("logged out")
+
+
 urlpatterns = [
     path(f"{view.__name__}/", view)
     for view in (
         nothing, read, write, mark, write_and_fail, expire_with_browser, expire_soon, new_key, flush,
-        log_out_elsewhere, another_store,
+        log_out_elsewhere, another_store, roll_back, roll_back_and_flush,
     )
 ]  # fmt: skip
 

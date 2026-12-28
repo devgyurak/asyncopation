@@ -141,6 +141,7 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 | [Loading relations](docs/guide/relations.md) | `afetch()` |
 | [Writing and deleting](docs/guide/writing.md) | `asave()`, `acreate()`, bulk writes, signals, `adelete()` |
 | [Transactions](docs/guide/transactions.md) | `async_atomic`, `on_commit`, concurrency |
+| [Sessions](docs/guide/sessions.md) | database sessions without a thread |
 | [API frameworks](docs/guide/api-frameworks.md) | django-modern-rest, django-ninja, django-bolt and adrf, with adapters for their pagination and generic views |
 | [MySQL and MariaDB](docs/guide/mysql.md) | mysqlclient, options, cancelled statements |
 | [Oracle](docs/guide/oracle.md) | Thin mode, options, cancelled statements, what is different |

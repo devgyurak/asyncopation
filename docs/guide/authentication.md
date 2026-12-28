@@ -80,7 +80,7 @@ A session keeps the backend of its login until then: `await request.auser()` of 
 ## A user model or backend of your own
 
 - The user is looked up with the default manager of `AUTH_USER_MODEL`. An `aget_by_natural_key()` of your manager is called, and so is an `acheck_password()` of your user model. When that one calls `super()`, Django
-  makes an outdated hash again on the event loop and saves it on its own connection, which raises `TransactionEscapeError` in a block: call `aauthenticate()` outside of one.
+  makes an outdated hash again on the event loop and saves it on its own connection, which raises `TransactionEscapeError` in a block. Put such code [into the backend](#code-around-the-check-of-a-password) instead.
 - A user model that overrides `save()` without an [`asave()`](writing.md#models-that-override-save) is refused by `aauthenticate()` and `alogin()`, because a login saves the user. `manage.py check` says so
   (`asyncopation.W003`).
 - Django reports a `USERNAME_FIELD` that is not unique as an error only for its own backend. With ours it is the same error (`auth.E003`), beside Django's warning (`auth.W004`).
@@ -97,6 +97,27 @@ class MembersOnly(ModelBackend):
     def user_can_authenticate(self, user):
         return super().user_can_authenticate(user) and user.is_member
 ```
+
+### Code around the check of a password
+
+To count failed logins, for example, override `aauthenticate()` in a subclass of the backend, not `acheck_password()` in the user model. The hash then stays in a thread and is saved on Asyncopation's connection:
+
+```python
+# shop/auth.py
+from asyncopation.auth.backends import ModelBackend
+from django.views.decorators.debug import sensitive_variables
+
+
+class CountsFailures(ModelBackend):
+    @sensitive_variables("password")
+    async def aauthenticate(self, request, username=None, password=None, **kwargs):
+        user = await super().aauthenticate(request, username=username, password=password, **kwargs)
+        if user is None:
+            await LoginFailure.aobjects.acreate(username=username)
+        return user
+```
+
+The admin and synchronous views call `authenticate()`: override that one too if they are to count.
 
 ## In tests
 

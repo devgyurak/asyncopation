@@ -9,7 +9,7 @@
   [ADR-0016](0016-django-connection-guard.md) Consequences (`alogin()` and session saves no longer need the way out),
   [ADR-0018](0018-asgi-handler.md) Decision 2 (a session of our store is saved on the event loop),
   [ADR-0025](0025-test-rollback.md) Consequences (logins in tests that roll back)
-- Amended: 2026-12-28 (#159, PR #172) - Decision 4 (when and where our receiver takes the place of Django's; no write after an error or a cancel), Decision 5 (an `acheck_password()` that calls `super()`), Validation (the measurement); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #172) - Decision 4 (when and where our receiver takes the place of Django's; no write after an error or a cancel), Decision 5 (an `acheck_password()` that calls `super()`), Validation (the measurement); approved by: maintainer (@devgyurak), 2026-12-28 (confirmed in the session that wrote PR #172); architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 
 ## Context
 Issue #159. The ASGI handler runs Django's middlewares on the event loop (ADR-0018), but the user and the session of a
@@ -81,7 +81,7 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
 5. **Custom users.** Queries go through `_default_manager`, looked up at each use. A manager with an `aget_by_natural_key()` of its own is called as it is, and so is a user model with an `acheck_password()` of its own. The hooks
    `user_can_authenticate()`, `_get_user_permissions()` and `_get_group_permissions()` are respected. A user model that overrides `save()` without an `asave()` is refused by `aauthenticate()` and `alogin()` at their start, not only when a hash is
    outdated, and a system check reports it. A second check restores Django's error for a `USERNAME_FIELD` that is not unique, which Django lowers to a warning when the backend is not its own.
-   *Amended 2026-12-28 (#159, PR #172): an `acheck_password()` of the project that calls `super()` ends in Django's, with an outdated hash made on the event loop and saved on Django's connection; the guide says so.*
+   *Amended 2026-12-28 (#159, PR #172): an `acheck_password()` of the project that calls `super()` ends in Django's, with an outdated hash made on the event loop and saved on Django's connection; the guide says so, and shows a subclass of the backend for such code.*
 6. **Sessions and transactions.** `asave()` of the store is a block of its own, and a savepoint inside an open `async_atomic()`, as with Django's synchronous store. When a block with a login is rolled back, the row of the
    session is gone, but `request.session` still has its key, and saving it at the end of the request answers with status 400, as with Django's store. The guide says so, with the remedy: open the session again with the key it had before
    the block, `request.session = type(request.session)(key)`. (`aflush()`, the remedy of the first version, would delete a session that is valid again after the rollback.)

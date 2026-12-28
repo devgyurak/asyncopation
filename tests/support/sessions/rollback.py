@@ -13,7 +13,7 @@ from django.db.models.signals import post_save
 from django.test import override_settings
 from django.test.client import AsyncClientHandler
 
-from asyncopation import aq
+from asyncopation import TransactionEscapeError, aq
 from asyncopation.testing import AsyncClient, rolled_back
 from tests.support.asgi.run import SESSIONS
 from tests.support.seeded import in_sync
@@ -61,16 +61,16 @@ async def status_of(view: str, *, store: str) -> int:
             return (await AsyncClient().get(f"/{view}/")).status_code
 
 
-async def two_requests(middlewares: list[str] | None = None) -> Seen:
+async def two_requests(middlewares: list[str] | None = None, *, first: str = "write") -> Seen:
     """The first request writes into a new session, the second one has its cookie."""
     with override_settings(**{**SETTINGS, "MIDDLEWARE": middlewares or [SESSIONS]}):
         async with rolled_back():
             client: Any = AsyncClient()
-            first = await client.get("/write/")
+            wrote = await client.get(f"/{first}/")
             second = await client.get("/read/")
             session = await client.asession()
             seen = Seen(
-                first.content.decode(),
+                wrote.content.decode(),
                 second.content.decode(),
                 await session.aget("k"),
                 await aq(Session.objects.all()).acount(),
@@ -78,6 +78,20 @@ async def two_requests(middlewares: list[str] | None = None) -> Seen:
             )
     seen.left = await in_sync(Session.objects.count)
     return seen
+
+
+async def then(view: str, **settings: Any) -> tuple[str, str]:
+    """After a request that wrote the session comes one to ``view``, with its cookie: its answer or error, and what the
+    session holds then."""
+    with override_settings(**{**SETTINGS, **settings}):
+        async with rolled_back():
+            client: Any = AsyncClient()
+            await client.get("/write/")
+            try:
+                answer = (await client.get(f"/{view}/")).content.decode()
+            except TransactionEscapeError as error:
+                answer = str(error)
+            return answer, await (await client.asession()).aget("k")
 
 
 async def started_by(client: Any) -> list[str]:

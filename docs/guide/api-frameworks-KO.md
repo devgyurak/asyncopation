@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=18ebeef71f2c -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=3027f6d36785 -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),

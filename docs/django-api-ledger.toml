@@ -1813,7 +1813,7 @@ verified_against = "6.1.4"
 owner = "django.dispatch.dispatcher.Signal"
 names = ["_live_receivers"]
 used_by = ["src/asyncopation/_django/handler.py", "src/asyncopation/_django/sessions.py"]
-reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run. A session whose model has a synchronous receiver is saved in the thread"
+reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run. Our session store refuses an async receiver of `pre_init` and `post_init`, which cannot run on the event loop"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1907,6 +1907,13 @@ owner = "django.contrib.sessions.backends.base.SessionBase"
 names = ["_session_key", "_aget_session"]
 used_by = ["src/asyncopation/sessions/db.py"]
 reason = "The ports clear the key of a session without a row, whose setter validates it, and load the data before a save (AST of the setter, of what it calls and of `_aget_session` pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.contrib.sessions.backends.db.SessionStore"
+names = ["_get_session_from_db"]
+used_by = ["src/asyncopation/sessions/db.py"]
+reason = "Every synchronous load goes through it: ours refuses it in a test that rolls back, as it does `delete()`, and else calls it"
 verified_against = "6.1.4"
 
 [[internal]]

@@ -14,7 +14,8 @@
   [ADR-0008](0008-compile-only-wrapper-reachability.md) Decision 6 (what "any other use of a sync connection" means, see
   Decision 1). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-27 (#158, PR #168) - Decision 3 (an open `rolled_back()` and a class of `RollbackTestCase` count like an open block); decided by [ADR-0025](0025-test-rollback.md) Decision 8, whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #168); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0025, 2026-12-27, required changes applied)
-- Amended: 2026-12-28 (#159, PR #171, PR #172) - Consequences (a session of our own store and our `alogin()` are part of the block); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 6; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171, PR #173) - Consequences (a session of our own store and our `alogin()` are part of the block); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 6; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171) - Decision 4 (in a test that rolls back, a session that synchronous code loads or deletes is refused, not only warned about); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 4; approved by: maintainer (@devgyurak), 2026-12-29 (confirmed in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 
 ## Context
 `async_atomic` pins a connection of our pool. Django's own `obj.asave()`, `obj.adelete()`, `objects.acreate()`,
@@ -94,7 +95,8 @@ Option B.
    - a read of a table warns with `asyncopation.TransactionEscapeWarning`, a `RuntimeWarning` of its own so that a project can
      turn just this one into an error, and runs. It can become an error later. The warning names the table, not the
      statement, so that the interpreter's once-per-text memory stays small. Reads of no table and of the server's
-     catalogs, which Django sends when it connects, are silent;
+     catalogs, which Django sends when it connects, are silent. *Amended 2026-12-28 (#159, PR #171): in a test that rolls back,
+     a session of `asyncopation.sessions.db` that synchronous code loads or deletes raises `TransactionEscapeError` before the read (ADR-0026 Decision 4)*;
    - transaction control and `SET` pass: they accompany a statement that is judged itself.
      *Amended 2026-12-27 (#157, PR #166): so does `ALTER SESSION`, with which Oracle changes the settings of a session, as `SET` does on the
      other databases. It changes no data and does not commit. `ALTER SYSTEM` and every other `ALTER` still raise.*
@@ -109,7 +111,7 @@ Option B.
 ## Consequences
 - The mistake is an error at the line that makes it, in the first test that runs it.
 - `alogin()`, `request.session.asave()` and the database cache inside a block need `allow_django_connection()`.
-  *Amended 2026-12-28 (#159, PR #171, PR #172): not `request.session.asave()` of `asyncopation.sessions.db`, which is part of the block, and not `asyncopation.auth.alogin()` ([ADR-0026](0026-authentication-and-sessions.md)).*
+  *Amended 2026-12-28 (#159, PR #171, PR #173): not `request.session.asave()` of `asyncopation.sessions.db`, which is part of the block, and not `asyncopation.auth.alogin()` ([ADR-0026](0026-authentication-and-sessions.md)).*
 - **Some raise only at times**, so a test can pass and production raise: `request.auser()` writes when the session was
   signed with a fallback secret key or no longer verifies, a read of the database cache deletes expired entries,
   `ContentType.objects.get_for_model()` inserts a missing row.

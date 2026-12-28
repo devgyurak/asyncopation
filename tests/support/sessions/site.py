@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 from typing import Any
 
+from asgiref.sync import sync_to_async
 from django.contrib import messages
 from django.contrib.sessions.backends.base import SessionBase
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
@@ -17,7 +18,7 @@ from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.urls import path
 
-from asyncopation import async_atomic
+from asyncopation import async_atomic, async_override
 from asyncopation.sessions.db import SessionStore as OurStore
 
 
@@ -91,6 +92,28 @@ async def add_message(request: Any) -> HttpResponse:
     return HttpResponse("added")
 
 
+async def read_and_add_message(request: Any) -> HttpResponse:
+    """The storage of the messages finds the session loaded."""
+    await request.session.aget("k")
+    messages.info(request, "saved")
+    return HttpResponse("added")
+
+
+def flush_in_a_thread(request: Any) -> HttpResponse:
+    request.session.flush()
+    return HttpResponse("flushed")
+
+
+async def read_and_flush_in_a_thread(request: Any) -> HttpResponse:
+    """As a synchronous logout after async code."""
+    await request.session.aget("k")
+    return await sync_to_async(flush_in_a_thread)(request)
+
+
+def read_in_a_thread(request: Any) -> HttpResponse:
+    return HttpResponse(str(request.session.get("k")))
+
+
 async def csrf_token(request: Any) -> HttpResponse:
     get_token(request)
     return HttpResponse("a token")
@@ -133,7 +156,7 @@ urlpatterns = [
     for view in (
         nothing, read, write, mark, write_and_fail, expire_with_browser, expire_soon, new_key, flush,
         log_out_elsewhere, another_store, roll_back, roll_back_and_reopen, roll_back_a_change,
-        write_in_a_thread, add_message, csrf_token,
+        write_in_a_thread, read_in_a_thread, flush_in_a_thread, read_and_flush_in_a_thread, add_message, read_and_add_message, csrf_token,
     )
 ]  # fmt: skip
 
@@ -204,6 +227,18 @@ class OwnStep(Session):
     def save_base(self, *args: Any, **kwargs: Any) -> None:
         self.session_data = DjangoStore().encode({"by": "save_base"})
         super().save_base(*args, **kwargs)
+
+
+class OwnAsave(OwnStep):
+    """Its ``asave()`` stands for all that the model overrides."""
+
+    class Meta:
+        proxy = True
+        app_label = "sessions"
+
+    @async_override
+    async def asave(self, *args: Any, **kwargs: Any) -> None:
+        pass
 
 
 class ModelFromTheDatabase:

@@ -74,11 +74,12 @@ def may_save_on_the_loop(session: Any, *, in_a_test: bool = False) -> bool:
     ``in_a_test`` that rolls back the thread may not write. There the async methods are used whenever the store has them,
     and ``asave()`` refuses what it cannot save."""
     if in_a_test:
-        return _is_ours(type(session))
+        return _is_ours(type(session)) and is_asked_without_blocking(session)
     return (
         _MARK in vars(type(session))
         and session.serializer is JSONSerializer
         and _is_django_s_model(session.model)
+        and type(session.model.objects).__module__ == session.model.__module__
         and not any(signal.has_listeners(session.model) for signal in _SIGNALS)
     )
 

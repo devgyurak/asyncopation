@@ -37,7 +37,8 @@ ADR-0016 ([Django's own connection inside an open block](adr/0016-django-connect
 check in front of every statement of Django's connections (`_django.guard` hooks it in through `connection_created`,
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
 lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. In tests an alias that `rolled_back()` holds, and those of a `RollbackTestCase`
-class, count like one with an open block, in the whole process (ADR-0025 Decision 8). It originates no statement
+class, count like one with an open block, in the whole process (ADR-0025 Decision 8);
+there the session store refuses that synchronous code loads or deletes a session (`refuse_session_use()`, ADR-0026 Decision 4). It originates no statement
 and reads no `django.db.connections`.
 ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118): the materializer builds the
 instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field
@@ -47,7 +48,7 @@ ADR-0018 ([an ASGI handler that starts a thread only when a request needs one](a
 that run on the event loop (`_django.middleware`) and calls `response.close()` in the request's thread (`_django.threads`, through
 Django's own adapter) only when synchronous code ran there or a foreign receiver, a cache or a closer needs it.
 ADR-0026 ([authentication and database sessions](adr/0026-authentication-and-sessions.md), #159): `SESSION_ENGINE = "asyncopation.sessions.db"`. `_django.sessions` marks the class and
-tells the session middleware of the handler whether a store may be saved on the event loop: only our store itself, with Django's model and serializer and no receiver.
+tells the session middleware of the handler whether a store may be saved on the event loop: only our store itself, with Django's model, manager and serializer and no receiver.
 `_django.client` is Django's `AsyncClient` with the middlewares of the handler, for tests that roll back.
 `asyncopation.auth` has the backend for `AUTHENTICATION_BACKENDS` and `alogin()`. Hashes are made in a thread by `_django.passwords`; `_django.last_login` takes the place of Django's receiver of `user_logged_in`,
 which leaves the write to `alogin()` while that is running; `_django.user_model` serves the system check.

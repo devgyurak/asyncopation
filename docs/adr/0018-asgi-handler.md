@@ -58,7 +58,7 @@ Option C.
    - Session: `process_response` when the session was modified or `SESSION_SAVE_EVERY_REQUEST` is set; `process_request` when
      the engine's `__init__` is not Django's.
      *Amended 2026-12-28 (#159, PR #171): a session of `asyncopation.sessions.db` is saved on the event loop, in a port of `process_response`, unless
-     the engine, the model, the serializer or a receiver is the project's, or a package wrapped the method; the middleware is async only, and `process_response` runs in the thread for an engine with an `is_empty()` of its own ([ADR-0026](0026-authentication-and-sessions.md) Decision 7);*
+     the engine, the model or its manager, the serializer or a receiver is the project's, or a package wrapped the method; the middleware is async only, and `process_response` runs in the thread for an engine with an `is_empty()` of its own ([ADR-0026](0026-authentication-and-sessions.md) Decision 7);*
    - Message: `process_response` when messages were added or read; both methods when the storage is not one of Django's.
 3. **Signals and `close()`.** `ASGIHandler.handle` is ported. The receivers Django connects itself are not called when
    there is nothing for them to do; `response.close()` then only closes the request and resets the URLconf. All of these

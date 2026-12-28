@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=c68a4ec6b454 -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=8cca334ba55a -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -74,5 +74,6 @@ async 메서드가 없거나, 상속 목록에서 우리 클래스 뒤에 있는
 **이 엔진과 async 뷰를 Django의 `TestCase`로 테스트할 수는 없다.** `self.client.force_login(user)`나 `self.client.session`이 저장한 세션은 Django 연결의 열린 트랜잭션에
 있다. async 뷰는 우리 연결에서 세션을 읽으므로 찾지 못하고, 사용자는 익명이 된다. `asyncopation.configure()`를 부르기 전이면 뷰가 `ImproperlyConfigured`를 낸다.
 
-**로그인이 있는 테스트**에는 `TransactionTestCase`와 `asyncopation.configure()`를 쓰거나([테스트](testing-KO.md)), 테스트 설정에서 Django의 엔진을 그대로 쓴다.
+**로그인이 있는 테스트**에는 `TransactionTestCase`와 `asyncopation.configure()`, `await self.async_client.aforce_login(user)`, [테스트 페이지](testing-KO.md#transactiontestcase와-함께)의 `pools()`를
+쓰거나, 테스트 설정에서 Django의 엔진을 그대로 쓴다. 동기 `self.client`를 쓰면 뷰가 연 풀을 닫는 곳이 없어서 PostgreSQL이 테스트 데이터베이스 삭제를 거부한다.
 `RollbackTestCase`에서는 테스트 클라이언트의 로그인이 Django의 연결에 쓰기 때문에 `TransactionEscapeError`를 낸다.

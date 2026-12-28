@@ -74,5 +74,7 @@ overrides `save()` without an [`asave()`](writing.md#models-that-override-save).
 transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous. Before `asyncopation.configure()` the view raises
 `ImproperlyConfigured`.
 
-**Tests with a login** use `TransactionTestCase` with `asyncopation.configure()` ([testing](testing.md)), or Django's engine in the settings of the tests. In a
+**Tests with a login** use `TransactionTestCase` with `asyncopation.configure()`, `await self.async_client.aforce_login(user)` and the `pools()` of the
+[testing page](testing.md#with-transactiontestcase), or Django's engine in the settings of the tests. With the synchronous `self.client` nobody closes the pool that the
+view opened, and PostgreSQL then refuses to drop the test database. In a
 `RollbackTestCase` the logins of the test client raise `TransactionEscapeError`, because they write on Django's connection.

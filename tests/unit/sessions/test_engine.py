@@ -2,6 +2,7 @@
 
 import pytest
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
+from django.db.models import signals
 from django.utils import timezone
 
 from asyncopation._django.sessions import may_save_on_the_loop
@@ -16,6 +17,7 @@ from tests.support.sessions.engine import (
     new_session,
     patched,
 )
+from tests.support.sessions.requests import receiver
 
 
 def test_a_session_of_django_can_be_read_by_ours_and_the_other_way_round():
@@ -40,6 +42,21 @@ def test_a_store_is_saved_on_the_loop_only_when_nothing_is_left_out(name, expect
     on_the_loop = may_save_on_the_loop(in_use(PROJECT_STORES[name, expected]))
     # then
     assert on_the_loop is expected
+
+
+@pytest.mark.parametrize("method", ["aload", "asave", "adelete", "aflush", "aclear_expired"])
+@pytest.mark.parametrize("name", ["pre_init", "post_init"])
+async def test_an_async_receiver_of_a_new_instance_is_refused_with_its_name(name, method):
+    # given
+    session = SessionStore("k" * 32)
+    # when
+    with (
+        receiver([], is_async=True, signal=getattr(signals, name)),
+        pytest.raises(NotImplementedError) as refused,
+    ):
+        await getattr(session, method)()
+    # then
+    assert f"Session has an async receiver of {name}" in str(refused.value)
 
 
 def test_the_engine_is_imported_before_the_sessions_app_is_installed():

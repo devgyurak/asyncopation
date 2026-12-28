@@ -6,7 +6,14 @@ from django.core.handlers.asgi import ASGIHandler as DjangoHandler
 from django.test import override_settings
 
 from asyncopation._django.middleware import NATIVE
-from tests.support.asgi.loading import loaded_with, read_before
+from tests.support.asgi.loading import (
+    OTHERS,
+    Reads,
+    loaded_with,
+    put_back_meanwhile,
+    read_before,
+    set_by_the_project,
+)
 from tests.support.asgi.run import (
     HANDLERS,
     HOSTS,
@@ -164,7 +171,41 @@ def test_only_our_handler_reads_our_middlewares(inside, kind):
     # then: also when a middleware makes a handler of its own while ours loads
     assert loading.by["ours"] == loading.expected
     assert loading.inner == loading.expected_inner
-    assert loading.setting_meanwhile == loading.setting_afterwards == loading.written
+    assert loading.setting_meanwhile == loading.written
+    assert loading.setting_afterwards is loading.written
+
+
+def test_a_handler_of_the_project_reads_what_it_wrote_while_it_loads():
+    # when
+    with override_settings(MIDDLEWARE=MIDDLEWARES):
+        Reads()
+    # then
+    assert Reads.read == MIDDLEWARES[::-1] * 2
+
+
+@pytest.mark.parametrize("times", [0, 1, 2])
+def test_a_handler_loads_again_when_another_put_the_setting_back(times):
+    # when
+    loaded, calls, afterwards = put_back_meanwhile(times)
+    # then
+    assert loaded == list(map(NATIVE.get, MIDDLEWARES[::-1]))
+    assert calls == times + 1
+    assert afterwards is MIDDLEWARES
+
+
+def test_a_handler_that_is_always_disturbed_stops_loading():
+    # when
+    loaded, calls, _ = put_back_meanwhile(1000)
+    # then: Django's own classes, which are slower
+    assert loaded == MIDDLEWARES[::-1]
+    assert calls == 10
+
+
+def test_a_setting_that_the_project_makes_while_it_loads_is_kept():
+    # when
+    calls, afterwards = set_by_the_project()
+    # then
+    assert (calls, afterwards) == (1, OTHERS)
 
 
 @pytest.mark.parametrize("whose", ["the package", "a handler of Django"])

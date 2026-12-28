@@ -134,7 +134,7 @@ async def test_a_session_of_another_engine_on_the_request_is_saved_as_under_djan
 
 
 @pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
-@pytest.mark.parametrize("view", ["write_in_a_thread", "expire_soon"])
+@pytest.mark.parametrize("view", ["write_in_a_thread", "expire_soon", "write_and_fail"])
 @pytest.mark.parametrize(
     "store", ["expiry in two classes", "age from the database", "model from the database"]
 )
@@ -151,50 +151,77 @@ async def test_a_method_of_the_project_that_may_block_runs_as_under_django(
 @pytest.mark.parametrize(
     "store", ["model of a function", "model of the instance", "model of the class"]
 )
-async def test_a_store_that_names_its_model_needs_no_thread(session_env, store, cookie):
+async def test_a_session_with_a_model_of_the_project_is_saved_in_the_thread(
+    session_env, store, cookie
+):
     # when
     ours, django_s = await served("write", store=store, cookie=cookie)
     # then
     assert ours.visible == django_s.visible
-    assert ours.answer.hops == 0
+    assert ours.answer.hops > 0
 
 
-async def test_the_model_is_not_asked_for_when_nothing_is_saved(session_env):
-    # when
+@pytest.mark.parametrize("view", ["nothing", "write", "write_and_fail"])
+async def test_the_model_of_the_project_is_not_asked_for_on_the_loop(session_env, view):
+    # when: the session is new, so that the view reads no row
     ours, django_s = await served(
-        "nothing", store="model from the database", cookie=False, SESSION_SAVE_EVERY_REQUEST=True
+        view, store="model not on the loop", cookie=False, SESSION_SAVE_EVERY_REQUEST=True
     )
     # then
     assert ours.visible == django_s.visible
-    assert ours.answer.messages[0]["status"] == 200
+    assert ours.answer.error == ""
 
 
+async def test_a_manager_of_the_project_reads_a_session_that_the_view_did_not(session_env):
+    # when
+    ours, django_s = await served(
+        "nothing", store="model with a manager", SESSION_SAVE_EVERY_REQUEST=True
+    )
+    # then
+    assert ours.visible == django_s.visible
+    assert "Max-Age=60" in str(ours.answer.cookies)
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["synchronous", "async"])
 @pytest.mark.parametrize(
-    ("is_async", "expected", "in_thread"),
-    [
-        pytest.param(False, [("committed", True)], True, id="synchronous"),
-        pytest.param(True, ["async"], False, id="async"),
-    ],
+    ("fails", "expected", "in_the_row"),
+    [(False, [("committed", True)], "written"), (True, [], "stored")],
+    ids=["returns", "raises"],
 )
 async def test_a_receiver_of_the_project_runs_in_the_transaction_of_the_save(
-    session_env, is_async, expected, in_thread
+    session_env, is_async, fails, expected, in_the_row
 ):
+    # given
+    seen = []
     # when
-    with receiver(is_async=is_async) as seen:
-        ours = await serve("ours", "write", store="plain", cookie=True)
-    # then: Django's `on_commit()` waits for the session
-    assert seen[-1:] == expected
-    assert (ours.answer.hops > 0) == in_thread
+    ours = await serve(
+        "ours",
+        "write",
+        store="plain",
+        cookie=True,
+        during=receiver(seen, is_async=is_async, fails=fails),
+    )
+    # then: Django's `on_commit()` waits for the session, and is dropped with it
+    assert seen == expected
+    assert ours.answer.hops > 0
+    assert ours.row[0] == {"k": in_the_row}
 
 
 @pytest.mark.parametrize("signal", [pre_init, post_init], ids=["pre_init", "post_init"])
 async def test_an_async_receiver_of_a_new_instance_runs_in_the_thread(session_env, signal):
-    # when: the session is new, so that no row is read on the event loop
-    with receiver(is_async=True, signal=signal) as seen:
-        ours = await serve("ours", "write", store="plain", cookie=False)
+    # given
+    seen = []
+    # when: the session is new, so that the view reads no row
+    ours = await serve(
+        "ours",
+        "write",
+        store="plain",
+        cookie=False,
+        during=receiver(seen, is_async=True, signal=signal),
+    )
     # then
     assert ours.answer.messages[0]["status"] == 200
-    assert "async" in seen
+    assert seen == [("committed", False)]
 
 
 async def test_the_router_is_asked_for_the_model_of_the_store(session_env):
@@ -204,13 +231,24 @@ async def test_the_router_is_asked_for_the_model_of_the_store(session_env):
     assert asked["ours"] == asked["django"] == ("Session", "Proxied")
 
 
-@pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
-@pytest.mark.parametrize("view", ["write", "new_key", "expire_soon"])
-async def test_the_cookie_names_the_row_and_has_its_date(session_env, view, cookie):
+@pytest.mark.parametrize(
+    ("view", "cookie", "expected"),
+    [
+        ("write", True, "written"),
+        ("write", False, "written"),
+        ("new_key", True, "stored"),
+        ("new_key", False, "None"),
+        ("expire_soon", True, "stored"),
+        ("expire_soon", False, "None"),
+    ],
+)
+async def test_the_next_request_reads_the_session_with_the_cookie(
+    session_env, view, cookie, expected
+):
     # when
     ours, django_s = await served(view, cookie=cookie)
     # then
-    assert ours.names_a_row is True
+    assert ours.read_next == django_s.read_next == expected
     assert ours.expires == django_s.expires != ""
 
 

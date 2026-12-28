@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 
@@ -11,11 +12,15 @@ from tests.support.sessions.live import empty_table
 
 
 @pytest.fixture
-async def session_env(readonly_db: None, lifecycle_configured: None) -> AsyncIterator[None]:
-    """A configured registry and an empty session table, which is no part of the seed; it is emptied again once
-    the drivers are closed, so that none of them holds a lock on it."""
-    await empty_table()
-    prepare_registry()
-    yield
-    await release_drivers()
-    await empty_table()
+async def session_env(
+    seeded_db: None, lifecycle_configured: None, django_db_blocker: Any
+) -> AsyncIterator[None]:
+    """A configured registry and an empty session table. Tests may write to that table only: it is no part of the seed,
+    so that ``writable_db`` would restore all the others for nothing. It is emptied again once the drivers are closed, so
+    that none of them holds a lock on it."""
+    with django_db_blocker.unblock():
+        await empty_table()
+        prepare_registry()
+        yield
+        await release_drivers()
+        await empty_table()

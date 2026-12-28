@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=6a9d8e348afb -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=1623fe4825ea -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -26,13 +26,17 @@ async def add_to_cart(request, pk):
 
 - async 뷰에서는 **`a`가 붙은 메서드를 쓴다**: `aget()`, `aset()`, `apop()`, `aset_expiry()`, `acycle_key()`, `aflush()`. `request.session["cart"]`는 세션을 로드해야
   할 때 `SynchronousOnlyOperation`을 낸다. Django의 엔진도 같다.
-- **블록 안에서 저장한 세션은 그 블록에 속한다.** 하지만 롤백해도 `request.session`은 바뀌지 않는다. 변경한 내용이 그대로 남아 요청이 끝날 때 저장된다.
-  `acycle_key()`나 [로그인](authentication-KO.md) 뒤에는 새 키도 남는데, 그 행은 사라졌으므로 상태 400으로 응답한다. 둘 다 Django의 엔진도 같다.
+- **블록 안에서 저장한 세션은 그 블록에 속한다.** `await request.session.asave()`가 그 예다. `aset()`만으로는 아무것도 쓰지 않는다. 변경한 내용은 요청이 끝날 때 저장되며,
+  롤백해도 `request.session`은 바뀌지 않으므로 블록을 롤백했어도 저장된다. 블록 안의 `acycle_key()`나 방문자의 [로그인](authentication-KO.md)으로 세션이 새 키를 받았다면 그 키의 행은 사라졌으므로,
+  요청이 끝날 때 저장하면 상태 400으로 응답한다. 둘 다 Django의 엔진도 같다.
   [세션을 다시 연다](#롤백한-뒤).
 - **클라이언트가 연결을 끊으면** 요청이 취소되고, 아직 커밋되지 않은 세션 저장도 함께 취소된다. 그때 행에는 이전 데이터가 남는다.
-- **시그널.** 세션 모델에 `pre_save`나 `post_save`의 동기 리시버, 또는 `pre_init`이나 `post_init`의 리시버가 있으면(모든 모델에 연결한 리시버도 포함) 요청이 끝날 때 세션을 스레드에서 저장한다. 그래야 리시버가 저장과
-  같은 트랜잭션에서 실행된다. `await request.session.asave()`에서는 다른 [`asave()`](writing-KO.md)와 마찬가지로 Django의 연결에서, 트랜잭션 밖에서 실행되고,
-  Django ORM으로 쓰면 `TransactionEscapeError`를 낸다.
+- **시그널.** 세션 모델에 `pre_save`, `post_save`, `pre_init`, `post_init`의 리시버가 있으면(모든 모델에 연결한 리시버도 포함) Django의 엔진처럼 요청이 끝날 때 세션을 스레드에서
+  저장한다. `await request.session.asave()`에서는 다음과 같다.
+  - `pre_save`와 `post_save`의 리시버는 다른 [`asave()`](writing-KO.md)에서처럼 Django의 연결에서, 저장의 트랜잭션 밖에서 실행된다. Django ORM으로 쓰면
+    `TransactionEscapeError`를 내고, Django의 `on_commit()`은 세션을 기다리지 않는다.
+  - `pre_init`과 `post_init`은 그 트랜잭션보다 먼저, 인스턴스를 만들 때 보내며, 세션을 읽거나 지울 때도 보낸다. 동기 리시버는 이벤트 루프에서 실행되므로 Django ORM으로 쿼리하면
+    `SynchronousOnlyOperation`을 낸다. async 리시버가 있으면 `NotImplementedError`를 낸다. 그런 프로젝트는 Django의 엔진을 쓴다.
 - **메시지와 `CSRF_USE_SESSIONS`**는 여전히 스레드에서 Django의 연결로 세션을 쓴다.
 - `await request.auser()`는 사용자가 [Asyncopation의 인증 백엔드](authentication-KO.md)로 로그인했어야 우리 연결로 읽는다. 아니면 Django ORM으로 읽는다.
 - `manage.py clearsessions`는 전과 같이 동작한다. async 코드에서는 `await SessionStore.aclear_expired()`를 쓴다.
@@ -41,7 +45,8 @@ async def add_to_cart(request, pk):
 
 ## 롤백한 뒤
 
-저장되어 있는 세션으로 돌아가려면 세션을 다시 연다. 블록 전에 바꾸고 저장하지 않은 내용도 사라지므로, 그런 변경은 블록 전에
+저장되어 있는 세션으로 돌아가려면 세션을 다시 연다. 이때 되돌아오는 것은 세션의 데이터와 키뿐이다. 블록 안에서 로그인했다면 `request.user`와 `request.auser()`는 여전히 로그인한
+사용자를 돌려준다. 블록 전에 바꾸고 저장하지 않은 내용도 사라지므로, 그런 변경은 블록 전에
 `await request.session.asave()`로 저장한다.
 
 ```python
@@ -86,19 +91,22 @@ class SessionStore(DatabaseSession):
 
 - 동기 메서드를 오버라이드한 클래스가 async 메서드를 직접 정의하지 않았거나, 그 클래스가 상속 목록에서 우리 클래스 뒤에 있고 우리 클래스에 그 async 메서드가 있다.
 - `get_session_cookie_age()`나 `encode()`처럼 async 메서드가 따로 없는 메서드를 오버라이드했다.
-- 모델이 [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이 `save()`를 오버라이드했거나, `save_base()`처럼 그 안의 단계를 오버라이드했다.
-- `get_model_class()`가 데이터베이스를 조회한다.
+- 예제처럼 `get_model_class()`나 `model`로 직접 만든 세션 모델을 쓴다.
+- 모델에 위 [시그널](#알아둘-점) 가운데 하나의 리시버가 있다.
+
+async 메서드는 `await request.session.asave()`와 세션을 읽을 때 쓰인다. 읽기는 모델 매니저의 QuerySet에서 시작하므로 매니저 자체의 `get()`은 호출되지 않는다. QuerySet 클래스에
+정의한다([방법](reading-KO.md#count나-get을-오버라이드한-queryset-클래스)).
 
 `create_model_instance()`와 그 async 메서드는 다른 클래스가 아니라 `self.model`의 인스턴스를 돌려줘야 한다.
 
-`await request.session.asave()`는 Django에서처럼 동기 메서드를 쓰지 않으며, 그런 모델은 거부한다.
+`await request.session.asave()`는 Django에서처럼 동기 메서드를 쓰지 않는다. [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이 `save()`를 오버라이드했거나 `save_base()`처럼 그 안의
+단계를 오버라이드한 모델은 거부한다.
 
 ## 테스트에서
 
 `RollbackTestCase`는 세션도 롤백한다. `self.async_client`는 요청의 세션을 테스트의 트랜잭션에서 저장한다. `rolled_back()`에서는 `asyncopation.testing.AsyncClient`를
 쓴다. Django의 클라이언트는 Django의 연결로 저장하므로 거기서 `TransactionEscapeError`를 낸다([테스트](testing-KO.md)).
-[직접 만든 엔진](#직접-만드는-세션-엔진) 때문에 스레드에서 저장해야 하는 세션도 같은 오류를 낸다. 시그널 때문이라면 여기서는 스레드에서 저장하지 않으며, 리시버는 다른 `asave()`에서처럼 실행된다.
-`pre_init`이나 `post_init`의 async 리시버는 그렇게 실행할 수 없어 `RuntimeError`를 낸다.
+[직접 만든 엔진](#직접-만드는-세션-엔진)의 메서드 때문에 스레드에서 저장해야 하는 세션도 같은 오류를 낸다. 모델이나 시그널 때문이라면 여기서는 스레드가 아니라 `asave()`로 저장한다.
 
 **이 엔진과 async 뷰를 Django의 `TestCase`로 테스트할 수는 없다.** `self.client.force_login(user)`나 `self.client.session`이 저장한 세션은 Django 연결의 열린 트랜잭션에
 있다. async 뷰는 우리 연결에서 세션을 읽으므로 찾지 못하고, 사용자는 익명이 된다. `asyncopation.configure()`를 부르기 전이면 뷰가 `ImproperlyConfigured`를 낸다.

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=3bbe526751c2 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=7c5ef0ed41bd -->
 # 설정
 
 ## 설치
@@ -49,7 +49,7 @@ Django의 security, common, CSRF, X-Frame-Options, CSP, session, authentication,
 
 `asgiref`가 3.13이나 3.14가 아니면 Asyncopation의 릴리스가 지원할 때까지 Django처럼 모든 요청이 스레드를 쓴다.
 
-추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다.
+추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다. `settings.MIDDLEWARE`를 읽으면 언제나 직접 쓴 값이 나온다.
 
 스크립트와 테스트는 `await asyncopation.setup()`과 `await asyncopation.close(timeout=10)`을 직접 호출한다. `setup()` 이전에 데이터베이스를 사용하면(쿼리 경로, 예: `alist()`) 풀이 지연 방식으로 한 번 열리며, lifespan 래퍼 사용을 권장하는 경고가 로그에 남는다. `setup()`은 엔진이 지원되는 모든 데이터베이스(`django.db.backends.postgresql`, MySQL과 MariaDB를 함께 맡는 `django.db.backends.mysql`, `django.db.backends.oracle`)를 열고 나머지는 건너뛴다.
 

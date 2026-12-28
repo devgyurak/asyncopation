@@ -52,7 +52,7 @@ authentication and message middlewares on the event loop. `MIDDLEWARE` stays as 
 With an `asgiref` other than 3.13 and 3.14 every request gets its thread, as under Django, until a release of Asyncopation supports it.
 
 A package that hooks the loading of middlewares, such as a tracing one, sees `asyncopation._django.middleware.…` instead of
-Django's paths.
+Django's paths. Whoever reads `settings.MIDDLEWARE` gets what you wrote there.
 
 Scripts and tests call `await asyncopation.setup()` and `await asyncopation.close(timeout=10)`
 themselves. Using a database before `setup()` (the query path, e.g. `alist()`) opens its pool once, lazily, with a logged

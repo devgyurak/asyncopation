@@ -25,13 +25,17 @@ handler the engine works too, but this save runs in a thread, on Django's connec
 
 - **Use the methods with an `a`** in async views: `aget()`, `aset()`, `apop()`, `aset_expiry()`, `acycle_key()`, `aflush()`. `request.session["cart"]` raises
   `SynchronousOnlyOperation` when it has to load the session, as with Django's engine.
-- **A session that is saved in a block belongs to it**, but a rollback does not change `request.session`. It keeps the changes and saves them at the end of the
-  request. After an `acycle_key()` or a [login](authentication.md) it also keeps the new key, whose row is gone, and the answer has status 400. Both are so with Django's
+- **A session that is saved in a block belongs to it**, with `await request.session.asave()` for example. `aset()` alone writes nothing: the end of the request saves
+  the change, also when the block was rolled back, because a rollback does not change `request.session`. If the block gave the session a new key, with
+  `acycle_key()` or the [login](authentication.md) of a visitor, the row of that key is gone, and a save at the end of the request answers with status 400. Both are so with Django's
   engine: [open the session again](#after-a-rollback).
 - **A client that disconnects** cancels the request, and with it a save of the session that is not committed yet. The row then keeps its old data.
-- **Signals.** Has the session model a synchronous receiver of `pre_save` or `post_save`, or any receiver of `pre_init` or `post_init`, also one that is connected for all models, the
-  session is saved in a thread at the end of the request, so that the receiver runs in the transaction of the save. In `await request.session.asave()` it runs as in every [`asave()`](writing.md): on
-  Django's connection, outside of the transaction, and a write with Django's ORM raises `TransactionEscapeError`.
+- **Signals.** If the session model has a receiver of `pre_save`, `post_save`, `pre_init` or `post_init`, also one that is connected for all models, the session is saved in a thread at
+  the end of the request, as with Django's engine. In `await request.session.asave()`:
+  - receivers of `pre_save` and `post_save` run as in every [`asave()`](writing.md): on Django's connection, outside of the transaction of the save. A write with Django's ORM raises
+    `TransactionEscapeError`, and an `on_commit()` of Django does not wait for the session.
+  - `pre_init` and `post_init` are sent while the instance is made, before that transaction, also when a session is read or deleted. A synchronous receiver runs on the event loop, where a query
+    with Django's ORM raises `SynchronousOnlyOperation`. An async one raises `NotImplementedError`: use Django's engine if your project has one.
 - **Messages and `CSRF_USE_SESSIONS`** still use the session in a thread, on Django's connection.
 - `await request.auser()` reads the user with Django's ORM, unless the user logged in with the [authentication backend of Asyncopation](authentication.md).
 - `manage.py clearsessions` works as before. In async code: `await SessionStore.aclear_expired()`.
@@ -40,7 +44,8 @@ handler the engine works too, but this save runs in a thread, on Django's connec
 
 ## After a rollback
 
-To go back to the session as it is stored, open it again. Changes from before the block that were not saved are lost too: save them with
+To go back to the session as it is stored, open it again. That brings back its data and its key only: after a login in the block, `request.user` and `request.auser()` still give the
+user who logged in. Changes from before the block that were not saved are lost too: save them with
 `await request.session.asave()` before the block.
 
 ```python
@@ -85,19 +90,23 @@ The end of the request saves the session in a thread, with the synchronous metho
 
 - a class overrides a synchronous method and does not define the async one itself, or it is behind ours in the bases and our class has that async method;
 - a class overrides a method that has no async one, such as `get_session_cookie_age()` or `encode()`;
-- the model overrides `save()` without an [`asave()`](writing.md#models-that-override-save), or a step of it such as `save_base()`;
-- `get_model_class()` queries the database.
+- the session has a model of your own, with `get_model_class()` or `model`, as in the example;
+- the model has a receiver of one of the [signals](#what-to-know).
+
+Your async methods are used by `await request.session.asave()` and by reads. These start from the QuerySet of the model's manager: a `get()` of the manager itself is not called, so
+define it on the QuerySet class ([how](reading.md#queryset-classes-with-their-own-count-or-get)).
 
 `create_model_instance()` and its async twin return an instance of `self.model`, not of another class.
 
-`await request.session.asave()` does not use your synchronous methods, as in Django, and refuses such a model.
+`await request.session.asave()` does not use your synchronous methods, as in Django, and refuses a model that overrides `save()` without an [`asave()`](writing.md#models-that-override-save),
+or a step of it such as `save_base()`.
 
 ## In tests
 
 `RollbackTestCase` rolls sessions back too. Its `self.async_client` saves the session of a request in the transaction of the test. With `rolled_back()` use
 `asyncopation.testing.AsyncClient`, because Django's client saves on Django's connection, which raises `TransactionEscapeError` there ([testing](testing.md)).
-A session that would be saved in a thread because of [your own engine](#a-session-engine-of-your-own) raises it too. Because of a signal it is not saved in a thread here: the receivers run
-as in every `asave()`. An async receiver of `pre_init` or `post_init` cannot, and raises `RuntimeError`.
+A session that would be saved in a thread because of the methods of [your own engine](#a-session-engine-of-your-own) raises it too. Because of its model or a signal it is not saved in a
+thread here, but with `asave()`.
 
 **Django's `TestCase` does not work with this engine and async views.** The session that `self.client.force_login(user)` or `self.client.session` saves is in the open
 transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous. Before `asyncopation.configure()` the view raises

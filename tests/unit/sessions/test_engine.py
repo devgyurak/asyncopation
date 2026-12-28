@@ -1,7 +1,10 @@
 """The session engine without a database (ADR-0026): what it takes from Django, and when it is saved on the loop."""
 
+from unittest import mock
+
 import pytest
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
+from django.contrib.sessions.models import Session
 from django.db.models import signals
 from django.utils import timezone
 
@@ -19,6 +22,7 @@ from tests.support.sessions.engine import (
     patched,
 )
 from tests.support.sessions.requests import receiver
+from tests.support.sessions.site import STORES, ShortLived
 
 
 def test_a_session_of_django_can_be_read_by_ours_and_the_other_way_round():
@@ -102,6 +106,28 @@ def test_code_of_django_is_known_by_its_file(file, expected):
     known = is_code_of_django(code, "core/handlers/base.py")
     # then
     assert known is expected
+
+
+@pytest.mark.parametrize("method", ["asave", "acreate"])
+@pytest.mark.parametrize("store", ["model with a save()", "model with a save_base()"])
+async def test_a_model_that_asave_refuses_gives_no_key(store, method):
+    # given
+    session = STORES[store]["ours"]()
+    # when
+    with pytest.raises(NotImplementedError):
+        await getattr(session, method)()
+    # then
+    assert session.session_key is None
+
+
+def test_a_manager_that_the_project_puts_on_django_s_model_is_not_left_out():
+    # given
+    session = SessionStore("k" * 32)
+    # when
+    with mock.patch.object(Session, "objects", ShortLived.objects):
+        on_the_loop = may_save_on_the_loop(session)
+    # then
+    assert (on_the_loop, may_save_on_the_loop(session)) == (False, True)
 
 
 def test_the_engine_is_imported_before_the_sessions_app_is_installed():

@@ -60,6 +60,18 @@ class SyncBelow(InMemory):
         super().save(must_create)
 
 
+class ModifiedIsAProperty(OurStore):
+    """What Django's store has as an attribute of the instance, the project computes."""
+
+    @property
+    def modified(self) -> bool:
+        return True
+
+    @modified.setter
+    def modified(self, value: bool) -> None:
+        pass
+
+
 class PrivateSync(OurStore):
     def _get_session_from_db(self) -> Any:
         return super()._get_session_from_db()
@@ -137,6 +149,7 @@ PROJECT_STORES: dict[tuple[str, bool], Any] = {
     ("a private synchronous method", False): PrivateSync,
     ("a synchronous mixin", False): STORES["sync override"]["ours"],
     ("a model with a save()", True): STORES["model with a save()"]["ours"],
+    ("an attribute as a property", False): ModifiedIsAProperty,
     ("Django's store", False): DjangoStore,
     ("no session", False): type(None),
 }

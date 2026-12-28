@@ -37,7 +37,8 @@ ADR-0016 ([Django's own connection inside an open block](adr/0016-django-connect
 check in front of every statement of Django's connections (`_django.guard` hooks it in through `connection_created`,
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
 lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. In tests an alias that `rolled_back()` holds, and those of a `RollbackTestCase`
-class, count like one with an open block, in the whole process (ADR-0025 Decision 8). It originates no statement
+class, count like one with an open block, in the whole process (ADR-0025 Decision 8);
+there the session store refuses that synchronous code loads or deletes a session (`refuse_session_use()`, ADR-0026 Decision 4). It originates no statement
 and reads no `django.db.connections`.
 ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118): the materializer builds the
 instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field

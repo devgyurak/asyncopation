@@ -23,7 +23,12 @@ from asyncopation.connection.executor import block_open
 from asyncopation.connection.statements import statement_kind, table_read
 from asyncopation.errors import TransactionEscapeError, TransactionEscapeWarning
 
-__all__ = ["allow_django_connection", "as_if_in_a_block", "install"]
+__all__ = [
+    "allow_django_connection",
+    "as_if_in_a_block",
+    "install",
+    "refuse_session_use",
+]
 
 
 class _Permit:
@@ -112,11 +117,30 @@ def install() -> None:
     dg.wrap_statements(_checked)
 
 
+def _is_permitted() -> bool:
+    return any(permit.valid for permit in _permits.get())
+
+
+def refuse_session_use(manager: Any, what: str) -> None:
+    """Before synchronous code loads or deletes a session of ``asyncopation.sessions.db`` through ``manager``. In a test
+    that rolls back it would not find the row, and Django's store takes that for an answer: it goes on with a new
+    session, or leaves the row there."""
+    if not registry.rolled_back:
+        return  # the router of the project is not asked
+    alias = manager.db
+    if registry.is_rolled_back(alias) and not _is_permitted():
+        raise TransactionEscapeError(
+            f"Synchronous code was about to {what} a session on Django's own connection to {alias!r}, in a test with"
+            " rolled_back() or RollbackTestCase. It does not see the sessions of the test. Use the async methods of the"
+            " session; what `await request.session.aget(...)` loaded before, synchronous code can read and change"
+        )
+
+
 def _checked(
     execute: Callable[..., Any], sql: Any, params: Any, many: bool, context: dict[str, Any]
 ) -> Any:
     alias = context["connection"].alias
-    if _in_a_transaction(alias) and not any(permit.valid for permit in _permits.get()):
+    if _in_a_transaction(alias) and not _is_permitted():
         _check(sql, alias)
     return execute(sql, params, many, context)
 

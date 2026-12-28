@@ -2,8 +2,9 @@
 connections (ADR-0026 Decisions 1 and 6).
 
 The rows, the cookies and the session data are Django's, so a project can change to this engine and back while its
-sessions go on. The synchronous methods are Django's too. The class must keep the name ``SessionStore``: the salt of
-the signature contains it. It has no ``__init__``, so that the middleware creates it on the event loop.
+sessions go on. The synchronous methods are Django's too, but a test that rolls back refuses their load and
+delete. The class must keep the name ``SessionStore``: the salt of the signature contains it. It has no ``__init__``, so that the middleware
+creates it on the event loop.
 """
 
 # Ported from django/contrib/sessions/backends/db.py::SessionStore._aget_session_from_db, SessionStore.aexists, SessionStore.asave, SessionStore.adelete, SessionStore.aclear_expired @ 6.1.4
@@ -26,10 +27,12 @@ from asyncopation._django.sessions import (
     saves_on_the_loop,
     timezone,
 )
+from asyncopation.connection.django_guard import refuse_session_use
 from asyncopation.deletion import adelete
 from asyncopation.query import aq
 from asyncopation.transaction import async_atomic
 from asyncopation.writes import asave
+from asyncopation.writes.api import refuse_model
 
 __all__ = ["SessionStore"]
 
@@ -38,6 +41,15 @@ __all__ = ["SessionStore"]
 class SessionStore(DjangoSessionStore):
     """Django's ``SessionStore`` of ``django.contrib.sessions.backends.db``. A subclass that overrides a synchronous
     method, ``create_model_instance()`` for example, defines the async one beside it."""
+
+    def _get_session_from_db(self) -> Any:
+        refuse_session_use(self.model.objects, "load")
+        return super()._get_session_from_db()
+
+    def delete(self, session_key: str | None = None) -> None:
+        if session_key is not None or self.session_key is not None:
+            refuse_session_use(self.model.objects, "delete")
+        super().delete(session_key)
 
     async def _aget_session_from_db(self) -> Any:
         refuse_async_init_receivers(self.model)
@@ -54,13 +66,19 @@ class SessionStore(DjangoSessionStore):
     async def aexists(self, session_key: str) -> bool:
         return await aq(self.model.objects.filter(session_key=session_key)).aexists()
 
+    def _refuse_to_save(self) -> None:
+        """What ``asave()`` of the row raises, before the session gets a key: a later save would otherwise update a row
+        that does not exist."""
+        refuse_async_init_receivers(self.model)
+        refuse_model(self.model, "asave()")
+
     async def acreate(self) -> None:
-        refuse_async_init_receivers(self.model)  # before the session gets a key
+        self._refuse_to_save()
         await super().acreate()
 
     async def asave(self, must_create: bool = False) -> None:
         """See save(). A block of its own, so a savepoint inside an open ``async_atomic()``."""
-        refuse_async_init_receivers(self.model)
+        self._refuse_to_save()
         if self.session_key is None:
             return await self.acreate()
         data = await self._aget_session(no_load=must_create)

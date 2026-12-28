@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=9ed70d31dbfb -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=ffd6b9f193fb -->
 # 설정
 
 ## 설치
@@ -42,7 +42,7 @@ Django의 security, common, CSRF, X-Frame-Options, CSP, session, authentication,
 그대로 둔다. 다음과 같은 요청에서는 스레드를 다시 쓴다.
 
 - 동기 뷰, 스트리밍이나 파일 응답, 업로드된 파일, `FILE_UPLOAD_MAX_MEMORY_SIZE`보다 큰 본문
-- Django ORM의 쿼리, 저장되는 세션(`SESSION_SAVE_EVERY_REQUEST`면 매번. [`asyncopation.sessions.db`](sessions-KO.md)의 세션은 예외), 메시지, CSRF 검사(POST, PUT, PATCH, DELETE.
+- Django ORM의 쿼리, 저장되는 세션(`SESSION_SAVE_EVERY_REQUEST`면 매번. [직접 만든 부분](sessions-KO.md#세션을-스레드에서-저장하는-경우)이 없는 [`asyncopation.sessions.db`](sessions-KO.md)의 세션은 예외), 메시지, CSRF 검사(POST, PUT, PATCH, DELETE.
   `CSRF_USE_SESSIONS`면 모든 요청)
 - Memcached나 Redis처럼 자기 `close()`가 있는 캐시 백엔드를 사용한 요청, 직접 만든 세션 엔진이나 메시지 저장소
 - 동기이거나 `MiddlewareMixin`만 상속한 다른 미들웨어, 직접 만들었거나 패키지에 있는 `request_started` / `request_finished` 리시버

@@ -11,7 +11,7 @@ from unittest import mock
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.core.handlers import base
 
-from asyncopation._django.sessions import DjangoSessionStore
+from asyncopation._django.sessions import DjangoSessionStore, saves_on_the_loop
 from asyncopation.sessions.db import SessionStore as OurStore
 from tests.support.asgi import site
 from tests.support.asgi.run import SESSIONS, Answer, answer
@@ -32,8 +32,9 @@ def coroutines_with_a_thread(store: Any) -> list[str]:
     ]
 
 
+@saves_on_the_loop
 class InMemory(OurStore):
-    """Both halves of the methods that a request with a new session calls."""
+    """In the place of our store: both halves of the methods that a request with a new session calls."""
 
     def exists(self, session_key: str) -> bool:
         return False
@@ -102,7 +103,7 @@ class InFrontOfAModel(OurStore, ExistingModel):
     """Our class does not define ``acreate_model_instance()``, so the one of the project runs."""
 
 
-# (name, whether it is saved on the loop) -> the class
+# (name, whether a test that rolls back saves it with its async methods) -> the class
 PROJECT_STORES: dict[tuple[str, bool], Any] = {
     ("our store", True): OurStore,
     ("both methods", True): InMemory,
@@ -111,18 +112,18 @@ PROJECT_STORES: dict[tuple[str, bool], Any] = {
     ("a method without a twin", False): Unrelated,
     ("a constant", True): Constant,
     ("two layers, one without a twin", False): STORES["expiry in two classes"]["ours"],
-    ("a model with a save_base()", False): STORES["model with a save_base()"]["ours"],
+    ("a model with a save_base()", True): STORES["model with a save_base()"]["ours"],
     ("both behind ours", True): InFrontOfAModel,
     ("both behind ours, hidden", False): InFrontOfBoth,
     ("a synchronous method behind ours", False): STORES["in front of an existing store"]["ours"],
-    ("a model as an attribute", False): STORES["model as an attribute"]["ours"],
-    ("a model of the class", False): STORES["model of the class"]["ours"],
-    ("a model with a manager", False): STORES["model with a manager"]["ours"],
+    ("a model as an attribute", True): STORES["model as an attribute"]["ours"],
+    ("a model of the class", True): STORES["model of the class"]["ours"],
+    ("a model with a manager", True): STORES["model with a manager"]["ours"],
     ("a mixin with both", True): STORES["async override"]["ours"],
     ("the synchronous method in front", False): SyncBelow,
     ("a private synchronous method", False): PrivateSync,
     ("a synchronous mixin", False): STORES["sync override"]["ours"],
-    ("a model with a save()", False): STORES["model with a save()"]["ours"],
+    ("a model with a save()", True): STORES["model with a save()"]["ours"],
     ("Django's store", False): DjangoStore,
     ("no session", False): type(None),
 }

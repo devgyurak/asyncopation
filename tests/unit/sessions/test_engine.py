@@ -37,14 +37,26 @@ def test_no_async_method_of_the_store_uses_a_thread():
 
 
 @pytest.mark.parametrize(("name", "expected"), sorted(PROJECT_STORES))
-def test_a_store_is_saved_on_the_loop_only_when_nothing_is_left_out(name, expected):
+def test_a_store_is_saved_on_the_loop_only_when_it_is_ours(name, expected):
     # when
     on_the_loop = may_save_on_the_loop(in_use(PROJECT_STORES[name, expected]))
+    # then
+    assert on_the_loop is (
+        name in ("our store", "both methods")
+    )  # the second one is marked as ours
+
+
+@pytest.mark.parametrize(("name", "expected"), sorted(PROJECT_STORES))
+def test_a_test_that_rolls_back_leaves_no_method_of_a_store_out(name, expected):
+    # when
+    on_the_loop = may_save_on_the_loop(in_use(PROJECT_STORES[name, expected]), in_a_test=True)
     # then
     assert on_the_loop is expected
 
 
-@pytest.mark.parametrize("method", ["aload", "asave", "adelete", "aflush", "aclear_expired"])
+@pytest.mark.parametrize(
+    "method", ["aload", "asave", "acreate", "adelete", "aflush", "aclear_expired"]
+)
 @pytest.mark.parametrize("name", ["pre_init", "post_init"])
 async def test_an_async_receiver_of_a_new_instance_is_refused_with_its_name(name, method):
     # given
@@ -57,6 +69,20 @@ async def test_an_async_receiver_of_a_new_instance_is_refused_with_its_name(name
         await getattr(session, method)()
     # then
     assert f"Session has an async receiver of {name}" in str(refused.value)
+
+
+@pytest.mark.parametrize("method", ["asave", "acreate"])
+async def test_a_refused_session_gets_no_key(method):
+    # given
+    session = SessionStore()
+    # when
+    with (
+        receiver([], is_async=True, signal=signals.post_init),
+        pytest.raises(NotImplementedError),
+    ):
+        await getattr(session, method)()
+    # then: a later save would otherwise update a row that does not exist
+    assert session.session_key is None
 
 
 def test_the_engine_is_imported_before_the_sessions_app_is_installed():

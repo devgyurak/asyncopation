@@ -58,7 +58,7 @@ Option C.
    - Session: `process_response` when the session was modified or `SESSION_SAVE_EVERY_REQUEST` is set; `process_request` when
      the engine's `__init__` is not Django's.
      *Amended 2026-12-28 (#159, PR #171): a session of `asyncopation.sessions.db` is saved on the event loop, in a port of `process_response`, unless
-     a subclass overrides a synchronous method only, the project has a session model of its own or a receiver of its signals, or a package wrapped the method ([ADR-0026](0026-authentication-and-sessions.md) Decision 7);*
+     the engine, the model, the serializer or a receiver is the project's, or a package wrapped the method; the middleware is async only, and `process_response` runs in the thread for an engine with an `is_empty()` of its own ([ADR-0026](0026-authentication-and-sessions.md) Decision 7);*
    - Message: `process_response` when messages were added or read; both methods when the storage is not one of Django's.
 3. **Signals and `close()`.** `ASGIHandler.handle` is ported. The receivers Django connects itself are not called when
    there is nothing for them to do; `response.close()` then only closes the request and resets the URLconf. All of these
@@ -100,8 +100,8 @@ Option C.
   package that hooks `load_middleware` and another thread. A handler is created once, when the server imports `asgi.py`. If
   two are created at once in two threads, the setting ends as the project wrote it, but one of them may have loaded Django's
   classes: it is slower, not wrong.
-  *Amended 2026-12-28 (#159, PR #171): neither is so any more. Everybody reads what the project wrote, and a handler that finds the setting put back by another loads
-  again, ten times at most. For the test client of ADR-0026, Django's session middleware would be wrong and not only slower.*
+  *Amended 2026-12-28 (#159, PR #171): neither is so any more. Everybody reads what the project wrote, and a handler that finds the setting put back by another starts
+  again before it makes a middleware, ten times at most. Then it warns and takes Django's classes. For the test client of ADR-0026, Django's session middleware would be wrong and not only slower.*
 - A request that needs its thread for one thing makes the same calls into it as under Django for the signals and
   `response.close()`.
 - An application that is itself served inside asgiref's `ThreadSensitiveContext` or `async_to_sync` shares one thread among

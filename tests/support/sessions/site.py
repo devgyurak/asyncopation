@@ -11,6 +11,7 @@ from django.contrib.sessions.backends.base import SessionBase
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.contrib.sessions.backends.signed_cookies import SessionStore as CookieStore
 from django.contrib.sessions.models import Session
+from django.core.signing import JSONSerializer
 from django.db.models import Manager, Model
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
@@ -239,6 +240,32 @@ class ShortLived(Session):
         app_label = "sessions"
 
 
+class ModelOnTheInstance:
+    """``model`` is a cached property of Django's store, so that it can be set."""
+
+    def __init__(self, session_key: str | None = None) -> None:
+        super().__init__(session_key)  # ty: ignore[too-many-positional-arguments]
+        self.model = ShortLived
+
+
+class NotOnTheLoop(JSONSerializer):
+    """A serializer of the project that needs a thread. Django reads a session whose ``loads()`` fails as empty."""
+
+    def loads(self, data: bytes) -> Any:
+        if asyncio._get_running_loop() is not None:
+            raise RuntimeError("on the event loop")
+        return super().loads(data)
+
+
+class AskedInTheThread(CookieStore):
+    """An engine of the project that needs a thread also for a session that did not change."""
+
+    def is_empty(self) -> bool:
+        if asyncio._get_running_loop() is not None:
+            raise RuntimeError("on the event loop")
+        return super().is_empty()
+
+
 class ModelOfAFunction:
     @staticmethod
     def get_model_class() -> type[Model]:
@@ -300,6 +327,14 @@ STORES: dict[str, dict[str, type[SessionBase]]] = {
     "model with a manager": {
         "ours": type("SessionStore", (OurStore,), {"model": ShortLived}),
         "django": type("SessionStore", (DjangoStore,), {"model": ShortLived}),
+    },
+    "model on the instance": {
+        "ours": _named(ModelOnTheInstance, OurStore),
+        "django": _named(ModelOnTheInstance, DjangoStore),
+    },
+    "asked in the thread": {
+        "ours": type("SessionStore", (AskedInTheThread,), {}),
+        "django": type("SessionStore", (AskedInTheThread,), {}),
     },
     "model of a function": {
         "ours": _named(ModelOfAFunction, OurStore),

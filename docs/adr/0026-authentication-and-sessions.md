@@ -88,9 +88,10 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
 7. **The middleware.** With our store, the session middleware of our handler saves on the event loop. `process_response` is ported in Django's order: whether the session is empty, then its expiry, which may load it, then the save, below status 500, then the key,
    which the save may have changed. `UpdateError` becomes `SessionInterrupted`. With another engine it does what it does today, also with a subclass of our store that overrides a synchronous method without
    its async twin (`create_model_instance()`, for example), which the async path would skip.
-   *Amended 2026-12-28 (#159, PR #171): also when a package put a function of its own in the place of `process_response`, when the store overrides a method that has no async twin and may block, when the
-   project has a session model of its own (its `get_model_class()`, manager and fields may do anything), and with any receiver of `pre_init`, `post_init`, `pre_save` or `post_save`, which belongs
-   in the thread and the transaction of Django's save. In our test client the thread may not write, so a model or a receiver does not count there. A read, an `asave()` or a delete with an async receiver of
+   *Amended 2026-12-28 (#159, PR #171): the other way round: it saves on the event loop only when nothing of the project takes part. The store is ours itself and not a subclass, the model and the serializer
+   are Django's, no receiver of `pre_init`, `post_init`, `pre_save` or `post_save` is connected, and `process_response` is Django's. A receiver of the last two belongs in the transaction of Django's save, one of the first two
+   in its thread. In our test client the thread may not write: there every subclass whose synchronous overrides have an async twin is saved with its async methods. An engine that overrides
+   what the middleware asks every session, such as `is_empty()`, is asked in the thread. The middleware is async only, so that a synchronous middleware behind it does not move the save to the thread. A read, an `asave()` or a delete with an async receiver of
    `pre_init` or `post_init` raises `NotImplementedError`: Django calls it with `async_to_sync`, which cannot run on the event loop.* Messages and `CSRF_USE_SESSIONS` stay in the thread.
 8. **Not included:** `cached_db` (most cache backends block; Django's keeps working), `RemoteUserBackend`, `with_perm()` (it returns a QuerySet: `aq(...)` runs it), and `acreate_user()`.
 9. **Layers.** `asyncopation.auth` and `asyncopation.sessions` lie between `testing` and `query` and do not know each other. What does no I/O, and the receiver, is in `_django`. `import asyncopation.auth` imports no model.
@@ -113,6 +114,6 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
 - `await request.auser()` and a changed session start no thread and open no connection of Django's; an outdated hash is not made on the event loop.
 - `alogin()`: `asyncopation` before and after auth in `INSTALLED_APPS`, and without auth; a receiver that was disconnected; a synchronous login; a task that outlives the call; a block that is rolled back; `aforce_login()` in `RollbackTestCase`.
 - The middleware: a session that was not loaded (`SESSION_SAVE_EVERY_REQUEST`, `modified = True`), a subclass with synchronous overrides only, a cancel during the save, a session deleted meanwhile.
-  *Amended 2026-12-28 (#159, PR #171): a model of the project, its manager's `get()`, receivers that raise after `on_commit()`, and what the next request reads with the cookie.*
+  *Amended 2026-12-28 (#159, PR #171): a model of the project, its manager's `get()`, a serializer that needs a thread, receivers that raise after `on_commit()`, a synchronous middleware on both sides, and what the next request reads with the cookie.*
 - Sessions made by Django are read by us and the other way round.
 - Requests per second and connections of a logged-in request, before and after.

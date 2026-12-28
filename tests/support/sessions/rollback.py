@@ -17,6 +17,8 @@ from asyncopation import aq
 from asyncopation.testing import AsyncClient, rolled_back
 from tests.support.asgi.run import SESSIONS
 from tests.support.seeded import in_sync
+from tests.support.sessions.requests import ENGINE, engine
+from tests.support.sessions.site import STORES
 
 SETTINGS: dict[str, Any] = {
     "ROOT_URLCONF": "tests.support.sessions.site",
@@ -49,9 +51,19 @@ def receiver_for_all_models() -> Generator[list[str]]:
         post_save.disconnect(receiver)
 
 
-async def two_requests() -> Seen:
+async def status_of(view: str, *, store: str) -> int:
+    """What the client of a test that rolls back gets with an engine of the project."""
+    with (
+        engine(STORES[store]["ours"]),
+        override_settings(**{**SETTINGS, "SESSION_ENGINE": ENGINE}),
+    ):
+        async with rolled_back():
+            return (await AsyncClient().get(f"/{view}/")).status_code
+
+
+async def two_requests(middlewares: list[str] | None = None) -> Seen:
     """The first request writes into a new session, the second one has its cookie."""
-    with override_settings(**SETTINGS):
+    with override_settings(**{**SETTINGS, "MIDDLEWARE": middlewares or [SESSIONS]}):
         async with rolled_back():
             client: Any = AsyncClient()
             first = await client.get("/write/")

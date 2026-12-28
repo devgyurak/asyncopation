@@ -18,12 +18,12 @@ from __future__ import annotations
 import inspect
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from types import FunctionType
 from typing import Any
 
 from django.conf import settings
 from django.contrib.messages.middleware import MessageMiddleware as DjangoMessageMiddleware
-from django.contrib.sessions import middleware as _django_s_sessions
 from django.contrib.sessions.exceptions import (
     SessionInterrupted,  # ty: ignore[missing-module-member] - missing from django-types
 )
@@ -38,7 +38,11 @@ from django.middleware.security import SecurityMiddleware as DjangoSecurityMiddl
 from django.utils.cache import patch_vary_headers
 from django.utils.http import http_date
 
-from asyncopation._django.sessions import UpdateError, may_save_on_the_loop
+from asyncopation._django.sessions import (
+    UpdateError,
+    is_asked_without_blocking,
+    may_save_on_the_loop,
+)
 from asyncopation._django.threads import as_django_runs_it
 
 __all__ = [
@@ -53,6 +57,7 @@ __all__ = [
     "SessionMiddleware",
     "XFrameOptionsMiddleware",
     "check_view",
+    "is_code_of_django",
 ]
 
 # An attribute of the requests of our test client.
@@ -148,13 +153,21 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
     """In the thread: saving the session, unless its store does that on our connections (``asyncopation.sessions.db``),
     and creating it when the engine has an ``__init__`` of its own."""
 
+    # Outside of a synchronous middleware Django would load it as a synchronous one, which saves in the thread.
+    sync_capable = False
+
     def in_thread_before(self, request: Any) -> bool:
         store: Any = self.SessionStore
         return not getattr(store.__init__, "__module__", "").startswith("django.")
 
     def in_thread_after(self, request: Any, response: Any) -> bool:
-        return settings.SESSION_SAVE_EVERY_REQUEST or getattr(
-            getattr(request, "session", None), "modified", False
+        session = getattr(request, "session", None)
+        if session is None:
+            return False
+        return (
+            settings.SESSION_SAVE_EVERY_REQUEST
+            or not is_asked_without_blocking(session)
+            or session.modified
         )
 
     async def respond_without_blocking(self, request: Any, response: Any) -> Any:
@@ -227,8 +240,10 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
         return response
 
 
-# Of the module: a package may have put a class of its own there.
-_DJANGO_S_FILE = _django_s_sessions.__file__
+def is_code_of_django(code: Any, path: str) -> bool:
+    """By the end of its file name, which it keeps in an installation without source files, and wherever it was
+    compiled."""
+    return Path(code.co_filename).as_posix().endswith(f"/django/{path}")
 
 
 def _is_django_s_own(middleware: Any, name: str) -> bool:
@@ -236,7 +251,9 @@ def _is_django_s_own(middleware: Any, name: str) -> bool:
     It may have done so before this module was imported, and may pretend to be the function that it wraps: hence the
     raw attribute, its real type and the file that its code is from."""
     method: Any = inspect.getattr_static(middleware, name)
-    return type(method) is FunctionType and method.__code__.co_filename == _DJANGO_S_FILE
+    return type(method) is FunctionType and is_code_of_django(
+        method.__code__, "contrib/sessions/middleware.py"
+    )
 
 
 class MessageMiddleware(OnTheLoop, DjangoMessageMiddleware):

@@ -10,6 +10,7 @@ from tests.support.sessions.requests import (
     routed,
     serve,
     served,
+    with_a_synchronous_one,
 )
 
 
@@ -97,7 +98,7 @@ async def test_a_session_after_a_rollback_is_what_the_guide_says(
     [
         pytest.param("plain", None, False, id="our-store"),
         pytest.param("sync override", "sync", True, id="a-synchronous-override"),
-        pytest.param("async override", "async", False, id="both-overrides"),
+        pytest.param("async override", "sync", True, id="both-overrides"),
         pytest.param("model with a save()", "the model", True, id="a-model-with-a-save"),
         pytest.param("model as an attribute", "the model", True, id="a-model-as-an-attribute"),
         pytest.param("model with a save_base()", "save_base", True, id="a-model-with-a-save_base"),
@@ -172,11 +173,10 @@ async def test_the_model_of_the_project_is_not_asked_for_on_the_loop(session_env
     assert ours.answer.error == ""
 
 
-async def test_a_manager_of_the_project_reads_a_session_that_the_view_did_not(session_env):
+@pytest.mark.parametrize("store", ["model with a manager", "model on the instance"])
+async def test_a_manager_of_the_project_reads_a_session_that_the_view_did_not(session_env, store):
     # when
-    ours, django_s = await served(
-        "nothing", store="model with a manager", SESSION_SAVE_EVERY_REQUEST=True
-    )
+    ours, django_s = await served("nothing", store=store, SESSION_SAVE_EVERY_REQUEST=True)
     # then
     assert ours.visible == django_s.visible
     assert "Max-Age=60" in str(ours.answer.cookies)
@@ -222,6 +222,35 @@ async def test_an_async_receiver_of_a_new_instance_runs_in_the_thread(session_en
     # then
     assert ours.answer.messages[0]["status"] == 200
     assert seen == [("committed", False)]
+
+
+async def test_a_serializer_of_the_project_does_not_empty_a_session(session_env):
+    # when
+    ours, django_s = await served(
+        "nothing",
+        SESSION_SAVE_EVERY_REQUEST=True,
+        SESSION_SERIALIZER="tests.support.sessions.site.NotOnTheLoop",
+    )
+    # then
+    assert ours.visible == django_s.visible
+    assert ours.row[0] == {"k": "stored"}
+
+
+async def test_an_engine_that_is_asked_in_a_thread_answers_a_view_without_a_session(session_env):
+    # when
+    ours, django_s = await served("nothing", store="asked in the thread")
+    # then
+    assert ours.visible == django_s.visible
+    assert ours.answer.messages[0]["status"] == 200
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside", "outside"])
+async def test_a_synchronous_middleware_beside_the_session_changes_nothing(session_env, inside):
+    # when
+    ours, django_s = await served("write", MIDDLEWARE=with_a_synchronous_one(inside=inside))
+    # then
+    assert ours.visible == django_s.visible
+    assert ours.read_next == "written"
 
 
 async def test_the_router_is_asked_for_the_model_of_the_store(session_env):

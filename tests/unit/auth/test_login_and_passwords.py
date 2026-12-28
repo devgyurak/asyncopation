@@ -4,6 +4,7 @@ import pytest
 
 from tests.support.auth.fakes import (
     OwnCheck,
+    another_login_inside,
     checked,
     login_after_the_call,
     login_inside,
@@ -23,6 +24,15 @@ def test_a_login_inside_the_call_is_left_to_us():
     assert user.last_login is not None
 
 
+@pytest.mark.parametrize("same_user", [True, False])
+def test_another_login_inside_the_call_writes_for_itself(same_user):
+    # when
+    user, left = another_login_inside(same_user=same_user)
+    # then
+    assert user.saved == [["last_login"]]
+    assert left == []
+
+
 @pytest.mark.parametrize("lazy", [1, 2])
 def test_the_user_behind_a_lazy_object_is_left_to_us(lazy):
     # when
@@ -39,17 +49,18 @@ def test_a_login_outside_the_call_is_django_s():
 
 
 @pytest.mark.parametrize(
-    ("call", "same_user", "saved"),
+    ("call", "same_user", "same_request", "saved"),
     [
-        ("done", True, [["last_login"]]),
-        ("done", False, [["last_login"]]),
-        ("cancelled", False, [["last_login"]]),
-        ("cancelled", True, []),
+        ("done", True, True, [["last_login"]]),
+        ("done", False, True, [["last_login"]]),
+        ("cancelled", False, True, [["last_login"]]),
+        ("cancelled", True, False, [["last_login"]]),
+        ("cancelled", True, True, []),
     ],
 )
-def test_who_saves_when_the_call_is_over(call, same_user, saved):
+def test_who_saves_when_the_call_is_over(call, same_user, same_request, saved):
     # when
-    user, left = login_after_the_call(call=call, same_user=same_user)
+    user, left = login_after_the_call(call=call, same_user=same_user, same_request=same_request)
     # then
     assert user.saved == saved
     assert left == []
@@ -97,7 +108,7 @@ async def test_a_user_model_with_its_own_check_is_asked():
     assert hashes == []
 
 
-async def test_an_error_report_does_not_show_the_password():
+async def test_our_part_of_an_error_report_does_not_show_the_password():
     # when
     report = await report_of_a_login("explode-secret")
     # then

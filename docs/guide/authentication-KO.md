@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/authentication.md source-sha256=f2299e76e91c -->
+<!-- i18n: source=docs/guide/authentication.md source-sha256=15799f5eb279 -->
 # 인증
 
 Django는 요청한 사용자와 그 권한을 자체 ORM으로 읽는다. 그래서 이를 쓰는 비동기 뷰에는 스레드와 두 번째 데이터베이스 연결이 필요하고, `async_atomic()` 안에서 로그인하면
@@ -49,7 +49,8 @@ Asyncopation에서 가져오는 것은 `alogin()`뿐이다. Django의 `alogin()`
 ## 이미 있는 세션
 
 세션에는 로그인할 때 쓴 백엔드의 경로가 들어 있고, Django는 그 백엔드가 `AUTHENTICATION_BACKENDS`에 없으면 사용자를 로그아웃시킨다. 그러니 위처럼 Django의 항목을 우리 것 뒤에 남겨 둔다.
-새 로그인은 우리 백엔드를 쓰고, 로그인해 있던 사용자는 그대로 유지된다. 둘 다 있는 동안에는 틀린 비밀번호를 두 번 검사한다.
+새 로그인은 우리 백엔드를 쓰고, 로그인해 있던 사용자는 그대로 유지된다. 둘 다 있는 동안에는 틀린 비밀번호를 두 번 검사한다. 두 번째 검사는 Django의 백엔드가
+스레드에서 Django의 연결로 한다.
 
 나중에 Django의 항목을 지우면, 백엔드를 바꾸기 전에 마지막으로 로그인한 사용자는 로그아웃된다. 세션은 저장할 때마다 수명이 늘어나므로, 언제부터 하나도 남지 않는다고 말할 수 있는 날짜가 없다. 로그아웃시키지 않고
 옮기려면 둘 다 있는 동안 미들웨어나 모든 사용자가 들르는 뷰에서 항목을 바꿔 쓴다.
@@ -106,14 +107,17 @@ class MembersOnly(ModelBackend):
 ```python
 # shop/auth.py
 from asyncopation.auth.backends import ModelBackend
+from django.contrib.auth import get_user_model
 from django.views.decorators.debug import sensitive_variables
 
 
 class CountsFailures(ModelBackend):
     @sensitive_variables("password")
     async def aauthenticate(self, request, username=None, password=None, **kwargs):
+        if username is None:
+            username = kwargs.get(get_user_model().USERNAME_FIELD)
         user = await super().aauthenticate(request, username=username, password=password, **kwargs)
-        if user is None:
+        if user is None and username is not None and password is not None:
             await LoginFailure.aobjects.acreate(username=username)
         return user
 ```
@@ -140,3 +144,5 @@ class EditTests(RollbackTestCase):
 
 `acreate_user()`는 Django의 연결로 쓰기 때문에 거기서 `TransactionEscapeError`를 낸다. 비밀번호가 있는 사용자는 `acreate(username="ann", password=make_password("secret"))`로 만들고
 `await self.async_client.alogin(username="ann", password="secret")`로 로그인한다.
+
+이런 테스트의 설정에는 우리 백엔드만 적는다. 비밀번호가 틀리면 Django는 자체 백엔드에도 묻는데, 그 백엔드는 테스트의 사용자를 보지 못하고 `TransactionEscapeWarning`을 낸다.

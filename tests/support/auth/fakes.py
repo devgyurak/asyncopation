@@ -74,22 +74,34 @@ def login_inside(*, lazy: int = 0) -> tuple[User, list[Any]]:
     return user, users
 
 
+def another_login_inside(*, same_user: bool) -> tuple[User, list[Any]]:
+    """A receiver, or a task that was started meanwhile, logs somebody in for another request."""
+    first = User()
+    user = first if same_user else User()
+    with left_to_us(first, "this request") as users:
+        update_last_login(type(user), user, request="another request")
+    return user, users
+
+
 def _same(value: Any) -> Any:
     return value
 
 
-def login_after_the_call(*, call: str, same_user: bool) -> tuple[User, list[Any]]:
+def login_after_the_call(
+    *, call: str, same_user: bool, same_request: bool = True
+) -> tuple[User, list[Any]]:
     """The receiver runs when the call around it is over: in a task that outlived it, or in the thread of a call that
     was cancelled."""
     first = User()
     kept: list[Any] = []
-    with contextlib.suppress(asyncio.CancelledError), left_to_us(first) as left:
+    with contextlib.suppress(asyncio.CancelledError), left_to_us(first, "this") as left:
         kept += [contextvars.copy_context(), left]
         if call == "cancelled":
             raise asyncio.CancelledError
     user = first if same_user else User()
     context, users = kept
-    context.run(update_last_login, type(user), user)
+    request = "this" if same_request else "another"
+    context.run(partial(update_last_login, type(user), user, request=request))
     return user, users
 
 

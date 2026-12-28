@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/authentication.md source-sha256=f2299e76e91c -->
+<!-- i18n: source=docs/guide/authentication.md source-sha256=15799f5eb279 -->
 # Autenticación
 
 Django lee el usuario de una solicitud, y los permisos de un usuario, con su propio ORM. Una vista asíncrona que los pide necesita un hilo y una segunda conexión a la base de
@@ -49,7 +49,8 @@ Las vistas síncronas, `authenticate()` y el admin funcionan como antes.
 ## Las sesiones que ya existen
 
 Una sesión indica el backend con el que se inició, y Django cierra la sesión de un usuario cuyo backend ya no está en `AUTHENTICATION_BACKENDS`. Por eso, conserva la entrada de Django detrás de la nuestra, como arriba: los nuevos inicios de sesión reciben
-la nuestra, y quien ya tiene una sesión iniciada la conserva. Mientras ambas están en la lista, una contraseña incorrecta se comprueba dos veces.
+la nuestra, y quien ya tiene una sesión iniciada la conserva. Mientras ambas están en la lista, una contraseña incorrecta se comprueba dos veces, la segunda con el
+backend de Django: en un hilo y en su conexión.
 
 Quitar más adelante la entrada de Django cierra la sesión de los usuarios cuyo último inicio de sesión fue anterior al cambio. Una sesión se prolonga con cada guardado, así que no hay una fecha a partir de la cual no quede ninguna. Para trasladar las sesiones en su lugar,
 reescribe la entrada mientras ambas están en la lista, en un middleware o en una vista que visiten todos los usuarios:
@@ -106,14 +107,17 @@ Para contar los inicios de sesión fallidos, por ejemplo, sobrescribe `aauthenti
 ```python
 # shop/auth.py
 from asyncopation.auth.backends import ModelBackend
+from django.contrib.auth import get_user_model
 from django.views.decorators.debug import sensitive_variables
 
 
 class CountsFailures(ModelBackend):
     @sensitive_variables("password")
     async def aauthenticate(self, request, username=None, password=None, **kwargs):
+        if username is None:
+            username = kwargs.get(get_user_model().USERNAME_FIELD)
         user = await super().aauthenticate(request, username=username, password=password, **kwargs)
-        if user is None:
+        if user is None and username is not None and password is not None:
             await LoginFailure.aobjects.acreate(username=username)
         return user
 ```
@@ -140,3 +144,6 @@ class EditTests(RollbackTestCase):
 
 `acreate_user()` escribe en la conexión de Django y ahí lanza `TransactionEscapeError`. Para un usuario con contraseña: `acreate(username="ann", password=make_password("secret"))`, y
 `await self.async_client.alogin(username="ann", password="secret")`.
+
+En los settings de estas pruebas, pon solo nuestro backend en la lista. Después de una contraseña incorrecta, Django pregunta también a su propio backend, que no ve los usuarios de la prueba y emite una
+`TransactionEscapeWarning`.

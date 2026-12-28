@@ -48,7 +48,8 @@ Synchronous views, `authenticate()` and the admin run as before.
 ## Sessions that exist
 
 A session names the backend of its login, and Django logs a user out whose backend is no longer in `AUTHENTICATION_BACKENDS`. So keep Django's entry, as above, behind ours: new logins get
-ours, and who is logged in stays so. While both are listed, a wrong password is checked twice.
+ours, and who is logged in stays so. While both are listed, a wrong password is checked twice, the second time by Django's
+backend: in a thread and on its connection.
 
 Removing Django's entry later logs those users out whose last login was before the switch. A session lives on with each save, so there is no date after which none is left. To move the sessions instead,
 rewrite the entry while both are listed, in a middleware or in a view that every user visits:
@@ -105,14 +106,17 @@ To count failed logins, for example, override `aauthenticate()` in a subclass of
 ```python
 # shop/auth.py
 from asyncopation.auth.backends import ModelBackend
+from django.contrib.auth import get_user_model
 from django.views.decorators.debug import sensitive_variables
 
 
 class CountsFailures(ModelBackend):
     @sensitive_variables("password")
     async def aauthenticate(self, request, username=None, password=None, **kwargs):
+        if username is None:
+            username = kwargs.get(get_user_model().USERNAME_FIELD)
         user = await super().aauthenticate(request, username=username, password=password, **kwargs)
-        if user is None:
+        if user is None and username is not None and password is not None:
             await LoginFailure.aobjects.acreate(username=username)
         return user
 ```
@@ -139,3 +143,6 @@ class EditTests(RollbackTestCase):
 
 `acreate_user()` writes on Django's connection and raises `TransactionEscapeError` there. For a user with a password: `acreate(username="ann", password=make_password("secret"))`, and
 `await self.async_client.alogin(username="ann", password="secret")`.
+
+List our backend alone in the settings of such tests. After a wrong password Django asks its own backend too, which does not see the users of the test and gives a
+`TransactionEscapeWarning`.

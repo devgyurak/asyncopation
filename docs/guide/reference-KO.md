@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=e233c5cf4de6 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=2aa60fc91242 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -79,6 +79,13 @@
 | `RecordingDriver(capabilities=None)` | 데이터베이스 없는 드라이버. 결과를 큐에 넣고, 실행된 `Statement`의 기록을 본다. 연결은 `RecordingConnection`이다 |
 | `ExecResult`, `Capabilities` | 문장의 결과와, 드라이버가 할 수 있는 것 |
 | `NoQueuedResult` | 큐에 결과가 없는데 문장이 실행됐다 |
+
+## `asyncopation.auth`
+
+| 이름 | 하는 일 |
+|---|---|
+| `await alogin(request, user, backend=None)` | `last_login`을 Asyncopation의 연결로 쓰는 [`django.contrib.auth.alogin()`](authentication-KO.md) |
+| `backends.ModelBackend` | Asyncopation의 연결을 쓰는 async 메서드를 가진 Django의 `ModelBackend`. `AUTHENTICATION_BACKENDS`에 적는다. 로그인할 수 있는 사용자를 바꾸려면 [상속한다](authentication-KO.md#직접-만든-사용자-모델이나-백엔드) |
 
 ## 설정
 

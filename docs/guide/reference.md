@@ -81,6 +81,13 @@ methods) is Django's, and a QuerySet it returns is wrapped again.
 | `ExecResult`, `Capabilities` | a statement's result, and what a driver can do |
 | `NoQueuedResult` | a statement ran and no result was queued for it |
 
+## `asyncopation.auth`
+
+| Name | What it does |
+|---|---|
+| `await alogin(request, user, backend=None)` | [`django.contrib.auth.alogin()`](authentication.md) that writes `last_login` on Asyncopation's connection |
+| `backends.ModelBackend` | Django's `ModelBackend` with async methods on Asyncopation's connections, for `AUTHENTICATION_BACKENDS`; [subclass it](authentication.md#a-user-model-or-backend-of-your-own) to change who may log in |
+
 ## Settings
 
 | Setting | Database | |

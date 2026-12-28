@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/authentication.md source-sha256=f2299e76e91c -->
+<!-- i18n: source=docs/guide/authentication.md source-sha256=15799f5eb279 -->
 # Autenticação
 
 O Django lê o usuário de uma requisição, e as permissões de um usuário, com o próprio ORM. Uma view assíncrona que os solicita precisa de uma thread e de uma segunda conexão com o banco de
@@ -49,7 +49,8 @@ As views síncronas, `authenticate()` e o admin funcionam como antes.
 ## As sessões que já existem
 
 Uma sessão registra o backend do seu login, e o Django desconecta um usuário cujo backend não está mais em `AUTHENTICATION_BACKENDS`. Por isso, mantenha a entrada do Django atrás da nossa, como acima: os novos logins recebem
-a nossa, e quem está conectado continua conectado. Enquanto as duas estão na lista, uma senha errada é verificada duas vezes.
+a nossa, e quem está conectado continua conectado. Enquanto as duas estão na lista, uma senha errada é verificada duas vezes, a segunda pelo
+backend do Django: em uma thread e na conexão dele.
 
 Remover a entrada do Django mais tarde desconecta os usuários cujo último login foi antes da troca. Uma sessão se prolonga a cada salvamento, então não há uma data a partir da qual não reste nenhuma. Para migrar as sessões em vez disso,
 reescreva a entrada enquanto as duas estão na lista, em um middleware ou em uma view que todos os usuários visitem:
@@ -69,7 +70,7 @@ Até lá, uma sessão mantém o backend do seu login: `await request.auser()` de
 
 - **`await request.auser()`**, não `request.user`. Este último lança `SynchronousOnlyOperation` em uma view assíncrona, também depois de `auser()`: cada um tem o próprio cache.
 - **Os hashes das senhas são calculados em uma thread**, porque um hash representa alguns décimos de segundo de trabalho, e todas as outras requisições teriam que esperar por ele. Nenhuma consulta roda ali. Um hash desatualizado também é
-  refeito em uma thread, enquanto o Django bloqueia o event loop.
+  refeito em uma thread, ao passo que o Django o refaz no event loop e o bloqueia.
 - **`aauthenticate()` em um bloco** retém a conexão do bloco durante o tempo do hash. Chame-o antes de `async_atomic()`.
 - **`last_login`** é escrito por último, depois dos receptores de `user_logged_in`. Quando um deles lança uma exceção, ele não é escrito. Um receptor síncrono roda em uma thread, e o que ele escreve com o ORM do Django
   não faz parte de um bloco aberto: ali ele lança [`TransactionEscapeError`](transactions-PT.md).
@@ -106,14 +107,17 @@ Para contar os logins que falharam, por exemplo, sobrescreva `aauthenticate()` e
 ```python
 # shop/auth.py
 from asyncopation.auth.backends import ModelBackend
+from django.contrib.auth import get_user_model
 from django.views.decorators.debug import sensitive_variables
 
 
 class CountsFailures(ModelBackend):
     @sensitive_variables("password")
     async def aauthenticate(self, request, username=None, password=None, **kwargs):
+        if username is None:
+            username = kwargs.get(get_user_model().USERNAME_FIELD)
         user = await super().aauthenticate(request, username=username, password=password, **kwargs)
-        if user is None:
+        if user is None and username is not None and password is not None:
             await LoginFailure.aobjects.acreate(username=username)
         return user
 ```
@@ -140,3 +144,6 @@ class EditTests(RollbackTestCase):
 
 `acreate_user()` escreve na conexão do Django e ali lança `TransactionEscapeError`. Para um usuário com senha: `acreate(username="ann", password=make_password("secret"))`, e
 `await self.async_client.alogin(username="ann", password="secret")`.
+
+Nas configurações desses testes, coloque somente o nosso backend na lista. Depois de uma senha errada, o Django pergunta também ao próprio backend, que não vê os usuários do teste e emite um
+`TransactionEscapeWarning`.

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=e233c5cf4de6 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=2aa60fc91242 -->
 # Referencia de la API
 
 Todos los nombres públicos, con la página que explica cada uno. Todo lo demás, y cada módulo o atributo que empieza
@@ -81,6 +81,13 @@ manager) es de Django, y un QuerySet que devuelva se envuelve de nuevo.
 | `RecordingDriver(capabilities=None)` | un driver sin base de datos: entran resultados en cola y sale un registro de objetos `Statement`; sus conexiones son objetos `RecordingConnection` |
 | `ExecResult`, `Capabilities` | el resultado de una sentencia, y lo que puede hacer un driver |
 | `NoQueuedResult` | se ejecutó una sentencia y no había ningún resultado en cola para ella |
+
+## `asyncopation.auth`
+
+| Nombre | Qué hace |
+|---|---|
+| `await alogin(request, user, backend=None)` | [`django.contrib.auth.alogin()`](authentication-ES.md) que escribe `last_login` en la conexión de Asyncopation |
+| `backends.ModelBackend` | el `ModelBackend` de Django con métodos asíncronos en las conexiones de Asyncopation, para `AUTHENTICATION_BACKENDS`; [crea una subclase](authentication-ES.md#un-modelo-de-usuario-o-un-backend-propio) para cambiar quién puede iniciar sesión |
 
 ## Configuración
 

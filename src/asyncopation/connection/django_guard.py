@@ -77,7 +77,7 @@ _ADVICE = (
 
 def allow_django_connection() -> contextlib.AbstractContextManager[None]:
     """Let Django's own connection be used inside an open ``async_atomic`` block, for what must not be part of the
-    transaction (an audit row that survives a rollback, ``alogin()``)::
+    transaction (an audit row that survives a rollback)::
 
         with allow_django_connection():
             await AuditEntry.objects.acreate(...)  # committed at once, whatever becomes of the block

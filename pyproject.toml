@@ -156,6 +156,7 @@ type = "layers"
 layers = [
     "asyncopation.apps | asyncopation.asgi",
     "asyncopation.testing",
+    "asyncopation.sessions",
     "asyncopation.query",
     "asyncopation.relations",
     "asyncopation.deletion | asyncopation.writes",

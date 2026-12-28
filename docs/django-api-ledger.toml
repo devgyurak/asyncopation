@@ -1898,7 +1898,79 @@ verified_against = "6.1.4"
 module = "django.contrib.sessions.middleware"
 names = ["SessionMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
-reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`)"
+reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`), or for our own store in the port of `process_response`, which awaits it (AST pinned in `PORTED`)"
+verified_against = "6.1.4"
+
+# -- Database sessions (#159, ADR-0026) --------------------------------------------------------------
+[[internal]]
+module = "django.test.client"
+names = ["AsyncClient", "AsyncClientHandler"]
+used_by = ["src/asyncopation/_django/client.py", "src/asyncopation/testing/__init__.py", "src/asyncopation/testing/cases.py"]
+reason = "Base classes of our test client, whose handler loads our middlewares: it replaces the `handler` that `AsyncClient.__init__` sets"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.sessions.exceptions"
+names = ["SessionInterrupted"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Raised by the port of `process_response` when the row of the session is gone, as Django does"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.sessions.backends.base"
+names = ["CreateError", "UpdateError"]
+used_by = ["src/asyncopation/_django/middleware.py", "src/asyncopation/sessions/db.py"]
+reason = "What `asave()` raises for a taken key and for a row that is gone; `acreate()` and the middleware catch them"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.sessions.backends.db"
+names = ["SessionStore"]
+used_by = ["src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py"]
+reason = "Base class of our store: its synchronous methods, and its async ones that only call those we replace (AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.sessions.backends.db"
+names = [
+    "SessionStore._aget_session_from_db",
+    "SessionStore.aexists",
+    "SessionStore.asave",
+    "SessionStore.adelete",
+    "SessionStore.aclear_expired",
+]
+used_by = ["src/asyncopation/sessions/db.py"]
+reason = "Ported: the async methods with a query of their own, on our connections. AST pinned"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.contrib.sessions.middleware"
+names = ["SessionMiddleware.process_response"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Ported: the same steps with the async methods of a session that is saved on our connections. AST pinned"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.utils.timezone"
+names = ["now"]
+used_by = ["src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py"]
+reason = "The time that the expiry of a session is compared with"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.utils.cache"
+names = ["patch_vary_headers"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Called by the port of `process_response`: a header"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.utils.http"
+names = ["http_date"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Called by the port of `process_response`: the time at which the cookie expires"
 verified_against = "6.1.4"
 
 [[internal]]

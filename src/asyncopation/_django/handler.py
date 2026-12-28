@@ -33,7 +33,7 @@ from django.urls import set_script_prefix, set_urlconf
 from asyncopation._django.middleware import DJANGO_S, NATIVE, CsrfViewMiddleware, check_view
 from asyncopation._django.threads import as_django_runs_it, request_has_a_thread
 
-__all__ = ["ASGIHandler"]
+__all__ = ["ASGIHandler", "OurMiddlewares"]
 
 # (module, name) of the receivers Django connects itself. By name: they belong to the synchronous
 # connections, which nothing here may touch.
@@ -50,8 +50,9 @@ _KNOWN_RECEIVERS = frozenset(
 _caches: Any = caches
 
 
-class ASGIHandler(DjangoASGIHandler):
-    """``ASGIHandler`` of Django; see the module docstring."""
+class OurMiddlewares:
+    """Before a handler of Django in the bases: loads our classes in the place of the middlewares that need no
+    thread. The server's handler and the one of the test client have it."""
 
     def load_middleware(self, is_async: bool = False) -> None:
         """Django's, with our classes in the place of the middlewares that need no thread.
@@ -79,6 +80,10 @@ class ASGIHandler(DjangoASGIHandler):
             return check_view(method)
         django_s: Any = super()
         return django_s.adapt_method_mode(is_async, method, *args, **kwargs)
+
+
+class ASGIHandler(OurMiddlewares, DjangoASGIHandler):
+    """``ASGIHandler`` of Django; see the module docstring."""
 
     async def run_get_response(self, request: Any) -> Any:
         django_s: Any = super()

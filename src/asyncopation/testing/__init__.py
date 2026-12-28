@@ -3,8 +3,8 @@
 ``capture_queries()`` / ``assert_num_queries(n)`` capture the queries asyncopation runs in a task
 tree, built on the ADR-0005 observers (``capture``). ``RecordingDriver`` is an ``AsyncDriver``
 with queued results and a statement log, for unit tests of upper layers. ``rolled_back()`` and
-``RollbackTestCase`` undo what a test wrote (ADR-0025); the latter imports ``django.test``, so it is loaded on first
-access.
+``RollbackTestCase`` undo what a test wrote (ADR-0025). The latter and ``AsyncClient``, whose requests save their
+sessions there too (ADR-0026), import ``django.test``, so they are loaded on first access.
 """
 
 from __future__ import annotations
@@ -27,9 +27,11 @@ from asyncopation.testing.recording import (
 from asyncopation.testing.rollback import rolled_back
 
 if TYPE_CHECKING:
+    from asyncopation._django.client import AsyncClient
     from asyncopation.testing.cases import RollbackTestCase
 
 __all__ = [
+    "AsyncClient",
     "Capabilities",
     "CapturedQuery",
     "ExecResult",
@@ -48,6 +50,10 @@ __all__ = [
 if not TYPE_CHECKING:  # a module-level __getattr__ would make every missing name type-check
 
     def __getattr__(name: str) -> Any:
+        if name == "AsyncClient":
+            from asyncopation._django.client import AsyncClient
+
+            return AsyncClient
         if name == "RollbackTestCase":
             from asyncopation.testing.cases import RollbackTestCase
 

@@ -120,6 +120,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 INSTALLED_APPS = [
     "asyncopation",
     "django.contrib.contenttypes",
+    "django.contrib.sessions",
     "harness.catalog",
 ]
 if VENDOR == "postgresql":

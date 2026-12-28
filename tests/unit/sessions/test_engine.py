@@ -1,0 +1,60 @@
+"""The session engine without a database (ADR-0026): what it takes from Django, and when it is saved on the loop."""
+
+import pytest
+from django.contrib.sessions.backends.db import SessionStore as DjangoStore
+
+from asyncopation._django.sessions import may_save_on_the_loop
+from asyncopation.sessions.db import SessionStore
+from tests.support.lifecycle_scripts import run_isolated
+from tests.support.sessions.engine import (
+    ENGINE_WITHOUT_THE_APP,
+    PROJECT_STORES,
+    coroutines_with_a_thread,
+    new_session,
+)
+
+
+def test_a_session_of_django_can_be_read_by_ours_and_the_other_way_round():
+    # when
+    ours = DjangoStore().decode(SessionStore().encode({"k": "v"}))
+    django_s = SessionStore().decode(DjangoStore().encode({"k": "v"}))
+    # then
+    assert ours == django_s == {"k": "v"}
+
+
+def test_no_async_method_of_the_store_uses_a_thread():
+    # when
+    left = coroutines_with_a_thread(SessionStore)
+    # then: the check finds them in Django's store
+    assert left == []
+    assert "asave" in coroutines_with_a_thread(DjangoStore)
+
+
+@pytest.mark.parametrize(("name", "expected"), sorted(PROJECT_STORES))
+def test_a_store_is_saved_on_the_loop_only_when_nothing_is_left_out(name, expected):
+    # when
+    on_the_loop = may_save_on_the_loop(PROJECT_STORES[name, expected])
+    # then
+    assert on_the_loop is expected
+
+
+def test_the_engine_is_imported_before_the_sessions_app_is_installed():
+    # when
+    ran = run_isolated(ENGINE_WITHOUT_THE_APP)
+    # then
+    assert (ran.stdout, ran.stderr) == ("SessionStore SessionStore False", "")
+
+
+async def test_a_new_session_is_saved_on_the_loop():
+    # when
+    answer = await new_session(traced=False)
+    # then
+    assert answer.seen == [("asave", "loop")]
+    assert answer.hops == 0
+
+
+async def test_a_package_that_wraps_the_method_of_the_middleware_is_called():
+    # when
+    answer = await new_session(traced=True)
+    # then: its function is synchronous, so all of it runs in the thread
+    assert answer.seen == [("traced", "thread"), ("save", "thread")]

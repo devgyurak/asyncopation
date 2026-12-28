@@ -112,6 +112,15 @@ PORTED: Pins = {
     ("core/handlers/asgi.py", "ASGIHandler.handle"): ("7176e53b491e48c7",),
     ("http/response.py", "HttpResponseBase.close"): ("374aba0edd3dcfc7",),
     ("utils/deprecation.py", "MiddlewareMixin.__acall__"): ("186e808d973874ba",),
+    # The session engine and its middleware (ADR-0026, `sessions/db.py`, `_django/middleware.py`).
+    ("contrib/sessions/backends/db.py", "SessionStore._aget_session_from_db"): (
+        "ac4159b75d727a83",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.aexists"): ("fe41dfaa4e83999c",),
+    ("contrib/sessions/backends/db.py", "SessionStore.asave"): ("68e9ce5e04d3933c",),
+    ("contrib/sessions/backends/db.py", "SessionStore.adelete"): ("f2ae9a5ba1024dba",),
+    ("contrib/sessions/backends/db.py", "SessionStore.aclear_expired"): ("c114b265882eab25",),
+    ("contrib/sessions/middleware.py", "SessionMiddleware.process_response"): ("c0e04d2ef912bad2",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
     # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
     # the peers list (#15, PR #85, ADR-0006 Decision 4).
@@ -490,6 +499,30 @@ REUSED: Pins = {
     ),
     ("contrib/messages/storage/fallback.py", "FallbackStorage.__init__"): ("c279e733d2ece194",),
     ("contrib/messages/storage/session.py", "SessionStorage.__init__"): ("b6dac869161029e4",),
+    # What our session store inherits (ADR-0026): async methods over the ones it replaces, and its codec.
+    ("contrib/sessions/backends/db.py", "SessionStore.aload"): ("73cb65b54f1179f5",),
+    ("contrib/sessions/backends/db.py", "SessionStore.acreate"): ("fcbb832a250223b1",),
+    ("contrib/sessions/backends/db.py", "SessionStore.acreate_model_instance"): (
+        "b07d5acdc3f7e0d2",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.get_model_class"): ("855ecb6fae9eb58a",),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_new_session_key"): (
+        "e74ee367207f96f5",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_or_create_session_key"): (
+        "28ae5850695aef1f",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_session"): ("5623df3689691fe0",),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_age"): ("5ca7c042613a3907",),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_date"): ("c344096c30659b55",),
+    ("contrib/sessions/backends/base.py", "SessionBase.aset_expiry"): ("416b7829052ba278",),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expire_at_browser_close"): (
+        "5da84ed50859f17d",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aflush"): ("47cd2f23663c0ced",),
+    ("contrib/sessions/backends/base.py", "SessionBase.acycle_key"): ("a071bc612dbe8808",),
+    ("contrib/sessions/backends/base.py", "SessionBase.encode"): ("56e030fd95ad6e7e",),
+    ("contrib/sessions/backends/base.py", "SessionBase.decode"): ("e1e69fff468a6572",),
     # What the handler leaves to Django: loading the middlewares, and the thread of the request.
     ("core/handlers/base.py", "BaseHandler.load_middleware"): ("5bd3dcfc4e050707",),
     ("core/handlers/base.py", "BaseHandler.adapt_method_mode"): ("9078530bbc693758",),
@@ -935,6 +968,66 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
         "contrib/sessions/middleware.py",
         "SessionMiddleware",
     ),
+    ("contrib/sessions/backends/db.py", "SessionStore.aload"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.acreate"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.acreate_model_instance"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.get_model_class"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_new_session_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_or_create_session_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_session"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_age"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_date"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aset_expiry"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expire_at_browser_close"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aflush"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.acycle_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.encode"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.decode"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
     ("contrib/messages/storage/cookie.py", "CookieStorage.__init__"): (
         "contrib/messages/middleware.py",
         "MessageMiddleware",
@@ -976,6 +1069,7 @@ PORT_FILES = (
     "deletion/collect.py",
     "deletion/delete.py",
     "deletion/api.py",
+    "sessions/db.py",
     "_django/fetch.py",
     "_django/deferred.py",
     "_django/refresh.py",

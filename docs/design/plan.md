@@ -349,7 +349,7 @@ Tracking: each phase is a GitHub milestone and each roadmap item an issue -
 
 - [x] Oracle through python-oracledb (#157, [ADR-0024](../adr/0024-oracle-driver.md)): the compile-only wrapper (PR #163), the driver (PR #164), the reads (PR #165), the writes (PR #166), and E2E, the nightly run on Oracle 21, the guide and a benchmark (PR #167)
 - [x] Tests that roll back: `RollbackTestCase` and `rolled_back()` (#158, PR #168, [ADR-0025](../adr/0025-test-rollback.md))
-- [ ] Authentication and database sessions on Asyncopation's connections (#159, [ADR-0026](../adr/0026-authentication-and-sessions.md)): the sessions and their middleware are done (PR #PRNUM)
+- [ ] Authentication and database sessions on Asyncopation's connections (#159, [ADR-0026](../adr/0026-authentication-and-sessions.md)): the sessions and their middleware are done (PR #171)
 - [ ] Database passwords that change (#160)
 
 ---

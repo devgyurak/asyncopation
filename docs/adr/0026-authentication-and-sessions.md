@@ -9,7 +9,7 @@
   [ADR-0016](0016-django-connection-guard.md) Consequences (`alogin()` and session saves no longer need the way out),
   [ADR-0018](0018-asgi-handler.md) Decision 2 (a session of our store is saved on the event loop),
   [ADR-0025](0025-test-rollback.md) Consequences (logins in tests that roll back)
-- Amended: 2026-12-28 (#159, PR #171) - Decision 4 (the test client), Decision 6 (what a rollback leaves in the request, and the remedy), Decision 7 (when the session is saved in the thread; an async receiver of a new instance is refused), Validation (custom models, managers and receivers); found in the reviews of PR #171; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171) - Decision 4 (the test client), Decision 6 (what a rollback leaves in the request, and the remedy), Decision 7 (only a session that is Django's in every part is saved on the event loop; the middleware is async only; an async receiver of a new instance is refused), Consequences (which sessions need no thread, and which save a disconnect cancels), Validation (custom models, managers, serializers and receivers, a synchronous middleware); found in the reviews of PR #171; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 
 ## Context
 Issue #159. The ASGI handler runs Django's middlewares on the event loop (ADR-0018), but the user and the session of a
@@ -90,18 +90,19 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
    its async twin (`create_model_instance()`, for example), which the async path would skip.
    *Amended 2026-12-28 (#159, PR #171): the other way round: it saves on the event loop only when nothing of the project takes part. The store is ours itself and not a subclass, the model and the serializer
    are Django's, no receiver of `pre_init`, `post_init`, `pre_save` or `post_save` is connected, and `process_response` is Django's. A receiver of the last two belongs in the transaction of Django's save, one of the first two
-   in its thread. In our test client the thread may not write: there every subclass whose synchronous overrides have an async twin is saved with its async methods. An engine that overrides
+   in its thread. In our test client the thread may not write: there a model, a serializer or a receiver of the project does not count, and every subclass whose synchronous overrides have an async twin is saved with its async methods.
+   One with an override without a twin raises `TransactionEscapeError`. An engine that overrides
    what the middleware asks every session, such as `is_empty()`, is asked in the thread. The middleware is async only, so that a synchronous middleware behind it does not move the save to the thread. A read, an `asave()` or a delete with an async receiver of
    `pre_init` or `post_init` raises `NotImplementedError`: Django calls it with `async_to_sync`, which cannot run on the event loop.* Messages and `CSRF_USE_SESSIONS` stay in the thread.
 8. **Not included:** `cached_db` (most cache backends block; Django's keeps working), `RemoteUserBackend`, `with_perm()` (it returns a QuerySet: `aq(...)` runs it), and `acreate_user()`.
 9. **Layers.** `asyncopation.auth` and `asyncopation.sessions` lie between `testing` and `query` and do not know each other. What does no I/O, and the receiver, is in `_django`. `import asyncopation.auth` imports no model.
 
 ## Consequences
-+ `await request.auser()`, permissions and a changed session need no thread and no second connection.
++ `await request.auser()`, permissions and a changed session need no thread and no second connection. *Amended 2026-12-28 (#159, PR #171): a changed session only when nothing of the project takes part in it (Decision 7).*
 + Logins work in `async_atomic()` and in tests that roll back.
 - A login still needs threads, for its hash and for synchronous receivers. So does `@login_required` on an async view: Django calls its test in the thread.
 - `request.user` in an async view stays synchronous and raises, also after `await request.auser()`: the two have a cache each. Use what `auser()` returns.
-- A client that disconnects cancels the save of its session, which is then rolled back. In a thread it went on.
+- A client that disconnects cancels the save of its session, which is then rolled back. In a thread it went on. *Amended 2026-12-28 (#159, PR #171): and still does, for a session that is saved in one.*
 - A lazy foreign key of the user raises `FieldFetchBlocked`, as for every object that we load.
 - `aauthenticate()` in a block holds the connection for the time of the hash.
 - Ported code that is relevant for security has to be compared with Django's at each upgrade (ledger, drift tests).

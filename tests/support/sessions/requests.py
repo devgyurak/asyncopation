@@ -108,23 +108,23 @@ async def serve(whose: str, view: str, *, store: str, cookie: bool, **settings: 
 
 
 @contextlib.contextmanager
-def receiver(*, is_async: bool) -> Generator[list[Any]]:
-    """A receiver of the project that waits for the commit of the session, and what it saw then."""
+def receiver(*, is_async: bool, signal: Any = post_save) -> Generator[list[Any]]:
+    """A receiver of the project, and what it saw: the synchronous one waits for the commit of the session."""
     seen: list[Any] = []
 
     def note(sender: Any, instance: Any, **kwargs: Any) -> None:
         in_block = transaction.get_connection().in_atomic_block
         transaction.on_commit(lambda: seen.append(("committed", in_block)))
 
-    async def anote(sender: Any, instance: Any, **kwargs: Any) -> None:
+    async def anote(sender: Any, **kwargs: Any) -> None:
         seen.append("async")
 
     used = anote if is_async else note
-    post_save.connect(used, sender=Session)
+    signal.connect(used, sender=Session)
     try:
         yield seen
     finally:
-        post_save.disconnect(used, sender=Session)
+        signal.disconnect(used, sender=Session)
 
 
 class Proxied(Session):

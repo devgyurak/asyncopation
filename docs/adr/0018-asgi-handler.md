@@ -38,8 +38,8 @@ and silently skip the checks that depend on them. Eight settings to change, and 
 
 ### Option C - a handler that replaces Django's own classes while it loads them
 + One changed import in `asgi.py`; the settings and the checks stay. - The setting is replaced for the moment of loading.
-  *Amended 2026-12-28 (#159, PR #171): it is not. The setting becomes an equal list that answers the one read of `load_middleware()` with our paths, for the
-  handler that loads and nobody else.*
+  *Amended 2026-12-28 (#159, PR #171): it is not. The setting becomes an equal list that answers `load_middleware()` of our handlers with our paths, told by the calling
+  frame, and everybody else with what the project wrote.*
 
 ## Decision
 Option C.
@@ -101,7 +101,7 @@ Option C.
   two are created at once in two threads, the setting ends as the project wrote it, but one of them may have loaded Django's
   classes: it is slower, not wrong.
   *Amended 2026-12-28 (#159, PR #171): neither is so any more. Everybody reads what the project wrote, and handlers that load at once do not disturb each
-  other. A package that hooks `load_middleware` and itself calls `reversed()` on the setting first would get our paths, and Django's classes would be loaded. For the test client of ADR-0026, Django's session middleware would be wrong and not only slower.*
+  other. For the test client of ADR-0026, Django's session middleware would be wrong and not only slower.*
 - A request that needs its thread for one thing makes the same calls into it as under Django for the signals and
   `response.close()`.
 - An application that is itself served inside asgiref's `ThreadSensitiveContext` or `async_to_sync` shares one thread among

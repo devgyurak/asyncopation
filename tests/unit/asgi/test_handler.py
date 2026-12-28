@@ -5,7 +5,8 @@ from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler as DjangoHandler
 from django.test import override_settings
 
-from tests.support.asgi.loading import loaded_with
+from asyncopation._django.middleware import NATIVE
+from tests.support.asgi.loading import loaded_with, read_before
 from tests.support.asgi.run import (
     HANDLERS,
     HOSTS,
@@ -164,6 +165,15 @@ def test_only_our_handler_reads_our_middlewares(inside, kind):
     assert loading.by["ours"] == loading.expected
     assert loading.inner == loading.expected_inner
     assert loading.setting_meanwhile == loading.setting_afterwards == loading.written
+
+
+@pytest.mark.parametrize("whose", ["the package", "a handler of Django"])
+def test_a_read_of_the_setting_before_ours_gets_what_the_project_wrote(whose):
+    # when
+    read, loaded = read_before(whose)
+    # then
+    assert read == MIDDLEWARES[::-1]
+    assert loaded == list(map(NATIVE.get, read))
 
 
 async def test_the_setting_is_what_the_project_wrote_when_a_middleware_does_not_load():

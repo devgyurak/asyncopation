@@ -51,6 +51,7 @@ try:
         await place_order(request)
 except OutOfStock:
     request.session = type(request.session)(key)
+    request.session.accessed = True  # the response may depend on it: `Vary: Cookie`
 ```
 
 ## A session engine of your own
@@ -86,6 +87,8 @@ The end of the request saves the session in a thread, with the synchronous metho
 - a class overrides a method that has no async one, such as `get_session_cookie_age()` or `encode()`;
 - the model overrides `save()` without an [`asave()`](writing.md#models-that-override-save), or a step of it such as `save_base()`;
 - `get_model_class()` queries the database.
+
+`create_model_instance()` and its async twin return an instance of `self.model`, not of another class.
 
 `await request.session.asave()` does not use your synchronous methods, as in Django, and refuses such a model.
 

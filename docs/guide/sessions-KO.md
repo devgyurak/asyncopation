@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=44372b78d436 -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=b876f461fc75 -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -52,6 +52,7 @@ try:
         await place_order(request)
 except OutOfStock:
     request.session = type(request.session)(key)
+    request.session.accessed = True  # 응답이 세션에 따라 달라질 수 있다: `Vary: Cookie`
 ```
 
 ## 직접 만드는 세션 엔진
@@ -87,6 +88,8 @@ class SessionStore(DatabaseSession):
 - `get_session_cookie_age()`나 `encode()`처럼 async 메서드가 따로 없는 메서드를 오버라이드했다.
 - 모델이 [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이 `save()`를 오버라이드했거나, `save_base()`처럼 그 안의 단계를 오버라이드했다.
 - `get_model_class()`가 데이터베이스를 조회한다.
+
+`create_model_instance()`와 그 async 메서드는 다른 클래스가 아니라 `self.model`의 인스턴스를 돌려줘야 한다.
 
 `await request.session.asave()`는 Django에서처럼 동기 메서드를 쓰지 않으며, 그런 모델은 거부한다.
 

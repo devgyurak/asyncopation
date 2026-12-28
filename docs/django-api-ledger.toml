@@ -1848,7 +1848,7 @@ verified_against = "6.1.4"
 module = "django.core.handlers.base"
 names = ["BaseHandler"]
 used_by = ["src/asyncopation/_django/threads.py"]
-reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's and reads `reversed(settings.MIDDLEWARE)` once, which our handler answers with our paths"
+reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's and calls `reversed(settings.MIDDLEWARE)` with the handler in its `self`, which is answered with our paths for a handler of ours"
 verified_against = "6.1.4"
 
 [[internal]]

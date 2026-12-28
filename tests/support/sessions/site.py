@@ -112,7 +112,8 @@ async def roll_back_and_reopen(request: Any) -> HttpResponse:
     key = request.session.session_key
     await roll_back(request)
     request.session = type(request.session)(key)
-    return HttpResponse(str(await request.session.aget("k")))
+    request.session.accessed = True
+    return HttpResponse("rolled back")
 
 
 async def roll_back_a_change(request: Any) -> HttpResponse:

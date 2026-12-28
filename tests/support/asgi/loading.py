@@ -49,6 +49,37 @@ def factory(get_response: Callable[..., Any]) -> Callable[..., Any]:
     return get_response
 
 
+def read_before(whose: str) -> tuple[list[str], list[str]]:
+    """A package wraps ``load_middleware`` of every handler, and reads the setting or makes a handler of Django before it
+    calls the original: what it read, and what our handler loaded then."""
+    original: Any = base.BaseHandler.load_middleware
+    import_string: Any = base.import_string  # ty: ignore[missing-attribute]
+    paths: list[str] = []
+    read: list[str] = []
+
+    def noted(path: str) -> Any:
+        paths.append(path)
+        return import_string(path)
+
+    def wrapped(self: Any, is_async: bool = False) -> None:
+        if isinstance(self, HANDLERS["ours"]):
+            if whose == "the package":
+                read.extend(reversed(settings.MIDDLEWARE))
+            else:
+                HANDLERS["django"]()
+                read.extend(paths)
+                paths.clear()
+        original(self, is_async)
+
+    with (
+        mock.patch.object(base, "import_string", noted),
+        mock.patch.object(base.BaseHandler, "load_middleware", wrapped),
+        override_settings(MIDDLEWARE=MIDDLEWARES),
+    ):
+        HANDLERS["ours"]()
+    return read, paths
+
+
 def loaded_with(inside: str, kind: Callable[[list[str]], Any]) -> Loading:
     """Our handler loads the middlewares. The last one, which is the first that is made, makes a handler ``inside``."""
     loading = Loading(kind([*MIDDLEWARES, FACTORY]), inside)

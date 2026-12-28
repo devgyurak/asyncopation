@@ -17,9 +17,9 @@ path runs.
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import Iterator
 from contextlib import closing, suppress
-from contextvars import ContextVar
 from typing import Any
 
 from django.conf import settings
@@ -52,18 +52,17 @@ _KNOWN_RECEIVERS = frozenset(
 _caches: Any = caches
 
 
-# The handler of ours that loads its middlewares in this context, until Django has read the setting.
-_loading: ContextVar[list[Any] | None] = ContextVar("asyncopation_loading", default=None)
-
-
 class _Paths:
     """Before ``list`` or ``tuple`` in the bases: the setting ``MIDDLEWARE``, see ``load_middleware()``."""
 
     def __reversed__(self) -> Iterator[str]:
         paths: Any = self
         written = [paths[index] for index in range(len(paths) - 1, -1, -1)]
-        if loading := _loading.get():
-            loading.clear()  # a handler that one of the middlewares makes reads what the project wrote
+        asks = sys._getframe(1)
+        # By the caller, so that nobody else who reads the setting while a handler loads gets our paths.
+        if asks.f_code.co_name == "load_middleware" and isinstance(
+            asks.f_locals.get("self"), OurMiddlewares
+        ):
             return iter([NATIVE.get(path, path) for path in written])
         return iter(written)
 
@@ -84,8 +83,8 @@ class OurMiddlewares:
         """Django's, with our classes in the place of the middlewares that need no thread.
 
         Django imports the classes itself, by the paths in the setting, which it reads once and in reverse. The
-        setting becomes a list or tuple that answers this one read with our paths. For everybody else, a handler that
-        loads at the same time or a system check, it is what the project wrote."""
+        setting becomes a list or tuple that answers this method of our handlers with our paths. For everybody else, a
+        handler of Django that loads at the same time or a system check, it is what the project wrote."""
         configured = settings.MIDDLEWARE
         if not isinstance(configured, _Paths):
             settings.MIDDLEWARE = (
@@ -93,12 +92,8 @@ class OurMiddlewares:
                 if isinstance(configured, tuple)
                 else _ListOfPaths(configured)
             )
-        token = _loading.set([self])
-        try:
-            django_s: Any = super()
-            django_s.load_middleware(is_async)
-        finally:
-            _loading.reset(token)
+        django_s: Any = super()
+        django_s.load_middleware(is_async)
 
     def adapt_method_mode(self, is_async: bool, method: Any, *args: Any, **kwargs: Any) -> Any:
         """Django's; the ``process_view`` of our CSRF middleware goes to the thread only for a check.

@@ -50,12 +50,8 @@ def _twins() -> dict[str, str]:
 
 
 _TWINS = _twins()
-_SIGNALS: tuple[Any, ...] = (
-    signals.pre_init,
-    signals.post_init,
-    signals.pre_save,
-    signals.post_save,
-)
+_INIT_SIGNALS: tuple[Any, ...] = (signals.pre_init, signals.post_init)
+_SAVE_SIGNALS: tuple[Any, ...] = (signals.pre_save, signals.post_save)
 # What a class of a project may override, but for the async methods and what `_model_of()` looks at.
 _METHODS = frozenset(
     name
@@ -123,5 +119,8 @@ def _is_saved_by_asave(model: type[Any]) -> bool:
 
 def _has_receivers(model: type[Any]) -> bool:
     """Whether a synchronous receiver is called when a session is saved. It may write with Django's ORM or call
-    ``transaction.on_commit()``, and so has to run in the transaction of Django's ``save()``."""
-    return any(signal._live_receivers(model)[0] for signal in _SIGNALS)
+    ``transaction.on_commit()``, and so has to run in the transaction of Django's ``save()``. An async receiver of
+    the two signals that ``Model.__init__()`` sends cannot run on the event loop at all."""
+    return any(signal.has_listeners(model) for signal in _INIT_SIGNALS) or any(
+        signal._live_receivers(model)[0] for signal in _SAVE_SIGNALS
+    )

@@ -1,6 +1,7 @@
 """Requests with a session of ours (ADR-0026 Decision 7): answered as Django answers them, without a thread."""
 
 import pytest
+from django.db.models.signals import post_init, pre_init
 
 from tests.support.sessions.requests import (
     IN_THE_THREAD,
@@ -72,15 +73,15 @@ async def test_a_session_that_was_deleted_meanwhile_is_refused(session_env):
 
 
 @pytest.mark.parametrize(
-    ("view", "status", "in_the_row"),
+    ("view", "status", "in_the_row", "varies"),
     [
-        pytest.param("roll_back", 400, "stored", id="the-new-row-is-gone"),
-        pytest.param("roll_back_and_reopen", 200, "stored", id="opened-again"),
-        pytest.param("roll_back_a_change", 200, "changed", id="the-row-was-there-before"),
+        pytest.param("roll_back", 400, "stored", False, id="the-new-row-is-gone"),
+        pytest.param("roll_back_and_reopen", 200, "stored", True, id="opened-again"),
+        pytest.param("roll_back_a_change", 200, "changed", True, id="the-row-was-there-before"),
     ],
 )
 async def test_a_session_after_a_rollback_is_what_the_guide_says(
-    session_env, view, status, in_the_row
+    session_env, view, status, in_the_row, varies
 ):
     # when
     ours = await serve("ours", view, store="plain", cookie=True)
@@ -88,6 +89,7 @@ async def test_a_session_after_a_rollback_is_what_the_guide_says(
     assert ours.answer.messages[0]["status"] == status
     assert ours.row[0] == {"k": in_the_row}
     assert ours.others == []
+    assert ((b"Vary", b"Cookie") in ours.answer.messages[0]["headers"]) is varies
 
 
 @pytest.mark.parametrize(
@@ -183,6 +185,16 @@ async def test_a_receiver_of_the_project_runs_in_the_transaction_of_the_save(
     # then: Django's `on_commit()` waits for the session
     assert seen[-1:] == expected
     assert (ours.answer.hops > 0) == in_thread
+
+
+@pytest.mark.parametrize("signal", [pre_init, post_init], ids=["pre_init", "post_init"])
+async def test_an_async_receiver_of_a_new_instance_runs_in_the_thread(session_env, signal):
+    # when: the session is new, so that no row is read on the event loop
+    with receiver(is_async=True, signal=signal) as seen:
+        ours = await serve("ours", "write", store="plain", cookie=False)
+    # then
+    assert ours.answer.messages[0]["status"] == 200
+    assert "async" in seen
 
 
 async def test_the_router_is_asked_for_the_model_of_the_store(session_env):

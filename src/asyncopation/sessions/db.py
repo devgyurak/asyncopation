@@ -22,8 +22,8 @@ from asyncopation._django.sessions import (
     CreateError,
     DjangoSessionStore,
     UpdateError,
-    now,
     saves_on_the_loop,
+    timezone,
 )
 from asyncopation.deletion import adelete
 from asyncopation.query import aq
@@ -41,7 +41,7 @@ class SessionStore(DjangoSessionStore):
     async def _aget_session_from_db(self) -> Any:
         try:
             return await aq(self.model.objects).aget(
-                session_key=self.session_key, expire_date__gt=now()
+                session_key=self.session_key, expire_date__gt=timezone.now()
             )
         except (self.model.DoesNotExist, SuspiciousOperation) as e:
             if isinstance(e, SuspiciousOperation):
@@ -86,4 +86,4 @@ class SessionStore(DjangoSessionStore):
 
     @classmethod
     async def aclear_expired(cls) -> None:
-        await aq(cls.get_model_class().objects.filter(expire_date__lt=now())).adelete()
+        await aq(cls.get_model_class().objects.filter(expire_date__lt=timezone.now())).adelete()

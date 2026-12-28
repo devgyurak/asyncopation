@@ -1898,7 +1898,7 @@ verified_against = "6.1.4"
 module = "django.contrib.sessions.middleware"
 names = ["SessionMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
-reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`), or for our own store in the port of `process_response`, which awaits it (AST pinned in `PORTED`)"
+reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`), or for our own store in the port of `process_response`, which awaits it (AST pinned in `PORTED`), unless the file of its code tells that a package put another function there"
 verified_against = "6.1.4"
 
 # -- Database sessions (#159, ADR-0026) --------------------------------------------------------------
@@ -1954,9 +1954,9 @@ ported = true
 
 [[internal]]
 module = "django.utils.timezone"
-names = ["now"]
+names = ["*"]
 used_by = ["src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py"]
-reason = "The time that the expiry of a session is compared with"
+reason = "`now()`, which the expiry of a session is compared with; looked up at each call, so that a test can set the time"
 verified_against = "6.1.4"
 
 [[internal]]

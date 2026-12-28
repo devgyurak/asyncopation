@@ -15,8 +15,10 @@ run on the event loop. The handler puts them in the place of Django's classes; s
 
 from __future__ import annotations
 
+import inspect
 import time
 from collections.abc import Awaitable, Callable
+from types import FunctionType
 from typing import Any
 
 from django.conf import settings
@@ -153,9 +155,9 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
         )
 
     async def respond_without_blocking(self, request: Any, response: Any) -> Any:
-        wrapped = getattr(self.process_response, "__func__", None) is not _PROCESS_RESPONSE
         # The session of this request, which need not be of the engine in the settings.
-        if wrapped or not may_save_on_the_loop(type(getattr(request, "session", None))):
+        session = getattr(request, "session", None)
+        if not (may_save_on_the_loop(session) and _is_django_s_own(self, "process_response")):
             return await super().respond_without_blocking(request, response)
         return await self._save_on_the_loop(request, response)
 
@@ -215,8 +217,15 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
         return response
 
 
-# A package that traces middlewares puts a function of its own in the place of the method. Then that one runs.
-_PROCESS_RESPONSE = DjangoSessionMiddleware.process_response
+_DJANGO_S_FILE = inspect.getfile(DjangoSessionMiddleware)
+
+
+def _is_django_s_own(middleware: Any, name: str) -> bool:
+    """False when a package put something of its own in the place of the method, to trace it for example; then that runs.
+    It may have done so before this module was imported, and may pretend to be the function that it wraps: hence the
+    raw attribute, its real type and the file that its code is from."""
+    method: Any = inspect.getattr_static(middleware, name)
+    return type(method) is FunctionType and method.__code__.co_filename == _DJANGO_S_FILE
 
 
 class MessageMiddleware(OnTheLoop, DjangoMessageMiddleware):

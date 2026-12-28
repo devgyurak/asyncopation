@@ -16,9 +16,9 @@ async def add_to_cart(request, pk):
 ```
 
 `"django.contrib.sessions"` stays in `INSTALLED_APPS` and Django's `SessionMiddleware` in `MIDDLEWARE`. The table, the rows and the cookies are Django's:
-sessions that exist go on, and you can go back to Django's engine at any time. Synchronous views and the admin use the session as before, on Django's connection.
+sessions that exist go on, and you can go back to Django's engine at any time. Synchronous views and the admin read the session as before, on Django's connection.
 
-With [`asyncopation.asgi.get_asgi_application()`](setup.md#configure), a changed session is saved at the end of the request without a thread. Under Django's
+With [`asyncopation.asgi.get_asgi_application()`](setup.md#configure), a changed session is saved at the end of the request without a thread, also after a synchronous view. Under Django's
 handler the engine works too, but this save runs in a thread, on Django's connection.
 
 ## What to know
@@ -61,10 +61,14 @@ class SessionStore(DatabaseSession):
         return obj
 ```
 
-Where it is missing, the end of the request saves the session with the synchronous methods, in a thread, so that nothing of yours is left out. So it does when the model
+Where it is missing, or where a class behind ours in the bases has a `save()` or another synchronous method that our class replaces with an async one, the end of the request saves the session with the synchronous methods, in a thread, so that nothing of yours is left out. So it does when the model
 overrides `save()` without an [`asave()`](writing.md#models-that-override-save). `await request.session.asave()` does not use your synchronous method, as in Django, and refuses such a model.
 
 ## In tests
 
 `RollbackTestCase` rolls sessions back too. Its `self.async_client` saves the session of a request in the transaction of the test. With `rolled_back()` use
 `asyncopation.testing.AsyncClient`, because Django's client saves on Django's connection, which raises `TransactionEscapeError` there ([testing](testing.md)).
+
+**Django's `TestCase` does not work with this engine and async views.** The session that `self.client.force_login(user)` or `self.client.session` saves is in the open
+transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous, without an error. Use `RollbackTestCase` or
+`TransactionTestCase`, or keep Django's engine in the settings of the tests.

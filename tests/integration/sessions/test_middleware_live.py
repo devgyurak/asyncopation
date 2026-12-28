@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.support.sessions.requests import cancelled_in_the_save, serve, served
+from tests.support.sessions.requests import IN_THE_THREAD, cancelled_in_the_save, serve, served
 
 
 @pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
@@ -86,14 +86,29 @@ async def test_a_session_whose_block_was_rolled_back_needs_a_flush(session_env, 
         pytest.param("sync override", "sync", True, id="a-synchronous-override"),
         pytest.param("async override", "async", False, id="both-overrides"),
         pytest.param("model with a save()", "the model", True, id="a-model-with-a-save"),
+        pytest.param("model as an attribute", "the model", True, id="a-model-as-an-attribute"),
+        pytest.param("in front of an existing store", "sync", True, id="a-store-behind-ours"),
     ],
 )
 async def test_an_override_of_the_project_is_not_left_out(session_env, store, by, in_thread):
     # when
-    ours, _ = await served("write", store=store)
+    ours, django_s = await served("write", store=store)
     # then
     assert ours.row[0].get("by") == by
+    assert ours.answer.visible == django_s.answer.visible
     assert (ours.answer.hops > 0) == in_thread
+
+
+@pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
+@pytest.mark.parametrize("view", sorted(IN_THE_THREAD))
+async def test_what_uses_the_session_in_the_thread_is_saved_as_under_django(
+    session_env, view, cookie
+):
+    # when
+    ours, django_s = await served(view, cookie=cookie, **IN_THE_THREAD[view])
+    # then
+    assert ours.visible == django_s.visible
+    assert ours.answer.messages[0]["status"] == 200
 
 
 async def test_a_session_of_another_engine_on_the_request_is_saved_as_under_django(session_env):

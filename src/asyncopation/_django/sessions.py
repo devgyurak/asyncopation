@@ -10,7 +10,7 @@ from typing import Any
 
 from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.db import SessionStore
-from django.utils.timezone import now
+from django.utils import timezone
 
 from asyncopation._django.save import own_asave
 
@@ -19,8 +19,8 @@ __all__ = [
     "DjangoSessionStore",
     "UpdateError",
     "may_save_on_the_loop",
-    "now",
     "saves_on_the_loop",
+    "timezone",
 ]
 
 # `Any`: django-types knows none of the async methods.
@@ -49,23 +49,39 @@ def _twins() -> dict[str, str]:
 _TWINS = _twins()
 
 
+def may_save_on_the_loop(session: Any) -> bool:
+    """Whether the async methods of a session are ours and leave nothing out. When its class overrides a synchronous
+    method without its async twin, or its model a ``save()`` without an ``asave()``, it is saved by ``save()`` in the
+    thread, as with Django's store."""
+    return _has_every_twin(type(session)) and _has_asave(session.model)
+
+
 @functools.cache
-def may_save_on_the_loop(store: type[Any]) -> bool:
-    """Whether the async methods of a session class are ours and leave nothing out. A subclass that overrides a
-    synchronous method without its async twin, or whose model has a ``save()`` without an ``asave()``, is saved by
-    ``save()`` in the thread, as with Django's store."""
+def _has_every_twin(store: type[Any]) -> bool:
     if not getattr(store, _MARK, False):
         return False
     # What the classes in front define: an async method there stands for the synchronous one behind it.
-    twins: set[str] = set()
+    in_front: set[str] = set()
+    ours: Any = {}
     for klass in store.__mro__:
-        if _MARK in vars(klass):
-            break
-        twins.update(vars(klass))
-        if any(name in vars(klass) and twin not in twins for name, twin in _TWINS.items()):
-            return False
+        if klass in DjangoSessionStore.__mro__:
+            continue
+        methods = vars(klass)
+        if _MARK in methods:
+            ours = methods
+            continue
+        in_front.update(methods)
+        for name, twin in _TWINS.items():
+            # Behind our class its async methods hide those of the project.
+            if name in methods and (twin in ours or twin not in in_front):
+                return False
+    return True
+
+
+@functools.cache
+def _has_asave(model: type[Any]) -> bool:
     try:
-        own_asave(store.get_model_class(), "asave()")
+        own_asave(model, "asave()")
     except NotImplementedError:
         return False
     return True

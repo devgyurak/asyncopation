@@ -14,6 +14,7 @@ from unittest import mock
 
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.contrib.sessions.models import Session
+from django.middleware.csrf import CSRF_SESSION_KEY
 from django.test import override_settings
 from django.utils import timezone
 
@@ -56,7 +57,10 @@ def _stored() -> str:
 
 def _content(row: Session) -> tuple[Any, int]:
     seconds = (row.expire_date - timezone.now()).total_seconds()
-    return DjangoStore().decode(row.session_data), round(seconds / 100)
+    data = DjangoStore().decode(row.session_data)
+    if CSRF_SESSION_KEY in data:
+        data[CSRF_SESSION_KEY] = "a random secret"
+    return data, round(seconds / 100)
 
 
 def _table(key: str) -> tuple[Any, list[Any]]:
@@ -71,16 +75,32 @@ async def serve(whose: str, view: str, *, store: str, cookie: bool, **settings: 
     with (
         engine(STORES[store][whose]),
         override_settings(
-            ROOT_URLCONF="tests.support.sessions.site",
-            MIDDLEWARE=[SESSIONS],
-            SESSION_ENGINE=ENGINE,
-            **settings,
+            **{
+                "ROOT_URLCONF": "tests.support.sessions.site",
+                "MIDDLEWARE": [SESSIONS],
+                "SESSION_ENGINE": ENGINE,
+                **settings,
+            }
         ),
     ):
         answer = await send_to(HANDLERS[whose](), Request(f"/{view}/", headers=headers))
     row, others = await in_sync(lambda: _table(key))
     await empty_table()
     return Served(answer, row, others)
+
+
+IN_THE_THREAD: dict[str, dict[str, Any]] = {
+    "write_in_a_thread": {},
+    "add_message": {
+        "MIDDLEWARE": [SESSIONS, "django.contrib.messages.middleware.MessageMiddleware"],
+        "MESSAGE_STORAGE": "django.contrib.messages.storage.session.SessionStorage",
+    },
+    "csrf_token": {
+        "MIDDLEWARE": [SESSIONS, "django.middleware.csrf.CsrfViewMiddleware"],
+        "CSRF_USE_SESSIONS": True,
+    },
+}
+"""View -> its settings: something synchronous uses the session before it is saved on the loop."""
 
 
 async def served(

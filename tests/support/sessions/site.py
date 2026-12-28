@@ -5,12 +5,14 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
+from django.contrib import messages
 from django.contrib.sessions.backends.base import SessionBase
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.contrib.sessions.backends.signed_cookies import SessionStore as CookieStore
 from django.contrib.sessions.models import Session
 from django.db.models import Model
 from django.http import HttpResponse
+from django.middleware.csrf import get_token
 from django.urls import path
 
 from asyncopation import async_atomic
@@ -77,6 +79,21 @@ async def another_store(request: Any) -> HttpResponse:
     return HttpResponse("replaced")
 
 
+def write_in_a_thread(request: Any) -> HttpResponse:
+    request.session["k"] = "written by a synchronous view"
+    return HttpResponse("written")
+
+
+async def add_message(request: Any) -> HttpResponse:
+    messages.info(request, "saved")
+    return HttpResponse("added")
+
+
+async def csrf_token(request: Any) -> HttpResponse:
+    get_token(request)
+    return HttpResponse("a token")
+
+
 class Undone(Exception):
     pass
 
@@ -101,6 +118,7 @@ urlpatterns = [
     for view in (
         nothing, read, write, mark, write_and_fail, expire_with_browser, expire_soon, new_key, flush,
         log_out_elsewhere, another_store, roll_back, roll_back_and_flush,
+        write_in_a_thread, add_message, csrf_token,
     )
 ]  # fmt: skip
 
@@ -130,13 +148,17 @@ class OwnSave(Session):
         super().save(*args, **kwargs)
 
 
+class ExistingStore(SyncOverride, DjangoStore):
+    """The store of a project, before ours was put in front of it."""
+
+
 class OwnModel:
     @classmethod
     def get_model_class(cls) -> type[Model]:
         return OwnSave
 
 
-# `SESSION_ENGINE` names a module, so each of these is the `SessionStore` of one: see `engines`.
+# `SESSION_ENGINE` names a module, so each of these is the `SessionStore` of one: see `engine()` in `requests.py`.
 def _named(*bases: Any) -> type[SessionBase]:
     return type("SessionStore", bases, {})
 
@@ -150,6 +172,14 @@ STORES: dict[str, dict[str, type[SessionBase]]] = {
     "async override": {
         "ours": _named(AsyncOverride, OurStore),
         "django": _named(AsyncOverride, DjangoStore),
+    },
+    "in front of an existing store": {
+        "ours": _named(OurStore, ExistingStore),
+        "django": ExistingStore,
+    },
+    "model as an attribute": {
+        "ours": type("SessionStore", (OurStore,), {"model": OwnSave}),
+        "django": type("SessionStore", (DjangoStore,), {"model": OwnSave}),
     },
     "model with a save()": {
         "ours": _named(OwnModel, OurStore),

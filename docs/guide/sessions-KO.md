@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=792a7d704243 -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=39b73749acbd -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -17,9 +17,9 @@ async def add_to_cart(request, pk):
 ```
 
 `INSTALLED_APPS`의 `"django.contrib.sessions"`와 `MIDDLEWARE`의 Django `SessionMiddleware`는 그대로 둔다. 테이블, 행, 쿠키가 모두 Django의 것이므로 기존 세션이
-그대로 이어지고, 언제든 Django의 엔진으로 돌아갈 수 있다. 동기 뷰와 admin은 전처럼 Django의 연결에서 세션을 쓴다.
+그대로 이어지고, 언제든 Django의 엔진으로 돌아갈 수 있다. 동기 뷰와 admin은 전처럼 Django의 연결에서 세션을 읽는다.
 
-[`asyncopation.asgi.get_asgi_application()`](setup-KO.md#구성)을 쓰면 바뀐 세션을 요청이 끝날 때 스레드 없이 저장한다. Django의 핸들러에서도 엔진은
+[`asyncopation.asgi.get_asgi_application()`](setup-KO.md#구성)을 쓰면 바뀐 세션을 요청이 끝날 때 스레드 없이 저장한다. 동기 뷰 다음에도 그렇다. Django의 핸들러에서도 엔진은
 동작하지만, 이 저장은 스레드에서 Django의 연결로 실행된다.
 
 ## 알아둘 점
@@ -62,10 +62,14 @@ class SessionStore(DatabaseSession):
         return obj
 ```
 
-async 메서드가 없으면 요청이 끝날 때 스레드에서 동기 메서드로 저장하므로, 직접 작성한 코드가 빠지지 않는다. 모델이 [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이
+async 메서드가 없거나, 상속 목록에서 우리 클래스 뒤에 있는 클래스에 `save()`처럼 우리 클래스가 async로 대신하는 동기 메서드가 있으면 요청이 끝날 때 스레드에서 동기 메서드로 저장하므로, 직접 작성한 코드가 빠지지 않는다. 모델이 [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이
 `save()`를 오버라이드할 때도 그렇다. `await request.session.asave()`는 Django에서처럼 동기 메서드를 쓰지 않으며, 그런 모델은 거부한다.
 
 ## 테스트에서
 
 `RollbackTestCase`는 세션도 롤백한다. `self.async_client`는 요청의 세션을 테스트의 트랜잭션에서 저장한다. `rolled_back()`에서는 `asyncopation.testing.AsyncClient`를
 쓴다. Django의 클라이언트는 Django의 연결로 저장하므로 거기서 `TransactionEscapeError`를 낸다([테스트](testing-KO.md)).
+
+**이 엔진과 async 뷰를 Django의 `TestCase`로 테스트할 수는 없다.** `self.client.force_login(user)`나 `self.client.session`이 저장한 세션은 Django 연결의 열린 트랜잭션에
+있다. async 뷰는 우리 연결에서 세션을 읽으므로 찾지 못하고, 오류 없이 익명 사용자가 된다. `RollbackTestCase`나 `TransactionTestCase`를 쓰거나, 테스트 설정에서는
+Django의 엔진을 그대로 쓴다.

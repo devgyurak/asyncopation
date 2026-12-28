@@ -2,8 +2,10 @@
 
 import pytest
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
+from django.utils import timezone
 
 from asyncopation._django.sessions import may_save_on_the_loop
+from asyncopation.sessions import db as sessions_db
 from asyncopation.sessions.db import SessionStore
 from tests.support.lifecycle_scripts import run_isolated
 from tests.support.sessions.engine import (
@@ -11,6 +13,7 @@ from tests.support.sessions.engine import (
     PROJECT_STORES,
     coroutines_with_a_thread,
     new_session,
+    patched,
 )
 
 
@@ -33,7 +36,7 @@ def test_no_async_method_of_the_store_uses_a_thread():
 @pytest.mark.parametrize(("name", "expected"), sorted(PROJECT_STORES))
 def test_a_store_is_saved_on_the_loop_only_when_nothing_is_left_out(name, expected):
     # when
-    on_the_loop = may_save_on_the_loop(PROJECT_STORES[name, expected])
+    on_the_loop = may_save_on_the_loop(PROJECT_STORES[name, expected]())
     # then
     assert on_the_loop is expected
 
@@ -58,3 +61,26 @@ async def test_a_package_that_wraps_the_method_of_the_middleware_is_called():
     answer = await new_session(traced=True)
     # then: its function is synchronous, so all of it runs in the thread
     assert answer.seen == [("traced", "thread"), ("save", "thread")]
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize(
+    ("how", "expected"),
+    [
+        ("function", "traced 200 save thread"),
+        ("proxy", "traced 200 save thread"),
+        ("nothing", "200 asave loop"),
+    ],
+)
+def test_a_patch_of_the_middleware_is_called_whenever_it_was_made(how, expected, when):
+    # when
+    printed = patched(how, when)
+    # then
+    assert printed == expected
+
+
+def test_the_time_is_the_one_that_a_test_sets():
+    # when
+    read = sessions_db.timezone
+    # then: `mock.patch("django.utils.timezone.now")` applies, as with Django's store
+    assert read is timezone

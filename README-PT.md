@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=3a880932247e -->
+<!-- i18n: source=README.md source-sha256=f2f8192c8445 -->
 <div align="center">
 
 <p>
@@ -176,7 +176,7 @@ Requisições por segundo e latência p95 de um mesmo site Django, com 50 client
   handler ASGI pelo restante, e só sem middlewares síncronos: este site não tem nenhum. Sem o pool, "Django assíncrono" abre uma conexão por requisição.
 - O Django não tem pool para MySQL e MariaDB, então ali a diferença inclui o custo dessas conexões. A tabela do MySQL é anterior a uma mudança
   que reduziu o p95 do Asyncopation quando há requisições esperando por uma conexão.
-- Na maioria dos casos, a vazão aqui é maior que a do WSGI (no MySQL, não na inserção, e ali quase sempre com um p95 mais alto), mas isso não é motivo para migrar para ASGI: exige um site sem middlewares síncronos, e em uma máquina com 4 CPUs,
+- Na maioria dos casos, a vazão aqui é maior que a do WSGI (no MySQL, não na inserção, e no MySQL o p95 do Asyncopation costuma ser mais alto), mas isso não é motivo para migrar para ASGI: exige um site sem middlewares síncronos, e em uma máquina com 4 CPUs,
   antes de termos o handler, o WSGI era mais rápido. O Asyncopation é para aplicações que precisam de ASGI.
 - No Oracle, medido em máquinas com 4 CPUs, tem 1.9-2.6 vezes a vazão do ORM assíncrono do Django com o pool do Django, e aproximadamente a do WSGI.
 - O banco de dados estava na mesma máquina, em memória e sem esperar pelo disco, então as escritas são mais rápidas que em um servidor real.
@@ -197,7 +197,7 @@ make proxysql-up && make test-proxysql  # o mesmo para o ProxySQL na frente do M
 make oracle-up && make test-oracle  # Oracle Database Free (7 GB de disco), cerca de 40 minutos
 make test-e2e               # inicia o uvicorn com o site do harness e os exemplos de frameworks de API (ASYNCOPATION_DB como acima)
 make bench-micro            # micro-benchmarks no próprio processo
-make bench                  # teste de carga com k6: WSGI vs ASGI do Django vs Asyncopation
+make bench                  # teste de carga com k6: WSGI vs ASGI com Django assíncrono vs Asyncopation
 make bench-external-wait    # conexões enquanto as requisições esperam por outro serviço (PostgreSQL)
 make help                   # todo o resto
 ```
@@ -236,7 +236,7 @@ O repositório está preparado para Claude Code, Codex e Pi como cidadãos de pr
 - [docs/workflow.md](docs/workflow.md) - o fluxo de desenvolvimento com agentes
 - [branding/](branding/README.md) - o logotipo: arquivos, cores e como usá-los
 - O inglês é o idioma de origem; os documentos traduzidos usam um sufixo `-<LANG>` (`README-KO.md`),
-  consulte [docs/i18n.toml](docs/i18n.toml). Os documentos desta lista estão em inglês.
+  consulte [docs/i18n.toml](docs/i18n.toml).
 
 ## O nome
 

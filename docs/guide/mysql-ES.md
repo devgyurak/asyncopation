@@ -147,7 +147,7 @@ cuando un bucle pueda detenerse antes, y cierra un generador que mantiene un str
 - Un **consumidor lento** puede perder su conexión por el `net_write_timeout` del servidor.
 
 Con **`DISABLE_SERVER_SIDE_CURSORS`** el resultado se lee cuando se ejecuta la consulta, así que una consulta única no deja nada por leer. Un `CALL` todavía
-lee sus demás resultados al cerrarse; un ROLLBACK cierra primero el stream, y tanto este como un COMMIT y un savepoint esperan
+lee sus demás resultados al cerrarse; un ROLLBACK cierra primero el stream, y tanto el ROLLBACK como un COMMIT y un savepoint esperan
 a un stream que otra tarea está cerrando, sin límite de tiempo.
 
 ## Estado de la sesión

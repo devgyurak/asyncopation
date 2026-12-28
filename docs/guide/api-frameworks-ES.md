@@ -431,7 +431,7 @@ class NativeQueries:
 
     pagination_class = NativePagination  # o None
 
-    async def afilter_queryset(self, queryset):  # los filtros reciben el QuerySet de Django
+    async def afilter_queryset(self, queryset):  # los filter backends aún usan QuerySets de Django
         # all(): la vista puede tener un QuerySet de aobjects, que conservaría sus primeras filas.
         return aq(await super().afilter_queryset(queryset)).all()
 

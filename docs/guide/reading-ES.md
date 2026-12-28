@@ -24,7 +24,7 @@ Los métodos son `alist()`, `aget()`, `afirst()`, `alast()`, `aearliest()`, `ala
   después con [`afetch()`](relations-ES.md).
 - **Una evaluación síncrona** (`list(aq(qs))`, `aq(qs).get()`, `len(...)`, `aq(qs).iterator()`, un slice con paso, como
   `aq(qs)[::2]`) lanza `asyncopation.SyncEvaluationError`.
-- **Un método `a*` que agregue una versión posterior de Django** lanza `NotImplementedError` hasta que Asyncopation lo tenga.
+- **Un método `a*` que una versión posterior de Django agregue** lanza `NotImplementedError` hasta que Asyncopation lo tenga.
 
 ## Cómo trata `aq()` tu QuerySet
 
@@ -106,7 +106,7 @@ aproximadamente la mitad del tiempo de CPU en esta biblioteca. `prefetch_related
   `timezone.now()` en el QuerySet se evalúa una sola vez, al importar: conviértelo en un `Param`.
 - Con una función de zona horaria (`TruncDate`, `__date`), una subconsulta, una unión, un filtro sobre una función de ventana, una clase propia de expresión, de relación o
   de consulta, o una clase de campo propia en una constante o una expresión, el resultado es correcto, pero la consulta se
-  compila cada vez. Un campo así que solo se selecciona, se usa para ordenar o se compara con un `Param` no influye, a menos que tenga un `select_format()`.
+  compila cada vez. Un campo de ese tipo que solo se selecciona, se usa para ordenar o se compara con un `Param` no influye, a menos que tenga un `select_format()`.
 
 ## `ain_bulk()`
 
@@ -268,7 +268,7 @@ manager síncrono.
 ```python
 books = await aq(author.books.filter(published=True)).alist()
 tags = await aq(book.tags).acount()
-has_editions = await aq(book.editions).aexists()  # clave foránea inversa, clave primaria compuesta
+has_editions = await aq(book.editions).aexists()  # FK inversa con clave primaria compuesta
 ```
 
 Una relación genérica (`GenericRelation`, como `author.comments`) necesita su ContentType antes de que

@@ -103,8 +103,8 @@ class Article(models.Model):
         await asave_base(self, *args, **kwargs)  # não super().asave(): o Django salva em uma thread
 ```
 
-`manage.py check` aponta os modelos com `aobjects` ou `AsyncModel` que ainda precisam de um (`asyncopation.W001`). Um `asave()` sem o decorador é recusado, assim como um `save()` definido abaixo da classe cujo
-`asave()` ele herda. `AbstractBaseUser.save()` tem suporte como está. Uma classe que sobrescreve uma
+`manage.py check` aponta os modelos com `aobjects` ou `AsyncModel` que ainda precisam de um (`asyncopation.W001`). Um `asave()` sem o decorador é recusado, assim como um `save()` definido em uma subclasse da classe cujo
+`asave()` ela herda. `AbstractBaseUser.save()` tem suporte como está. Uma classe que sobrescreve uma
 etapa interna (`save_base()`, `_do_update()`, o `_update()` de um manager base, ...) também é
 recusada. `delete()` funciona da mesma forma: decore um `async def adelete()` que chame `adelete_base(self)`, e `adelete(obj)` o chama. As duas funções base equivalem a `super()`: quando uma classe que vem depois da sua também tem um método
 decorado, elas chamam esse método. Como no Django, `aupdate()`, `abulk_create()` e `abulk_update()` não chamam `save()` nem enviam

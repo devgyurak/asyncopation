@@ -16,7 +16,7 @@ class Book(models.Model):
 
 
 books = await Book.aobjects.filter(published=True).alist()
-author = await afetch(books[0], "author")  # los autores de todos los libros: una consulta
+author = await afetch(books[0], "author")  # autores de todos los libros de `books`: una consulta
 books[1].author  # ya está cargado: sin consulta ni error
 profile = await afetch(author, "profile", mode=AFETCH_ONE)  # solo este autor
 AsyncFetch.attach(User)  # `await user.afetch(...)` en un modelo que no puedes editar

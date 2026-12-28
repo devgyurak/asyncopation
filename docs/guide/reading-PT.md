@@ -99,7 +99,7 @@ books = await recent.alist(author=1, pages=100)
 `alist()`, `aget()` e `afirst()` dão o mesmo que dariam para o QuerySet com esses valores, com o SQL do Django, e gastam
 cerca de metade do tempo de CPU nesta biblioteca. `prefetch_related()`, `values()`, `only()` e slices funcionam como de costume.
 
-- Um `Param` pode ser comparado com uma coluna por `=`, `__gt`, `__gte`, `__lt` e `__lte`. Em uma lista (`__in`), um padrão, um campo booleano ou
+- Um `Param` pode ser comparado com uma coluna por `=`, `__gt`, `__gte`, `__lt` e `__lte`. Em uma lista (`__in`), um padrão de busca, um campo booleano ou
   JSON, um transform (`__year`), uma expressão, uma união ou um `Prefetch`, ele lança `NotImplementedError`.
 - `None` lança `ValueError`: `filter(field__isnull=True)` é outra consulta. Para uma relação, passe a chave, e não o objeto.
 - Tudo, exceto os `Param`s, fica fixo quando `declare()` é executado. Um manager que filtra pelo tenant atual ou um

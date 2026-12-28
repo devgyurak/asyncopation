@@ -103,7 +103,7 @@ class Article(models.Model):
         await asave_base(self, *args, **kwargs)  # no super().asave(): Django guarda en un hilo
 ```
 
-`manage.py check` nombra los modelos con `aobjects` o `AsyncModel` que todavía lo necesitan (`asyncopation.W001`). Un `asave()` sin el decorador se rechaza, y también un `save()` definido por debajo de la clase cuyo
+`manage.py check` nombra los modelos con `aobjects` o `AsyncModel` que todavía lo necesitan (`asyncopation.W001`). Un `asave()` sin el decorador se rechaza, y también un `save()` definido en una subclase de la clase cuyo
 `asave()` hereda. `AbstractBaseUser.save()` se admite tal como está. Una clase que sobrescribe un
 paso interno (`save_base()`, `_do_update()`, el `_update()` de un manager base, ...) también se
 rechaza. `delete()` funciona de la misma manera: decora un `async def adelete()` que llame a `adelete_base(self)`, y `adelete(obj)` lo llamará. Ambas funciones base equivalen a `super()`: cuando una clase situada detrás de la tuya también tiene un método

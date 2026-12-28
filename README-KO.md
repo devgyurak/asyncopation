@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=3a880932247e -->
+<!-- i18n: source=README.md source-sha256=f2f8192c8445 -->
 <div align="center">
 
 <p>

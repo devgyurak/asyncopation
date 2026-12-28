@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=3a880932247e -->
+<!-- i18n: source=README.md source-sha256=f2f8192c8445 -->
 <div align="center">
 
 <p>
@@ -176,7 +176,7 @@ Solicitudes por segundo y latencia p95 de un mismo sitio Django, 50 clientes con
   ASGI, y solo sin middlewares síncronos: este sitio no tiene ninguno. "Django asíncrono" sin el pool abre una conexión por solicitud.
 - Django no tiene pool para MySQL y MariaDB, así que ahí la diferencia incluye el costo de esas conexiones. La tabla de MySQL es anterior a un cambio
   que redujo el p95 de Asyncopation cuando las solicitudes esperan una conexión.
-- Aquí casi siempre tiene más rendimiento que WSGI (en MySQL no en la inserción, y ahí casi siempre con un p95 más alto), pero esa no es razón para pasarse a ASGI: hace falta un sitio sin middlewares síncronos, y en una máquina con 4 CPU, antes de que
+- Aquí casi siempre tiene más rendimiento que WSGI (en MySQL no en la inserción, y en MySQL su p95 suele ser más alto), pero esa no es razón para pasarse a ASGI: hace falta un sitio sin middlewares síncronos, y en una máquina con 4 CPU, antes de que
   tuviéramos el handler, WSGI era más rápido. Asyncopation es para aplicaciones que necesitan ASGI.
 - En Oracle, medido en máquinas con 4 CPU, alcanza 1.9-2.6 veces el rendimiento del ORM asíncrono de Django con el pool de Django, y aproximadamente el de WSGI.
 - La base de datos se ejecutó en la misma máquina, en memoria y sin esperar al disco, así que las escrituras son más rápidas que en un servidor real.
@@ -190,14 +190,14 @@ Requisitos: [uv](https://docs.astral.sh/uv/), Docker y las dependencias de compi
 ```bash
 uv sync --group mysql-sync   # grupos dev + e2e + mysqlclient (un simple `uv sync` lo elimina)
 make db-up                  # PostgreSQL, MySQL, MariaDB con docker compose (tmpfs)
-make check                  # ruff + ty + import-linter + guards + sincronía de la configuración de agentes + pruebas unitarias
+make check                  # ruff + ty + import-linter + guards + sincronización de la configuración de agentes + pruebas unitarias
 make test-int               # pruebas de integración (ASYNCOPATION_DB=postgresql|mysql|mariadb)
 make proxy-up && make test-proxy  # PgBouncer en modo sesión/transacción: mediciones + parte de la suite
 make proxysql-up && make test-proxysql  # lo mismo con ProxySQL delante de MySQL y MariaDB
 make oracle-up && make test-oracle  # Oracle Database Free (7 GB de disco), unos 40 minutos
 make test-e2e               # inicia uvicorn con el sitio del harness y los ejemplos de frameworks de API (ASYNCOPATION_DB como arriba)
 make bench-micro            # micro-benchmarks dentro del proceso
-make bench                  # prueba de carga con k6: WSGI vs. ASGI del núcleo vs. Asyncopation
+make bench                  # prueba de carga con k6: WSGI vs. ASGI con Django asíncrono vs. Asyncopation
 make bench-external-wait    # conexiones mientras las solicitudes esperan a otro servicio (PostgreSQL)
 make help                   # todo lo demás
 ```
@@ -212,8 +212,8 @@ suite que detecta desviaciones del wrapper de MySQL y las comprobaciones de que 
 ejecuta en los jobs de integración y de Django main).
 
 `harness/settings.py` lee `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
-`ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` y `ASYNCOPATION_LOG_LEVEL`. En MySQL/MariaDB, las
-pruebas e2e de lifespan conectan el servidor, y las pruebas de `kill_on_cancel` el driver, con un usuario propio, creado mediante la cuenta root
+`ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` y `ASYNCOPATION_LOG_LEVEL`. En MySQL/MariaDB,
+el servidor de las pruebas e2e de lifespan y el driver de las pruebas de `kill_on_cancel` se conectan con un usuario propio, creado mediante la cuenta root
 del contenedor (`ASYNCOPATION_DB_ROOT_PASSWORD`, por defecto `asyncopation`; consulta la skill `test-db`).
 
 Herramientas: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (formato + lint),
@@ -235,7 +235,7 @@ El repositorio está preparado para trabajar con Claude Code, Codex y Pi como he
 - [docs/free-threading.md](docs/free-threading.md) - hilos frente a procesos en Python sin el GIL, con mediciones
 - [docs/workflow.md](docs/workflow.md) - el flujo de trabajo de desarrollo con agentes
 - [branding/](branding/README.md) - el logo: archivos, colores y cómo usarlos
-- El idioma de origen es el inglés, y los documentos de esta lista están en inglés; los documentos traducidos llevan el sufijo `-<LANG>` (`README-KO.md`),
+- El idioma de origen es el inglés; los documentos traducidos llevan el sufijo `-<LANG>` (`README-KO.md`),
   consulta [docs/i18n.toml](docs/i18n.toml).
 
 ## El nombre

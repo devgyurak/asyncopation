@@ -47,8 +47,8 @@ dentro de um bloco aberto, o Asyncopation verifica a conexão do Django com o me
   `threading.Thread` que você inicia), `cursor.callproc()` e o cursor do próprio driver, uma conexão que o Django abriu antes que
   o app `asyncopation` estivesse pronto e outro alias do mesmo banco de dados.
 - **Algumas chamadas só escrevem às vezes.** `request.auser()` renova uma sessão depois de uma mudança de `SECRET_KEY`, uma leitura do
-  cache em banco de dados exclui entradas expiradas, `ContentType.objects.get_for_model()` insere uma linha que falta. Chame-os
-  antes do bloco ou permita-os.
+  cache em banco de dados exclui entradas expiradas, `ContentType.objects.get_for_model()` insere uma linha que falta. Faça-as
+  antes do bloco ou permita-as.
 - **As transações dos métodos do próprio Asyncopation contam**: `adelete()`, `aget_or_create()` e `aupdate_or_create()` abrem uma, então um
   receptor síncrono que escreve faz com que eles falhem e sejam revertidos.
 - **As escritas muitos-para-muitos** fazem parte do bloco por meio de `aq()`: `await aq(book.tags).aadd(tag)`

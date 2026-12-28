@@ -19,7 +19,8 @@ Read `.agents/rules/language-and-i18n.md` and `docs/i18n.toml`.
    - Korean (`-KO`): plain declarative style;
    - Spanish (`-ES`): neutral Latin American Spanish, `tú` without voseo or `vosotros`;
    - Portuguese (`-PT`): Brazilian Portuguese, `você`.
-   Numbers in tables and measurements keep the English format (`3,923`, `1.8-2.6`): tests compare them.
+   Numbers in tables and measurements keep the English format (`3,923`, `1.8-2.6`). A test
+   compares the throughput and p95 cells of the README tables only; check the others yourself.
 3. Run `uv run python -m tools.guards i18n-stamp <translation>` only after the content is in sync,
    then `uv run python -m tools.guards <translation>` to confirm it is clean.
 

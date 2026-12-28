@@ -14,8 +14,8 @@ pip install "django-asyncopation[oracle]"
 - **python-oracledb 26.2.** Outra versão minor é recusada, porque o que uma instrução cancelada deixa para trás difere entre as versões.
 - **Oracle 19c ou posterior**, como no Django 6.1. Os testes são executados no 23 a cada mudança e no 21 todas as noites. O 19c não é testado.
 - **Sem Thick mode.** Se as suas configurações chamam `init_oracle_client()`, ou se você tem a versão errada do python-oracledb, `setup()` ignora o banco de dados
-  Oracle com um aviso, e uma consulta nele lança `ImproperlyConfigured`. Chame-o nas configurações e em nenhum
-  outro lugar depois delas: em `asgi.py` depois de `get_asgi_application()`, ou em um `AppConfig.ready()` que roda depois do método do Asyncopation, `setup()` falha e, com ele, a inicialização para todos os bancos de dados. Depois que o Asyncopation
+  Oracle com um aviso, e uma consulta nele lança `ImproperlyConfigured`. Chame essa função nas configurações e em nenhum
+  outro lugar depois delas: em `asgi.py` depois de `get_asgi_application()`, ou em um `AppConfig.ready()` que roda depois do `ready()` do Asyncopation, `setup()` falha e, com ele, a inicialização para todos os bancos de dados. Depois que o Asyncopation
   se conecta, o python-oracledb recusa o Thick mode.
 - **Criptografia:** o Thin mode não tem a criptografia de rede nativa. Use TLS.
 
@@ -60,7 +60,7 @@ alias de `tnsnames.ora`, esse arquivo também é consultado todas as vezes, igua
 Uma tarefa é cancelada por um timeout, por um `TaskGroup` que falhou ou pelo handler ASGI do Django quando o cliente se desconecta. O driver pede ao servidor que
 pare a instrução e espera no máximo 0.5 s pela resposta.
 
-- **Uma consulta que está calculando** para em milissegundos, e a conexão é mantida.
+- **Uma consulta que está calculando** é interrompida em milissegundos, e a conexão é mantida.
 - **Uma espera por um bloqueio de linha ou um sleep** não para. A conexão é fechada depois dos 0.5 s, e o **servidor continua** até que a espera
   termine. Fora de uma transação, uma escrita cancelada que esperava por um bloqueio **ainda é gravada** nesse momento.
 - **Dentro de uma transação**, a conexão é sempre fechada. O servidor reverte a transação, no mais tardar quando a espera termina, e mantém seus

@@ -14,7 +14,7 @@ pip install "django-asyncopation[oracle]"
 - **python-oracledb 26.2.** Otra versión menor se rechaza, porque lo que deja tras de sí una sentencia cancelada varía entre versiones.
 - **Oracle 19c o posterior**, como para Django 6.1. Las pruebas se ejecutan en la 23 con cada cambio y en la 21 cada noche. La 19c no se prueba.
 - **Sin Thick mode.** Si tu configuración llama a `init_oracle_client()`, o tienes la versión incorrecta de python-oracledb, `setup()` omite la base de datos
-  Oracle con una advertencia y una consulta en ella lanza `ImproperlyConfigured`. Llámala en la configuración y
+  Oracle con una advertencia y una consulta en ella lanza `ImproperlyConfigured`. Llama a esa función en la configuración y
   en ningún lugar posterior: en `asgi.py` después de `get_asgi_application()`, o en un `AppConfig.ready()` que se ejecuta después del de Asyncopation, `setup()` falla, y con él el arranque para todas las bases de datos. Después de que Asyncopation se
   ha conectado, python-oracledb rechaza el Thick mode.
 - **Cifrado:** el Thin mode no tiene cifrado de red nativo. Usa TLS.

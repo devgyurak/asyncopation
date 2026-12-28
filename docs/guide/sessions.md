@@ -29,8 +29,8 @@ handler the engine works too, but this save runs in a thread, on Django's connec
   request. After an `acycle_key()` or a login it also keeps the new key, whose row is gone, and the answer has status 400. Both are so with Django's
   engine: [open the session again](#after-a-rollback).
 - **A client that disconnects** cancels the request, and with it a save of the session that is not committed yet. The row then keeps its old data.
-- **Signals.** Has the session model a synchronous receiver of `pre_save` or `post_save`, also one that is connected for all models, the session is saved in a thread at the
-  end of the request, so that the receiver runs in the transaction of the save. In `await request.session.asave()` it runs as in every [`asave()`](writing.md): on
+- **Signals.** Has the session model a synchronous receiver of `pre_save` or `post_save`, or any receiver of `pre_init` or `post_init`, also one that is connected for all models, the
+  session is saved in a thread at the end of the request, so that the receiver runs in the transaction of the save. In `await request.session.asave()` it runs as in every [`asave()`](writing.md): on
   Django's connection, outside of the transaction, and a write with Django's ORM raises `TransactionEscapeError`.
 - **Messages and `CSRF_USE_SESSIONS`** still use the session in a thread, on Django's connection.
 - `await request.auser()` still reads the user with Django's ORM.
@@ -97,7 +97,7 @@ The end of the request saves the session in a thread, with the synchronous metho
 `RollbackTestCase` rolls sessions back too. Its `self.async_client` saves the session of a request in the transaction of the test. With `rolled_back()` use
 `asyncopation.testing.AsyncClient`, because Django's client saves on Django's connection, which raises `TransactionEscapeError` there ([testing](testing.md)).
 A session that would be saved in a thread because of [your own engine](#a-session-engine-of-your-own) raises it too. Because of a signal it is not saved in a thread here: the receivers run
-as in every `asave()`.
+as in every `asave()`. An async receiver of `pre_init` or `post_init` cannot, and raises `RuntimeError`.
 
 **Django's `TestCase` does not work with this engine and async views.** The session that `self.client.force_login(user)` or `self.client.session` saves is in the open
 transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous. Before `asyncopation.configure()` the view raises

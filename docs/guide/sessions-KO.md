@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=b876f461fc75 -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=f099870a59f6 -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -30,7 +30,7 @@ async def add_to_cart(request, pk):
   `acycle_key()`나 로그인 뒤에는 새 키도 남는데, 그 행은 사라졌으므로 상태 400으로 응답한다. 둘 다 Django의 엔진도 같다.
   [세션을 다시 연다](#롤백한-뒤).
 - **클라이언트가 연결을 끊으면** 요청이 취소되고, 아직 커밋되지 않은 세션 저장도 함께 취소된다. 그때 행에는 이전 데이터가 남는다.
-- **시그널.** 세션 모델에 `pre_save`나 `post_save`의 동기 리시버가 있으면(모든 모델에 연결한 리시버도 포함) 요청이 끝날 때 세션을 스레드에서 저장한다. 그래야 리시버가 저장과
+- **시그널.** 세션 모델에 `pre_save`나 `post_save`의 동기 리시버, 또는 `pre_init`이나 `post_init`의 리시버가 있으면(모든 모델에 연결한 리시버도 포함) 요청이 끝날 때 세션을 스레드에서 저장한다. 그래야 리시버가 저장과
   같은 트랜잭션에서 실행된다. `await request.session.asave()`에서는 다른 [`asave()`](writing-KO.md)와 마찬가지로 Django의 연결에서, 트랜잭션 밖에서 실행되고,
   Django ORM으로 쓰면 `TransactionEscapeError`를 낸다.
 - **메시지와 `CSRF_USE_SESSIONS`**는 여전히 스레드에서 Django의 연결로 세션을 쓴다.
@@ -98,6 +98,7 @@ class SessionStore(DatabaseSession):
 `RollbackTestCase`는 세션도 롤백한다. `self.async_client`는 요청의 세션을 테스트의 트랜잭션에서 저장한다. `rolled_back()`에서는 `asyncopation.testing.AsyncClient`를
 쓴다. Django의 클라이언트는 Django의 연결로 저장하므로 거기서 `TransactionEscapeError`를 낸다([테스트](testing-KO.md)).
 [직접 만든 엔진](#직접-만드는-세션-엔진) 때문에 스레드에서 저장해야 하는 세션도 같은 오류를 낸다. 시그널 때문이라면 여기서는 스레드에서 저장하지 않으며, 리시버는 다른 `asave()`에서처럼 실행된다.
+`pre_init`이나 `post_init`의 async 리시버는 그렇게 실행할 수 없어 `RuntimeError`를 낸다.
 
 **이 엔진과 async 뷰를 Django의 `TestCase`로 테스트할 수는 없다.** `self.client.force_login(user)`나 `self.client.session`이 저장한 세션은 Django 연결의 열린 트랜잭션에
 있다. async 뷰는 우리 연결에서 세션을 읽으므로 찾지 못하고, 사용자는 익명이 된다. `asyncopation.configure()`를 부르기 전이면 뷰가 `ImproperlyConfigured`를 낸다.

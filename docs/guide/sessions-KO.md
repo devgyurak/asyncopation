@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=8cca334ba55a -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=d9b0c79975cd -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -26,15 +26,32 @@ async def add_to_cart(request, pk):
 
 - async 뷰에서는 **`a`가 붙은 메서드를 쓴다**: `aget()`, `aset()`, `apop()`, `aset_expiry()`, `acycle_key()`, `aflush()`. `request.session["cart"]`는 세션을 로드해야
   할 때 `SynchronousOnlyOperation`을 낸다. Django의 엔진도 같다.
-- **블록 안에서 저장한 세션은 그 블록에 속한다.** `acycle_key()`, `asave()`, 로그인이 들어 있는 `async_atomic()` 블록이 롤백되면 행은 사라지지만
-  `request.session`에는 키가 남아 있다. 그러면 요청이 끝날 때 세션을 저장하다가 상태 400으로 응답한다. Django의 엔진도 같다. 이렇게 롤백한 뒤에는
-  `await request.session.aflush()`를 호출한다.
-- **클라이언트가 연결을 끊으면** 요청이 취소되고 세션 저장도 함께 취소된다. 행에는 이전 데이터가 남는다.
+- **블록 안에서 저장한 세션은 그 블록에 속한다.** 하지만 롤백해도 `request.session`은 바뀌지 않는다. 변경한 내용이 그대로 남아 요청이 끝날 때 저장된다.
+  `acycle_key()`나 로그인 뒤에는 새 키도 남는데, 그 행은 사라졌으므로 상태 400으로 응답한다. 둘 다 Django의 엔진도 같다.
+  [세션을 다시 연다](#롤백한-뒤).
+- **클라이언트가 연결을 끊으면** 요청이 취소되고, 아직 커밋되지 않은 세션 저장도 함께 취소된다. 그때 행에는 이전 데이터가 남는다.
+- **시그널.** 세션 모델에 `pre_save`나 `post_save`의 동기 리시버가 있으면(모든 모델에 연결한 리시버도 포함) 요청이 끝날 때 세션을 스레드에서 저장한다. 그래야 리시버가 저장과
+  같은 트랜잭션에서 실행된다. `await request.session.asave()`에서는 다른 [`asave()`](writing-KO.md)와 마찬가지로 Django의 연결에서, 트랜잭션 밖에서 실행되고,
+  Django ORM으로 쓰면 `TransactionEscapeError`를 낸다.
 - **메시지와 `CSRF_USE_SESSIONS`**는 여전히 스레드에서 Django의 연결로 세션을 쓴다.
 - `await request.auser()`는 여전히 Django ORM으로 사용자를 읽는다.
 - `manage.py clearsessions`는 전과 같이 동작한다. async 코드에서는 `await SessionStore.aclear_expired()`를 쓴다.
 - Django의 `cached_db` 엔진은 그대로다.
 - 스토어를 바꾸려면 서브클래스를 만든다. 우리 스토어나 Django 스토어의 메서드를 패치하지 않는다. 패치한 `save()`를 `asave()`는 부르지 않는다.
+
+## 롤백한 뒤
+
+블록 이전의 세션으로 돌아가려면 세션을 다시 연다.
+
+```python
+key = request.session.session_key
+try:
+    async with async_atomic():
+        await request.session.acycle_key()
+        await place_order(request)
+except OutOfStock:
+    request.session = type(request.session)(key)
+```
 
 ## 직접 만드는 세션 엔진
 
@@ -63,8 +80,14 @@ class SessionStore(DatabaseSession):
         return obj
 ```
 
-async 메서드가 없거나, 상속 목록에서 우리 클래스 뒤에 있는 클래스에 `save()`처럼 우리 클래스가 async로 대신하는 동기 메서드가 있으면 요청이 끝날 때 스레드에서 동기 메서드로 저장하므로, 직접 작성한 코드가 빠지지 않는다. 모델이 [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이
-`save()`를 오버라이드할 때도 그렇다. `await request.session.asave()`는 Django에서처럼 동기 메서드를 쓰지 않으며, 그런 모델은 거부한다.
+직접 작성한 코드가 빠지거나 이벤트 루프를 막을 수 있으면, 요청이 끝날 때 세션을 스레드에서 동기 메서드로 저장한다. 다음 경우가 그렇다.
+
+- 동기 메서드를 오버라이드한 클래스가 async 메서드를 직접 정의하지 않았거나, 그 클래스가 상속 목록에서 우리 클래스 뒤에 있고 우리 클래스에 그 async 메서드가 있다.
+- `get_session_cookie_age()`나 `encode()`처럼 async 메서드가 따로 없는 메서드를 오버라이드했다.
+- 모델이 [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이 `save()`를 오버라이드했거나, `save_base()`처럼 그 안의 단계를 오버라이드했다.
+- 클래스에 자체 `get_model_class()`가 있고 세션이 새것이라 아직 모델을 묻지 않았다.
+
+`await request.session.asave()`는 Django에서처럼 동기 메서드를 쓰지 않으며, 그런 모델은 거부한다.
 
 ## 테스트에서
 

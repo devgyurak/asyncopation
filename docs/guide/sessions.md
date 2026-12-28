@@ -25,15 +25,32 @@ handler the engine works too, but this save runs in a thread, on Django's connec
 
 - **Use the methods with an `a`** in async views: `aget()`, `aset()`, `apop()`, `aset_expiry()`, `acycle_key()`, `aflush()`. `request.session["cart"]` raises
   `SynchronousOnlyOperation` when it has to load the session, as with Django's engine.
-- **A session that is saved in a block belongs to it.** When an `async_atomic()` block with an `acycle_key()`, an `asave()` or a login in it is rolled back, the row
-  is gone, but `request.session` still has its key. Saving it at the end of the request then answers with status 400, as with Django's engine. Call
-  `await request.session.aflush()` after such a rollback.
-- **A client that disconnects** cancels the request, and with it the save of the session. The row keeps its old data.
+- **A session that is saved in a block belongs to it**, but a rollback does not change `request.session`. It keeps the changes and saves them at the end of the
+  request. After an `acycle_key()` or a login it also keeps the new key, whose row is gone, and the answer has status 400. Both are so with Django's
+  engine: [open the session again](#after-a-rollback).
+- **A client that disconnects** cancels the request, and with it a save of the session that is not committed yet. The row then keeps its old data.
+- **Signals.** Has the session model a synchronous receiver of `pre_save` or `post_save`, also one that is connected for all models, the session is saved in a thread at the
+  end of the request, so that the receiver runs in the transaction of the save. In `await request.session.asave()` it runs as in every [`asave()`](writing.md): on
+  Django's connection, outside of the transaction, and a write with Django's ORM raises `TransactionEscapeError`.
 - **Messages and `CSRF_USE_SESSIONS`** still use the session in a thread, on Django's connection.
 - `await request.auser()` still reads the user with Django's ORM.
 - `manage.py clearsessions` works as before. In async code: `await SessionStore.aclear_expired()`.
 - Django's `cached_db` engine stays as it is.
 - Subclass the store to change it, do not patch its methods or those of Django's: a patched `save()` is not called by `asave()`.
+
+## After a rollback
+
+To go back to the session before the block, open it again:
+
+```python
+key = request.session.session_key
+try:
+    async with async_atomic():
+        await request.session.acycle_key()
+        await place_order(request)
+except OutOfStock:
+    request.session = type(request.session)(key)
+```
 
 ## A session engine of your own
 
@@ -62,8 +79,14 @@ class SessionStore(DatabaseSession):
         return obj
 ```
 
-Where it is missing, or where a class behind ours in the bases has a `save()` or another synchronous method that our class replaces with an async one, the end of the request saves the session with the synchronous methods, in a thread, so that nothing of yours is left out. So it does when the model
-overrides `save()` without an [`asave()`](writing.md#models-that-override-save). `await request.session.asave()` does not use your synchronous method, as in Django, and refuses such a model.
+The end of the request saves the session in a thread, with the synchronous methods, when it could otherwise leave out something of yours or block:
+
+- a class overrides a synchronous method and does not define the async one itself, or it is behind ours in the bases and our class has that async method;
+- a class overrides a method that has no async one, such as `get_session_cookie_age()` or `encode()`;
+- the model overrides `save()` without an [`asave()`](writing.md#models-that-override-save), or a step of it such as `save_base()`;
+- the class has its own `get_model_class()` and the session is new, so that the model has not been asked for yet.
+
+`await request.session.asave()` does not use your synchronous methods, as in Django, and refuses such a model.
 
 ## In tests
 

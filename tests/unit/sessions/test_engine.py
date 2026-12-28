@@ -12,6 +12,7 @@ from tests.support.sessions.engine import (
     ENGINE_WITHOUT_THE_APP,
     PROJECT_STORES,
     coroutines_with_a_thread,
+    in_use,
     new_session,
     patched,
 )
@@ -36,7 +37,7 @@ def test_no_async_method_of_the_store_uses_a_thread():
 @pytest.mark.parametrize(("name", "expected"), sorted(PROJECT_STORES))
 def test_a_store_is_saved_on_the_loop_only_when_nothing_is_left_out(name, expected):
     # when
-    on_the_loop = may_save_on_the_loop(PROJECT_STORES[name, expected]())
+    on_the_loop = may_save_on_the_loop(in_use(PROJECT_STORES[name, expected]))
     # then
     assert on_the_loop is expected
 

@@ -21,7 +21,10 @@ __all__ = ["AsyncClient"]
 
 
 class _Handler(OurMiddlewares, DjangoHandler):
-    pass
+    @property
+    def __class__(self) -> Any:
+        """The sender of ``request_started``: a receiver may be connected for Django's class."""
+        return DjangoHandler
 
 
 class AsyncClient(DjangoAsyncClient):

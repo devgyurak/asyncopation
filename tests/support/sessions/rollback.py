@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.contrib.sessions.models import Session
+from django.core.signals import request_started
 from django.test import override_settings
+from django.test.client import AsyncClientHandler
 
 from asyncopation import aq
 from asyncopation.testing import AsyncClient, rolled_back
@@ -46,3 +48,19 @@ async def two_requests() -> Seen:
             )
     seen.left = await in_sync(Session.objects.count)
     return seen
+
+
+async def started_by(client: Any) -> list[str]:
+    """The calls of a receiver of ``request_started`` that a project connected for the handler of Django's client."""
+    called: list[str] = []
+
+    def receiver(sender: Any, **kwargs: Any) -> None:
+        called.append("request_started")
+
+    request_started.connect(receiver, sender=AsyncClientHandler)
+    try:
+        with override_settings(**{**SETTINGS, "MIDDLEWARE": []}):
+            await client().get("/nothing/")
+    finally:
+        request_started.disconnect(receiver, sender=AsyncClientHandler)
+    return called

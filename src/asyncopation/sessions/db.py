@@ -58,7 +58,7 @@ class SessionStore(DjangoSessionStore):
             return await self.acreate()
         data = await self._aget_session(no_load=must_create)
         obj = await self.acreate_model_instance(data)
-        using = write_alias(obj)
+        using = write_alias(self.model, obj)
         try:
             async with async_atomic(using=using):
                 await asave(

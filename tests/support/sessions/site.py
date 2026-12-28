@@ -107,17 +107,29 @@ async def roll_back(request: Any) -> HttpResponse:
     return HttpResponse("never sent")
 
 
-async def roll_back_and_flush(request: Any) -> HttpResponse:
+async def roll_back_and_reopen(request: Any) -> HttpResponse:
+    """The remedy of the guide."""
+    key = request.session.session_key
     await roll_back(request)
-    await request.session.aflush()
-    return HttpResponse("logged out")
+    request.session = type(request.session)(key)
+    return HttpResponse(str(await request.session.aget("k")))
+
+
+async def roll_back_a_change(request: Any) -> HttpResponse:
+    """The row and its key stay, and so does the change in ``request.session``."""
+    with contextlib.suppress(Undone):
+        async with async_atomic():
+            await request.session.aset("k", "changed")
+            await request.session.asave()
+            raise Undone
+    return HttpResponse("rolled back")
 
 
 urlpatterns = [
     path(f"{view.__name__}/", view)
     for view in (
         nothing, read, write, mark, write_and_fail, expire_with_browser, expire_soon, new_key, flush,
-        log_out_elsewhere, another_store, roll_back, roll_back_and_flush,
+        log_out_elsewhere, another_store, roll_back, roll_back_and_reopen, roll_back_a_change,
         write_in_a_thread, add_message, csrf_token,
     )
 ]  # fmt: skip
@@ -131,7 +143,10 @@ class SyncOverride:
         return super().create_model_instance({**data, "by": "sync"})  # ty: ignore[missing-attribute]
 
 
-class AsyncOverride(SyncOverride):
+class BothOverrides:
+    def create_model_instance(self, data: Any) -> Any:
+        return super().create_model_instance({**data, "by": "sync"})  # ty: ignore[missing-attribute]
+
     async def acreate_model_instance(self, data: Any) -> Any:
         return await super().acreate_model_instance({**data, "by": "async"})  # ty: ignore[missing-attribute]
 
@@ -158,6 +173,43 @@ class OwnModel:
         return OwnSave
 
 
+class ExpiresInAMinute:
+    def get_expiry_age(self, **kwargs: Any) -> int:
+        return 60
+
+
+class ExpiresLater(ExpiresInAMinute):
+    """Both methods, but the async one does not reach the synchronous one of the parent."""
+
+    def get_expiry_age(self, **kwargs: Any) -> int:
+        return super().get_expiry_age(**kwargs) + 10
+
+    async def aget_expiry_age(self, **kwargs: Any) -> int:
+        return await super().aget_expiry_age(**kwargs) + 10  # ty: ignore[missing-attribute]
+
+
+class AgeFromTheDatabase:
+    def get_session_cookie_age(self) -> int:
+        return 3600 + 100 * Session.objects.filter(session_key="no such key").count()
+
+
+class OwnStep(Session):
+    class Meta:
+        proxy = True
+        app_label = "sessions"
+
+    def save_base(self, *args: Any, **kwargs: Any) -> None:
+        self.session_data = DjangoStore().encode({"by": "save_base"})
+        super().save_base(*args, **kwargs)
+
+
+class ModelFromTheDatabase:
+    @classmethod
+    def get_model_class(cls) -> type[Model]:
+        Session.objects.filter(session_key="no such key").count()
+        return Session
+
+
 # `SESSION_ENGINE` names a module, so each of these is the `SessionStore` of one: see `engine()` in `requests.py`.
 def _named(*bases: Any) -> type[SessionBase]:
     return type("SessionStore", bases, {})
@@ -170,8 +222,8 @@ STORES: dict[str, dict[str, type[SessionBase]]] = {
         "django": _named(SyncOverride, DjangoStore),
     },
     "async override": {
-        "ours": _named(AsyncOverride, OurStore),
-        "django": _named(AsyncOverride, DjangoStore),
+        "ours": _named(BothOverrides, OurStore),
+        "django": _named(BothOverrides, DjangoStore),
     },
     "in front of an existing store": {
         "ours": _named(OurStore, ExistingStore),
@@ -180,6 +232,22 @@ STORES: dict[str, dict[str, type[SessionBase]]] = {
     "model as an attribute": {
         "ours": type("SessionStore", (OurStore,), {"model": OwnSave}),
         "django": type("SessionStore", (DjangoStore,), {"model": OwnSave}),
+    },
+    "expiry in two classes": {
+        "ours": _named(ExpiresLater, OurStore),
+        "django": _named(ExpiresLater, DjangoStore),
+    },
+    "age from the database": {
+        "ours": _named(AgeFromTheDatabase, OurStore),
+        "django": _named(AgeFromTheDatabase, DjangoStore),
+    },
+    "model with a save_base()": {
+        "ours": type("SessionStore", (OurStore,), {"model": OwnStep}),
+        "django": type("SessionStore", (DjangoStore,), {"model": OwnStep}),
+    },
+    "model from the database": {
+        "ours": _named(ModelFromTheDatabase, OurStore),
+        "django": _named(ModelFromTheDatabase, DjangoStore),
     },
     "model with a save()": {
         "ours": _named(OwnModel, OurStore),

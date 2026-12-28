@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler as DjangoHandler
 from django.test import override_settings
 
-from asyncopation._django.middleware import NATIVE
+from tests.support.asgi.loading import loaded_with
 from tests.support.asgi.run import (
     HANDLERS,
     HOSTS,
@@ -155,16 +155,18 @@ async def test_the_response_and_the_request_are_closed_and_the_urlconf_is_reset(
     assert ours.urlconf is None
 
 
-async def test_the_setting_is_what_the_project_wrote_after_loading():
+@pytest.mark.parametrize("kind", [list, tuple])
+@pytest.mark.parametrize("inside", ["nothing", "django", "ours"])
+def test_only_our_handler_reads_our_middlewares(inside, kind):
     # when
-    with override_settings(MIDDLEWARE=MIDDLEWARES):
-        HANDLERS["ours"]()
-        after = settings.MIDDLEWARE
-    # then
-    assert after is MIDDLEWARES
+    loading = loaded_with(inside, kind)
+    # then: also when a middleware makes a handler of its own while ours loads
+    assert loading.by["ours"] == loading.expected
+    assert loading.inner == loading.expected_inner
+    assert loading.setting_meanwhile == loading.setting_afterwards == loading.written
 
 
-async def test_the_setting_is_put_back_when_a_middleware_does_not_load():
+async def test_the_setting_is_what_the_project_wrote_when_a_middleware_does_not_load():
     # given
     broken = [*MIDDLEWARES, "tests.support.asgi.site.no_such_middleware"]
     # when
@@ -172,16 +174,7 @@ async def test_the_setting_is_put_back_when_a_middleware_does_not_load():
         with pytest.raises(ImportError):
             HANDLERS["ours"]()
         after = settings.MIDDLEWARE
+        read = list(reversed(after))
     # then
-    assert after is broken
-
-
-async def test_a_handler_that_loads_beside_another_puts_back_what_the_project_wrote():
-    # given: the setting as the other one has it while it loads
-    replaced = list(map(NATIVE.get, MIDDLEWARES))
-    # when
-    with override_settings(MIDDLEWARE=replaced):
-        HANDLERS["ours"]()
-        after = settings.MIDDLEWARE
-    # then
-    assert after == MIDDLEWARES
+    assert after == broken
+    assert read == broken[::-1]

@@ -6,13 +6,15 @@ It is below ``asyncopation.sessions``, so that the middleware can ask without im
 from __future__ import annotations
 
 import functools
+import inspect
 from typing import Any
 
 from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.db import SessionStore
+from django.db.models import signals
 from django.utils import timezone
 
-from asyncopation._django.save import own_asave
+from asyncopation._django.save import own_asave, refuse_steps
 
 __all__ = [
     "CreateError",
@@ -47,21 +49,39 @@ def _twins() -> dict[str, str]:
 
 
 _TWINS = _twins()
+_SIGNALS: tuple[Any, ...] = (
+    signals.pre_init,
+    signals.post_init,
+    signals.pre_save,
+    signals.post_save,
+)
+# What a class of a project may override, but for the async methods and what `_model_of()` looks at.
+_METHODS = frozenset(
+    name
+    for name in dir(DjangoSessionStore)
+    if not name.startswith("__")
+    and hasattr(inspect.getattr_static(DjangoSessionStore, name), "__get__")
+    and name not in {*_TWINS.values(), "model", "get_model_class"}
+)
 
 
 def may_save_on_the_loop(session: Any) -> bool:
-    """Whether the async methods of a session are ours and leave nothing out. When its class overrides a synchronous
-    method without its async twin, or its model a ``save()`` without an ``asave()``, it is saved by ``save()`` in the
-    thread, as with Django's store."""
-    return _has_every_twin(type(session)) and _has_asave(session.model)
+    """Whether the async methods of a session do all that ``save()`` would do, and block nothing. If not, it is saved
+    by ``save()`` in the thread, as with Django's store."""
+    if not _is_ours(type(session)):
+        return False
+    if session.is_empty():
+        return True  # nothing is saved, so its model is not asked for
+    model = _model_of(session)
+    return model is not None and _is_saved_by_asave(model) and not _has_receivers(model)
 
 
 @functools.cache
-def _has_every_twin(store: type[Any]) -> bool:
+def _is_ours(store: type[Any]) -> bool:
+    """Whether the store is ours and what a project overrides has an async method beside it, in the same class: one
+    further in front calls only async methods of the classes behind it."""
     if not getattr(store, _MARK, False):
         return False
-    # What the classes in front define: an async method there stands for the synchronous one behind it.
-    in_front: set[str] = set()
     ours: Any = {}
     for klass in store.__mro__:
         if klass in DjangoSessionStore.__mro__:
@@ -70,18 +90,41 @@ def _has_every_twin(store: type[Any]) -> bool:
         if _MARK in methods:
             ours = methods
             continue
-        in_front.update(methods)
-        for name, twin in _TWINS.items():
-            # Behind our class its async methods hide those of the project.
-            if name in methods and (twin in ours or twin not in in_front):
+        for name in methods.keys() & _METHODS:
+            twin = _TWINS.get(name)
+            # Behind our class its async methods hide those of the project. A method without a twin,
+            # `get_session_cookie_age()` for example, may block.
+            if twin is None or twin in ours or twin not in methods:
                 return False
     return True
 
 
+def _model_of(session: Any) -> Any:
+    """The model of a session, or ``None`` when code of the project that may block has yet to choose it."""
+    chosen = vars(session).get("model")  # by an async method, on the event loop
+    if chosen is not None:
+        return chosen
+    declared = inspect.getattr_static(type(session), "model")
+    if isinstance(declared, type):
+        return declared
+    is_django_s = (
+        declared is vars(DjangoSessionStore)["model"]
+        and type(session).get_model_class.__func__ is DjangoSessionStore.get_model_class.__func__
+    )
+    return session.model if is_django_s else None
+
+
 @functools.cache
-def _has_asave(model: type[Any]) -> bool:
+def _is_saved_by_asave(model: type[Any]) -> bool:
     try:
         own_asave(model, "asave()")
+        refuse_steps(model, "asave()")
     except NotImplementedError:
         return False
     return True
+
+
+def _has_receivers(model: type[Any]) -> bool:
+    """Whether a synchronous receiver is called when a session is saved. It may write with Django's ORM or call
+    ``transaction.on_commit()``, and so has to run in the transaction of Django's ``save()``."""
+    return any(signal._live_receivers(model)[0] for signal in _SIGNALS)

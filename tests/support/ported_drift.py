@@ -513,6 +513,10 @@ REUSED: Pins = {
         "28ae5850695aef1f",
     ),
     ("contrib/sessions/backends/base.py", "SessionBase._aget_session"): ("5623df3689691fe0",),
+    ("contrib/sessions/backends/base.py", "SessionBase._set_session_key"): ("66efdbe99f719d1f",),
+    ("contrib/sessions/backends/base.py", "SessionBase._validate_session_key"): (
+        "14c2b4efa3080cc4",
+    ),
     ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_age"): ("5ca7c042613a3907",),
     ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_date"): ("c344096c30659b55",),
     ("contrib/sessions/backends/base.py", "SessionBase.aset_expiry"): ("416b7829052ba278",),
@@ -993,6 +997,14 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
         "SessionStore",
     ),
     ("contrib/sessions/backends/base.py", "SessionBase._aget_session"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._set_session_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._validate_session_key"): (
         "contrib/sessions/backends/db.py",
         "SessionStore",
     ),

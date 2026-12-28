@@ -74,6 +74,10 @@ class Unrelated(OurStore):
         return 60
 
 
+class Constant(OurStore):
+    TEST_COOKIE_NAME = "mine"
+
+
 class Existing(DjangoSessionStore):
     def save(self, must_create: bool = False) -> None:
         super().save(must_create)
@@ -104,7 +108,11 @@ PROJECT_STORES: dict[tuple[str, bool], Any] = {
     ("both methods", True): InMemory,
     ("both methods inherited", True): InheritsBoth,
     ("the async method in front", True): AsyncInFront,
-    ("a method without a twin", True): Unrelated,
+    ("a method without a twin", False): Unrelated,
+    ("a constant", True): Constant,
+    ("two layers, one without a twin", False): STORES["expiry in two classes"]["ours"],
+    ("a model with a save_base()", False): STORES["model with a save_base()"]["ours"],
+    ("a model that is chosen", False): STORES["model from the database"]["ours"],
     ("both behind ours", True): InFrontOfAModel,
     ("both behind ours, hidden", False): InFrontOfBoth,
     ("a synchronous method behind ours", False): STORES["in front of an existing store"]["ours"],
@@ -117,6 +125,11 @@ PROJECT_STORES: dict[tuple[str, bool], Any] = {
     ("Django's store", False): DjangoStore,
     ("no session", False): type(None),
 }
+
+
+def in_use(store: Any) -> Any:
+    """A session with a key, so that it is not empty."""
+    return store() if store is type(None) else store("k" * 32)
 
 
 @contextlib.contextmanager

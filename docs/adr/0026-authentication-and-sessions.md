@@ -80,10 +80,12 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
    `user_can_authenticate()`, `_get_user_permissions()` and `_get_group_permissions()` are respected. A user model that overrides `save()` without an `asave()` is refused by `aauthenticate()` and `alogin()` at their start, not only when a hash is
    outdated, and a system check reports it. A second check restores Django's error for a `USERNAME_FIELD` that is not unique, which Django lowers to a warning when the backend is not its own.
 6. **Sessions and transactions.** `asave()` of the store is a block of its own, and a savepoint inside an open `async_atomic()`, as with Django's synchronous store. When a block with a login is rolled back, the row of the
-   session is gone, but `request.session` still has its key, and saving it at the end of the request answers with status 400, as with Django's store. The guide says so, with the remedy: `await request.session.aflush()`.
+   session is gone, but `request.session` still has its key, and saving it at the end of the request answers with status 400, as with Django's store. The guide says so, with the remedy: open the session again with the key it had before
+   the block, `request.session = type(request.session)(key)`. (`aflush()`, the remedy of the first version, would delete a session that is valid again after the rollback.)
 7. **The middleware.** With our store, the session middleware of our handler saves on the event loop. `process_response` is ported in Django's order: whether the session is empty, then its expiry, which may load it, then the save, below status 500, then the key,
    which the save may have changed. `UpdateError` becomes `SessionInterrupted`. With another engine it does what it does today, also with a subclass of our store that overrides a synchronous method without
-   its async twin (`create_model_instance()`, for example), which the async path would skip, with a session model that has a `save()` without an `asave()`, and
+   its async twin (`create_model_instance()`, for example), which the async path would skip, or one that has no twin and may block, with a session model whose `save()` or a step of it is
+   overridden without an `asave()`, with a synchronous receiver of `pre_save` or `post_save`, which belongs in the transaction of Django's save, and
    when a package put a function of its own in the place of `process_response`. Messages and `CSRF_USE_SESSIONS` stay in the thread.
 8. **Not included:** `cached_db` (most cache backends block; Django's keeps working), `RemoteUserBackend`, `with_perm()` (it returns a QuerySet: `aq(...)` runs it), and `acreate_user()`.
 9. **Layers.** `asyncopation.auth` and `asyncopation.sessions` lie between `testing` and `query` and do not know each other. What does no I/O, and the receiver, is in `_django`. `import asyncopation.auth` imports no model.

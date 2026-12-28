@@ -42,7 +42,6 @@ from asyncopation._django.sessions import UpdateError, may_save_on_the_loop
 from asyncopation._django.threads import as_django_runs_it
 
 __all__ = [
-    "DJANGO_S",
     "NATIVE",
     "CommonMiddleware",
     "ContentSecurityPolicyMiddleware",
@@ -164,9 +163,12 @@ class SessionMiddleware(OnTheLoop, DjangoSessionMiddleware):
 
     async def _save_on_the_loop(self, request: Any, response: Any) -> Any:
         """``process_response`` with the async methods of the session."""
-        accessed = request.session.accessed
-        modified = request.session.modified
-        empty = request.session.is_empty()
+        try:
+            accessed = request.session.accessed
+            modified = request.session.modified
+            empty = request.session.is_empty()
+        except AttributeError:
+            return response
         # First check if we need to delete this cookie.
         # The session should be deleted only if the session is entirely empty.
         if settings.SESSION_COOKIE_NAME in request.COOKIES and empty:
@@ -259,4 +261,3 @@ NATIVE: dict[str, str] = {
         "asyncopation._django.auth_middleware.AuthenticationMiddleware"
     ),
 }
-DJANGO_S = {ours: django_s for django_s, ours in NATIVE.items()}

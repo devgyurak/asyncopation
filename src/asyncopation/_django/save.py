@@ -249,7 +249,7 @@ def plan(
     self = obj
     self._prepare_related_fields_for_save(operation_name="save")
 
-    using = using or write_alias(self)
+    using = using or write_alias(self.__class__, self)
     if force_insert and (force_update or update_fields):
         raise ValueError("Cannot force both insert and updating in model saving.")
 
@@ -295,9 +295,9 @@ def plan(
     return SavePlan(using, force_insert, force_update, update_fields)
 
 
-def write_alias(obj: Any) -> str:
-    """``router.db_for_write(obj.__class__, instance=obj)``, asked through a QuerySet's ``db``."""
-    routed: Any = QuerySet(model=obj.__class__, hints={"instance": obj})
+def write_alias(model: Any, obj: Any) -> str:
+    """``router.db_for_write(model, instance=obj)``, asked through a QuerySet's ``db``."""
+    routed: Any = QuerySet(model=model, hints={"instance": obj})
     routed._for_write = True
     return routed.db
 

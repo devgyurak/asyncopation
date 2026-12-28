@@ -1812,8 +1812,8 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.dispatch.dispatcher.Signal"
 names = ["_live_receivers"]
-used_by = ["src/asyncopation/_django/handler.py"]
-reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run"
+used_by = ["src/asyncopation/_django/handler.py", "src/asyncopation/_django/sessions.py"]
+reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run. A session whose model has a synchronous receiver is saved in the thread"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1848,7 +1848,7 @@ verified_against = "6.1.4"
 module = "django.core.handlers.base"
 names = ["BaseHandler"]
 used_by = ["src/asyncopation/_django/threads.py"]
-reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's, called with `settings.MIDDLEWARE` replaced for the call"
+reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's and reads `reversed(settings.MIDDLEWARE)` once, which our handler answers with our paths"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1902,6 +1902,13 @@ reason = "Base class of ours, whose methods run on the event loop: creates the s
 verified_against = "6.1.4"
 
 # -- Database sessions (#159, ADR-0026) --------------------------------------------------------------
+[[attribute]]
+owner = "django.contrib.sessions.backends.base.SessionBase"
+names = ["_session_key", "_aget_session"]
+used_by = ["src/asyncopation/sessions/db.py"]
+reason = "The ports clear the key of a session without a row, whose setter validates it, and load the data before a save (AST of the setter, of what it calls and of `_aget_session` pinned in `REUSED`)"
+verified_against = "6.1.4"
+
 [[internal]]
 module = "django.test.client"
 names = ["AsyncClient", "AsyncClientHandler"]

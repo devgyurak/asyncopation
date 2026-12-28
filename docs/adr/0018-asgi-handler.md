@@ -12,6 +12,7 @@
   `HttpResponseBase.close` without its signal). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-26 (#105, PR #149) - Decision 4 (asgiref 3.14 was read as well); no decision changes; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE (architect review 2026-12-26)
 - Amended: 2026-12-28 (#159, PR #171) - Decision 2 (a session of our own store is saved on the event loop); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 7; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171) - Option C, Decision 2 and Consequences (how our paths reach `load_middleware()`; found in the review of PR #171); the decision itself does not change; provisional under the maintainer's mandate of 2026-12-22, reported in PR #171
 
 ## Context
 Our queries need no thread, but the request around them does. Django's `ASGIHandler` gives every request a thread of its
@@ -37,6 +38,8 @@ and silently skip the checks that depend on them. Eight settings to change, and 
 
 ### Option C - a handler that replaces Django's own classes while it loads them
 + One changed import in `asgi.py`; the settings and the checks stay. - The setting is replaced for the moment of loading.
+  *Amended 2026-12-28 (#159, PR #171): it is not. The setting becomes an equal list that answers the one read of `load_middleware()` with our paths, for the
+  handler that loads and nobody else.*
 
 ## Decision
 Option C.
@@ -97,6 +100,8 @@ Option C.
   package that hooks `load_middleware` and another thread. A handler is created once, when the server imports `asgi.py`. If
   two are created at once in two threads, the setting ends as the project wrote it, but one of them may have loaded Django's
   classes: it is slower, not wrong.
+  *Amended 2026-12-28 (#159, PR #171): neither is so any more. Everybody reads what the project wrote, and handlers that load at once do not disturb each
+  other. For the test client of ADR-0026, Django's session middleware would be wrong and not only slower.*
 - A request that needs its thread for one thing makes the same calls into it as under Django for the signals and
   `response.close()`.
 - An application that is itself served inside asgiref's `ThreadSensitiveContext` or `async_to_sync` shares one thread among

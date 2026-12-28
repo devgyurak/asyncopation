@@ -2,7 +2,14 @@
 
 import pytest
 
-from tests.support.sessions.requests import IN_THE_THREAD, cancelled_in_the_save, serve, served
+from tests.support.sessions.requests import (
+    IN_THE_THREAD,
+    cancelled_in_the_save,
+    receiver,
+    routed,
+    serve,
+    served,
+)
 
 
 @pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
@@ -65,17 +72,21 @@ async def test_a_session_that_was_deleted_meanwhile_is_refused(session_env):
 
 
 @pytest.mark.parametrize(
-    ("view", "status"),
+    ("view", "status", "in_the_row"),
     [
-        pytest.param("roll_back", 400, id="the-row-is-gone"),
-        pytest.param("roll_back_and_flush", 200, id="flushed-afterwards"),
+        pytest.param("roll_back", 400, "stored", id="the-new-row-is-gone"),
+        pytest.param("roll_back_and_reopen", 200, "stored", id="opened-again"),
+        pytest.param("roll_back_a_change", 200, "changed", id="the-row-was-there-before"),
     ],
 )
-async def test_a_session_whose_block_was_rolled_back_needs_a_flush(session_env, view, status):
+async def test_a_session_after_a_rollback_is_what_the_guide_says(
+    session_env, view, status, in_the_row
+):
     # when
     ours = await serve("ours", view, store="plain", cookie=True)
     # then
     assert ours.answer.messages[0]["status"] == status
+    assert ours.row[0] == {"k": in_the_row}
     assert ours.others == []
 
 
@@ -87,6 +98,7 @@ async def test_a_session_whose_block_was_rolled_back_needs_a_flush(session_env, 
         pytest.param("async override", "async", False, id="both-overrides"),
         pytest.param("model with a save()", "the model", True, id="a-model-with-a-save"),
         pytest.param("model as an attribute", "the model", True, id="a-model-as-an-attribute"),
+        pytest.param("model with a save_base()", "save_base", True, id="a-model-with-a-save_base"),
         pytest.param("in front of an existing store", "sync", True, id="a-store-behind-ours"),
     ],
 )
@@ -119,7 +131,66 @@ async def test_a_session_of_another_engine_on_the_request_is_saved_as_under_djan
     assert ours.answer.messages[0]["status"] == 200
 
 
-async def test_a_request_that_is_cancelled_while_it_saves_changes_nothing(session_env):
+@pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
+@pytest.mark.parametrize("view", ["write_in_a_thread", "expire_soon"])
+@pytest.mark.parametrize(
+    "store", ["expiry in two classes", "age from the database", "model from the database"]
+)
+async def test_a_method_of_the_project_that_may_block_runs_as_under_django(
+    session_env, store, view, cookie
+):
+    # when
+    ours, django_s = await served(view, store=store, cookie=cookie)
+    # then
+    assert ours.visible == django_s.visible
+
+
+async def test_the_model_is_not_asked_for_when_nothing_is_saved(session_env):
+    # when
+    ours, django_s = await served(
+        "nothing", store="model from the database", cookie=False, SESSION_SAVE_EVERY_REQUEST=True
+    )
+    # then
+    assert ours.visible == django_s.visible
+    assert ours.answer.messages[0]["status"] == 200
+
+
+@pytest.mark.parametrize(
+    ("is_async", "expected", "in_thread"),
+    [
+        pytest.param(False, [("committed", True)], True, id="synchronous"),
+        pytest.param(True, ["async"], False, id="async"),
+    ],
+)
+async def test_a_receiver_of_the_project_runs_in_the_transaction_of_the_save(
+    session_env, is_async, expected, in_thread
+):
+    # when
+    with receiver(is_async=is_async) as seen:
+        ours = await serve("ours", "write", store="plain", cookie=True)
+    # then: Django's `on_commit()` waits for the session
+    assert seen[-1:] == expected
+    assert (ours.answer.hops > 0) == in_thread
+
+
+async def test_the_router_is_asked_for_the_model_of_the_store(session_env):
+    # when
+    asked = await routed()
+    # then
+    assert asked["ours"] == asked["django"] == ("Session", "Proxied")
+
+
+@pytest.mark.parametrize("cookie", [True, False], ids=["with-a-cookie", "without-a-cookie"])
+@pytest.mark.parametrize("view", ["write", "new_key", "expire_soon"])
+async def test_the_cookie_names_the_row_and_has_its_date(session_env, view, cookie):
+    # when
+    ours, django_s = await served(view, cookie=cookie)
+    # then
+    assert ours.names_a_row is True
+    assert ours.expires == django_s.expires != ""
+
+
+async def test_a_client_that_disconnects_before_the_commit_changes_nothing(session_env):
     # when
     row, rows = await cancelled_in_the_save()
     # then: the old data, and a connection that works

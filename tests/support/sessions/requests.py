@@ -8,22 +8,27 @@ import contextlib
 import sys
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
+from http.cookies import SimpleCookie
 from types import ModuleType
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.contrib.sessions.models import Session
+from django.db import transaction
+from django.db.models.signals import post_save
 from django.middleware.csrf import CSRF_SESSION_KEY
 from django.test import override_settings
 from django.utils import timezone
 
 from tests.support.asgi.run import HANDLERS, SESSIONS, Answer, Request, send_to
+from tests.support.asgi.site import WAITING
 from tests.support.seeded import in_sync
 from tests.support.sessions.live import empty_table
 from tests.support.sessions.site import STORES
 
 ENGINE = "tests_session_engine"
+NOW = 1_900_000_000.0  # the clock of the dates in cookies
 
 
 @contextlib.contextmanager
@@ -42,10 +47,13 @@ class Served:
     answer: Answer
     row: Any
     others: list[Any]
+    # Of the cookie that was sent: whether it is the key of a row, and its date.
+    names_a_row: bool | None = None
+    expires: str = ""
 
     @property
     def visible(self) -> tuple[Any, ...]:
-        return self.answer.visible, self.row, self.others
+        return self.answer.visible, self.row, self.others, self.names_a_row, self.expires
 
 
 def _stored() -> str:
@@ -61,6 +69,14 @@ def _content(row: Session) -> tuple[Any, int]:
     if CSRF_SESSION_KEY in data:
         data[CSRF_SESSION_KEY] = "a random secret"
     return data, round(seconds / 100)
+
+
+def _sent_cookie(answer: Answer) -> tuple[bool | None, str]:
+    """``None``: no key was sent."""
+    morsel = SimpleCookie("; ".join(answer.cookies)).get("sessionid")
+    if morsel is None or not morsel.value:
+        return None, ""
+    return Session.objects.filter(session_key=morsel.value).exists(), morsel["expires"]
 
 
 def _table(key: str) -> tuple[Any, list[Any]]:
@@ -82,11 +98,75 @@ async def serve(whose: str, view: str, *, store: str, cookie: bool, **settings: 
                 **settings,
             }
         ),
+        mock.patch("time.time", return_value=NOW),
     ):
         answer = await send_to(HANDLERS[whose](), Request(f"/{view}/", headers=headers))
     row, others = await in_sync(lambda: _table(key))
+    names_a_row, expires = await in_sync(lambda: _sent_cookie(answer))
     await empty_table()
-    return Served(answer, row, others)
+    return Served(answer, row, others, names_a_row, expires)
+
+
+@contextlib.contextmanager
+def receiver(*, is_async: bool) -> Generator[list[Any]]:
+    """A receiver of the project that waits for the commit of the session, and what it saw then."""
+    seen: list[Any] = []
+
+    def note(sender: Any, instance: Any, **kwargs: Any) -> None:
+        in_block = transaction.get_connection().in_atomic_block
+        transaction.on_commit(lambda: seen.append(("committed", in_block)))
+
+    async def anote(sender: Any, instance: Any, **kwargs: Any) -> None:
+        seen.append("async")
+
+    used = anote if is_async else note
+    post_save.connect(used, sender=Session)
+    try:
+        yield seen
+    finally:
+        post_save.disconnect(used, sender=Session)
+
+
+class Proxied(Session):
+    class Meta:
+        proxy = True
+        app_label = "sessions"
+
+
+class Router:
+    asked: ClassVar[list[Any]] = []
+
+    def db_for_write(self, model: Any, **hints: Any) -> None:
+        self.asked.append((model.__name__, type(hints.get("instance")).__name__))
+
+
+def _proxied(store: Any) -> Any:
+    class SessionStore(store):
+        def create_model_instance(self, data: Any) -> Any:
+            obj = super().create_model_instance(data)
+            obj.__class__ = Proxied
+            return obj
+
+        async def acreate_model_instance(self, data: Any) -> Any:
+            obj = await super().acreate_model_instance(data)
+            obj.__class__ = Proxied
+            return obj
+
+    return SessionStore
+
+
+async def routed() -> dict[str, Any]:
+    """What each store asks the router first, when it saves an instance of another class than its model."""
+    asked = {}
+    for whose, store in STORES["plain"].items():
+        Router.asked.clear()
+        session = _proxied(store)()
+        with override_settings(DATABASE_ROUTERS=[f"{__name__}.Router"]):
+            await session.aset("k", "v")
+            await session.asave()
+        asked[whose] = Router.asked[0]
+    await empty_table()
+    return asked
 
 
 IN_THE_THREAD: dict[str, dict[str, Any]] = {
@@ -114,21 +194,23 @@ async def served(
 
 
 async def cancelled_in_the_save() -> tuple[Any, int]:
-    """A request whose task is cancelled while the UPDATE of its session runs: the row then, and the answer of a
+    """A client that disconnects after the UPDATE of its session and before the COMMIT: the row then, and the answer of a
     query that follows on the pool."""
     from asyncopation import aq, intercept
 
-    begun = asyncio.Event()
-
     async def hold(execute: Callable[..., Awaitable[Any]], sql: str, *args: Any) -> Any:
+        result = await execute(sql, *args)
         if sql.startswith("UPDATE"):
-            begun.set()
+            held.append(sql)
+            WAITING[-1].set()  # the client disconnects
             await asyncio.Event().wait()
-        return await execute(sql, *args)
+        return result
 
+    held: list[str] = []
     await empty_table()
     key = await in_sync(_stored)
-    request = Request("/write/", headers=((b"cookie", f"sessionid={key}".encode()),))
+    cookie = (b"cookie", f"sessionid={key}".encode())
+    request = Request("/write/", headers=(cookie,), disconnect="later")
     with (
         engine(STORES["plain"]["ours"]),
         override_settings(
@@ -136,10 +218,8 @@ async def cancelled_in_the_save() -> tuple[Any, int]:
         ),
         intercept(hold),
     ):
-        task = asyncio.create_task(send_to(HANDLERS["ours"](), request))
         async with asyncio.timeout(10):
-            await begun.wait()
-        task.cancel()
-        await asyncio.wait([task])
+            await send_to(HANDLERS["ours"](), request)
+    assert len(held) == 1
     row, _ = await in_sync(lambda: _table(key))
     return row, await aq(Session.objects.all()).acount()

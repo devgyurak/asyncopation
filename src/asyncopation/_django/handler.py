@@ -17,7 +17,9 @@ path runs.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from contextlib import closing, suppress
+from contextvars import ContextVar
 from typing import Any
 
 from django.conf import settings
@@ -30,7 +32,7 @@ from django.core.handlers.asgi import get_script_prefix  # ty: ignore[missing-mo
 from django.http.response import HttpResponseBase
 from django.urls import set_script_prefix, set_urlconf
 
-from asyncopation._django.middleware import DJANGO_S, NATIVE, CsrfViewMiddleware, check_view
+from asyncopation._django.middleware import NATIVE, CsrfViewMiddleware, check_view
 from asyncopation._django.threads import as_django_runs_it, request_has_a_thread
 
 __all__ = ["ASGIHandler", "OurMiddlewares"]
@@ -50,6 +52,30 @@ _KNOWN_RECEIVERS = frozenset(
 _caches: Any = caches
 
 
+# The handler of ours that loads its middlewares in this context, until Django has read the setting.
+_loading: ContextVar[list[Any] | None] = ContextVar("asyncopation_loading", default=None)
+
+
+class _Paths:
+    """Before ``list`` or ``tuple`` in the bases: the setting ``MIDDLEWARE``, see ``load_middleware()``."""
+
+    def __reversed__(self) -> Iterator[str]:
+        paths: Any = self
+        written = [paths[index] for index in range(len(paths) - 1, -1, -1)]
+        if loading := _loading.get():
+            loading.clear()  # a handler that one of the middlewares makes reads what the project wrote
+            return iter([NATIVE.get(path, path) for path in written])
+        return iter(written)
+
+
+class _ListOfPaths(_Paths, list[str]):
+    pass
+
+
+class _TupleOfPaths(_Paths, tuple[str, ...]):
+    pass
+
+
 class OurMiddlewares:
     """Before a handler of Django in the bases: loads our classes in the place of the middlewares that need no
     thread. The server's handler and the one of the test client have it."""
@@ -57,19 +83,22 @@ class OurMiddlewares:
     def load_middleware(self, is_async: bool = False) -> None:
         """Django's, with our classes in the place of the middlewares that need no thread.
 
-        Django imports the classes itself, by the paths in the setting; it is put back at once, so
-        that system checks and everybody else see what the project wrote. A handler that loads in
-        another thread at the same time may have replaced it already."""
+        Django imports the classes itself, by the paths in the setting, which it reads once and in reverse. The
+        setting becomes a list or tuple that answers this one read with our paths. For everybody else, a handler that
+        loads at the same time or a system check, it is what the project wrote."""
         configured = settings.MIDDLEWARE
-        replaced = any(path in DJANGO_S for path in configured)
-        settings.MIDDLEWARE = [NATIVE.get(path, path) for path in configured]
+        if not isinstance(configured, _Paths):
+            settings.MIDDLEWARE = (
+                _TupleOfPaths(configured)
+                if isinstance(configured, tuple)
+                else _ListOfPaths(configured)
+            )
+        token = _loading.set([self])
         try:
             django_s: Any = super()
             django_s.load_middleware(is_async)
         finally:
-            settings.MIDDLEWARE = (
-                [DJANGO_S.get(path, path) for path in configured] if replaced else configured
-            )
+            _loading.reset(token)
 
     def adapt_method_mode(self, is_async: bool, method: Any, *args: Any, **kwargs: Any) -> Any:
         """Django's; the ``process_view`` of our CSRF middleware goes to the thread only for a check.

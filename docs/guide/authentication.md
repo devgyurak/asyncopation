@@ -81,7 +81,8 @@ A session keeps the backend of its login until then: `await request.auser()` of 
 ## A user model or backend of your own
 
 - The user is looked up with the default manager of `AUTH_USER_MODEL`. An `aget_by_natural_key()` of your manager is called, and so is an `acheck_password()` of your user model. When that one calls `super()`, Django
-  makes an outdated hash again on the event loop and saves it on its own connection, which raises `TransactionEscapeError` in a block. Put such code [into the backend](#code-around-the-check-of-a-password) instead.
+  makes an outdated hash again on the event loop. It saves it on its own connection, which raises `TransactionEscapeError` in a block, unless the model is an
+  [`AsyncModel`](writing.md#asyncmodel-djangos-spelling). Put such code [into the backend](#code-around-the-check-of-a-password) instead.
 - A user model that overrides `save()` without an [`asave()`](writing.md#models-that-override-save) is refused by `aauthenticate()` and `alogin()`, because a login saves the user. `manage.py check` says so
   (`asyncopation.W003`).
 - Django reports a `USERNAME_FIELD` that is not unique as an error only for its own backend. With ours it is the same error (`auth.E003`), beside Django's warning (`auth.W004`).

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/authentication.md source-sha256=15799f5eb279 -->
+<!-- i18n: source=docs/guide/authentication.md source-sha256=8cdcc2339a3a -->
 # 인증
 
 Django는 요청한 사용자와 그 권한을 자체 ORM으로 읽는다. 그래서 이를 쓰는 비동기 뷰에는 스레드와 두 번째 데이터베이스 연결이 필요하고, `async_atomic()` 안에서 로그인하면
@@ -82,7 +82,7 @@ async def move_session(request):
 ## 직접 만든 사용자 모델이나 백엔드
 
 - 사용자는 `AUTH_USER_MODEL`의 기본 매니저로 찾는다. 매니저에 직접 만든 `aget_by_natural_key()`가 있으면 그것을 부르고, 사용자 모델에 직접 만든 `acheck_password()`가 있어도 그것을 부른다.
-  그 메서드가 `super()`를 부르면 오래된 해시를 Django가 이벤트 루프에서 새로 만들어 자체 연결로 저장하고, 블록 안에서는 `TransactionEscapeError`가 난다. 그런 코드는 [백엔드에 둔다](#비밀번호-검사에-동작-더하기).
+  그 메서드가 `super()`를 부르면 오래된 해시를 Django가 이벤트 루프에서 새로 만든다. 모델이 [`AsyncModel`](writing-KO.md#asyncmodel-django의-이름-그대로)이 아니면 자체 연결로 저장하므로, 블록 안에서는 `TransactionEscapeError`가 난다. 그런 코드는 [백엔드에 둔다](#비밀번호-검사에-동작-더하기).
 - [`asave()`](writing-KO.md#save를-오버라이드한-모델) 없이 `save()`만 오버라이드한 사용자 모델은 `aauthenticate()`와 `alogin()`이 거부한다. 로그인이 사용자를 저장하기 때문이다. `manage.py check`가
   알려 준다(`asyncopation.W003`).
 - Django는 `USERNAME_FIELD`가 유일하지 않은 것을 자체 백엔드일 때만 오류로 알린다. 우리 백엔드에서도 같은 오류(`auth.E003`)가 나오고, Django의 경고(`auth.W004`)도 함께 나온다.

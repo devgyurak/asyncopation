@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=e5b23b405897 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=338d0e786745 -->
 # Instalação e configuração
 
 ## Instalação
@@ -43,7 +43,7 @@ que executou código síncrono ([ADR-0018](../adr/0018-asgi-handler.md)), e exec
 autenticação e mensagens. `MIDDLEWARE` continua como está. A thread volta em uma requisição com
 
 - uma view síncrona, uma resposta de streaming ou de arquivo, um arquivo enviado ou um corpo maior que `FILE_UPLOAD_MAX_MEMORY_SIZE`;
-- uma consulta do ORM do Django, uma sessão que é salva (todas, com `SESSION_SAVE_EVERY_REQUEST`), a menos que seja uma de [`asyncopation.sessions.db`](sessions-PT.md) sem [partes próprias](sessions-PT.md#quando-a-sessão-é-salva-em-uma-thread), um usuário ou uma permissão que o [backend de autenticação](authentication-PT.md) do Django lê, um hash de senha desatualizado, uma mensagem ou uma verificação de CSRF
+- uma consulta do ORM do Django, uma sessão que é salva (todas, com `SESSION_SAVE_EVERY_REQUEST`), a menos que seja uma de [`asyncopation.sessions.db`](sessions-PT.md) sem [partes próprias](sessions-PT.md#quando-a-sessão-é-salva-em-uma-thread), um usuário ou uma permissão que o [backend de autenticação](authentication-PT.md) do Django lê, um login, um hash de senha desatualizado, uma mensagem ou uma verificação de CSRF
   (POST, PUT, PATCH, DELETE; todas as requisições, com `CSRF_USE_SESSIONS`);
 - um backend de cache com um `close()` próprio, como Memcached e Redis, depois que o cache foi usado; um mecanismo de sessão ou um armazenamento de
   mensagens seu;

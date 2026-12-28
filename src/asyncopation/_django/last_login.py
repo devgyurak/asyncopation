@@ -94,7 +94,9 @@ def update_last_login(sender: Any, user: Any, **kwargs: Any) -> None:
         return
     if left is not None and left.call == "failed":
         # A cancel does not stop the thread of the receivers. The login is over, and so is its block, perhaps: Django's
-        # receiver would write what was rolled back. It comes once: what follows is another login.
+        # receiver would write what was rolled back. We take it to come once, so what follows is another login. Two limits:
+        # a project that connects Django's receiver a second time, and an error after which it never comes. Then the
+        # first later login of this user object in this request, in a task that was started meanwhile, is not written.
         left.call = "done"
         return
     from django.contrib.auth.models import update_last_login as django_s

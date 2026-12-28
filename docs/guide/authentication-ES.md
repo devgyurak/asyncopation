@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/authentication.md source-sha256=8cdcc2339a3a -->
+<!-- i18n: source=docs/guide/authentication.md source-sha256=1e15abb7da6c -->
 # Autenticación
 
 Django lee el usuario de una solicitud, y los permisos de un usuario, con su propio ORM. Una vista asíncrona que los pide necesita un hilo y una segunda conexión a la base de
@@ -83,7 +83,7 @@ Hasta entonces, una sesión conserva el backend con el que se inició: `await re
 
 - El usuario se busca con el manager predeterminado de `AUTH_USER_MODEL`. Se llama a un `aget_by_natural_key()` de tu manager, y también a un `acheck_password()` de tu modelo de usuario. Cuando este llama a `super()`, Django
   vuelve a calcular un hash desactualizado en el event loop. Lo guarda en su propia conexión, lo que lanza `TransactionEscapeError` en un bloque, salvo que el modelo sea un
-  [`AsyncModel`](writing-ES.md#asyncmodel-los-nombres-de-django). Pon ese código [en el backend](#código-alrededor-de-la-comprobación-de-una-contraseña).
+  [`AsyncModel`](writing-ES.md#asyncmodel-los-nombres-de-django) o tenga un `asave()` propio. Pon ese código [en el backend](#código-alrededor-de-la-comprobación-de-una-contraseña).
 - `aauthenticate()` y `alogin()` rechazan un modelo de usuario que sobrescribe `save()` sin un [`asave()`](writing-ES.md#modelos-que-sobrescriben-save), porque un inicio de sesión guarda el usuario. `manage.py check` lo indica
   (`asyncopation.W003`).
 - Django informa de un `USERNAME_FIELD` que no es único como error solo con su propio backend. Con el nuestro es el mismo error (`auth.E003`), junto a la advertencia de Django (`auth.W004`).

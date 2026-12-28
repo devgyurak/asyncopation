@@ -20,7 +20,8 @@
 - **Two sets of connections** reach the server. Per worker process and database, plan for the pool's `max_size`,
   the connection of `kill_on_cancel` if you use it, and one for every thread that runs Django's synchronous ORM
   (`CONN_MAX_AGE` decides how long it lives). A process that only serves async views with Asyncopation
-  opens few of the latter; sessions and authentication are what usually does.
+  opens few of the latter. What usually does are Django's sessions and authentication, until you choose
+  [ours](sessions.md) [for both](authentication.md).
 - A cancelled statement can leave its session on the server for a while, so leave room in
   `max_connections` ([below](#cancelled-statements)).
 

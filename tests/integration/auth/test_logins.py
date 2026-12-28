@@ -6,6 +6,7 @@ from tests.support.auth.processes import DJANGO_S, OURS
 from tests.support.auth.site import (
     CLIENT_LOGINS,
     both_logins,
+    columns_of_a_login,
     in_a_test,
     last_login_of,
     logged_in,
@@ -13,6 +14,7 @@ from tests.support.auth.site import (
     login_with_the_receiver_disconnected,
     login_without_a_backend,
     number_of_sessions,
+    refused_login,
     set_password_of,
     visit,
 )
@@ -34,6 +36,22 @@ async def test_a_login_without_a_backend_is_an_error_as_in_django(users):
     # then
     assert ours == django_s
     assert ours[1] is None
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+async def test_a_login_writes_one_column_of_the_user(users, lazy):
+    # when
+    columns = await columns_of_a_login(lazy=lazy)
+    # then
+    assert columns == [["last_login"]]
+
+
+async def test_a_user_that_cannot_be_saved_is_refused_before_the_login(users):
+    # when
+    error, data, sessions = await refused_login()
+    # then
+    assert "alogin() of a SavesInSync: the model overrides save()" in error
+    assert (data, sessions) == ({}, 0)
 
 
 async def test_the_last_login_is_not_written_when_a_receiver_fails(users):

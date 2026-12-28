@@ -8,6 +8,7 @@ the row of the user afterwards.
 from __future__ import annotations
 
 import contextlib
+import re
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
@@ -134,6 +135,17 @@ class Side:
     rows: list[Any] = field(default_factory=list)
 
 
+def written_columns(sql: str) -> list[str]:
+    """The columns that an UPDATE sets."""
+    if not sql.startswith("UPDATE"):
+        return []
+    return re.findall(r'[`"](\w+)[`"] = ', sql.partition(" SET ")[2].partition(" WHERE ")[0])
+
+
+def _shape(sql: str) -> tuple[Any, ...]:
+    return *statement_shape(sql), [column.lower() for column in written_columns(sql)]
+
+
 def _described(result: Any) -> Any:
     return ("user", result.username) if isinstance(result, User) else result
 
@@ -173,7 +185,7 @@ def _django(calls: list[Call]) -> Side:
             except Exception as exc:
                 result = (type(exc).__name__, str(exc))
         side.results.append(_described(result))
-        side.shapes.append([statement_shape(query["sql"]) for query in queries])
+        side.shapes.append([_shape(query["sql"]) for query in queries])
     side.rows = _rows()
     return _finished(side)
 
@@ -191,7 +203,7 @@ async def _ours(calls: list[Call], *, in_block: bool) -> Side:
                 except Exception as exc:
                     result = (type(exc).__name__, str(exc))
             side.results.append(_described(result))
-            side.shapes.append([statement_shape(query.sql) for query in queries])
+            side.shapes.append([_shape(query.sql) for query in queries])
         side.rows = [_row(user) for user in await aq(User.objects).order_by("username").alist()]
 
     if in_block:

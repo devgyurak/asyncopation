@@ -16,14 +16,15 @@ from django.contrib.sessions.models import Session
 from django.http import HttpResponse
 from django.test import override_settings
 from django.urls import path
+from django.utils.functional import SimpleLazyObject
 
 from asyncopation import aq, async_atomic
 from asyncopation._django.last_login import update_last_login
 from asyncopation.auth import alogin
 from asyncopation.sessions.db import SessionStore
-from asyncopation.testing import AsyncClient, rolled_back
+from asyncopation.testing import AsyncClient, capture_queries, rolled_back
 from tests.support.asgi.run import HANDLERS, SESSIONS, Answer, Request, send_to
-from tests.support.auth.live import SETTINGS
+from tests.support.auth.live import SETTINGS, SavesInSync, written_columns
 from tests.support.auth.processes import DJANGO_S, OURS
 from tests.support.seeded import in_sync
 
@@ -197,6 +198,29 @@ async def login_without_a_backend() -> list[Any]:
             except ValueError as exc:
                 raised.append((str(exc), user.last_login))
     return raised
+
+
+async def columns_of_a_login(*, lazy: bool) -> list[list[str]]:
+    """The columns of each UPDATE of the user. ``lazy``: the user is a ``SimpleLazyObject``, as ``request.user`` is."""
+    with override_settings(**SITE):
+        user: Any = await aq(User.objects).aget(username="ann")
+        given = SimpleLazyObject(lambda: user) if lazy else user
+        with capture_queries() as queries:
+            await alogin(_request(SessionStore()), given, OURS)
+    updates = [q.sql for q in queries if q.sql.startswith("UPDATE") and "auth_user" in q.sql]
+    return [[column.lower() for column in written_columns(sql)] for sql in updates]
+
+
+async def refused_login() -> tuple[str, dict[str, Any], int]:
+    """The error for a user that ``asave()`` refuses, what is in the session after it, and the number of sessions."""
+    session: Any = SessionStore()
+    with override_settings(**SITE):
+        user: Any = await aq(SavesInSync.objects).aget(username="ann")
+        try:
+            await alogin(_request(session), user, OURS)
+        except NotImplementedError as exc:
+            return str(exc), dict(await session.aitems()), await number_of_sessions()
+    raise AssertionError("the login was not refused")
 
 
 async def login_with_a_receiver_that_fails() -> tuple[str, Any]:

@@ -8,17 +8,19 @@ import asyncopation.testing
 from tests.support.readme import (
     GUIDE,
     PAGE_NAMES,
-    SOURCE_PAGES,
+    TRANSLATED_PAGES,
     broken_links,
     code_without_comments,
     compile_errors,
-    korean,
+    missing_translations,
     names_missing_from_the_reference,
     page_snippets,
     run_snippets,
     section_snippets,
     snippets_not_in_the_example,
+    structure,
     unknown_imports,
+    with_translations,
 )
 
 SECTION = "Testing upper layers without a database"
@@ -50,12 +52,28 @@ def test_the_snippets_import_names_the_package_exports(page):
     assert unknown == []
 
 
-@pytest.mark.parametrize("page", SOURCE_PAGES)
-def test_the_translation_has_the_same_code(page):
+@pytest.mark.parametrize(("page", "source"), TRANSLATED_PAGES)
+def test_the_translation_has_the_same_code(page, source):
     # when
-    source, translation = code_without_comments(page), code_without_comments(korean(page))
+    original, translation = code_without_comments(source), code_without_comments(page)
     # then
-    assert translation == source
+    assert translation == original
+
+
+@pytest.mark.parametrize(("page", "source"), TRANSLATED_PAGES)
+def test_the_translation_has_the_same_structure(page, source):
+    # when
+    original, translation = structure(source), structure(page)
+    # then
+    assert translation == original
+
+
+def test_every_page_has_every_translation():
+    # when
+    missing = missing_translations()
+    # then
+    assert len(TRANSLATED_PAGES) >= 1
+    assert missing == []
 
 
 def test_the_code_of_the_api_frameworks_is_that_of_the_tested_example():
@@ -76,7 +94,7 @@ def test_the_links_lead_somewhere(page):
     assert broken == []
 
 
-@pytest.mark.parametrize("page", ["docs/guide/reference.md", "docs/guide/reference-KO.md"])
+@pytest.mark.parametrize("page", with_translations("docs/guide/reference.md"))
 @pytest.mark.parametrize(
     "module",
     [asyncopation, asyncopation.connection, asyncopation.testing],

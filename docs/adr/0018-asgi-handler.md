@@ -12,7 +12,7 @@
   `HttpResponseBase.close` without its signal). The marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-26 (#105, PR #149) - Decision 4 (asgiref 3.14 was read as well); no decision changes; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE (architect review 2026-12-26)
 - Amended: 2026-12-28 (#159, PR #171) - Decision 2 (a session of our own store is saved on the event loop); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 7; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
-- Amended: 2026-12-28 (#159, PR #171) - Option C, Decision 2 and Consequences (how our paths reach `load_middleware()`; found in the review of PR #171); the decision itself does not change; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171) - Option C, Decision 2 and Consequences (how our paths reach `load_middleware()`; which sessions are saved on the event loop, a session middleware that is async only, and the thread for an engine with an `is_empty()` of its own; found in the review of PR #171); the decision itself does not change; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 
 ## Context
 Our queries need no thread, but the request around them does. Django's `ASGIHandler` gives every request a thread of its
@@ -58,7 +58,7 @@ Option C.
    - Session: `process_response` when the session was modified or `SESSION_SAVE_EVERY_REQUEST` is set; `process_request` when
      the engine's `__init__` is not Django's.
      *Amended 2026-12-28 (#159, PR #171): a session of `asyncopation.sessions.db` is saved on the event loop, in a port of `process_response`, unless
-     a subclass overrides a synchronous method only, the project has a session model of its own or a receiver of its signals, or a package wrapped the method ([ADR-0026](0026-authentication-and-sessions.md) Decision 7);*
+     the engine, the model, the serializer or a receiver is the project's, or a package wrapped the method; the middleware is async only, and `process_response` runs in the thread for an engine with an `is_empty()` of its own ([ADR-0026](0026-authentication-and-sessions.md) Decision 7);*
    - Message: `process_response` when messages were added or read; both methods when the storage is not one of Django's.
 3. **Signals and `close()`.** `ASGIHandler.handle` is ported. The receivers Django connects itself are not called when
    there is nothing for them to do; `response.close()` then only closes the request and resets the URLconf. All of these
@@ -100,8 +100,8 @@ Option C.
   package that hooks `load_middleware` and another thread. A handler is created once, when the server imports `asgi.py`. If
   two are created at once in two threads, the setting ends as the project wrote it, but one of them may have loaded Django's
   classes: it is slower, not wrong.
-  *Amended 2026-12-28 (#159, PR #171): neither is so any more. Everybody reads what the project wrote, and a handler that finds the setting put back by another loads
-  again, ten times at most. For the test client of ADR-0026, Django's session middleware would be wrong and not only slower.*
+  *Amended 2026-12-28 (#159, PR #171): neither is so any more. Everybody reads what the project wrote, and a handler that finds the setting put back by another starts
+  again before it makes a middleware, ten times at most. Then it warns and takes Django's classes. For the test client of ADR-0026, Django's session middleware would be wrong and not only slower.*
 - A request that needs its thread for one thing makes the same calls into it as under Django for the signals and
   `response.close()`.
 - An application that is itself served inside asgiref's `ThreadSensitiveContext` or `async_to_sync` shares one thread among

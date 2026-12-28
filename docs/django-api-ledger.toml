@@ -1846,9 +1846,9 @@ verified_against = "6.1.4"
 
 [[internal]]
 module = "django.core.handlers.base"
-names = ["BaseHandler", "*"]
-used_by = ["src/asyncopation/_django/threads.py", "src/asyncopation/_django/handler.py"]
-reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's and calls `reversed(settings.MIDDLEWARE)` with the handler in its `self`, which is answered with our paths for a handler of ours; that it is Django's own is told by the file of its code"
+names = ["BaseHandler"]
+used_by = ["src/asyncopation/_django/threads.py"]
+reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's and calls `reversed(settings.MIDDLEWARE)` with the handler in its `self`, which is answered with our paths for a handler of ours; that it is Django's own is told by the file of its code; it calls `adapt_method_mode(..., name=\"middleware ...\")` before it makes each middleware, which is where our handler starts again"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1896,9 +1896,9 @@ verified_against = "6.1.4"
 
 [[internal]]
 module = "django.contrib.sessions.middleware"
-names = ["SessionMiddleware", "*"]
+names = ["SessionMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
-reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`), or for our own store in the port of `process_response`, which awaits it (AST pinned in `PORTED`), unless the file of its code, compared with the module's, tells that a package put another function there"
+reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`), or for our own store in the port of `process_response`, which awaits it (AST pinned in `PORTED`), unless the file of its code tells that a package put another function there"
 verified_against = "6.1.4"
 
 # -- Database sessions (#159, ADR-0026) --------------------------------------------------------------
@@ -1924,10 +1924,17 @@ reason = "Raised by the port of `process_response` when the row of the session i
 verified_against = "6.1.4"
 
 [[internal]]
+module = "django.core.signing"
+names = ["JSONSerializer"]
+used_by = ["src/asyncopation/_django/sessions.py"]
+reason = "The default of `SESSION_SERIALIZER`, by identity: with another one the session is saved in the thread"
+verified_against = "6.1.4"
+
+[[internal]]
 module = "django.contrib.sessions.backends.base"
-names = ["CreateError", "UpdateError"]
-used_by = ["src/asyncopation/_django/middleware.py", "src/asyncopation/sessions/db.py"]
-reason = "What `asave()` raises for a taken key and for a row that is gone; `acreate()` and the middleware catch them"
+names = ["CreateError", "SessionBase", "UpdateError"]
+used_by = ["src/asyncopation/_django/middleware.py", "src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py"]
+reason = "`SessionBase`: whether a store overrides what the middleware asks every session (`is_empty()`, `accessed`, `modified`); then it is asked in the thread. What `asave()` raises for a taken key and for a row that is gone; `acreate()` and the middleware catch them"
 verified_against = "6.1.4"
 
 [[internal]]

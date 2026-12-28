@@ -18,7 +18,8 @@ async def add_to_cart(request, pk):
 `"django.contrib.sessions"` stays in `INSTALLED_APPS` and Django's `SessionMiddleware` in `MIDDLEWARE`. The table, the rows and the cookies are Django's:
 sessions that exist go on, and you can go back to Django's engine at any time. Synchronous views and the admin read the session as before, on Django's connection.
 
-With [`asyncopation.asgi.get_asgi_application()`](setup.md#configure), a changed session is saved at the end of the request without a thread, also after a synchronous view. Under Django's
+With [`asyncopation.asgi.get_asgi_application()`](setup.md#configure), a changed session is saved at the end of the request without a thread, also after a synchronous view, unless
+[something of your project](#when-the-session-is-saved-in-a-thread) takes part in it. Under Django's
 handler the engine works too, but this save runs in a thread, on Django's connection.
 
 ## What to know
@@ -29,11 +30,11 @@ handler the engine works too, but this save runs in a thread, on Django's connec
   the change, also when the block was rolled back, because a rollback does not change `request.session`. If the block gave the session a new key, with
   `acycle_key()` or the [login](authentication.md) of a visitor, the row of that key is gone, and a save at the end of the request answers with status 400. Both are so with Django's
   engine: [open the session again](#after-a-rollback).
-- **A client that disconnects** cancels the request, and with it a save of the session that is not committed yet. The row then keeps its old data.
-- **Signals.** If the session model has a receiver of `pre_save`, `post_save`, `pre_init` or `post_init`, also one that is connected for all models, the session is saved in a thread at
-  the end of the request, as with Django's engine. In `await request.session.asave()`:
-  - receivers of `pre_save` and `post_save` run as in every [`asave()`](writing.md): on Django's connection, outside of the transaction of the save. A write with Django's ORM raises
-    `TransactionEscapeError`, and an `on_commit()` of Django does not wait for the session.
+- **A client that disconnects** cancels the request, and with it a save of the session that is not committed yet. The row then keeps its old data. A save in a thread goes on, as with Django's
+  engine.
+- **Signals.** In `await request.session.asave()` the receivers of the session model run as in every [`asave()`](writing.md):
+  - a synchronous one of `pre_save` or `post_save` on Django's connection, outside of the transaction of the save. A write with Django's ORM raises
+    `TransactionEscapeError`, and an `on_commit()` of Django does not wait for the session. An async one that queries the same database with Asyncopation raises `ConcurrentQueryError`.
   - `pre_init` and `post_init` are sent while the instance is made, before that transaction, also when a session is read or deleted. A synchronous receiver runs on the event loop, where a query
     with Django's ORM raises `SynchronousOnlyOperation`. An async one raises `NotImplementedError`: use Django's engine if your project has one.
 - **Messages and `CSRF_USE_SESSIONS`** still use the session in a thread, on Django's connection.
@@ -58,6 +59,18 @@ except OutOfStock:
     request.session = type(request.session)(key)
     request.session.accessed = True  # the response may depend on it: `Vary: Cookie`
 ```
+
+## When the session is saved in a thread
+
+Only a session that is Django's in every part is saved without a thread. As with Django's engine, a thread saves it when your project has
+
+- a session engine of its own, also a subclass of this one, or a session model of its own;
+- a `SESSION_SERIALIZER` other than Django's default;
+- a receiver of `pre_save`, `post_save`, `pre_init` or `post_init` for the session model, also one that is connected for all models;
+- a package that replaces `SessionMiddleware.process_response`, to trace it for example.
+
+With this engine or a subclass of it, reads and `await request.session.asave()` in your views still run on Asyncopation's connections. A serializer of your own runs on the event loop there, as with Django's async methods: if its
+`loads()` fails, for example because it queries the database, the session is empty.
 
 ## A session engine of your own
 
@@ -86,13 +99,7 @@ class SessionStore(DatabaseSession):
         return obj
 ```
 
-The end of the request saves the session in a thread, with the synchronous methods, when it could otherwise leave out something of yours or block:
-
-- a class overrides a synchronous method and does not define the async one itself, or it is behind ours in the bases and our class has that async method;
-- a class overrides a method that has no async one, such as `get_session_cookie_age()` or `encode()`;
-- the session has a model of your own, with `get_model_class()` or `model`, as in the example;
-- the model has a receiver of one of the [signals](#what-to-know).
-
+At the end of a request the synchronous methods save the session, [in a thread](#when-the-session-is-saved-in-a-thread).
 Your async methods are used by `await request.session.asave()` and by reads. These start from the QuerySet of the model's manager: a `get()` of the manager itself is not called, so
 define it on the QuerySet class ([how](reading.md#queryset-classes-with-their-own-count-or-get)).
 
@@ -105,8 +112,8 @@ or a step of it such as `save_base()`.
 
 `RollbackTestCase` rolls sessions back too. Its `self.async_client` saves the session of a request in the transaction of the test. With `rolled_back()` use
 `asyncopation.testing.AsyncClient`, because Django's client saves on Django's connection, which raises `TransactionEscapeError` there ([testing](testing.md)).
-A session that would be saved in a thread because of the methods of [your own engine](#a-session-engine-of-your-own) raises it too. Because of its model or a signal it is not saved in a
-thread here, but with `asave()`.
+[Your own engine](#a-session-engine-of-your-own), a model, a serializer or a receiver does not send the session to a thread here: it is saved with the async methods. When your engine overrides a
+synchronous method without the async one beside it, or a method that has no async one, such as `encode()`, the save raises `TransactionEscapeError`.
 
 **Django's `TestCase` does not work with this engine and async views.** The session that `self.client.force_login(user)` or `self.client.session` saves is in the open
 transaction of Django's connection. An async view reads it on ours and does not find it: the user is anonymous. Before `asyncopation.configure()` the view raises

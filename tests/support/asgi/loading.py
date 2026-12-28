@@ -89,9 +89,22 @@ def set_by_the_project() -> tuple[int, Any]:
         return len(loads), settings.MIDDLEWARE
 
 
+made: list[str] = []
+
+
+def counted(get_response: Callable[..., Any]) -> Callable[..., Any]:
+    """A middleware that must be made once for each handler."""
+    made.append("once")
+    return get_response
+
+
+WITH_COUNTED = [*MIDDLEWARES, f"{__name__}.counted"]
+
+
 def put_back_meanwhile(times: int) -> tuple[list[str], int, Any]:
     """Another handler puts the setting back before Django reads it for ours: what ours loaded in the end, how often it
-    loaded, and the setting afterwards."""
+    started, and the setting afterwards."""
+    made.clear()
     original: Any = base.BaseHandler.load_middleware
     calls: list[Any] = []
     paths: list[str] = []
@@ -105,13 +118,13 @@ def put_back_meanwhile(times: int) -> tuple[list[str], int, Any]:
         paths.clear()
         calls.append(self)
         if len(calls) <= times:
-            settings.MIDDLEWARE = MIDDLEWARES
+            settings.MIDDLEWARE = WITH_COUNTED
         original(self, is_async)
 
     with (
         mock.patch.object(base, "import_string", noted),
         mock.patch.object(base.BaseHandler, "load_middleware", disturbed),
-        override_settings(MIDDLEWARE=MIDDLEWARES),
+        override_settings(MIDDLEWARE=WITH_COUNTED),
     ):
         HANDLERS["ours"]()
         return paths, len(calls), settings.MIDDLEWARE

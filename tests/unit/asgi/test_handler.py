@@ -8,8 +8,10 @@ from django.test import override_settings
 from asyncopation._django.middleware import NATIVE
 from tests.support.asgi.loading import (
     OTHERS,
+    WITH_COUNTED,
     Reads,
     loaded_with,
+    made,
     put_back_meanwhile,
     read_before,
     set_by_the_project,
@@ -188,17 +190,19 @@ def test_a_handler_loads_again_when_another_put_the_setting_back(times):
     # when
     loaded, calls, afterwards = put_back_meanwhile(times)
     # then
-    assert loaded == list(map(NATIVE.get, MIDDLEWARES[::-1]))
+    assert loaded[1:] == list(map(NATIVE.get, MIDDLEWARES[::-1]))
     assert calls == times + 1
-    assert afterwards is MIDDLEWARES
+    assert made == ["once"]
+    assert afterwards is WITH_COUNTED
 
 
 def test_a_handler_that_is_always_disturbed_stops_loading():
     # when
-    loaded, calls, _ = put_back_meanwhile(1000)
+    with pytest.warns(RuntimeWarning, match="Django's middlewares"):
+        loaded, calls, _ = put_back_meanwhile(1000)
     # then: Django's own classes, which are slower
-    assert loaded == MIDDLEWARES[::-1]
-    assert calls == 10
+    assert loaded == WITH_COUNTED[::-1]
+    assert (calls, made) == (10, ["once"])
 
 
 def test_a_setting_that_the_project_makes_while_it_loads_is_kept():

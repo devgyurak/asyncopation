@@ -54,11 +54,15 @@ class SessionStore(DjangoSessionStore):
     async def aexists(self, session_key: str) -> bool:
         return await aq(self.model.objects.filter(session_key=session_key)).aexists()
 
+    async def acreate(self) -> None:
+        refuse_async_init_receivers(self.model)  # before the session gets a key
+        await super().acreate()
+
     async def asave(self, must_create: bool = False) -> None:
         """See save(). A block of its own, so a savepoint inside an open ``async_atomic()``."""
+        refuse_async_init_receivers(self.model)
         if self.session_key is None:
             return await self.acreate()
-        refuse_async_init_receivers(self.model)
         data = await self._aget_session(no_load=must_create)
         obj = await self.acreate_model_instance(data)
         using = write_alias(self.model, obj)

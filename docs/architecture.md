@@ -47,7 +47,7 @@ ADR-0018 ([an ASGI handler that starts a thread only when a request needs one](a
 that run on the event loop (`_django.middleware`) and calls `response.close()` in the request's thread (`_django.threads`, through
 Django's own adapter) only when synchronous code ran there or a foreign receiver, a cache or a closer needs it.
 ADR-0026 ([authentication and database sessions](adr/0026-authentication-and-sessions.md), #159): `SESSION_ENGINE = "asyncopation.sessions.db"`. `_django.sessions` marks the class and
-tells the session middleware of the handler whether a store may be saved on the event loop: not when a subclass overrides a synchronous method without its async twin.
+tells the session middleware of the handler whether a store may be saved on the event loop: only our store itself, with Django's model and serializer and no receiver.
 `_django.client` is Django's `AsyncClient` with the middlewares of the handler, for tests that roll back.
 `asyncopation.auth` has the backend for `AUTHENTICATION_BACKENDS` and `alogin()`. Hashes are made in a thread by `_django.passwords`; `_django.last_login` takes the place of Django's receiver of `user_logged_in`,
 which leaves the write to `alogin()` while that is running; `_django.user_model` serves the system check.

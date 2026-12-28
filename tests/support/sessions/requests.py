@@ -192,6 +192,17 @@ async def routed() -> dict[str, Any]:
     return asked
 
 
+def synchronous(get_response: Callable[..., Any]) -> Callable[..., Any]:
+    """A middleware of the project that knows no ``async``."""
+    return lambda request: get_response(request)
+
+
+def with_a_synchronous_one(*, inside: bool) -> list[str]:
+    """``MIDDLEWARE`` with it behind the session middleware, or before it."""
+    paths = [SESSIONS, f"{__name__}.synchronous"]
+    return paths if inside else paths[::-1]
+
+
 IN_THE_THREAD: dict[str, dict[str, Any]] = {
     "write_in_a_thread": {},
     "add_message": {

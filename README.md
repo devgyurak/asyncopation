@@ -9,7 +9,7 @@
 
 **Truly asynchronous execution for the Django ORM**
 
-[Quick start](#quick-start) · [Guide](#guide) · [Moving from Django's async ORM](docs/guide/migration.md) · [API reference](docs/guide/reference.md) · [Korean](README-KO.md)
+[Quick start](#quick-start) · [Guide](#guide) · [Moving from Django's async ORM](docs/guide/migration.md) · [API reference](docs/guide/reference.md) · [Spanish](README-ES.md) · [Korean](README-KO.md) · [Portuguese](README-PT.md)
 
 [![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)
@@ -175,7 +175,7 @@ Requests per second and p95 latency of one Django site, 50 concurrent clients, m
   handler the rest, and only without synchronous middlewares: this site has none. "Django async" without the pool opens a connection per request.
 - Django has no pool for MySQL and MariaDB, so there the difference contains the cost of those connections. The MySQL table is from before a change
   that shortened the p95 of Asyncopation when requests wait for a connection.
-- It mostly has more throughput than WSGI here (on MySQL not for the insert, and mostly with a higher p95), but that is no reason to move to ASGI: it takes a site without synchronous middlewares, and on a machine with 4 CPUs, before we
+- It mostly has more throughput than WSGI here (on MySQL not for the insert, and there mostly with a higher p95), but that is no reason to move to ASGI: it takes a site without synchronous middlewares, and on a machine with 4 CPUs, before we
   had the handler, WSGI was faster. Asyncopation is for applications that need ASGI.
 - On Oracle, measured on machines with 4 CPUs, it has 1.9-2.6 times the throughput of Django's async ORM with Django's pool, and about that of WSGI.
 - The database ran on the same machine, in memory and without waiting for the disk, so writes are faster than on a real server.

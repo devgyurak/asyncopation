@@ -28,13 +28,13 @@ Update them **in the same commit/PR** as the change - never "docs later", never 
 | Guard codes in `tools/guards` | the module docstring, the matching `.agents/rules/*.md`, `architecture-guard` skill, `docs/workflow.md` enforcement table |
 | Hooks (`tools/hooks`, `.claude/settings.json`, `.codex/hooks.json`, `.pi/extensions/`) | `docs/workflow.md` section 1, `CLAUDE.md`, agent notes in `AGENTS.md` |
 | `.agents/` rules, skills or sub-agents | `make agents-sync`; the tables in `docs/workflow.md` when one is added, removed or renamed |
-| Code in `examples/api_frameworks`, or the versions of the `examples` group | the code blocks and versions of `docs/guide/api-frameworks.md` and its translation |
+| Code in `examples/api_frameworks`, or the versions of the `examples` group | the code blocks and versions of `docs/guide/api-frameworks.md` and its translations |
 | A setting in `DATABASES`, a known limitation, a difference from Django | `docs/guide/reference.md`, `docs/guide/migration.md`, the topic's page |
 | `Makefile` targets or day-to-day commands | `AGENTS.md` commands table, `README.md` development section, skills that quote the command |
 | `docker-compose.yml` services/ports, env vars in `harness/settings.py` | `test-db` skill, `AGENTS.md`, `README.md`, `bench/run.py` |
 | `harness/catalog` models or `harness/seed.py` sizes | `EXPECTED_COUNTS`, a new migration (`makemigrations catalog`), strategies in `tests/support/strategies.py` |
 | Scenarios in `harness/site` or `bench/k6` | all three variants (`/sync`, `/core`, `/aopt`), `perf-bench` and `e2e-harness` skills |
-| `bench/baseline/*.json` | the tables and the summary of `docs/benchmarks.md`, the table in `README.md` |
+| `bench/baseline/*.json` | the tables and the summary of `docs/benchmarks.md`, the table in `README.md` and its translations |
 | `bench/report/*.json` | the handler and pool-size tables of `docs/benchmarks.md` |
 | Dependencies, Python or Django versions | the requirements in `README.md` and `docs/guide/setup.md`, `pyproject.toml` `Framework :: Django :: X.Y` classifiers (the drift test checks them against the `django` pin), CI matrix, ledger `verified_against` |
 | `.github/workflows/` or the branch flow | `docs/workflow.md`, `commit` skill |

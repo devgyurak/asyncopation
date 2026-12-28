@@ -7,6 +7,8 @@ Policy (see .agents/rules/language-and-i18n.md):
   starts with ``<!-- i18n: source=<repo path> source-sha256=<12 hex> -->``.
   The hash pins the English revision it was translated from, so drift is detectable.
 * docs/i18n.toml lists which sources require which translations.
+* L101 and L102 recognise other scripts (Korean, Japanese, Chinese). Text in a language with Latin
+  letters, such as Spanish or Portuguese, is left to the review.
 
 Codes
     L101  non-English comment / docstring in Python

@@ -34,7 +34,7 @@ The code under test behaves as in production: `async_atomic(durable=True)` works
   that waits inside a block for another task that needs the connection gets a `RuntimeError` after 5 seconds (`rollback_timeout` of the class, or `rolled_back(timeout=...)`).
 - **A cancelled statement ends the test** with an error, because its connection is lost. This concerns `asyncio.timeout()` around a query, for example.
 - **What commits by itself ends it too:** `CREATE TABLE`, `TRUNCATE` and the like on MySQL, MariaDB and Oracle, and a `COMMIT` in raw SQL.
-  The error says when rows may have stayed in the database.
+  If rows may have stayed in the database, the error says so.
 - **A stream is read in full when it opens.**
 - **Background tasks end with the test.** `RollbackTestCase` cancels those that are still running. With `rolled_back()`, a task that still runs a query when
   the test ends is an error: await or cancel it in the test.

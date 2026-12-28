@@ -18,7 +18,7 @@ from tests.support.auth.processes import (
 DJANGO_S_RECEIVER = "django.contrib.auth.models.update_last_login"
 OUR_RECEIVER = "asyncopation._django.last_login.update_last_login"
 NOTE = "tests.support.auth.notes.apps.note"
-OWN = "tests.support.auth.replaces.apps.own_last_login"
+OWN = f"{DJANGO_S_RECEIVER} (wrapped)"
 NOTES = "tests.support.auth.notes"
 DISCONNECTS = "tests.support.auth.disconnects"
 REPLACES = "tests.support.auth.replaces"
@@ -32,8 +32,16 @@ REPLACES = "tests.support.auth.replaces"
         (["asyncopation", NOTES, TYPES, AUTH], [NOTE, DJANGO_S_RECEIVER], [NOTE, OUR_RECEIVER]),
         ([TYPES, AUTH, DISCONNECTS, NOTES, "asyncopation"], [NOTE], [NOTE]),
         ([TYPES, AUTH, "asyncopation", REPLACES], [OWN], [OWN]),
+        (["asyncopation"], [], []),
     ],
-    ids=["first", "last", "behind another app", "disconnected", "a receiver of the project"],
+    ids=[
+        "first",
+        "last",
+        "behind another app",
+        "disconnected",
+        "a receiver of the project",
+        "no auth app",
+    ],
 )
 def test_our_receiver_takes_the_place_of_django_s(apps, before, after):
     # when

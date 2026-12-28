@@ -1,7 +1,7 @@
 """Who writes ``last_login``: Django's receiver of ``user_logged_in``, or ``asyncopation.auth.alogin()`` (ADR-0026
 Decision 4).
 
-The first ``alogin()`` puts :func:`update_last_login` in the place of Django's receiver. It calls Django's, unless our
+Each ``alogin()`` looks for Django's receiver and puts :func:`update_last_login` in its place. It calls Django's, unless our
 ``alogin()`` is around it: then it sets the time and leaves the write to that.
 """
 
@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from django.apps import apps
 from django.contrib.auth import alogin
 from django.contrib.auth.signals import user_logged_in
 from django.db.models import Model
@@ -28,8 +29,6 @@ __all__ = [
     "take_the_place_of_django_s",
     "update_last_login",
 ]
-
-_DJANGO_S = ("django.contrib.auth.models", "update_last_login")
 
 
 @dataclass
@@ -96,14 +95,15 @@ def update_last_login(sender: Any, user: Any, **kwargs: Any) -> None:
 
 def take_the_place_of_django_s() -> None:
     """Exchanges Django's receiver where it stands, so that the order of the receivers stays. Not when the project has
-    disconnected it or has put its own there. Told by name, as in ``_django.handler``."""
+    disconnected it or has put its own there, which may have the name of Django's (``functools.wraps``)."""
+    if not apps.is_installed("django.contrib.auth"):
+        return  # its models cannot be imported
+    from django.contrib.auth.models import update_last_login as django_s
+
     signal: Any = user_logged_in
     with signal.lock:
         for position, (key, receiver, *rest) in enumerate(signal.receivers):
             function = receiver() if isinstance(receiver, weakref.ReferenceType) else receiver
-            if (
-                getattr(function, "__module__", ""),
-                getattr(function, "__name__", ""),
-            ) == _DJANGO_S:
+            if function is django_s:
                 signal.receivers[position] = (key, weakref.ref(update_last_login), *rest)
                 signal.sender_receivers_cache.clear()

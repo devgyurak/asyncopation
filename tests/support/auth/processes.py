@@ -29,7 +29,7 @@ from django.contrib.auth.signals import user_logged_in
 from asyncopation._django.last_login import take_the_place_of_django_s
 def names():
     found = user_logged_in._live_receivers(None)[0]
-    return [f"{f.__module__}.{f.__name__}" for f in found]
+    return [f"{f.__module__}.{f.__name__}" + " (wrapped)" * hasattr(f, "__wrapped__") for f in found]
 before = names()
 take_the_place_of_django_s()
 once = names()

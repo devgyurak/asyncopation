@@ -25,9 +25,6 @@ class AsyncopationConfig(AppConfig):
         checks.register(check_save_overrides, checks.Tags.models)
         checks.register(check_async_models, checks.Tags.models)
         if apps.is_installed("django.contrib.auth"):
-            from asyncopation._django.last_login import receive_logins
-
-            receive_logins()
             checks.register(check_user_model, checks.Tags.models)
 
 
@@ -73,11 +70,11 @@ def check_async_models(
 def check_user_model(
     app_configs: Sequence[AppConfig] | None, **kwargs: Any
 ) -> list[checks.CheckMessage]:
-    """For projects that list our ``ModelBackend`` (ADR-0026 Decision 5). ``asyncopation.W003``: a user model that
+    """For projects that list our ``ModelBackend`` or a subclass (ADR-0026 Decision 5). ``asyncopation.W003``: a user model that
     ``aauthenticate()`` and ``alogin()`` refuse. ``auth.E003``: a ``USERNAME_FIELD`` that is not unique, which Django
     lowers to a warning when a backend is not its own."""
     from asyncopation._django.save import own_asave, refuse_steps
-    from asyncopation._django.user_model import lists_only_model_backends, lists_ours, not_unique
+    from asyncopation._django.user_model import lists_ours, not_unique, only_model_backends
 
     if not lists_ours():
         return []
@@ -90,7 +87,7 @@ def check_user_model(
             refuse_steps(model, "aauthenticate()")
     except NotImplementedError as refused:
         found.append(checks.Warning(str(refused), obj=model, id="asyncopation.W003"))
-    if lists_only_model_backends() and (problem := not_unique(model)):
+    if only_model_backends() and (problem := not_unique(model)):
         found.append(checks.Error(problem, obj=model, id="auth.E003"))
     return found
 

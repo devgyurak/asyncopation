@@ -8,6 +8,7 @@ from typing import Any
 from tests.support.lifecycle_scripts import _HEAD, run_isolated
 
 OURS = "asyncopation.auth.backends.ModelBackend"
+SUBCLASS = "tests.support.auth.users.backends.Subclass"
 DJANGO_S = "django.contrib.auth.backends.ModelBackend"
 AUTH = "django.contrib.auth"
 TYPES = "django.contrib.contenttypes"
@@ -25,8 +26,16 @@ django.setup()
 
 _RECEIVER = """
 from django.contrib.auth.signals import user_logged_in
-found = [receiver() for (uid, _), receiver, *_ in user_logged_in.receivers]
-print([f"{f.__module__}.{f.__name__}" for f in found])
+from asyncopation._django.last_login import take_the_place_of_django_s
+def names():
+    found = user_logged_in._live_receivers(None)[0]
+    return [f"{f.__module__}.{f.__name__}" for f in found]
+before = names()
+take_the_place_of_django_s()
+once = names()
+take_the_place_of_django_s()
+assert names() == once
+print((before, once))
 """
 
 _CHECKS = """
@@ -47,8 +56,8 @@ def _printed(script: str, **options: Any) -> Any:
     return ast.literal_eval(ran.stdout)
 
 
-def receivers(*apps: str, user: str = "auth.User") -> list[str]:
-    """The receivers of ``user_logged_in`` after the start."""
+def receivers(*apps: str, user: str = "auth.User") -> tuple[list[str], list[str]]:
+    """The receivers of ``user_logged_in`` after the start, and after the first ``alogin()``."""
     return _printed(_RECEIVER, INSTALLED_APPS=list(apps), AUTH_USER_MODEL=user)
 
 

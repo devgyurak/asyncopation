@@ -33,7 +33,7 @@ handler the engine works too, but this save runs in a thread, on Django's connec
   session is saved in a thread at the end of the request, so that the receiver runs in the transaction of the save. In `await request.session.asave()` it runs as in every [`asave()`](writing.md): on
   Django's connection, outside of the transaction, and a write with Django's ORM raises `TransactionEscapeError`.
 - **Messages and `CSRF_USE_SESSIONS`** still use the session in a thread, on Django's connection.
-- `await request.auser()` reads the user with Django's ORM, unless the [authentication backend of Asyncopation](authentication.md) is in the settings too.
+- `await request.auser()` reads the user with Django's ORM, unless the user logged in with the [authentication backend of Asyncopation](authentication.md).
 - `manage.py clearsessions` works as before. In async code: `await SessionStore.aclear_expired()`.
 - Django's `cached_db` engine stays as it is.
 - Subclass the store to change it, do not patch its methods or those of Django's: a patched `save()` is not called by `asave()`.

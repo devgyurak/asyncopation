@@ -8,19 +8,23 @@ from __future__ import annotations
 from typing import Any
 
 from django.conf import settings
+from django.contrib.auth.checks import _subclass_index  # ty: ignore[missing-module-member] - missing from django-types
 
-__all__ = ["lists_only_model_backends", "lists_ours", "not_unique"]
+__all__ = ["lists_ours", "not_unique", "only_model_backends"]
 
 _OURS = "asyncopation.auth.backends.ModelBackend"
 _DJANGO_S = "django.contrib.auth.backends.ModelBackend"
 
 
 def lists_ours() -> bool:
-    return _OURS in settings.AUTHENTICATION_BACKENDS
+    """Our backend or a subclass of it."""
+    return _subclass_index(_OURS, settings.AUTHENTICATION_BACKENDS) >= 0
 
 
-def lists_only_model_backends() -> bool:
-    return set(settings.AUTHENTICATION_BACKENDS) <= {_OURS, _DJANGO_S}
+def only_model_backends() -> bool:
+    """Not a subclass: it may handle names that are not unique."""
+    listed = set(settings.AUTHENTICATION_BACKENDS)
+    return _OURS in listed and listed <= {_OURS, _DJANGO_S}
 
 
 def not_unique(model: Any) -> str | None:

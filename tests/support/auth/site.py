@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
@@ -9,7 +11,7 @@ from typing import Any
 from unittest import mock
 
 from django.contrib import auth
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, User
 from django.contrib.auth.signals import user_logged_in
 from django.contrib.sessions.backends.db import SessionStore as DjangoStore
 from django.contrib.sessions.models import Session
@@ -19,7 +21,6 @@ from django.urls import path
 from django.utils.functional import SimpleLazyObject
 
 from asyncopation import aq, async_atomic
-from asyncopation._django.last_login import update_last_login
 from asyncopation.auth import alogin
 from asyncopation.sessions.db import SessionStore
 from asyncopation.testing import AsyncClient, capture_queries, rolled_back
@@ -240,16 +241,67 @@ async def login_with_a_receiver_that_fails() -> tuple[str, Any]:
     return raised, await last_login_of("ann")
 
 
+async def cancelled_login(how: str) -> tuple[Any, bool]:
+    """A login that is cancelled while a slow receiver runs in front of the one of ``last_login``; what is in the row
+    once the thread of the receivers has ended, and whether the slow one was reached."""
+    signal: Any = user_logged_in
+    entered, leave, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def slow(sender: Any, **kwargs: Any) -> None:
+        entered.set()
+        leave.wait(10)
+
+    def last(sender: Any, **kwargs: Any) -> None:
+        ended.set()
+
+    signal.connect(slow)
+    signal.receivers.insert(0, signal.receivers.pop())
+    signal.connect(last)
+
+    async def login() -> None:
+        user = await aq(User.objects).aget(username="ann")
+        async with async_atomic() if how == "a block" else rolled_back():
+            await alogin(_request(SessionStore()), user, OURS)
+
+    try:
+        with override_settings(**SITE):
+            task = asyncio.create_task(login())
+            assert await asyncio.to_thread(entered.wait, 10)
+            task.cancel()
+            await asyncio.wait([task])
+            leave.set()
+            assert await asyncio.to_thread(ended.wait, 10)
+    finally:
+        leave.set()
+        signal.disconnect(slow)
+        signal.disconnect(last)
+    return await last_login_of("ann"), task.cancelled()
+
+
+async def logins_of_nobody() -> list[tuple[str, str]]:
+    """The errors of a login without a user: ours, then Django's, for ``None`` and for an anonymous user."""
+    raised = []
+    with override_settings(**SITE):
+        for user in (None, AnonymousUser()):
+            for call in (alogin, django_auth.alogin):
+                try:
+                    await call(_request(SessionStore()), user, OURS)
+                except AttributeError as exc:
+                    raised.append((type(exc).__name__, str(exc)))
+    return raised
+
+
 async def login_with_the_receiver_disconnected() -> Any:
     uid = {"dispatch_uid": "update_last_login"}
     signal: Any = user_logged_in
+    before = list(signal.receivers)
     assert signal.disconnect(**uid)
     try:
         with override_settings(**SITE):
             user = await aq(User.objects).aget(username="ann")
             await alogin(_request(SessionStore()), user, OURS)
     finally:
-        signal.connect(update_last_login, **uid)
+        signal.receivers[:] = before
     return await last_login_of("ann")
 
 

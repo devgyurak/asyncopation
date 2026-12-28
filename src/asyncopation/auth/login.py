@@ -6,7 +6,13 @@ import contextlib
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from asyncopation._django.last_login import behind_lazy, django_s_alogin, left_to_us
+from asyncopation._django.last_login import (
+    behind_lazy,
+    django_s_alogin,
+    is_a_model,
+    left_to_us,
+    take_the_place_of_django_s,
+)
 from asyncopation.writes.api import asave, refuse_model
 
 __all__ = ["alogin", "last_login_on_our_connection"]
@@ -23,8 +29,11 @@ async def alogin(request: Any, user: Any, backend: str | None = None) -> None:
 @contextlib.asynccontextmanager
 async def last_login_on_our_connection(user: Any) -> AsyncGenerator[None]:
     """Around a login of ``user`` by Django. A user that ``asave()`` would refuse is refused before the login."""
-    refuse_model(type(behind_lazy(user)), "alogin()")
-    with left_to_us() as users:
+    model = behind_lazy(user)
+    if is_a_model(model):
+        refuse_model(type(model), "alogin()")
+    take_the_place_of_django_s()
+    with left_to_us(user) as users:
         yield
     for logged_in in users:
         await asave(logged_in, update_fields=["last_login"])

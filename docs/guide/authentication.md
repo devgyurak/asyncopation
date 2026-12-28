@@ -50,7 +50,7 @@ Synchronous views, `authenticate()` and the admin run as before.
 A session names the backend of its login, and Django logs a user out whose backend is no longer in `AUTHENTICATION_BACKENDS`. So keep Django's entry, as above, behind ours: new logins get
 ours, and who is logged in stays so. While both are listed, a wrong password is checked twice.
 
-Removing Django's entry later logs those users out who have not logged in since. A session lives on with each save, so there is no date after which none is left. To move the sessions instead,
+Removing Django's entry later logs those users out whose last login was before the switch. A session lives on with each save, so there is no date after which none is left. To move the sessions instead,
 rewrite the entry while both are listed, in a middleware or in a view that every user visits:
 
 ```python
@@ -62,7 +62,7 @@ async def move_session(request):
         await request.session.aset("_auth_user_backend", "asyncopation.auth.backends.ModelBackend")
 ```
 
-The way back is the same: keep our entry behind Django's.
+A session keeps the backend of its login until then: `await request.auser()` of a user who logged in with Django's still runs in a thread. The way back is the same: keep our entry behind Django's.
 
 ## What to know
 
@@ -73,18 +73,20 @@ The way back is the same: keep our entry behind Django's.
 - **`last_login`** is written last, after the receivers of `user_logged_in`. When one of them raises, it is not written. A synchronous receiver runs in a thread, and what it writes with Django's ORM is
   not part of an open block: there it raises [`TransactionEscapeError`](transactions.md).
 - **A login in a block that is rolled back** is undone, but `request.session` still has its key: [open the session again](sessions.md#after-a-rollback).
-- **`@login_required` and `@permission_required`** on an async view call their test in a thread. Ask `await request.auser()` in the view instead.
+- **`@login_required` and `@user_passes_test` with a synchronous function** call their test in a thread, also on an async view. `@permission_required` does not. Ask `await request.auser()` in the view instead.
 - **A foreign key of the user** is not loaded on access, as on every object that Asyncopation loads: `await afetch(user, "company")`.
 - `RemoteUserBackend`, `with_perm()` and `acreate_user()` stay with Django. `await aq(backend.with_perm("shop.change_book")).alist()` runs the second on our connection.
 
 ## A user model or backend of your own
 
-- The user is looked up with the default manager of `AUTH_USER_MODEL`. An `aget_by_natural_key()` of your manager is called, and so is an `acheck_password()` of your user model.
+- The user is looked up with the default manager of `AUTH_USER_MODEL`. An `aget_by_natural_key()` of your manager is called, and so is an `acheck_password()` of your user model. When that one calls `super()`, Django
+  makes an outdated hash again on the event loop and saves it on its own connection, which raises `TransactionEscapeError` in a block: call `aauthenticate()` outside of one.
 - A user model that overrides `save()` without an [`asave()`](writing.md#models-that-override-save) is refused by `aauthenticate()` and `alogin()`, because a login saves the user. `manage.py check` says so
   (`asyncopation.W003`).
 - Django reports a `USERNAME_FIELD` that is not unique as an error only for its own backend. With ours it is the same error (`auth.E003`), beside Django's warning (`auth.W004`).
-- Subclass the backend to change `user_can_authenticate()`, `_get_user_permissions()` or `_get_group_permissions()`; the last two return a QuerySet. A subclass has a path of its own: list the class that
-  existing sessions name behind it.
+- Subclass the backend to change `user_can_authenticate()`, `_get_user_permissions()` or `_get_group_permissions()`; the last two return a QuerySet.
+- **A backend that refuses users is listed alone.** Django asks the next backend when one says no, so a `ModelBackend` behind `MembersOnly` lets in whom `MembersOnly` refuses. A subclass has a path of its
+  own, so the sessions of the class that it replaces end.
 
 ```python
 # shop/auth.py

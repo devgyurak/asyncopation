@@ -6,6 +6,7 @@ from tests.support.auth.processes import DJANGO_S, OURS
 from tests.support.auth.site import (
     CLIENT_LOGINS,
     both_logins,
+    cancelled_login,
     columns_of_a_login,
     in_a_test,
     last_login_of,
@@ -13,6 +14,7 @@ from tests.support.auth.site import (
     login_with_a_receiver_that_fails,
     login_with_the_receiver_disconnected,
     login_without_a_backend,
+    logins_of_nobody,
     number_of_sessions,
     refused_login,
     set_password_of,
@@ -59,6 +61,22 @@ async def test_the_last_login_is_not_written_when_a_receiver_fails(users):
     raised, last_login = await login_with_a_receiver_that_fails()
     # then
     assert (raised, last_login) == ("a receiver of the project", None)
+
+
+@pytest.mark.parametrize("how", ["a block", "a test"])
+async def test_a_cancelled_login_leaves_nothing(users, how):
+    # when
+    last_login, was_cancelled = await cancelled_login(how)
+    # then
+    assert (last_login, was_cancelled) == (None, True)
+
+
+async def test_a_login_of_nobody_is_django_s_error(users):
+    # when
+    none, django_s_none, anonymous, django_s_anonymous = await logins_of_nobody()
+    # then
+    assert none == django_s_none
+    assert anonymous == django_s_anonymous
 
 
 async def test_a_project_can_disconnect_the_receiver(users):

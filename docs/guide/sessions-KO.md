@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/sessions.md source-sha256=b5520abdda65 -->
+<!-- i18n: source=docs/guide/sessions.md source-sha256=6a9d8e348afb -->
 # 세션
 
 Django의 데이터베이스 세션(`django.contrib.sessions.backends.db`)은 Django ORM으로 읽고 쓴다. 그래서 이 세션을 쓰는 async 뷰에는 다른 쿼리가 모두 Asyncopation에서
@@ -34,7 +34,7 @@ async def add_to_cart(request, pk):
   같은 트랜잭션에서 실행된다. `await request.session.asave()`에서는 다른 [`asave()`](writing-KO.md)와 마찬가지로 Django의 연결에서, 트랜잭션 밖에서 실행되고,
   Django ORM으로 쓰면 `TransactionEscapeError`를 낸다.
 - **메시지와 `CSRF_USE_SESSIONS`**는 여전히 스레드에서 Django의 연결로 세션을 쓴다.
-- `await request.auser()`는 설정에 [Asyncopation의 인증 백엔드](authentication-KO.md)도 있어야 우리 연결로 사용자를 읽는다. 없으면 Django ORM으로 읽는다.
+- `await request.auser()`는 사용자가 [Asyncopation의 인증 백엔드](authentication-KO.md)로 로그인했어야 우리 연결로 읽는다. 아니면 Django ORM으로 읽는다.
 - `manage.py clearsessions`는 전과 같이 동작한다. async 코드에서는 `await SessionStore.aclear_expired()`를 쓴다.
 - Django의 `cached_db` 엔진은 그대로다.
 - 스토어를 바꾸려면 서브클래스를 만든다. 우리 스토어나 Django 스토어의 메서드를 패치하지 않는다. 패치한 `save()`를 `asave()`는 부르지 않는다.

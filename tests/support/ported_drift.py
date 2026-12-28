@@ -550,7 +550,7 @@ REUSED: Pins = {
     ("contrib/auth/backends.py", "BaseBackend.ahas_perm"): ("f707165c0d5a87ae",),
     ("contrib/auth/hashers.py", "acheck_password"): ("7c2b74d403654c4c",),
     ("contrib/auth/models.py", "update_last_login"): ("b0f51f0755ebd0b5",),
-    # Connects `update_last_login` under the `dispatch_uid` that ours takes.
+    # Connects the receiver whose place ours takes.
     ("contrib/auth/apps.py", "AuthConfig.ready"): ("12a3053f16311bf2",),
     ("contrib/auth/base_user.py", "BaseUserManager.aget_by_natural_key"): ("1180cf40fb0b46ff",),
     ("test/client.py", "ClientMixin._alogin"): ("a9b1b33c6fe971c1",),

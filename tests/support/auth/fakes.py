@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import contextvars
 import sys
+from collections.abc import Awaitable, Callable
+from functools import partial
+from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.hashers import make_password
@@ -14,6 +20,7 @@ from django.views.debug import ExceptionReporter
 
 from asyncopation._django.last_login import left_to_us, update_last_login
 from asyncopation._django.passwords import is_password_of
+from asyncopation.auth.backends import ModelBackend
 from tests.support.auth.hashers import HASHES, outdated
 
 HASHERS = override_settings(PASSWORD_HASHERS=["tests.support.auth.hashers.Cheap"])
@@ -56,18 +63,32 @@ async def save(user: Any) -> None:
     user.saved += 1
 
 
-def login_inside(*, times: int = 1, lazy: bool = False) -> tuple[User, list[Any]]:
+def login_inside(*, lazy: int = 0) -> tuple[User, list[Any]]:
+    """``lazy``: in how many lazy objects the user is."""
     user = User()
-    with left_to_us() as users:
-        for _ in range(times):
-            update_last_login(type(user), SimpleLazyObject(lambda: user) if lazy else user)
+    given: Any = user
+    for _ in range(lazy):
+        given = SimpleLazyObject(partial(_same, given))
+    with left_to_us(given) as users:
+        update_last_login(type(user), given)
     return user, users
 
 
-def login_in_a_task_that_outlived_the_call() -> tuple[User, list[Any]]:
-    user = User()
-    with left_to_us() as users:
-        context = contextvars.copy_context()
+def _same(value: Any) -> Any:
+    return value
+
+
+def login_after_the_call(*, call: str, same_user: bool) -> tuple[User, list[Any]]:
+    """The receiver runs when the call around it is over: in a task that outlived it, or in the thread of a call that
+    was cancelled."""
+    first = User()
+    kept: list[Any] = []
+    with contextlib.suppress(asyncio.CancelledError), left_to_us(first) as left:
+        kept += [contextvars.copy_context(), left]
+        if call == "cancelled":
+            raise asyncio.CancelledError
+    user = first if same_user else User()
+    context, users = kept
     context.run(update_last_login, type(user), user)
     return user, users
 
@@ -86,20 +107,50 @@ async def checked(user: Any, password: str) -> tuple[bool, list[str]]:
     return answer, list(HASHES)
 
 
-async def report_of_a_failure(user: Any, password: str) -> str:
-    """The error report about a hasher that fails, but only the frames of our files and of asgiref: Django's own
-    ``acheck_password()`` shows the password, with or without us."""
+async def report_of_a_failure(
+    call: Callable[[], Awaitable[Any]],
+) -> list[tuple[str, dict[str, str]]]:
+    """The error report about a hasher that fails: ``(function, variables)`` of the frames of our files and of asgiref.
+    Django's own ``acheck_password()`` shows the password, with or without us."""
     try:
         with HASHERS:
-            await is_password_of(user, password, save)
+            await call()
     except ArithmeticError:
         frames = ExceptionReporter(None, *sys.exc_info()).get_traceback_frames()
     else:
         raise AssertionError("the hasher did not fail")
-    ours = [f for f in frames if "src/asyncopation" in f["filename"] or "asgiref" in f["filename"]]
-    assert ours
-    return str([[(name, str(value)) for name, value in frame["vars"]] for frame in ours])
+    return [
+        (frame["function"], {name: str(value) for name, value in frame["vars"]})
+        for frame in frames
+        if "src/asyncopation" in frame["filename"] or "asgiref" in frame["filename"]
+    ]
 
 
 def outdated_user(password: str) -> Hashed:
     return Hashed(outdated(password))
+
+
+class Manager:
+    """The default manager of a user model, with a lookup of its own."""
+
+    def __init__(self, user: Any) -> None:
+        self.user = user
+
+    async def aget_by_natural_key(self, username: str) -> Any:
+        return self.user
+
+
+async def report_of_a_login(password: str) -> list[tuple[str, dict[str, str]]]:
+    """Through ``aauthenticate()`` of the backend."""
+    model: Any = SimpleNamespace(
+        USERNAME_FIELD="username",
+        _default_manager=Manager(outdated_user(password)),
+        DoesNotExist=LookupError,
+    )
+    with (
+        mock.patch("asyncopation.auth.backends.get_user_model", return_value=model),
+        mock.patch("asyncopation.auth.backends.refuse_model"),
+    ):
+        return await report_of_a_failure(
+            lambda: ModelBackend().aauthenticate(None, "ann", password)
+        )

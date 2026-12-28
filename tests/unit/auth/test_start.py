@@ -7,6 +7,7 @@ from tests.support.auth.processes import (
     AUTH,
     DJANGO_S,
     OURS,
+    SUBCLASS,
     TYPES,
     USERS,
     messages,
@@ -14,38 +15,38 @@ from tests.support.auth.processes import (
     receivers,
 )
 
-OUR_RECEIVER = ["asyncopation._django.last_login.update_last_login"]
+DJANGO_S_RECEIVER = "django.contrib.auth.models.update_last_login"
+OUR_RECEIVER = "asyncopation._django.last_login.update_last_login"
+NOTE = "tests.support.auth.notes.apps.note"
+OWN = "tests.support.auth.replaces.apps.own_last_login"
+NOTES = "tests.support.auth.notes"
 DISCONNECTS = "tests.support.auth.disconnects"
+REPLACES = "tests.support.auth.replaces"
 
 
 @pytest.mark.parametrize(
-    ("apps", "user", "expected"),
+    ("apps", "before", "after"),
     [
-        (["asyncopation", TYPES, AUTH], "auth.User", OUR_RECEIVER),
-        ([TYPES, AUTH, "asyncopation"], "auth.User", OUR_RECEIVER),
-        ([TYPES, AUTH, DISCONNECTS, "asyncopation"], "auth.User", []),
-        ([TYPES, AUTH, "asyncopation", DISCONNECTS], "auth.User", []),
-        (["asyncopation", TYPES, AUTH, DISCONNECTS], "auth.User", []),
-        (["asyncopation", TYPES, AUTH, USERS], "users.NoLastLogin", []),
-        ([TYPES, AUTH, USERS, "asyncopation"], "users.NoLastLogin", []),
-        (["asyncopation", TYPES], "auth.User", []),
+        (["asyncopation", TYPES, AUTH, NOTES], [DJANGO_S_RECEIVER, NOTE], [OUR_RECEIVER, NOTE]),
+        ([TYPES, AUTH, NOTES, "asyncopation"], [DJANGO_S_RECEIVER, NOTE], [OUR_RECEIVER, NOTE]),
+        (["asyncopation", NOTES, TYPES, AUTH], [NOTE, DJANGO_S_RECEIVER], [NOTE, OUR_RECEIVER]),
+        ([TYPES, AUTH, DISCONNECTS, NOTES, "asyncopation"], [NOTE], [NOTE]),
+        ([TYPES, AUTH, "asyncopation", REPLACES], [OWN], [OWN]),
     ],
-    ids=[
-        "before auth",
-        "after auth",
-        "disconnected before us",
-        "disconnected after us",
-        "disconnected after auth, which was after us",
-        "no last_login, before auth",
-        "no last_login, after auth",
-        "no auth",
-    ],
+    ids=["first", "last", "behind another app", "disconnected", "a receiver of the project"],
 )
-def test_our_receiver_takes_the_place_of_django_s(apps, user, expected):
+def test_our_receiver_takes_the_place_of_django_s(apps, before, after):
     # when
-    found = receivers(*apps, user=user)
+    found = receivers(*apps)
     # then
-    assert found == expected
+    assert found == (before, after)
+
+
+def test_a_user_model_without_last_login_gets_no_receiver():
+    # when
+    found = receivers("asyncopation", TYPES, AUTH, USERS, user="users.NoLastLogin")
+    # then
+    assert found == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -54,6 +55,8 @@ def test_our_receiver_takes_the_place_of_django_s(apps, user, expected):
         ("Plain", [OURS, DJANGO_S], []),
         ("SavesBoth", [OURS], []),
         ("SavesInSync", [OURS], [("asyncopation.W003", "SavesInSync", WARNING)]),
+        ("SavesInSync", [SUBCLASS], [("asyncopation.W003", "SavesInSync", WARNING)]),
+        ("SavesInSync", ["my.Backend", OURS], [("asyncopation.W003", "SavesInSync", WARNING)]),
         ("SavesInSync", [DJANGO_S], []),
         ("UniqueByConstraint", [OURS], []),
         (
@@ -67,6 +70,7 @@ def test_our_receiver_takes_the_place_of_django_s(apps, user, expected):
             [("auth.E003", "NotUnique", ERROR), ("auth.W004", "NotUnique", WARNING)],
         ),
         ("NotUnique", [DJANGO_S], [("auth.E003", "NotUnique", ERROR)]),
+        ("NotUnique", [SUBCLASS], [("auth.W004", "NotUnique", WARNING)]),
         ("NotUnique", [OURS, "my.Backend"], [("auth.W004", "NotUnique", WARNING)]),
     ],
 )

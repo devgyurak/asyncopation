@@ -877,7 +877,7 @@ verified_against = "6.1.4"
 [[internal]]
 module = "django.db.models.query_utils"
 names = ["DeferredAttribute"]
-used_by = ["src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/instances.py", "src/asyncopation/_django/last_login.py"]
+used_by = ["src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/instances.py"]
 reason = "`attribute_name` names the attname (`author_id`, not Django's `field.name`) in the `afetch()` note of a blocked deferred-field load (ADR-0010 Decision 1); `_django.prefetch.is_concrete_field` recognises a concrete field named in a prefetch lookup (the last part raises Django's ValueError without loading its value, an earlier part is loaded for every instance first); `_django.fetch.resolve` recognises a field or attname given to `afetch()` (its subclasses `ForeignKeyDeferredAttribute` and `FileDescriptor` too) and loads it (ADR-0010 Decision 4), unless the subclass overrides `fetch_one`, `fetch_many` or `_check_parent_chain`, which the port replaces (`refuse_overrides` compares them with this class's); `refuse_nested_target` refuses, before any I/O, a nested load whose attname's class attribute is not one (Django would call that descriptor); `__get__` and `__set__` overrides are honoured (`getattr` / `setattr`). The ported methods are the `ported` entry below"
 verified_against = "6.1.4"
 
@@ -2208,7 +2208,7 @@ verified_against = "6.1.4"
 module = "django.contrib.auth.signals"
 names = ["user_logged_in"]
 used_by = ["src/asyncopation/_django/last_login.py"]
-reason = "Our receiver takes the place of Django's under the same `dispatch_uid`"
+reason = "Our receiver takes the place of Django's in `Signal.receivers`, with the same key"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -2246,3 +2246,18 @@ names = ["_wrapped"]
 used_by = ["src/asyncopation/_django/last_login.py"]
 reason = "The user behind `request.user`"
 verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.dispatch.dispatcher.Signal"
+names = ["receivers", "lock", "sender_receivers_cache"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "`disconnect()` and `connect()` would move the receiver of `last_login` to the end. Its entry is `(key, receiver, ...)`: `test_start.py` exchanges it in each order of the apps"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.checks"
+names = ["_subclass_index"]
+used_by = ["src/asyncopation/_django/user_model.py"]
+reason = "Whether our backend, or a subclass, is in `AUTHENTICATION_BACKENDS`, as Django's checks ask it"
+verified_against = "6.1.4"
+signatures = { _subclass_index = "(class_path, candidate_paths)" }

@@ -208,7 +208,9 @@ async def columns_of_a_login(*, lazy: bool) -> list[list[str]]:
         given = SimpleLazyObject(lambda: user) if lazy else user
         with capture_queries() as queries:
             await alogin(_request(SessionStore()), given, OURS)
-    updates = [q.sql for q in queries if q.sql.startswith("UPDATE") and "auth_user" in q.sql]
+    updates = [
+        q.sql for q in queries if q.sql.startswith("UPDATE") and "auth_user" in q.sql.lower()
+    ]
     return [[column.lower() for column in written_columns(sql)] for sql in updates]
 
 

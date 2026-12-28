@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=75d86df4856a -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=09aa9774cc2c -->
 # MySQL과 MariaDB
 
 > **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
@@ -19,7 +19,7 @@
 - 서버에는 **두 종류의 연결**이 붙는다. 워커 프로세스와 데이터베이스마다 풀의 `max_size`, `kill_on_cancel`을 쓰면 그 연결
   하나, 그리고 Django의 동기 ORM을 실행하는 스레드마다 하나를 잡는다(얼마나 유지되는지는 `CONN_MAX_AGE`가 정한다).
   Asyncopation을 쓰는 async 뷰만 처리하는 프로세스는 후자를 거의 열지 않는다. 보통은 Django의 세션과 인증이 열며, Asyncopation의
-  [세션](sessions-KO.md)과 [인증](authentication-KO.md)으로 바꾸면 열지 않는다.
+  [세션 엔진](sessions-KO.md)과 [인증 백엔드](authentication-KO.md)를 쓰면 거의 남지 않는다.
 - 취소된 문장은 서버에 세션을 한동안 남길 수 있으므로 `max_connections`에 여유를 둔다([아래](#취소된-문장)).
 
 ## 드라이버와 옵션

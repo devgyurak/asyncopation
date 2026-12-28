@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=75d86df4856a -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=09aa9774cc2c -->
 # MySQL y MariaDB
 
 > **Decide primero sobre `kill_on_cancel`.** Está desactivado por defecto. Cuando un cliente se desconecta mientras su solicitud espera un bloqueo, la
@@ -21,8 +21,8 @@
 - **Dos conjuntos de conexiones** llegan al servidor. Por proceso worker y base de datos, prevé el `max_size` del pool,
   la conexión de `kill_on_cancel` si lo usas, y una por cada hilo que ejecute el ORM síncrono de Django
   (`CONN_MAX_AGE` decide cuánto tiempo vive). Un proceso que solo atiende vistas asíncronas con Asyncopation
-  abre pocas de estas últimas. Suelen abrirlas las sesiones y la autenticación de Django, hasta que eliges
-  [las nuestras](sessions-ES.md) [para ambas](authentication-ES.md).
+  abre pocas de estas últimas. Suelen abrirlas las sesiones y la autenticación de Django;
+  con [nuestro motor de sesiones](sessions-ES.md) y [nuestro backend](authentication-ES.md) quedan pocas.
 - Una sentencia cancelada puede dejar su sesión en el servidor por un tiempo, así que deja margen en
   `max_connections` ([más abajo](#sentencias-canceladas)).
 

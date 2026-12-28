@@ -11,6 +11,7 @@
   [ADR-0025](0025-test-rollback.md) Consequences (logins in tests that roll back)
 - Amended: 2026-12-28 (#159, PR #171) - Decision 4 (the test client), Decision 6 (what a rollback leaves in the request, and the remedy), Decision 7 (only a session that is Django's in every part is saved on the event loop; the middleware is async only; an async receiver of a new instance is refused), Consequences (which sessions need no thread, and which save a disconnect cancels), Validation (custom models, managers, serializers and receivers, a synchronous middleware); found in the reviews of PR #171; approved by: maintainer (@devgyurak), 2026-12-28 (confirmed in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 - Amended: 2026-12-28 (#159, PR #173) - Decision 4 (when and where our receiver takes the place of Django's; no write after an error or a cancel), Decision 5 (an `acheck_password()` that calls `super()`), Validation (the measurement); approved by: maintainer (@devgyurak), 2026-12-28 (confirmed in the session that wrote PR #173); architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
+- Amended: 2026-12-29 (#159, PR #173) - Decision 4 (another login inside the call is not left to it), Validation (the same; whose frames of an error report the tests are about); found in the review of PR #173; approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (2026-12-29, required changes applied)
 - Amended: 2026-12-28 (#159, PR #171) - Decisions 1 and 4 (in a test that rolls back, synchronous code that loads or deletes a session is refused), Decision 6 (Django's store in a block), Decision 7 (a manager on Django's `Session`), Validation (the same); found in the third review of PR #171; approved by: maintainer (@devgyurak), 2026-12-29 (confirmed in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 
 ## Context
@@ -76,6 +77,7 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
    - `alogin()` puts an object into the Context that the receiver fills with the user and the time. Only when it was filled is the row written, after the other receivers. When the call ends, the object is
      void, so that a later login in a task that was started meanwhile is not lost.
      *Amended 2026-12-28 (#159, PR #173): when a receiver raises, or the call is cancelled, `last_login` is not written. After a cancel the thread goes on with the receivers of this login: then ours writes nothing either.*
+     *Amended 2026-12-29 (#159, PR #173): only the login of this call is left to it, known by its request and its user. Another one in the same Context, of a receiver or of a task that was started meanwhile, goes to Django's receiver.*
    - The receiver is synchronous, so `asend()` still starts the thread of the request. The second connection is gone.
 
    Django's own `alogin()` keeps working, with its connection. `alogout()` needs nothing of ours. For tests, `RollbackTestCase` gets an async client whose `alogin()` and `aforce_login()` do the same.
@@ -118,9 +120,9 @@ Option B, in two pull requests: sessions with the middleware (Decisions 1, 6 and
 - Differential tests against Django's backend and store on every database: users (missing, inactive, unusable password, outdated hash), permissions
   (user, group, superuser, inactive, object, two backends), sessions (expired, deleted meanwhile, taken key also inside a block, tampered data, empty), with the same queries, errors and signals.
 - Security: the key changes at login, another user's session is not reused, the session hash and its fallback keys; a missing user costs as many hashes as an existing one; no password in a traceback
-  (`sensitive_variables` on every coroutine that has it).
+  (`sensitive_variables` on every coroutine that has it). *Amended 2026-12-29 (#159, PR #173): in the frames of our code. Django's own show it when a hasher fails, with or without us.*
 - `await request.auser()` and a changed session start no thread and open no connection of Django's; an outdated hash is not made on the event loop.
-- `alogin()`: `asyncopation` before and after auth in `INSTALLED_APPS`, and without auth; a receiver that was disconnected; a synchronous login; a task that outlives the call; a block that is rolled back; `aforce_login()` in `RollbackTestCase`.
+- `alogin()`: `asyncopation` before and after auth in `INSTALLED_APPS`, and without auth; a receiver that was disconnected; a synchronous login; a task that outlives the call; a block that is rolled back; `aforce_login()` in `RollbackTestCase`. *Amended 2026-12-29 (#159, PR #173): another login inside the call.*
 - The middleware: a session that was not loaded (`SESSION_SAVE_EVERY_REQUEST`, `modified = True`), a subclass with synchronous overrides only, a cancel during the save, a session deleted meanwhile.
   *Amended 2026-12-28 (#159, PR #171): a model of the project, its manager's `get()`, a serializer that needs a thread, receivers that raise after `on_commit()`, a synchronous middleware on both sides, and what the next request reads with the cookie; in a test that rolls back, synchronous code that loads or deletes a session.*
 - Sessions made by Django are read by us and the other way round.

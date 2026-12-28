@@ -6,11 +6,13 @@ from tests.support.auth.fakes import (
     OwnCheck,
     another_login_inside,
     checked,
+    login_after_an_error_behind_the_receiver,
     login_after_the_call,
     login_inside,
     login_outside,
     outdated_user,
     report_of_a_login,
+    two_logins_after_a_cancel,
 )
 from tests.support.auth.hashers import outdated
 
@@ -64,6 +66,20 @@ def test_who_saves_when_the_call_is_over(call, same_user, same_request, saved):
     # then
     assert user.saved == saved
     assert left == []
+
+
+def test_only_the_receiver_of_a_cancelled_login_writes_nothing():
+    # when
+    saved = two_logins_after_a_cancel()
+    # then
+    assert saved == [0, 1]
+
+
+def test_a_login_after_one_that_failed_behind_the_receiver_is_written():
+    # when
+    user = login_after_an_error_behind_the_receiver()
+    # then
+    assert user.saved == [["last_login"]]
 
 
 async def test_no_hash_is_made_on_the_event_loop():

@@ -127,6 +127,8 @@ PORTED: Pins = {
     ("contrib/auth/backends.py", "ModelBackend.aget_user"): ("1e97ed2334b399e1",),
     ("contrib/auth/base_user.py", "AbstractBaseUser.acheck_password"): ("13c931eb5539582e",),
     ("contrib/auth/checks.py", "check_user_model"): ("5ec4cb28324471eb",),
+    # The logins of the test client (ADR-0026, `_django/client.py`).
+    ("test/client.py", "ClientMixin._alogin"): ("a9b1b33c6fe971c1",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
     # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
     # the peers list (#15, PR #85, ADR-0006 Decision 4).
@@ -1099,6 +1101,7 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
+    "_django/client.py",
     "_django/passwords.py",
     "_django/user_model.py",
     "auth/backends.py",

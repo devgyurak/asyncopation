@@ -212,6 +212,22 @@ async def columns_of_a_login(*, lazy: bool) -> list[list[str]]:
     return [[column.lower() for column in written_columns(sql)] for sql in updates]
 
 
+async def login_inside_a_login() -> int:
+    """An async receiver logs the same user in for another request, with Django's ``alogin()``: how often our
+    connection updates the user."""
+    inner = _request(DjangoStore())
+
+    async def receiver(sender: Any, request: Any, user: Any, **kwargs: Any) -> None:
+        if request is not inner:
+            await django_auth.alogin(inner, user, OURS)
+
+    user_logged_in.connect(receiver)
+    try:
+        return len(await columns_of_a_login(lazy=False))
+    finally:
+        user_logged_in.disconnect(receiver)
+
+
 async def refused_login() -> tuple[str, dict[str, Any], int]:
     """The error for a user that ``asave()`` refuses, what is in the session after it, and the number of sessions."""
     session: Any = SessionStore()
@@ -349,3 +365,19 @@ async def in_a_test(how: str) -> InATest:
         await last_login_of(username),
         await number_of_sessions(),
     )
+
+
+async def client_login_whose_write_fails() -> tuple[str, str]:
+    """The error of ``aforce_login()``, and who the client is after it."""
+    raised = ""
+    with override_settings(**SITE):
+        async with rolled_back():
+            client: Any = AsyncClient()
+            try:
+                with mock.patch(
+                    "asyncopation.auth.login.asave", side_effect=LookupError("no write")
+                ):
+                    await _forced(client)
+            except LookupError as exc:
+                raised = str(exc)
+            return raised, (await client.get("/me/")).content.decode()

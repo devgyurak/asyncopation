@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from asyncopation._django.client import AsyncClient as OurMiddlewaresClient
-from asyncopation.auth.login import last_login_on_our_connection
+from asyncopation._django.client import log_in
+from asyncopation.auth.login import alogin
 
 __all__ = ["AsyncClient"]
 
@@ -16,6 +17,4 @@ class AsyncClient(OurMiddlewaresClient):
     ``RollbackTestCase.async_client`` is one."""
 
     async def _alogin(self, user: Any, backend: str | None = None) -> None:
-        async with last_login_on_our_connection(user):
-            django_s: Any = super()
-            await django_s._alogin(user, backend)
+        await log_in(self, alogin, user, backend)

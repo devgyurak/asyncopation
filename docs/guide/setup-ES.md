@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=5b436934e416 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=e5b23b405897 -->
 # Puesta en marcha
 
 ## Instalación
@@ -43,7 +43,7 @@ que ejecutaron código síncrono ([ADR-0018](../adr/0018-asgi-handler.md)), y ej
 autenticación y mensajes. `MIDDLEWARE` queda como está. El hilo vuelve a usarse en una solicitud con
 
 - una vista síncrona, una respuesta de streaming o de archivo, un archivo subido o un cuerpo mayor que `FILE_UPLOAD_MAX_MEMORY_SIZE`;
-- una consulta del ORM de Django, una sesión que se guarda (todas, con `SESSION_SAVE_EVERY_REQUEST`) salvo que sea una de [`asyncopation.sessions.db`](sessions-ES.md) sin [partes propias](sessions-ES.md#cuándo-se-guarda-la-sesión-en-un-hilo), un usuario o un permiso que lee el [backend de autenticación](authentication-ES.md) de Django, una contraseña que se comprueba, un mensaje o una comprobación CSRF
+- una consulta del ORM de Django, una sesión que se guarda (todas, con `SESSION_SAVE_EVERY_REQUEST`) salvo que sea una de [`asyncopation.sessions.db`](sessions-ES.md) sin [partes propias](sessions-ES.md#cuándo-se-guarda-la-sesión-en-un-hilo), un usuario o un permiso que lee el [backend de autenticación](authentication-ES.md) de Django, un hash de contraseña desactualizado, un mensaje o una comprobación CSRF
   (POST, PUT, PATCH, DELETE; todas las solicitudes, con `CSRF_USE_SESSIONS`);
 - un backend de caché con un `close()` propio, como Memcached y Redis, una vez que se usó la caché; un motor de sesiones o un almacenamiento
   de mensajes tuyo;

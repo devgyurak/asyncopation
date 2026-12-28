@@ -69,8 +69,8 @@ def login_inside(*, lazy: int = 0) -> tuple[User, list[Any]]:
     given: Any = user
     for _ in range(lazy):
         given = SimpleLazyObject(partial(_same, given))
-    with left_to_us(given) as users:
-        update_last_login(type(user), given)
+    with left_to_us(given, "this") as users:
+        update_last_login(type(user), given, request="this")
     return user, users
 
 
@@ -103,6 +103,35 @@ def login_after_the_call(
     request = "this" if same_request else "another"
     context.run(partial(update_last_login, type(user), user, request=request))
     return user, users
+
+
+def two_logins_after_a_cancel() -> list[int]:
+    """In a task that outlived a cancelled login: how often the user was saved after its receiver, and after the one of a new
+    login of the same user in the same request."""
+    user = User()
+    kept: list[Any] = []
+    with contextlib.suppress(asyncio.CancelledError), left_to_us(user, "this"):
+        kept.append(contextvars.copy_context())
+        raise asyncio.CancelledError
+    receiver = partial(update_last_login, type(user), user, request="this")
+    saved = []
+    for _ in range(2):
+        kept[0].run(receiver)
+        saved.append(len(user.saved))
+    return saved
+
+
+def login_after_an_error_behind_the_receiver() -> User:
+    """The receiver of the failed login came already, so the next one belongs to a new login."""
+    user = User()
+    kept: list[Any] = []
+    receiver = partial(update_last_login, type(user), user, request="this")
+    with contextlib.suppress(LookupError), left_to_us(user, "this"):
+        kept.append(contextvars.copy_context())
+        receiver()
+        raise LookupError
+    kept[0].run(receiver)
+    return user
 
 
 def login_outside() -> User:

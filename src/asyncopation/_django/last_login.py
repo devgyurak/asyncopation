@@ -33,16 +33,17 @@ __all__ = [
 
 @dataclass
 class _Left:
-    """``call``: ``"running"``, then ``"done"``, or ``"failed"`` after an error or a cancel."""
+    """``call``: ``"running"``, then ``"done"``, or ``"failed"`` after an error or a cancel that came before the
+    receiver, which its thread may still call."""
 
     user: Any
-    request: Any  # None: not known, in the test client
+    request: Any
     call: str = "running"
     users: list[Any] = field(default_factory=list)
 
     def is_about(self, user: Any, request: Any) -> bool:
         """Not another login that runs in the same Context: of a receiver, or of a task that was started meanwhile."""
-        return user is self.user and (self.request is None or request is self.request)
+        return user is self.user and request is self.request
 
 
 # An object and not the user: the receiver runs in a thread, in a copy of the Context.
@@ -67,7 +68,7 @@ async def django_s_alogin(request: Any, user: Any, backend: str | None) -> None:
 
 
 @contextlib.contextmanager
-def left_to_us(user: Any, request: Any = None) -> Generator[list[Any]]:
+def left_to_us(user: Any, request: Any) -> Generator[list[Any]]:
     """Around the login of ``user`` in ``request``: holds the user when Django's receiver would have written, for the
     caller to save afterwards. Every other login inside the block writes for itself."""
     left = _Left(user, request)
@@ -75,7 +76,7 @@ def left_to_us(user: Any, request: Any = None) -> Generator[list[Any]]:
     try:
         yield left.users
     except BaseException:
-        left.call = "failed"
+        left.call = "done" if left.users else "failed"
         raise
     else:
         left.call = "done"
@@ -93,7 +94,8 @@ def update_last_login(sender: Any, user: Any, **kwargs: Any) -> None:
         return
     if left is not None and left.call == "failed":
         # A cancel does not stop the thread of the receivers. The login is over, and so is its block, perhaps: Django's
-        # receiver would write what was rolled back.
+        # receiver would write what was rolled back. It comes once: what follows is another login.
+        left.call = "done"
         return
     from django.contrib.auth.models import update_last_login as django_s
 

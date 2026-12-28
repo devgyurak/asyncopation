@@ -2248,11 +2248,26 @@ reason = "Keeps the password out of the error reports, on every coroutine that h
 verified_against = "6.1.4"
 
 [[attribute]]
-owner = "django.test.client.AsyncClient"
-names = ["_alogin"]
-used_by = ["src/asyncopation/testing/client.py"]
-reason = "What `alogin()` and `aforce_login()` of the test client share: ours puts the write of `last_login` on our connection"
+owner = "django.test.client.ClientMixin"
+names = ["_set_login_cookies"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "Called by the ported `_alogin`, where Django calls it"
 verified_against = "6.1.4"
+
+[[internal]]
+module = "django.http"
+names = ["HttpRequest"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "The request that the ported `_alogin` of the test client makes up, as Django's does"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.test.client"
+names = ["ClientMixin._alogin"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "Ported, and overridden in `asyncopation.testing.client`, whose `alogin()` and `aforce_login()` call it: Django's imports Django's `alogin()` inside, and the session must not be saved when the write of `last_login` fails (AST pinned in `PORTED`)"
+verified_against = "6.1.4"
+ported = true
 
 [[internal]]
 module = "django.utils.functional"

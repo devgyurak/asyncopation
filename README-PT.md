@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=3e4b85136a8e -->
+<!-- i18n: source=README.md source-sha256=55785205d4e8 -->
 <div align="center">
 
 <p>
@@ -59,6 +59,7 @@ await books[0].afetch("author")  # carrega os autores de todos esses livros em u
 ## Início rápido
 
 **1. Instale.** Você precisa de Python 3.12+, Django 6.1 (6.1.4 ou posterior), asgiref 3.13+ e um servidor ASGI.
+O extra do PostgreSQL precisa de `psycopg-pool>=3.3`.
 
 ```bash
 pip install "django-asyncopation[postgresql]"  # ou [mysql], para MySQL e MariaDB, ou [oracle]

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=bb9b34b54b13 -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=3b547868354b -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -24,7 +24,8 @@ Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan �
 
 ## 옵션
 
-`ENGINE`은 `django.db.backends.oracle` 그대로다. `OPTIONS`는 Django와 함께 쓴다. python-oracledb가 모르는 옵션은 거부하며,
+`ENGINE`은 `django.db.backends.oracle` 그대로이거나, 이를 상속하면서 `ASYNCOPATION["engine"]`에 표준 엔진을 적은
+프로젝트 백엔드다([프로젝트의 백엔드](setup-KO.md#프로젝트의-백엔드)). `OPTIONS`는 Django와 함께 쓴다. python-oracledb가 모르는 옵션은 거부하며,
 자체 코드로 토큰을 가져오는 옵션, `params`, `pool_alias`, `conn_class`, 콜백(`on_connect_callback` 등), `"use_returning_into": False`도 거부한다.
 거부된 옵션이 있으면 Thick 모드와 똑같다. 경고가 나오고, `setup()`이 그 데이터베이스를 건너뛰며, 쿼리하면 `ImproperlyConfigured`가 난다.
 
@@ -51,6 +52,9 @@ DATABASES = {
 
 위 값이 기본값이다. 옵션의 뜻은 [MySQL](mysql-KO.md#드라이버와-옵션)과 같다. `CONN_HEALTH_CHECKS`도 같아서, 트랜잭션 밖의 쿼리마다
 ping을 보낸다.
+
+`ASYNCOPATION["password"]`는 드라이버가 여는 모든 연결, `open()`의 첫 연결까지 부를 [async 비밀번호 함수](setup-KO.md#함수에서-비밀번호를-받기)를 받는다.
+`PASSWORD`와 `OPTIONS["password"]`보다 우선한다. 옆에 `OPTIONS["access_token"]`을 두면 거부하며, `user/password@host:1521/service`처럼 자격 증명을 담은 `NAME` 연결 문자열도 거부한다. `USER`가 비어 있으면 python-oracledb는 슬래시가 있는 이름(`user/password`, `host:1521/service`)도 자격 증명으로 읽으므로, `USER`를 설정하고 주소는 `NAME`에 둔다(`USER`가 설정돼 있으면 `host/service`, `host:1521/service`, `//host/service`가 되며, 스킴이나 앞의 `//`가 있고 쿼리 값에 `@`가 있는 URL, 예를 들어 `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, 그리고 올바른 연결 설명자를 받는다). OAuth나 OCI 액세스 토큰은 그 자리에 쓸 수 없다.
 
 **호스트 이름:** python-oracledb는 연결을 열 때마다 호스트 이름을 블로킹 호출로 찾고, 그동안 이벤트 루프가 멈춘다. IP 주소를 쓰거나 같은
 머신에 resolver를 두면 피할 수 있다. TLS를 쓰면 인증서가 적은 이름이나 주소와 맞아야 한다. `NAME`이

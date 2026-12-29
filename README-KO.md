@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=3e4b85136a8e -->
+<!-- i18n: source=README.md source-sha256=55785205d4e8 -->
 <div align="center">
 
 <p>
@@ -57,6 +57,7 @@ await books[0].afetch("author")  # 이 책들 모두의 저자를 쿼리 한 번
 ## 빠른 시작
 
 **1. 설치한다.** Python 3.12+, Django 6.1(6.1.4 이상), asgiref 3.13+와 ASGI 서버가 필요하다.
+PostgreSQL extra는 `psycopg-pool>=3.3`이 필요하다.
 
 ```bash
 pip install "django-asyncopation[postgresql]"  # MySQL과 MariaDB는 [mysql], Oracle은 [oracle]

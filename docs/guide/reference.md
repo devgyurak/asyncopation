@@ -95,6 +95,8 @@ methods) is Django's, and a QuerySet it returns is wrapped again.
 | `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | options of `psycopg_pool.AsyncConnectionPool` ([setup](setup.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB, Oracle | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle` ([MySQL](mysql.md), [Oracle](oracle.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | stops the statement of a cancelled task on the server |
+| `DATABASES[alias]["ASYNCOPATION"]["password"]` | all | async function called for every connection; returns a `str` ([setup](setup.md#passwords-from-a-function)) |
+| `DATABASES[alias]["ASYNCOPATION"]["engine"]` | all | canonical engine beside a project backend in `ENGINE` ([setup](setup.md#a-backend-of-your-project)) |
 | `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | all | checks a connection at every borrow, one more round trip ([setup](setup.md#connection-pools)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | all | as in Django; needed [behind some poolers](proxies.md) |
 | `SESSION_ENGINE = "asyncopation.sessions.db"` | all | [database sessions](sessions.md) on Asyncopation's connections |

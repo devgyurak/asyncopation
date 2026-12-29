@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=2aa60fc91242 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=c828b657d84b -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -94,6 +94,8 @@
 | `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | `psycopg_pool.AsyncConnectionPool`의 옵션([설정](setup-KO.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB, Oracle | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle`([MySQL](mysql-KO.md), [Oracle](oracle-KO.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | 취소된 태스크의 문장을 서버에서 멈춘다 |
+| `DATABASES[alias]["ASYNCOPATION"]["password"]` | 전부 | 연결마다 부르는 async 함수. `str`을 돌려준다([설정](setup-KO.md#함수에서-비밀번호를-받기)) |
+| `DATABASES[alias]["ASYNCOPATION"]["engine"]` | 전부 | `ENGINE`의 프로젝트 백엔드 옆에 쓰는 표준 엔진([설정](setup-KO.md#프로젝트의-백엔드)) |
 | `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | 전부 | 연결을 빌릴 때마다 확인한다. 왕복이 한 번 늘어난다([설정](setup-KO.md#커넥션-풀)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | 전부 | Django와 같다. [일부 풀러 뒤에서](proxies-KO.md) 필요하다 |
 | `SESSION_ENGINE = "asyncopation.sessions.db"` | 전부 | Asyncopation의 연결을 쓰는 [데이터베이스 세션](sessions-KO.md) |

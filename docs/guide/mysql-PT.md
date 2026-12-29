@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=09aa9774cc2c -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=9b5c20bb5b3a -->
 # MySQL e MariaDB
 
 > **Decida primeiro sobre `kill_on_cancel`.** Ele vem desativado por padrão. Quando um cliente se desconecta enquanto sua requisição espera por um bloqueio, a
@@ -28,8 +28,10 @@
 
 ## Driver e opções
 
-O `ENGINE` é `django.db.backends.mysql` para os dois servidores. `pip install "django-asyncopation[mysql]"` instala o asyncmy e o
-`cryptography`, de que o login padrão `caching_sha2_password` do MySQL 8 precisa.
+O `ENGINE` é `django.db.backends.mysql` para os dois servidores, ou um backend do projeto que é uma subclasse dele com
+`ASYNCOPATION["engine"]` indicando o engine canônico ([um backend do seu projeto](setup-PT.md#um-backend-do-seu-projeto)).
+`pip install "django-asyncopation[mysql]"` instala o asyncmy e o `cryptography`, de que o login padrão
+`caching_sha2_password` do MySQL 8 precisa.
 
 As `OPTIONS` são compartilhadas com o mysqlclient e verificadas com base em `asyncmy.connect`: uma chave que só o mysqlclient conhece
 lança `ImproperlyConfigured`, assim como um `binary_prefix` verdadeiro, que o asyncmy aceita, mas ignora. Os valores
@@ -79,7 +81,16 @@ DATABASES = {
 | `max_idle` | segundos que uma conexão pode ficar ociosa antes de ser substituída; não é um tempo de vida total como o `max_lifetime` do PostgreSQL |
 
 Estes são os valores padrão. Com `CONN_HEALTH_CHECKS`, uma conexão recebe um ping cada vez que o pool a empresta, então cada consulta fora de uma
-transação faz mais uma ida e volta ao servidor; o Django faz o ping uma vez por requisição. Em um alias do PostgreSQL, a chave `ASYNCOPATION` lança `ImproperlyConfigured`.
+transação faz mais uma ida e volta ao servidor; o Django faz o ping uma vez por requisição.
+
+`ASYNCOPATION["password"]` recebe uma [função de senha assíncrona](setup-PT.md#senhas-de-uma-função) para cada conexão do pool, a primeira
+conexão e `kill_on_cancel`. Ela vence `PASSWORD` e `OPTIONS["password"]`; `OPTIONS["password_creator"]` é recusado ao lado dela.
+O MySQL e o MariaDB codificam as senhas como `latin1`, então a função deve retornar texto que caiba em `latin1`; qualquer outro resultado lança `ValueError` nomeando a função e `latin1`, nunca o valor.
+O asyncmy chama a função sob o lock do pool, então uma função lenta segura cada empréstimo do alias, mesmo quando as conexões estão ociosas;
+um cache na função evita isso.
+Com uma função de senha, um login que envia a senha em texto puro (autenticação IAM da AWS) ainda precisa de `OPTIONS["ssl"]` que verifique
+o servidor e o nome do host, como descrito acima. Em um alias do PostgreSQL, `ASYNCOPATION` recebe apenas `password` e `engine`; o pool dele fica em
+`OPTIONS["pool"]`.
 
 ## Instruções canceladas
 

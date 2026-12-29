@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=bb9b34b54b13 -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=3b547868354b -->
 # Oracle
 
 > **Um driver, dois conjuntos de conexões.** O Django e o Asyncopation usam o python-oracledb, a partir da mesma entrada em `DATABASES`. O Asyncopation
@@ -23,7 +23,9 @@ Para deixar um banco de dados Oracle só para o Django, indique os outros no [se
 
 ## Opções
 
-O `ENGINE` continua sendo `django.db.backends.oracle`. As `OPTIONS` são compartilhadas com o Django. Uma opção que o python-oracledb não conhece é recusada,
+O `ENGINE` continua sendo `django.db.backends.oracle`, ou um backend do projeto que é uma subclasse dele com
+`ASYNCOPATION["engine"]` indicando o engine canônico ([um backend do seu projeto](setup-PT.md#um-backend-do-seu-projeto)).
+As `OPTIONS` são compartilhadas com o Django. Uma opção que o python-oracledb não conhece é recusada,
 assim como as opções que buscam um token com código próprio, `params`, `pool_alias`, `conn_class`, os callbacks (`on_connect_callback` e outros)
 e `"use_returning_into": False`. Uma opção recusada funciona como o Thick mode: um aviso, `setup()` ignora o banco de dados, e uma consulta nele lança `ImproperlyConfigured`.
 
@@ -50,6 +52,11 @@ DATABASES = {
 
 Estes são os valores padrão. As opções significam o mesmo que [no MySQL](mysql-PT.md#driver-e-opções), e `CONN_HEALTH_CHECKS` também: um ping para cada
 consulta fora de uma transação.
+
+`ASYNCOPATION["password"]` recebe uma [função de senha assíncrona](setup-PT.md#senhas-de-uma-função) chamada para cada conexão que o driver abre,
+incluindo a primeira conexão de `open()`. Ela vence `PASSWORD` e `OPTIONS["password"]`; `OPTIONS["access_token"]` é recusado ao lado dela, e também é recusado um string de conexão `NAME` que
+contém credenciais como `user/password@host:1521/service`. Com `USER` vazio, o python-oracledb também leria como credenciais um nome com uma barra (`user/password`, `host:1521/service`), então defina `USER` e coloque o endereço em `NAME` (`host/service`, `host:1521/service` e `//host/service` funcionam com `USER` definido; uma URL com esquema ou `//` inicial cujo valor da consulta contém `@`, como `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, e um descritor de conexão válido são aceitos). Tokens de
+acesso OAuth ou OCI não têm suporte em seu lugar.
 
 **Nomes de host:** o python-oracledb resolve o nome do host com uma chamada bloqueante cada vez que abre uma conexão, e o event loop fica parado durante
 esse tempo. Um endereço IP ou um resolvedor na mesma máquina evita isso. Com TLS, o certificado precisa corresponder ao que você escreve. Se `NAME` é um

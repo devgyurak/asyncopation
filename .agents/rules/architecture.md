@@ -32,7 +32,7 @@ _django        sole importer of non-public Django APIs (and the one reader of th
 errors         (outside the stack) public exceptions such as ConcurrentQueryError, SyncEvaluationError; imports nothing
 ```
 - `drivers/` is the **only** place that imports `psycopg`, `psycopg_pool`, `asyncmy`, `oracledb`.
-  The drivers never import each other; what two of them share is in `drivers/` itself (`pool_options.py`, `errors.py`).
+  The drivers never import each other; what two of them share is in `drivers/` itself (`pool_options.py`, `errors.py`, `passwords.py`).
 - `compile/` never performs I/O: no `async def`, no imports of drivers/connection/transaction.
   Server version/features are injected into it by `connection/` (ADR-0004); how Django's
   compilers reach it is ADR-0008 (Accepted): a synchronous `compile_scope` swap
@@ -60,7 +60,7 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 the write methods of `aq(qs)`), 0015 supported proxies, 0016 the check of Django's own connection
 in an open block, 0017 plain model instances, 0018 ASGI handler, 0019 `AsyncModel`, 0020 declared
 queries, 0021 writes of related managers, 0022 `raw()`, 0023 declared async versions, 0024 the Oracle driver, 0025 tests that roll back,
-0026 authentication and database sessions
+0026 authentication and database sessions, 0027 database passwords from a function and `ASYNCOPATION["engine"]`
 (`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 

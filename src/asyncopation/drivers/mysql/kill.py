@@ -22,6 +22,7 @@ from typing import Any
 
 import asyncmy
 
+from asyncopation.drivers import passwords
 from asyncopation.drivers.mysql.errors import keeps_connection
 from asyncopation.drivers.mysql.settings import MySQLConfig
 
@@ -63,8 +64,15 @@ class _Unidentified(Exception):
 class Killer:
     """The KILL side of one driver. Construction does no I/O; every method runs in the driver's loop."""
 
-    def __init__(self, config: MySQLConfig, *, is_mariadb: bool) -> None:
+    def __init__(
+        self,
+        config: MySQLConfig,
+        *,
+        is_mariadb: bool,
+        password: passwords.PasswordFunction | None = None,
+    ) -> None:
         self._config = config
+        self._password = password
         self._session_sql = _MARIADB_SESSION_SQL if is_mariadb else _MYSQL_SESSION_SQL
         # Per pooled connection; None when it could not be read (not tried again).
         self._sessions: weakref.WeakKeyDictionary[Any, Session | None] = weakref.WeakKeyDictionary()
@@ -193,7 +201,8 @@ class Killer:
             self._drop_connection()
             return f"no answer within {_KILL_TIMEOUT} s"
         except Exception as exc:
-            if exc.args and exc.args[0] == _NO_SUCH_THREAD:
+            from_password = isinstance(exc, passwords.PasswordCallError)
+            if not from_password and exc.args and exc.args[0] == _NO_SUCH_THREAD:
                 logger.debug(
                     "asyncopation: session %s of %r had ended", session.id, self._config.alias
                 )
@@ -205,7 +214,10 @@ class Killer:
         return None
 
     async def _connect(self) -> Session:
-        raw = await asyncmy.connect(**{**self._config.conn_kwargs, "init_command": None})
+        kwargs = {**self._config.conn_kwargs, "init_command": None}
+        if self._password is not None:
+            kwargs["password_creator"] = self._password
+        raw = await asyncmy.connect(**kwargs)
         try:
             own = await _read_session(raw, self._session_sql)
         except BaseException:

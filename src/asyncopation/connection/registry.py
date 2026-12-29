@@ -29,10 +29,14 @@ _ZERO = PoolStats(0, 0, 0)
 
 @dataclass(frozen=True)
 class AliasConfig:
-    """The configure-phase result of one alias; ``engine`` is ``None`` for an unsupported ENGINE."""
+    """The configure-phase result of one alias; ``engine`` is ``None`` for an unsupported ENGINE.
+
+    ``engine_name`` is the resolved canonical engine (the ``FACTORIES`` / ``TRAITS`` key) for a
+    supported alias, and the raw ``ENGINE`` for an unsupported or refused one.
+    """
 
     engine_name: str
-    settings_dict: dict[str, Any]
+    settings_dict: dict[str, Any] = field(repr=False)
     use_tz: bool
     time_zone: str
     engine: Engine | None = field(default=None, compare=False)

@@ -7,6 +7,7 @@ from typing import Any, NoReturn
 import oracledb
 from django.db import IntegrityError
 
+from asyncopation.drivers import passwords
 from asyncopation.drivers.errors import map_exception, raise_as
 
 _ROLLED_BACK = (
@@ -47,6 +48,8 @@ def raise_translated(exc: BaseException) -> NoReturn:
 
 def is_disconnect(exc: BaseException) -> bool:
     """True when ``exc`` (raw python-oracledb, or its mapped Django form) means the connection is gone."""
+    if passwords.is_password_error(exc):
+        return False
     raw = exc if isinstance(exc, oracledb.Error) else exc.__cause__
     details = None if raw is None else _details(raw)
     return getattr(details, "full_code", None) in _DISCONNECT_CODES

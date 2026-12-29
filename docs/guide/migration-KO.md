@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=c534cf3ac8cb -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=4edc17955043 -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -82,3 +82,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 - 직접 만든 `on_delete` 핸들러는 기록하는 collector를 받으며, 거기에는 [Django 메서드의 일부](writing-KO.md#삭제에서-실행되는-직접-만든-코드)만 있다.
 - MySQL과 MariaDB에서 취소된 문장은 `kill_on_cancel`을 켜지 않으면 서버에서 계속 실행된다([MySQL](mysql-KO.md)). Oracle에서는 락을 기다리는 문장이 계속된다([Oracle](oracle-KO.md#취소된-문장)).
 - Django의 deprecation 경고가 호출한 파일이 아니라 Asyncopation의 파일을 가리킬 수 있다([읽기](reading-KO.md)).
+- 비밀번호가 바뀌는 경우: `DATABASES[alias]["ASYNCOPATION"]["password"]`는 Asyncopation의 연결에 쓸 async 함수를 받는다.
+  Django 자체 연결에는 `ENGINE`의 백엔드 서브클래스와 `ASYNCOPATION["engine"]`이 필요하다. django-iam-dbauth처럼
+  `OPTIONS`에서 자기 키를 읽는 패키지는 같은 별칭에서 쓸 수 없으며, IAM 예제는 실제
+  RDS 인스턴스로 시험하지 않았다([설정](setup-KO.md#함수에서-비밀번호를-받기)).

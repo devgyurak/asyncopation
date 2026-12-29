@@ -14,7 +14,7 @@ import time
 import uuid
 import warnings
 import weakref
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -1115,3 +1115,59 @@ async def _pool_size_attribute_types(config: Any) -> tuple[type, type]:
     finally:
         pool.close()
         await pool.wait_closed()
+
+
+@dataclass(frozen=True)
+class PoolWarmupFacts:
+    initial_size: int
+    free_is_deque: bool
+    used_is_set: bool
+    size_after_fill: int
+    freesize_after_fill: int
+    minsize_after_fill: int
+    abrupt_connected: tuple[bool, ...]
+    freesize_after_close: int
+    closed: bool
+
+
+async def asyncmy_pool_warmup_facts() -> PoolWarmupFacts:
+    """The driver's warm-up path: create empty, set `_minsize`, fill under `cond`, then close."""
+    import asyncmy
+
+    from asyncopation.drivers.mysql.settings import build_config
+    from tests.support.mysql_env import my_settings
+
+    config = build_config("default", my_settings(), use_tz=True, time_zone="UTC")
+    pool: Any = await asyncmy.create_pool(
+        minsize=0,
+        maxsize=2,
+        pool_recycle=config.pool_kwargs["pool_recycle"],
+        **config.pooled_kwargs(sql_auto_is_null=False),
+    )
+    initial_size = pool.size
+    free_is_deque = isinstance(pool._free, deque)
+    used_is_set = isinstance(pool._used, set)
+    try:
+        async with pool.cond:
+            pool._minsize = 2
+            await pool.fill_free_pool(False)
+        size, freesize, minsize = pool.size, pool.freesize, pool.minsize
+        abrupt: list[bool] = []
+        while pool._free:
+            connection = pool._free.pop()
+            connection.close()
+            abrupt.append(connection.connected)
+    finally:
+        pool.close()
+        await pool.wait_closed()
+    return PoolWarmupFacts(
+        initial_size,
+        free_is_deque,
+        used_is_set,
+        size,
+        freesize,
+        minsize,
+        tuple(abrupt),
+        pool.freesize,
+        pool._closed,
+    )

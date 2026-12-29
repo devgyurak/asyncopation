@@ -22,6 +22,7 @@
 - Amended: 2026-12-25 (#8, PR #116) - Decision 8 (the pool sizing defaults `min_size=1`, `max_size=10` are no longer provisional; `max_size` from the measurement of 5, 10 and 20 connections in `docs/benchmarks.md`, `min_size` was not measured); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-25 (#115, PR #128) - Decision 8 (MySQL/MariaDB: borrows that wait because the pool is exhausted are served in the order they asked, through a semaphore in front of asyncmy's pool; `driver.close()` ends them at once) and Validation; direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-27 (#157, PR #164) - Decision 6 (what a cancel does to an Oracle connection) and Decision 8 (the pool of the Oracle driver); approved by: maintainer (@devgyurak), 2026-12-27, as far as ADR-0024 (PR #162) decides it; the question after a cancel (Decision 6) and what `waiting` and `in_use` count (Decision 8): maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #165); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-29 (#160, PR #174) - Decision 8 (`DATABASES[alias]["ASYNCOPATION"]["password"]` and `["engine"]` on every driver; PostgreSQL accepts only those two keys there and keeps its pool in `OPTIONS["pool"]`; the password function wins over `PASSWORD` and over a password in `OPTIONS`; no configuration `repr()` or log shows the password); approved by: maintainer (@devgyurak), 2026-12-29 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, no change)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -403,6 +404,11 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    read path of #6*; *Amended 2026-12-25 (#8, PR #116): no longer provisional. `max_size` was chosen from the measurement of 5, 10 and 20 in
    `docs/benchmarks.md`, "Pool size", on a busy machine: 20 gave little more throughput for twice the connections. `min_size=1` was not
    measured and is kept*).
+   *Amended 2026-12-29 (#160, PR #174, ADR-0027): `DATABASES[alias]["ASYNCOPATION"]` holds `password` (an async
+   function called for every new connection; it wins over `PASSWORD` and a password in `OPTIONS`) and
+   `engine` (the canonical engine beside a project backend in `ENGINE`) on every driver. PostgreSQL
+   takes only those two keys there; its pool stays in `OPTIONS["pool"]`. Configurations and logs do not
+   show the password. Approved by the maintainer with ADR-0027.*
    *Amended 2026-11-24 (#2, PR #46) - implementation note:* the PostgreSQL driver reuses
    `DATABASES[alias]["OPTIONS"]["pool"]`: `OPTIONS["pool"]` accepts `None`, `True`, `False` or any
    mapping of `psycopg_pool` `AsyncConnectionPool` keyword arguments (`min_size`, `max_size`,
@@ -460,7 +466,7 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    `DATABASES[alias]["ASYNCOPATION"]["pool"]`, a top-level key Django ignores: `min_size`,
    `max_size`, `timeout`, `max_waiting`, `max_idle` (asyncmy `minsize`, `maxsize`,
    `pool_recycle`: whole seconds, an integer >= 1; asyncmy replaces a connection idle that long,
-   which is not a total lifetime like PostgreSQL's `max_lifetime`); PostgreSQL rejects the key; unknown keys, bad types and `min_size > max_size` raise `ImproperlyConfigured`.
+   which is not a total lifetime like PostgreSQL's `max_lifetime`); PostgreSQL rejects `pool` there (*amended 2026-12-29 (#160, PR #174, ADR-0027): `ASYNCOPATION` takes only `password` and `engine` on PostgreSQL*); unknown keys, bad types and `min_size > max_size` raise `ImproperlyConfigured`.
    `OPTIONS` itself is validated against `asyncmy.connect`'s signature (unknown keys, such as
    mysqlclient-only ones, raise `ImproperlyConfigured`; `stmt_cache_size > 0` is rejected because
    asyncmy's prepared-statement path ignores `conv`). `driver.close()` is `pool.close()`, the end of the waiting

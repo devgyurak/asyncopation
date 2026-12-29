@@ -14,6 +14,8 @@
 - Amended: 2026-12-27 (#157, PR #166) - Decisions 9 (the release of a savepoint), 10 (errors and long texts in writes) and 11 (`abulk_update()` with composite keys) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166: the limit of long texts and what differs after a failed COMMIT were asked for one by one; the rest is what was measured); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 
 - Amended: 2026-12-27 (#157, PR #167) - Decisions 1 (the nightly run on 21 exists) and 10 (a JSON object of the server on 21), Consequences (the throughput against Django's async ORM and WSGI, and connections without a pool) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #167); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-29 (#160, PR #174) - Decision 6 (`ASYNCOPATION["password"]` calls the async password function for every new connection; `OPTIONS["access_token"]` is refused beside it, and OAuth or OCI tokens are not supported; `ASYNCOPATION["engine"]` names the canonical engine beside a project backend); approved by: maintainer (@devgyurak), 2026-12-29 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, no change)
+- Amended: 2026-12-30 (#160, PR #174) - Decision 6 (`USER` is required; a credential-bearing `NAME` connect string is refused without echo; with `USER` set a URL with a scheme or leading `//` whose query value contains `@` or a valid descriptor is accepted, and an invalid descriptor or ambiguous slash address with `@` is refused without echo; a provider `CancelledError` becomes an `OperationalError` with it as cause; `OPTIONS["password"]` is ignored beside the function); approved by: maintainer (@devgyurak), 2026-12-30 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, changes verified)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
@@ -103,6 +105,19 @@ Not looked into further: values and errors would have to be matched with those o
    A connection is opened by the borrow that needs it. Opening one, turn included, is bounded by `timeout`. `OPTIONS["pool"]` keeps its meaning for
    Django's connection. ADR-0001 Decision 8 rejected a pool of our own for asyncmy, whose pool can drop a closed connection; this one cannot.
    *Amended 2026-12-27 (#157, PR #164): `open()` has the limit of one borrow, `timeout`, for all `min_size` connections together, because python-oracledb ignores `tcp_connect_timeout` with asyncio.*
+   *Amended 2026-12-29 (#160, PR #174, ADR-0027): `DATABASES[alias]["ASYNCOPATION"]["password"]` is an async
+   function called for every connection the driver opens, including the first one, bounded by the
+   pool `timeout`; its error is raised as the function's own error object. It wins over `PASSWORD`;
+   `OPTIONS["access_token"]` is refused beside it, and so is a `NAME` that contains credentials
+   (put the user in `USER` and the address in `NAME`); OAuth or OCI tokens are not supported in its
+   place. `ASYNCOPATION["engine"]` names the canonical engine beside a project backend in `ENGINE`.
+   Approved by the maintainer with ADR-0027.*
+   *Amended 2026-12-30 (#160, PR #174): `USER` is required; a credential-bearing `NAME` connect
+   string is refused without echo; with `USER` set a simple address, a URL with a scheme or leading
+   `//` whose query value contains `@`, or a valid descriptor is accepted, and an invalid descriptor
+   or ambiguous slash address with `@` is refused without echo; the function also wins over
+   `OPTIONS["password"]`; a provider `CancelledError` while our task is not cancelled becomes an
+   `OperationalError` with it as cause.*
 7. **A cancel ends within a bound.** Every call that waits for the server (statement, fetch, commit, rollback, savepoint, session setup, health
    check) runs in a task of its own. The caller waits with `asyncio.wait()`, not `shield()`, and drops its reference to the task before an error leaves the frame
    (ADR-0003 Decision 4). When the caller is cancelled:

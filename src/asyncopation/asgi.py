@@ -19,5 +19,7 @@ def get_asgi_application() -> ASGIHandler:
     setup(set_prefix=False)
     # Needs the settings, and Django's middlewares need the apps.
     from asyncopation._django.handler import ASGIHandler
+    from asyncopation.connection.password_logs import install_password_log_filter
 
+    install_password_log_filter()
     return ASGIHandler()

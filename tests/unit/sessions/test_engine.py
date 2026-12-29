@@ -1,5 +1,7 @@
 """The session engine without a database (ADR-0026): what it takes from Django, and when it is saved on the loop."""
 
+import logging
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -13,6 +15,7 @@ from asyncopation._django.sessions import may_save_on_the_loop
 from asyncopation.sessions import db as sessions_db
 from asyncopation.sessions.db import SessionStore
 from tests.support.lifecycle_scripts import run_isolated
+from tests.support.passwords import marked_exception
 from tests.support.sessions.engine import (
     ENGINE_WITHOUT_THE_APP,
     PROJECT_STORES,
@@ -176,3 +179,24 @@ def test_the_time_is_the_one_that_a_test_sets():
     read = sessions_db.timezone
     # then: `mock.patch("django.utils.timezone.now")` applies, as with Django's store
     assert read is timezone
+
+
+async def test_a_password_suspicious_operation_in_the_session_loader_logs_only_its_class(caplog):
+    # given
+    from django.core.exceptions import SuspiciousOperation
+
+    session = SessionStore("k" * 32)
+    error = await marked_exception(SuspiciousOperation("token-secret-value"))
+
+    async def failing_aget(**kwargs):
+        raise error
+
+    fake = SimpleNamespace(aget=failing_aget)
+    caplog.set_level(logging.WARNING, "django.security.SuspiciousOperation")
+    # when
+    with mock.patch.object(sessions_db, "aq", return_value=fake):
+        await session._aget_session_from_db()
+    # then
+    assert session.session_key is None
+    assert "token-secret-value" not in caplog.text
+    assert "the password function failed with SuspiciousOperation" in caplog.text

@@ -10,6 +10,7 @@ import oracledb
 from django.db import OperationalError
 
 from asyncopation._django.oracle_params import LIKE_TEST_SQL, ServerFeatures
+from asyncopation.drivers import passwords
 from asyncopation.drivers.base import Capabilities, PoolStats
 from asyncopation.drivers.oracle.connection import OracleConnection
 from asyncopation.drivers.oracle.cursor import Cursor
@@ -38,6 +39,13 @@ class OracleDriver:
         self._pool: Pool | None = None
         self._features = ServerFeatures(supports_boolean_expr_in_select_clause=False)
         self._server_data: OracleServerData | None = None
+        self._password: passwords.PasswordFunction | None = (
+            None
+            if config.password_function is None
+            else passwords.PasswordFunction(
+                config.alias, config.password_function, config.acquire_timeout, remember=False
+            )
+        )
 
     @classmethod
     def from_settings(
@@ -73,7 +81,13 @@ class OracleDriver:
         pool = Pool(config, self._calls, self._connect)
         opened: list[Session] = []
         # For all of them together. python-oracledb has no limit of its own: it ignores `tcp_connect_timeout` with asyncio.
+        if self._password is not None:
+            passwords.take_password_timeout_error()
         deadline = asyncio.timeout(config.acquire_timeout)
+        original: BaseException | None = None
+        first: Session | None = None
+        version: tuple[int, ...] = ()
+        data: OracleServerData | None = None
         try:
             async with deadline:
                 first = await self._connect()
@@ -86,12 +100,34 @@ class OracleDriver:
             for session in opened:
                 session.terminate()
             if isinstance(exc, TimeoutError) and deadline.expired():
-                raise OperationalError(
-                    f"timed out after {config.acquire_timeout}s opening the connections of {config.alias!r}"
-                ) from exc
+                cause = (
+                    passwords.take_password_timeout_error() if self._password is not None else None
+                )
+                try:
+                    if cause is None:
+                        raise OperationalError(
+                            f"timed out after {config.acquire_timeout}s opening the connections "
+                            f"of {config.alias!r}"
+                        ) from exc
+                    raise OperationalError(
+                        f"timed out after {config.acquire_timeout}s opening the connections of "
+                        f"{config.alias!r}"
+                    ) from cause
+                finally:
+                    del cause, exc
             if isinstance(exc, Exception):
-                raise_translated(exc)
-            raise
+                original = passwords.password_error(exc)
+                if original is None:
+                    raise_translated(exc)
+            else:
+                raise
+        if original is not None:
+            try:
+                passwords.raise_password_error(original)
+            finally:
+                del original
+        assert first is not None
+        assert data is not None
         if not config.min_size:
             await first.close()
             opened.clear()
@@ -104,6 +140,8 @@ class OracleDriver:
     async def close(self) -> None:
         pool, self._pool = self._pool, None
         self._server_data = None  # known only while open
+        if self._password is not None:
+            self._password.forget()
         if pool is not None:
             await pool.close()
 
@@ -122,7 +160,10 @@ class OracleDriver:
 
     async def _connect(self) -> Session:
         """A new connection with Django's session settings."""
-        session = Session(await oracledb.connect_async(**self._config.conn_kwargs), self._calls)
+        kwargs = self._config.conn_kwargs
+        if self._password is not None:
+            kwargs = {**kwargs, "password": await self._password()}
+        session = Session(await oracledb.connect_async(**kwargs), self._calls)
         try:
             session.raw.autocommit = True
             session.raw.stmtcachesize = _STATEMENT_CACHE_SIZE

@@ -9,6 +9,7 @@ from tests.support.mysql_env import MARIADB_ONLY, MYSQL_FAMILY, MYSQL_ONLY
 from tests.support.mysql_scenarios import (
     asyncmy_acquire_after_close_error,
     asyncmy_connection_facts,
+    asyncmy_pool_warmup_facts,
     asyncmy_release_in_transaction_drops_the_connection,
     asyncmy_session_facts,
     probe_connection_state_after_open,
@@ -48,6 +49,17 @@ async def test_a_connection_keeps_the_id_of_its_session_after_it_was_closed(djan
     assert facts.thread_id == facts.connection_id == facts.thread_id_after_close
     assert facts.connected_after_close is False
     assert facts.weakly_referenced is True
+
+
+async def test_a_pool_created_empty_can_be_filled_and_closed(django_db_setup):
+    # when
+    facts = await asyncmy_pool_warmup_facts()
+    # then
+    assert facts.initial_size == 0
+    assert (facts.free_is_deque, facts.used_is_set) == (True, True)
+    assert (facts.size_after_fill, facts.freesize_after_fill, facts.minsize_after_fill) == (2, 2, 2)
+    assert facts.abrupt_connected == (False, False)
+    assert (facts.freesize_after_close, facts.closed) == (0, True)
 
 
 async def test_open_closes_its_probe_connection_before_it_returns(django_db_setup):

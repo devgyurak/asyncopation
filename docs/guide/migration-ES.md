@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=c534cf3ac8cb -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=4edc17955043 -->
 # Migrar desde el ORM asíncrono del núcleo de Django
 
 `aget()`, `acreate()`, `asave()` y `async for` de Django ejecutan el ORM síncrono en un hilo
@@ -87,3 +87,8 @@ síncronas siguen usando la conexión de Django, en un hilo cuando se llaman des
   `kill_on_cancel` ([MySQL](mysql-ES.md)). En Oracle, una sentencia que espera un bloqueo también continúa ([Oracle](oracle-ES.md#sentencias-canceladas)).
 - Las advertencias de obsolescencia de Django pueden señalar un archivo de Asyncopation en lugar del tuyo
   ([lectura](reading-ES.md)).
+- Contraseñas cambiantes: `DATABASES[alias]["ASYNCOPATION"]["password"]` recibe una función asíncrona para
+  las conexiones de Asyncopation; las conexiones propias de Django necesitan una subclase de backend en `ENGINE` y
+  `ASYNCOPATION["engine"]`. Los paquetes que leen sus propias claves de `OPTIONS`, como
+  django-iam-dbauth, no se pueden usar en el mismo alias, y el ejemplo de IAM no se probó contra una
+  instancia real de RDS ([puesta en marcha](setup-ES.md#contraseñas-desde-una-función)).

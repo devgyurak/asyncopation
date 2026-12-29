@@ -11,7 +11,7 @@ import datetime
 import inspect
 import zoneinfo
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
@@ -19,6 +19,7 @@ from django.core.exceptions import ImproperlyConfigured
 from psycopg_pool import AsyncConnectionPool
 
 from asyncopation._django.postgresql_adapters import adapters_template
+from asyncopation.drivers.passwords import check_password_function
 
 # psycopg_pool's own defaults are min_size=4 / max_size=min_size. These are ADR-0001 Decision 8's
 # (measured in docs/benchmarks.md, "Pool size").
@@ -46,7 +47,7 @@ class PostgresConfig:
     """Everything a ``PostgresDriver`` needs, resolved without I/O."""
 
     alias: str
-    conn_kwargs: dict[str, Any]
+    conn_kwargs: dict[str, Any] = field(repr=False)
     pool_kwargs: dict[str, Any]
     isolation_level: psycopg.IsolationLevel | None  # None: keep the server/role default
     timezone_name: str
@@ -55,6 +56,7 @@ class PostgresConfig:
     server_side_cursors: bool
     register_contrib_types: bool = False
     """``django.contrib.postgres`` is installed: register hstore/citext handlers (ADR-0003)."""
+    password_function: Any = field(default=None, repr=False)
 
 
 def resolve_timezone(
@@ -90,11 +92,28 @@ def build_config(
     # is always on (the driver leaves it only inside begin()); the isolation level is parsed here
     # instead of in get_new_connection; Django's CONN_MAX_AGE-vs-pool check is omitted (the
     # driver pools connections itself and never closes them on request end).
-    if settings_dict.get("ASYNCOPATION") is not None:
-        raise ImproperlyConfigured(
-            f"DATABASES[{alias!r}]['ASYNCOPATION'] configures the MySQL/MariaDB driver (its pool "
-            "and kill_on_cancel); PostgreSQL uses OPTIONS['pool'] (ADR-0001 Decision 8)."
-        )
+    password_function = None
+    asyncopation = settings_dict.get("ASYNCOPATION")
+    if asyncopation is not None:
+        if not isinstance(asyncopation, Mapping):
+            raise ImproperlyConfigured(
+                f"DATABASES[{alias!r}]['ASYNCOPATION'] must be a mapping, not "
+                f"{type(asyncopation).__name__}."
+            )
+        if "pool" in asyncopation:
+            raise ImproperlyConfigured(
+                f"DATABASES[{alias!r}]['ASYNCOPATION']['pool'] is not supported on PostgreSQL: "
+                f"use OPTIONS['pool'] (DATABASES[{alias!r}]['OPTIONS']['pool']) (ADR-0001 "
+                "Decision 8)."
+            )
+        unknown = sorted(str(key) for key in asyncopation if key not in {"password", "engine"})
+        if unknown:
+            raise ImproperlyConfigured(
+                f"DATABASES[{alias!r}]['ASYNCOPATION'] cannot be used with PostgreSQL: unknown "
+                f"keys {unknown} (supported: password, engine)."
+            )
+        if "password" in asyncopation:
+            password_function = check_password_function(alias, asyncopation["password"])
     if settings_dict.get("TIME_ZONE") is not None and not use_tz:
         raise ImproperlyConfigured(
             f"Connection '{alias}' cannot set TIME_ZONE because USE_TZ is False."
@@ -142,6 +161,8 @@ def build_config(
     ):
         if settings_dict[key]:
             conn_params[param] = settings_dict[key]
+    if password_function is not None:
+        conn_params.pop("password", None)
 
     timezone, timezone_name = resolve_timezone(settings_dict, use_tz=use_tz, time_zone=time_zone)
     conn_params["context"] = adapters_template(use_tz, timezone)
@@ -174,6 +195,7 @@ def build_config(
         server_side_binding=server_side_binding,
         server_side_cursors=not settings_dict.get("DISABLE_SERVER_SIDE_CURSORS", False),
         register_contrib_types=register_contrib_types,
+        password_function=password_function,
     )
 
 

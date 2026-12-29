@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=2aa60fc91242 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=c828b657d84b -->
 # Referência da API
 
 Todos os nomes públicos, com a página que explica cada um. Todo o resto, e todo módulo ou atributo que começa
@@ -96,6 +96,8 @@ manager) é do Django, e um QuerySet que ele retorna é envolvido de novo.
 | `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | opções de `psycopg_pool.AsyncConnectionPool` ([instalação e configuração](setup-PT.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB, Oracle | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle` ([MySQL](mysql-PT.md), [Oracle](oracle-PT.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | interrompe no servidor a instrução de uma tarefa cancelada |
+| `DATABASES[alias]["ASYNCOPATION"]["password"]` | todos | função assíncrona chamada para cada conexão; retorna um `str` ([instalação e configuração](setup-PT.md#senhas-de-uma-função)) |
+| `DATABASES[alias]["ASYNCOPATION"]["engine"]` | todos | engine canônico ao lado de um backend do projeto em `ENGINE` ([instalação e configuração](setup-PT.md#um-backend-do-seu-projeto)) |
 | `DATABASES[alias]["CONN_HEALTH_CHECKS"]` | todos | verifica uma conexão a cada empréstimo, mais uma ida e volta ao servidor ([instalação e configuração](setup-PT.md#pools-de-conexões)) |
 | `DATABASES[alias]["DISABLE_SERVER_SIDE_CURSORS"]` | todos | como no Django; necessário [atrás de alguns poolers](proxies-PT.md) |
 | `SESSION_ENGINE = "asyncopation.sessions.db"` | todos | [sessões em banco de dados](sessions-PT.md) nas conexões do Asyncopation |

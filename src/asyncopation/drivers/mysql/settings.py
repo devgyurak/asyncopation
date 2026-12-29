@@ -10,7 +10,7 @@ from __future__ import annotations
 import inspect
 import ssl
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import asyncmy
@@ -19,6 +19,7 @@ from asyncmy.constants import CLIENT, FIELD_TYPE
 from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation._django.mysql import ISOLATION_LEVELS, typecast_time
+from asyncopation.drivers.passwords import check_password_function
 from asyncopation.drivers.pool_options import pool_options
 
 _CONNECT_PARAMETERS = frozenset(inspect.signature(asyncmy.connect).parameters)
@@ -98,7 +99,7 @@ class MySQLConfig:
     """Everything a ``MySQLDriver`` needs, resolved without I/O."""
 
     alias: str
-    conn_kwargs: dict[str, Any]
+    conn_kwargs: dict[str, Any] = field(repr=False)
     """``asyncmy.connect`` arguments, with ``init_command`` = the user's command plus the
     isolation level assignment (what the probe connection runs)."""
     pool_kwargs: dict[str, Any]
@@ -110,6 +111,7 @@ class MySQLConfig:
     health_checks: bool
     kill_on_cancel: bool = False
     user_init_command: str = ""
+    password_function: Any = field(default=None, repr=False)
 
     def pooled_kwargs(self, *, sql_auto_is_null: bool) -> dict[str, Any]:
         """Connection arguments of a pool member.
@@ -216,9 +218,17 @@ def build_config(
     # Some logins send the password as clear text (AWS IAM authentication, LDAP, PAM). asyncmy refuses
     # them without this option. It cannot be left to OPTIONS, which mysqlclient shares and would reject it.
     kwargs["enable_cleartext_plugin"] = _verifies_server(options.get("ssl"))
-    kwargs.update(options)
-    kwargs["autocommit"] = True
     asyncopation = _asyncopation_options(alias, settings_dict.get("ASYNCOPATION"))
+    password_function = asyncopation.get("password")
+    if password_function is not None and "password_creator" in options:
+        raise ImproperlyConfigured(
+            f"DATABASES[{alias!r}]['OPTIONS']['password_creator'] cannot be used beside "
+            "ASYNCOPATION['password']."
+        )
+    kwargs.update(options)
+    if password_function is not None:
+        kwargs.pop("password", None)
+    kwargs["autocommit"] = True
     pool = pool_options(alias, asyncopation.get("pool"))
     config = MySQLConfig(
         alias=alias,
@@ -235,6 +245,7 @@ def build_config(
         health_checks=bool(settings_dict.get("CONN_HEALTH_CHECKS")),
         kill_on_cancel=asyncopation.get("kill_on_cancel", False),
         user_init_command=user_init_command,
+        password_function=password_function,
     )
     kwargs["init_command"] = config.pooled_kwargs(sql_auto_is_null=False)["init_command"]
     return config
@@ -285,14 +296,22 @@ def _check_options(alias: str, options: Mapping[str, Any]) -> None:
 
 
 def _asyncopation_options(alias: str, option: Any) -> Mapping[str, Any]:
-    """``DATABASES[alias]["ASYNCOPATION"]``, its keys and ``kill_on_cancel`` checked."""
+    """``DATABASES[alias]["ASYNCOPATION"]``, its keys, ``kill_on_cancel`` and ``password`` checked."""
     where = f"DATABASES[{alias!r}]['ASYNCOPATION']"
     if option is None:
         return {}
-    if not isinstance(option, Mapping) or set(option) - {"pool", "kill_on_cancel"}:
+    if not isinstance(option, Mapping) or set(option) - {
+        "pool",
+        "kill_on_cancel",
+        "password",
+        "engine",
+    }:
         raise ImproperlyConfigured(
-            f"{where} must be a mapping with the keys 'pool' and 'kill_on_cancel' (both optional)."
+            f"{where} must be a mapping with the keys 'pool', 'kill_on_cancel', 'password' and "
+            "'engine' (all optional)."
         )
     if not isinstance(option.get("kill_on_cancel", False), bool):
         raise ImproperlyConfigured(f"{where}['kill_on_cancel'] must be True or False.")
+    if "password" in option:
+        check_password_function(alias, option["password"])
     return option

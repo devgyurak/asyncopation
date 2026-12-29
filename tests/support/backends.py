@@ -149,3 +149,7 @@ BACKEND_TERMINATION_DIRECT_ONLY = pytest.mark.skipif(
     "the client (a backend lost inside a transaction does: tests/integration/proxy/"
     "test_pgbouncer_cancel.py); ProxySQL runs the next statement on another thread",
 )
+
+NOT_POSTGRESQL_ONLY = pytest.mark.skipif(
+    VENDOR == "postgresql", reason="the PostgreSQL driver reports these errors differently"
+)

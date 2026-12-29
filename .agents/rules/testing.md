@@ -40,7 +40,7 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 | Dir | Needs | Notes |
 |---|---|---|
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
-| `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB the `kill_on_cancel` tests create a user per driver through the root account, as e2e does |
+| `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB the `kill_on_cancel` and password tests (`tests/support/passwords.py`) create users through the root account, as e2e does |
 | `tests/integration/oracle/` | `make oracle-up` | the Oracle driver, on a table of its own, and the reads and writes that differ on Oracle (#157); skipped unless `ASYNCOPATION_DB=oracle`. `make test-oracle` runs the whole integration suite |
 | `tests/integration/testing/` | `make db-up` | `rolled_back()` and `RollbackTestCase` (ADR-0025). The latter, and the fixtures of the guide, run in processes of their own on the sample modules `tests/support/rollback/sample_*.py`; on PostgreSQL one run creates and drops `test_asyncopation_parallel_<checkout>` and its clones |
 | `tests/integration/proxy/` | `make proxy-up` | connection-proxy measurements (issue #89; `proxysql/` needs `make proxysql-up`); skipped unless `ASYNCOPATION_DB_PROXY` is set (`make test-proxy`, `make test-proxysql`) |

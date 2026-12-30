@@ -177,7 +177,9 @@ Oracle the function's error reaches the caller when it happens, as the same erro
 `OSError`, a `TimeoutError` or an error of the database library is not translated and is not a lost
 connection. A `CancelledError` the function raises while the task itself was not cancelled is raised
 as an `OperationalError` with the `CancelledError` as its cause (on a PostgreSQL pool startup or
-borrow, as the cause of the `PoolTimeout`), so it does not cancel the caller.
+borrow, as the cause of the `PoolTimeout`), so it does not cancel the caller. The other way round, a
+function that catches a cancellation and returns a password does not undo it: the call has timed out,
+or its caller is cancelled, all the same. Closing a PostgreSQL pool cancels the calls under way.
 The error stored for PostgreSQL is cleared by the next success and by `close()`.
 
 On MySQL and MariaDB the returned password must fit in `latin1`: any other text raises a `ValueError`
@@ -187,8 +189,9 @@ The password is not in any `repr()` of a configuration, and Asyncopation logs ne
 the arguments of a connection. A password function's error appears in a log message only by its class
 name: Asyncopation itself, a robust `on_commit()` hook, the session store and Django's request,
 security, dispatch and task loggers all show only the class. A project's own logger that logs the
-exception itself is not covered. To cover `django.security.<class>` loggers created after startup,
-the filter wraps the process-wide `logging` record factory and `makeLogRecord`; a project that
+exception itself is not covered. The filter for these loggers is installed only when a database has a
+password function. To cover `django.security.<class>` loggers created after startup,
+it wraps the process-wide `logging` record factory and `makeLogRecord`; a project that
 replaces either can call `configure()` again before `setup()`.
 
 A refused setting raises `ImproperlyConfigured`: a synchronous function, a dotted path, `pool` in
@@ -197,7 +200,7 @@ beside the function on MySQL and MariaDB, `OPTIONS["access_token"]` beside it on
 Oracle a `NAME` connect string that contains credentials (`user/password@...`, or with `USER` empty
 also `user/password` or `host:1521/service`), or an empty `USER`, beside it: put the user in `USER`
 and the address in `NAME` (with `USER` set, `host/service`, `host:1521/service` and `//host/service`
-are addresses; a URL with a scheme or leading `//` whose query value contains `@`, such as
+are addresses; a URL with `tcp://`, `tcps://` or a leading `//` whose query value contains `@`, such as
 `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, is accepted, as is a valid connect descriptor). A result that is not a
 `str` raises `TypeError` when the function is called, with the function's name and the result's type
 in the message and never its value.

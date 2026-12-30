@@ -256,8 +256,6 @@ class _Borrow:
                 f"(max_waiting={config.max_waiting})"
             )
         driver._waiting += 1
-        if driver._password is not None:
-            passwords.take_password_timeout_error()
         deadline = asyncio.timeout(config.acquire_timeout)
         original: BaseException | None = None
         raw: Any = None
@@ -276,11 +274,7 @@ class _Borrow:
                     raise
         except TimeoutError as exc:
             if deadline.expired():
-                cause = (
-                    passwords.take_password_timeout_error()
-                    if driver._password is not None
-                    else None
-                )
+                cause = passwords.interrupted_call(exc)
                 try:
                     if cause is None:
                         raise OperationalError(

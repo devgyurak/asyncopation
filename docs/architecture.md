@@ -58,7 +58,7 @@ wins over `PASSWORD` and over a password in `OPTIONS`. `drivers/passwords.py` is
 async `__call__`, not a synchronous function marked with `inspect.markcoroutinefunction`) and its result (`latin1` on MySQL/MariaDB too), wraps an
 error in the private `PasswordCallError` so that no driver library translates it, marks it so `is_disconnect()` returns `False`, and keeps the last
 PostgreSQL error without frames as the cause of the pool's `PoolTimeout` (a failed PostgreSQL startup forgets it before cleanup and closes to completion despite cancellation; a startup timeout captures the active
-call's timeout as the cause before closing). Password errors are shown by class only in logs (including robust `on_commit()` hooks, the database session store, and a record filter in `connection.password_logs` on Django's request/security/dispatch/task loggers, also for `django.security.<class>` child loggers created later; it wraps the process-wide `logging` record factory and `makeLogRecord`, which `configure()` reinstalls if another library replaced them) and in `lifespan.startup.failed`. `ASYNCOPATION["engine"]` names the
+call's timeout as the cause before closing). Password errors are shown by class only in logs (including robust `on_commit()` hooks, the database session store, and a record filter in `connection.password_logs`, installed only when a database has a password function, on Asyncopation's loggers and Django's request/security/dispatch/task loggers, also for `django.security.<class>` child loggers created later; it wraps the process-wide `logging` record factory and `makeLogRecord`, which `configure()` reinstalls if another library replaced them) and in `lifespan.startup.failed`. `ASYNCOPATION["engine"]` names the
 canonical engine beside a project backend in `ENGINE`; an invalid value is reported by type only, `AliasConfig.engine_name` stays canonical for the
 engine factory, compile wrapper and rollback traits, and `django.contrib.gis` engines stay refused. A `functools.partial` subclass with a synchronous `__call__` and a callable proxy forwarding an async `__code__` are refused; an independently cancelled future or a `CancelledError` the function raises while our task is not cancelled becomes an `OperationalError` with it as cause (on a PostgreSQL pool startup or borrow, as the cause of the `PoolTimeout`). No configuration `repr()` or log shows the
 password.
@@ -426,7 +426,8 @@ under a statement of another task; only `rolled_back()` needs it:
   the last error is kept without frames as the cause of the `PoolTimeout` a timed-out borrow maps to
   `OperationalError`, and is cleared by the next success, `close()`, and a failed or cancelled startup
   (which forgets before cleanup, closes despite cancellation, and captures the active call's timeout as the
-  cause of a startup timeout before closing). A MySQL/MariaDB pool is created empty and warmed up with the
+  cause of a startup timeout before closing). Each opened pool has a `PasswordFunction` of its own; closing the pool stops it, which ends
+  the calls under way, so no worker outlives the pool. A cancellation or deadline that the function catches still counts. A MySQL/MariaDB pool is created empty and warmed up with the
   pool handle in hand, so a failing or cancelled warm-up closes already-opened sessions, also when cancellation
   arrives during its shielded cleanup (waits up to 5 s, then cancels the drain and awaits its cancellation before closing what remains abruptly); a hanging later warm-up is
   `OperationalError` with the named cause. The function wins over `PASSWORD` and over a password in `OPTIONS`;

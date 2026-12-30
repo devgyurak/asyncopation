@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=3b547868354b -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=f4d5a429616d -->
 # Oracle
 
 > **Um driver, dois conjuntos de conexões.** O Django e o Asyncopation usam o python-oracledb, a partir da mesma entrada em `DATABASES`. O Asyncopation
@@ -55,7 +55,7 @@ consulta fora de uma transação.
 
 `ASYNCOPATION["password"]` recebe uma [função de senha assíncrona](setup-PT.md#senhas-de-uma-função) chamada para cada conexão que o driver abre,
 incluindo a primeira conexão de `open()`. Ela vence `PASSWORD` e `OPTIONS["password"]`; `OPTIONS["access_token"]` é recusado ao lado dela, e também é recusado um string de conexão `NAME` que
-contém credenciais como `user/password@host:1521/service`. Com `USER` vazio, o python-oracledb também leria como credenciais um nome com uma barra (`user/password`, `host:1521/service`), então defina `USER` e coloque o endereço em `NAME` (`host/service`, `host:1521/service` e `//host/service` funcionam com `USER` definido; uma URL com esquema ou `//` inicial cujo valor da consulta contém `@`, como `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, e um descritor de conexão válido são aceitos). Tokens de
+contém credenciais como `user/password@host:1521/service`. Com `USER` vazio, o python-oracledb também leria como credenciais um nome com uma barra (`user/password`, `host:1521/service`), então defina `USER` e coloque o endereço em `NAME` (`host/service`, `host:1521/service` e `//host/service` funcionam com `USER` definido; uma URL com `tcp://`, `tcps://` ou `//` inicial cujo valor da consulta contém `@`, como `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, e um descritor de conexão válido são aceitos). Tokens de
 acesso OAuth ou OCI não têm suporte em seu lugar.
 
 **Nomes de host:** o python-oracledb resolve o nome do host com uma chamada bloqueante cada vez que abre uma conexão, e o event loop fica parado durante

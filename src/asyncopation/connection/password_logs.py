@@ -1,17 +1,21 @@
-"""Keep password-function messages out of Django's request/security/dispatch/task logs (ADR-0027 Decision 9)."""
+"""Keep password-function messages out of the logs of Asyncopation and of Django's requests, security, dispatch and
+tasks (ADR-0027 Decision 9). Installed only when a database has a password function."""
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import re
+import weakref
 from collections import UserDict, UserList, deque
-from collections.abc import ItemsView, Iterator, KeysView, Mapping, ValuesView
+from collections.abc import Callable, ItemsView, Iterable, Iterator, KeysView, Mapping, ValuesView
 from types import MappingProxyType
 from typing import Any, cast
 
 from django.core.exceptions import SuspiciousOperation
 
+from asyncopation.connection import registry
 from asyncopation.drivers import passwords
 
 _CONTAINERS = (
@@ -317,6 +321,8 @@ class PasswordErrorLogFilter(logging.Filter):
     """Replace a password-function exception in a log record by its safe summary."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if not passwords.any_failure():
+            return True
         try:
             return self._filter(record)
         except Exception:
@@ -345,8 +351,14 @@ class PasswordErrorLogFilter(logging.Filter):
         if not lowered:
             return True
         try:
+            # The alias is the argument of the function, so it is a likely text (`KeyError('default')`),
+            # and no secret: replaced, it would garble the paths of requests.
+            aliases = {text for alias in registry.configs() for text in (alias, repr(alias))}
             replacements = [
-                (text, summary) for error, summary in lowered for text in _messages(error)
+                (text, summary)
+                for error, summary in lowered
+                for text in _messages(error)
+                if text not in aliases
             ]
             by_text = {text: summary for text, summary in replacements}
             if _is_a(record.msg, BaseException):
@@ -377,6 +389,12 @@ class PasswordErrorLogFilter(logging.Filter):
 
 
 _FILTER = PasswordErrorLogFilter()
+_LOGGERS = ("django.request", "django.security", "django.dispatch", "django.tasks", "asyncopation")
+_PREFIXES = tuple(f"{name}." for name in _LOGGERS)
+
+# Every wrapper of ours that is still referred to. A library that replaces the factory for a while
+# puts back the one it found, which may not be our last.
+_wrappers: weakref.WeakSet[Callable[..., logging.LogRecord]] = weakref.WeakSet()
 
 
 def _add_filter(logger: logging.Logger) -> None:
@@ -384,63 +402,56 @@ def _add_filter(logger: logging.Logger) -> None:
         logger.addFilter(_FILTER)
 
 
-def _is_django_logger(name: object) -> bool:
-    if not isinstance(name, str):
-        return False
-    prefixes = ("django.request", "django.security", "django.dispatch", "django.tasks")
-    return name in prefixes or name.startswith(tuple(f"{prefix}." for prefix in prefixes))
+def _is_covered(name: object) -> bool:
+    return isinstance(name, str) and f"{name}.".startswith(_PREFIXES)
 
 
-_factory: Any = None
+def _filtered(record: logging.LogRecord) -> logging.LogRecord:
+    if passwords.any_failure() and _is_covered(record.name):
+        _FILTER.filter(record)
+    return record
 
 
-def _install_record_factory() -> None:
-    """Redact records of security child loggers created after this call too."""
-    global _factory
-    previous = logging.getLogRecordFactory()
-    if previous is _factory:
-        return
-
+def _wrap_factory(make: Callable[..., logging.LogRecord]) -> None:
+    @functools.wraps(make)
     def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
-        record = previous(*args, **kwargs)
-        if _is_django_logger(record.name):
-            _FILTER.filter(record)
-        return record
+        return _filtered(make(*args, **kwargs))
 
-    _factory = factory
+    _wrappers.add(factory)
     logging.setLogRecordFactory(factory)
 
 
-_make_log_record: Any = None
-
-
-def _install_make_log_record() -> None:
-    """Filter records reconstructed by ``logging.makeLogRecord()`` too."""
-    global _make_log_record
-    previous = logging.makeLogRecord
-    if previous is _make_log_record:
-        return
-
+def _wrap_make_log_record(make: Callable[..., logging.LogRecord]) -> None:
+    @functools.wraps(make)
     def make_log_record(dict: Mapping[str, object]) -> logging.LogRecord:
-        record = previous(dict)
-        if _is_django_logger(record.name):
-            _FILTER.filter(record)
-        return record
+        return _filtered(make(dict))
 
-    _make_log_record = make_log_record
+    _wrappers.add(make_log_record)
     logging.makeLogRecord = cast(Any, make_log_record)
 
 
 def install_password_log_filter() -> None:
-    """Filter Django's request/security/dispatch/task loggers, including later children (idempotent)."""
-    _add_filter(logging.getLogger("django.request"))
-    _add_filter(logging.getLogger("django.security"))
-    _add_filter(logging.getLogger("django.dispatch"))
-    _add_filter(logging.getLogger("django.tasks"))
+    """Filter Asyncopation's loggers and Django's request, security, dispatch and task loggers, with
+    their later children, also records of ``logging.makeLogRecord()`` (idempotent)."""
+    for name in _LOGGERS:
+        _add_filter(logging.getLogger(name))
     pending: list[Any] = [SuspiciousOperation]
     while pending:
         class_ = pending.pop()
         _add_filter(logging.getLogger(f"django.security.{class_.__name__}"))
         pending.extend(class_.__subclasses__())
-    _install_record_factory()
-    _install_make_log_record()
+    factory: Any = logging.getLogRecordFactory()
+    if factory not in _wrappers:
+        _wrap_factory(factory)
+    if logging.makeLogRecord not in _wrappers:
+        _wrap_make_log_record(logging.makeLogRecord)
+
+
+def install_for(databases: Iterable[Mapping[str, Any]]) -> None:
+    """:func:`install_password_log_filter` when one of ``databases`` has a password function: the
+    logging of every other project stays as it is."""
+    for settings_dict in databases:
+        options = settings_dict.get("ASYNCOPATION")
+        if isinstance(options, Mapping) and options.get("password") is not None:
+            install_password_log_filter()
+            return

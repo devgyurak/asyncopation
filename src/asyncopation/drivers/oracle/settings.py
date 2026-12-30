@@ -131,12 +131,9 @@ def _credentials_error(alias: str) -> ImproperlyConfigured:
     )
 
 
-def _dsn_has_credentials(text: str) -> bool:
-    user, password, _connect = oracledb.ConnectParams().parse_dsn_with_credentials(text)
-    return user is not None or password is not None
-
-
-def _check_connect_string(alias: str, value: str, *, user: Any) -> None:
+def _check_connect_string(alias: str, value: str) -> None:
+    """Refuse credentials in an address. python-oracledb parses only what cannot make it call a
+    protocol hook, which may read a file or ask a server (``config-file://``, ``ldap://``)."""
     text = value.strip()
     if not text:
         return
@@ -148,34 +145,29 @@ def _check_connect_string(alias: str, value: str, *, user: Any) -> None:
             raise ImproperlyConfigured(
                 f"DATABASES[{alias!r}]['NAME'] is not a valid Oracle connect descriptor."
             ) from None
-        if not user and _dsn_has_credentials(text):
+        return
+    if "@" in text:
+        if re.match(r"(tcps?:)?//", text, re.IGNORECASE) is None:
             raise _credentials_error(alias)
-        return
-    if user:
-        if "@" in text:
-            if not text.startswith("//") and re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", text) is None:
-                raise _credentials_error(alias)
-            try:
-                oracledb.ConnectParams().parse_connect_string(text)
-            except oracledb.Error:
-                raise _credentials_error(alias) from None
-        return
-    if _dsn_has_credentials(text):
-        raise _credentials_error(alias)
+        try:
+            oracledb.ConnectParams().parse_connect_string(text)
+        except oracledb.Error:
+            raise _credentials_error(alias) from None
 
 
 def _check_connection_strings(alias: str, user: Any, name: Any, dsn_value: Any) -> None:
+    if not user:  # python-oracledb would read `user/password` in the address
+        raise ImproperlyConfigured(
+            f"DATABASES[{alias!r}]['USER'] must be set, and ['NAME'] must not contain credentials, "
+            "when ASYNCOPATION['password'] is set: put the user in USER and the address in NAME "
+            "(with USER set, host:1521/service or //host/service are addresses)."
+        )
     checked: list[Any] = []
     for value in (name, dsn_value):
         if not isinstance(value, str) or any(value is seen for seen in checked):
             continue
         checked.append(value)
-        _check_connect_string(alias, value, user=user)
-    if not user:
-        raise ImproperlyConfigured(
-            f"DATABASES[{alias!r}]['USER'] must be set when ASYNCOPATION['password'] is set: "
-            "put the user in USER and the address in NAME."
-        )
+        _check_connect_string(alias, value)
 
 
 def _asyncopation_options(alias: str, option: Any) -> Mapping[str, Any]:

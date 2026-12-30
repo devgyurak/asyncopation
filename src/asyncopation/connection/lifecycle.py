@@ -19,7 +19,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation._django.connections import configured_databases
 from asyncopation.connection import engines, registry
-from asyncopation.connection.password_logs import install_password_log_filter
+from asyncopation.connection.password_logs import install_for
 from asyncopation.connection.registry import AliasConfig
 from asyncopation.drivers.base import AsyncDriver
 
@@ -57,14 +57,15 @@ def configure() -> None:
     from asyncopation.connection import django_guard  # imports the executors, which import this
 
     django_guard.install()
-    install_password_log_filter()
     if not registry.is_idle():
         raise RuntimeError(
             "configure() cannot run while a driver is open or opening; close() first"
         )
     use_tz, time_zone = bool(settings.USE_TZ), str(settings.TIME_ZONE)
     new: dict[str, AliasConfig] = {}
-    for alias, settings_dict in configured_databases().items():
+    databases = configured_databases()
+    install_for(databases.values())
+    for alias, settings_dict in databases.items():
         new[alias] = _prepare(alias, settings_dict, use_tz, time_zone)
     registry.set_configs(new)
 

@@ -12,6 +12,7 @@ from django.db import OperationalError
 from asyncopation._django.oracle_params import LIKE_TEST_SQL, ServerFeatures
 from asyncopation.drivers import passwords
 from asyncopation.drivers.base import Capabilities, PoolStats
+from asyncopation.drivers.errors import clear_frames
 from asyncopation.drivers.oracle.connection import OracleConnection
 from asyncopation.drivers.oracle.cursor import Cursor
 from asyncopation.drivers.oracle.errors import is_disconnect, raise_translated
@@ -81,8 +82,6 @@ class OracleDriver:
         pool = Pool(config, self._calls, self._connect)
         opened: list[Session] = []
         # For all of them together. python-oracledb has no limit of its own: it ignores `tcp_connect_timeout` with asyncio.
-        if self._password is not None:
-            passwords.take_password_timeout_error()
         deadline = asyncio.timeout(config.acquire_timeout)
         original: BaseException | None = None
         first: Session | None = None
@@ -100,9 +99,7 @@ class OracleDriver:
             for session in opened:
                 session.terminate()
             if isinstance(exc, TimeoutError) and deadline.expired():
-                cause = (
-                    passwords.take_password_timeout_error() if self._password is not None else None
-                )
+                cause = passwords.interrupted_call(exc)
                 try:
                     if cause is None:
                         raise OperationalError(
@@ -160,10 +157,7 @@ class OracleDriver:
 
     async def _connect(self) -> Session:
         """A new connection with Django's session settings."""
-        kwargs = self._config.conn_kwargs
-        if self._password is not None:
-            kwargs = {**kwargs, "password": await self._password()}
-        session = Session(await oracledb.connect_async(**kwargs), self._calls)
+        session = Session(await self._login(), self._calls)
         try:
             session.raw.autocommit = True
             session.raw.stmtcachesize = _STATEMENT_CACHE_SIZE
@@ -174,6 +168,20 @@ class OracleDriver:
             session.terminate()
             raise
         return session
+
+    async def _login(self) -> oracledb.AsyncConnection:
+        """``connect_async()``. The arguments, with the password, are in no local variable here, and an error gives up
+        those of python-oracledb's frames: an error report of Django shows the variables of every frame."""
+        config = self._config
+        try:
+            if self._password is None:
+                return await oracledb.connect_async(**config.conn_kwargs)
+            return await oracledb.connect_async(
+                **{**config.conn_kwargs, "password": await self._password()}
+            )
+        except BaseException as exc:
+            clear_frames(exc)
+            raise
 
     async def _uses_likec(self, session: Session) -> bool:
         """Whether the server refuses Django's ``LIKE``, so that pattern lookups need ``LIKEC``."""

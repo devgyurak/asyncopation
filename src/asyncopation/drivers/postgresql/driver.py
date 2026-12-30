@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import traceback
+from collections.abc import Callable
 from typing import Any, NoReturn
 
 import psycopg
@@ -29,13 +31,8 @@ class PostgresDriver:
         self._pool: AsyncConnectionPool | None = None
         self._capabilities: Capabilities | None = None
         self._password_timeout = float(config.pool_kwargs.get("timeout", 30.0))
-        self._password: passwords.PasswordFunction | None = (
-            None
-            if config.password_function is None
-            else passwords.PasswordFunction(
-                config.alias, config.password_function, self._password_timeout
-            )
-        )
+        self._password: passwords.PasswordFunction | None = None  # of the pool, while open
+        self._borrow: Callable[[AsyncConnectionPool, PostgresConfig], _Borrow] = _Borrow
 
     @classmethod
     def from_settings(
@@ -91,16 +88,20 @@ class PostgresDriver:
         # One immutable value per open(): filled once by the probe, read by this pool's configure
         # step only, so an overlapping close()/open() never shares or clears it.
         contrib: list[ContribTypes] = []
+        password = self._password_function()
         pool = AsyncConnectionPool(
             "",
-            kwargs=self._connection_kwargs if self._password is not None else config.conn_kwargs,
+            kwargs=(
+                config.conn_kwargs
+                if password is None
+                else functools.partial(self._connection_kwargs, password)
+            ),
             configure=lambda raw: self._configure_pooled(raw, contrib),
             name=config.alias,
             open=False,
             **config.pool_kwargs,
         )
         server_version = await self._probe(contrib)
-        password = self._password
         original: BaseException | None = None
         try:
             await pool.open(wait=False)
@@ -160,6 +161,10 @@ class PostgresDriver:
             await _close_failed_pool(pool, password)
             raise
         self._pool = pool
+        self._password = password
+        self._borrow = (
+            _Borrow if password is None else functools.partial(_PasswordBorrow, password=password)
+        )
         self._capabilities = Capabilities(
             server_version=server_version,
             server_side_cursors=config.server_side_cursors,
@@ -171,19 +176,18 @@ class PostgresDriver:
     async def close(self) -> None:
         pool, self._pool = self._pool, None
         self._capabilities = None  # known only while open
-        try:
-            if pool is not None:
-                await pool.close()
-        finally:
-            if self._password is not None:
-                self._password.forget()
+        password, self._password = self._password, None
+        if password is not None:
+            password.stop()  # the pool waits five seconds for its workers, then leaves them running
+        if pool is not None:
+            await pool.close()
 
     def connection(self) -> _Borrow:
         """Borrow a connection (``async with``); it goes back to the pool on exit."""
         pool = self._pool
         if pool is None:
             raise RuntimeError("PostgresDriver is not open")
-        return _Borrow(pool, self._config, self._password)
+        return self._borrow(pool, self._config)
 
     def is_disconnect(self, exc: BaseException) -> bool:
         return is_disconnect(exc)
@@ -196,35 +200,34 @@ class PostgresDriver:
         size, available = stats["pool_size"], stats["pool_available"]
         return PoolStats(in_use=size - available, idle=available, waiting=stats["requests_waiting"])
 
+    def _password_function(self, *, remember: bool = True) -> passwords.PasswordFunction | None:
+        """A caller of the project's function, for one pool or for the first connection."""
+        config = self._config
+        if config.password_function is None:
+            return None
+        return passwords.PasswordFunction(
+            config.alias, config.password_function, self._password_timeout, remember=remember
+        )
+
     async def _connection_kwargs(
-        self, password: passwords.PasswordFunction | None = None
+        self, password: passwords.PasswordFunction | None
     ) -> dict[str, Any]:
         """The connection arguments, with the password of the function when one is configured."""
-        provider = self._password if password is None else password
-        if provider is None:
+        if password is None:
             return self._config.conn_kwargs
-        return {**self._config.conn_kwargs, "password": await provider()}
+        return {**self._config.conn_kwargs, "password": await password()}
 
     async def _probe(self, contrib: list[ContribTypes]) -> tuple[int, ...]:
         """First, direct connection: configured like a pooled one; yields the server version and,
         with ``register_contrib_types``, appends the type OIDs to ``contrib``."""
-        probe_password = (
-            None
-            if self._config.password_function is None
-            else passwords.PasswordFunction(
-                self._config.alias,
-                self._config.password_function,
-                self._password_timeout,
-                remember=False,
-            )
-        )
+        password = self._password_function(remember=False)
         original: BaseException | None = None
         version: tuple[int, int] | None = None
         try:
             connection_class = (
                 self._config.pool_kwargs.get("connection_class") or psycopg.AsyncConnection
             )
-            raw = await connection_class.connect(**await self._connection_kwargs(probe_password))
+            raw = await connection_class.connect(**await self._connection_kwargs(password))
             try:
                 await self._configure_session(raw)
                 if self._config.register_contrib_types:
@@ -241,14 +244,10 @@ class PostgresDriver:
             if original is None:
                 _raise_connect_error(exc)
         if original is not None:
-            if self._password is not None:
-                self._password.forget()
             try:
                 passwords.raise_password_error(original)
             finally:
                 del original
-        if self._password is not None:
-            self._password.forget()
         assert version is not None
         return version
 
@@ -283,9 +282,9 @@ class PostgresDriver:
 async def _close_failed_pool(
     pool: AsyncConnectionPool, password: passwords.PasswordFunction | None
 ) -> None:
-    """Close a startup-failed pool, ignoring any callback that starts in the close interval."""
+    """Close a startup-failed pool; no call of the password function outlives it."""
     if password is not None:
-        password.forget()
+        password.stop()
     try:
         closing = asyncio.ensure_future(pool.close())
         cancelled: asyncio.CancelledError | None = None
@@ -332,27 +331,17 @@ class _Borrow:
     """``async with driver.connection()``: a class (not a generator context manager) because this
     is the hot path. Uses ``getconn``/``putconn`` so psycopg's commit-on-exit never runs."""
 
-    __slots__ = ("_config", "_connection", "_password", "_pool", "_raw")
+    __slots__ = ("_config", "_connection", "_pool", "_raw")
 
-    def __init__(
-        self,
-        pool: AsyncConnectionPool,
-        config: PostgresConfig,
-        password: passwords.PasswordFunction | None = None,
-    ) -> None:
+    def __init__(self, pool: AsyncConnectionPool, config: PostgresConfig) -> None:
         self._pool = pool
         self._config = config
-        self._password = password
 
     async def __aenter__(self) -> PostgresConnection:
         try:
             raw = await self._pool.getconn()
         except Exception as exc:  # PoolTimeout -> OperationalError (ADR-0001 Decision 8)
-            if isinstance(exc, PoolTimeout) and self._password is not None:
-                cause = self._password.borrow_timeout_cause()
-                if cause is not None:
-                    exc.__cause__ = cause
-                del cause
+            self._explain(exc)
             _raise_connect_error(exc)
         self._raw = raw
         self._connection = PostgresConnection(
@@ -362,6 +351,9 @@ class _Borrow:
         )
         return self._connection
 
+    def _explain(self, exc: Exception) -> None:
+        """Say why no connection came, where the pool does not."""
+
     async def __aexit__(self, *exc_info: object) -> None:
         connection = self._connection
         try:
@@ -369,3 +361,26 @@ class _Borrow:
         finally:
             connection.release()
             await self._pool.putconn(self._raw)
+
+
+class _PasswordBorrow(_Borrow):
+    """With ``ASYNCOPATION["password"]``: a timeout has the function's last error as its cause."""
+
+    __slots__ = ("_password",)
+
+    def __init__(
+        self,
+        pool: AsyncConnectionPool,
+        config: PostgresConfig,
+        *,
+        password: passwords.PasswordFunction,
+    ) -> None:
+        super().__init__(pool, config)
+        self._password = password
+
+    def _explain(self, exc: Exception) -> None:
+        if isinstance(exc, PoolTimeout):
+            cause = self._password.borrow_timeout_cause()
+            if cause is not None:
+                exc.__cause__ = cause
+            del cause

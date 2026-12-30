@@ -11,11 +11,18 @@ from asyncopation.connection.password_logs import (
     PasswordErrorLogFilter,
     install_password_log_filter,
 )
+from tests.support.password_calls import (
+    CountingMapping,
+    depth_after_borrowed_factories,
+    observer_that_fails_beside,
+    plain_logging,
+)
 from tests.support.passwords import (
     ArgsNoneError,
     BadMapping,
     CountingSequence,
     RaisingGetattrError,
+    RecordingPassword,
     UnprintablePasswordError,
     counting_lazy_object,
     deeply_nested,
@@ -368,10 +375,11 @@ async def test_a_cyclic_argument_with_a_password_error_does_not_raise_or_leak(ca
     assert "the password function failed with ValueError" in caplog.text
 
 
-async def test_configure_reinstalls_replaced_logging_wrappers():
+async def test_configure_reinstalls_replaced_logging_wrappers(fake):
     # given
     from asyncopation.connection import configure
 
+    fake.override("default", ASYNCOPATION={"password": RecordingPassword("pw")})
     install_password_log_filter()
     replace_make_log_record()
     logging.setLogRecordFactory(logging.LogRecord)
@@ -713,3 +721,73 @@ async def test_a_password_error_in_a_dict_values_view_is_redacted(caplog):
     # then
     assert "token-secret-values-view" not in caplog.text
     assert "the password function failed with ValueError" in caplog.text
+
+
+async def test_the_logging_of_a_project_without_a_password_function_stays_as_it_is(fake):
+    # given
+    from asyncopation.connection import configure
+
+    # when
+    with plain_logging():
+        make = logging.makeLogRecord
+        configure()
+        installed = (logging.getLogRecordFactory(), logging.makeLogRecord)
+    # then
+    assert installed == (logging.LogRecord, make)
+
+
+async def test_configure_filters_the_logs_when_a_database_has_a_password_function(fake):
+    # given
+    from asyncopation.connection import configure
+
+    fake.override("other", ASYNCOPATION={"password": RecordingPassword("pw")})
+    # when
+    with plain_logging():
+        configure()
+        factory = logging.getLogRecordFactory()
+    # then
+    assert factory is not logging.LogRecord
+
+
+def test_a_record_is_not_searched_before_a_password_function_has_failed(monkeypatch, caplog):
+    # given
+    install_password_log_filter()
+    monkeypatch.setattr("asyncopation.drivers.passwords._failures", False)
+    details = CountingMapping(path="/x")
+    # when
+    logging.getLogger("django.request").error("failed: %(path)s", details)
+    # then
+    assert caplog.messages == ["failed: /x"]
+    assert details.reads == 0
+
+
+def test_a_factory_that_a_library_puts_back_is_not_wrapped_again():
+    # when
+    added = depth_after_borrowed_factories(times=5)
+    # then
+    assert added == 0
+
+
+async def test_a_failing_observer_does_not_log_the_password_error_that_was_being_handled(caplog):
+    # given
+    install_password_log_filter()
+    error = await marked_password_error("token-secret-observer")
+    # when
+    observer_that_fails_beside(error)
+    # then
+    assert "failed on query_finished" in caplog.text
+    assert "the password function failed with ValueError" in caplog.text
+    assert "token-secret-observer" not in caplog.text
+
+
+async def test_the_alias_in_an_error_does_not_garble_the_path_of_a_request(caplog, configured):
+    # given
+    install_password_log_filter()
+    error = await marked_exception(KeyError("default"))
+    # when
+    logging.getLogger("django.request").error(
+        "Internal Server Error: %s", "/shops/default/orders/", exc_info=error
+    )
+    # then
+    assert "Internal Server Error: /shops/default/orders/" in caplog.text
+    assert "the password function failed with KeyError" in caplog.text

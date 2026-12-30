@@ -57,8 +57,6 @@ class Pool:
                 f"too many acquires waiting for a connection of {config.alias!r} (max_waiting={config.max_waiting})"
             )
         self._waiting += 1
-        if config.password_function is not None:
-            passwords.take_password_timeout_error()
         deadline = asyncio.timeout(config.acquire_timeout)
         original: BaseException | None = None
         session: Session | None = None
@@ -79,11 +77,7 @@ class Pool:
                 self._borrowed.add(session)
         except TimeoutError as exc:
             if deadline.expired():
-                cause = (
-                    passwords.take_password_timeout_error()
-                    if config.password_function is not None
-                    else None
-                )
+                cause = passwords.interrupted_call(exc)
                 try:
                     if cause is None:
                         raise OperationalError(

@@ -604,7 +604,7 @@ class StaleTimeoutOutcome:
 
 
 async def borrow_timeout_with_stale_password_diagnostic() -> StaleTimeoutOutcome:
-    """A static-password borrow times out while another alias's timeout sits in the ContextVar."""
+    """A static-password borrow times out after another alias's call timed out in the same context."""
     from asyncopation.drivers import passwords
     from asyncopation.drivers.passwords import PasswordFunction
     from tests.support.passwords import borrow_error
@@ -612,17 +612,19 @@ async def borrow_timeout_with_stale_password_diagnostic() -> StaleTimeoutOutcome
     async def hang(alias: str) -> Any:
         await asyncio.Event().wait()
 
-    stale = PasswordFunction("tokens", hang, 30.0).timeout_error()
-    token = passwords._CANCELLED_TIMEOUT.set(stale)
+    stale: BaseException | None = None
     try:
-        driver = offline_my_driver(
-            None, ASYNCOPATION={"pool": {"min_size": 0, "max_size": 1, "timeout": 0.05}}
-        )
-        use_pool(driver, HangingPool(), max_size=1)
-        outcome = await borrow_error(driver)
-        error = outcome.error
-    finally:
-        passwords._CANCELLED_TIMEOUT.reset(token)
+        async with asyncio.timeout(0.01):
+            await PasswordFunction("tokens", hang, 30.0)()
+    except TimeoutError as exc:
+        stale = passwords.interrupted_call(exc)
+    assert stale is not None
+    driver = offline_my_driver(
+        None, ASYNCOPATION={"pool": {"min_size": 0, "max_size": 1, "timeout": 0.05}}
+    )
+    use_pool(driver, HangingPool(), max_size=1)
+    outcome = await borrow_error(driver)
+    error = outcome.error
     cause = None if error is None else error.__cause__
     return StaleTimeoutOutcome(error, cause, stale)
 

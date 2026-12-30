@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=3a89bdc63754 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=3762fcc1b3fb -->
 # Instalação e configuração
 
 ## Instalação
@@ -176,7 +176,9 @@ chega ao chamador quando acontece, como o mesmo objeto de erro: um `OSError`, um
 um erro da biblioteca do banco de dados não é traduzido e não é uma conexão perdida. Um `CancelledError`
 que a função lança enquanto a tarefa em si não foi cancelada é lançado como um `OperationalError` com o
 `CancelledError` como causa (na inicialização ou no empréstimo de um pool do PostgreSQL, como causa do `PoolTimeout`),
-então não cancela o chamador. O erro guardado
+então não cancela o chamador. No sentido inverso, uma função que captura um cancelamento e devolve uma senha não o
+desfaz: a chamada expirou, ou o chamador dela está cancelado, do mesmo jeito. Fechar um pool do PostgreSQL cancela as
+chamadas em andamento. O erro guardado
 para o PostgreSQL é limpo no próximo sucesso e em `close()`.
 
 No MySQL e no MariaDB a senha devolvida precisa caber em `latin1`: qualquer outro texto lança um `ValueError`
@@ -185,14 +187,14 @@ que nomeia a função e `latin1`, nunca o valor.
 A senha não está em nenhum `repr()` de uma configuração, e o Asyncopation não registra no log nem o resultado nem
 os argumentos de uma conexão. O erro de uma função de senha aparece em uma mensagem de log apenas pelo nome da sua
 classe: o próprio Asyncopation, um hook `on_commit()` robusto, o armazenamento de sessões e os loggers de
-requisições, de segurança, de despacho e de tarefas do Django mostram apenas a classe. Um logger do próprio projeto que registra a exceção em si não é coberto. Para cobrir loggers
-`django.security.<class>` criados depois da inicialização, o filtro envolve a fábrica de registros `logging` de
+requisições, de segurança, de despacho e de tarefas do Django mostram apenas a classe. Um logger do próprio projeto que registra a exceção em si não é coberto. O filtro desses loggers só é instalado quando um banco de dados tem uma função de senha. Para cobrir loggers
+`django.security.<class>` criados depois da inicialização, ele envolve a fábrica de registros `logging` de
 todo o processo e `makeLogRecord`; um projeto que substitui qualquer uma das duas pode chamar `configure()` de novo antes de `setup()`.
 
 Uma configuração recusada lança `ImproperlyConfigured`: uma função síncrona, um caminho com pontos,
 `pool` em `ASYNCOPATION` no PostgreSQL (o pool fica em `OPTIONS["pool"]`),
 `OPTIONS["password_creator"]` ao lado da função no MySQL e no MariaDB, `OPTIONS["access_token"]`
-ao lado dela no Oracle, e no Oracle um string de conexão `NAME` que contém credenciais (`user/password@...`; quando `USER` está vazio, também `user/password` ou `host:1521/service`), ou um `USER` vazio, ao lado dela: coloque o usuário em `USER` e o endereço em `NAME` (com `USER` definido, `host/service`, `host:1521/service` e `//host/service` são endereços; uma URL com esquema ou `//` inicial cujo valor da consulta contém `@`, como `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, é aceita, assim como um descritor de conexão válido). Um resultado que não é um `str` lança `TypeError` quando a função é chamada, com o nome
+ao lado dela no Oracle, e no Oracle um string de conexão `NAME` que contém credenciais (`user/password@...`; quando `USER` está vazio, também `user/password` ou `host:1521/service`), ou um `USER` vazio, ao lado dela: coloque o usuário em `USER` e o endereço em `NAME` (com `USER` definido, `host/service`, `host:1521/service` e `//host/service` são endereços; uma URL com `tcp://`, `tcps://` ou `//` inicial cujo valor da consulta contém `@`, como `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, é aceita, assim como um descritor de conexão válido). Um resultado que não é um `str` lança `TypeError` quando a função é chamada, com o nome
 da função e o tipo do resultado na mensagem, e nunca o seu valor.
 
 ### Um cache de tokens

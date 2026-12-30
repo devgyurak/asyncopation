@@ -15,7 +15,6 @@ import inspect
 import types
 from collections import UserDict, UserList, deque
 from collections.abc import Callable, ItemsView, KeysView, Mapping, ValuesView
-from contextvars import ContextVar
 from types import MappingProxyType
 from typing import Any, NoReturn
 
@@ -24,29 +23,42 @@ from django.core.exceptions import ImproperlyConfigured
 __all__ = [
     "PasswordCallError",
     "PasswordFunction",
+    "any_failure",
     "check_password_function",
+    "interrupted_call",
     "is_generated_timeout",
     "is_password_error",
     "password_error",
     "password_error_summary",
     "raise_password_error",
-    "take_password_timeout_error",
 ]
 
 _MARK = "_asyncopation_password_error"
 _TIMEOUT_MARK = "_asyncopation_password_generated_timeout"
+_INTERRUPTED = "_asyncopation_password_interrupted"  # on the CancelledError of an outer deadline
+
+_failures = False  # whether a call of any password function has failed in this process
+
+
+def any_failure() -> bool:
+    """Whether a password function has failed since the process started: before that no log record
+    can carry such an error, and the log filter has nothing to look for."""
+    return _failures
+
+
+def _mark(error: BaseException, *marks: str) -> None:
+    global _failures
+    _failures = True
+    with contextlib.suppress(AttributeError, TypeError):
+        for mark in marks:
+            object.__setattr__(error, mark, True)
 
 
 def _has_mark(error: BaseException, mark: str = _MARK) -> bool:
     try:
-        return bool(getattr(error, mark, False))
+        return getattr(error, mark, False) is True  # a proxy may have an answer for every name
     except Exception:
         return False
-
-
-_CANCELLED_TIMEOUT: ContextVar[TimeoutError | None] = ContextVar(
-    "asyncopation_password_timeout", default=None
-)
 
 
 class PasswordCallError(Exception):
@@ -142,6 +154,8 @@ class PasswordFunction:
         self._last_error: BaseException | None = None
         self._generation = 0
         self._active: dict[int, int] = {}
+        self._deadlines: set[asyncio.Timeout] = set()  # of the calls under way
+        self._stopped = False
 
     @property
     def last_error(self) -> BaseException | None:
@@ -159,9 +173,15 @@ class PasswordFunction:
             f"the password function {self._name} for {self.alias!r} was still running when the "
             f"timeout of {seconds:g} seconds expired"
         )
-        with contextlib.suppress(AttributeError, TypeError):
-            object.__setattr__(error, _MARK, True)
-            object.__setattr__(error, _TIMEOUT_MARK, True)
+        _mark(error, _MARK, _TIMEOUT_MARK)
+        return error
+
+    def _stopped_error(self) -> RuntimeError:
+        error = RuntimeError(
+            f"the connection pool of {self.alias!r} was closed before the password function "
+            f"{self._name} gave a password"
+        )
+        _mark(error, _MARK)
         return error
 
     def borrow_timeout_cause(self) -> BaseException | None:
@@ -187,10 +207,9 @@ class PasswordFunction:
         self._generation += 1
 
     def _remember(self, error: BaseException, generation: int) -> None:
-        with contextlib.suppress(AttributeError, TypeError):
-            object.__setattr__(error, _MARK, True)
+        _mark(error, _MARK)
         if self._remember_errors:
-            # The stored error keeps no frames (ADR-0027 Decision 5), nor its cause/context chain.
+            # The stored error keeps no frames (ADR-0027 Decision 5), nor do the errors it holds.
             pending: list[BaseException] = [error]
             seen: set[int] = set()
             while pending:
@@ -200,69 +219,98 @@ class PasswordFunction:
                 seen.add(id(current))
                 current.with_traceback(None)
                 pending.extend(
-                    item for item in (current.__cause__, current.__context__) if item is not None
+                    item
+                    for item in (current.__cause__, current.__context__, *current.args)
+                    if isinstance(item, BaseException)
                 )
                 if isinstance(current, BaseExceptionGroup):
                     pending.extend(current.exceptions)
             if generation == self._generation:
                 self._last_error = error
 
+    def stop(self) -> None:
+        """Forget as :meth:`forget` does, end the calls under way and refuse new ones: the pool closes.
+
+        A call ends as at its deadline, so it is the function that is cancelled and not the task
+        that called it (a worker of the pool, which has to finish by itself).
+        """
+        self.forget()
+        self._stopped = True
+        now = asyncio.get_running_loop().time()
+        for deadline in self._deadlines:
+            if not deadline.expired():
+                deadline.reschedule(now)
+
+    def _failed(self, error: BaseException, generation: int) -> PasswordCallError:
+        self._remember(error, generation)
+        return PasswordCallError(error)
+
     async def __call__(self) -> str:
         generation = self._generation
-        _CANCELLED_TIMEOUT.set(None)
-        current_task = asyncio.current_task()
-        initial_cancelling = current_task.cancelling() if current_task is not None else 0
-        if initial_cancelling:
+        if self._stopped:
+            raise PasswordCallError(self._stopped_error())
+        task = asyncio.current_task()
+        cancelled_before = task.cancelling() if task is not None else 0
+        if cancelled_before:
             await asyncio.sleep(0)
         deadline = asyncio.timeout(self.timeout)
+        result: Any = None
+        failure: BaseException | None = None
         try:
-            async with deadline:
-                self._active[generation] = self._active.get(generation, 0) + 1
-                try:
-                    result = await self.function(self.alias)
-                finally:
-                    remaining = self._active[generation] - 1
-                    if remaining:
-                        self._active[generation] = remaining
-                    else:
-                        del self._active[generation]
-        except TimeoutError as exc:
-            error: Exception = self.timeout_error() if deadline.expired() else exc
             try:
-                self._remember(error, generation)
-                raise PasswordCallError(error) from None
-            finally:
-                del error, exc
-        except asyncio.CancelledError as exc:
-            task = asyncio.current_task()
-            cancelling = task.cancelling() if task is not None else 0
-            if cancelling > initial_cancelling:
-                _CANCELLED_TIMEOUT.set(self.timeout_error())
-                raise
-            self._remember(exc, generation)
-            raise PasswordCallError(exc) from None
-        except Exception as exc:
-            self._remember(exc, generation)
-            raise PasswordCallError(exc) from None
+                async with deadline:
+                    self._active[generation] = self._active.get(generation, 0) + 1
+                    self._deadlines.add(deadline)
+                    try:
+                        result = await self.function(self.alias)
+                    finally:
+                        self._deadlines.discard(deadline)
+                        remaining = self._active[generation] - 1
+                        if remaining:
+                            self._active[generation] = remaining
+                        else:
+                            del self._active[generation]
+            except (Exception, asyncio.CancelledError) as exc:
+                failure = exc
+            # First what happened to the call, then what the function made of it: it may catch the
+            # cancellation and return a password, or raise an error of its own.
+            if task is not None and task.cancelling() > cancelled_before:
+                if not isinstance(failure, asyncio.CancelledError):
+                    failure = asyncio.CancelledError()
+                    try:
+                        await asyncio.sleep(0)  # a cancel that was not delivered yet is raised here
+                    except asyncio.CancelledError as exc:
+                        failure = exc
+                with contextlib.suppress(AttributeError, TypeError):
+                    object.__setattr__(failure, _INTERRUPTED, self.timeout_error())
+                raise failure
+            if deadline.expired():
+                failure = self._stopped_error() if self._stopped else self.timeout_error()
+            elif failure is None:
+                failure = self._refused(result)
+            if failure is not None:
+                raise self._failed(failure, generation) from None
+            if generation == self._generation:
+                self._last_error = None
+            return result
+        finally:
+            del failure, result
+
+    def _refused(self, result: Any) -> Exception | None:
+        """What is wrong with a result of the function; never says the value."""
         if not isinstance(result, str):
-            error = TypeError(
+            return TypeError(
                 f"the password function {self._name} must return str, got {type(result).__name__}"
             )
-            self._remember(error, generation)
-            raise PasswordCallError(error) from None
         if self._encoding is not None:
             try:
                 result.encode(self._encoding)
             except UnicodeEncodeError:
-                error = ValueError(
+                return ValueError(
                     f"the password function {self._name} returned text that cannot be encoded as "
                     f"{self._encoding}"
                 )
-                self._remember(error, generation)
-                raise PasswordCallError(error) from None
-        if generation == self._generation:
-            self._last_error = None
-        return result
+        return None
 
 
 def password_error(exc: BaseException) -> BaseException | None:
@@ -309,12 +357,18 @@ def raise_password_error(error: BaseException) -> NoReturn:
         del error, cause, context, suppressed
 
 
-def take_password_timeout_error() -> TimeoutError | None:
-    """The named timeout of a password call that an outer deadline cancelled, once."""
-    error = _CANCELLED_TIMEOUT.get()
-    if error is not None:
-        _CANCELLED_TIMEOUT.set(None)
-    return error
+def interrupted_call(exc: BaseException) -> TimeoutError | None:
+    """The named timeout of the password call that ``exc``, the ``TimeoutError`` of an outer deadline,
+    interrupted. The ``CancelledError`` behind ``exc`` carries it, so a borrow pays nothing for it."""
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        error = getattr(current, _INTERRUPTED, None)
+        if isinstance(error, TimeoutError):
+            return error
+        seen.add(id(current))
+        current = current.__cause__  # `asyncio.timeout()` raises from the cancellation
+    return None
 
 
 def _password_failure(exc: BaseException) -> BaseException | None:

@@ -7,6 +7,7 @@ is imported here.
 from __future__ import annotations
 
 import functools
+import traceback
 from types import ModuleType
 from typing import NoReturn
 
@@ -75,6 +76,26 @@ def raise_as(exc: BaseException, mapped: BaseException | None) -> NoReturn:
         raise mapped from exc
     finally:
         del exc, mapped
+
+
+def clear_frames(exc: BaseException) -> None:
+    """Empty the finished frames below the caller's in the traceback of ``exc`` and of its causes.
+
+    For the ``except`` clause around a library's ``connect()``: its frames hold the password, and an
+    error report of Django (``ADMINS``) shows the variables of every frame. The context is left
+    alone: it may be an error that the project was handling.
+    """
+    seen: set[int] = set()
+    below = None if exc.__traceback__ is None else exc.__traceback__.tb_next
+    current: BaseException | None = exc
+    try:
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            traceback.clear_frames(below)
+            current = current.__cause__
+            below = None if current is None else current.__traceback__
+    finally:
+        del exc, current, below
 
 
 def raise_mapped(exc: BaseException, dbapi: ModuleType) -> NoReturn:

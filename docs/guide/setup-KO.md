@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=3a89bdc63754 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=3762fcc1b3fb -->
 # 설정
 
 ## 설치
@@ -155,7 +155,8 @@ async 함수만 받는다. `async def`이거나 `__call__`이 async인 객체이
 일어나는 즉시 같은 오류 객체로 호출자에게 전달된다: `OSError`, `TimeoutError`, 데이터베이스 라이브러리의
 오류는 변환되지 않으며 끊긴 연결이 아니다. 함수가 작업 자체는 취소되지 않았는데 내는 `CancelledError`는
 `CancelledError`를 원인으로 한 `OperationalError`로 난다(PostgreSQL 풀의 시작이나 빌릴 때는 `PoolTimeout`의 원인으로),
-그래서 호출자를 취소하지 않는다. PostgreSQL을 위해 저장한 오류는 다음 성공과 `close()`에서
+그래서 호출자를 취소하지 않는다. 반대로 함수가 취소를 잡고 비밀번호를 돌려주어도 취소는 없던 일이 되지 않는다. 그래도 호출은 시간이 초과된 것이고,
+호출자는 취소된 것이다. PostgreSQL 풀을 닫으면 진행 중인 호출이 취소된다. PostgreSQL을 위해 저장한 오류는 다음 성공과 `close()`에서
 지워진다.
 
 MySQL과 MariaDB에서는 반환된 비밀번호가 `latin1`에 들어맞아야 한다. 다른 텍스트는 함수와 `latin1`을
@@ -163,14 +164,14 @@ MySQL과 MariaDB에서는 반환된 비밀번호가 `latin1`에 들어맞아야 
 
 비밀번호는 설정의 어떤 `repr()`에도 없고, Asyncopation은 연결의 결과나 인자를 로그에 남기지 않는다.
 비밀번호 함수의 오류는 로그 메시지에 클래스 이름으로만 나타난다. Asyncopation 자체, `robust=True`인 `on_commit()` 훅,
-세션 저장소, Django의 요청, 보안, 디스패치 및 작업 로거 모두 클래스만 보여 준다. 예외 자체를 로그에 남기는 프로젝트 자체 로거는 다루지 않는다. 시작 후에 생성되는
+세션 저장소, Django의 요청, 보안, 디스패치 및 작업 로거 모두 클래스만 보여 준다. 예외 자체를 로그에 남기는 프로젝트 자체 로거는 다루지 않는다. 이 로거들의 필터는 비밀번호 함수가 있는 데이터베이스가 있을 때만 설치된다. 시작 후에 생성되는
 `django.security.<class>` 로거까지 다루려고 필터는 프로세스 전역의 `logging` 레코드 팩터리와 `makeLogRecord`를 감싼다.
 둘 중 하나를 바꾸는 프로젝트는 `setup()` 전에 `configure()`를 다시 부르면 된다.
 
 거부되는 설정은 `ImproperlyConfigured`를 낸다. 동기 함수, 점으로 구분한 경로,
 PostgreSQL의 `ASYNCOPATION`에 있는 `pool`(풀은 `OPTIONS["pool"]`에 남는다), MySQL과 MariaDB에서 함수와 함께
 쓰는 `OPTIONS["password_creator"]`, Oracle에서 함수와 함께 쓰는 `OPTIONS["access_token"]`, 그리고 Oracle에서
-함수와 함께 쓰는 자격 증명(`user/password@...`, `USER`가 비어 있으면 `user/password`나 `host:1521/service`도 포함)을 담은 `NAME` 연결 문자열, 또는 빈 `USER`다: 사용자는 `USER`에, 주소는 `NAME`에 둔다(`USER`가 설정돼 있으면 `host/service`, `host:1521/service`, `//host/service`는 주소다. 스킴이나 앞의 `//`가 있고 쿼리 값에 `@`가 있는 URL, 예를 들어 `tcps://h/s?ssl_server_cert_dn="CN=a@b"`도 받으며, 올바른 연결 설명자도 받는다). `str`이 아닌 결과는
+함수와 함께 쓰는 자격 증명(`user/password@...`, `USER`가 비어 있으면 `user/password`나 `host:1521/service`도 포함)을 담은 `NAME` 연결 문자열, 또는 빈 `USER`다: 사용자는 `USER`에, 주소는 `NAME`에 둔다(`USER`가 설정돼 있으면 `host/service`, `host:1521/service`, `//host/service`는 주소다. `tcp://`, `tcps://` 또는 `//`로 시작하고 쿼리 값에 `@`가 있는 URL, 예를 들어 `tcps://h/s?ssl_server_cert_dn="CN=a@b"`도 받으며, 올바른 연결 설명자도 받는다). `str`이 아닌 결과는
 함수를 부를 때 `TypeError`를 내며, 메시지에 함수의 이름과 결과의 타입이 있고 결과 값은 결코 없다.
 
 ### 토큰 캐시

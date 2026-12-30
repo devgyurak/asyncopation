@@ -86,3 +86,8 @@ views keep using Django's connection, in a thread when called from async code. S
   `kill_on_cancel` ([MySQL](mysql.md)). On Oracle a statement that waits for a lock goes on too ([Oracle](oracle.md#cancelled-statements)).
 - Django's deprecation warnings can point at a file of Asyncopation instead of yours
   ([reading](reading.md)).
+- Changing passwords: `DATABASES[alias]["ASYNCOPATION"]["password"]` takes an async function for
+  Asyncopation's connections; Django's own connections need a backend subclass in `ENGINE` and
+  `ASYNCOPATION["engine"]`. Packages that read their own keys from `OPTIONS`, such as
+  django-iam-dbauth, cannot be used on the same alias, and the IAM example was not tested against a
+  real RDS instance ([setup](setup.md#passwords-from-a-function)).

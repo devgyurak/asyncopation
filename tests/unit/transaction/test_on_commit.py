@@ -8,6 +8,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError
 
 from asyncopation.transaction import async_atomic, on_commit
+from tests.support.passwords import marked_password_error
 from tests.support.transaction.unit_atomic import kinds
 from tests.support.transaction.unit_entry import (
     hooks_of_a_block_on_another_alias,
@@ -35,6 +36,7 @@ from tests.support.transaction.unit_hooks import (
     observing_hook,
     on_commit_records,
     on_commit_with_an_open_stream,
+    password_failing_hook,
     registering_hook,
 )
 from tests.support.transaction.unit_script import raised_by
@@ -107,6 +109,28 @@ async def test_a_failing_robust_callback_outside_a_block_is_logged_like_django(
             RUN_NOW_MESSAGE,
             f"Error calling {name} in on_commit() (boom).",
             True,
+        )
+    ]
+
+
+async def test_a_robust_callback_with_a_password_error_logs_only_its_class(execenv, caplog):
+    # given
+    capture_django_logger(caplog)
+    error = await marked_password_error("token-secret-value")
+    # when
+    await on_commit(password_failing_hook(error), robust=True)
+    # then
+    records = on_commit_records(caplog)
+    text = f"{records!r}\n{caplog.text}"
+    assert "token-secret-value" not in text
+    assert records == [
+        (
+            DJANGO_LOGGER,
+            "ERROR",
+            RUN_NOW_MESSAGE,
+            "Error calling password_failing_hook.<locals>.hook in on_commit() "
+            "(the password function failed with ValueError).",
+            False,
         )
     ]
 

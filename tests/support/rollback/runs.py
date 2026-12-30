@@ -40,6 +40,12 @@ class Report:
     outcomes: dict[str, str] = field(default_factory=dict)
     output: str = ""
 
+    def problems(self) -> dict[str, str]:
+        """The outcomes that are neither ``passed`` nor ``skipped``."""
+        return {
+            name: text for name, text in self.outcomes.items() if text not in ("passed", "skipped")
+        }
+
     def of(self, name: str) -> str:
         assert name in self.outcomes, (name, self.outcomes, self.output)
         return self.outcomes[name]
@@ -79,6 +85,21 @@ def run_with_django(tmp_path: Path, *classes: str, processes: int = 0) -> Report
     report = tmp_path / "report.json"
     labels = [f"{CASES}.{name}" for name in classes or IN_ORDER]
     output = _run(["-m", "tests.support.rollback.django_run", str(report), str(processes), *labels])
+    assert report.exists(), output
+    return Report(json.loads(report.read_text()), output)
+
+
+def run_with_django_project(tmp_path: Path, *classes: str) -> Report:
+    """Run the sample cases with ``tests.support.project_settings`` (ADR-0027 Decision 11)."""
+    report = tmp_path / "project-report.json"
+    labels = [f"{CASES}.{name}" for name in classes or ("Passing",)]
+    output = _run(
+        ["-m", "tests.support.rollback.django_run", str(report), "0", *labels],
+        **{
+            "DJANGO_SETTINGS_MODULE": "tests.support.project_settings",
+            "ASYNCOPATION_PROJECT_BASE_SETTINGS": settings.SETTINGS_MODULE,
+        },
+    )
     assert report.exists(), output
     return Report(json.loads(report.read_text()), output)
 

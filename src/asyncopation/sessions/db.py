@@ -29,6 +29,7 @@ from asyncopation._django.sessions import (
 )
 from asyncopation.connection.django_guard import refuse_session_use
 from asyncopation.deletion import adelete
+from asyncopation.drivers import passwords
 from asyncopation.query import aq
 from asyncopation.transaction import async_atomic
 from asyncopation.writes import asave
@@ -60,7 +61,8 @@ class SessionStore(DjangoSessionStore):
         except (self.model.DoesNotExist, SuspiciousOperation) as e:
             if isinstance(e, SuspiciousOperation):
                 logger = logging.getLogger(f"django.security.{e.__class__.__name__}")
-                logger.warning(str(e))
+                summary = passwords.password_error_summary(e)
+                logger.warning(summary if summary is not None else str(e))
             self._session_key = None
 
     async def aexists(self, session_key: str) -> bool:

@@ -692,6 +692,9 @@ REUSED: Pins = {
         "dd7da63aba08f7a7",
         # Django main, reviewed 2026-12-27: None in the list also means `IS NULL`; such a list is refused.
         "55943b592977d4b7",
+        # Django main, reviewed 2026-12-31 (main at 448beca884b5): the same for a list with unhashable items, whose None
+        # was dropped without `rhs_contains_none` before; such a list is refused through the flag now, too.
+        "f2d77a02a6ec6233",
     ),
     ("db/models/lookups.py", "IsNull"): ("e9180bfcdcd90af8",),
     ("db/models/lookups.py", "IExact"): ("9327488950d4f12c",),

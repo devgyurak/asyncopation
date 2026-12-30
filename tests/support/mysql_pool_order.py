@@ -26,14 +26,19 @@ type Start = Callable[..., asyncio.Task[None]]
 
 
 async def open_driver(
-    *, size: int = 1, idle: int | None = None, wait: float = 30.0, health_checks: bool = False
+    *,
+    size: int = 1,
+    idle: int | None = None,
+    wait: float = 30.0,
+    health_checks: bool = False,
+    min_size: int = 1,
 ) -> Any:
     """An open driver that may have ``size`` connections, ``idle`` of them (default: all) open; only the
     connecting is faked."""
     driver = offline_my_driver(
         None,
         CONN_HEALTH_CHECKS=health_checks,
-        ASYNCOPATION={"pool": {"min_size": 1, "max_size": size, "timeout": wait}},
+        ASYNCOPATION={"pool": {"min_size": min_size, "max_size": size, "timeout": wait}},
     )
     await _open(driver, size, size if idle is None else idle)
     return driver
@@ -149,7 +154,11 @@ async def borrow_after_one_that_failed(step: str) -> AfterAFailure:
     """The only connection's borrow fails in one ``step``: opening a connection (``connect``), a health check that
     is cancelled (``ping``), the reset when it goes back (``reset``), or the pool taking it back (``give-back``).
     The borrow after it, and whether the driver still serves in order."""
-    driver = await open_driver(idle=0 if step == "connect" else 1, health_checks=step == "ping")
+    driver = await open_driver(
+        idle=0 if step == "connect" else 1,
+        health_checks=step == "ping",
+        min_size=0 if step == "connect" else 1,
+    )
     pool = driver._pool
     broken = OSError(step)
     served: list[Any] = []

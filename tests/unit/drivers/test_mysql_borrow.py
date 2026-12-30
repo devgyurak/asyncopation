@@ -1,12 +1,18 @@
 """`MySQLDriver.connection()` against a fake pool: health checks, a closing pool, pool kwargs."""
 
+import asyncio
+
 from django.db import OperationalError
 
 from tests.support.mysql_fakes import (
     acquire_error_when_the_pool_is_closing,
     borrow_past_a_dead_idle_connection,
+    borrow_timeout_with_stale_password_diagnostic,
     borrow_with_a_cancelled_ping,
+    cancel_during_pool_drain_cleanup,
+    close_stuck_pool,
     create_pool_kwargs,
+    open_and_fill,
     open_with_server_version,
 )
 
@@ -66,7 +72,42 @@ async def test_max_idle_reaches_asyncmy_as_pool_recycle():
     kwargs = await create_pool_kwargs({"max_idle": 600, "min_size": 2, "max_size": 5})
     # then
     assert kwargs["pool_recycle"] == 600
-    assert (kwargs["minsize"], kwargs["maxsize"]) == (2, 5)
+    assert (kwargs["minsize"], kwargs["maxsize"]) == (0, 5)
+
+
+async def test_min_size_connections_are_filled_after_the_empty_pool_is_created():
+    # when
+    outcome = await open_and_fill()
+    # then
+    assert outcome.error is None
+    assert outcome.create_minsize == 0
+    assert outcome.pool_minsize == 2
+    assert outcome.filled == [2]
+    assert outcome.driver_open is True
+
+
+async def test_a_failed_warm_up_closes_the_pool_and_raises_the_function_s_error():
+    # given
+    from asyncopation.drivers.passwords import PasswordCallError
+
+    expected = ValueError("the token service did not answer")
+    # when
+    outcome = await open_and_fill(PasswordCallError(expected))
+    # then
+    assert outcome.error is expected
+    assert outcome.closed is True
+    assert outcome.waited is True
+    assert outcome.driver_open is False
+
+
+async def test_a_cancelled_warm_up_closes_the_pool():
+    # when
+    outcome = await open_and_fill(asyncio.CancelledError())
+    # then
+    assert isinstance(outcome.error, asyncio.CancelledError)
+    assert outcome.closed is True
+    assert outcome.waited is True
+    assert outcome.driver_open is False
 
 
 async def test_the_pool_runs_set_sql_auto_is_null_when_the_server_has_it_enabled():
@@ -92,3 +133,29 @@ async def test_a_server_version_that_cannot_be_parsed_creates_no_pool_and_leaves
     assert "garbage" in str(error)
     assert pool_created is False
     assert is_open is False
+
+
+async def test_a_static_borrow_timeout_does_not_use_another_alias_password_diagnostic():
+    # when
+    outcome = await borrow_timeout_with_stale_password_diagnostic()
+    # then
+    assert type(outcome.error) is OperationalError
+    assert outcome.cause is not outcome.stale
+    assert "tokens" not in str(outcome.cause)
+
+
+async def test_a_stuck_warm_up_drain_is_bounded_and_closes_connections_abruptly(monkeypatch):
+    # when
+    outcome = await close_stuck_pool(monkeypatch)
+    # then
+    assert outcome.wait_started is True
+    assert outcome.elapsed < 1.0
+    assert outcome.free_closed == [True, True]
+
+
+async def test_a_cancel_during_the_second_cleanup_loop_is_not_swallowed(monkeypatch):
+    # when
+    outcome = await cancel_during_pool_drain_cleanup(monkeypatch)
+    # then
+    assert outcome.cancelled is True
+    assert outcome.connections_closed == [True, True]

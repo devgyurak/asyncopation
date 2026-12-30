@@ -320,6 +320,7 @@ oracle = [
 ]
 postgresql = [
     { name = "psycopg", extra = ["pool"] },
+    { name = "psycopg-pool" },
 ]
 
 [package.dev-dependencies]
@@ -364,6 +365,7 @@ requires-dist = [
     { name = "django", specifier = ">=6.1.4,<6.2" },
     { name = "oracledb", marker = "extra == 'oracle'", specifier = ">=26.2,<26.3" },
     { name = "psycopg", extras = ["pool"], marker = "extra == 'postgresql'", specifier = ">=3.3" },
+    { name = "psycopg-pool", marker = "extra == 'postgresql'", specifier = ">=3.3" },
 ]
 provides-extras = ["postgresql", "mysql", "oracle"]
 

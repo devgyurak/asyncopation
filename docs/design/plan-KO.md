@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=6d4e9489768c -->
+<!-- i18n: source=docs/design/plan.md source-sha256=c3363e581a3f -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -350,7 +350,7 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] python-oracledb를 쓰는 Oracle 지원 (#157, [ADR-0024](../adr/0024-oracle-driver.md)): 컴파일 전용 wrapper(PR #163), 드라이버(PR #164), 읽기(PR #165), 쓰기(PR #166), 그리고 E2E, Oracle 21에서 밤마다 하는 실행, 가이드, 벤치마크(PR #167)
 - [x] 롤백하는 테스트: `RollbackTestCase`와 `rolled_back()` (#158, PR #168, [ADR-0025](../adr/0025-test-rollback.md))
 - [x] Asyncopation 연결을 쓰는 인증과 DB 세션 (#159, [ADR-0026](../adr/0026-authentication-and-sessions.md)): 세션과 그 미들웨어는 PR #171, 백엔드와 `alogin()`은 PR #173
-- [ ] 바뀌는 데이터베이스 비밀번호 (#160)
+- [x] 바뀌는 데이터베이스 비밀번호 (#160, [ADR-0027](../adr/0027-changing-database-passwords.md))
 
 ---
 

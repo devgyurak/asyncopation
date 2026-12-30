@@ -132,8 +132,8 @@ def tracked_oracle_sessions() -> Generator[list[tuple[int, int]]]:
     real = OracleDriver._connect
     seen: list[tuple[int, int]] = []
 
-    async def recording(driver: OracleDriver) -> Any:
-        session = await real(driver)
+    async def recording(driver: OracleDriver, password: Any) -> Any:
+        session = await real(driver, password)
         seen.append((session.raw.session_id, session.raw.serial_num))
         return session
 

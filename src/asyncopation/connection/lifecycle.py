@@ -19,8 +19,10 @@ from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation._django.connections import configured_databases
 from asyncopation.connection import engines, registry
+from asyncopation.connection.password_logs import install_for
 from asyncopation.connection.registry import AliasConfig
 from asyncopation.drivers.base import AsyncDriver
+from asyncopation.drivers.errors import clear_library_frames
 
 logger = logging.getLogger("asyncopation.connection")
 
@@ -62,8 +64,13 @@ def configure() -> None:
         )
     use_tz, time_zone = bool(settings.USE_TZ), str(settings.TIME_ZONE)
     new: dict[str, AliasConfig] = {}
-    for alias, settings_dict in configured_databases().items():
-        new[alias] = _prepare(alias, settings_dict, use_tz, time_zone)
+    databases = configured_databases()
+    install_for(databases.values())
+    for alias, settings_dict in databases.items():
+        new[alias] = config = _prepare(alias, settings_dict, use_tz, time_zone)
+        if config.error is not None:
+            # It is raised at the first open, and an error report shows the settings in our frames.
+            clear_library_frames(config.error, "asyncopation")
     registry.set_configs(new)
 
 
@@ -78,16 +85,19 @@ def configure_if_changed() -> None:
 def _prepare(
     alias: str, settings_dict: dict[str, Any], use_tz: bool, time_zone: str
 ) -> AliasConfig:
-    name = settings_dict["ENGINE"]
-    factory = engines.FACTORIES.get(name)
-    if factory is None:
-        return AliasConfig(name, settings_dict, use_tz, time_zone)
+    raw_name = settings_dict["ENGINE"]
+    canonical = raw_name
     try:
+        name = engines.resolve_engine(alias, raw_name, settings_dict.get("ASYNCOPATION"))
+        canonical = name
+        factory = engines.FACTORIES.get(name)
+        if factory is None:
+            return AliasConfig(raw_name, settings_dict, use_tz, time_zone)
         engine = factory()
         driver_factory = engine.prepare(alias, settings_dict, use_tz=use_tz, time_zone=time_zone)
     except Exception as exc:  # whatever is wrong with this alias must not break the others
         logger.warning("asyncopation: database %r cannot be prepared: %s", alias, exc)
-        return AliasConfig(name, settings_dict, use_tz, time_zone, error=exc)
+        return AliasConfig(canonical, settings_dict, use_tz, time_zone, error=exc)
     return AliasConfig(name, settings_dict, use_tz, time_zone, engine, driver_factory)
 
 
@@ -364,7 +374,8 @@ async def close(timeout: float = DEFAULT_CLOSE_TIMEOUT) -> None:  # noqa: ASYNC1
     still running; a driver that failed to close is raised instead (and the timeout is logged).
     Pools of other loops are not touched. An open in progress is awaited first (its
     driver is then closed, and its caller gets a ``RuntimeError``) until the timeout, then it is
-    cancelled. Overlapping ``close()`` calls are safe: each one
+    cancelled; its driver's shielded failed-startup cleanup can still outlast the timeout
+    (ADR-0004 Decision 5). Overlapping ``close()`` calls are safe: each one
     removes only the entries it began with. A pool that ``rolled_back()`` holds stays open, and is used again
     after this (ADR-0025 Decision 10).
     """
@@ -421,7 +432,9 @@ async def close_entries(
     """Close each entry's driver; one failure does not stop the rest.
 
     An open in progress gets until ``deadline`` to finish (its driver is then closed); after that
-    it is cancelled, so ``close()`` never outlasts its timeout by a hung connect.
+    it is cancelled, so a hung connect does not hold the open past its timeout. The cancelled open
+    still awaits its driver's shielded failed-startup cleanup before returning, which can outlast
+    the timeout (ADR-0004 Decision 5).
     """
     failures: list[Exception] = []
     for entry in entries:

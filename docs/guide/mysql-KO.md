@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=09aa9774cc2c -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=9b5c20bb5b3a -->
 # MySQL과 MariaDB
 
 > **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
@@ -24,7 +24,8 @@
 
 ## 드라이버와 옵션
 
-두 서버 모두 `ENGINE`은 `django.db.backends.mysql`이다. `pip install "django-asyncopation[mysql]"`은 asyncmy와, MySQL 8의
+두 서버 모두 `ENGINE`은 `django.db.backends.mysql`이거나, 이를 상속하면서 `ASYNCOPATION["engine"]`에 표준 엔진을
+적은 프로젝트 백엔드다([프로젝트의 백엔드](setup-KO.md#프로젝트의-백엔드)). `pip install "django-asyncopation[mysql]"`은 asyncmy와, MySQL 8의
 기본 `caching_sha2_password` 로그인에 필요한 `cryptography`를 설치한다.
 
 `OPTIONS`는 mysqlclient와 함께 쓰며 `asyncmy.connect`를 기준으로 검사한다. mysqlclient만 아는 키는
@@ -74,7 +75,16 @@ DATABASES = {
 | `max_idle` | 연결이 유휴 상태로 있을 수 있는 시간(초). 넘으면 새 연결로 바꾼다. PostgreSQL의 `max_lifetime` 같은 총 수명이 아니다 |
 
 위 값이 기본값이다. `CONN_HEALTH_CHECKS`를 켜면 풀이 연결을 빌려줄 때마다 ping을 보내므로 트랜잭션 밖의 쿼리마다 왕복이 한 번
-늘어난다. Django는 요청마다 한 번만 보낸다. PostgreSQL 별칭에 `ASYNCOPATION` 키를 쓰면 `ImproperlyConfigured`가 난다.
+늘어난다. Django는 요청마다 한 번만 보낸다.
+
+`ASYNCOPATION["password"]`는 풀의 모든 연결, 첫 연결, `kill_on_cancel`에 쓸 [async 비밀번호 함수](setup-KO.md#함수에서-비밀번호를-받기)를 받는다.
+`PASSWORD`와 `OPTIONS["password"]`보다 우선한다. 옆에 `OPTIONS["password_creator"]`를 두면 거부한다.
+MySQL과 MariaDB는 비밀번호를 `latin1`로 인코딩하므로 함수는 `latin1`에 맞는 텍스트를 반환해야 한다. 다른 결과는 함수와 `latin1`을 알려 주는 `ValueError`를 내며, 값은 결코 알려 주지 않는다.
+asyncmy는 풀의 lock을 잡은 채 함수를 부르므로, 느린 함수는 연결이 놀고 있을 때도 그 별칭의 모든 빌림을 늦춘다.
+함수 안의 캐시가 이를 피한다.
+비밀번호 함수를 쓰면 비밀번호를 평문으로 보내는 로그인(AWS IAM 인증)에는 위에서 설명한 대로 서버와 호스트 이름을
+검증하는 `OPTIONS["ssl"]`이 여전히 필요하다. PostgreSQL 별칭에서 `ASYNCOPATION`은 `password`와 `engine`만 받으며, 풀은
+`OPTIONS["pool"]`에 둔다.
 
 ## 취소된 문장
 

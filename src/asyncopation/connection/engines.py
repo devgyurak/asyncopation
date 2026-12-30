@@ -7,9 +7,11 @@ a MySQL-only install never imports psycopg and ``import asyncopation`` imports n
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+
+from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation.compile.server_info import ServerInfo
 from asyncopation.drivers.base import AsyncDriver
@@ -149,3 +151,41 @@ FACTORIES: dict[str, Callable[[], Engine]] = {
 }
 """Django ``ENGINE`` string -> lazy engine factory (MySQL and MariaDB share one). PostGIS needs a
 PostGIS compile wrapper first, so its ENGINE is unsupported until then."""
+
+_GIS_PREFIX = "django.contrib.gis.db.backends."
+
+
+def resolve_engine(alias: str, engine: str, asyncopation: Any) -> str:
+    """The canonical engine name for an alias (ADR-0027 Decision 11).
+
+    ``ASYNCOPATION["engine"]`` names the one of Django's three engines that a project backend in
+    ``ENGINE`` is a subclass of. Without the key ``ENGINE`` is returned unchanged. The project
+    backend is never imported or inspected; the value is trusted, and a GIS engine stays refused.
+    """
+    if asyncopation is None:
+        return engine
+    if not isinstance(asyncopation, Mapping):
+        raise ImproperlyConfigured(
+            f"DATABASES[{alias!r}]['ASYNCOPATION'] must be a mapping, not "
+            f"{type(asyncopation).__name__}."
+        )
+    if "engine" not in asyncopation:
+        return engine
+    if engine.startswith(_GIS_PREFIX):
+        raise ImproperlyConfigured(
+            f"asyncopation: ENGINE {engine!r} of {alias!r} is not supported, even with "
+            "ASYNCOPATION['engine']: the engines of django.contrib.gis need a compile wrapper of "
+            "their own."
+        )
+    declared = asyncopation["engine"]
+    if not isinstance(declared, str) or declared not in FACTORIES:
+        raise ImproperlyConfigured(
+            f"asyncopation: DATABASES[{alias!r}]['ASYNCOPATION']['engine'] must be one of "
+            f"{', '.join(sorted(FACTORIES))}; got {type(declared).__name__}."
+        )
+    if engine in FACTORIES and declared != engine:
+        raise ImproperlyConfigured(
+            f"asyncopation: DATABASES[{alias!r}]['ASYNCOPATION']['engine'] is {declared!r}, but "
+            f"ENGINE is {engine!r}."
+        )
+    return declared

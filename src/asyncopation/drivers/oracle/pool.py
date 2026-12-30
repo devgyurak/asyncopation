@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 import oracledb
 from django.db import OperationalError
 
+from asyncopation.drivers import passwords
 from asyncopation.drivers.base import PoolStats
 from asyncopation.drivers.oracle.errors import raise_translated
 from asyncopation.drivers.oracle.session import Calls, Session
@@ -74,11 +75,22 @@ class Pool:
                 self._borrowed.add(session)
         except TimeoutError as exc:
             if deadline.expired():
-                raise OperationalError(
-                    f"timed out after {config.acquire_timeout}s waiting for a connection of {config.alias!r}"
-                ) from exc
+                cause = passwords.interrupted_call(exc)
+                try:
+                    if cause is None:
+                        raise OperationalError(
+                            f"timed out after {config.acquire_timeout}s waiting for a connection "
+                            f"of {config.alias!r}"
+                        ) from exc
+                    raise OperationalError(
+                        f"timed out after {config.acquire_timeout}s waiting for a connection of "
+                        f"{config.alias!r}"
+                    ) from cause
+                finally:
+                    del cause, exc
             raise
         except Exception as exc:
+            passwords.raise_carried(exc)
             raise_translated(exc)
         finally:
             self._waiting -= 1

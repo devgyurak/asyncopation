@@ -34,7 +34,7 @@ Issues = "https://github.com/devgyurak/asyncopation/issues"
 Changelog = "https://github.com/devgyurak/asyncopation/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-postgresql = ["psycopg[pool]>=3.3"]
+postgresql = ["psycopg[pool]>=3.3", "psycopg-pool>=3.3"]
 mysql = ["asyncmy>=0.3.0,<0.4", "cryptography>=44"]
 oracle = ["oracledb>=26.2,<26.3"]
 

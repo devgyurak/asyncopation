@@ -280,6 +280,20 @@ async def temporary_login(initial_password: str = "Aopw1Pass") -> AsyncGenerator
             await admin.execute(f"DROP USER {user} CASCADE")
 
 
+def _with_its_password_functions(driver: Any) -> Any:
+    """``driver``, with every ``PasswordFunction`` it makes in ``driver.made``."""
+    make = driver._password_function
+    driver.made = []
+
+    def recording(**kwargs: Any) -> Any:
+        password = make(**kwargs)
+        driver.made.extend(() if password is None else (password,))
+        return password
+
+    driver._password_function = recording
+    return driver
+
+
 def password_driver(
     *,
     alias: str = "default",
@@ -308,7 +322,8 @@ def password_driver(
             asyncopation = dict(settings.get("ASYNCOPATION") or {})
             asyncopation["password"] = password
             settings["ASYNCOPATION"] = asyncopation
-        return PostgresDriver.from_settings(alias, settings, use_tz=True, time_zone="UTC")
+        driver = PostgresDriver.from_settings(alias, settings, use_tz=True, time_zone="UTC")
+        return _with_its_password_functions(driver)
     if VENDOR in ("mysql", "mariadb"):
         from asyncopation.drivers.mysql import MySQLDriver
 
@@ -320,7 +335,8 @@ def password_driver(
         if kill_on_cancel:
             asyncopation["kill_on_cancel"] = True
         settings["ASYNCOPATION"] = asyncopation
-        return MySQLDriver.from_settings(alias, settings, use_tz=True, time_zone="UTC")
+        driver = MySQLDriver.from_settings(alias, settings, use_tz=True, time_zone="UTC")
+        return _with_its_password_functions(driver)
     from asyncopation.drivers.oracle import OracleDriver
 
     asyncopation = dict(settings.get("ASYNCOPATION") or {})
@@ -709,9 +725,12 @@ async def cancel_open_call(driver: Any, recorder: RecordingPassword) -> CancelOp
 
 
 def stored_password_error(driver: Any) -> BaseException | None:
-    """The last error kept by the PostgreSQL driver (None when nothing is stored)."""
-    password = getattr(driver, "_password", None)
-    return None if password is None else password.last_error
+    """The last error kept by a caller of the password function that ``password_driver()``'s driver
+    has made, also while it opens and after it was closed (None when none keeps one)."""
+    return next(
+        (made.last_error for made in getattr(driver, "made", ()) if made.last_error is not None),
+        None,
+    )
 
 
 def shorten_pool_wait(monkeypatch: Any, seconds: float = 0.2) -> None:

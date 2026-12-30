@@ -317,23 +317,38 @@ def _no_record() -> logging.LogRecord | None:
 
 
 _last: Callable[[], logging.LogRecord | None] = _no_record  # the last record that was searched
+_last_state: tuple[int, ...] = ()  # and what it held then
+
+
+def _state(record: logging.LogRecord) -> tuple[int, ...]:
+    """What :func:`_exceptions` reads, by ``id()``: a reference would keep the arguments and frames."""
+    return id(record.exc_info), id(record.msg), id(record.args)
 
 
 class PasswordErrorLogFilter(logging.Filter):
     """Replace a password-function exception in a log record by its safe summary."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        global _last
         if not passwords.any_failure():
             return True
-        if _last() is record and _is_ours(logging.getLogRecordFactory()):
-            return True  # searched by our record factory, and no other one has added to it since
+        if (
+            _last() is record
+            and _last_state == _state(record)
+            and _is_ours(logging.getLogRecordFactory())
+        ):
+            return True  # searched by our record factory, and nothing has added to it since
+        return self.search(record)
+
+    def search(self, record: logging.LogRecord) -> bool:
+        """The factories always search: one of another library may stand between two of ours."""
+        global _last, _last_state
         try:
             return self._filter(record)
         except Exception:
             return True
         finally:
             _last = weakref.ref(record)
+            _last_state = _state(record)
 
     @staticmethod
     def _fail_closed(record: logging.LogRecord, lowered: list[tuple[BaseException, str]]) -> None:
@@ -419,7 +434,7 @@ def _is_covered(name: object) -> bool:
 
 def _filtered(record: logging.LogRecord) -> logging.LogRecord:
     if passwords.any_failure() and _is_covered(record.name):
-        _FILTER.filter(record)
+        _FILTER.search(record)
     return record
 
 

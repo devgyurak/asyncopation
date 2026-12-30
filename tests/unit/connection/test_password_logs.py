@@ -17,6 +17,7 @@ from tests.support.password_calls import (
     CountingUserDict,
     UnhashableFactory,
     depth_after_borrowed_factories,
+    error_adding_filter,
     factory_that_adds,
     observer_that_fails_beside,
     plain_logging,
@@ -825,15 +826,32 @@ def test_a_record_factory_that_cannot_be_hashed_is_wrapped():
     assert factory.made == 1
 
 
-async def test_what_another_factory_adds_to_a_record_is_searched_too(caplog):
+@pytest.mark.parametrize(
+    ("name", "ours_around"),
+    [("django.request", False), ("django.request", True), ("django.request.child", True)],
+)
+async def test_what_another_factory_adds_to_a_record_is_searched_too(name, ours_around, caplog):
     # given: the factory of a library calls ours and then changes the record
     install_password_log_filter()
     error = await marked_password_error("token-secret-added")
     # when
-    with factory_that_adds(error):
-        logging.getLogger("django.request").error("failed")
+    with factory_that_adds(error, ours_around=ours_around):
+        logging.getLogger(name).error("failed")
     # then
     assert "token-secret-added" not in caplog.text
+    assert "the password function failed with ValueError" in caplog.text
+
+
+async def test_what_an_earlier_filter_adds_to_a_record_is_searched_too(caplog, monkeypatch):
+    # given: a filter of the project that runs before ours
+    install_password_log_filter()
+    logger = logging.getLogger("django.request")
+    adding = error_adding_filter(await marked_password_error("token-secret-filter"))
+    monkeypatch.setattr(logger, "filters", [adding, *logger.filters])
+    # when
+    logger.error("failed")
+    # then
+    assert "token-secret-filter" not in caplog.text
     assert "the password function failed with ValueError" in caplog.text
 
 

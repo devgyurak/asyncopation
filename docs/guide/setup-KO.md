@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=cb88ff3f19b9 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=9b436c247dae -->
 # 설정
 
 ## 설치
@@ -298,8 +298,9 @@ Django의 PostgreSQL 풀(`OPTIONS["pool"]`)에서는 Django가 풀을 만들 때
 - 함수는 자기 비밀번호를 주는 데이터베이스를 쿼리하면 안 된다. Oracle의 `access_token`(OAuth 및 OCI 토큰)과
   인증서나 사용자 이름처럼 바뀌는 다른 인자는 지원하지 않는다.
 - MySQL과 MariaDB에서 asyncmy는 풀의 lock을 잡은 채 함수를 부르므로, 느린 함수는 연결이 놀고 있을
-  때도 그 별칭의 모든 빌림을 막는다. 함수 안의 캐시가 이를 피한다. 빌림이 함수를 기다리는 동안 실행된
-  `close()`는 그 호출을 취소하고, 빌림은 `OperationalError`를 받는다.
-- 취소된 뒤 정리에 오래 걸리는 함수가 있으면 `close()`가 기다린다. PostgreSQL에서는 최대 5초를 기다리며,
+  때도 그 별칭의 모든 빌림을 막는다. 함수 안의 캐시가 이를 피한다. 어느 데이터베이스에서든 `close()`는
+  함수를 기다리는 빌림에 자기 `timeout`(기본 10초)만큼 시간을 준 뒤 그 호출을 취소한다. 그러면 빌림은 `OperationalError`를
+  받고, `close()`는 `TimeoutError`를 낸다.
+- 취소된 뒤 정리에 오래 걸리는 함수가 있으면 `close()`가 더 기다린다. PostgreSQL에서는 최대 5초를 기다리며,
   그 뒤에 함수는 로그인하지 않고 혼자 끝난다. 함수는 자신을 실행하는 태스크에 `uncancel()`을 부르면 안 된다. 그 태스크는
   함수의 것이 아니다.

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=cb88ff3f19b9 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=9b436c247dae -->
 # Instalação e configuração
 
 ## Instalação
@@ -329,9 +329,9 @@ não precisa de nenhuma chave extra em `OPTIONS` é tudo o que falta.
   e OCI) e outros argumentos que mudam, como um certificado ou um nome de usuário, não têm
   suporte.
 - No MySQL e no MariaDB, o asyncmy chama a função sob o lock do pool, então uma função lenta segura
-  cada empréstimo do alias, também quando as conexões estão ociosas; um cache na função evita isso. Um
-  `close()` que roda enquanto um empréstimo espera pela função cancela essa chamada, e o empréstimo recebe um
-  `OperationalError`.
-- `close()` espera por uma função que demora para fazer a limpeza depois do seu cancelamento: até 5 segundos no
+  cada empréstimo do alias, também quando as conexões estão ociosas; um cache na função evita isso. Em
+  todos os bancos de dados, `close()` dá a um empréstimo que espera pela função o seu `timeout` (10 segundos por padrão) e
+  depois cancela a chamada: o empréstimo recebe um `OperationalError` e `close()` lança `TimeoutError`.
+- `close()` também espera por uma função que demora para fazer a limpeza depois do seu cancelamento: até 5 segundos no
   PostgreSQL, onde a função depois termina por conta própria, sem fazer login. A função não deve chamar `uncancel()` na
   tarefa que a executa, que não é dela.

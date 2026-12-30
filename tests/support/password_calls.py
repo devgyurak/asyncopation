@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
 
+from asyncopation.connection.password_logs import install_password_log_filter
 from asyncopation.drivers.passwords import PasswordCallError, PasswordFunction, interrupted_call
 from tests.support.passwords import RecordingPassword
 
@@ -400,8 +401,9 @@ def plain_logging() -> Generator[None]:
 
 
 @contextlib.contextmanager
-def factory_that_adds(error: BaseException) -> Generator[None]:
-    """A record factory around the one in place, as of a library, that adds ``error`` to every record."""
+def factory_that_adds(error: BaseException, *, ours_around: bool = False) -> Generator[None]:
+    """A record factory around the one in place, as of a library, that adds ``error`` to every record.
+    ``ours_around``: ours is then installed again around it, as ``get_asgi_application()`` does."""
     found: Any = logging.getLogRecordFactory()
 
     def adding(*args: Any, **kwargs: Any) -> logging.LogRecord:
@@ -411,9 +413,22 @@ def factory_that_adds(error: BaseException) -> Generator[None]:
 
     logging.setLogRecordFactory(adding)
     try:
+        if ours_around:
+            install_password_log_filter()
         yield
     finally:
         logging.setLogRecordFactory(found)
+
+
+def error_adding_filter(error: BaseException) -> logging.Filter:
+    """A filter of a project's logger that gives every record ``error``."""
+
+    class Adding(logging.Filter):
+        def filter(self, record: logging.LogRecord) -> bool:
+            record.exc_info = (type(error), error, error.__traceback__)
+            return True
+
+    return Adding()
 
 
 def _original_make_log_record(dict: Mapping[str, object]) -> logging.LogRecord:
